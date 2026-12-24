@@ -71,7 +71,7 @@ function asking(sessionID: string) {
 
 /**
  * Opens the Warn session. The messages of `held` wait for `answer`; while `fails` is on they are refused instead.
- * `sent` has what is sent there, and `tell` is an event of the engine.
+ * `sent` has the messages sent there and `others` the commands; `tell` is an event of the engine.
  */
 async function open(page: Page, held: string, items: unknown[] = questions(held)) {
   const setup = scenario()
@@ -97,12 +97,17 @@ async function open(page: Page, held: string, items: unknown[] = questions(held)
     if (route.request().method() === "POST") sent.push(route.request().postDataJSON())
     await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
   })
+  const others: { command?: string; agent?: string; model?: unknown }[] = []
+  await page.route(new RegExp(`/session/${held}/(?:shell|command)(?:\\?|$)`), async (route) => {
+    if (route.request().method() === "POST") others.push(route.request().postDataJSON())
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
   await seedSignature(page, { on: true, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-header]").getByText(WARN_TITLE)).toBeVisible()
   const tell = (type: string, properties: unknown) => void news.push({ payload: { type, properties } })
-  return { setup, read, sent, tell }
+  return { setup, read, sent, others, tell }
 }
 
 const row = (page: Page, id: string) =>
@@ -323,6 +328,58 @@ test.describe("a message sent before the chat arrived", () => {
     await page.waitForTimeout(500)
     expect(sent).toEqual([])
     await expect(box(page)).toHaveText("Sent early or late")
+  })
+
+  for (const change of [
+    {
+      what: "words that become a command",
+      text: "delete the old logs",
+      keys: ["Home", "!"],
+      left: "delete the old logs",
+    },
+    { what: "a command that becomes words", text: "!ls -la", keys: ["Escape"], left: "ls -la" },
+    { what: "words for Plan mode", text: "Sent early", keys: ["Shift+Tab"], left: "Sent early" },
+  ])
+    test(`is not sent as something else: ${change.what}`, async ({ page }) => {
+      const { read, sent, others } = await open(page, target.id, asking(target.id))
+      await row(page, target.id).click()
+      await expect(loading(page)).toBeVisible()
+      await box(page).click()
+      await page.keyboard.type(change.text)
+      await page.keyboard.press("Enter")
+      for (const key of change.keys) await page.keyboard.press(key)
+      await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+      read.answer.resolve()
+      await expect(page.getByText(ASKED)).toBeVisible()
+      await page.waitForTimeout(500)
+      expect([...sent, ...others]).toEqual([])
+      await expect(box(page)).toHaveText(change.left)
+    })
+
+  test("a command goes out as a command", async ({ page }) => {
+    const { read, sent, others } = await open(page, target.id, asking(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("!ls -la")
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    expect(others).toEqual([])
+    read.answer.resolve()
+    await expect.poll(() => others.length).toBe(1)
+    expect(others[0]).toMatchObject({ command: "ls -la", agent: "build", model: OWN })
+    expect(sent).toEqual([])
+  })
+
+  test("goes with a session that is deleted meanwhile, and no notice names a box that is gone", async ({ page }) => {
+    const { read, sent, tell, setup } = await send(page, "Sent early", asking(target.id))
+    const info = setup.mock.sessions.find((session) => session.id === target.id)
+    tell("session.deleted", { sessionID: target.id, info })
+    await expect(loading(page)).toHaveCount(0)
+    read.answer.resolve()
+    await page.waitForTimeout(500)
+    await expect(page.getByText("Your message was not sent", { exact: true })).toHaveCount(0)
+    expect(sent).toEqual([])
   })
 
   test("is not sent when the person leaves meanwhile, says so, and waits in its box", async ({ page }) => {

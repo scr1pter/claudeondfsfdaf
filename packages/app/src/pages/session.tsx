@@ -2598,6 +2598,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
+            chat={timeline.arriving}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

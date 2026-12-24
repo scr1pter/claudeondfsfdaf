@@ -2215,8 +2215,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  // The words that wait for `props.chat`.
-  const [early, setEarly] = createSignal<Prompt>()
+  // What waits for `props.chat`: the words, and whether they were a command and what they were allowed to do.
+  const [early, setEarly] = createSignal<{ words: Prompt; shell: boolean; access: ComposerMode; sessionID?: string }>()
   const sending = () =>
     !!early() || waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
   const chips = {
@@ -2237,7 +2237,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
-    if (early())
+    const own = early()
+    // A session that was deleted took its message box along.
+    if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
       showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
     if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
   })
@@ -2249,10 +2251,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (early()) return event.preventDefault()
     if (chat) {
       event.preventDefault()
-      const words = prompt.current()
-      setEarly(words)
+      const own = {
+        words: prompt.current(),
+        shell: chips.shell(),
+        access: chips.access(),
+        sessionID: props.controls.session.id,
+      }
+      setEarly(own)
       return chat.then((came) => {
-        if (composerGone.value || early() !== words) return
+        if (composerGone.value || early() !== own) return
         setEarly(undefined)
         if (came) return handleSubmit(event, options)
       })
@@ -2278,8 +2285,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   createEffect(() => {
-    const words = early()
-    if (!words || prompt.current() === words) return
+    const own = early()
+    if (!own) return
+    // Not the agent and the model: those are what the chat brings.
+    if (prompt.current() === own.words && chips.shell() === own.shell && chips.access() === own.access) return
     setEarly(undefined)
     showToast({
       title: language.t("vxs.chatPlace.unsent"),
