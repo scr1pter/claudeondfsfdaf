@@ -92,7 +92,8 @@ function Main(props: { contextId: string }) {
   onCleanup(
     onCopyAsks(key, (act) => {
       // Only the window the card floats in: a second main window may show this session too.
-      if (act.do !== "pane" || !browserRuns(key)) return
+      // Review is the session page's own: it also knows which file was asked for.
+      if (act.do !== "pane" || act.pane === "review" || !browserRuns(key)) return
       if (act.sources) return openSources(act.sources)
       layout.view().reviewPanel.open()
       void layout.tabs().open(act.pane)

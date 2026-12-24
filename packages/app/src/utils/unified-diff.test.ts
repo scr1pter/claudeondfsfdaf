@@ -25,3 +25,16 @@ describe("review diff presentation", () => {
     expect(rows[2]).toMatchObject({ oldText: undefined, newText: "  return <div>{label}</div>" })
   })
 })
+
+test("a part of a file with Windows line ends has the id the desktop looks for", () => {
+  const diff = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@ x\r\n-one\r\n+two\r\n"
+  expect(parseReviewDiff(diff)[0]!.hunks[0]!.id).toBe("hunk-8b4f180c")
+  const [row] = reviewRows(parseReviewDiff(diff)[0]!.hunks[0]!)
+  expect([row!.oldText, row!.newText]).toEqual(["one", "two"])
+})
+
+test("a renamed file with spaces in its name keeps its whole name", () => {
+  const diff =
+    "diff --git a/old name.ts b/new dir name.ts\nsimilarity index 100%\nrename from old name.ts\nrename to new dir name.ts\n"
+  expect(parseReviewDiff(diff)[0]!.path).toBe("new dir name.ts")
+})

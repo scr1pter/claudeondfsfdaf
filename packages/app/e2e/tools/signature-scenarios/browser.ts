@@ -526,6 +526,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       ],
       pageMessages: (id, limit, before) =>
         id === TABLET_ID ? { items: transcript(state, interacting, options.edited) } : messages(id, limit, before),
+      ...(options.edited ? { vcsDiff: [EDITED] } : {}),
       fileList: () => [{ name: "pnpm-lock.yaml", path: "pnpm-lock.yaml", absolute: `${SITE.directory}/pnpm-lock.yaml`, type: "file", ignored: false }],
       fileContent: (path) => ({
         type: "text",
