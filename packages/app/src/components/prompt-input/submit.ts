@@ -2200,6 +2200,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Stopped meanwhile: that was said, and another message can be on its way from this box by now.
     if (!newest(own)) return
     if (!free || astray()) return void own.back()
+    // Plan mode belongs to the page. Chosen there meanwhile, it is not what this message was made for: it would build.
+    const open = params.id ? params.id === session.id : search.draftId === draftID
+    if (!prepared && open && planMode.enabled() && !isPlanMode) {
+      own.back()
+      showToast({ title: language.t("vxs.new.waiting.title"), description: language.t("vxs.new.waiting.changed") })
+      return
+    }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
     // Sent while the agent works: it steers the running turn, unless it queues below. Read now: a plan's button pressed

@@ -3043,6 +3043,28 @@ describe("the first send of a draft", () => {
       }
     })
 
+  for (const id of ["session-1", undefined])
+    test(`Plan mode chosen while the engine is told the mode keeps the message in the box, ${id ?? "a first one"}`, async () => {
+      params = id ? { id } : {}
+      selected = "main"
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      const box = written("fix this")
+      const submit = composer({ prompt: box, info: () => (id ? { id } : undefined) })
+      const sending = submit.handleSubmit(enter)
+      await until(() => settled.length === 1)
+      planEnabled = true
+      gate.resolve(true)
+      await sending
+      expect(optimistic).toEqual([])
+      expect(box.text()).toBe("fix this")
+      expect(toasts.map((item) => item.description)).toEqual(["vxs.new.waiting.changed"])
+      if (!id) return
+      await submit.handleSubmit(enter)
+      await until(() => sentPrompts.length === 1)
+      expect(sentPrompts[0]?.input.agent).toBe("plan")
+    })
+
   test("a mode picked while a message waits for its last answer is in the engine before the message goes", async () => {
     params = { id: "session-1" }
     const [answered, picked] = [Promise.withResolvers<void>(), Promise.withResolvers<boolean>()]
