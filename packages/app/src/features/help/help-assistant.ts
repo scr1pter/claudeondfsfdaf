@@ -8,6 +8,9 @@ type HelpApi = {
 export const ZDR_REFUSAL =
   "The help assistant is off while zero data retention is on, because it sends your question to vectordev.ai. The Vector docs answer most questions without it."
 
+export const ZDR_UNREAD =
+  "Your question was not sent. Vector could not check whether zero data retention is on, and the help assistant is off while it is."
+
 // The help assistant is a model behind vectordev.ai that no zero data retention agreement covers, so nothing is sent
 // while the engine reports zero data retention on. Desktop routes through the main process; the web build is
 // same-origin.

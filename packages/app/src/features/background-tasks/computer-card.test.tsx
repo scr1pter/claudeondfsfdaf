@@ -553,7 +553,7 @@ describe("Hands Tasks card", () => {
   test("secure typing names the app that holds it and says how to continue", () => {
     const view = mount()
     view.push(state({ phase: "paused", pause: "secure_input", secureInputHolder: "1Password" }))
-    expect(view.host.textContent).toContain("Paused — secure typing is on in 1Password")
-    expect(view.host.textContent).toContain("1Password turned on secure keyboard entry")
+    expect(view.host.textContent).toContain("Paused — secure typing is on in “1Password”")
+    expect(view.host.textContent).toContain("“1Password” turned on secure keyboard entry")
   })
 })

@@ -28,6 +28,8 @@ import { SessionPermissionDock } from "@/pages/session/composer/session-permissi
 import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/composer/session-question-dock"
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { createTodoSummary, type SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
+import { closeSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
+import { giveToBox, keepKeyboard, WAIT_MS } from "./keep-keyboard"
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
@@ -35,9 +37,6 @@ import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { sessionHref } from "@/utils/session-route"
 import { openChat, provideAsk } from "./ask-on-screen"
-
-/** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
-const WAIT_MS = 700
 
 /** Two presses this close, in pixels, are on one spot. A finger's two taps are further apart than a mouse's clicks. */
 const SPOT = { mouse: 8, finger: 40 }
@@ -103,6 +102,10 @@ export function SignatureAsk(props: {
       .closest('[data-component="session-composer-region"]')
       ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
   const answers = (event: Event) => event.target instanceof Element && !!event.target.closest(ANSWERS[props.kind])
+  // The button that Enter or Space on `target` presses. An ask to use the computer takes Enter on its text as "allow".
+  const pressedBy = (target: Element) =>
+    target.closest(props.kind === "question" ? ANSWERS.question : ANSWERS.permission) ??
+    (props.kind === "computer" ? root.querySelector('[data-slot="permission-footer-actions"] button:last-child') : null)
   const stop = (event: Event) => {
     event.preventDefault()
     event.stopPropagation()
@@ -116,6 +119,17 @@ export function SignatureAsk(props: {
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
+    // The Help drawer lies over the right of the chat and leaves it in use, so Tab reaches a button under it. The first
+    // press brings the button into sight, and the wait keeps a second one from following it unread.
+    const pressed = press && event.target instanceof Element ? pressedBy(event.target) : undefined
+    if (pressed && !seen(pressed)) {
+      // Not every browser takes a stopped Space for no click.
+      early = event.key === " "
+      closeSignatureOverlay("help-drawer")
+      pressed.scrollIntoView({ block: "nearest" })
+      wait()
+      return stop(event)
+    }
     // Space turns the page for someone who reads. On a button that got the focus by itself it was meant for that.
     if (press && answers(event)) early = !keys() || (event.key === " " && event.target === given)
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
@@ -225,8 +239,7 @@ export function SignatureAsk(props: {
   onCleanup(() => {
     clearTimeout(timer)
     const active = document.activeElement
-    if (root.contains(active) || (held && (!active || active === document.body)))
-      editor()?.focus({ preventScroll: true })
+    if (root.contains(active) || (held && (!active || active === document.body))) giveToBox(editor())
   })
 
   return (
@@ -237,6 +250,26 @@ export function SignatureAsk(props: {
 }
 
 /**
+ * Whether a button is in sight: its middle, and beside Help, which a press puts away, all of it. Whatever else lies over
+ * an edge stays there, so asking for all of it would lose every press. While the app starts, its splash screen lies over
+ * everything.
+ */
+function seen(button: Element) {
+  const rect = button.getBoundingClientRect()
+  const corners = [
+    [0.1, 0.2],
+    [0.9, 0.2],
+    [0.1, 0.8],
+    [0.9, 0.8],
+  ]
+  const help = openSignatureOverlays().some((item) => item.id === "help-drawer")
+  return [[0.5, 0.5], ...(help ? corners : [])].every(([across, down]) => {
+    const top = document.elementFromPoint(rect.x + rect.width * across!, rect.y + rect.height * down!)
+    return button.contains(top) || !!top?.closest("#vector-launch")
+  })
+}
+
+/**
  * Whether an ask that comes up may take the focus to `button`, its first one. Never from anything in use: a control,
  * code, the terminal, a page. And not while that button is out of sight, as it is with the editor's agent column
  * closed: there an Enter would answer what nobody sees. A permission ask takes it only from nobody, not from the
@@ -244,11 +277,7 @@ export function SignatureAsk(props: {
  * the transcript and from an empty message box. The region around the docks says every ask to a screen reader.
  */
 export function focusFree(button: Element | null | undefined) {
-  const rect = button?.getBoundingClientRect()
-  if (!button || !rect) return false
-  const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-  // While the app starts, its splash screen lies over everything.
-  if (!button.contains(top) && !top?.closest("#vector-launch")) return false
+  if (!button || !seen(button)) return false
   const active = document.activeElement
   if (!active || active === document.body) return true
   if (button.matches(ANSWERS.permission)) return false
@@ -602,6 +631,7 @@ export function SignatureRevertDock(props: ComponentProps<typeof SessionRevertDo
   const tip = () => language.t(open() ? "session.revertDock.collapse" : "session.revertDock.expand")
   return (
     <section
+      ref={keepKeyboard}
       data-component="session-revert-dock"
       data-vxs-composer="revert"
       data-vxs-dock=""
@@ -655,6 +685,7 @@ export function SignatureInterruptedDock(props: ComponentProps<typeof SessionInt
   const language = useLanguage()
   return (
     <section
+      ref={keepKeyboard}
       data-component="session-interrupted-dock"
       data-vxs-composer="interrupted"
       data-vxs-dock=""

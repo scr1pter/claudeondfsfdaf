@@ -472,3 +472,12 @@ test("flag on: the Morning line opens its jobs", async ({ page }) => {
   await expect(page.getByRole("dialog")).toContainText("Upgrade the site’s framework on vectordev.ai")
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
+
+test("flag on: a subagent's session opened by keyboard keeps the focus in the pane", async ({ page }) => {
+  const pane = await open(page, { opens: true })
+  await pane.getByRole("button", { name: "Swarm worker 3", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_worker3/)
+  await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
+  await expect(page.locator("#vector-bg-tasks-title")).toBeFocused()
+})

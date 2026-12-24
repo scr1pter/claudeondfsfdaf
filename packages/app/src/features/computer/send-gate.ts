@@ -152,10 +152,32 @@ function setUp(settings: Computer.ResolvedComputerSettings) {
  * field, a 404, an older engine or a failed request is unavailable, never implicit support.
  */
 export async function engine(client: Pick<VectorClient, "experimental">): Promise<RefusalKey | undefined> {
+  return refusal((await capabilities(client))?.computer)
+}
+
+/**
+ * The engine's refusal where setting Hands up on this computer changes nothing: a policy, Vector Local, an engine
+ * elsewhere or one without Hands. A helper that did not start is the setup's to repair, and no answer says nothing.
+ */
+export async function beyondSetup(client: Pick<VectorClient, "experimental">): Promise<RefusalKey | undefined> {
+  const read = await capabilities(client)
+  if (!read) return
+  const reason = read.computer?.available === false ? (read.computer.reason ?? "") : undefined
+  if (reason !== undefined && !ENGINE.has(reason) && !["no_desktop_bridge", "remote_unavailable"].includes(reason))
+    return
+  return refusal(read.computer)
+}
+
+async function capabilities(client: Pick<VectorClient, "experimental">) {
   const result = await client.experimental.capabilities
     .get({}, { throwOnError: false, signal: AbortSignal.timeout(LIMIT) })
     .catch(() => undefined)
-  const computer = result?.data?.computer
+  return result?.data
+}
+
+function refusal(
+  computer: { available: boolean; protocol?: number; reason?: string } | undefined,
+): RefusalKey | undefined {
   if (computer?.available === true && (computer.protocol === undefined || computer.protocol === Computer.PROTOCOL))
     return
   return (computer?.available === false && ENGINE.get(computer.reason ?? "")) || "computer.availability.engine"

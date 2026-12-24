@@ -785,6 +785,38 @@ test.describe("the Help drawer", () => {
     expect(asked).toHaveLength(1)
   })
 
+  test("today's panel holds a question too while zero data retention is on or not known", async ({ page }) => {
+    const engine = { says: "nothing" as "nothing" | "on" | "off" }
+    const asked = await noteQuestions(page)
+    await open(page, {
+      on: false,
+      zdr: (route) =>
+        engine.says === "nothing"
+          ? route.fulfill({ status: 500, json: { name: "UnknownError", data: {} }, headers: CORS })
+          : route.fulfill({ json: status(engine.says === "on"), headers: CORS }),
+    })
+    await page.getByRole("button", { name: "Help", exact: true }).click()
+    await page.getByRole("dialog", { name: "Vector help" }).getByRole("button", { name: "Diagnostics" }).click()
+    const panel = page.getByRole("complementary", { name: "Vector Help AI Assistant" })
+    const box = panel.getByRole("textbox")
+    await box.fill("Where is Settings?")
+    await box.press("Enter")
+    await expect(panel).toContainText(
+      "Your question was not sent. Vector could not check whether zero data retention is on",
+    )
+    await expect(box).toHaveValue("Where is Settings?")
+    engine.says = "on"
+    await box.press("Enter")
+    await expect(panel).toContainText("off while zero data retention is on, because")
+    expect(asked).toHaveLength(0)
+    // The one that is sent takes along none that was held.
+    engine.says = "off"
+    await box.fill("And the terminal?")
+    await box.press("Enter")
+    await expect(panel).toContainText("Answer 1")
+    expect(asked.map((item) => item.messages.map((message) => message.content))).toEqual([["And the terminal?"]])
+  })
+
   // The flags say whether the engine has zero data retention at all; the app reads them for itself as it starts, so they
   // change here once it runs.
   const FLAGS_URL = /\/experimental\/capabilities(?:\?|$)/

@@ -190,4 +190,12 @@ describe("what the row leaves out", () => {
     expect(tight.step).toBe(2)
     expect(tight.model).toBeCloseTo(95, 5)
   })
+
+  test("the zero data retention chip counts at every step, in a tight row too", () => {
+    const kept = { ...text(), retention: true }
+    // 28 px more than the same row without it.
+    expect(chipFit({ text: kept, composer: 426 + 28 }).step).toBe(0)
+    expect(chipFit({ text: kept, composer: 425 + 28 }).step).toBe(1)
+    expect(chipFit({ text: kept, composer: 100 }).tight).toBe(chipFit({ text: text(), composer: 100 }).tight! + 28)
+  })
 })

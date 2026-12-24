@@ -30,14 +30,25 @@ type FakeDesktop = {
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?: number; pane?: string } = {}) {
+async function open(
+  page: Page,
+  input: BrowserOptions & {
+    on?: boolean
+    sidebar?: number
+    scale?: number
+    pane?: string
+    capabilities?: Record<string, unknown>
+  } = {},
+) {
   const setup = scenario(input)
+  if (input.capabilities) setup.mock.capabilities = { ...setup.mock.capabilities, ...input.capabilities }
   const requests: Request[] = []
   page.on("request", (request) => requests.push(request))
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
     on: input.on ?? true,
+    settings: { accessibility: { uiScale: input.scale ?? 1 } },
     storage: {
       ...setup.storage,
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
@@ -129,6 +140,34 @@ test("taking over stops the run once and keeps the page; giving back sends Vecto
     model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
     parts: [{ type: "text", text: "Continue from the page as it is now." }],
   })
+})
+
+test("giving back sends Vector on in the mode the message box shows", async ({ page }) => {
+  // Nobody has sent from this conversation's message box yet, so the engine knows no mode for it.
+  const { posts } = await open(page, { browser: "driving", capabilities: { permissionMode: true } })
+  const refuse = { mode: true }
+  await page.route(/\/session\/[^/]+\/mode(?:\?|$)/, (route) =>
+    refuse.mode
+      ? route.fulfill({
+          status: 403,
+          headers: { "access-control-allow-origin": "*" },
+          json: { name: "ForbiddenError", data: { message: "No" } },
+        })
+      : route.fallback(),
+  )
+  await run(page).getByRole("button", { name: "Take over" }).click()
+  const back = run(page).getByRole("button", { name: "Give back" })
+  await back.click()
+  await expect(page.getByText("Vector could not change the mode")).toBeVisible()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  expect(posts(/\/prompt_async$/)).toHaveLength(0)
+  refuse.mode = false
+  await back.click()
+  const sent = () => posts(/\/(?:mode|prompt_async)$/)
+  await expect
+    .poll(() => sent().map((request) => new URL(request.url()).pathname.split("/").at(-1)))
+    .toEqual(["mode", "mode", "prompt_async"])
+  expect(sent()[1]!.postDataJSON()).toMatchObject({ mode: "manual" })
 })
 
 test("picking another tab while Vector drives takes the page over first", async ({ page }) => {
@@ -868,6 +907,19 @@ test("the chat card moves by drag and by the arrow keys, shows the steps and shr
   expect((await card(page).boundingBox())!.height).toBe(32)
   await card(page).getByRole("button", { name: "Open chat" }).click()
   await expect(card(page).locator('[data-component="prompt-input"]')).toBeVisible()
+})
+
+test("with the UI at 125 % the chat card stays under the pointer that drags it", async ({ page }) => {
+  await open(page, { browser: "driving", tabs: false, stage: true, scale: 1.25 })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect(header(page)).toBeVisible()
+  const from = (await header(page).boundingBox())!
+  const grip = { x: from.x + 220, y: from.y + 20 }
+  await page.mouse.move(grip.x, grip.y)
+  await page.mouse.down()
+  await page.mouse.move(grip.x - 200, grip.y - 60, { steps: 4 })
+  await expect.poll(async () => Math.abs((await header(page).boundingBox())!.x - (from.x - 200))).toBeLessThanOrEqual(2)
+  await page.mouse.up()
 })
 
 test("Tasks opens beside the page of the full view, not over it, and floats again after", async ({ page }) => {

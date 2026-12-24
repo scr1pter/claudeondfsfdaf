@@ -93,6 +93,64 @@ test("the sidebar updates context for a cached zero-output turn without changing
   }
 })
 
+test("the sidebar claims no share of a model that lists no window", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+  const message: AssistantMessage = {
+    id: "msg_reply",
+    sessionID: "ses_root",
+    role: "assistant",
+    parentID: "msg_user",
+    providerID: "local",
+    modelID: "no-window",
+    mode: "build",
+    agent: "build",
+    path: { cwd: "/repo", root: "/repo" },
+    time: { created: 1, completed: 2 },
+    cost: 0,
+    tokens: { input: 40_000, output: 8, reasoning: 0, cache: { read: 0, write: 0 } },
+  }
+  const [state, setState] = createStore({ messages: [message] })
+  const slot: { render?: (ctx: unknown, props: { session_id: string }) => JSX.Element } = {}
+  const base = createTuiPluginApi({
+    state: {
+      session: {
+        messages: () => state.messages,
+        get: () => ({ id: "ses_root", title: "Context test", cost: 0 }) as Session,
+      },
+    },
+  })
+  const api = {
+    ...base,
+    state: { ...base.state, provider: [{ id: "local", models: { "no-window": { limit: { context: 0 } } } }] },
+    slots: {
+      register(input: { slots: { sidebar_content: NonNullable<typeof slot.render> } }) {
+        slot.render = input.slots.sidebar_content
+      },
+    },
+  } as unknown as TuiPluginApi
+  await plugin.tui(api, undefined, undefined as never)
+  const { app } = await mount(undefined, tmp.path, undefined, undefined, () =>
+    slot.render?.({}, { session_id: "ses_root" }),
+  )
+  const text = () => {
+    app.renderer.requestRender()
+    return app
+      .captureSpans()
+      .lines.map((line) => line.spans.map((span) => span.text).join(""))
+      .join("\n")
+  }
+  try {
+    await wait(() => text().includes("40,008 tokens"))
+    expect(text()).not.toContain("% of context used")
+    // Nothing sent yet is still nothing used.
+    setState("messages", [])
+    await wait(() => text().includes("0% of context used"))
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
 test("the sidebar shows the engine's reading, which knows about an undo or a compaction", async () => {
   await using tmp = await tmpdir()
   await Bun.write(`${tmp.path}/kv.json`, "{}")

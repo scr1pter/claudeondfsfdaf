@@ -2820,6 +2820,33 @@ toolTests.instance("a stop another conversation caused does not end this one's t
   ),
 )
 
+toolTests.instance("taking the computer says when the person last wrote, and not when Vector did", () =>
+  toolCase(({ execute, bridge, messages }) =>
+    Effect.gen(function* () {
+      const written = messages.at(-1)!
+      const id = MessageID.ascending()
+      // What a finished helper adds to the conversation is not the person speaking.
+      messages.push({
+        info: { ...written.info, id, time: { created: written.info.time.created + 60_000 } } as SessionV1.User,
+        parts: [
+          {
+            id: PartID.ascending(),
+            sessionID: written.info.sessionID,
+            messageID: id,
+            type: "text",
+            text: "A helper finished.",
+            synthetic: true,
+          },
+        ],
+      })
+      yield* execute({ action: "screenshot", app: "Notes" })
+      expect(bridge.calls().find((call) => call.body.command === "acquire")?.body).toMatchObject({
+        asked: written.info.time.created,
+      })
+    }),
+  ),
+)
+
 toolTests.instance("a batch pauses at its action allowance and checks in before sending the remaining steps", () =>
   toolCase(({ desktop, execute, sessionID, bridge }) =>
     Effect.gen(function* () {

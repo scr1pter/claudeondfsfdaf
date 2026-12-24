@@ -86,9 +86,6 @@ afterAll(() => {
 /** A place with a header of its own, as Settings and Vectorscope have it. */
 function Closing() {
   const leave = loaded.createLeave!(frame, "closing")
-  // The frame follows the address too, and its effect can come after the one of the place.
-  const location = loaded.router!.useLocation()
-  if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
   return solid.createComponent(loaded.VxsRouteHeader!, { title: "Closing", closeLabel: "Close", onClose: leave.run })
 }
 
@@ -101,6 +98,7 @@ function Connected() {
     >[0],
     "connected",
   )
+  // The frame follows the address too, and its effect can come after the one of the place.
   if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
   return "Connected"
 }

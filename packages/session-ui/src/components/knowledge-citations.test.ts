@@ -170,6 +170,12 @@ describe("knowledge citations", () => {
     expect(recallOf({ ...base, id: "x", type: "text", text: "plain" } as Part)).toBeUndefined()
   })
 
+  test("reads the kinds from the part itself, which no longer saves what the entries say", () => {
+    const part = recallPart({ ids: [entry, failure], text: "" }) as Extract<Part, { type: "text" }>
+    const saved = { ids: [entry, failure], kinds: { [entry]: "lesson", [failure]: 3 } }
+    expect(recallOf({ ...part, metadata: { [RECALL]: saved } })?.kinds).toEqual({ [entry]: "lesson" })
+  })
+
   test("sums up the turn's memory, grouped by document, with a reason for each", () => {
     const resolved = new Map<string, KnowledgeCard>([
       [

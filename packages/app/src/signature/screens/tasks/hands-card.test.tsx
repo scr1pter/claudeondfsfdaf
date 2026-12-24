@@ -177,7 +177,7 @@ test("Allow waits 700 ms from the frame that shows the ask, and answers it once"
   click(view.button("Allow once"))
   click(view.button("Deny"))
   await flush()
-  expect(said.replies).toEqual([{ requestID: "per_a", reply: "once" }])
+  expect(said.replies).toEqual([{ requestID: "per_a", reply: "once", directory: "/elsewhere" }])
 })
 
 test("Stop reaches a holder in another folder when the desktop cannot stop it", async () => {

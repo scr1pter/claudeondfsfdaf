@@ -148,7 +148,7 @@ html[data-shell="signature"] [data-vxs-context] [data-slot="part"] + [data-slot=
   box-shadow: inset 0 1px 0 var(--vxs-hairline);
 }
 
-html[data-shell="signature"] [data-vxs-context] [data-slot="part"][data-part="free"] {
+html[data-shell="signature"] [data-vxs-context] [data-slot="part"]:is([data-part="free"], [data-part="reserved"]) {
   color: var(--vxs-text-3);
 }
 

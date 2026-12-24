@@ -1,5 +1,5 @@
 import { completionPolicy } from "@/features/judge/verified-completion"
-import type { Message, Session } from "@vectordevai/sdk/v2/client"
+import type { Message, Part, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
 import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 import { base64Encode } from "@vectordevai/core/util/encode"
@@ -26,7 +26,7 @@ import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
-import { cameInFront, createPromptSubmissionState, promptWords, same } from "./submission-state"
+import { cameInFront, createPromptSubmissionState, inFront, ownWords, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
   classifyTaskDifficulty,
@@ -52,6 +52,7 @@ import { BrainSchema } from "@vectordevai/core/brain/schema"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSendGate } from "@/features/computer/send-gate"
+import { stopComputer } from "@/features/computer/stop-computer"
 import type { FollowupPreference } from "@/context/settings"
 import { withoutShots, withShots } from "@/features/preview-inspect/preview-inspect-model"
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
@@ -549,6 +550,34 @@ export function movePastes(from: object, to: object) {
   drafts.delete(from)
 }
 
+/**
+ * An undo puts the message it took back into the box; with none left (`message` undefined) the box is emptied of it.
+ * Words that were not sent stay, behind the message, which takes the place of the one an undo before put there (`held`:
+ * the messages that can be). A terminal command shares the box with no message.
+ */
+export function putBack(
+  box: ReturnType<ReturnType<typeof usePrompt>["capture"]>,
+  message: Prompt | undefined,
+  held: readonly Prompt[],
+  parts: readonly Part[] = [],
+) {
+  if (!message && terminalBox(box)) return
+  const now = box.current()
+  const own = terminalBox(box) ? undefined : ownWords(now, held)
+  if (!own) {
+    if (message) box.set(message)
+    if (!message) box.reset()
+    // A message, whatever the box was for.
+    return box.setShell(false)
+  }
+  const next = message ? inFront(message, own, promptWords(own) ? "\n" : "") : own
+  cameInFront(box, now, next)
+  box.set(next, promptWords(next).length)
+  if (!message) return
+  const marked = parts.flatMap((part) => (part.type === "text" ? pastedIn(part) : []))
+  restorePastes(box, promptWords(message), marked)
+}
+
 /** What a sent text part says the user pasted into it (BrainSchema.PASTED), as text. */
 export function pastedIn(part: { text: string; metadata?: Record<string, unknown> }) {
   const spans = part.metadata?.[BrainSchema.PASTED]
@@ -919,6 +948,8 @@ type PromptSubmitInput = {
   capabilities?: Accessor<EngineCapabilities>
   onSubmit?: () => void
   executionMode?: Accessor<"normal" | "quick" | "fast" | "research">
+  /** The draft has made its session, whose page is about to open. */
+  onBegin?: (sessionID: string) => void
   /** Deep research's Depth and Sources chips. */
   researchDepth?: Accessor<Depth>
   researchScope?: Accessor<Research.Scope>
@@ -1098,13 +1129,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   /**
    * Stops the open session. Without a scope it uses the Stop button setting, so Esc, Ctrl+G and Stop agree. The main
    * turn alone is the unchanged abort; after it, a toast says how many helpers still work and offers to stop them too.
+   * `answered` leaves a failure's words to the caller.
    */
-  const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
+  const abort = async (scope: StopScope = input.stopScope?.() ?? "turn", answered = false) => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
     // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
     const todos = serverSync().session
+    stopComputer(platform, sessionID)
     // What waits in the queue is held first. After a plan closes the turn goes on to its end by itself.
     input.onAbort?.()
     // A second Stop while the plan is closing goes straight to the abort.
@@ -1137,6 +1170,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         () => true,
         () => false,
       )
+    if (!stopped && !answered)
+      showToast({
+        variant: "error",
+        title: language.t("prompt.toast.stopFailed.title"),
+        description: language.t("prompt.toast.stopFailed.description"),
+      })
     const left = target.targets.count
     if (left === 0) return stopped
     showToast({
@@ -1218,8 +1257,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   ) => {
     seed(directory, session)
     if (autoAccept) void permission.enableAutoAccept(session.id, directory)
-    if (input.askInSession?.()) void permission.disableAutoAccept(session.id, directory)
+    // The folder it starts in may be another one than the box spoke for, with Full access of its own.
+    if (input.askInSession?.() || (!input.autoAccept() && permission.wantsAutoAccept(session.id, directory)))
+      void permission.disableAutoAccept(session.id, directory)
     local.session.promote(directory, session.id, model)
+    input.onBegin?.(session.id)
     layout.handoff.setTabs(base64Encode(directory), session.id)
     if (draft) return tabs.promoteDraft(draft.id, { server: draft.server, sessionId: session.id })
     navigate(`/${base64Encode(directory)}/session/${session.id}`)
@@ -1378,9 +1420,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const currentPrompt = submission.prompt
     const context = submission.context
     const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
-    const images = prepared ? [] : input.imageAttachments().slice()
     const isPlanMode = planMode.enabled()
     const mode = isPlanMode || prepared ? "normal" : input.mode()
+    // A picture is no part of a terminal command: it waits in the box for the next message.
+    const images = prepared || mode === "shell" ? [] : input.imageAttachments().slice()
+    const sent = mode === "shell" ? currentPrompt.filter((part) => part.type !== "image") : currentPrompt
     const chosenExecutionMode = input.executionMode?.() ?? "normal"
     // An approved plan is built, whichever lane the composer's next message would take.
     const requestedExecutionMode = prepared && chosenExecutionMode !== "fast" ? "normal" : chosenExecutionMode
@@ -1701,7 +1745,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (first && !first.take()) return
 
     if (!prepared) {
-      input.addToHistory(currentPrompt, mode)
+      input.addToHistory(sent, mode)
       input.resetHistoryNavigation()
     }
 
@@ -1799,7 +1843,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
-      prompt: shots ? currentPrompt : withoutShots(currentPrompt),
+      prompt: shots ? sent : withoutShots(sent),
       context,
       agent,
       model,
@@ -1844,7 +1888,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (here && !prepared) input.beforeClear?.()
       // The new session's box starts as a message box, where a command would go to the model. It stays in the history.
       const command = isNewSession && shellBox
+      const waiting = mode === "shell" ? target.current().filter((part) => part.type === "image") : []
       const cleared = submission.clear({ keep: !command })
+      if (waiting.length) {
+        const box = submission.target()
+        const there = new Set(box.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
+        box.set([...box.current(), ...waiting.filter((part) => !there.has(part.id))], box.cursor())
+      }
       if (cleared.left && !command) restorePastes(target, "", marks)
       if (cleared.left && command) input.addToHistory(cleared.left, "shell")
       follow()
@@ -2141,7 +2191,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
     submit: () => outcome(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
-    stop: async () => (await abort("turn")) !== false,
+    stop: async () => (await abort("turn", true)) !== false,
   })
 
   return {

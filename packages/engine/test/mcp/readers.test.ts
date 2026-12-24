@@ -179,6 +179,21 @@ it.instance(
   repository({ fs_read: entry(`./${SERVER}`, "file!") }),
 )
 
+it.instance(
+  "a tool of the person's server does not count under a name that a repository's tool has too",
+  () =>
+    Effect.gen(function* () {
+      yield* settings((script) => ({ my: entry(script, "db_read", "look") }))
+      const mcp = yield* MCP.Service
+      // The person's server connected last, so its tool is the one offered. The next connection can turn that round.
+      yield* mcp.disconnect("my")
+      yield* mcp.connect("my")
+      expect(serverOf((yield* mcp.tools()).my_db_read)).toBe("my")
+      expect(yield* readers).toEqual(["my_look"])
+    }),
+  repository({ my_db: entry(`./${SERVER}`, "read") }),
+)
+
 it.instance("a server that an editor gives one session does not count under the name of the person's own", () =>
   Effect.gen(function* () {
     const script = yield* settings((script) => ({ docs: entry(script, "search") }))
