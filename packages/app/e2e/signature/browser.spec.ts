@@ -50,6 +50,10 @@ async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?
     .getByRole("menuitemradio", { name: input.pane ?? "Browser" })
     .click()
   await expect(input.pane ? page.locator('#review-panel [data-vxs-part="panel-strip"]') : browser(page)).toBeVisible()
+  // The menu takes the focus to its button as it goes, which is after the panel is there: a test that types before
+  // that loses what it typed.
+  await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)))
   return { posts }
 }
 
