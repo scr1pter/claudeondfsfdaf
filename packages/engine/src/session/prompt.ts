@@ -33,6 +33,7 @@ import { reviewRequestProjection } from "./review-request-size"
 import { type Tool as AITool, tool, jsonSchema, asSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { SessionContextBreakdown } from "./context-breakdown"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
@@ -89,6 +90,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { eq } from "drizzle-orm"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionReminders } from "./reminders"
+import { UndoNotes } from "./undo-notes"
 import { Plan } from "@vectordevai/core/session/plan"
 import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
@@ -115,6 +117,7 @@ import { holdbackText } from "@vectordevai/core/review/holdback"
 import { holdsBack } from "@vectordevai/core/review/permission"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrLog } from "@/zdr/log"
 import { ZdrState } from "@/zdr/state"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Git } from "@/git"
@@ -474,6 +477,7 @@ const layer = Layer.effect(
     const freeCredentials = yield* FreeModels.CredentialsService
     const processor = yield* SessionProcessor.Service
     const compaction = yield* SessionCompaction.Service
+    const breakdown = yield* SessionContextBreakdown.Service
     const plugin = yield* Plugin.Service
     const commands = yield* Command.Service
     const config = yield* Config.Service
@@ -655,7 +659,11 @@ const layer = Layer.effect(
             : ReviewMcp.restrictedFamily(session, sessions.get).pipe(
                 Effect.andThen((restricted) =>
                   TaskPlace.within(sessionID)(
-                    restricted ? Effect.provideService(effect, ReviewMcp.Restricted, true) : effect,
+                    restricted
+                      ? Effect.provideService(effect, ReviewMcp.Restricted, true)
+                      : Effect.flatMap(rootSession(session), (root) =>
+                          Effect.provideService(effect, MCP.ForSession, root.id),
+                        ),
                   ),
                 ),
               ),
@@ -1836,7 +1844,9 @@ const layer = Layer.effect(
       modelID: ModelV2.ID,
       sessionID: SessionID,
     ) {
-      const exit = yield* provider.getModel(providerID, modelID).pipe(Effect.exit)
+      const exit = yield* provider
+        .getModel(providerID, modelID)
+        .pipe(Effect.tapError(ZdrLog.notOffered(provider, { sessionID })), Effect.exit)
       if (Exit.isSuccess(exit)) return exit.value
       const err = Cause.squash(exit.cause)
       if (Provider.ModelNotFoundError.isInstance(err))
@@ -1998,7 +2008,12 @@ const layer = Layer.effect(
         // A change to a plan and its discard call no model, so no route has to be allowed for them.
         const records = PlanMessage.records(PlanMessage.opOf(input.parts), input.noReply)
         if (refused && !refused.decision.allowed && !records) {
-          const message = ZdrCopy.message(refused.decision.refusal, yield* zdrContext(provider, refused.item))
+          const context = yield* zdrContext(provider, refused.item)
+          const message = ZdrCopy.message(refused.decision.refusal, context)
+          yield* ZdrLog.refusedModel(provider, refused.item, {
+            refusal: refused.decision.refusal,
+            session: { sessionID: input.sessionID, agent: ag.name },
+          })
           yield* events.publish(Session.Event.Error, {
             sessionID: input.sessionID,
             error: new NamedError.Unknown({ message }).toObject(),
@@ -2666,13 +2681,24 @@ const layer = Layer.effect(
       const recovered = human
         ? yield* SubagentLifecycle.recover(sessions, database, input.sessionID, messageID).pipe(Effect.orDie)
         : []
+      // What the user undid in the Changes view since the last message, which the model otherwise knows nothing of.
+      const undone = human ? UndoNotes.take(input.sessionID) : []
       // Reports recovered after a restart precede the actual human text in the same input; they cannot become
       // a newer synthetic user turn or start model execution on their own. A message refused before it was saved, such
       // as a guest's to a model that may train, gives their claims back.
       const message = yield* createUserMessage(
-        { ...input, messageID, parts: [...recovered, ...input.parts] },
+        {
+          ...input,
+          messageID,
+          parts: [
+            ...recovered,
+            ...input.parts,
+            ...(undone.length > 0 ? [{ type: "text" as const, synthetic: true, text: UndoNotes.render(undone) }] : []),
+          ],
+        },
         options,
       ).pipe(
+        Effect.onError(() => Effect.sync(() => undone.forEach((note) => UndoNotes.add([input.sessionID], note)))),
         Effect.onError(() =>
           SubagentLifecycle.releaseNotifications(
             sessions,
@@ -3458,8 +3484,8 @@ const layer = Layer.effect(
             )
           }
         }
-        // What the request carries out of the brain, for Vector Local's network log; counted only while it is on.
-        const carried = Egress.policy().enabled
+        // What the request carries out of the brain, for the network log; counted only while one is kept.
+        const carried = Egress.recording()
           ? carriedOf(msgs, personal, personal && audience === "owner", learned.length + screened.length)
           : undefined
         // What this agent may launch here: a general or specialist turned off is missing from the list, Plan mode or a
@@ -3939,6 +3965,19 @@ const layer = Layer.effect(
             ...(session.internal === "brain.distill" ? { purpose: "brain" as const } : {}),
             ...(pinnedReview ? { pinnedContext: true as const } : {}),
             answering: () => Deferred.doneUnsafe(answering, Effect.succeed(true)),
+            prepared: (request) =>
+              breakdown.record({
+                sessionID,
+                messageID: handle.message.id,
+                model,
+                request,
+                entries: warm?.system ?? system,
+                history:
+                  stepAgent.name === "autocomplete"
+                    ? history.filter((message) => message.info.role === "user").slice(-1)
+                    : history,
+                dropMedia,
+              }),
             // The digest in the system prompt carries the owner's rules, MEMORY.md and pinned entries too.
             carried: carried && { ...carried, personal: carried.personal + snapshot.personal },
           })
@@ -5137,7 +5176,12 @@ const layer = Layer.effect(
           ? yield* provider.zdrRefusal(taskModel.providerID, taskModel.modelID)
           : undefined
         if (kept) {
-          const message = ZdrCopy.message(kept, yield* zdrContext(provider, taskModel))
+          const context = yield* zdrContext(provider, taskModel)
+          const message = ZdrCopy.message(kept, context)
+          yield* ZdrLog.refusedModel(provider, taskModel, {
+            refusal: kept,
+            session: { sessionID: input.sessionID, agent: agent.name },
+          })
           yield* events.publish(Session.Event.Error, {
             sessionID: input.sessionID,
             error: new NamedError.Unknown({ message }).toObject(),
@@ -6225,6 +6269,7 @@ export const node = LayerNode.make({
     FreeModels.credentialsNode,
     SessionProcessor.node,
     SessionCompaction.node,
+    SessionContextBreakdown.node,
     Plugin.node,
     Command.node,
     Config.node,

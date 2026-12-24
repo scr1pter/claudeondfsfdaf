@@ -595,6 +595,7 @@ test.describe("the Help drawer", () => {
     unreadable: [],
     legacy: [],
     review: { privacy: "standard", attested: [] },
+    log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
     models: [],
   })
   const noteQuestions = async (page: Page) => {

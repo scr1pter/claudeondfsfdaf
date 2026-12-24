@@ -104,10 +104,12 @@ const layer = Layer.effect(
     // it itself, possibly a moment from now; writing here as well could put an older status back over the one it
     // writes.
     const settleIdle = Effect.fnUntraced(function* (sessionID: SessionID) {
+      const info = yield* sessions.get(sessionID).pipe(Effect.option)
+      // Stop can still name a session that was deleted. Announcing it idle has every client read it again, for a 404.
+      if (Option.isNone(info) && (yield* status.get(sessionID)).type === "idle") return
       yield* status.set(sessionID, { type: "idle" })
       // While Vector goes away, TaskRecovery owns the record (D.3).
       if (disposing(yield* InstanceState.directory)) return
-      const info = yield* sessions.get(sessionID).pipe(Effect.option)
       if (
         yield* Option.isSome(info)
           ? TaskJobs.atLauncher(info.value)(background.get(sessionID))

@@ -309,6 +309,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector åbnede login-siden i din browser. Når du har godkendt, går browseren til en side, der ikke indlæses, fordi Vectors motor kører på en anden computer. Kopiér hele adressen på den side fra adresselinjen, og indsæt den her.",
   "mcp.signIn.field": "Adressen på siden, der ikke blev indlæst",
+  "mcp.signIn.noBrowser":
+    "Vector kunne ikke åbne en browser. Åbn dette link på denne computer for at logge ind: {{url}}",
+  "mcp.signIn.open": "Åbn login-siden",
   "mcp.signIn.openAgain": "Åbn login-siden igen",
   "mcp.signIn.finish": "Afslut login",
   "mcp.signIn.problem.invalid": "Det er ikke en webadresse. Indsæt hele adressen fra browserens adresselinje.",

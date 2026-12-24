@@ -2,6 +2,7 @@ import { describe, expect, jest, mock, spyOn, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
 import { parseBrowserAgentInput } from "./browser-bridge-input"
 import { hasNativeView } from "./native-views"
+import { drawn } from "./browser-page"
 
 // The agent browser's hosting, tabs, request log, settling and navigation rules, against a stand-in for Electron's
 // windows, views, pages and sessions. What only a real Electron run shows (a page painting and being captured in the
@@ -98,6 +99,8 @@ class FakeContents extends Emitter {
   /** What the page's own world hands back when Vector drains its issues and dialogs. */
   drain: unknown
   readonly inputs: { type: string; keyCode?: string; modifiers?: string[] }[] = []
+  /** Whether Chromium draws the page while no focus emulation tells it so; undefined where a test does not care. */
+  drawn?: boolean
   readonly navigationHistory = {
     canGoBack: () => this.index > 0,
     canGoForward: () => this.index < this.history.length - 1,
@@ -197,8 +200,13 @@ class FakeContents extends Emitter {
     if (code.includes("const issues = window.__vectorAgentIssues")) return this.drain
     return undefined
   }
-  async executeJavaScriptInIsolatedWorld() {
-    return undefined
+  async executeJavaScriptInIsolatedWorld(_world: number, scripts: { code: string }[]) {
+    if (!scripts[0]!.code.startsWith(`(${drawn.toString()})`) || this.drawn === undefined) return undefined
+    return this.drawn || this.emulated()
+  }
+  emulated() {
+    const last = this.debugger.sent.findLast((item) => item.method === "Emulation.setFocusEmulationEnabled")
+    return (last?.params as { enabled?: boolean } | undefined)?.enabled === true
   }
 }
 
@@ -333,6 +341,71 @@ describe("hosting the agent browser", () => {
     // The park window lives only while it holds a view.
     await run({ contextId: "ses_park", command: "closeBrowser" })
     expect(host.destroyed).toBe(true)
+  })
+
+  test("a parked page the browser does not draw is told it is shown before input or a picture, until a Preview shows it", async () => {
+    await run({ contextId: "ses_drawn", command: "openUrl", url: "http://localhost:3000/" })
+    const contents = latest().webContents
+    contents.drawn = false
+    // Reading needs no picture of the page, so nothing is said to it.
+    await run({ contextId: "ses_drawn", command: "wait", milliseconds: 0 })
+    expect(contents.emulated()).toBe(false)
+    expect(await run({ contextId: "ses_drawn", command: "press", key: "Tab", settle: false })).toMatchObject({ ok: true })
+    expect(contents.emulated()).toBe(true)
+    expect(contents.inputs.map((input) => input.type)).toContain("keyDown")
+    expect((await run({ contextId: "ses_drawn", command: "takeScreenshot" })).screenshotDataUrl).toContain("base64,i")
+    // Once.
+    expect(contents.debugger.sent.filter((item) => item.method.startsWith("Emulation."))).toHaveLength(1)
+
+    const { event } = panel()
+    await run({ contextId: "ses_drawn", command: "attach", bounds: BOUNDS }, event)
+    expect(contents.emulated()).toBe(false)
+    await run({ contextId: "ses_drawn", command: "closeBrowser" })
+  })
+
+  test("a page that stays undrawn fails input, a scroll and a screenshot with the reason, and is sent nothing", async () => {
+    await run({ contextId: "ses_undrawn", command: "openUrl", url: "http://localhost:3000/" })
+    const contents = latest().webContents
+    contents.drawn = false
+    contents.debugger.sendCommand = async () => {
+      throw new Error("Not supported")
+    }
+    for (const input of [
+      { command: "click", selector: "#pay" },
+      { command: "press", key: "Enter" },
+      { command: "type", selector: "#q", text: "x" },
+      { command: "hover", selector: "#pay" },
+      { command: "scroll", deltaY: 400 },
+      { command: "takeScreenshot" },
+    ] as const)
+      expect({ input, report: await run({ contextId: "ses_undrawn", settle: false, ...input }) }).toMatchObject({
+        input,
+        report: { ok: false, error: agent.UNDRAWN, screenshotDataUrl: "" },
+      })
+    expect(contents.inputs).toEqual([])
+    await run({ contextId: "ses_undrawn", command: "closeBrowser" })
+  })
+
+  test("a page that moves while the browser starts to draw it is not acted on under the old page's approval", async () => {
+    await run({ contextId: "ses_moved", command: "openUrl", url: "http://localhost:3000/" })
+    const contents = latest().webContents
+    contents.drawn = false
+    const send = contents.debugger.sendCommand.bind(contents.debugger)
+    contents.debugger.sendCommand = async (method, params) => {
+      if (method.startsWith("Emulation.")) await contents.loadURL("http://localhost:4000/")
+      return send(method, params)
+    }
+    const report = await run({
+      contextId: "ses_moved",
+      command: "press",
+      key: "Enter",
+      expectOrigin: "http://localhost:3000",
+      settle: false,
+    })
+    expect(report.ok).toBe(false)
+    expect(report.error).toStartWith("The page changed to http://localhost:4000")
+    expect(contents.inputs).toEqual([])
+    await run({ contextId: "ses_moved", command: "closeBrowser" })
   })
 
   test("a Preview with no size yet leaves the page parked until it measures, and is told what the page shows", async () => {
@@ -732,11 +805,12 @@ describe("tabs", () => {
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
-  // Every page script answers as a field that took the focus and kept it.
+  // Every page script answers as a field that took the focus and kept it, in a page the browser draws.
   // The field is looked at, then focused; from then on each script asks whether the focus moved, and it did not.
   const typable = (page: FakeContents, at: (inputs: number) => unknown = () => {}) => {
     const asked = { count: 0 }
-    page.executeJavaScriptInIsolatedWorld = (async () => {
+    page.executeJavaScriptInIsolatedWorld = (async (_world: number, scripts: { code: string }[]) => {
+      if (scripts[0]!.code.startsWith(`(${drawn.toString()})`)) return true
       asked.count++
       await at(page.inputs.length)
       return asked.count <= 2 ? { ok: true } : false

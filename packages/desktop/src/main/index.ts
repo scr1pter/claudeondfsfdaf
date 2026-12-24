@@ -63,7 +63,7 @@ import {
   watchFirstRun,
 } from "./local-mode"
 import type { WaitingAuthority } from "./local-certificates"
-import { readDesktopLocal } from "./local-policy"
+import { readDesktopLocal, readDesktopZdr } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
@@ -636,6 +636,7 @@ const main = Effect.gen(function* () {
     const local = connectDesktopLocal({
       engine: { url, password },
       own: () => readDesktopLocal(app.getPath("userData")),
+      zdr: () => readDesktopZdr(app.getPath("userData")),
       changed: () => {
         chromium.apply()
         void wslServers.applyLocalPolicy().catch((error) => logger.error("could not stop WSL for Vector Local", error))

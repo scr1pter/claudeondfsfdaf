@@ -34,6 +34,7 @@ import { write } from "./logging"
 import { listReports, reportStatuses, sendBugReport } from "./bug-report"
 import { REMOTE_STARTING, refreshEverywhereJobs, remoteLink, remoteNotify } from "./remote-runtime"
 import { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import { READ_EVERYWHERE_PREFERENCES, updateEverywherePreferences } from "./everywhere-preference-control"
 import { broadcastRendererStatus } from "./renderer-status"
 import type { SidecarListener } from "./server"
@@ -100,7 +101,7 @@ import { createUpdaterSubscriptions } from "./updater-subscriptions"
 import { inspectAgentTask, listAgentTasks, messageAgentTask, stopAgentTask, type TaskScope } from "./agent-task-board"
 import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
-import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
+import { readBrowserAgentLogs, runBrowserAgent, runPreviewInspect } from "./browser-agent"
 import { browserSites, clearBrowserData, setRememberSignIns } from "./browser-data"
 import { clearWithImported, registerSigninImport } from "./cookie-import/electron"
 import {
@@ -668,6 +669,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("browser-data-remember", (_event: IpcMainInvokeEvent, remember: boolean) => setRememberSignIns(remember))
   handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>
     readBrowserAgentLogs(contextId, tabId),
+  )
+  handle("preview-inspect-command", (event: IpcMainInvokeEvent, input: PreviewReport.Input) =>
+    runPreviewInspect(event, input),
   )
   handle("agent-task-prepare", (_event: IpcMainInvokeEvent, root: string, task: string) => prepareAgentTask(root, task))
   handle(

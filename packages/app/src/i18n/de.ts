@@ -297,6 +297,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector hat die Anmeldeseite in Ihrem Browser geöffnet. Nach Ihrer Zustimmung wechselt der Browser zu einer Seite, die nicht lädt, weil die Engine von Vector auf einem anderen Computer läuft. Kopieren Sie die vollständige Adresse dieser Seite aus der Adressleiste und fügen Sie sie hier ein.",
   "mcp.signIn.field": "Adresse der Seite, die nicht geladen wurde",
+  "mcp.signIn.noBrowser":
+    "Vector konnte keinen Browser öffnen. Öffnen Sie diesen Link auf diesem Computer, um sich anzumelden: {{url}}",
+  "mcp.signIn.open": "Anmeldeseite öffnen",
   "mcp.signIn.openAgain": "Anmeldeseite erneut öffnen",
   "mcp.signIn.finish": "Anmeldung abschließen",
   "mcp.signIn.problem.invalid":

@@ -13,6 +13,8 @@ import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
+import { V2Transcript } from "@/session/v2-transcript"
+import { NotFoundError } from "@/storage/storage"
 import { PlanMessage } from "@/session/plan-message"
 import { PlanSummary } from "@/session/plan-summary"
 import { SessionPrompt } from "@/session/prompt"
@@ -22,6 +24,7 @@ import { SessionRunState } from "@/session/run-state"
 import { SessionStatus } from "@/session/status"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { SessionSummary } from "@/session/summary"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { Todo } from "@/session/todo"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { ModelV2 } from "@vectordevai/core/model"
@@ -93,6 +96,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const permissionSvc = yield* Permission.Service
     const statusSvc = yield* SessionStatus.Service
     const todoSvc = yield* Todo.Service
+    const breakdown = yield* SessionContextBreakdown.Service
     const summary = yield* SessionSummary.Service
     const events = yield* EventV2Bridge.Service
     const provider = yield* Provider.Service
@@ -177,6 +181,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* todoSvc.get(ctx.params.sessionID)
     })
 
+    const context = Effect.fn("SessionHttpApi.context")(function* (ctx: { params: { sessionID: SessionID } }) {
+      const info = yield* breakdown.get(yield* requireSession(ctx.params.sessionID))
+      return (yield* RequestOwner.owner) ? info : SessionContextBreakdown.forGuest(info)
+    })
+
     const diff = Effect.fn("SessionHttpApi.diff")(function* (ctx: {
       params: { sessionID: SessionID }
       query: typeof DiffQuery.Type
@@ -198,14 +207,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           catch: () => new HttpApiError.BadRequest({}),
         })
       }
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       if (ctx.query.limit === undefined || ctx.query.limit === 0) {
-        return yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+        const classic = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+        return yield* V2Transcript.all(info, classic)
       }
 
       const page = yield* SessionError.mapStorageNotFound(
-        MessageV2.page({
-          sessionID: ctx.params.sessionID,
+        V2Transcript.page({
+          session: info,
           limit: ctx.query.limit,
           before: ctx.query.before,
         }),
@@ -230,9 +240,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const message = Effect.fn("SessionHttpApi.message")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       return yield* SessionError.mapStorageNotFound(
-        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }),
+        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }).pipe(
+          Effect.catchIf(NotFoundError.isInstance, (error) =>
+            V2Transcript.get(info, ctx.params.messageID).pipe(
+              Effect.flatMap((found) => (found ? Effect.succeed(found) : Effect.fail(error))),
+            ),
+          ),
+        ),
       )
     })
 
@@ -360,6 +376,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // A fork copies the history, a guest's messages included, so it keeps the source's guest mark (FreeModelGuests).
       if (yield* guests.marked(ctx.params.sessionID)) yield* guests.mark(forked.id)
       yield* SessionAudienceHttp.admit(forked.id, yield* RequestOwner.owner)
+      yield* breakdown.copy({ from: ctx.params.sessionID, to: forked.id })
       return forked
     })
 
@@ -406,8 +423,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       // A share link stores the conversation on Vector's servers, so none is made while zero data retention is on or
       // for a conversation that has sent under it.
-      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata))
+      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata)) {
+        PublicSessionShare.refusedShare(info.id)
         return yield* new InvalidRequestError({ message: ZdrCopy.SHARE, kind: "SharingUnavailable" })
+      }
       if (!ShareNext.enabled((yield* config.get()).share)) {
         return yield* new InvalidRequestError({ message: ShareNext.disabledReason(), kind: "SharingUnavailable" })
       }
@@ -417,8 +436,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     // Sending a share's updates stores the conversation on Vector's servers too.
     const shareFlush = Effect.fn("SessionHttpApi.shareFlush")(function* (ctx: { params: { sessionID: SessionID } }) {
       const info = yield* session.get(ctx.params.sessionID).pipe(Effect.option)
-      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata)))
+      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata))) {
+        PublicSessionShare.refusedShare(ctx.params.sessionID)
         return yield* new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
+      }
       return yield* publicSharing.flush(ctx.params.sessionID)
     })
 
@@ -792,6 +813,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("get", get)
       .handle("children", children)
       .handle("todo", todo)
+      .handle("context", context)
       .handle("diff", diff)
       .handle("messages", messages)
       .handle("message", message)

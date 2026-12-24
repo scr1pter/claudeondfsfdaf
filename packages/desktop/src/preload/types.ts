@@ -4,6 +4,7 @@ import type { RemoteReviewAsk } from "../../../app/src/context/remote-review-ask
 import type { VectorAccountPlatform } from "@vectordevai/app/vector-account"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { WslServersPlatform } from "@vectordevai/app/wsl/types"
 import type { UpdaterState } from "@vectordevai/app/updater"
 import type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
@@ -1114,6 +1115,9 @@ export type ElectronAPI = {
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
+  /** Preview's own tools for the page it shows: picking an element, and the page's errors. */
+  previewInspect: (input: PreviewReport.Input) => Promise<PreviewReport.Result>
+  onPreviewInspect: (cb: (event: PreviewReport.Event) => void) => () => void
   /** The browser in a window of its own, and the chat card over the page in the full view. */
   browserWindow: {
     open: (input: { contextId: string; route: string }) => Promise<void>

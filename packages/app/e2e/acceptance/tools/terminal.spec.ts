@@ -88,7 +88,8 @@ test("the terminal panel runs what the user types, and its tabs open, rename and
     .getByRole("tab", { name: /Terminal 2/ })
     .getByText("Terminal 2")
     .dblclick()
-  const input = panel.locator('[data-slot="tabs-trigger-wrapper"] input[type="text"]')
+  // The name's field covers the tab, beside the wrapper that holds the tab's button.
+  const input = panel.locator('input[type="text"]')
   await expect(input).toBeFocused()
   await input.fill("Logs")
   await input.press("Enter")

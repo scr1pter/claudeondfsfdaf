@@ -548,7 +548,17 @@
       "patch": {
         "tags": ["global"],
         "operationId": "global.config.update",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "reset",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["compaction.max_context"]
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successfully updated global config",
@@ -6211,6 +6221,214 @@
         ]
       }
     },
+    "/file/undo": {
+      "post": {
+        "tags": ["file"],
+        "operationId": "file.undo",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Block undone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUndoResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "FileUndoError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FileUndoError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.",
+        "summary": "Undo a block of a change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "description": "The path the diff names: relative to the repository's root"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": ["git", "branch", "turn"]
+                  },
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^ses"
+                  },
+                  "messageID": {
+                    "type": "string",
+                    "pattern": "^msg"
+                  },
+                  "block": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "description": "First line of the block in the version the file is compared with"
+                      },
+                      "before": {
+                        "type": "string"
+                      },
+                      "after": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["line", "before", "after"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["file", "source", "block"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.file.undo({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/file/undo/restore": {
+      "post": {
+        "tags": ["file"],
+        "operationId": "file.undoRestore",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Block put back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUndoRestoreResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "FileUndoError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FileUndoError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.",
+        "summary": "Put an undone block back",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id", "file"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.file.undoRestore({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/file/status": {
       "get": {
         "tags": ["file"],
@@ -7046,6 +7264,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -7084,7 +7311,7 @@
             }
           }
         },
-        "description": "Get a list of all available commands in the Vector system.",
+        "description": "Get a list of all available commands in the Vector system. With a session ID, the owner also gets the prompts of the MCP servers added for that session alone.",
         "summary": "List commands",
         "x-codeSamples": [
           {
@@ -8135,11 +8362,35 @@
               ]
             },
             "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
+            },
+            "required": false
+          },
+          {
+            "name": "kept",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
           "200": {
-            "description": "The network log in memory, oldest first",
+            "description": "The network log's latest requests, oldest first",
             "content": {
               "application/json": {
                 "schema": {
@@ -8147,7 +8398,7 @@
                   "items": {
                     "$ref": "#/components/schemas/EgressEvent"
                   },
-                  "description": "The network log in memory, oldest first"
+                  "description": "The network log's latest requests, oldest first"
                 }
               }
             }
@@ -8173,7 +8424,7 @@
             }
           }
         },
-        "description": "The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.",
+        "description": "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.",
         "summary": "List what Vector sent",
         "x-codeSamples": [
           {
@@ -8315,7 +8566,7 @@
             }
           }
         },
-        "description": "Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
+        "description": "While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
         "summary": "Summarize what Vector sent",
         "x-codeSamples": [
           {
@@ -8376,6 +8627,14 @@
                   "enum": ["true", "false"]
                 }
               ]
+            },
+            "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
             },
             "required": false
           },
@@ -8486,7 +8745,7 @@
             }
           }
         },
-        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.",
+        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.",
         "summary": "Add events to the network log",
         "requestBody": {
           "content": {
@@ -9329,7 +9588,7 @@
             }
           }
         },
-        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system.",
+        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.",
         "summary": "Add MCP server",
         "requestBody": {
           "content": {
@@ -9355,6 +9614,10 @@
                     "additionalProperties": {
                       "type": "string"
                     }
+                  },
+                  "sessionID": {
+                    "type": "string",
+                    "pattern": "^ses"
                   }
                 },
                 "required": ["name", "config"],
@@ -9946,6 +10209,15 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "sessionID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -9999,7 +10271,7 @@
             }
           }
         },
-        "description": "Disconnect and remove a dynamically added Model Context Protocol (MCP) server.",
+        "description": "Disconnect and remove a dynamically added Model Context Protocol (MCP) server. A server added for one session takes that session's ID.",
         "summary": "Remove MCP server",
         "x-codeSamples": [
           {
@@ -16976,6 +17248,10 @@
                     },
                     "required": ["rows", "cols"],
                     "additionalProperties": false
+                  },
+                  "dismissedFailure": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   }
                 },
                 "additionalProperties": false
@@ -17069,6 +17345,89 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.pty.remove({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/pty/{ptyID}/failure": {
+      "get": {
+        "tags": ["pty"],
+        "operationId": "pty.failure",
+        "parameters": [
+          {
+            "name": "ptyID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^pty"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Failed command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyFailureOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PtyNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyNotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.",
+        "summary": "Get a terminal's failed command",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.pty.failure({\n  ...\n})"
           }
         ]
       }
@@ -20418,6 +20777,96 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.todo({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/context": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.context",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the session's context is made of",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionContext"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.",
+        "summary": "Get session context",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.context({\n  ...\n})"
           }
         ]
       }
@@ -31259,7 +31708,7 @@
             }
           }
         },
-        "description": "Update the title or viewport size of one PTY session.",
+        "description": "Update the title or viewport size of one PTY session, or dismiss its failed command.",
         "summary": "Update PTY session",
         "requestBody": {
           "content": {
@@ -31284,6 +31733,10 @@
                     },
                     "required": ["rows", "cols"],
                     "additionalProperties": false
+                  },
+                  "dismissedFailure": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   }
                 },
                 "additionalProperties": false
@@ -31384,6 +31837,113 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.v2.pty.remove({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/api/pty/{ptyID}/failure": {
+      "get": {
+        "tags": ["pty"],
+        "operationId": "v2.pty.failure",
+        "parameters": [
+          {
+            "name": "ptyID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^pty"
+            },
+            "required": true
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "directory": {
+                  "type": "string"
+                },
+                "workspace": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "required": false,
+            "style": "deepObject",
+            "explode": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "location": {
+                      "$ref": "#/components/schemas/LocationInfo"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/PtyFailureOutput"
+                    }
+                  },
+                  "required": ["location", "data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PtyNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PtyNotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.",
+        "summary": "Get a terminal's failed command",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.v2.pty.failure({\n  ...\n})"
           }
         ]
       }
@@ -34772,6 +35332,26 @@
         "required": ["kind", "sessionID"],
         "additionalProperties": false
       },
+      "PtyFailure": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          }
+        },
+        "required": ["id", "command", "cwd", "exitCode"],
+        "additionalProperties": false
+      },
       "Pty": {
         "type": "object",
         "properties": {
@@ -34808,6 +35388,9 @@
           },
           "owner": {
             "$ref": "#/components/schemas/PtyOwner"
+          },
+          "failure": {
+            "$ref": "#/components/schemas/PtyFailure"
           }
         },
         "required": ["id", "title", "command", "args", "cwd", "status", "pid"],
@@ -42051,6 +42634,9 @@
           },
           "zeroDataRetention": {
             "type": "boolean"
+          },
+          "sessionContext": {
+            "type": "boolean"
           }
         },
         "required": ["backgroundSubagents"],
@@ -42907,6 +43493,58 @@
           }
         },
         "required": ["path", "bytes"],
+        "additionalProperties": false
+      },
+      "FileUndoResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string",
+            "enum": ["block", "file-removed", "file-restored"]
+          }
+        },
+        "required": ["id", "file", "change"],
+        "additionalProperties": false
+      },
+      "FileUndoError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["FileUndoError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": ["busy", "changed", "unsupported", "read-only", "too-large", "expired", "failed"]
+              }
+            },
+            "required": ["message", "reason"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "FileUndoRestoreResult": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": ["file"],
         "additionalProperties": false
       },
       "File": {
@@ -43955,6 +44593,10 @@
         "required": ["name", "data"],
         "additionalProperties": false
       },
+      "EgressSetting": {
+        "type": "string",
+        "enum": ["local", "zdr"]
+      },
       "EgressClass": {
         "type": "string",
         "enum": ["this-computer", "your-network", "listed", "internet"]
@@ -43989,7 +44631,8 @@
           "private-destination",
           "web-port",
           "proxy-environment",
-          "window-rule"
+          "window-rule",
+          "zero-data-retention"
         ]
       },
       "EgressCarried": {
@@ -44009,6 +44652,33 @@
           }
         },
         "required": ["personal", "documents", "repository"],
+        "additionalProperties": false
+      },
+      "EgressZdrRule": {
+        "type": "string",
+        "enum": ["agreement", "this-computer", "refused", "web-allowed", "not-a-model-call", "unchecked", "unlabelled"]
+      },
+      "EgressZdr": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": ["allow", "block"]
+          },
+          "rule": {
+            "$ref": "#/components/schemas/EgressZdrRule"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refusal": {
+            "type": "string"
+          },
+          "agreement": {
+            "type": "string"
+          }
+        },
+        "required": ["decision", "rule", "reason"],
         "additionalProperties": false
       },
       "EgressEvent": {
@@ -44071,6 +44741,21 @@
           "resource": {
             "type": "string",
             "enum": ["page", "subresource"]
+          },
+          "zdr": {
+            "$ref": "#/components/schemas/EgressZdr"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EgressSetting"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
           }
         },
         "required": [
@@ -47609,6 +48294,32 @@
         "required": ["_tag", "ptyID", "message"],
         "additionalProperties": false
       },
+      "PtyFailureOutput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "exitCode": {
+            "type": "integer"
+          },
+          "output": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "command", "cwd", "exitCode", "output", "truncated"],
+        "additionalProperties": false
+      },
       "PtyForbiddenError": {
         "type": "object",
         "properties": {
@@ -48429,6 +49140,153 @@
           }
         },
         "required": ["id", "slug", "projectID", "directory", "title", "version", "time"],
+        "additionalProperties": false
+      },
+      "SessionContextItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "An MCP server's name, a skill's name, or a rules file's path, relative to the project when it is inside it"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tools": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["name", "tokens"],
+        "additionalProperties": false
+      },
+      "SessionContextGroup": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "system",
+              "rules",
+              "memory",
+              "skills",
+              "tools",
+              "mcp",
+              "unmeasured",
+              "summary",
+              "prompts",
+              "replies",
+              "results",
+              "files",
+              "notes",
+              "reply"
+            ]
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tools": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextItem"
+            }
+          }
+        },
+        "required": ["key", "tokens"],
+        "additionalProperties": false
+      },
+      "SessionContext": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["empty", "measured", "estimated"],
+            "description": "empty: no model has answered yet. measured: the parts add up to the tokens the provider reported for the last request and its reply. estimated: the history was compacted since, so the total is an estimate too."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tokens of the context in use"
+          },
+          "input": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tokens of the last request, cached ones included"
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compact": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reserved": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tokens of the window that auto-compact keeps free"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "last": {
+                "type": "number"
+              }
+            },
+            "required": ["auto", "reserved"],
+            "additionalProperties": false
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextGroup"
+            }
+          },
+          "last": {
+            "type": "object",
+            "properties": {
+              "messageID": {
+                "type": "string"
+              },
+              "providerID": {
+                "type": "string"
+              },
+              "modelID": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "time": {
+                "type": "number"
+              }
+            },
+            "required": ["messageID", "providerID", "modelID", "agent", "time"],
+            "additionalProperties": false
+          },
+          "codium": {
+            "type": "boolean",
+            "description": "Vector Codium answered it, whose usage is shown in percent only"
+          }
+        },
+        "required": ["state", "tokens", "input", "compact", "groups", "codium"],
         "additionalProperties": false
       },
       "SessionBusyError": {
@@ -50409,6 +51267,22 @@
             "items": {
               "$ref": "#/components/schemas/ZdrModel"
             }
+          },
+          "log": {
+            "type": "object",
+            "properties": {
+              "directory": {
+                "type": "string"
+              },
+              "retain_days": {
+                "type": "number"
+              },
+              "problem": {
+                "type": "string"
+              }
+            },
+            "required": ["directory", "retain_days"],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -50422,7 +51296,8 @@
           "unreadable",
           "legacy",
           "review",
-          "models"
+          "models",
+          "log"
         ],
         "additionalProperties": false
       },

@@ -291,6 +291,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector a ouvert la page de connexion dans votre navigateur. Après votre accord, le navigateur affiche une page qui ne se charge pas, car le moteur de Vector tourne sur un autre ordinateur. Copiez l'adresse complète de cette page depuis la barre d'adresse et collez-la ici.",
   "mcp.signIn.field": "Adresse de la page qui ne s'est pas chargée",
+  "mcp.signIn.noBrowser":
+    "Vector n'a pas pu ouvrir de navigateur. Ouvrez ce lien sur cet ordinateur pour vous connecter : {{url}}",
+  "mcp.signIn.open": "Ouvrir la page de connexion",
   "mcp.signIn.openAgain": "Rouvrir la page de connexion",
   "mcp.signIn.finish": "Terminer la connexion",
   "mcp.signIn.problem.invalid":

@@ -290,6 +290,9 @@ export const dict = {
   "mcp.signIn.steps":
     "O Vector abriu a página de login no seu navegador. Depois que você aprovar, o navegador vai para uma página que não carrega, porque o motor do Vector roda em outro computador. Copie o endereço completo dessa página na barra de endereços e cole aqui.",
   "mcp.signIn.field": "Endereço da página que não carregou",
+  "mcp.signIn.noBrowser":
+    "O Vector não conseguiu abrir um navegador. Abra este link neste computador para fazer login: {{url}}",
+  "mcp.signIn.open": "Abrir a página de login",
   "mcp.signIn.openAgain": "Abrir a página de login de novo",
   "mcp.signIn.finish": "Concluir login",
   "mcp.signIn.problem.invalid":

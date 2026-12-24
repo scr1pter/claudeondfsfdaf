@@ -44,6 +44,7 @@ import {
   type WorkflowOpenDetail,
 } from "@/features/background-tasks/workflow-model"
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
+import { contextPopup } from "@/components/session/session-context-popup-state"
 
 export type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
@@ -550,15 +551,16 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const contextCmds = () => [
     contextCommand({
       id: "context.window.open",
-      title: "Open Context Window",
-      description: "Open only the session context window without switching to Codespace review.",
+      title: language.t("command.context.show"),
+      description: language.t("command.context.show.description"),
       slash: "context",
-      onSelect: () => {
-        view().reviewPanel.open("context-button")
-        layout.fileTree.close()
-        void tabs().open("context")
-        tabs().setActive("context")
-      },
+      // The palette goes as this opens, so the focus goes back to the message and not to the palette's own field.
+      onSelect: (source) =>
+        contextPopup.open(
+          source === "palette"
+            ? (document.querySelector<HTMLElement>('[data-component="prompt-input"]') ?? undefined)
+            : undefined,
+        ),
     }),
     contextCommand({
       id: "context.addSelection",

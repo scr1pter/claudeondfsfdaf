@@ -179,6 +179,22 @@ export const accept = Effect.fn("PromptTrust.accept")(function* (changed: readon
   })
 })
 
+/**
+ * Takes a saved workflow the owner installed into the baseline, by the SHA-256 of the content they confirmed rather than
+ * by what is on disk now: anything else at that path, before or after, is held like any other change. Before the first
+ * start has recorded anything there is nothing to do, since that start takes the folder as it is.
+ */
+export const acceptInstalled = Effect.fn("PromptTrust.acceptInstalled")(function* (installed: {
+  readonly path: string
+  readonly sha256: string
+}) {
+  if (!read()) return
+  yield* write((current) => ({
+    ...current,
+    files: { ...current.files, [path.resolve(installed.path)]: installed.sha256 },
+  }))
+})
+
 /** A config without its prompt-bearing keys, for a global config file whose keys are held. */
 export function strip<T extends object>(config: T): T {
   return Object.fromEntries(

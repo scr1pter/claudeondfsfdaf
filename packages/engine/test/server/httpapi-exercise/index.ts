@@ -853,6 +853,10 @@ const scenarios: Scenario[] = [
     .at((ctx) => ({ path: route("/pty/{ptyID}", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .json(404, object, "status"),
   http.protected
+    .get("/pty/{ptyID}/failure", "pty.failure")
+    .at((ctx) => ({ path: route("/pty/{ptyID}/failure", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
+    .status(404),
+  http.protected
     .get("/pty/{ptyID}/connect", "pty.connect")
     .at((ctx) => ({ path: route("/pty/{ptyID}/connect", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .status(404, undefined, "none"),
@@ -2210,6 +2214,13 @@ const scenarios: Scenario[] = [
     .at((ctx) => ({ path: route("/api/pty/{ptyID}", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .json(404, object, "status"),
   http.protected
+    .get("/api/pty/{ptyID}/failure", "v2.pty.failure")
+    .at((ctx) => ({
+      path: route("/api/pty/{ptyID}/failure", { ptyID: "pty_httpapi_missing" }),
+      headers: ctx.headers(),
+    }))
+    .json(404, object, "status"),
+  http.protected
     .post("/api/pty/{ptyID}/connect-token", "v2.pty.connectToken")
     .at((ctx) => ({
       path: route("/api/pty/{ptyID}/connect-token", { ptyID: "pty_httpapi_missing" }),
@@ -2702,6 +2713,19 @@ const scenarios: Scenario[] = [
     }))
     .json(200, (body, ctx) => {
       check(stable(body) === stable(ctx.state.todos), "todos should match seeded state")
+    }),
+  http.protected
+    .get("/session/{sessionID}/context", "session.context")
+    .seeded((ctx) => ctx.session({ title: "Context session" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/context", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.state === "empty" && body.tokens === 0, "a session no model answered has nothing to break down")
+      array(body.groups)
+      check(body.groups.length === 0, "an empty context has no groups")
     }),
   http.protected
     .get("/session/{sessionID}/diff", "session.diff")
