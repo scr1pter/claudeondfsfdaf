@@ -914,6 +914,7 @@ const lastAsked = new Map<string, Promise<boolean>>()
 
 // How often Stop was pressed in each session, which takes back a message that still waits for that answer.
 const stops = new Map<string, number>()
+export const stopsOf = (sessionID: string | undefined) => (sessionID ? (stops.get(sessionID) ?? 0) : 0)
 
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()

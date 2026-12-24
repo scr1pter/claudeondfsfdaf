@@ -60,7 +60,7 @@ import {
   setCursorPosition,
   setRangeEdge,
 } from "./prompt-input/editor-dom"
-import { createPromptAttachments } from "./prompt-input/attachments"
+import { createPromptAttachments, filesComing } from "./prompt-input/attachments"
 import { appendPromptText } from "./prompt-input/append-text"
 import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
@@ -87,6 +87,7 @@ import {
   rememberPaste,
   restorePastes,
   showZdrRefusal,
+  stopsOf,
   followBox,
   terminalBox,
   type FollowupDraft,
@@ -2251,6 +2252,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     readClipboardImage: platform.readClipboardImage,
     getPathForFile: platform.getPathForFile,
     onProse: (text) => setPasted({ text, name: pasteName(text), busy: false }),
+    refused: (why) => {
+      const files = early()?.files
+      if (!files) return false
+      files.why ??= why
+      return true
+    },
   })
   createEffect(() => {
     if (send.blank()) setPasted(undefined)
@@ -2537,8 +2544,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  // What waits for `props.chat`: the words, and whether they were a command and what they were allowed to do.
-  const [early, setEarly] = createSignal<{ words: Prompt; shell: boolean; access: ComposerMode; sessionID?: string }>()
+  // What waits for `props.chat`, or for `files` on their way into its box: the words, and whether they were a command and
+  // what they were allowed to do.
+  type Files = { box: ReturnType<typeof prompt.capture>; stops: number; why?: string }
+  const [early, setEarly] = createSignal<{
+    words: Prompt
+    shell: boolean
+    access: ComposerMode
+    sessionID?: string
+    files?: Files
+  }>()
+  const withoutFiles = (words: Prompt) => words.filter((part) => part.type !== "image")
   const sending = () =>
     !!early() ||
     waitingFirst() ||
@@ -2574,7 +2590,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const own = early()
     // A session that was deleted took its message box along.
     if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
-      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
+      showToast({
+        title: language.t("vxs.chatPlace.unsent"),
+        description: language.t(own.files ? "prompt.toast.filesComing.held" : "vxs.chatPlace.unsent.left"),
+      })
     if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
@@ -2582,7 +2601,34 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && waitingFirst()) return event.preventDefault()
     if (cloudWaits() || cloudSession(props.controls.session.id)) return event.preventDefault()
-    if (!needs && cloudPlace.chosen() && !send.blank()) {
+    // A picture alone can be the message, so an empty box waits too. A command takes no files along.
+    const files =
+      needs || early() || send.stopping() || store.mode === "shell" ? undefined : filesComing(prompt.capture())
+    if (files) {
+      event.preventDefault()
+      const held: Files = { box: prompt.capture(), stops: stopsOf(props.controls.session.id) }
+      const own = {
+        words: prompt.current(),
+        shell: false,
+        access: chips.access(),
+        sessionID: props.controls.session.id,
+        files: held,
+      }
+      setEarly(own)
+      return files.then((came) => {
+        if (composerGone.value || early() !== own) return
+        setEarly(undefined)
+        const stopped = stopsOf(own.sessionID) !== held.stops
+        if (came && !stopped) return handleSubmit(event, options)
+        showToast({
+          title: language.t("prompt.toast.filesComing.title"),
+          description: came
+            ? language.t("prompt.toast.filesComing.held")
+            : (held.why ?? language.t("prompt.toast.filesComing.missing")),
+        })
+      })
+    }
+    if (!needs && !early() && cloudPlace.chosen() && !send.blank()) {
       event.preventDefault()
       return sendToCloud()
     }
@@ -2629,11 +2675,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // Not the agent and the model: those are what the chat brings. It can bring Plan mode too, with a plan that waits
     // for its answer, so only a mode that allows more than the one at Send counts.
     const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
-    if (prompt.current() === own.words && chips.shell() === own.shell && allows <= 0) return
+    const now = prompt.current()
+    // The files that came are what it waits for.
+    const kept = own.files
+      ? prompt.capture() === own.files.box && same(withoutFiles(now), withoutFiles(own.words))
+      : now === own.words
+    if (kept && chips.shell() === own.shell && allows <= 0) return
     setEarly(undefined)
     showToast({
       title: language.t("vxs.chatPlace.unsent"),
-      description: language.t("vxs.chatPlace.unsent.changed"),
+      description: language.t(own.files ? "prompt.toast.filesComing.held" : "vxs.chatPlace.unsent.changed"),
     })
   })
 
