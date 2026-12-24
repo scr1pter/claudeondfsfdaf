@@ -11,6 +11,7 @@ import { produce } from "solid-js/store"
 import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
@@ -27,6 +28,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   const navigate = useNavigate()
   const sdk = useSDK()
   const sync = useSync()
+  const serverSync = useServerSync()
   const settings = useSettings()
   const tabs = useTabs()
   const dialog = useDialog()
@@ -48,6 +50,15 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     params.serverKey ? sessionHref(requireServerKey(params.serverKey), id) : legacySessionHref(sdk().directory, id)
   const visibleSessions = () =>
     (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
+
+  // The app holds recent sessions only. An action on another one reads it first, and says so when that fails.
+  const read = (sessionID: string) =>
+    serverSync()
+      .session.resolve(sessionID)
+      .catch((err: unknown) => {
+        showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
+        return undefined
+      })
 
   const share = async (sessionID: string) => {
     const owner = ownership.capture()
@@ -103,7 +114,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   }
 
   const deleteSession = async (sessionID: string, acknowledgePublicShares = false): Promise<DeleteSessionResult> => {
-    const session = sync().session.get(sessionID)
+    const session = sync().session.get(sessionID) ?? (await read(sessionID))
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
 
@@ -136,7 +147,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   }
 
   const archive = async (sessionID: string) => {
-    const session = sync().session.get(sessionID)
+    const session = sync().session.get(sessionID) ?? (await read(sessionID))
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
     const done = await sdk()
@@ -160,14 +171,17 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   return {
     share,
     title,
-    rename: (sessionID: string) =>
+    rename: async (sessionID: string) => {
+      // The dialog starts from the session's title.
+      if (!sync().session.get(sessionID) && !(await read(sessionID))) return
       dialog.show(() =>
         createComponent(DialogRenameSession, {
           sessionID,
           onRename: (id, next) => title.mutateAsync({ id, title: next }),
           pending: () => title.isPending,
         }),
-      ),
+      )
+    },
     remove: (sessionID: string) =>
       dialog.show(() => createComponent(DialogDeleteSession, { sessionID, onDelete: deleteSession })),
     deleteSession,

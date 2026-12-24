@@ -29,7 +29,12 @@ import {
 } from "./global-sync/bootstrap"
 import { createChildStoreManager } from "./global-sync/child-store"
 import { applyDirectoryEvent, applyGlobalEvent } from "./global-sync/event-reducer"
-import { estimateRootSessionTotal, loadRootSessionsWithFallback } from "./global-sync/session-load"
+import {
+  estimateRootSessionTotal,
+  loadFolderActivity,
+  loadRootSessionsWithFallback,
+  moreRootSessions,
+} from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
 import type { ProjectMeta } from "./global-sync/types"
@@ -118,6 +123,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const sessionLoads = new Map<string, Promise<void>>()
   const sessionMeta = new Map<string, { limit: number }>()
   const sessionLoadToastAt = new Map<string, number>()
+  // The folders whose sessions the Signature sidebar lists (project.watch), and those whose activity it has read.
+  const watched = new Map<string, string>()
+  const activityRead = new Set<string>()
+  // The folders the engine may have more sessions for than `sessionTotal` says, or never answered for.
+  const [uncounted, setUncounted] = createStore<Record<string, boolean | undefined>>({})
 
   const sdkFor = (directory: string) => {
     const key = directoryKey(directory)
@@ -256,6 +266,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       const key = directoryKey(directory)
       queue.clear(key)
       sessionMeta.delete(key)
+      watched.delete(key)
+      activityRead.delete(key)
+      setUncounted(key, undefined)
       sdkCache.delete(key)
       clearProviderRev(serverSDK.scope, key)
     },
@@ -266,7 +279,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
   })
 
-  async function loadSessions(directory: string, options?: { limit?: number }) {
+  /** `refresh` reads the list again also when the app already holds as much of it as is asked for. */
+  async function loadSessions(directory: string, options?: { limit?: number; refresh?: boolean }) {
     const key = directoryKey(directory)
     const pending = sessionLoads.get(key)
     if (pending) {
@@ -278,7 +292,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const [store, setStore] = children.child(directory, { bootstrap: false })
     const meta = sessionMeta.get(key)
     const retainedLimit = Math.max(store.limit, options?.limit ?? 0, meta?.limit ?? 0)
-    if (meta && meta.limit >= retainedLimit) {
+    if (meta && meta.limit >= retainedLimit && !options?.refresh) {
       const next = trimSessions(store.session, {
         limit: retainedLimit,
         permission: session.data.permission,
@@ -298,10 +312,13 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           loadRootSessionsWithFallback({
             directory,
             limit,
-            list: (query) => serverSDK.client.session.list(query),
+            // Archived sessions would fill the limit and hide older ones. An engine that does not know the option sends
+            // them too, so they are left out here again, and `rows` counts them.
+            list: (query) => serverSDK.client.session.list({ ...query, archived: false }),
           })
             .then((x) => {
-              const nonArchived = (x.data ?? [])
+              const rows = x.data ?? []
+              const nonArchived = rows
                 .filter((s) => !!s?.id)
                 .filter((s) => !s.time?.archived && !isInternalSession(s))
                 .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -311,22 +328,18 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                 limit,
                 permission: session.data.permission,
               })
+              const read = { count: nonArchived.length, rows: rows.length, limit: x.limit, limited: x.limited }
               batch(() => {
                 next.forEach(session.remember)
-                setStore(
-                  "sessionTotal",
-                  estimateRootSessionTotal({
-                    count: nonArchived.length,
-                    limit: x.limit,
-                    limited: x.limited,
-                  }),
-                )
+                setStore("sessionTotal", estimateRootSessionTotal(read))
+                setUncounted(key, moreRootSessions(read))
                 setStore("session", reconcile(next, { key: "id" }))
               })
               sessionMeta.set(key, { limit })
             })
             .catch((err) => {
               console.error("Failed to load sessions", err)
+              if (!sessionMeta.has(key)) setUncounted(key, true)
               const now = Date.now()
               const last = sessionLoadToastAt.get(key) ?? 0
               if (now - last > 15_000) {
@@ -349,6 +362,48 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       children.unpin(key)
     })
     return promise
+  }
+
+  /**
+   * What runs or waits for an answer in a folder that does not start up: a worktree that only has rows in the sidebar.
+   * A folder that does start up reads it by itself (bootstrapInstance), and one without sessions has nothing to read.
+   */
+  async function loadActivity(directory: string) {
+    const key = directoryKey(directory)
+    const [store] = children.child(directory, { bootstrap: false })
+    if (!store.session.length || activityRead.has(key) || booting.has(key) || store.status !== "loading") return
+    activityRead.add(key)
+    await loadFolderActivity({ sdk: sdkFor(directory), session }).catch((err) => {
+      activityRead.delete(key)
+      showToast({
+        variant: "error",
+        title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+        description: formatServerError(err, language.t),
+      })
+    })
+  }
+
+  /** Reads what the Signature sidebar shows of a folder, and keeps it right: once now, then after every reconnect. */
+  async function watch(directory: string) {
+    const key = directoryKey(directory)
+    if (watched.has(key)) return
+    watched.set(key, directory)
+    await loadSessions(directory)
+    await loadActivity(directory)
+  }
+
+  /** Reads up to `count` more of a folder's root sessions. False when the read failed: a toast has said so. */
+  async function loadMoreSessions(directory: string, count: number) {
+    const key = directoryKey(directory)
+    const [store] = children.child(directory, { bootstrap: false })
+    const held = store.session.filter((item) => !item.parentID).length
+    const limit = Math.max(held, sessionMeta.get(key)?.limit ?? 0) + count
+    // The person asked for this read, so its failure is said also when another one was a moment ago.
+    sessionLoadToastAt.delete(key)
+    await loadSessions(directory, { limit })
+    const read = (sessionMeta.get(key)?.limit ?? 0) >= limit
+    if (read && watched.has(key)) void loadActivity(directory)
+    return read
   }
 
   async function bootstrapInstance(directory: string) {
@@ -415,7 +470,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         setGlobalProject: setProjects,
       })
       if (event.type === "server.connected") {
-        if (connected) setReconnects((count) => count + 1)
+        if (connected) {
+          setReconnects((count) => count + 1)
+          watched.forEach((directory) => void loadSessions(directory, { refresh: true }))
+        }
         connected = true
       }
       if (event.type === "server.connected" || event.type === "global.disposed") {
@@ -487,6 +545,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const projectApi = {
     loadSessions,
+    loadMoreSessions,
+    watch,
+    /** Whether the engine may have more of a folder's sessions than its store's `sessionTotal` says. */
+    uncounted: (directory: string) => uncounted[directoryKey(directory)] ?? false,
     meta(directory: string, patch: ProjectMeta) {
       children.projectMeta(directory, patch)
     },

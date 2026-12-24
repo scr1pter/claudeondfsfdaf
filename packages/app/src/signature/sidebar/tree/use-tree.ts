@@ -7,8 +7,7 @@ import { useLocation } from "@solidjs/router"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { getFilename } from "@vectordevai/core/util/path"
 import type { Session } from "@vectordevai/sdk/v2/client"
-import { createComputed, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useLayout, type LocalProject } from "@/context/layout"
@@ -19,7 +18,7 @@ import { isLoopbackServerUrl, serverName, useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref } from "@/utils/session-route"
-import { useLiveItems } from "../../data/live-items"
+import { projectFolders, useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
 import { useShellPinned, useShellTree } from "../../frame/stores"
@@ -52,6 +51,8 @@ export type TreeGroup = {
   sessions: TreeSession[]
   /** Root sessions the server has for the repository that the app does not hold (it keeps the recent ones). */
   beyond?: number
+  /** The server may have more than `beyond` says: the last read came back full, or the first one failed. */
+  uncounted?: boolean
 }
 
 export type TreeHost = {
@@ -71,6 +72,9 @@ export type TreeHost = {
 
 // The Live strip is open until its chevron closes it. Kept across the sidebar's own remounts (expanded, rail, hidden).
 const [stripOpen, setStripOpen] = createSignal(true)
+
+/** How many more sessions of each of a repository's folders "Show more" reads. */
+const MORE = 200
 
 const errorMessage = (error: unknown) => {
   if (!error || typeof error !== "object" || !("data" in error)) return
@@ -101,11 +105,12 @@ export function useTree() {
   onCleanup(() => clearInterval(timer))
 
   const selected = createMemo(() => sessionInPath(location.pathname))
-  // Opening a session reads it.
-  createEffect(() => {
-    const id = selected()
-    if (id && state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
-  })
+  // Opening a session reads it. Only that does: one marked as unread while it is open stays so when it is left.
+  createEffect(
+    on(selected, (id) => {
+      if (id && state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
+    }),
+  )
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
 
@@ -146,36 +151,35 @@ export function useTree() {
     }
   }
 
-  // The app holds each repository's recent sessions; "Show N more" reads the rest of its root sessions here.
-  const [older, setOlder] = createStore<Record<string, Session[]>>({})
-  // The repositories it was pressed for.
+  // The repositories whose folded rows are listed, each with its server: two servers can have one at the same folder.
   const [unfolded, setUnfolded] = createSignal<string[]>([])
+  const foldKey = (group: TreeGroup) => `${server.key}\n${group.key}`
+
+  // The app holds a folder's recent sessions; "Show more" makes it hold more of them.
+  const beyond = (directory: string) => {
+    const [store] = serverSync().child(directory, { bootstrap: false })
+    return Math.max(0, store.sessionTotal - (store.session ?? []).filter((session) => !session.parentID).length)
+  }
 
   const projects = createMemo((): TreeGroup[] => {
     const sync = serverSync()
     return layout.projects.list().map((project): TreeGroup => {
       const [root] = sync.child(project.worktree, { bootstrap: false })
-      const sessions = [project.worktree, ...(project.sandboxes ?? [])].flatMap((directory) => {
-        const [store] = sync.child(directory, { bootstrap: false })
-        return (store.session ?? [])
-          .filter((session) => !isInternalSession(session) && !session.time?.archived)
-          .map((session) => entry(session, directory))
-      })
-      const held = new Set(sessions.map((item) => item.id))
-      const read = older[project.worktree]
+      const folders = projectFolders(project)
       return {
         key: project.worktree,
         name: project.name || getFilename(project.worktree),
         branch: root.vcs?.branch && root.vcs.branch !== root.vcs.default_branch ? root.vcs.branch : undefined,
         project,
         expanded: project.expanded,
-        sessions: [
-          ...sessions,
-          ...(read ?? []).filter((session) => !held.has(session.id)).map((session) => entry(session, project.worktree)),
-        ],
-        beyond: read
-          ? 0
-          : Math.max(0, root.sessionTotal - (root.session ?? []).filter((session) => !session.parentID).length),
+        sessions: folders.flatMap((directory) => {
+          const [store] = sync.child(directory, { bootstrap: false })
+          return (store.session ?? [])
+            .filter((session) => !isInternalSession(session) && !session.time?.archived)
+            .map((session) => entry(session, directory))
+        }),
+        beyond: folders.reduce((total, directory) => total + beyond(directory), 0),
+        uncounted: folders.some(sync.project.uncounted),
       }
     })
   })
@@ -282,31 +286,22 @@ export function useTree() {
   // carries for it, and "local" for a session opened by its folder's route.
   const pinServers = () => [server.key, base64Encode(server.key), "local"]
   const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinServers()))
-  // The app holds each repository's recent sessions only; a pinned one from before that is read on its own.
-  const [pinnedOlder] = createResource(
-    () =>
-      pinnedIDs()
-        .filter((id) => !everySession().some((item) => item.id === id))
-        .join(" "),
-    async (ids) => {
-      const conn = server.current
-      if (!conn || !ids) return []
-      const client = global.ensureServerCtx(conn).sdk.client
-      const found = await Promise.all(
-        ids.split(" ").map((sessionID) =>
-          client.session
-            .get({ sessionID })
-            .then((result) => result.data)
-            .catch(() => undefined),
-        ),
-      )
-      return found.flatMap((session) => (session?.id ? [session] : []))
-    },
-  )
+  // The app holds each repository's recent sessions only; a pinned one from before that is read on its own. The
+  // server's session store keeps it, so what happens to it later reaches its row; a reconnect reads it again.
+  const pinnedOlder = () => pinnedIDs().filter((id) => !everySession().some((item) => item.id === id))
+  const readPinned = (ids: string[], force: boolean) =>
+    ids.forEach((id) => void serverSync().session.resolve(id, { force }).catch(() => undefined))
+  createEffect(() => {
+    const missing = pinnedOlder().filter((id) => !serverSync().session.get(id))
+    untrack(() => readPinned(missing, false))
+  })
+  createEffect(on(() => serverSync().reconnects(), () => readPinned(pinnedOlder(), true), { defer: true }))
   const pins = createMemo(() =>
     pinnedIDs().flatMap((id) => {
-      const fetched = pinnedOlder.latest?.find((item) => item.id === id)
-      const session = everySession().find((item) => item.id === id) ?? (fetched ? entry(fetched, fetched.directory) : undefined)
+      const older = serverSync().session.get(id)
+      const session =
+        everySession().find((item) => item.id === id) ??
+        (older && !older.time.archived ? entry(older, older.directory) : undefined)
       if (!session || inLive().has(id)) return []
       const value = rowState(session)
       const meta =
@@ -357,11 +352,11 @@ export function useTree() {
       /** The pointer's and the row menus' say in when a row may move. */
       hold: hold.set,
     },
-    /** The rows a repository lists, and N of its "Show N more": 0 once that was pressed. */
+    /** The rows a repository lists, and N of its "Show N more"; `uncounted` when the server may have more than N. */
     list: (group: TreeGroup) => {
-      const all = unfolded().includes(group.key)
+      const all = unfolded().includes(foldKey(group))
       const list = listRows(group.sessions, { ...rowInput(), live: inLive(), archived: view().archived, all })
-      return { ...list, more: all ? 0 : list.more + (group.beyond ?? 0) }
+      return { ...list, more: list.more + (group.beyond ?? 0), uncounted: group.uncounted === true }
     },
     /** The same sessions under "Group by" Status or Recent; none while they are grouped by project. */
     sections: (sessions: TreeSession[]) => {
@@ -383,20 +378,19 @@ export function useTree() {
       if (group.expanded) return layout.projects.collapse(group.key)
       layout.projects.expand(group.key)
     },
-    /** "Show N more": lists every row, and reads the repository's older sessions too. */
+    /**
+     * "Show N more": lists every row the app holds, and reads older sessions in each folder that has them. When that
+     * fails, which a toast says, nothing changes, so it can be pressed again.
+     */
     unfold: async (group: TreeGroup) => {
-      setUnfolded((list) => [...list, group.key])
-      const conn = server.current
-      if (!group.project || !group.beyond || !conn) return
-      const result = await global
-        .ensureServerCtx(conn)
-        .sdk.client.session.list({ directory: group.key, roots: true })
-        .catch(() => undefined)
-      if (!result?.data) return
-      setOlder(
-        group.key,
-        result.data.filter((session) => !session.parentID && !session.time?.archived && !isInternalSession(session)),
+      const sync = serverSync()
+      const key = foldKey(group)
+      const read = await Promise.all(
+        (group.project ? projectFolders(group.project) : [])
+          .filter((directory) => beyond(directory) > 0 || sync.project.uncounted(directory))
+          .map((directory) => sync.project.loadMoreSessions(directory, MORE)),
       )
+      if (read.every(Boolean)) setUnfolded((list) => [...new Set([...list, key])])
     },
     /** Collapses or opens a host's group (its head row). */
     toggleHost: (key: string) =>

@@ -75,6 +75,16 @@ describe("estimateRootSessionTotal", () => {
   test("keeps exact total when limited fetch is under limit", () => {
     expect(estimateRootSessionTotal({ count: 9, limit: 10, limited: true })).toBe(9)
   })
+
+  test("marks has-more when archived rows filled the limit, which an older engine sends too", () => {
+    expect(estimateRootSessionTotal({ count: 3, rows: 10, limit: 10, limited: true })).toBe(4)
+    expect(estimateRootSessionTotal({ count: 3, rows: 9, limit: 10, limited: true })).toBe(3)
+  })
+
+  test("marks has-more when a fetch without a limit came back at the engine's own", () => {
+    expect(estimateRootSessionTotal({ count: 100, limit: 255, limited: false })).toBe(101)
+    expect(estimateRootSessionTotal({ count: 99, limit: 255, limited: false })).toBe(99)
+  })
 })
 
 describe("canDisposeDirectory", () => {

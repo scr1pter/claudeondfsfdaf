@@ -2,8 +2,8 @@
 // sidebar strip, the rail's Live button and the header's Live pill. Sessions come from the selected server's stores; a
 // unit with another kind of live work (a Vectorscope review, a cloud session) adds it with provideLiveSource(); an item
 // that stands for a session of the tree names it (`session`), so the sidebar draws that session once.
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import { useLayout } from "@/context/layout"
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { useLayout, type LocalProject } from "@/context/layout"
 import { usePermission } from "@/context/permission"
 import { useServerSync } from "@/context/server-sync"
 import { roots } from "@/pages/layout/helpers"
@@ -23,6 +23,11 @@ export function provideLiveSource(read: () => LiveSource[]) {
   onCleanup(() => setExtra((list) => list.filter((item) => item !== read)))
 }
 
+/** The folders whose sessions are a repository's: its own, then its worktrees. The engine lists each on its own. */
+export const projectFolders = (project: Pick<LocalProject, "worktree" | "sandboxes">) => [
+  ...new Set([project.worktree, ...(project.sandboxes ?? [])]),
+]
+
 export function useLiveItems() {
   const layout = useLayout()
   const serverSync = useServerSync()
@@ -31,27 +36,23 @@ export function useLiveItems() {
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
 
-  // The strip counts every repository's sessions, also while its group is closed, so each repository's store (its
-  // statuses and open requests) and its session list are loaded once per server.
-  const asked = new Map<object, Set<string>>()
+  // The strip counts every repository's sessions, also while its group is closed, so each repository starts up (its
+  // branch, its open requests), and the sessions of each of its folders are read. A worktree made later is read then.
   createEffect(() => {
     const sync = serverSync()
-    const done = asked.get(sync) ?? new Set<string>()
-    asked.set(sync, done)
-    layout.projects
-      .list()
-      .filter((project) => !done.has(project.worktree))
-      .forEach((project) => {
-        done.add(project.worktree)
+    const projects = layout.projects.list()
+    untrack(() =>
+      projects.forEach((project) => {
         sync.child(project.worktree)
-        void sync.project.loadSessions(project.worktree)
-      })
+        projectFolders(project).forEach((directory) => void sync.project.watch(directory))
+      }),
+    )
   })
 
   const sessions = createMemo(() => {
     const sync = serverSync()
     return layout.projects.list().flatMap((project) =>
-      [project.worktree, ...(project.sandboxes ?? [])].flatMap((directory) => {
+      projectFolders(project).flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
         // The directory asked for, not the one the store reports: the list is right before the store has its path.
         return roots({ session: store.session, path: { ...store.path, directory } }).flatMap((session): LiveSource[] => {
