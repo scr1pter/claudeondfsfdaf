@@ -20,7 +20,9 @@ describe("security redaction", () => {
         .map(async (file) => ({ file, text: await Bun.file(`${import.meta.dir}/${file}`).text() })),
     )
     const calls = sources.flatMap((source) =>
-      [...source.text.matchAll(/(?:writeLog|logger\.\w+)\([^]*?\n?\s*\)\n/g)].map((call) => `${source.file}: ${call[0]}`),
+      [...source.text.matchAll(/(?:writeLog|logger\.\w+)\([^]*?\n?\s*\)\n/g)].map(
+        (call) => `${source.file}: ${call[0]}`,
+      ),
     )
     expect(calls.filter((call) => call.startsWith("index.ts") && call.includes("getURL()"))).toHaveLength(1)
     expect(calls.filter((call) => /(?<!loggedAddress\([\w.]*)\bgetURL\(\)/.test(call))).toEqual([])
@@ -127,5 +129,48 @@ describe("a page's own logs", () => {
     ["12 passed, 0 failed, 3 sessions"],
   ])("%s stays as it is", (line) => {
     expect(redactPageLog(line)).toBe(line)
+  })
+})
+
+test("the app's log and the page's log hide the same keys and codes", () => {
+  const long = "aB3dE5fG7hJ9kL2mN4pQ"
+  const readers = [redactText, redactPageLog]
+  ;[
+    ...["ghp_", "github_pat_", "sk-", "sk-ant-", "sk_live_", "rk_test_", "whsec_", "glpat-", "npm_", "hf_", "npg_"],
+    ...["xoxb-", "SG.aB3dE5fG7hJ9kL2mN4pQ.", "AIzaaB3dE5fG7hJ9", "eyJhbGciOiJIUzI1NiJ9."],
+  ].forEach((start) =>
+    readers.forEach((read) => {
+      const shown = read(`connected with ${start}${long} in 12 ms`)
+      expect(shown).not.toContain(long)
+      expect(shown).toStartWith("connected with ")
+      expect(shown).toEndWith(" in 12 ms")
+    }),
+  )
+  ;[
+    ...["AKIA", "ASIA"].map((start) => `${start}ABCDEFGHIJKLMNOP`),
+    "-----BEGIN PRIVATE KEY-----\nleaked\n-----END PRIVATE KEY-----",
+    "mnemonic: leaked leaked2 leaked3",
+    'walletMnemonic = "leaked, leaked2"',
+    '{"seedPhrase":"leaked leaked2","id":412}',
+    "seed phrase: leaked leaked2",
+    "Recovery code: 8F3K-22QP",
+    "backup_codes: [leaked, 8F3K-22QP]",
+  ].forEach((text) =>
+    readers.forEach((read) => {
+      expect(read(text)).toContain("[REDACTED]")
+      expect(read(text)).not.toMatch(/leaked|8F3K|ABCDEFGH/)
+    }),
+  )
+  ;["Wrote the backup: 12 files", "random seed: 42", "recovery took 12 ms", "status code: 200"].forEach((text) =>
+    readers.forEach((read) => expect(read(text)).toBe(text)),
+  )
+  expect(redactValue({ recoveryCodes: ["8F3K"], mnemonic: "leaked", backup: "daily" })).toEqual({
+    recoveryCodes: "[REDACTED]",
+    mnemonic: "[REDACTED]",
+    backup: "daily",
+  })
+  expect(JSON.parse(redactText('{"seedPhrase":"leaked leaked2","id":412}'))).toEqual({
+    seedPhrase: "[REDACTED]",
+    id: 412,
   })
 })

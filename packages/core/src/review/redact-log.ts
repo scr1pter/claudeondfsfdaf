@@ -35,6 +35,8 @@ const LOG_SHAPES = [
   /\beyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*){0,2}/g,
   /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END|$)/g,
 ]
+/** Hides the keys and tokens that are known by their own look, for every masker of a log. */
+export const maskShapes = (text: string) => LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
 /** Addresses whose path is the secret. */
 const SECRET_PATH = /\b(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[^\s"'<>]+/gi
 // A user and password in any scheme's address (https, wss, postgres). The password may hold an "@" itself.
@@ -159,6 +161,9 @@ export function redactLogWhole(text: string) {
 /** Whether what has this name is a secret by the rules here. */
 export const namesSecret = (name: string) => !!kindOf(name)
 
+/** Whether it is what opens a wallet or an account without its password. */
+export const namesRecovery = (name: string) => RECOVERY.test(wordsOf(name).join(" "))
+
 /**
  * Masked text whose raw text was cut, without its end, which may be half a secret that no pattern knows. A mask read
  * what stands before it to its end, so only what follows the last one goes.
@@ -191,7 +196,7 @@ function byCommandRules(text: string) {
 
 function maskText(text: string) {
   const named = maskNamed(
-    LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
+    maskShapes(text)
       .replace(SECRET_PATH, `$1${MASK}`)
       .replace(ADDRESS_USER, `$1${MASK}@`)
       .replace(ADDRESS_PASSWORD, `$1${MASK}@`)
@@ -277,7 +282,7 @@ function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
   const words = wordsOf(name)
   // `AuthError: Token expired` names what went wrong.
   if (/^(?:error|exception)$/.test(words.at(-1) ?? "")) return undefined
-  if (words.some((word) => PASSWORD_WORD.test(word)) || RECOVERY.test(words.join(" "))) return "password"
+  if (words.some((word) => PASSWORD_WORD.test(word)) || namesRecovery(name)) return "password"
   if (words.some((word) => SECRET_WORD.test(word) || TOKENS_WORD.test(word))) return "secret"
   // A `key` alone finds something in a list as often as it opens something.
   if (words.length > 1 && words.some((word) => /^keys?$/.test(word))) return "secret"
