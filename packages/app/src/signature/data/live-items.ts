@@ -118,12 +118,11 @@ export function useLiveItems() {
       return session && !session.parentID && !isInternalSession(session) ? [session] : []
     })
     const needs = new Set(asks.map((session) => session.id))
-    const folders = new Set(directories.map(pathKey))
     // A link can open a session of another server whose list does not have its repository.
-    const open = elsewhere() && params.id ? rootOf(params.id)?.id : undefined
+    const open = elsewhere() && params.id ? rootOf(params.id) : undefined
+    const folders = new Set([...directories, ...(open ? [open.directory] : [])].map(pathKey))
     return [...new Map([...asks, ...works].map((session) => [session.id, session])).values()]
-      .filter((session) => folders.has(pathKey(session.directory)) || session.id === open)
-      .filter((session) => !listed.has(session.id))
+      .filter((session) => folders.has(pathKey(session.directory)) && !listed.has(session.id))
       .map((session) => ({ session, state: needs.has(session.id) ? ("needs" as const) : ("running" as const) }))
   })
   // A window that opened after it was archived knows that it works, not what it is.
