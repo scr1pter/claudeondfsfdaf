@@ -804,3 +804,61 @@ test("a long question makes the Signature banner taller away from the screen's e
   expect(f.banner().bounds).toMatchObject({ height: 40, y: 800 - 8 - 40 })
   expect(view()).not.toHaveProperty("up")
 })
+
+test("the buttons keep their place while a question opens, grows, closes and steps aside", async () => {
+  const f = fixture(1, "darwin", undefined, () => "signature")
+  await f.open()
+  const asking = (title: string) => state({ phase: "asking", ask: { ...ask(), title } })
+  const long = "Vector Hands wants to click “Send message to everyone in the company” in “Notes”"
+  // Where the page draws the buttons: its first row, or its last once main says "up"; Stop ends 6 px from the right.
+  const place = () => {
+    const bounds = f.banner().bounds
+    const up = "up" in f.banner().webContents.messages.at(-1)!.view
+    return { right: bounds.x + bounds.width, row: up ? bounds.y + bounds.height - 40 : bounds.y }
+  }
+  const views = [state(), asking("Keep going?"), asking(long), asking(long.repeat(2)), asking("Keep going?"), state()]
+  const heights = new Set<number>()
+  for (const row of [32, 800 - 8 - 40]) {
+    for (const view of views) {
+      await f.finish(f.overlay.update(view))
+      heights.add(f.banner().bounds.height)
+      expect(place()).toEqual({ right: 880, row })
+    }
+    f.overlay.step({ x: 500, y: 40 })
+  }
+  expect(heights.size).toBe(3)
+
+  // An open question that steps aside takes its buttons along without waiting for the next update, and back.
+  await f.finish(f.overlay.update(asking(long)))
+  f.clock.advance(5000)
+  expect(place().row).toBe(32)
+  f.overlay.step({ x: 500, y: 40 })
+  expect(place().row).toBe(800 - 8 - 40)
+
+  // One that fills the screen stands in one place, so its buttons keep the row they had: the last one here.
+  const full = asking("\ufdfd".repeat(120))
+  await f.finish(f.overlay.update(full))
+  expect(f.banner().bounds).toMatchObject({ y: 32, height: 776 - 16 })
+  expect(place().row).toBe(800 - 8 - 40)
+  f.clock.advance(5000)
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(800 - 8 - 40)
+  await f.finish(f.overlay.update(state()))
+  expect(place().row).toBe(32)
+
+  // And the first one where it opens at the top, though a step falls under it.
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(32)
+  f.overlay.step({ x: 500, y: 40 })
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(32)
+  await f.finish(f.overlay.update(state()))
+  expect(place().row).toBe(800 - 8 - 40)
+
+  // It also keeps the last row when the banner stepped aside while it was one row high.
+  f.clock.advance(5000)
+  expect(place().row).toBe(32)
+  f.overlay.step({ x: 500, y: 40 })
+  await f.finish(f.overlay.update(full))
+  expect(place().row).toBe(800 - 8 - 40)
+})
