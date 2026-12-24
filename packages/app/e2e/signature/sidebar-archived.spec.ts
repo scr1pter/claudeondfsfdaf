@@ -325,7 +325,7 @@ test("the open archived session's menu in the header offers Unarchive", async ({
 const dock = (page: Page, kind: "permission" | "question") =>
   kind === "permission"
     ? page.getByRole("button", { name: "Allow once" })
-    : page.locator('[data-component="dock-prompt"][data-kind="question"]')
+    : page.locator('[data-component="session-question-dock"]')
 
 test("the open session keeps its chat, its approval and Stop while it is archived and works on", async ({ page }) => {
   const server = archiveServer()

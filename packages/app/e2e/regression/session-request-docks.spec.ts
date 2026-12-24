@@ -117,6 +117,8 @@ for (const always of [[], ["git status", "git diff"]]) {
       await expect(queue.getByText("Then check the labels", { exact: true })).toBeVisible()
       await expect(permission).toBeVisible()
       expect(prompts).toEqual([])
+      // The queue pushed the ask down. A press counts again once it has stood still, so none is given by accident.
+      await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
       await allowOnce(page, permission)
     })
   })
