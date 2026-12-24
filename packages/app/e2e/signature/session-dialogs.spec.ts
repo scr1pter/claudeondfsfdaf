@@ -902,6 +902,15 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
   expect(second.current).not.toEqual(first.current)
   await page.keyboard.press("Shift+Enter")
   expect((await lit()).current).toEqual(first.current)
+  // The two arrow buttons do the same, from the mouse and the keyboard.
+  const next = find.getByRole("button", { name: "Next match" })
+  const previous = find.getByRole("button", { name: "Previous match" })
+  for (const press of ["click", "Enter"]) {
+    await (press === "click" ? next.click() : next.press(press))
+    expect((await lit()).current).toEqual(second.current)
+    await (press === "click" ? previous.click() : previous.press(press))
+    expect((await lit()).current).toEqual(first.current)
+  }
   await field.fill("no such words")
   await expect(page.getByText("No chat matches")).toBeVisible()
   await field.fill("a-b (")
