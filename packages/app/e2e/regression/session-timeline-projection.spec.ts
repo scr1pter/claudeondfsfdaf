@@ -138,7 +138,8 @@ test.describe("session timeline projection", () => {
         await scroller.evaluate((element) => (element.scrollTop = 0))
 
         await expect(page.locator('[data-timeline-row="TurnDivider"]')).toHaveCount(1)
-        await expect(page.getByText("Session compacted", { exact: true })).toBeVisible()
+        const divider = design === "old" ? "Session compacted" : "Conversation compacted"
+        await expect(page.getByText(divider, { exact: true })).toBeVisible()
         await expect(page.getByText("Visible provider failure")).toBeVisible()
         await scroller.evaluate((element) => (element.scrollTop = element.scrollHeight))
         if (design === "old") return expect(page.locator('[data-timeline-row="TurnGap"]')).toBeVisible()
