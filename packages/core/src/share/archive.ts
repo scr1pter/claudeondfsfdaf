@@ -27,6 +27,7 @@ import { BrainSchema } from "../brain/schema"
 import { ComputerScreenshots } from "../util/computer-screenshots"
 import { BrainSkill } from "../brain/skill"
 import { SessionAudience } from "../session/audience"
+import { MemoryWords } from "../session/memory-words"
 import { ReviewMemoryFence } from "../review/memory-fence"
 
 const AncillaryUsage = Schema.Array(SessionEvent.AncillaryUsage.data).pipe(optional)
@@ -469,7 +470,9 @@ const layer = Layer.effect(
             info: { ...message.data, id: message.id, sessionID },
             parts: read.parts
               .filter((part) => part.message_id === message.id)
-              .map((part) => ({ ...part.data, id: part.id, messageID: message.id, sessionID })),
+              .map((part) =>
+                MemoryWords.leaving({ ...part.data, id: part.id, messageID: message.id, sessionID } as SessionV1.Part),
+              ),
           })),
         }),
       )

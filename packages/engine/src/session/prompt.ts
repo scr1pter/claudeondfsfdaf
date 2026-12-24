@@ -129,6 +129,7 @@ import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { TaskIsolation } from "@/task/isolation"
 import { PrivateAccess } from "@/tool/private-access"
 import { SessionAudience } from "@vectordevai/core/session/audience"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { SessionTools } from "./tools"
 import { SessionFork } from "./fork"
 import { TitleUsage } from "./title-usage"
@@ -4938,7 +4939,8 @@ const layer = Layer.effect(
       })
       const kept = msgs.flatMap((message) => SessionMemory.remember(message))
       const toolPersonal = found ? parts.flatMap((part) => SessionMemory.personal(part)) : []
-      const toolEntries = [...new Set(parts.flatMap((part) => SessionMemory.entries(part).map((item) => item.id)))]
+      const written = parts.flatMap((part) => MemoryWords.own(part) ?? [])
+      const toolEntries = [...new Set([...parts.flatMap(SessionMemory.entries), ...written].map((item) => item.id))]
       const codeLinks = parts.flatMap((part) => Instruction.links(part))
       const loads = parts.flatMap((part) => SessionMemory.skill(part) ?? [])
       if (
@@ -5034,11 +5036,23 @@ const layer = Layer.effect(
           (id) => knowledge.outline(place, id, { personal: found }).pipe(Effect.map((text) => [id, text] as const)),
         ),
       )
+      // What the agent itself wrote to memory, as the entry reads by now.
+      const current = (part: SessionV1.Part) => {
+        const wrote = MemoryWords.own(part)
+        if (!wrote) return part
+        if (wrote.personal && !found) return MemoryWords.rewritten(part, SessionMemory.withheld(wrote.id))
+        const entry = details.get(wrote.id)?.entry
+        const shown = SessionMemory.entries(part).find((item) => item.id === wrote.id)?.status
+        if (!entry || ((entry.status === "archived" || entry.status === "superseded") && entry.status !== shown))
+          return MemoryWords.rewritten(part, `[${wrote.id}] is no longer in memory.`)
+        if (entry.text === wrote.text) return part
+        return MemoryWords.rewritten(part, holdback ? holdbackText(entry.text) : entry.text)
+      }
       // A file kept instead of sending it is not sent: its outline and cards stand for it.
       const instead = new Set(kept.flatMap((item) => (item.mode === "instead" ? [item.file.id] : [])))
       return msgs.map((message) => ({
         ...message,
-        parts: message.parts.flatMap((part): SessionV1.Part[] => {
+        parts: message.parts.map(current).flatMap((part): SessionV1.Part[] => {
           if (instead.has(part.id)) return []
           const recall = SessionMemory.recall(part)
           if (part.type === "text" && recall && recall.ids.length > 0) {

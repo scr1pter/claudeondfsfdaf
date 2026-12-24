@@ -16,6 +16,7 @@ import { WebFetchRequest } from "@vectordevai/core/util/webfetch-request"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressHttpClient } from "@vectordevai/core/local-mode/http-client"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { MemoryWords } from "@vectordevai/core/session/memory-words"
 import { collectBoundedResponseBody } from "@vectordevai/core/tool/http-body"
 import { containsPath } from "@/project/instance-context"
 import { Brain } from "@vectordevai/core/brain/brain"
@@ -32,12 +33,10 @@ import type { MessageID } from "./schema"
  * Memory entries attached to a read result are recorded in its `loaded` metadata as `memory:<id>,<id>`. The output holds
  * a placeholder for each (`entry`), which every request fills in, so a forgotten entry is gone from old results too.
  */
-export const MEMORY_LOADED = "memory:"
+export const MEMORY_LOADED = MemoryWords.LOADED
 
 /** The placeholder one of the repository's memory entries is saved as. */
-export function entry(id: string) {
-  return `[${id}] (repository memory)`
-}
+export const entry = MemoryWords.entry
 
 /** The memory entries a read result's `loaded` metadata names. */
 export function loadedMemory(loaded: unknown) {

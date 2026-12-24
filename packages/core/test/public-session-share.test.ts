@@ -443,6 +443,40 @@ it.effect("an imported plan keeps its steps and not the file the original was co
   }),
 )
 
+it.effect("an export and a public share hold no words of memory, also of a session an earlier version saved", () =>
+  Effect.gen(function* () {
+    const archives = yield* SessionArchive.Service
+    const old = JSON.parse(JSON.stringify(yield* archives.export(yield* screenshotSession("v1"))))
+    const tools = old.messages
+      .flatMap((message: { parts: { type: string }[] }) => message.parts)
+      .filter((part: { type: string }) => part.type === "tool")
+    tools[0].tool = "memory"
+    tools[0].state = {
+      ...tools[0].state,
+      input: { action: "search", text: "invoices" },
+      output: "[m3k2a7] lesson: The kestrel service numbers invoices.",
+      metadata: { action: "search", result: "1" },
+    }
+    tools[1].tool = "memory"
+    tools[1].state = {
+      ...tools[1].state,
+      input: { action: "add", text: "Ask kestrel first." },
+      output: "Saved as m9b8c7, in use from the next request.",
+      metadata: {
+        action: "add",
+        result: "added",
+        id: "m9b8c7",
+        learned: { scope: "repository", text: "Ask kestrel first." },
+      },
+    }
+    const session = yield* archives.import({ archive: old, location: { directory: AbsolutePath.make("/tmp") } })
+    const sent = JSON.stringify([yield* archives.export(session), yield* archives.preview(session)])
+    expect(sent).not.toContain("kestrel")
+    expect(sent.split("[m3k2a7] (repository memory)")).toHaveLength(3)
+    expect(sent).toContain("[m9b8c7] (repository memory)")
+  }),
+)
+
 it.effect("explicit screenshot export and manual publication include only completed computer images", () =>
   Effect.gen(function* () {
     const archives = yield* SessionArchive.Service
