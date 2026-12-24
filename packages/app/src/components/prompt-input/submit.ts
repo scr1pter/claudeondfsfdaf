@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, createSignal, type Accessor } from "solid-js"
+import { batch, createSignal, onCleanup, type Accessor } from "solid-js"
 import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
@@ -914,8 +914,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
   // or send.
   let gate: { prompt: Prompt; settled: boolean } | undefined
-  // The place whose message waits for its project's models: Send is busy there, and a second Enter is the same send.
-  const [modelWait, setModelWait] = createSignal<string>()
+  // Once this composer has left the page its message stays in the box, for the composer that opens there next.
+  const left = { gone: false }
+  onCleanup(() => (left.gone = true))
+  // The message each place has waiting for its project's models. Enter on the same words is the same send; Enter on
+  // corrected words takes the place of the first.
+  const [modelWaits, setModelWaits] = createSignal<Readonly<Record<string, Prompt>>>({})
   const place = () => JSON.stringify([sdk().scope, sdk().directory, params.id, search.draftId])
 
   const errorMessage = (err: unknown) => {
@@ -1096,7 +1100,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
   /** The first message of this draft is on its way: its worktree or its session is being made. */
   const sending = () => {
-    if (modelWait() === place()) return true
+    if (modelWaits()[place()] === prompt.current()) return true
+    return firstSending()
+  }
+  const firstSending = () => {
     const key = firstSendKey()
     return !!key && firstSends().has(key)
   }
@@ -1109,7 +1116,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   /** `prepared`: the Plan pane's own message, sent in place of what the editor holds. Resolves true once it is sent. */
   const send = (event: Event, options?: { alternate?: boolean; prepared?: PlanMessage }) => {
     event.preventDefault()
-    if (sending()) return Promise.resolve(undefined)
+    // The composer's own waiting message does not hold back a plan's button.
+    if (!options?.prepared && sending()) return Promise.resolve(undefined)
+    if (firstSending()) return Promise.resolve(undefined)
     const key = firstSendKey()
     const first = key ? firstSend(key) : undefined
     return submit(options, first).finally(() => first?.release())
@@ -1143,7 +1152,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const executionMode = requestedExecutionMode === "fast" ? "fast" : "normal"
 
     if (text.trim().length === 0 && images.length === 0 && input.commentCount() === 0) {
-      if (input.working()) void abort()
+      // Emptied while it waited: that asked for nothing, least of all to stop the run.
+      if (input.working() && !waited) void abort()
       return
     }
     // `/workflow` or `/workflow <name>` opens the saved-workflow form on the session page (5.I.4), unless the engine
@@ -1239,12 +1249,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     // Nothing is sent with a model the project's own settings may have closed: its list comes first.
     if (!waited && !sync().data.provider_ready) {
-      const waiting = place()
-      if (modelWait() === waiting) return
-      setModelWait(waiting)
+      const waiting = prepared ? `plan:${place()}` : place()
+      if (modelWaits()[waiting] === currentPrompt) return
+      setModelWaits((current) => ({ ...current, [waiting]: currentPrompt }))
       await serverSync().providersSettled?.(destination.directory)
-      setModelWait((current) => (current === waiting ? undefined : current))
-      if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+      if (left.gone || modelWaits()[waiting] !== currentPrompt) return
+      setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
+      if (moved()) return
       // Edited while it waited: the composer now holds a newer draft than this message.
       if (target.current() !== currentPrompt) return
       // The mode, the comments and the worktree may have changed meanwhile, so everything is read again.
