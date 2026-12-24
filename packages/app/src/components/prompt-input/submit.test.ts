@@ -3019,6 +3019,30 @@ describe("the first send of a draft", () => {
     expect(box.text()).toBe("")
   })
 
+  for (const slow of ["worktree", "file map"])
+    test(`a mode picked while the ${slow} is prepared is in the engine before the message goes`, async () => {
+      const { Worktree } = await import("@/utils/worktree")
+      const [map, picked] = [Promise.withResolvers<undefined>(), Promise.withResolvers<boolean>()]
+      const words = "rewrite the parser so that it keeps the comments"
+      search = { draftId: `draft-${slow}` }
+      if (slow === "file map") selected = "main"
+      window.api = { prepareAgentTask: () => (slow === "file map" ? map.promise : Promise.resolve()) } as never
+      try {
+        await composer({ prompt: written(words) }).handleSubmit(enter)
+        await until(() => optimistic.length === 1)
+        modeChanging = picked.promise
+        Worktree.ready(ServerScope.local, "/repo/main/new-1")
+        map.resolve(undefined)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(sentPrompts).toEqual([])
+        modeChanging = undefined
+        picked.resolve(true)
+        await until(() => sentPrompts.length === 1)
+      } finally {
+        delete window.api
+      }
+    })
+
   test("a mode picked while a message waits for its last answer is in the engine before the message goes", async () => {
     params = { id: "session-1" }
     const [answered, picked] = [Promise.withResolvers<void>(), Promise.withResolvers<boolean>()]

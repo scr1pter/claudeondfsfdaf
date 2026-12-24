@@ -182,6 +182,8 @@ type FollowupSendInput = {
   messageID?: string
   optimisticBusy?: boolean
   before?: () => Promise<boolean> | boolean
+  /** The last question before the words leave, asked once more when a file map was made after `before`. */
+  leave?: () => Promise<boolean>
   /** Its conversation was stopped since it was sent, so it does not go (stop-signal.ts). */
   stop?: AbortSignal
 }
@@ -436,14 +438,12 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     const history = input.sync.data.message?.[input.draft.sessionID] ?? []
     const replied = input.draft.replied === true || history.some((message) => message.role === "assistant")
     // Deep research reads the repository through its own tools when its scope takes the brain and files.
-    const preparation =
+    const mapping =
       difficulty === "trivial" || replied || agent === RESEARCH
         ? undefined
-        : await Promise.race([
-            globalThis.window?.api?.prepareAgentTask?.(input.draft.sessionDirectory, text).catch(() => undefined),
-            // The file map of a large repository takes seconds.
-            ...(input.stop ? [stopped(input.stop)] : []),
-          ])
+        : globalThis.window?.api?.prepareAgentTask?.(input.draft.sessionDirectory, text).catch(() => undefined)
+    // The file map of a large repository takes seconds.
+    const preparation = await Promise.race([mapping, ...(mapping && input.stop ? [stopped(input.stop)] : [])])
     const syntheticText = [
       ...(preparation?.instruction ? [preparation.instruction] : []),
       ...(legacyJudge ? [completionPolicy(history, (id) => input.sync.data.part?.[id])] : []),
@@ -452,7 +452,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       configured: input.sync.data.config.budget?.run,
       policy: await cachedSpendPolicy(),
     })
-    if (input.stop?.aborted) {
+    if (input.stop?.aborted || (mapping && input.leave && !(await input.leave()))) {
       takeBack()
       return false
     }
@@ -2187,12 +2187,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         return false
       }
     }
+    const leave = () => mayLeave(allowed, () => permission.changing(session.id, sessionDirectory))
     // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(
-        async () => (await reachable()) && mayLeave(allowed, () => permission.changing(session.id, sessionDirectory)),
-      )
+      .then(async () => (await reachable()) && leave())
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })
@@ -2342,7 +2341,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!result) return false
       if (result.status === "failed") throw new Error(result.message)
       // The worktree can take minutes.
-      return allowed()
+      return leave()
     }
 
     const sending = sendFollowupDraft({
@@ -2355,6 +2354,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       messageID,
       optimisticBusy: !steering,
       before: waitForWorktree,
+      leave,
       stop,
     }).then(
       (sent) => {
