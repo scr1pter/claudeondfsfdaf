@@ -20,6 +20,7 @@ type Entry = {
 export const ENTRIES: Entry[] = [
   { id: "Start here::New session", at: "newSession" },
   { id: "Start here::Work with one agent", at: (ctx) => ctx.t("vxs.where.message.at") },
+  { id: "Start here::Manual, Plan and Full access", at: (ctx) => ctx.t("vxs.where.mode.at") },
   { id: "Start here::Work with multiple agents", at: "agents", title: "vxs.help.doc.severalAgents" },
   { id: "Agents::Scheduled runs", at: "automations", body: "vxs.help.doc.automations.body" },
   { id: "Agents::MCP", at: "tools", title: "vxs.help.doc.tools" },

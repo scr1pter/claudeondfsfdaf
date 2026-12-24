@@ -342,7 +342,9 @@ function EditedCard(props: {
             size={24}
             disabled={!!blocked() || props.host.finish.stepping(props.record.id)}
             title={blocked() ?? language.t("vxs.agentSession.rewind.tip")}
-            onClick={() => props.host.confirm(key(), () => void props.host.finish.rewind(props.record.id, rewind))}
+            onClick={() =>
+              props.host.confirm(key(), () => void props.host.finish.rewind(props.record.id, rewind), props.record)
+            }
           >
             <svg
               width="12"

@@ -59,7 +59,8 @@ sleep 1
 kill -0 "$capture_pid"
 sudo -n -u "$user" env -i PATH="$task_path" DISPLAY="$display" XAUTHORITY="$authority" \
   VECTOR_CAPTURE_DURATION_MS=1800000 \
-  bun --no-env-file scripts/local-mode-capture.ts "$output" > "$output/workload.log" 2>&1
+  bun --no-env-file scripts/local-mode-capture.ts "$output" > "$output/workload.log" 2>&1 ||
+  { echo "The workload failed. The end of its log:"; tail -n 80 "$output/workload.log"; exit 1; }
 finish
 trap - EXIT
 # Every workload TCP endpoint is fixture HTTP. Decode all ports so a random fixture port cannot hide a request;
