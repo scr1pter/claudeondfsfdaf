@@ -10,14 +10,19 @@ import { panels } from "./panels"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { plan } from "./plan"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
 import { settings } from "./settings"
+import { settingsPermissions } from "./settings-permissions"
+import { settingsZdr } from "./settings-zdr"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
+import { settingsHands } from "./settings-hands"
+import { settingsLocal } from "./settings-local"
 import { settingsPlaybooks } from "./settings-playbooks"
 import { settingsUsage } from "./settings-usage"
 import { settingsSubagents } from "./settings-subagents"
@@ -25,6 +30,10 @@ import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { workflowReview } from "./workflow-review"
+import { workflowRuns } from "./workflow-runs"
+import { settingsRemote } from "./settings-remote"
+import { settingsServers } from "./settings-servers"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
 import { settingsAbout } from "./settings-about"
@@ -41,6 +50,7 @@ export const signature = {
   ...composer,
   ...panels,
   ...tree,
+  ...plan,
   ...commands,
   ...cloud,
   ...automations,
@@ -48,6 +58,8 @@ export const signature = {
   ...walkthrough,
   ...models,
   ...settings,
+  ...settingsPermissions,
+  ...settingsZdr,
   ...settingsGeneral,
   ...browser,
   ...settingsAccount,
@@ -59,10 +71,16 @@ export const signature = {
   ...settingsReview,
   ...tasks,
   ...hands,
+  ...workflowReview,
+  ...workflowRuns,
+  ...settingsRemote,
+  ...settingsServers,
   ...palette,
   ...research,
   ...newSession,
   ...artifacts,
+  ...settingsHands,
+  ...settingsLocal,
   ...settingsAbout,
   ...settingsAccessibility,
   ...settingsNotifications,

@@ -12,6 +12,8 @@ export const frame = {
   "vxs.frame.group.developer": "Developer",
   "vxs.frame.command.sidebarToggle": "Toggle sidebar",
   "vxs.frame.command.sessionNew": "New session",
+  "vxs.frame.command.repositoryOpen": "Open repository",
+  "vxs.frame.command.workspaceNew": "New workspace",
   "vxs.frame.command.sessionPrevious": "Previous session",
   "vxs.frame.command.sessionNext": "Next session",
   "vxs.frame.command.projectPrevious": "Previous repository",
@@ -20,5 +22,4 @@ export const frame = {
   "vxs.frame.command.live": "Live",
   "vxs.frame.command.signatureToggle": "Signature: toggle (dev)",
   "vxs.frame.toasts": "Notifications",
-  "vxs.frame.place.missing": "This page is not available.",
 }

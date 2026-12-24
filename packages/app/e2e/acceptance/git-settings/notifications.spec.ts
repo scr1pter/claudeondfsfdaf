@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test"
 import {
   answerPermission,
   engineRequests,
+  escapeSettings,
   expect,
   newProject,
   newSession,
@@ -9,11 +10,14 @@ import {
   openSettings,
   restartEngine,
   sendPrompt,
+  setSwitch,
+  settingsPanel,
+  settingsSwitch,
   test,
   waitForIdle,
   waitForReply,
 } from "../helpers"
-import { savedSettings, setSwitch, settingsSwitch } from "./support"
+import { savedSettings } from "./support"
 
 // Feature 77: Settings > Notifications. "Enable notifications" sends a desktop notification when a turn finishes and
 // when the agent asks for something; "Error notifications" one when a turn fails; "Sound effects" is the master switch
@@ -70,12 +74,7 @@ async function recordAlerts(page: Page) {
 
 async function notificationSettings(page: Page) {
   const settings = await openSettings(page, "Notifications")
-  return settings.getByRole("tabpanel", { name: "Notifications" })
-}
-
-async function closeSettings(page: Page) {
-  await page.keyboard.press("Escape")
-  await expect(page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })).toBeHidden()
+  return settingsPanel(settings, "Notifications")
 }
 
 test("a finished turn notifies with a sound; Enable notifications off stays quiet; Sound effects off is silent", async ({
@@ -93,7 +92,7 @@ test("a finished turn notifies with a sound; Enable notifications off stays quie
   await expect(settingsSwitch(panel, "Error notifications")).not.toBeChecked()
   await expect(settingsSwitch(panel, "Sound effects")).toBeChecked()
   await expect(panel.getByRole("heading", { name: "Phone alerts" })).toHaveCount(0)
-  await closeSettings(page)
+  await escapeSettings(page)
 
   await newSession(page)
   await sendPrompt(page, "Answer the first question")
@@ -103,7 +102,7 @@ test("a finished turn notifies with a sound; Enable notifications off stays quie
 
   // Enable notifications off: the next finished turn plays its sound but sends no notification.
   await setSwitch(await notificationSettings(page), "Enable notifications", false)
-  await closeSettings(page)
+  await escapeSettings(page)
   await sendPrompt(page, "Answer the second question")
   await waitForReply(page, "Second answer.")
   await expect.poll(() => alerts.sounds("staplebops-01")).toHaveLength(2)
@@ -112,7 +111,7 @@ test("a finished turn notifies with a sound; Enable notifications off stays quie
 
   // Sound effects off: silent too.
   await setSwitch(await notificationSettings(page), "Sound effects", false)
-  await closeSettings(page)
+  await escapeSettings(page)
   await sendPrompt(page, "Answer the third question")
   await waitForReply(page, "Third answer.")
   await engine.settled()
@@ -148,15 +147,15 @@ test("a failed turn notifies only with Error notifications on, while the person 
 
   await alerts.away(false)
   await setSwitch(await notificationSettings(page), "Error notifications", true)
-  await closeSettings(page)
+  await escapeSettings(page)
   await model.error(400, { error: { message: "Scripted refusal number two" } })
   await alerts.away(true)
   await sendPrompt(page, "Fail the second time")
   await expect(page.getByText("Scripted refusal number two").first()).toBeVisible()
   await waitForIdle(page)
-  await expect.poll(() => alerts.notes("Session error")).toEqual([
-    expect.objectContaining({ body: expect.stringContaining("Scripted refusal number two") }),
-  ])
+  await expect
+    .poll(() => alerts.notes("Session error"))
+    .toEqual([expect.objectContaining({ body: expect.stringContaining("Scripted refusal number two") })])
   expect((await savedSettings(page))?.notifications?.errors).toBe(true)
 })
 
@@ -176,9 +175,9 @@ test.describe("a permission ask", () => {
     await alerts.away(true)
     await sendPrompt(page, "Write one.txt")
     await expect(page.locator('[data-component="dock-prompt"][data-kind="permission"]')).toBeVisible()
-    await expect.poll(() => alerts.notes("Permission required")).toEqual([
-      expect.objectContaining({ body: expect.stringContaining("needs permission") }),
-    ])
+    await expect
+      .poll(() => alerts.notes("Permission required"))
+      .toEqual([expect.objectContaining({ body: expect.stringContaining("needs permission") })])
     await expect.poll(() => alerts.sounds("staplebops-02")).toHaveLength(1)
     await alerts.away(false)
     await answerPermission(page, "once")
@@ -186,7 +185,7 @@ test.describe("a permission ask", () => {
 
     // Enable notifications covers every ask: off, a second ask in a new session only plays its sound.
     await setSwitch(await notificationSettings(page), "Enable notifications", false)
-    await closeSettings(page)
+    await escapeSettings(page)
     await model.tool("bash", { command: "echo two > two.txt", description: "Write two.txt" }, "Wrote two.")
     await openProject(page, project)
     await newSession(page)

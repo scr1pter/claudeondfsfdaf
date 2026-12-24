@@ -1669,6 +1669,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     ),
   )
+  // Each design draws an editor of its own, which starts empty: what is written goes into the new one.
+  createEffect(
+    on(
+      () => [signature(), props.controls.newLayoutDesigns],
+      () => {
+        mirror.input = false
+        setComposing(false)
+        renderEditorWithCursor(prompt.current().filter((part) => part.type !== "image"))
+      },
+      { defer: true },
+    ),
+  )
 
   const handleInput = () => {
     const rawParts = parsePromptFromDOM(editorRef)
@@ -1987,6 +1999,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       autoAccept: () => accepting(),
       mode: () => store.mode,
       working,
+      signature,
       editor: () => editorRef,
       queueScroll,
       promptLength,
@@ -2940,7 +2953,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => void openZdrSettings()}
+                      onOpen={() => openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -3372,7 +3385,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => void openZdrSettings()}
+                          onOpen={() => openZdrSettings()}
                         />
                       </Show>
                     </Show>
@@ -3389,7 +3402,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             message={message()}
             ready={readyNow(zdr.status(), selectedKey())}
             onUse={useZdrModel}
-            onSettings={() => void openZdrSettings()}
+            onSettings={() => openZdrSettings()}
           />
         )}
       </Show>

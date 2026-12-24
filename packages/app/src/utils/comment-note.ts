@@ -6,6 +6,8 @@ export type PromptComment = {
   comment: string
   preview?: string
   origin?: "review" | "file"
+  /** The step of the plan this comment is about; `path` is then only its label. */
+  plan?: { step: string; number: number; title: string }
 }
 
 function selection(selection: unknown) {
@@ -31,8 +33,17 @@ export function createCommentMetadata(input: PromptComment) {
       comment: input.comment,
       preview: input.preview,
       origin: input.origin,
+      ...(input.plan ? { plan: input.plan } : {}),
     },
   }
+}
+
+function planStep(value: unknown) {
+  if (!value || typeof value !== "object") return undefined
+  if (!("step" in value) || !("number" in value) || !("title" in value)) return undefined
+  if (typeof value.step !== "string" || typeof value.number !== "number" || typeof value.title !== "string")
+    return undefined
+  return { step: value.step, number: value.number, title: value.title }
 }
 
 export function readCommentMetadata(value: unknown) {
@@ -44,12 +55,14 @@ export function readCommentMetadata(value: unknown) {
   if (typeof path !== "string" || typeof comment !== "string") return
   const preview = (meta as { preview?: unknown }).preview
   const origin = (meta as { origin?: unknown }).origin
+  const plan = planStep((meta as { plan?: unknown }).plan)
   return {
     path,
     selection: selection((meta as { selection?: unknown }).selection),
     comment,
     preview: typeof preview === "string" ? preview : undefined,
     origin: origin === "review" || origin === "file" ? origin : undefined,
+    ...(plan ? { plan } : {}),
   } satisfies PromptComment
 }
 
@@ -63,6 +76,11 @@ export function formatCommentNote(input: { path: string; selection?: FileSelecti
         ? `line ${start}`
         : `lines ${start} through ${end}`
   return `The user made the following comment regarding ${range} of ${input.path}: ${input.comment}`
+}
+
+/** A plan step's comment. The step's id is in the note, so a revised plan can keep the step it changes. */
+export function formatPlanNote(input: { plan: NonNullable<PromptComment["plan"]>; comment: string }) {
+  return `The user made the following comment on step ${input.plan.number} of the plan (id ${input.plan.step}, "${input.plan.title}"): ${input.comment}`
 }
 
 export function parseCommentNote(text: string) {

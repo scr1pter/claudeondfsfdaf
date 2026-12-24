@@ -96,6 +96,25 @@ describe("tabs and the address", () => {
     expect(switched[1]?.title).toBe("Docs")
   })
 
+  test("a page event that names its tab is that tab's, also one the panel does not know yet", () => {
+    const tabs = [tab("a", "http://localhost:1/", true), tab("b", "http://localhost:1/")]
+    expect(applyPage(tabs, { id: "b", url: "http://localhost:1/", ...page }).map((item) => item.active)).toEqual([
+      false,
+      true,
+    ])
+    const opened = applyPage(tabs, { id: "c", url: "", ...page })
+    expect(opened.map((item) => [item.id, item.url, item.active])).toEqual([
+      ["a", "http://localhost:1/", false],
+      ["b", "http://localhost:1/", false],
+      ["c", "", true],
+    ])
+    // The address the user entered stays while its page has none yet.
+    const entered = applyPage([], { url: "http://localhost:1/", ...page })
+    const named = applyPage(entered, { id: "a", url: "", ...page })
+    expect(named.map((item) => [item.id, item.url])).toEqual([["a", "http://localhost:1/"]])
+    expect(applyPage(named, { id: "a", url: "", ...page })[0]!.url).toBe("http://localhost:1/")
+  })
+
   test("the address splits into host and path, and only this computer is local", () => {
     expect(addressParts("https://vectordev.ai/docs/browser?q=1")).toEqual({
       host: "vectordev.ai",
