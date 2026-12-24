@@ -4,7 +4,7 @@ import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { OFF_IN_LOCAL } from "@vectordevai/schema/provider-unavailable"
-import { modelSections, openLauncher, openSettings, openSidebarEntry, openSpeeds } from "../utils/app"
+import { modelSections, openLauncher, openSettings, openSpeeds } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -400,17 +400,42 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  test("the setup wizard goes from Models I host to a first Local session on the model it set up", async ({ page }) => {
+  test("the setup wizard goes from Models you host to a first Local session on the model it set up", async ({
+    page,
+  }) => {
     const state = await setup(page, { onboarding: true })
     await page.goto("/")
+    // Getting started opens by itself over a first start, as the old checklist does.
+    const step = hostStep(page)
+    await expect(step).toBeVisible({ timeout: 30_000 })
+    await step.getByRole("button", { name: "Set up", exact: true }).click()
+    await finishWizard(page, state)
+  })
+
+  test("the setup wizard goes from Models I host on the first screen to a first Local session", async ({ page }) => {
+    const state = await setup(page, { onboarding: true })
+    await page.goto("/")
+    await expect(hostStep(page)).toBeVisible({ timeout: 30_000 })
+    await page.getByRole("button", { name: "Close Getting started", exact: true }).click()
     const card = page.getByRole("region", { name: "Get set up" })
-    await expect(card).toBeVisible({ timeout: 30_000 })
     await expect(card).toContainText("models you host")
-    // One click from the first screen, as in the old design.
     await card.getByRole("button", { name: "Models I host", exact: true }).click()
     await finishWizard(page, state)
   })
 })
+
+/** Models you host in the checklist that opens by itself on a first start, in either design. */
+function hostStep(page: Page) {
+  return page
+    .locator('[data-component="onboarding-models-you-host"]')
+    .or(
+      page
+        .getByRole("dialog", { name: "Getting started", exact: true })
+        .getByRole("list", { name: "First steps", exact: true })
+        .getByRole("listitem")
+        .filter({ hasText: "Models you host" }),
+    )
+}
 
 async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>) {
   const wizard = page.locator(".vector-local-setup")
@@ -553,12 +578,8 @@ test("a connected model with no context size is said in the composer, which lead
 test("Getting started says free models are off while Vector Local is on, beside Models you host", async ({ page }) => {
   await setup(page, { onboarding: true, policy: policy({ enabled: true, web: "ask" }) })
   await page.goto("/")
-  const card = page.locator('[data-component="onboarding-models-you-host"]')
-  const sidebar = page.locator("[data-vxs-sidebar]")
-  await expect(card.or(sidebar)).toBeVisible({ timeout: 30_000 })
-  // The first screen in the old design; the new design has the checklist behind More.
-  if (await sidebar.isVisible()) await openSidebarEntry(page, page.getByRole("menuitem", { name: /^Getting started/ }))
-  await expect(card).toBeVisible()
+  const card = hostStep(page)
+  await expect(card).toBeVisible({ timeout: 30_000 })
   const off = card.locator('[data-component="local-off"][data-source="vector-free-models"]')
   await expect(off).toContainText("Off in Vector Local")
   await expect(off).toContainText("Free models provided by Vector")

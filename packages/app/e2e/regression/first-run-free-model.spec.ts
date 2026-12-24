@@ -215,7 +215,8 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  // The card names no price, no limit and no company; how to sign in from here is what its button says.
+  // Getting started opens by itself over a first start and says how to sign in from here. The card behind it names no
+  // price, no limit and no company; its button says the same.
   const signIn =
     "To use free models, sign in to Vector on the computer this page connects to: run vector login there, then restart Vector. Or use an API key you already have."
 
@@ -224,6 +225,15 @@ test.describe("the new design", () => {
   }) => {
     const { state } = await setup(page, { draft: true })
     await page.goto(`/new-session?draftId=${draftID}`)
+
+    const started = page.getByRole("dialog", { name: "Getting started", exact: true })
+    await expect(started).toContainText("1 of 3 first steps")
+    await expect(started).toContainText(signIn)
+    await expect(started).not.toContainText(/allowance|\bshared\b|\bpool(?:ed)?\b/i)
+    await expect(started).not.toContainText(/openrouter/i)
+    await expect(started).not.toContainText(/start free with/i)
+    await page.keyboard.press("Escape")
+    await expect(started).toHaveCount(0)
 
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("What should we build?")
     const card = page.getByRole("region", { name: "Get set up" })
@@ -278,9 +288,21 @@ test.describe("the new design", () => {
     await page.screenshot({ path: test.info().outputPath("03-composer-shared-allowance.png"), animations: "disabled" })
   })
 
-  test("the first-run card says how to sign in to Vector for free models, never OpenRouter", async ({ page }) => {
+  test("the first-run checklist says how to sign in to Vector for free models, never OpenRouter, and so does the card", async ({
+    page,
+  }) => {
     const { state } = await setup(page, { draft: false })
     await page.goto("/")
+    const started = page.getByRole("dialog", { name: "Getting started", exact: true })
+    await expect(started).toContainText("0 of 3 first steps")
+    await expect(started.getByText(signIn, { exact: true })).toBeVisible()
+    await expect(page.getByText(/openrouter/i).filter({ visible: true })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: /^Start free/ })).toHaveCount(0)
+    await expect(started.getByRole("button", { name: "Use my own API key", exact: true })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath("04-getting-started.png"), animations: "disabled" })
+    await started.getByRole("button", { name: "Close Getting started", exact: true }).click()
+    await expect(started).toHaveCount(0)
+
     const card = page.getByRole("region", { name: "Get set up" })
     await expect(card).toBeVisible()
     await expect(card).toContainText("0 of 3")

@@ -484,7 +484,10 @@ test.describe("the new design", () => {
       .click()
     await expect(settingsPage(page, "Account")).toBeVisible()
     await closeSettings(page)
-    await footer.getByRole("button", { name: "Settings", exact: true }).click()
+    // The gear says its shortcut, as the Settings row of the old design's Help menu does.
+    const gear = footer.getByRole("button", { name: "Settings", exact: true })
+    await expect(gear).toHaveAttribute("title", /^Settings\s+(⌘|Ctrl\+),$/)
+    await gear.click()
     await expect(settingsPage(page, "General")).toBeVisible()
     expect(await asked(page)).toEqual([])
   })
@@ -634,7 +637,7 @@ test.describe("the new design", () => {
     await openApp(page, { agents: 2 })
     await updateButton(page).click()
     await expect(question(page)).toBeVisible()
-    await expect(question(page)).toContainText("2 agents are still running and will stop.")
+    await expect(question(page)).toContainText("2 agents in the workspace are still running and will stop.")
     await expect(question(page).getByRole("button", { name: "Later" })).toBeFocused()
     await page.screenshot({ path: testInfo.outputPath("new-sidebar-update-confirm.png") })
     expect(await asked(page)).toEqual([])
@@ -655,13 +658,13 @@ test.describe("the new design", () => {
 
     await openApp(page, { agents: 1 })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("1 agent is still running and will stop.")
+    await expect(question(page)).toContainText("1 agent in the workspace is still running and will stop.")
   })
 
   test("your own busy task counts, with no parallel or background agents running", async ({ page }) => {
     await openApp(page, { busy: true })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("1 agent is still running and will stop.")
+    await expect(question(page)).toContainText("1 agent in the workspace is still running and will stop.")
     expect(await asked(page)).toEqual([])
 
     // Counted when Update is clicked, so a task that started after the page opened counts too.
@@ -675,17 +678,17 @@ test.describe("the new design", () => {
     ).toBeVisible()
     await change(page, { agents: 2 })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("3 agents are still running and will stop.")
+    await expect(question(page)).toContainText("3 agents in the workspace are still running and will stop.")
     expect(await asked(page)).toEqual([])
   })
 
   test("agents that finish while the question is open never make it say 0 agents", async ({ page }) => {
     await openApp(page, { agents: 2 })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("2 agents are still running and will stop.")
+    await expect(question(page)).toContainText("2 agents in the workspace are still running and will stop.")
     await change(page, { agents: 0 })
     await page.waitForTimeout(100)
-    await expect(question(page)).toContainText("2 agents are still running and will stop.")
+    await expect(question(page)).toContainText("2 agents in the workspace are still running and will stop.")
     await question(page).getByRole("button", { name: "Restart now" }).click()
     await expect.poll(() => asked(page)).toEqual(["install"])
 

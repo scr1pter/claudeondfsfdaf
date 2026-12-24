@@ -44,10 +44,16 @@ test("a server's menu in full-screen Settings opens above Settings and deletes t
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, "Server menu regression")
   const settings = await openSettings(page, "Environment & servers")
-  const row = settings.locator(".settings-v2-servers-row").filter({ hasText: second })
+  const row = settings
+    .locator(".settings-v2-servers-row")
+    .or(settings.getByRole("list", { name: "Servers", exact: true }).getByRole("listitem"))
+    .filter({ hasText: second })
   await expect(row).toBeVisible()
 
-  await row.getByRole("button", { name: "More options" }).click()
+  await row
+    .getByRole("button", { name: "More options" })
+    .or(row.getByRole("button", { name: `Options for ${second}`, exact: true }))
+    .click()
   const remove = page.getByRole("menuitem", { name: "Delete" })
   await expect(remove).toBeVisible()
   expect(
