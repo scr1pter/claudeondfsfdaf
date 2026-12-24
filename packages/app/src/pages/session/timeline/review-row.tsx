@@ -10,16 +10,16 @@ export function TimelineReviewRow(props: { review: SessionReview }) {
   const language = useLanguage()
   const bridge = useShellBridge()
   const detail = () => {
-    if (props.review.state === "stopped") return language.t("vxs.review.stopped")
-    if (props.review.state === "unfinished") return language.t("vxs.review.unfinished")
-    if (props.review.findings === 0) return language.t("vxs.review.none")
-    if (props.review.findings === 1) return language.t("vxs.review.finding")
-    return language.t("vxs.review.findings", { count: props.review.findings })
+    if (props.review.state === "stopped") return language.t("vxs.chatReview.stopped")
+    if (props.review.state === "unfinished") return language.t("vxs.chatReview.unfinished")
+    if (props.review.findings === 0) return language.t("vxs.chatReview.none")
+    if (props.review.findings === 1) return language.t("vxs.chatReview.finding")
+    return language.t("vxs.chatReview.findings", { count: props.review.findings })
   }
   const title = () =>
     [
-      language.t("vxs.review.title"),
-      ...(props.review.state === "done" ? [language.t("vxs.review.ready")] : []),
+      language.t("vxs.chatReview.title"),
+      ...(props.review.state === "done" ? [language.t("vxs.chatReview.ready")] : []),
       detail(),
     ].join(" · ")
 
@@ -53,7 +53,7 @@ export function TimelineReviewRow(props: { review: SessionReview }) {
               <StoppedGlyph />
             </Show>
           </span>
-          <span data-slot="vxs-review-title">{language.t("vxs.review.title")}</span>
+          <span data-slot="vxs-review-title">{language.t("vxs.chatReview.title")}</span>
           <span data-slot="vxs-review-detail">{detail()}</span>
           <Chevron />
         </button>
@@ -64,14 +64,14 @@ export function TimelineReviewRow(props: { review: SessionReview }) {
           type="button"
           data-component="vxs-review-row"
           data-state="running"
-          title={language.t("vxs.review.title")}
+          title={language.t("vxs.chatReview.title")}
           onClick={() => bridge.open.vectorscope()}
         >
           <span data-slot="vxs-review-head">
             <span data-slot="vxs-review-glyph">
               <Orbit />
             </span>
-            <span data-slot="vxs-review-title">{language.t("vxs.review.title")}</span>
+            <span data-slot="vxs-review-title">{language.t("vxs.chatReview.title")}</span>
             <span data-slot="vxs-review-time">
               <Elapsed since={props.review.startedAt} />
             </span>
@@ -79,10 +79,10 @@ export function TimelineReviewRow(props: { review: SessionReview }) {
           </span>
           <span data-slot="vxs-review-meta">
             {[
-              language.t("vxs.review.specialist"),
-              language.t("vxs.review.role"),
-              ...(props.review.agents === 1 ? [language.t("vxs.review.agent")] : []),
-              ...(props.review.agents > 1 ? [language.t("vxs.review.agents", { count: props.review.agents })] : []),
+              language.t("vxs.chatReview.specialist"),
+              language.t("vxs.chatReview.role"),
+              ...(props.review.agents === 1 ? [language.t("vxs.chatReview.agent")] : []),
+              ...(props.review.agents > 1 ? [language.t("vxs.chatReview.agents", { count: props.review.agents })] : []),
             ].join(" · ")}
           </span>
           <Show when={props.review.agents > 0}>
@@ -96,7 +96,7 @@ export function TimelineReviewRow(props: { review: SessionReview }) {
       </Match>
       <Match when={props.review.recheck}>
         <div role="note" data-component="vxs-note">
-          <span>{language.t("vxs.review.rechecked")}</span>
+          <span>{language.t("vxs.chatReview.rechecked")}</span>
         </div>
       </Match>
     </Switch>
