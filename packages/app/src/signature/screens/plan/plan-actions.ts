@@ -180,14 +180,13 @@ export function usePlanActions(plan: UsePlan) {
         // discard either. A question of Vector's stands in the composer's place, so there may be none to stop it with.
         const session = plan.session()
         if (!session) return false
-        // Sent later, after the discard, it would start the planning again.
-        composer()?.giveUp()
+        // Sent later, after the discard, it would start the planning again: a typed message, or one from the queue.
+        stopWaits(session.id)
         const busy = ["running", "drafting"].includes(plan.view().state)
         const client = sdk().client
         const stop = () => {
           const box = composer()
           if (box) return box.stop()
-          stopWaits(session.id)
           stopComputer(platform, session.id)
           return client.session.abort({ sessionID: session.id }).then(
             () => true,
