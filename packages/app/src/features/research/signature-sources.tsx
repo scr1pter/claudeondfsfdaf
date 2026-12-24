@@ -96,12 +96,14 @@ export function SignatureSources(props: ResearchSourcesProps) {
       },
     ),
   )
-  // A new run in this chat is the one to watch.
+  // A new run in this chat is the one to watch. When the newest one was forgotten, a run the person picked stays.
   createEffect(
     on(
-      () => research.runs().at(-1),
-      (newest, before) => {
-        if (!before || newest === before) return
+      research.runs,
+      (runs, before) => {
+        const newest = runs.at(-1)
+        if (!before || newest === before.at(-1)) return
+        if (picked() && newest && before.includes(newest)) return
         setPicked(undefined)
         setReading(false)
         setViewing(undefined)

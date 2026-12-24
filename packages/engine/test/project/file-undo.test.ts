@@ -373,6 +373,9 @@ describe("FileUndo against git", () => {
         const [link] = drawn((yield* shown("link"))?.patch)
         expect(yield* reason(undo("link", link))).toBe("unsupported")
         expect(yield* reason(undo("linked.txt", block))).toBe("unsupported")
+        expect((yield* Effect.flip(undo("linked.txt", block))).message).toBe(
+          "This is not a plain file inside the repository, so Vector does not change it.",
+        )
         expect(yield* reason(undo("locked.txt", block))).toBe("read-only")
         expect(yield* reason(undo("case.up", { line: 1, before: "ONE\n", after: "TWO\n" }))).toBe("unsupported")
         expect(yield* reason(undo("../outside.txt", block))).toBe("unsupported")
@@ -400,7 +403,7 @@ describe("FileUndo against git", () => {
         expect(yield* said("a.ts")).toBe("This file has a second name (a hard link), so Vector does not change it.")
         rmSync(root.at("a.ts"))
         mkdirSync(root.at("a.ts"))
-        const plain = "This is not a plain file in the open folder, so Vector does not change it."
+        const plain = "This is not a plain file inside the repository, so Vector does not change it."
         expect(yield* said("a.ts")).toBe(plain)
         expect(yield* said("../beside.ts")).toBe(plain)
       }),

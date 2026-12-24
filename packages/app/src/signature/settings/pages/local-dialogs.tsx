@@ -6,7 +6,6 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, type JSX, type ParentProps } from "solid-js"
-import { useLayout } from "@/context/layout"
 import { useServerSync } from "@/context/server-sync"
 import { useAllowSource, type Loosening } from "@/features/local/allow-dialog"
 import {
@@ -14,14 +13,16 @@ import {
   LOG_TITLE,
   LOOSENING,
   NOT_LOGGED,
+  ZDR_GUEST,
   changesText,
   logDescription,
   logEmpty,
 } from "@/features/local/local-model"
-import { shortID, useEgressLog } from "@/features/local/use-egress-log"
+import { shortID, useEgressLog, type LogSetting } from "@/features/local/use-egress-log"
 import { held } from "@/utils/resource"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsSegmented } from "../parts"
+import "./local.css"
 
 /** The board's apostrophes and separators; the words themselves are today's. */
 export const curly = (text: string) => text.replaceAll("'", "’").replaceAll("Settings > ", "Settings › ")
@@ -191,12 +192,13 @@ const RESULT_TONE = { allow: "ready", block: "failed", ask: "needs" } as const
  */
 export function NetworkLogDialog(props: {
   client: VectorClient
-  sources: readonly LocalSource[]
+  sources?: readonly LocalSource[]
   retainDays: number
+  /** The setting it is opened from; Vector Local when left out. */
+  view?: LogSetting
   onClose: () => void
 }) {
   const ctx = useFrameContext()
-  const layout = useLayout()
   const serverSync = useServerSync()
   const id = createUniqueId()
   const log = useEgressLog({
@@ -205,18 +207,15 @@ export function NetworkLogDialog(props: {
       return props.sources
     },
     keep: true,
+    view: props.view,
   })
   // The log is read again every five seconds. A row is its request's id, so it stays where it is, with the focus in it.
   const rows = createMemo(() => new Map(log.rows().map((row) => [row.id, row])))
   const [open, setOpen] = createSignal<string>()
   const [erasing, setErasing] = createSignal(false)
-  const session = (key: string) =>
-    layout.projects
-      .list()
-      .flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
-      .flatMap((directory) => serverSync().child(directory, { bootstrap: false })[0].session)
-      .find((item) => item.id === key)?.title ?? shortID(key)
-  const sessionOf = (key?: string) => (key ? session(key) : undefined)
+  // The sessions this window knows already. A row must not open its repository for the name: with many repositories,
+  // each one opened drops another.
+  const sessionOf = (key?: string) => (key ? (serverSync().session.peek(key)?.title ?? shortID(key)) : undefined)
   return (
     <>
       <VxsDialog
@@ -233,7 +232,7 @@ export function NetworkLogDialog(props: {
           closeLabel={ctx.t("vxs.settings.local.close", { title: LOG_TITLE })}
           closeTitle={ctx.t("vxs.settings.local.close.title")}
         />
-        <Show when={!log.guest()} fallback={<p data-part="empty">{GUEST}</p>}>
+        <Show when={!log.guest()} fallback={<p data-part="empty">{props.view === "zdr" ? ZDR_GUEST : GUEST}</p>}>
           <div data-part="toolbar">
             <SettingsSegmented
               label={ctx.t("vxs.settings.local.log.result")}

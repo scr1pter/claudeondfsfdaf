@@ -29,7 +29,7 @@ function connectedRow(settings: Locator, name: string) {
 
 /** A notice the app shows, by its title (the app renders either toast style). */
 function toast(page: Page, title: string) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"]').filter({ hasText: title }).first()
+  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title }).first()
 }
 
 /** Opens Show more providers from Settings and picks `name` after searching for `search`. */

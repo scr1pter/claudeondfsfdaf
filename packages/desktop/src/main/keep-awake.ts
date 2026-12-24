@@ -136,6 +136,8 @@ export function startKeepAwake(input: {
   let live: AbortSignal | undefined
   let polling = false
   let doubting = false
+  // Prompts answered while the sessions in doubt are asked about, which that read may still list.
+  const answeredMeanwhile = new Set<string>()
   let again = false
   // A read put off until `pollMs` after a read that did not list a session asking again.
   let deferred: ReturnType<typeof setTimeout> | undefined
@@ -178,7 +180,8 @@ export function startKeepAwake(input: {
 
   // A drain that ended has nothing left to ask, like a session that went idle.
   const setDrains = (ids: readonly string[]) => {
-    const ended = [...drains].filter((sessionID) => !ids.includes(sessionID))
+    const known = [...drains, ...[...doubted].flatMap((entry) => (entry[1] === undefined ? [entry[0]] : []))]
+    const ended = known.filter((sessionID) => !ids.includes(sessionID))
     for (const entry of waiting) if (ended.includes(entry[1])) waiting.delete(entry[0])
     drains.clear()
     ids.forEach((sessionID) => drains.add(sessionID))
@@ -210,9 +213,12 @@ export function startKeepAwake(input: {
     void input.source
       .drains(AbortSignal.any([signal, AbortSignal.timeout(SEED_TIMEOUT_MS)]))
       .then(settle, () => {
-        const before = [...drains, ...[...doubted].flatMap((entry) => (entry[1] === undefined ? [entry[0]] : []))]
-        settle([])
-        if (live === signal) before.forEach((sessionID) => doubted.set(sessionID, undefined))
+        if (live !== signal) return
+        // Those known, with the prompts they wait on, and those whose activity asked for this read: a later read tells.
+        const at = Date.now()
+        ;[...drains, ...asked].forEach((sessionID) => doubted.set(sessionID, undefined))
+        drains.clear()
+        asked.forEach((sessionID) => unlisted.set(sessionID, at))
       })
       .finally(() => {
         polling = false
@@ -245,10 +251,12 @@ export function startKeepAwake(input: {
         })
         both?.[1]
           .filter((request) => settled.includes(request.sessionID) && busy.has(request.sessionID))
+          .filter((request) => !answeredMeanwhile.has(request.id))
           .forEach((request) => waiting.set(request.id, request.sessionID))
       }),
     ).finally(() => {
       doubting = false
+      answeredMeanwhile.clear()
       apply()
     })
   }
@@ -302,7 +310,9 @@ export function startKeepAwake(input: {
     }
     if (ANSWERED.has(type)) {
       const answered = Option.getOrUndefined(Schema.decodeUnknownOption(AnsweredProperties)(event.payload.properties))
-      if (answered) waiting.delete(answered.requestID)
+      if (!answered) return
+      waiting.delete(answered.requestID)
+      if (doubting) answeredMeanwhile.add(answered.requestID)
       return
     }
     if (type !== "server.instance.disposed") return

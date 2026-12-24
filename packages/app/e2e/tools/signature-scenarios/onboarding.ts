@@ -14,6 +14,8 @@ export type OnboardingOptions = NewSessionOptions & {
   codium?: boolean
   /** The repository `vector` is open; with "ask" its own settings still wait for trust. */
   repository?: boolean | "ask"
+  /** The engine's computer runs Windows. */
+  windows?: boolean
   /** The desktop app: the account bridge, and GitHub signed in or not. */
   desktop?: { account?: "out" | "pending"; github?: "in" | "out" }
 }
@@ -175,7 +177,8 @@ function bridges(input: NonNullable<OnboardingOptions["desktop"]>) {
 export default function scenario(options: OnboardingOptions = {}): Scenario {
   const inner = newSession({ ...options, first: true })
   const known = newSession({})
-  const directory = options.repository ? REPOSITORY.directory : HOME
+  const on = (path: string) => (options.windows ? `C:${path.replaceAll("/", "\\")}` : path)
+  const directory = on(options.repository ? REPOSITORY.directory : HOME)
   const trust = { trusted: false }
   return {
     ...inner,
@@ -229,6 +232,12 @@ export default function scenario(options: OnboardingOptions = {}): Scenario {
               ])
             : route.fallback(),
         )
+      if (options.windows)
+        await page.route(/\/path(?:\?|$)/, (route) =>
+          data(route)
+            ? json(route, { state: directory, config: directory, worktree: directory, directory, home: on(HOME) })
+            : route.fallback(),
+        )
       if (options.repository === "ask")
         await page.route(
           (url) => url.pathname === "/config/trust",
@@ -262,7 +271,8 @@ export default function scenario(options: OnboardingOptions = {}): Scenario {
       await page.route(/\/provider\/[^/]+\/oauth\/callback(?:\?|$)/, () => undefined)
       await page.route(/\/file(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
-        const at = query(route, "directory")
+        const asked = query(route, "directory")
+        const at = options.windows ? asked.replace(/^C:/, "").replaceAll("\\", "/") : asked
         // The engine fails for a folder that is not there or that it may not read.
         if (!FOLDERS[at])
           return route.fulfill({
