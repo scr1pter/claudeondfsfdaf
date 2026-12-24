@@ -21,6 +21,8 @@ export type BackgroundWorkState = {
   // An agent's work being merged, published, discarded or removed (settlingWork). Ended half-way, a merge leaves the
   // repository with part of it.
   settling?: string
+  // The person's own agents open in a terminal, which ends with Vector.
+  terminalAgents?: number
   // A scheduled task's "finished" notification is on screen, and its click opens Vector only while Vector runs.
   noticeShown?: boolean
   // Epoch milliseconds of the soonest armed task; absent when nothing is armed.
@@ -75,7 +77,8 @@ export function workInProgress(input: BackgroundWorkState) {
   }
   if (input.inFlightRuns > 0) return `${plural(input.inFlightRuns, "background run")} in progress`
   if (input.settling) return input.settling
-  return input.agentsWorking ? "An agent is working" : undefined
+  if (input.agentsWorking) return "An agent is working"
+  return input.terminalAgents ? `${plural(input.terminalAgents, "agent")} open in a terminal` : undefined
 }
 
 /**

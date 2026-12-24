@@ -87,6 +87,7 @@ import {
   watchWithoutWindows,
   workInProgress,
 } from "./background-mode"
+import { openTerminalAgents } from "./external-agents"
 import { settlingWork } from "./parallel-workspaces"
 import {
   onScheduledAgentRunFinished,
@@ -369,6 +370,7 @@ const main = Effect.gen(function* () {
       agentsWaiting: engines.reduce((sum, engine) => sum + engine.waiting, 0),
       agentsWorking: runsInProgress(),
       settling: settlingWork(),
+      terminalAgents: openTerminalAgents(),
       everywhereWaiting: waitingForEverywhereJobs(),
       noticeShown: noticeShown(),
     }
