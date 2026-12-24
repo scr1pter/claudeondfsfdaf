@@ -16,6 +16,7 @@ import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
+import { MESSAGE_BOX } from "./toast-focus"
 import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
@@ -86,9 +87,7 @@ function useDialogFocus() {
     if (!(event.target instanceof HTMLElement)) return
     // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
     const menu = event.target.closest('[role="menu"]')
-    const place = menu
-      ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`)
-      : event.target
+    const place = menu ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : event.target
     if (place && !place.closest(PASSING)) focus.last = place
   })
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
@@ -152,6 +151,7 @@ export function SignatureFrame() {
   useSingleEscape()
   const sidebar = useShellSidebar()
   const language = useLanguage()
+  const dialog = useDialog()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
   createEffect(() =>
@@ -176,6 +176,7 @@ export function SignatureFrame() {
         ref={toasts.ref}
         label={language.t("vxs.frame.toasts")}
         dismissLabel={language.t("common.dismiss")}
+        rest={() => (dialog.active ? undefined : document.querySelector<HTMLElement>(MESSAGE_BOX[0]))}
         onShown={toasts.shown}
       />
     </>
