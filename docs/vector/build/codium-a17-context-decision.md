@@ -1,5 +1,9 @@
 # A17 context and reservation policy decision
 
+**23 Dec:** the model lists, plan roles, catalog date and default audit manifest are superseded by [codium-tiers-v3-changes.md](codium-tiers-v3-changes.md) §9. The text below is kept as written.
+
+**24 Dec:** the fixed reservation of the whole native window is superseded too. Each model now has a largest request, and a request sets aside the most it can cost, up to that one (`LARGEST_REQUESTS`; the new table is in §9 of the same document). The amounts below apply only to a model without an entry there.
+
 The owner selected: **"Use larger fixed reservations to preserve context windows; requests may require more available balance."** This authorizes a larger fixed reservation derivation and updates to the prior hold table while preserving the current context windows. It does not authorize provider calls, settings changes or new route qualification. The concrete derivation below is implemented in `api/_lib/codium-reservations.ts`; a token estimate alone is still not a hard provider-cost proof. No real model or metadata request was made for this investigation.
 
 ## What the repository proves
