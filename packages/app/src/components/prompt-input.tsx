@@ -2472,16 +2472,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     props.ref?.(el)
   }
   const showAgentControl = createMemo(() => props.controls.agents.visible && props.controls.agents.options.length > 0)
+  // The menu reports the agent in use as chosen again whenever its list is built anew, as when the providers are read.
+  // That took the focus, which closed an open model picker, and put the agent's own model over the person's.
+  const selectAgent = (value: string | undefined) => {
+    if (value === props.controls.agents.current) return
+    // Nothing is named when the person picks the agent in use again: it stays, with the model they gave it.
+    if (value !== undefined || !signature()) props.controls.agents.select(value)
+    restoreFocus()
+  }
   const agentControlState = createMemo<ComposerAgentControlState>(() => ({
     title: language.t("command.agent.cycle"),
     keybind: command.keybindParts("agent.cycle"),
     options: props.controls.agents.options,
     current: props.controls.agents.current,
     style: control(),
-    onSelect: (value) => {
-      props.controls.agents.select(value)
-      restoreFocus()
-    },
+    onSelect: selectAgent,
   }))
   /** The row the arrows are on, for a screen reader: the editor keeps the focus. */
   const activeOption = () => {
@@ -2731,7 +2736,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               title: modelChipTitle(),
               note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
-              providerID: props.controls.model.selection.current()?.provider?.id,
               selection: props.controls.model.selection,
               loading: providersLoading(),
               onClose: restoreFocus,
@@ -3415,10 +3419,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             size="normal"
                             options={props.controls.agents.options}
                             current={props.controls.agents.current}
-                            onSelect={(value) => {
-                              props.controls.agents.select(value)
-                              restoreFocus()
-                            }}
+                            onSelect={selectAgent}
                             class="capitalize max-w-[160px] text-text-base"
                             valueClass="truncate text-13-regular text-text-base"
                             triggerStyle={control()}
@@ -3721,6 +3722,10 @@ type ComposerModelControlState = {
 }
 
 function ComposerAgentControl(props: { state: ComposerAgentControlState }) {
+  // The same names are the same list, so an open menu stays open while the page around it loads.
+  const options = createMemo(() => props.state.options, [], {
+    equals: (a, b) => a.length === b.length && a.every((name, index) => name === b[index]),
+  })
   return (
     <div class="relative">
       <div class="pointer-events-none absolute left-2 top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center text-v2-icon-icon-muted">
@@ -3738,7 +3743,7 @@ function ComposerAgentControl(props: { state: ComposerAgentControlState }) {
       >
         <Select
           size="normal"
-          options={props.state.options}
+          options={options()}
           current={props.state.current}
           onSelect={props.state.onSelect}
           class="max-w-[175px] justify-start text-v2-text-text-faint [&_[data-component=icon]]:text-v2-icon-icon-muted"
