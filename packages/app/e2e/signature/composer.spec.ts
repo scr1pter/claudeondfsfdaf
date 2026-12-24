@@ -814,6 +814,43 @@ test("flag on: after Stop the dictation pill says that it is transcribing, and s
   expect(looks).toEqual({ height: 28, wave: "none" })
 })
 
+test("flag off: a file dropped beside the open code editor stands in the message once", async ({ page }) => {
+  const setup = withReadme(scenario())
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.goto(setup.paths.session)
+  await openEditor(page)
+  const drop = (from: "tree" | "computer") =>
+    page.evaluate((from) => {
+      const data = new DataTransfer()
+      if (from === "tree") data.setData("text/plain", "file:README.md")
+      if (from === "computer")
+        for (const name of ["first.txt", "last.txt"])
+          data.items.add(new File(["Some notes"], name, { type: "text/plain" }))
+      const target = document.querySelector("[data-vector-codespace]")!
+      target.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }))
+    }, from)
+  const attached = () =>
+    page.evaluate(() =>
+      Object.entries(localStorage).flatMap(([key, value]) =>
+        key.endsWith("prompt")
+          ? JSON.parse(value).prompt.flatMap((part: { type: string; filename?: string }) =>
+              part.type === "image" ? [part.filename] : [],
+            )
+          : [],
+      ),
+    )
+  // The editor's own box. The chat's stays behind the editor with the same draft.
+  const box = page.locator('[data-vector-codespace] [data-component="prompt-input"]')
+  await drop("computer")
+  await expect.poll(attached).toContain("last.txt")
+  expect(await attached()).toEqual(["first.txt", "last.txt"])
+  await drop("tree")
+  await expect(box).toBeFocused()
+  await page.keyboard.type("look")
+  await expect(box).toHaveText(/^@README\.md\s+look$/)
+})
+
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
   await open(page, {}, searchScenario())
   const editor = page.locator('[data-component="prompt-input"]')
