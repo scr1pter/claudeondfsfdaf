@@ -381,9 +381,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       selected: currentSelection,
       /** Whether this draft or session keeps a model of its own: a picked one, or one that came with a picked agent. */
       picked: () => !!scope()?.model,
-      /** The model server the engine says the current model's requests go to, when someone hosts it. */
-      hosted: () => {
-        const item = current()
+      /** The model server the engine says the current model's requests (or `key`'s) go to, when someone hosts it. */
+      hosted: (key?: ModelKey) => {
+        const item = key ? models.find(key) : current()
         return item ? hostedServer(providers.hosted(), { providerID: item.provider.id, modelID: item.id }) : undefined
       },
       recent,
