@@ -2154,8 +2154,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       }
 
       if (working()) {
-        // An Escape held down since it closed a dialog, which gave the keyboard back to this box, does not stop the run.
-        if (!signature() || !event.repeat) void abort()
+        void abort()
         event.preventDefault()
         event.stopPropagation()
         return

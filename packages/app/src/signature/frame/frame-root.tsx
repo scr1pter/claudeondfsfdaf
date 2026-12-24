@@ -60,18 +60,33 @@ const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]
 
 /**
  * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
- * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
+ * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx). An Escape still
+ * held down after it closed a dialog does nothing more: there it would stop the run, turn down the agent's question or
+ * leave Settings.
  */
 function useDialogFocus() {
   const dialog = useDialog()
   const focus = {
     last: undefined as HTMLElement | undefined,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    closing: false,
   }
   makeEventListener(document, "focusin", (event) => {
     if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
     focus.last = event.target
   })
+  makeEventListener(
+    window,
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape") return
+      if (!event.repeat) focus.closing = !!dialog.active
+      if (!event.repeat || !focus.closing) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    },
+    { capture: true },
+  )
   const free = () => document.activeElement === document.body
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
   const restore = (looks: number, wait: number) => {
@@ -100,7 +115,12 @@ export function SignatureFrame() {
   const language = useLanguage()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
-  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`))
+  createEffect(() =>
+    document.documentElement.style.setProperty(
+      "--vxs-toast-left",
+      `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`,
+    ),
+  )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
   return (

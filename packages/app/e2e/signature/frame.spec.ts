@@ -157,3 +157,22 @@ test("flag off: the old frame is unchanged", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.hasAttribute("data-shell"))).toBe(false)
   expect(await page.evaluate(() => document.documentElement.hasAttribute("data-vxs-glass"))).toBe(false)
 })
+
+test("flag on: an Escape held down closes a dialog and leaves Settings open", async ({ page }) => {
+  await open(page, { on: true })
+  await page.goto("/place/settings/providers")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const more = page.getByRole("button", { name: "Show more providers" })
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.down("Escape")
+  await expect(more).toBeFocused()
+  for (const _ of Array(5)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(more).toBeFocused()
+  await expect(page).toHaveURL(/\/place\/settings\/providers$/)
+  // A press of its own still leaves Settings.
+  await page.keyboard.press("Escape")
+  await expect(page).not.toHaveURL(/\/place\/settings/)
+})
