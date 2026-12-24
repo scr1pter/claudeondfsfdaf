@@ -144,6 +144,7 @@ export function useArtifactActions(input: {
     /** Copies the link to the message in a session that is already public; otherwise the share dialog asks first. */
     copy(item: Artifact.Info) {
       const sessionID = item.sessionID
+      const from = input.ctx.pathname()
       void attempt(
         (async () => {
           const info = (await sdk().client.session.get({ sessionID }, { throwOnError: true })).data
@@ -152,7 +153,10 @@ export function useArtifactActions(input: {
             ? (await sdk().client.session.sharePreview({ sessionID }, { throwOnError: false })).data
             : undefined
           const index = archive?.messages.findIndex((message) => message.id === item.messageID) ?? -1
-          if (!url || index < 0) return session.share(sessionID)
+          if (!url || index < 0) {
+            if (input.ctx.pathname() === from) session.share(sessionID)
+            return
+          }
           await navigator.clipboard.writeText(`${url}#message-${index + 1}`)
           input.notify(t("vxs.artifacts.copied"))
         })(),

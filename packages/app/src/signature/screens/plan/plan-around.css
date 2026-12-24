@@ -21,6 +21,16 @@ html[data-shell="signature"] [data-vxs-plan="dock"] {
   letter-spacing: 0;
 }
 
+/* Beside a wide pane the column gets very narrow. Approve and run stays whole, and the pane is open anyway. */
+html[data-shell="signature"] [data-vxs-plan="dock"] {
+  container: vxs-plan-dock / inline-size;
+}
+@container vxs-plan-dock (max-width: 300px) {
+  html[data-shell="signature"] [data-vxs-plan="dock"][data-state="ready"] [data-kind="ghost"] {
+    display: none;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-plan="dock"][data-state="running"] {
   gap: 8px;
   padding: 6px 8px 6px 12px;

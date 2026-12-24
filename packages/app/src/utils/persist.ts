@@ -1,7 +1,7 @@
 import { Platform, usePlatform } from "@/context/platform"
 import { makePersisted, type AsyncStorage, type SyncStorage } from "@solid-primitives/storage"
 import { checksum } from "@vectordevai/core/util/encode"
-import { createResource, type Accessor } from "solid-js"
+import { batch, createResource, type Accessor } from "solid-js"
 import type { SetStoreFunction, Store } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import { ScopedKey, ServerScope, type ServerScope as ServerScopeValue } from "@/utils/server-scope"
@@ -473,6 +473,7 @@ export function draftPersistedKeys() {
 }
 
 export const PersistTesting = {
+  keepSaved,
   localStorageDirect,
   localStorageWithPrefix,
   migrateLegacy,
@@ -551,6 +552,28 @@ export function removePersisted(
   for (const storage of target.legacyStorageNames ?? []) {
     localStorageWithPrefix(storage).removeItem(target.key)
   }
+}
+
+/**
+ * A desktop store is read a moment after it is made. A write saved before that would put the defaults over everything
+ * the person had, so it counts at once (`now`) but is saved (`save`) only on top of what was read.
+ */
+function keepSaved<Set extends (...args: never[]) => unknown>(now: Set, save: Set, init: unknown): Set {
+  if (!(init instanceof Promise)) return save
+  const early: { writes?: unknown[][] } = { writes: [] }
+  const settle = () => {
+    const writes = early.writes ?? []
+    early.writes = undefined
+    batch(() => writes.forEach((args) => Reflect.apply(save, undefined, args)))
+  }
+  init.then(settle, settle)
+  return new Proxy(save, {
+    apply(_, self, args: unknown[]) {
+      if (!early.writes) return Reflect.apply(save, self, args)
+      early.writes.push(args)
+      return Reflect.apply(now, self, args)
+    },
+  })
 }
 
 export function persisted<T>(
@@ -647,6 +670,8 @@ export function persisted<T>(
     sync: platform.syncStore?.(config.storage, config.key),
   })
 
+  const write = keepSaved(store[1], setState, init)
+
   const isAsync = init instanceof Promise
   const [ready] = createResource(
     () => init,
@@ -659,7 +684,7 @@ export function persisted<T>(
 
   return [
     state,
-    setState,
+    write,
     init,
     Object.assign(() => (ready.loading ? false : ready.latest === true), {
       promise: init instanceof Promise ? init : undefined,
