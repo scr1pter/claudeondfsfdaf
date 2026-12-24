@@ -1765,6 +1765,7 @@ test("an element of the page is picked into the message, and the keyboard goes t
   const before = await view(page)
   await pick(page).click()
   await expect(picking(page)).toContainText("Click an element to add it to your message")
+  await expect(picking(page).getByRole("button", { name: "Stop" })).toHaveCSS("border-top-width", "1px")
   // The strip lies over the row it was started from, and the page does not move.
   expect(await picking(page).boundingBox()).toEqual(row)
   expect(await view(page)).toEqual(before)
@@ -1809,6 +1810,13 @@ test("the page's errors are listed above the page, which makes room, and go into
   await expect(list.getByRole("listitem")).toHaveCount(2)
   const box = (await list.boundingBox())!
   await expect.poll(async () => (await view(page)).y).toBeCloseTo(before.y + box.height, 0)
+  // The panel's own buttons have no space around their words. These have.
+  const [all, clear] = await Promise.all(
+    ["Send all", "Clear"].map((name) => list.getByRole("button", { name, exact: true }).boundingBox()),
+  )
+  expect(clear!.x - all!.x - all!.width).toBeGreaterThanOrEqual(4)
+  for (const button of await list.getByRole("button", { name: /^(Send|Clear)/ }).all())
+    expect(await button.evaluate((item) => parseFloat(getComputedStyle(item).paddingLeft))).toBeGreaterThanOrEqual(8)
   await list.getByRole("button", { name: "Send all" }).click()
   await expect(list).toHaveCount(0)
   await expect(chips(page)).toHaveCount(1)
