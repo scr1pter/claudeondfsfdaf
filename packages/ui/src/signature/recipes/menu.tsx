@@ -1,8 +1,10 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu"
 import {
   createContext,
+  createEffect,
   createSignal,
   mergeProps,
+  on,
   Show,
   splitProps,
   useContext,
@@ -164,6 +166,9 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
   const body = () => {
     const nav = useNav()
     const open = useContext(OpenContext)
+    let panel: HTMLElement | undefined
+    // Opened again before it was gone: Kobalte gives a surface the focus only when it is made.
+    createEffect(on(open, (value) => value && panel?.focus({ preventScroll: true }), { defer: true }))
     return (
       <NavContext.Provider value={nav}>
         <DropdownMenu.Content
@@ -172,7 +177,10 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
           // On its way out it takes no focus: the pointer leaving its row would bring it back here.
           inert={!open() || undefined}
           onCloseAutoFocus={close}
-          ref={nav.listen}
+          ref={(el: HTMLElement) => {
+            panel = el
+            nav.listen(el)
+          }}
         >
           {local.children}
         </DropdownMenu.Content>

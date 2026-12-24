@@ -138,7 +138,8 @@ export function createPromptProjectController(input: {
         setTimeout(() =>
           requestAnimationFrame(() => {
             // The new design's picker opens on this field by itself, and a quick arrow key has moved on from it by now.
-            if (!searchRef?.closest('[data-vxs-chips="projects"]')) searchRef?.focus()
+            if (searchRef?.closest('[data-vxs-chips="projects"]')?.contains(document.activeElement)) return
+            searchRef?.focus()
           }),
         )
         return

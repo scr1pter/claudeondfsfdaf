@@ -97,6 +97,18 @@ for (const reducedMotion of ["no-preference", "reduce"] as const)
     await expect(add(page)).toBeFocused()
   })
 
+test("a menu opened again while it closes has the keyboard", async ({ page }) => {
+  await start(page, runsScenario({}))
+  await add(page).click()
+  await page.keyboard.press("Escape")
+  await add(page).click()
+  const menu = page.getByRole("menu")
+  await expect(menu).toBeVisible()
+  await holds(menu)
+  await page.keyboard.press("End")
+  await expect(menu.getByRole("menuitem").last()).toBeFocused()
+})
+
 test("one of today's dialogs opened by a shortcut above the review sheet has the keyboard until it closes", async ({
   page,
 }) => {

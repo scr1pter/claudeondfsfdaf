@@ -60,13 +60,16 @@ export function useRunAction(id: () => string) {
 
 /**
  * After one of these overlays closed: when nothing else took the keyboard, it goes to More, where the drawer was opened
- * from. The menu row that was pressed there is gone by now, and so is the drawer when it opened the launcher. A menu
- * still on its way out gives the keyboard to its own button.
+ * from. The menu row that was pressed there is gone by now, and so is the drawer when it opened the launcher. A menu on
+ * its way out gives the keyboard to its own button, in a timer of its own once it is gone.
  */
 export const focusMore = () =>
   setTimeout(() => {
-    if (document.activeElement !== document.body || document.querySelector('[data-vxs="menu"]')) return
-    document.querySelector<HTMLElement>(MORE)?.focus({ preventScroll: true })
+    if (document.querySelector('[data-vxs="menu"]')) return
+    setTimeout(() => {
+      if (document.activeElement !== document.body) return
+      document.querySelector<HTMLElement>(MORE)?.focus({ preventScroll: true })
+    })
   })
 
 const STEP: Record<string, number | undefined> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
