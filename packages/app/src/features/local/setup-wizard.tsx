@@ -285,12 +285,17 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
                   aria-label={`Context size of ${key.slice(key.indexOf("/") + 1)} (tokens)`}
                   placeholder="32768"
                   value={state.sizes[key] ?? ""}
-                  onInput={(event) => setState("sizes", key, event.currentTarget.value)}
+                  onInput={(event) => setup.setSize(key, event.currentTarget.value)}
                 />
               </label>
             )}
           </For>
           <Show when={setup.blocked()}>{(problem) => <p data-slot="local-note">{problem()}</p>}</Show>
+          <Show when={state.measureError}>
+            <ButtonV2 variant="outline" data-action="local-measure-retry" onClick={() => void setup.measure()}>
+              Try again
+            </ButtonV2>
+          </Show>
         </Show>
         <Show when={!state.done && step() > 0 && setup.toolless()}>
           {(warning) => (

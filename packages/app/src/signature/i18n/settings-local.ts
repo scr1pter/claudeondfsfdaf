@@ -181,4 +181,5 @@ export const settingsLocal = {
   "vxs.settings.local.setup.adding": "Adding…",
   "vxs.settings.local.setup.finish": "Finish without turning it on",
   "vxs.settings.local.setup.enable": "Turn on Vector Local",
+  "vxs.settings.local.setup.retry": "Try again",
 }

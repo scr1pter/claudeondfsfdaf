@@ -417,13 +417,18 @@ export function LocalSetup(props: {
                   placeholder="32768"
                   autocomplete="off"
                   value={state.sizes[key] ?? ""}
-                  onInput={(event) => setup.setState("sizes", key, event.currentTarget.value)}
+                  onInput={(event) => setup.setSize(key, event.currentTarget.value)}
                 />
                 <span data-part="quiet">{curly(SIZE_HINT)}</span>
               </div>
             )}
           </For>
           <Show when={setup.blocked()}>{(problem) => <p data-part="warning">{curly(problem())}</p>}</Show>
+          <Show when={state.measureError}>
+            <VxsButton kind="ghost" onClick={() => void setup.measure()}>
+              {ctx.t("vxs.settings.local.setup.retry")}
+            </VxsButton>
+          </Show>
         </Show>
         <Show when={setup.step() > 0 && setup.toolless()}>
           {(warning) => <p data-part="warning">{curly(warning())}</p>}

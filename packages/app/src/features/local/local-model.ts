@@ -811,14 +811,14 @@ export function checksFor(roles: Partial<Record<Role, string>>) {
 
 export const SIZE_HINT =
   "Enter what your server runs it with: too large and long conversations fail there, too small and Vector compacts early or will not use the model."
-export const SIZE_INVALID = "Enter a whole number of tokens, such as 32768."
+export const SIZE_INVALID = "Enter a whole number of tokens from 1,024 to 10,000,000, such as 32768."
 
-/** A context size as typed, such as "32768" or "32,768", or undefined for anything else. */
+/** A context size as typed, such as "32768" or "32,768", or undefined for anything else or an implausible one. */
 export function parseSize(text: string | undefined) {
   const digits = text?.replaceAll(/[\s,]/g, "") ?? ""
   if (!/^\d+$/.test(digits)) return undefined
   const size = Number(digits)
-  return size > 0 && Number.isSafeInteger(size) ? size : undefined
+  return size >= 1_024 && size <= 10_000_000 ? size : undefined
 }
 
 /** Whether a model on a server someone hosts has no context size, so a message to it is refused. */
@@ -826,28 +826,71 @@ export function lacksSize(model: { readonly limit: { readonly context: number; r
   return !(model.limit.input || model.limit.context)
 }
 
-/** The engine's requirement as it says it to a person: up to the next thousand. */
+/**
+ * Whether "Connect a model" is done: a message to the current model would be sent, or, with none chosen yet, to one of
+ * the listed models. A model on a model server with no context size gets none, so it does not count.
+ */
+export function modelReady<T>(current: T | undefined, listed: readonly T[], unsized: (model: T) => boolean) {
+  return current ? !unsized(current) : listed.some((model) => !unsized(model))
+}
+
+/** The engine's requirement as it says it to a person: up to the next thousand. Sizes are compared with the raw one. */
 export function aboutTokens(tokens: number) {
   return Math.ceil(tokens / 1_000) * 1_000
 }
 
-export function sizeTooSmall(model: string, size: number, needed: number) {
-  return `${model} has a context of ${size.toLocaleString("en-US")} tokens. Vector's agent needs about ${needed.toLocaleString("en-US")}. Raise the context size on the server or pick another model.`
+const NEEDS: Partial<Record<Role, string>> = {
+  agent: "Vector's agent",
+  subagent: "Vector's subagents",
+  judge: "Vector's judge",
+  review: "Vectorscope",
+  research: "Deep research",
+}
+
+export function sizeTooSmall(
+  model: string,
+  size: number,
+  needed: number,
+  options: { readonly role?: Role; readonly typed?: boolean } = {},
+) {
+  const who = NEEDS[options.role ?? "agent"]
+  const about = aboutTokens(needed).toLocaleString("en-US")
+  const has = size.toLocaleString("en-US")
+  if (options.typed)
+    return `You entered ${has} tokens for ${model}, and ${who} needs about ${about}. If your server runs it with more, enter that number. If not, raise the context size on the server or pick another model.`
+  return `${model} has a context of ${has} tokens. ${who} needs about ${about}. Raise the context size on the server or pick another model.`
 }
 
 export function sizeMissing(model: string) {
   return `Enter the context size of ${model}: Vector cannot send it a message without one.`
 }
 
-/** The global config change that records each model's context size, with the reply limit Check models writes. */
-export function sizePatch(sizes: Readonly<Record<string, number>>): Config {
+export function notHosted(model: string, role: string) {
+  return `${model} is not on a model server you host, so Vector Local would refuse it. Choose another model for ${role}.`
+}
+
+export function noToolsMain(model: string) {
+  return `${model} does not call tools, and Vector's agent works through tools. Choose a Main agent model that does.`
+}
+
+/**
+ * The global config change that records each model's context size, with the reply limit the model has, or the one
+ * Check models writes where it has none that fits.
+ */
+export function sizePatch(
+  sizes: Readonly<Record<string, number>>,
+  outputs: Readonly<Record<string, number>> = {},
+): Config {
   const providers = new Map<string, Record<string, { limit: { context: number; output: number } }>>()
   Object.entries(sizes).forEach(([key, context]) => {
     const slash = key.indexOf("/")
     const id = key.slice(0, slash)
+    const output = outputs[key]
     providers.set(id, {
       ...providers.get(id),
-      [key.slice(slash + 1)]: { limit: { context, output: defaultOutput(context) } },
+      [key.slice(slash + 1)]: {
+        limit: { context, output: output && output < context ? output : defaultOutput(context) },
+      },
     })
   })
   if (providers.size === 0) return {}
@@ -857,7 +900,7 @@ export function sizePatch(sizes: Readonly<Record<string, number>>): Config {
 /** What will not work with models that call no tools, said before setup goes on. */
 export function noTools(models: readonly string[]) {
   const one = models.length === 1
-  return `${list(models)} ${one ? "does" : "do"} not call tools. Where Vector uses ${one ? "it" : "them"}, ${one ? "it" : "they"} can only answer in text: no reading or changing files, and no running commands. Pick a model that calls tools for that.`
+  return `${list(models)} ${one ? "does" : "do"} not call tools, and Vector sends tools with every request. A server that refuses them fails the request. A model that ignores them only writes text: it reads, changes and runs nothing. Pick a model that calls tools.`
 }
 
 export const CHECK_RESULT: Record<LocalModelCheck["result"], string> = {

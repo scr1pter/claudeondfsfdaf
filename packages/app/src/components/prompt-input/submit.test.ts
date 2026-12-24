@@ -44,7 +44,7 @@ const statusSets: Array<{ sessionID: string; type: string }> = []
 // Every stop request the root client received, in order.
 const stops: Array<{ route: string; input: Record<string, unknown> }> = []
 let promptError: Error | undefined
-let commands: Array<{ name: string }> = []
+let commands: Array<{ name: string; model?: string }> = []
 // Every custom command the composer sent, in order.
 const sentCommands: Array<Record<string, unknown>> = []
 
@@ -612,10 +612,10 @@ describe("prompt submit worktree selection", () => {
     ])
   })
 
-  test("sends nothing to a model with no context size, and keeps a shell command going", async () => {
+  test("sends nothing to a model with no context size, unless the quick lane or a shell runs it", async () => {
     params = { id: "session-1" }
-    const asked: string[] = []
-    const submit = (mode: "normal" | "shell") =>
+    const asked: { mode: string; model: string }[] = []
+    const submit = (mode: "normal" | "shell", executionMode: "normal" | "quick" = "normal") =>
       createPromptSubmit({
         prompt,
         info: () => ({ id: "session-1" }),
@@ -632,8 +632,10 @@ describe("prompt submit worktree selection", () => {
         setMode: () => undefined,
         setPopover: () => undefined,
         onSubmit: () => undefined,
-        unsized: () => {
-          asked.push(mode)
+        executionMode: () => executionMode,
+        // Only the model that is selected lacks a size.
+        unsized: (model) => {
+          asked.push({ mode, model: `${model.providerID}/${model.modelID}` })
           return true
         },
       }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
@@ -643,8 +645,43 @@ describe("prompt submit worktree selection", () => {
     expect(sentPrompts).toEqual([])
     expect(promptResetCount).toBe(0)
     await submit("shell")
-    expect(asked).toEqual(["normal"])
+    expect(asked.map((item) => item.mode)).toEqual(["normal"])
+    expect(asked[0]!.model).toMatch(/^[^/]+\/.+/)
     expect(sentShell).toHaveLength(1)
+    await submit("normal", "quick")
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toHaveLength(1)
+    expect(sentPrompts).toHaveLength(1)
+  })
+
+  test("a command with its own model is checked on that model, not the selected one", async () => {
+    params = { id: "session-1" }
+    commands = [{ name: "deploy", model: "other/sized-model" }]
+    promptValue = [{ type: "text", content: "/deploy now", start: 0, end: 11 }]
+    const asked: { providerID: string; modelID: string }[] = []
+    await createPromptSubmit({
+      prompt,
+      info: () => ({ id: "session-1" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      onSubmit: () => undefined,
+      unsized: (model) => {
+        asked.push(model)
+        return true
+      },
+    }).handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+
+    expect(asked).toEqual([{ providerID: "other", modelID: "sized-model" }])
   })
 
   test("routes explicit quick mode through the lightweight agent", async () => {

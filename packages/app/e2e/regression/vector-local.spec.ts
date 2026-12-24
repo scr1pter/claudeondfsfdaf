@@ -186,6 +186,17 @@ async function setup(
     return route.fulfill({ json: status() })
   })
   await page.route(
+    /\/local\/requirement(?:\?|$)/,
+    owner(() => ({
+      model: "ollama/qwen3:30b",
+      tokens: 18400,
+      context: input.context ?? 40_960,
+      output: 0,
+      hosted: true,
+      tools: true,
+    })),
+  )
+  await page.route(
     /\/local\/detect(?:\?|$)/,
     owner(() => [server]),
   )
@@ -471,14 +482,18 @@ test("the setup wizard goes from Models you host to a first Local session on the
 
 test("a connected model with no context size is said in the composer, which leads to the field", async ({ page }) => {
   const state = await setup(page, { added: true, context: 0 })
-  await page.route("**/local/requirement**", (route) => route.fulfill({ json: { tokens: 18400 } }))
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, title)
 
   const note = page.locator('[data-component="context-size-note"]')
   await expect(note).toContainText("has no context size, so Vector cannot send it a message.")
+  // Sending leads to the field too, and nothing leaves.
   await page.locator('[data-component="prompt-input"]').fill("List the files")
-  await expect(page.locator('[data-action="prompt-submit"]')).toBeDisabled()
+  await page.locator('[data-action="prompt-submit"]').click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  expect(state.prompts).toEqual([])
 
   await note.getByRole("button", { name: "Set context size" }).click()
   const dialog = page.getByRole("dialog")

@@ -876,7 +876,8 @@ type PromptSubmitInput = {
   /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
   zdr?: () => ZdrSend | undefined
   /** Whether the chosen model cannot be sent to for want of a context size; it asks for one when so. */
-  unsized?: () => boolean
+  /** Whether `model` has no context size, so a message to it is refused; if so, asks for one. */
+  unsized?: (model: { providerID: string; modelID: string }) => boolean
 }
 
 export function createPromptSubmit(input: PromptSubmitInput) {
@@ -1063,6 +1064,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const isCustomCommand = (text: string) => {
     const [head] = text.split(" ")
     return head.startsWith("/") && sync().data.command.some((command) => command.name === head.slice(1))
+  }
+
+  // The model a custom command names, its own or its agent's, which the engine runs it with.
+  const commandModel = (text: string) => {
+    const [head] = text.split(" ")
+    const command = head.startsWith("/") ? sync().data.command.find((item) => item.name === head.slice(1)) : undefined
+    if (!command) return undefined
+    if (!command.model) return local.agent.list().find((item) => item.name === command.agent)?.model
+    const [providerID, ...rest] = command.model.split("/")
+    return { providerID, modelID: rest.join("/") }
   }
 
   // A draft keeps its key when it is moved to another repository or server while its message is on its way.
@@ -1324,7 +1335,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       showZdrRefusal(held, zdr, model)
       return
     }
-    if (mode !== "shell" && input.unsized?.()) return
+    // The engine refuses the model the message really goes to: a command's own, else the routed one. The quick lane
+    // answers with a hidden agent, which runs on a model of any size.
+    if (mode !== "shell" && agent !== "quick" && input.unsized?.(commandModel(text) ?? model)) return
 
     // Section 1.4: Hands never sends the screen to a model that may train on prompts, and the engine withholds its tool
     // there, so the pill would do nothing. Routing picks such a model only when it is the one selected.

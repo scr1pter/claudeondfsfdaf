@@ -2,6 +2,7 @@ import type {
   LocalAddedServer,
   LocalModelCheck,
   LocalRecommendation,
+  LocalRequirement,
   LocalServer,
   LocalStatus,
   VectorClient,
@@ -9,15 +10,18 @@ import type {
 import { createMemo, createSignal, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { webChoices } from "@/components/settings-v2/local-model"
+import { useServer } from "@/context/server"
 import { useLocalChange, type Loosening } from "./allow-dialog"
 import {
+  CHECK_RESULT,
   ROLES,
   SIZE_INVALID,
   WEB_ACCESS,
-  aboutTokens,
   checksFor,
   finite,
   noTools,
+  noToolsMain,
+  notHosted,
   parseSize,
   refusal,
   roleLocked,
@@ -32,9 +36,12 @@ import { useLocalStatus, type LocalStatusReader } from "./use-local"
 
 export const STEPS = ["Find servers", "Models", "Roles", "Check", "Web access", "Turn on"] as const
 type Web = LocalStatus["policy"]["web"]
+type CheckRole = NonNullable<(typeof ROLES)[number]["check"]>
+// A role whose check ended in one of these is not ready.
+const FAILED = ["no-tools", "schema-rejected", "context-too-small", "failed"]
 type Check = {
   model: string
-  role: NonNullable<(typeof ROLES)[number]["check"]>
+  role: CheckRole
   result?: LocalModelCheck
   running?: boolean
   error?: string
@@ -49,6 +56,7 @@ export function useLocalSetup(props: {
 }) {
   const reader = props.reader ?? useLocalStatus()
   const local = useLocalChange({ confirm: props.confirm })
+  const server = useServer()
   const client = (): VectorClient | undefined => reader.client()
   const status = () => reader.status()
   const [step, setStep] = createSignal(0)
@@ -62,10 +70,10 @@ export function useLocalSetup(props: {
     added: [] as LocalAddedServer[],
     roles: {} as Partial<Record<Role, string>>,
     checks: [] as Check[],
-    // Context sizes typed for models whose server gives none, by provider/model, and what Vector's agent needs on
-    // the main model, in tokens, once the engine has said.
+    // Context sizes typed for models whose server gives none, by provider/model.
     sizes: {} as Record<string, string>,
-    needed: undefined as number | undefined,
+    measuring: false,
+    measureError: "",
     web: "ask" as Web,
     finishing: false,
     done: undefined as LocalStatus | undefined,
@@ -73,6 +81,8 @@ export function useLocalSetup(props: {
     notice: "",
     recommendation: undefined as LocalRecommendation | undefined,
   })
+  // What each role's first message would meet, as the engine says it: its model, what it needs and what the model has.
+  const [measured, setMeasured] = createSignal<Partial<Record<CheckRole, LocalRequirement>>>({})
   const say = (error: string, notice = "") => setState({ error, notice })
   // A role whose config key a company lock keeps (`locked_keys`) stays as the company set it: never pre-filled or saved.
   const roleKept = (role: Role) => {
@@ -159,8 +169,18 @@ export function useLocalSetup(props: {
     if (role === "agent") void measure()
   }
 
+  const entries = () =>
+    ROLES.flatMap((role) => {
+      const item = role.check && measured()[role.check]
+      return item ? [{ role, ...item }] : []
+    })
   // The models that need tools and a context size: each role's, except titles and summaries, which need neither.
-  const working = () => [...new Set(ROLES.flatMap((role) => (role.id === "small" ? [] : (state.roles[role.id] ?? []))))]
+  const working = () => [
+    ...new Set([
+      ...ROLES.flatMap((role) => (role.id === "small" ? [] : (state.roles[role.id] ?? []))),
+      ...entries().map((item) => item.model),
+    ]),
+  ]
   const served = (key: string) =>
     state.added
       .flatMap((item) => item.server.models.map((model) => ({ key: `${item.provider}/${model.id}`, model })))
@@ -170,45 +190,102 @@ export function useLocalSetup(props: {
   const found = (key: string) =>
     finite(state.checks.find((item) => item.model === key && item.result?.context)?.result?.context) ??
     finite(served(key)?.context)
-  /** The models setup asks a context size for: the ones a role uses whose server gives none. */
-  const unsized = () => working().filter((key) => served(key) && !found(key))
+  const listed = (key: string) => entries().find((item) => item.model === key)
+  /** The models setup asks a context size for: the ones a role uses that have none of their own. */
+  const unsized = () =>
+    working().filter(
+      (key) =>
+        state.sizes[key] !== undefined ||
+        (!found(key) && (served(key) !== undefined || (listed(key) && !Number(listed(key)!.context)))),
+    )
+  const setSize = (key: string, value: string) => {
+    setState("sizes", key, value)
+    // What a check found was for the size it had.
+    setState("checks", (item) => item.model === key, { result: undefined, error: undefined })
+  }
+  const size = (key: string) => parseSize(state.sizes[key]) ?? found(key) ?? (Number(listed(key)?.context) || undefined)
 
   /** Why a model's context would have the first message refused, or undefined. */
   const sizeProblem = (key: string) => {
     const typed = state.sizes[key]?.trim()
-    if (!found(key) && typed && !parseSize(typed)) return SIZE_INVALID
-    const size = found(key) ?? parseSize(typed)
-    // Only the main agent's need is measured: it is what a first message goes to.
-    if (key !== state.roles.agent || !size || !state.needed || size >= state.needed) return undefined
-    return sizeTooSmall(modelName(key), size, state.needed)
+    if (typed && !parseSize(typed)) return SIZE_INVALID
+    const has = size(key)
+    // The most any role on this model needs.
+    const short = entries()
+      .filter((item) => item.model === key && has && has < Number(item.tokens))
+      .toSorted((a, b) => Number(b.tokens) - Number(a.tokens))[0]
+    if (!has || !short) return undefined
+    return sizeTooSmall(modelName(key), has, Number(short.tokens), { role: short.role.id, typed: !!typed })
   }
-  /** Why Vector Local cannot be said to be ready yet: a first message would be refused. */
+  const callsNoTools = (key: string, role?: CheckRole) =>
+    served(key)?.tools === false ||
+    state.checks.some(
+      (item) => item.model === key && (!role || item.role === role) && item.result?.result === "no-tools",
+    )
+  const unchecked = () => {
+    if (state.checks.some((item) => item.running)) return "Vector is still checking your models."
+    const bad = state.checks.find((item) => item.error || (item.result && FAILED.includes(item.result.result)))
+    if (!bad) return undefined
+    const role = ROLES.find((item) => item.check === bad.role)!.label
+    const why = bad.result ? CHECK_RESULT[bad.result.result] : bad.error
+    return `${modelName(bad.model)} did not pass the check for ${role}: ${why}. Check it again or pick another model.`
+  }
+  /** Why Vector Local cannot be said to be ready yet: a first message would be refused, or that cannot be known. */
   const blocked = () => {
-    const missing = unsized().find((key) => !state.sizes[key]?.trim())
+    if (state.measureError) return `Vector could not work out what a first message needs. ${state.measureError}`
+    const missing = unsized().find((key) => !size(key) && !state.sizes[key]?.trim())
     if (missing) return sizeMissing(modelName(missing))
-    return working()
-      .map(sizeProblem)
-      .find((problem) => problem !== undefined)
+    const main = measured().agent
+    if (!main) return "Vector is working out what your first message needs."
+    const away = entries().find((item) => !item.hosted)
+    if (away) return notHosted(modelName(away.model), away.role.label)
+    if (!main.tools || callsNoTools(main.model, "agent")) return noToolsMain(modelName(main.model))
+    return (
+      working()
+        .map(sizeProblem)
+        .find((problem) => problem !== undefined) ?? unchecked()
+    )
   }
   /** What will not work, when a model in use calls no tools. */
   const toolless = () => {
     const used = working().length
       ? working()
       : state.added.flatMap((item) => item.models.map((model) => `${item.provider}/${model}`))
-    const without = used.filter(
-      (key) =>
-        served(key)?.tools === false ||
-        state.checks.some((item) => item.model === key && item.result?.result === "no-tools"),
-    )
+    const without = used.filter((key) => callsNoTools(key) || listed(key)?.tools === false)
     return without.length ? noTools(without.map(modelName)) : undefined
   }
 
-  const measure = async () => {
+  let asked = 0
+  let measurement = Promise.resolve()
+  const measure = () => (measurement = readNeeds())
+  const readNeeds = async () => {
     const current = client()
-    const model = state.roles.agent
-    if (!current || !model) return setState("needed", undefined)
-    const result = await current.local.requirement({ model }, { throwOnError: false }).catch(() => undefined)
-    if (result?.data && state.roles.agent === model) setState("needed", aboutTokens(Number(result.data.tokens)))
+    const turn = ++asked
+    // What was measured for another choice says nothing about this one.
+    setMeasured({})
+    setState({ measuring: !!current, measureError: "" })
+    if (!current) return
+    const directory = server.projects.last() ?? server.projects.list()[0]?.worktree
+    const chosen = unlocked(state.roles)
+    // The engine's measure starts no MCP server and pulls no skills, so both are read here, as opening the repository
+    // reads them.
+    await Promise.all([current.mcp.status({ directory }), current.app.skills({ directory })]).catch(() => undefined)
+    const results = await Promise.all(
+      ROLES.flatMap((role) => (role.check && (role.id === "agent" || chosen[role.id]) ? [role.check] : [])).map(
+        async (role) => ({
+          role,
+          result: await current.local
+            .requirement({ directory, role, model: chosen[role] }, { throwOnError: false })
+            .catch((cause: unknown) => ({ error: cause, data: undefined })),
+        }),
+      ),
+    )
+    if (turn !== asked) return
+    const failed = results.find((item) => !item.result.data)
+    setMeasured(
+      Object.fromEntries(results.flatMap((item) => (item.result.data ? [[item.role, item.result.data]] : []))),
+    )
+    setState({ measuring: false, measureError: failed ? refusalText(failed.result.error) : "" })
   }
 
   const typedSizes = () =>
@@ -218,10 +295,14 @@ export function useLocalSetup(props: {
         return size ? [[key, size] as const] : []
       }),
     )
+  // A reply limit already chosen for a model stays.
+  const outputs = () => Object.fromEntries(entries().map((item) => [item.model, Number(item.output)]))
   // Sizes are saved on leaving Roles, so Check models measures the models as a session will find them.
   const saveSizes = async () => {
+    // The reply limits come with the measure.
+    await measurement
     const current = client()
-    const patch = sizePatch(typedSizes())
+    const patch = sizePatch(typedSizes(), outputs())
     if (!current || Object.keys(patch).length === 0) return true
     const saved = await current.global.config
       .update({ config: patch }, { throwOnError: false })
@@ -270,7 +351,7 @@ export function useLocalSetup(props: {
       return say(changed.message)
     }
     if (changed) reader.set(changed.status)
-    const patch = { ...rolesPatch(unlocked(state.roles)), ...sizePatch(typedSizes()) }
+    const patch = { ...rolesPatch(unlocked(state.roles)), ...sizePatch(typedSizes(), outputs()) }
     if (Object.keys(patch).length > 0) {
       const saved = await current.global.config
         .update({ config: patch }, { throwOnError: false })
@@ -306,8 +387,8 @@ export function useLocalSetup(props: {
   }
   const advance = () => {
     setStep((value) => Math.min(value + 1, STEPS.length - 1))
-    // On Roles the field says when a size is too small, so the need is read on arrival.
-    if (step() === 2) void measure()
+    // Roles says when a size is too small and Turn on waits for the answer, so the need is read on arriving at both.
+    if (step() === 2 || step() === STEPS.length - 1) void measure()
   }
   const next = () => {
     say("")
@@ -331,6 +412,8 @@ export function useLocalSetup(props: {
     checkAll,
     finish,
     unsized,
+    setSize,
+    measure,
     sizeProblem,
     blocked,
     toolless,

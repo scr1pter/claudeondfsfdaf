@@ -29,6 +29,7 @@ import { composerTakes, handoffPrompt } from "@/utils/composer-handoff"
 import { showToast } from "@/utils/toast"
 import { BranchChip, HostChip, homePath, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
 import { withFirstEffort } from "./first-effort"
+import { lacksSize, modelReady } from "@/features/local/local-model"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -238,7 +239,12 @@ export function SignatureNewSessionPage(props: {
       card={
         <SetupCard
           steps={setupSteps({
-            model: sync().data.provider_loaded && local.model.list().length > 0,
+            model:
+              sync().data.provider_loaded &&
+              modelReady(local.model.current(), local.model.list(), (item) => {
+                const key = { providerID: item.provider.id, modelID: item.id }
+                return !!local.model.hosted(key) && lacksSize(item)
+              }),
             project: !!project(),
           })}
           project={folder()}

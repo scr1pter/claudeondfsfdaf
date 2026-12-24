@@ -3,7 +3,7 @@ import { createSignal, onMount, Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogBody, DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
-import { SIZE_HINT, SIZE_INVALID, aboutTokens, parseSize, refusal, sizePatch, sizeTooSmall } from "./local-model"
+import { SIZE_HINT, SIZE_INVALID, parseSize, refusal, sizePatch, sizeTooSmall } from "./local-model"
 import "./local.css"
 
 // A model on a model server with no context size gets no message (session/overflow.ts). The composer says so here, in
@@ -31,22 +31,26 @@ export function DialogContextSize(props: {
   const dialog = useDialog()
   const key = () => `${props.model.providerID}/${props.model.modelID}`
   const [typed, setTyped] = createSignal("")
-  const [needed, setNeeded] = createSignal<number>()
+  // What the agent needs on this model and the reply limit it has, as the engine says them.
+  const [measured, setMeasured] = createSignal<{ tokens: number; output: number }>()
   const [error, setError] = createSignal("")
   const [pending, setPending] = createSignal(false)
 
   onMount(() => {
     void props.client.local
       .requirement({ model: key() }, { throwOnError: false })
-      .then((result) => result.data && setNeeded(aboutTokens(Number(result.data.tokens))))
+      .then(
+        (result) =>
+          result.data && setMeasured({ tokens: Number(result.data.tokens), output: Number(result.data.output) }),
+      )
       .catch(() => undefined)
   })
 
   const problem = () => {
     const size = parseSize(typed())
     if (!size) return typed().trim() ? SIZE_INVALID : undefined
-    const least = needed()
-    return least && size < least ? sizeTooSmall(props.model.name, size, least) : undefined
+    const least = measured()?.tokens
+    return least && size < least ? sizeTooSmall(props.model.name, size, least, { typed: true }) : undefined
   }
 
   const save = async () => {
@@ -54,7 +58,7 @@ export function DialogContextSize(props: {
     if (!size || problem() || pending()) return
     setPending(true)
     const saved = await props.client.global.config
-      .update({ config: sizePatch({ [key()]: size }) }, { throwOnError: false })
+      .update({ config: sizePatch({ [key()]: size }, { [key()]: measured()?.output ?? 0 }) }, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
     setPending(false)
     if (!saved.error) return dialog.close()
