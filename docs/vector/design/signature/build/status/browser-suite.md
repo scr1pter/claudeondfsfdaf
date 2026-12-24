@@ -12,7 +12,7 @@ failures. Every failure was run alone twice.
 | getting-help "Close, Escape and the scrim" | App: closed before its menu had faded, the dialog gave the focus to the message box | App, `borrow.ts` (U36's version kept) |
 | settings-zdr "web: on asks, off does not" | App: Cancel left the focus on the page | App, `zdr-confirm.overlay.tsx` |
 | settings-servers "rows keep their places" | App: a closing menu lets go of the focus at once, and the rows moved | App, `servers.tsx` |
-| session-tools "the version on disk can be had back" | App: "Could not save edit" waited up to 30 seconds behind a notice | App, `recipes/toast.tsx`: a card there for more than ten seconds steps back and returns |
+| session-tools "the version on disk can be had back" | App: "Could not save edit" waited up to 30 seconds behind a notice | App, `recipes/toast.tsx` and `session-side-panel.tsx` (the version of U56.2 and U17) |
 | settings-remote "snoozing and ending the snooze" | App: each done message waited for the one before it | App, `production.tsx`: the boards' done line, which makes way at once |
 | settings-local, the whole setup | Test: no answer for what the first message needs | Stand-in answers `/local/requirement` |
 | settings-shortcuts-keys, two | Test: ⇧⌘Y belongs to "send the failure to the agent" now | Another free key |

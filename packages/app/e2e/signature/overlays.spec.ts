@@ -288,17 +288,6 @@ test.describe("signature overlays", () => {
     await expect(seen).toHaveCount(0)
   })
 
-  test("a toast that is there for long steps back for one that goes sooner, and returns", async ({ page }) => {
-    await page.goto(`${fixture("toast")}&none`)
-    const seen = page.locator('[data-vxs="toast"]:visible')
-    await toast(page, { title: "Changed elsewhere", description: "Why", duration: 30_000, undo: true })
-    await toast(page, { title: "Could not save", description: "Why", duration: 1_000 })
-    await expect(seen).toContainText("Could not save")
-    await expect(seen).toContainText("Changed elsewhere")
-    await seen.getByRole("button", { name: "Undo" }).click()
-    await expect(page.locator('[data-vxs="toast"]')).toHaveCount(0)
-  })
-
   test("Tab keeps a toast that stays, and a done line that waited is seen for its time", async ({ page }) => {
     await page.goto(`${fixture("toast")}&none`)
     const seen = page.locator('[data-vxs="toast"]:visible')
