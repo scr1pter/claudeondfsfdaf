@@ -432,9 +432,21 @@ for (const on of [true, false])
     await expect(run(page)).toBeVisible()
     await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
     await page.locator('[data-component="toast-v2"]').getByRole("button", { name: "Change shortcut" }).click()
-    await expect(settingsAtHands(page)).toBeVisible()
+    const names = ["Keyboard shortcuts", "General", "Usage & streak", "Providers & keys", "Default models"]
+    // Two new pages are headed shorter than their rows.
+    const headings: Record<string, string> = { "Providers & keys": "Providers", "Default models": "Models" }
+    if (on) {
+      await expect(settingsAtHands(page)).toBeVisible()
+      const root = page.locator("[data-vxs-settings='root']")
+      for (const name of names) {
+        await root.getByRole("navigation").getByText(name, { exact: true }).click()
+        await expect(root.getByRole("heading", { level: 1, name: headings[name] ?? name })).toBeVisible()
+      }
+      return
+    }
     const settings = page.locator(".settings-v2")
-    for (const name of ["Keyboard shortcuts", "General", "Usage & streak", "Providers & keys", "Default models"]) {
+    await expect(settings.getByRole("tab", { name: "Vector Hands", exact: true, selected: true })).toBeVisible()
+    for (const name of names) {
       const tab = settings.getByRole("tab", { name, exact: true })
       await tab.click()
       await expect(tab).toHaveAttribute("aria-selected", "true")
