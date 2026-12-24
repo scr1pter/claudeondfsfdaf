@@ -130,7 +130,19 @@ export function setBackgroundColor(color: string) {
 export function setWindowDesign(contents: WebContents, value: unknown) {
   const design = readDesign(value)
   const win = getMainWindows().find((item) => item.webContents.id === contents.id)
-  if (design && win) materials.set(win, design)
+  if (!design || !win) return
+  materials.set(win, design)
+  designed.told(design.signature)
+}
+
+const designed = { told: (_signature: boolean) => {} }
+
+/** Whether the next window opens in the new design: what a page last said, or the build's default. */
+export const opensInSignature = () => materials.opening().design.signature
+
+/** Called each time a main window's page has said which design it is in. */
+export function setDesignHandler(handler: (signature: boolean) => void) {
+  designed.told = handler
 }
 
 /** The system says when its look changes; a window that gets focus asks again, since not every change is said. */
