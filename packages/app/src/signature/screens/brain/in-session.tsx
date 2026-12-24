@@ -18,11 +18,11 @@ import type { ImageAttachmentPart } from "@/context/prompt"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
+import { useChatSettings } from "@/features/chat-settings"
 import { awaits, createLearned, outcome, type LearnedAction } from "@/features/memory/learned-chip"
 import { giveFocus, SignatureAsk } from "../../composer/docks-session"
 import { size } from "../../composer/box-rows"
 import { useSignature } from "../../flag"
-import { openDoor } from "../../frame/doors"
 import { handFocus } from "../../frame/hand-focus"
 import { DefaultChip } from "./default-chip"
 import { typographic } from "./format"
@@ -221,6 +221,7 @@ function Learned(props: {
   onLeave: () => void
 }) {
   const language = useLanguage()
+  const settings = useChatSettings()
   const said = () => outcome(props.entry, props.done)
   const from = () =>
     [
@@ -284,7 +285,7 @@ function Learned(props: {
               data-tone="link"
               onClick={() => {
                 props.onLeave()
-                openDoor("settings", { rest: "memory/skills" })
+                settings("memory", { rest: "memory/skills" })
               }}
             >
               {language.t(

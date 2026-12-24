@@ -15,6 +15,7 @@ export const context = {
   "vxs.context.compactedNow": "Compacted just now. The summary keeps what this session needs.",
   "vxs.context.compactedAgo": "Compacted {{ago}}. The summary keeps what this session needs.",
   "vxs.context.compactedNext": "The next reply shows the new size.",
+  "vxs.context.compactedEstimate": "This size is an estimate until the next reply.",
   "vxs.context.compactedUnsized": "The replies since then came without their size.",
   "vxs.context.noLimit": "This model lists no context size",
   "vxs.context.unknownLimit": "Context size not known",

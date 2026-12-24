@@ -1,4 +1,5 @@
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js"
+import { oneClick, oneKey } from "@/utils/one-press"
 import type { StorageBucket } from "./supabase-api"
 import { sizeLimitBytes, sizeLimitText } from "./supabase-limits"
 import { createConfirm, failed, formatWhen, NotLinked, PanelHead, type SupabasePanelProps } from "./supabase-ui"
@@ -214,11 +215,12 @@ export function SupabaseStorage(props: SupabasePanelProps & { icon: JSX.Element 
                       class="cloud-button"
                       type="button"
                       disabled={Boolean(busy())}
-                      onClick={() =>
+                      onKeyDown={oneKey}
+                      onClick={oneClick(() =>
                         bucket.public
                           ? void toggle(bucket)
-                          : confirm.ask(`public-${bucket.id}`, () => void toggle(bucket))
-                      }
+                          : confirm.ask(`public-${bucket.id}`, () => void toggle(bucket)),
+                      )}
                     >
                       {bucket.public
                         ? "Make private"
@@ -234,10 +236,11 @@ export function SupabaseStorage(props: SupabasePanelProps & { icon: JSX.Element 
                       data-variant="danger"
                       type="button"
                       disabled={Boolean(busy())}
-                      onClick={() => {
+                      onKeyDown={oneKey}
+                      onClick={oneClick(() => {
                         const empty = notEmpty() === bucket.id
                         confirm.ask(`delete-${bucket.id}`, () => void remove(bucket, empty))
-                      }}
+                      })}
                     >
                       {confirm.armed() === `delete-${bucket.id}`
                         ? notEmpty() === bucket.id

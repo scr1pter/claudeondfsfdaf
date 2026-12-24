@@ -10,7 +10,6 @@ import type {
 import { createMemo, createSignal, onMount } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { webChoices } from "@/components/settings-v2/local-model"
-import { useServer } from "@/context/server"
 import { useLocalChange, type Loosening } from "./allow-dialog"
 import {
   CHECK_RESULT,
@@ -56,7 +55,6 @@ export function useLocalSetup(props: {
 }) {
   const reader = props.reader ?? useLocalStatus()
   const local = useLocalChange({ confirm: props.confirm })
-  const server = useServer()
   const client = (): VectorClient | undefined => reader.client()
   const status = () => reader.status()
   const [step, setStep] = createSignal(0)
@@ -74,6 +72,9 @@ export function useLocalSetup(props: {
     sizes: {} as Record<string, string>,
     measuring: false,
     measureError: "",
+    // The engine is from before it could say what a first message needs.
+    unmeasured: false,
+    saving: false,
     web: "ask" as Web,
     finishing: false,
     done: undefined as LocalStatus | undefined,
@@ -236,10 +237,10 @@ export function useLocalSetup(props: {
     const missing = unsized().find((key) => !size(key) && !state.sizes[key]?.trim())
     if (missing) return sizeMissing(modelName(missing))
     const main = measured().agent
-    if (!main) return "Vector is working out what your first message needs."
+    if (!main && !state.unmeasured) return "Vector is working out what your first message needs."
     const away = entries().find((item) => !item.hosted)
     if (away) return notHosted(modelName(away.model), away.role.label)
-    if (!main.tools || callsNoTools(main.model, "agent")) return noToolsMain(modelName(main.model))
+    if (main && (!main.tools || callsNoTools(main.model, "agent"))) return noToolsMain(modelName(main.model))
     return (
       working()
         .map(sizeProblem)
@@ -263,7 +264,7 @@ export function useLocalSetup(props: {
     const turn = ++asked
     // What was measured for another choice says nothing about this one.
     setMeasured({})
-    setState({ measuring: !!current, measureError: "" })
+    setState({ measuring: !!current, measureError: "", unmeasured: false })
     if (!current) return
     const chosen = unlocked(state.roles)
     const read = async (directory: string | undefined) => {
@@ -281,7 +282,7 @@ export function useLocalSetup(props: {
         ),
       )
     }
-    const directory = server.projects.last() ?? server.projects.list()[0]?.worktree
+    const directory = reader.repository()
     const first = await read(directory)
     // A repository that is moved or on a drive that is gone fails with no refusal of the engine's own.
     const results =
@@ -289,11 +290,12 @@ export function useLocalSetup(props: {
         ? await read(undefined)
         : first
     if (turn !== asked) return
-    const failed = results.find((item) => !item.result.data)
+    const unmeasured = results.some((item) => tooOld(item.result))
+    const failed = results.find((item) => !item.result.data && !tooOld(item.result))
     setMeasured(
       Object.fromEntries(results.flatMap((item) => (item.result.data ? [[item.role, item.result.data]] : []))),
     )
-    setState({ measuring: false, measureError: failed ? refusalText(failed.result.error) : "" })
+    setState({ measuring: false, unmeasured, measureError: failed ? refusalText(failed.result.error) : "" })
   }
 
   const typedSizes = () =>
@@ -324,11 +326,13 @@ export function useLocalSetup(props: {
     const current = client()
     const item = state.checks[index]
     if (!current || !item) return
-    setState("checks", index, { running: true, error: undefined })
+    // The person may go back and choose other models meanwhile: the answer is for this model in this role alone.
+    const same = (other: Check) => other.model === item.model && other.role === item.role
+    setState("checks", same, { running: true, error: undefined })
     const result = await current.local
       .check({ model: item.model, role: item.role, ...(confirmed ? { confirmed: true } : {}) }, { throwOnError: false })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    setState("checks", index, {
+    setState("checks", same, {
       running: false,
       result: result.data?.model,
       error: result.data ? undefined : refusalText(result.error),
@@ -341,7 +345,11 @@ export function useLocalSetup(props: {
       )
   }
   const checkAll = async () => {
-    for (const index of state.checks.map((_, at) => at)) await check(index)
+    const list = state.checks
+    for (const index of list.map((_, at) => at)) {
+      if (state.checks !== list) return
+      await check(index)
+    }
   }
 
   const finish = async (enable: boolean) => {
@@ -404,10 +412,16 @@ export function useLocalSetup(props: {
     // Roles says when a size is too small and Turn on waits for the answer, so the need is read on arriving at both.
     if (step() === 2 || step() === STEPS.length - 1) void measure()
   }
-  const next = () => {
+  const next = (event?: MouseEvent) => {
+    // A double click is one press: the second would pass the step that it opened.
+    if (state.saving || (event && event.detail > 1)) return
     say("")
     if (step() !== 2 || Object.keys(typedSizes()).length === 0) return advance()
-    void saveSizes().then((saved) => saved && advance())
+    setState("saving", true)
+    void saveSizes().then((saved) => {
+      setState("saving", false)
+      if (saved && step() === 2) advance()
+    })
   }
   const back = () => setStep((value) => Math.max(value - 1, 0))
 
@@ -442,6 +456,15 @@ export function useLocalSetup(props: {
 // Whether the engine answered with a refusal of its own, which names its reason.
 function hasCode(error: unknown) {
   return typeof (error as { data?: { code?: unknown } } | undefined)?.data?.code === "string"
+}
+
+// Whether the engine has no such route: it answers 404 without a reason of its own, or with its web app, which the
+// client refuses.
+function tooOld(result: { error?: unknown; response?: { status: number } }) {
+  return (
+    (result.response?.status === 404 && !hasCode(result.error)) ||
+    (result.error instanceof Error && result.error.message.includes("text/html"))
+  )
 }
 
 function refusalText(error: unknown) {

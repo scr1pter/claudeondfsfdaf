@@ -473,7 +473,8 @@ export type BrowserAgentPageEvent = {
 
 /**
  * What the agent's browser for one task is doing, sent to every main window whether or not a Preview shows it: its
- * active page, its tab count, whether a command runs, whether a Preview shows it, and `closed` once it is gone.
+ * active page, its tab count, whether a command runs, whether a Preview shows it, `here` when that is this window's, and
+ * `closed` once it is gone.
  */
 export type BrowserAgentActivity = {
   contextId: string
@@ -482,6 +483,7 @@ export type BrowserAgentActivity = {
   tabs: number
   busy: boolean
   shown: boolean
+  here: boolean
   closed: boolean
 }
 
@@ -1041,6 +1043,8 @@ export type ElectronAPI = {
   ci: CiAPI
   spendLimits: SpendLimitsAPI
   failureMemory: FailureMemoryAPI
+  /** What this build calls itself: the start screen names its keychain item with it. */
+  appName?: string
   consumeInitialDeepLinks: () => Promise<string[]>
   /** The page handled these deep links, so a relaunch no longer passes the launch's copies on. */
   deepLinksHandled: (urls: string[]) => void
@@ -1097,7 +1101,8 @@ export type ElectronAPI = {
   showWindow: () => Promise<void>
   relaunch: () => void
   getZoomFactor: () => Promise<number>
-  setZoomFactor: (factor: number) => Promise<void>
+  /** `scale`: the zoom is the new design's UI scaling, which a reset and a new window keep. */
+  setZoomFactor: (factor: number, scale?: boolean) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
   getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference | undefined>

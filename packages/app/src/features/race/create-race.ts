@@ -7,7 +7,12 @@ import { backgroundTasksPane } from "@/features/background-tasks/background-task
 import type { OwnPanel } from "@/features/background-tasks/saved-workflow"
 import { readPlan, workflowFailure, type Plan, type WorkflowClient } from "@/features/background-tasks/workflow-model"
 
-export type RaceProps = { client: WorkflowClient; sessionID: string }
+export type RaceProps = {
+  client: WorkflowClient
+  sessionID: string
+  /** Gives the engine the message box's mode before anything starts; false when it did not take it. */
+  settle: () => Promise<boolean>
+}
 export type RaceLane = "first" | "second" | "judge"
 
 /** `panel` is the dialog the race was opened in, as in `createSavedWorkflow`; today's dialog passes none. */
@@ -60,6 +65,7 @@ export function createRace(props: RaceProps, panel?: OwnPanel) {
     const spec = state.spec
     setState({ starting: true, error: "" })
     try {
+      if (!(await props.settle())) return
       const result = await props.client.experimental.workflow.start(
         { sessionID: props.sessionID, workflowStartInput: { spec, quiet: false } },
         { throwOnError: true },

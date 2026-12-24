@@ -149,7 +149,7 @@ const look = Effect.fnUntraced(function* (directory: string, target: string) {
         ? "This is a link to another file, so Vector does not change it."
         : info?.isFile() && info.nlink > 1
           ? "This file has a second name (a hard link), so Vector does not change it."
-          : "This is not a plain file in the open folder, so Vector does not change it.",
+          : "This is not a plain file inside the repository, so Vector does not change it.",
     )
   if (!info) return
   if ((info.mode & 0o200) === 0) return yield* refuse("read-only", "The file is read-only, so nothing was changed.")

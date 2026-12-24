@@ -65,11 +65,12 @@ export namespace Timeline {
     const previousUserMessage = index > 0
     const userParts = getMessageParts(userMessage.id)
     const comments = userParts.flatMap((p) => MessageComment.fromPart(p) ?? [])
-    const compaction = userParts.some((p) => p.type === "compaction")
     const interruptedMessageIndex = assistantMessages.findIndex((m) => m.error?.name === "MessageAbortedError")
     const interrupted = interruptedMessageIndex !== -1
     const failed = assistantMessages.find((m) => m.error && m.error.name !== "MessageAbortedError")
     const error = failed?.error
+    // A compaction that failed or was stopped replaced nothing: the model still gets the whole conversation.
+    const compacted = !failed && !interrupted && userParts.some((p) => p.type === "compaction")
 
     const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) =>
       getMessageParts(message.id)
@@ -82,28 +83,27 @@ export namespace Timeline {
       isActive && status !== "idle",
       assistantMessages.map((message) => getMessageParts(message.id)),
     )
-    const assistantItems =
-      interrupted && !compaction
-        ? [
-            ...groupParts(
-              assistantPartRefs.filter((ref) => ref.messageIndex <= interruptedMessageIndex),
-              false,
-              !!signature,
-            ).map((group) => ({
-              type: "part" as const,
-              group,
-            })),
-            { type: "interrupted" as const },
-            ...groupParts(
-              assistantPartRefs.filter((ref) => ref.messageIndex > interruptedMessageIndex),
-              working,
-              !!signature,
-            ).map((group) => ({
-              type: "part" as const,
-              group,
-            })),
-          ]
-        : groupParts(assistantPartRefs, working, !!signature).map((group) => ({ type: "part" as const, group }))
+    const assistantItems = interrupted
+      ? [
+          ...groupParts(
+            assistantPartRefs.filter((ref) => ref.messageIndex <= interruptedMessageIndex),
+            false,
+            !!signature,
+          ).map((group) => ({
+            type: "part" as const,
+            group,
+          })),
+          { type: "interrupted" as const },
+          ...groupParts(
+            assistantPartRefs.filter((ref) => ref.messageIndex > interruptedMessageIndex),
+            working,
+            !!signature,
+          ).map((group) => ({
+            type: "part" as const,
+            group,
+          })),
+        ]
+      : groupParts(assistantPartRefs, working, !!signature).map((group) => ({ type: "part" as const, group }))
     if (previousUserMessage) rows.push(new TimelineRow.TurnGap({ userMessageID: userMessage.id }))
 
     if (comments.length > 0)
@@ -120,7 +120,7 @@ export namespace Timeline {
       }),
     )
 
-    if (compaction) {
+    if (compacted) {
       rows.push(
         new TimelineRow.TurnDivider({
           userMessageID: userMessage.id,
@@ -188,20 +188,22 @@ export namespace Timeline {
       }, [])
       .reverse()
     // Signature: a card inside the turn that already names every file is not repeated under it.
-    const shown =
-      !!signature &&
-      diffs.length > 0 &&
-      assistantItems.some((item) => {
+    const shown = () => {
+      if (!signature) return false
+      const parts = new Map(assistantPartRefs.map((ref) => [ref.part.id, ref.part] as const))
+      return assistantItems.some((item) => {
         if (item.type !== "part" || item.group.type !== "edits") return false
         const files = new Set(
           item.group.refs.flatMap((ref) => {
-            const part = assistantPartRefs.find((entry) => entry.part.id === ref.partID)?.part
+            const part = parts.get(ref.partID)
             return part?.type === "tool" ? editedFiles(part, signature.path).map((file) => file.file) : []
           }),
         )
         return diffs.every((diff) => files.has(diff.file))
       })
-    if (diffs.length > 0 && !shown && (status === "idle" || !isActive)) {
+    }
+    // The turn has to be over first: looking through its files is work that no streamed word may repeat.
+    if (diffs.length > 0 && (status === "idle" || !isActive) && !shown()) {
       rows.push(
         new TimelineRow.DiffSummary({
           userMessageID: userMessage.id,

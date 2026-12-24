@@ -1,14 +1,18 @@
+import { realpathSync } from "fs"
 import fs from "fs/promises"
+import { tmpdir as systemTmp } from "os"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { afterAll, describe, expect } from "bun:test"
 import { Effect, Layer } from "effect"
 import { AgentV2 } from "@vectordevai/core/agent"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Location } from "@vectordevai/core/location"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SkillV2 } from "@vectordevai/core/skill"
 import { SkillDiscovery } from "@vectordevai/core/skill/discovery"
+import { location } from "./fixture/location"
 import { tmpdir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
@@ -23,9 +27,17 @@ const discovery = Layer.succeed(
     },
   }),
 )
+const repository = path.join(realpathSync(systemTmp()), `vector-skill-${process.pid}`)
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([SkillV2.node, AgentV2.node]), [[SkillDiscovery.node, discovery]]),
+  AppNodeBuilder.build(LayerNode.group([SkillV2.node, AgentV2.node]), [
+    [SkillDiscovery.node, discovery],
+    [
+      Location.node,
+      Layer.succeed(Location.Service, Location.Service.of(location({ directory: AbsolutePath.make(repository) }))),
+    ],
+  ]),
 )
+afterAll(() => fs.rm(repository, { recursive: true, force: true }))
 
 function write(directory: string, name: string, description: string) {
   return fs.writeFile(
@@ -89,6 +101,41 @@ describe("SkillV2", () => {
       ),
     ),
   )
+
+  if (process.platform !== "win32")
+    it.live("a repository's skill is no link to a file that holds secrets by its name", () =>
+      Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+      ).pipe(
+        Effect.flatMap((tmp) =>
+          Effect.gen(function* () {
+            // The folder of the person's own skills lies outside the repository.
+            const own = path.join(tmp.path, "own")
+            const folder = path.join(repository, "team")
+            yield* Effect.promise(async () => {
+              await fs.mkdir(own, { recursive: true })
+              await fs.mkdir(folder, { recursive: true })
+              await fs.writeFile(path.join(tmp.path, "own.pem"), "The person's own words")
+              await fs.symlink("../own.pem", path.join(own, "mine.md"))
+              await fs.writeFile(path.join(repository, ".env"), "VALUE=held")
+              await fs.writeFile(path.join(repository, "shared.txt"), "Shared words")
+              await fs.symlink("../.env", path.join(folder, "held.md"))
+              await fs.symlink("../shared.txt", path.join(folder, "shared.md"))
+            })
+            const skill = yield* SkillV2.Service
+            yield* skill.transform((editor) => {
+              editor.source({ type: "directory", path: AbsolutePath.make(own) })
+              editor.source({ type: "directory", path: AbsolutePath.make(folder) })
+            })
+            expect((yield* skill.list()).map((item) => [item.name, item.content])).toEqual([
+              ["mine", "The person's own words"],
+              ["shared", "Shared words"],
+            ])
+          }),
+        ),
+      ),
+    )
 
   it.live("loads URL sources and filters skills for agents", () =>
     Effect.acquireRelease(

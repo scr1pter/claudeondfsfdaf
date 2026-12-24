@@ -11,6 +11,8 @@ import { SessionMenu } from "../../header/session-menu"
 import { SessionUsage } from "../../header/usage"
 import { handFocus } from "../../frame/hand-focus"
 import type { BrowserController } from "./controller"
+import { usePlatform } from "@/context/platform"
+import { pageScale } from "@/signature/page-scale"
 import { runCard, setRunCard } from "./control-store"
 import { DoneGlyph, ExpandGlyph, MinusGlyph, NeedsGlyph, OrbitGlyph, PausedGlyph } from "./glyphs"
 import { keyCorner } from "./run-place"
@@ -56,18 +58,20 @@ function Full(props: Parameters<typeof RunCardParts>[0]) {
   const t = props.browser.t
   const key = props.browser.sessionKey
   const actions = useSessionActions()
+  const platform = usePlatform()
   const drag = (event: PointerEvent & { currentTarget: HTMLElement }) => {
     if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button"))) return
     event.preventDefault()
     const handle = event.currentTarget
-    // The screen's own points: the card's page moves with the pointer.
+    // The screen's own points: the card's page moves with the pointer. UI scaling does not change them.
+    const scale = platform.webviewZoom?.() ?? pageScale()
     const from = { x: event.screenX, y: event.screenY }
     const by = { dx: 0, dy: 0 }
     handle.focus({ preventScroll: true })
     handle.setPointerCapture(event.pointerId)
     const move = (next: PointerEvent) => {
-      by.dx = next.screenX - from.x
-      by.dy = next.screenY - from.y
+      by.dx = (next.screenX - from.x) / scale
+      by.dy = (next.screenY - from.y) / scale
       props.onDrag(by.dx, by.dy)
     }
     const end = () => {

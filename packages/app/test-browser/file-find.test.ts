@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { createRoot } from "solid-js"
+import { createRenderEffect, createRoot } from "solid-js"
 import { createFileFind } from "@vectordevai/session-ui/pierre/file-find"
 
 const cleanups: (() => void)[] = []
@@ -52,4 +52,51 @@ test("a dialog with a file of its own searches that one", () => {
   expect(press()).toBe(true)
   expect(behind.open()).toBe(false)
   expect(own.open()).toBe(true)
+})
+
+/** A viewer that can have the focus, with its open Find: the bar goes when Find closes, as the app draws it. */
+function finding() {
+  const parent = document.body.appendChild(document.createElement("div"))
+  const file = viewer(parent)
+  const element = parent.querySelector<HTMLElement>('[data-component="file"]')!
+  element.tabIndex = 0
+  const input = document.createElement("input")
+  file.setInput(input)
+  createRoot((dispose) => {
+    cleanups.push(dispose)
+    createRenderEffect(() => {
+      if (!file.open()) input.remove()
+    })
+  })
+  file.focus()
+  document.body.append(input)
+  input.focus()
+  return { file, element }
+}
+
+test("closing Find gives the focus back to the file", () => {
+  const { file, element } = finding()
+  file.onInputKeyDown(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))
+  expect(file.open()).toBe(false)
+  expect(document.activeElement).toBe(element)
+})
+
+test("closing Find leaves the focus where the person has put it since", () => {
+  const { file } = finding()
+  const other = document.body.appendChild(document.createElement("button"))
+  other.focus()
+  file.close()
+  expect(document.activeElement).toBe(other)
+})
+
+test("the keys of an input method are its own in Find", () => {
+  const { file } = finding()
+  const press = (key: string) => {
+    const event = new KeyboardEvent("keydown", { key, isComposing: true, cancelable: true })
+    file.onInputKeyDown(event)
+    return event.defaultPrevented
+  }
+  expect(press("Enter")).toBe(false)
+  expect(press("Escape")).toBe(false)
+  expect(file.open()).toBe(true)
 })

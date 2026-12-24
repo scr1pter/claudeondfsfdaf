@@ -11,12 +11,14 @@ import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { giveFocusBack } from "../settings/pages/give-focus-back"
-import { lastPlace, trackLastPlace } from "./last-place"
+import { SidebarUpdate } from "../sidebar/footer/update"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
+import { MESSAGE_BOX } from "./toast-focus"
+import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
@@ -63,33 +65,57 @@ const SETTINGS = '[data-vxs-settings="content"]'
 const FALLBACK = `[data-component="prompt-input"], ${SETTINGS}`
 
 /**
+ * Nowhere the keyboard goes back to: today's dialogs, those of the new design, where a question is an alertdialog, and
+ * a menu, whose rows are gone with it.
+ */
+const PASSING = '[role="dialog"], [role="alertdialog"], [data-dialog-layer], [role="menu"]'
+
+/**
  * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
  * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
  */
 function useDialogFocus() {
   const dialog = useDialog()
-  const focus = { timer: undefined as ReturnType<typeof setTimeout> | undefined }
-  trackLastPlace()
+  const focus = {
+    last: undefined as HTMLElement | undefined,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+    /** A key or the pointer was used since the last dialog closed. */
+    used: false,
+  }
+  makeEventListener(window, "pointerdown", () => (focus.used = true), { capture: true })
+  makeEventListener(window, "keydown", (event) => event.repeat || (focus.used = true), { capture: true })
+  makeEventListener(document, "focusin", (event) => {
+    if (!(event.target instanceof HTMLElement)) return
+    // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
+    const menu = event.target.closest('[role="menu"]')
+    const place = menu ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : event.target
+    if (place && !place.closest(PASSING)) focus.last = place
+  })
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
   // What was said yes to can still be saved, which disables the control that asked, or takes it away in the end. The
-  // page of Settings has the keyboard meanwhile (`resting`) and hands it on, unless the person has gone elsewhere.
+  // page of Settings has the keyboard meanwhile (`resting`) and hands it on, unless the person has gone elsewhere or
+  // reads on there: scrolling with the keys or a click on its text leaves the focus where it is.
   const restore = (last: HTMLElement | undefined, looks: number, wait: number, resting?: Element) => {
     focus.timer = setTimeout(() => {
-      const free = () => document.activeElement === document.body || document.activeElement === resting
+      const free = () => document.activeElement === document.body || (document.activeElement === resting && !focus.used)
       if (free() && last?.isConnected) last.focus({ preventScroll: true })
       const fallback = document.activeElement === document.body && document.querySelector<HTMLElement>(FALLBACK)
       if (fallback) fallback.focus({ preventScroll: true })
       const rests = fallback && fallback.matches(SETTINGS) ? fallback : resting
       if (looks > 1) return restore(last, looks - 1, 50, rests)
-      if (rests && last?.matches(":disabled")) giveFocusBack(last, rests)
+      if (rests && last?.matches(":disabled"))
+        giveFocusBack(last, () => !focus.used && document.activeElement === rests)
     }, wait)
   }
   createEffect(
     on(
-      () => !!dialog.active,
+      () => dialog.active,
       (open, before) => {
         clearTimeout(focus.timer)
-        if (!open && before) restore(lastPlace(), 10, 0)
+        if (open || !before) return
+        focus.used = false
+        // One that only holds (a modal of the redesign's own) gives the focus back itself, as far as it knows where to.
+        restore(focus.last, before === true ? 1 : 10, 0)
       },
     ),
   )
@@ -126,6 +152,7 @@ export function SignatureFrame() {
   useSingleEscape()
   const sidebar = useShellSidebar()
   const language = useLanguage()
+  const dialog = useDialog()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
   createEffect(() =>
@@ -136,15 +163,27 @@ export function SignatureFrame() {
   )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
+  const toasts = createToastPlace()
+
   return (
     <>
       {/* A copy of the app draws one part of its session: no sidebar, which would read every repository, nor its keys. */}
-      {surface() ? null : <SignatureSidebar />}
-      {surface() ? null : <HiddenSidebarChrome />}
+      {surface() ? null : (
+        <SidebarUpdate>
+          <SignatureSidebar />
+          <HiddenSidebarChrome />
+        </SidebarUpdate>
+      )}
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}
-      <VxsToastRegion label={language.t("vxs.frame.toasts")} />
+      <VxsToastRegion
+        ref={toasts.ref}
+        label={language.t("vxs.frame.toasts")}
+        dismissLabel={language.t("common.dismiss")}
+        rest={() => (dialog.active ? undefined : document.querySelector<HTMLElement>(MESSAGE_BOX[0]))}
+        onShown={toasts.shown}
+      />
     </>
   )
 }

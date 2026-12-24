@@ -39,7 +39,7 @@ import {
 } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
-import { SettingsServerNote } from "./server-scope"
+import { SettingsServerNote } from "./server-note"
 
 type IconName = ComponentProps<typeof VxsIcon>["name"]
 
@@ -262,15 +262,24 @@ export function SettingsSelect<T extends string>(
             if (option && option.value !== props.value) props.onChange(option.value)
           }}
         >
-          <For each={props.options}>
-            {(option) => (
-              <VxsMenuRadioItem
-                value={option.value}
-                mark="fine"
-                meta={option.note ? <span data-mono={option.mono ? "" : undefined}>{option.note}</span> : undefined}
-              >
-                {option.label}
-              </VxsMenuRadioItem>
+          {/* Keyed by the value: options read again while the menu is open would draw every row anew and drop the focus. */}
+          <For each={props.options.map((option) => option.value)}>
+            {(value) => (
+              <Show when={props.options.find((option) => option.value === value)}>
+                {(option) => (
+                  <VxsMenuRadioItem
+                    value={value}
+                    mark="fine"
+                    meta={
+                      option().note ? (
+                        <span data-mono={option().mono ? "" : undefined}>{option().note}</span>
+                      ) : undefined
+                    }
+                  >
+                    {option().label}
+                  </VxsMenuRadioItem>
+                )}
+              </Show>
             )}
           </For>
         </VxsMenuRadioGroup>

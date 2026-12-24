@@ -174,3 +174,21 @@ test("sign-ins are kept until the user turns that off, and then go at the next s
   await data.forgetSignIns()
   expect(state.cookies).toEqual([])
 })
+
+test("a page opened while one site is cleared is still known afterwards", async () => {
+  state.cookies = [cookie("shop.example")]
+  const page = open(profile, "https://shop.example/cart")
+  const clear = profile.clearStorageData
+  profile.clearStorageData = async (options) => {
+    // The person goes on in another tab meanwhile.
+    page.go("https://notes.example/today")
+    await clear(options)
+  }
+  await data.clearBrowserData("shop.example").finally(() => (profile.clearStorageData = clear))
+  expect(stored.get("browserOrigins")).toEqual(["https://notes.example"])
+  // So clearing that one later also clears what its pages stored.
+  state.cookies = [cookie("notes.example")]
+  state.cleared.length = 0
+  await data.clearBrowserData("notes.example")
+  expect(state.cleared).toContain("https://notes.example")
+})

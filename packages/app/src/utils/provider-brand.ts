@@ -498,6 +498,8 @@ export function pickerKeyAction(
   navigation: { keys: readonly string[]; headers: ReadonlyMap<string, string> },
   active: string,
 ): PickerKeyAction | undefined {
+  // While an input method writes a word, the arrow keys choose among its candidates.
+  if (event.isComposing) return
   const keys = navigation.keys
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     if (keys.length === 0) return
@@ -506,7 +508,6 @@ export function pickerKeyAction(
     const delta = event.key === "ArrowDown" ? 1 : -1
     return { move: keys[(start + delta + keys.length) % keys.length] }
   }
-  if (event.isComposing) return
   const section = navigation.headers.get(active)
   if (section && (event.key === "Enter" || event.key === " ")) return { toggle: section }
   if (event.key === "Enter" && active) return { select: active }

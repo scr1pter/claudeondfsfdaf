@@ -1,16 +1,59 @@
-// What the Context pane says fills the context. The sizes are the app's own estimate from the messages this window has
-// loaded (components/session/session-context-breakdown.ts), sorted into the board's rows; nothing is measured here.
-import type { AssistantMessage, Message, Part, UserMessage } from "@vectordevai/sdk/v2/client"
+// What the Context pane says fills the context, sorted into the board's rows. The sizes are the engine's own
+// measurement, as in the pop-up at the ring, or for an engine without one the app's estimate from the messages this
+// window has loaded (components/session/session-context-breakdown.ts).
+import type { AssistantMessage, Message, Part, SessionContext, UserMessage } from "@vectordevai/sdk/v2/client"
 import { recallOf } from "@vectordevai/session-ui/knowledge-citations"
 import { estimateSessionContextBreakdown } from "@/components/session/session-context-breakdown"
 
-export type FillKey = "system" | "memory" | "conversation" | "files" | "output"
+export type FillKey = "system" | "memory" | "conversation" | "files" | "output" | "attached" | "results"
 export type FillPart = { key: FillKey; tokens: number }
 
 type Parts = Record<string, Part[] | undefined>
 
 export const isSummary = (message: Message | undefined): message is AssistantMessage =>
   message?.role === "assistant" && message.summary === true && message.time.completed !== undefined && !message.error
+
+/** The row for each part the engine measures. */
+const ROWS: Record<SessionContext["groups"][number]["key"], FillKey> = {
+  system: "system",
+  rules: "system",
+  skills: "system",
+  tools: "system",
+  mcp: "system",
+  unmeasured: "system",
+  notes: "system",
+  memory: "memory",
+  summary: "conversation",
+  prompts: "conversation",
+  replies: "conversation",
+  reply: "conversation",
+  files: "attached",
+  results: "results",
+}
+
+/**
+ * The engine's parts in the board's rows. It measures every tool's calls and results as one, and `read`, from 0 to 1,
+ * says how much of that is files the agent read. Where that is not known, the two parts keep the rows the pop-up has.
+ */
+export function measuredFill(info: SessionContext, read: number | undefined): FillPart[] {
+  const sum = (key: FillKey) =>
+    info.groups.reduce((tokens, group) => tokens + (ROWS[group.key] === key ? group.tokens : 0), 0)
+  const files = Math.round(sum("results") * (read ?? 0))
+  return [
+    { key: "system", tokens: sum("system") },
+    { key: "memory", tokens: sum("memory") },
+    { key: "conversation", tokens: sum("conversation") },
+    ...(read === undefined
+      ? [
+          { key: "attached" as const, tokens: sum("attached") },
+          { key: "results" as const, tokens: sum("results") },
+        ]
+      : [
+          { key: "files" as const, tokens: sum("attached") + files },
+          { key: "output" as const, tokens: sum("results") - files },
+        ]),
+  ]
+}
 
 /**
  * The loaded messages the last answered request was made of: everything up to its reply, or from the last compaction
@@ -21,9 +64,11 @@ export function sentMessages(input: { messages: readonly Message[]; parts: Parts
   const sent = input.messages.slice(0, input.messages.findIndex((message) => message.id === input.last) + 1)
   const summary = sent.slice(0, -1).findLast(isSummary)
   if (!summary) return { messages: sent, whole: !input.older }
-  const kept = input.parts[summary.parentID]?.find((part) => part.type === "compaction")?.tail_start_id
+  // What it kept is said by the message that asked for it. Not loaded, nobody knows.
+  const asked = input.parts[summary.parentID]
+  const kept = asked?.find((part) => part.type === "compaction")?.tail_start_id
   const start = sent.findIndex((message) => message.id === (kept ?? summary.id))
-  return { messages: sent.slice(Math.max(0, start)), whole: start >= 0 }
+  return { messages: sent.slice(Math.max(0, start)), whole: start >= 0 && (!!asked || !input.older) }
 }
 
 /**

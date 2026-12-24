@@ -324,7 +324,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
                             {(part) => (
                               <li class="vector-context-card-item">
                                 <span class="vector-context-card-name">
-                                  {name}
+                                  <bdi>{name}</bdi>
                                   <Show when={part().tools !== undefined}>
                                     <small>{tools(part().tools ?? 0)}</small>
                                   </Show>

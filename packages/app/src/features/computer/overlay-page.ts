@@ -26,7 +26,7 @@ export type BannerButton = {
   label: string
   /** The ask this button answers. Stop never carries one. */
   requestID?: string
-  /** Inert for LIMITS.askArmMs from when the page first shows this request. */
+  /** Inert for LIMITS.askArmMs from when the page first shows this request; Resume for LIMITS.resumeArmMs. */
   arm?: boolean
   /** Ignores clicks the keyboard generates. */
   clickOnly?: boolean
@@ -336,7 +336,9 @@ function controls(state: Computer.ComputerState): BannerButton[] {
     if (state.pause === "pointer") return []
     // Resume comes back by itself once the check has passed; the person still presses it.
     if (state.problem === "input_check") return [{ action: "check-input", label: labels.checkInput, primary: true }]
-    return [{ action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, primary: true }]
+    return [
+      { action: "resume", label: state.pause === "away" ? labels.keepGoing : labels.resume, arm: true, primary: true },
+    ]
   }
   if ((state.phase === "working" || state.phase === "waiting") && state.mode === "foreground")
     return [{ action: "takeover", label: labels.takeOver }]
@@ -399,6 +401,8 @@ const GLOW_STYLE = [
   `[data-reduce-motion] .breathe { animation: none; opacity: 0.9; }`,
   `[data-variant="dim"] .glow { opacity: 0.38; }`,
   `[data-variant="dim"] .breathe { animation: none; opacity: 1; }`,
+  // A Windows contrast theme drops every shadow, and the glow is one: nothing would show that Hands is at work.
+  `@media (forced-colors: active) { .layer { forced-color-adjust: none; } }`,
   ``,
 ].join("\n")
 
@@ -520,6 +524,8 @@ const SIGNATURE_BANNER_STYLE = [
   `@media (prefers-reduced-motion: reduce) { .dot { animation: none; } button[data-arming]::after { display: none; } }`,
   `[data-reduce-motion] .dot { animation: none; }`,
   `[data-reduce-motion] button[data-arming]::after { display: none; }`,
+  // A contrast theme paints every background alike. An outline takes no room, so the widths stay as measured.
+  `@media (forced-colors: active) { .dot { forced-color-adjust: none; } button:is([data-tone="primary"], [data-tone="stop"]) { outline: 1px solid ButtonBorder; outline-offset: -1px; } }`,
 ].join("\n")
 
 // The board's ring grows from 8 to 32 px as it fades. Only opacity may animate in an overlay, so three still rings run
@@ -547,7 +553,7 @@ const SIGNATURE_HINT = `
 // cannot hide the next run's views. The script holds no comments: the pages' "no URL" check forbids `//`.
 const script = (skin?: Computer.Appearance) => `(() => {
 "use strict";
-const LIMITS = ${json({ askArmMs: Computer.LIMITS.askArmMs, overlayFadeMs: Computer.LIMITS.overlayFadeMs })};
+const LIMITS = ${json({ askArmMs: Computer.LIMITS.askArmMs, resumeArmMs: Computer.LIMITS.resumeArmMs, overlayFadeMs: Computer.LIMITS.overlayFadeMs })};
 const ACTIONS = ${json(Computer.OverlayAction.literals)};
 const STOP = ${json(labels.stop)};
 const RING_MS = 700;
@@ -632,7 +638,8 @@ const arm = () => {
   const now = performance.now();
   let next = 0;
   for (const entry of shown) {
-    const wait = entry.arm ? Math.max(0, entry.since + LIMITS.askArmMs - now) : 0;
+    const hold = entry.action === "resume" ? LIMITS.resumeArmMs : LIMITS.askArmMs;
+    const wait = entry.arm ? Math.max(0, entry.since + hold - now) : 0;
     entry.node.disabled = wait > 0 || (entry.id !== undefined && latched.has(entry.id));
     if (wait > 0 && entry.node.dataset.arming === undefined) {
       entry.node.style.setProperty("--arm", wait + "ms");

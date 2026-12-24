@@ -199,6 +199,8 @@ test.describe("a file an import cannot use", () => {
     const cases = [
       ["cut-off.json", whole.slice(0, Math.floor(whole.length / 2)), /could not read this file.*cut off/],
       ["other.json", '{"hello":["world"]}', /could not read this file/],
+      ["list.json", '[{"text":"I like tables"}]', /could not read this file/],
+      ["latin1.md", Buffer.from("## Preferences\n- Meet at the café\n", "latin1"), /^This file is not UTF-8 text\./],
       ["utf16.json", Buffer.from(whole, "utf16le"), /could not read this file/],
       ["newer.json", whole.replace('"version": 1', '"version": 7'), /needs a newer version of Vector/],
       ["empty.md", "", /^Nothing new to import\.$/],
@@ -209,6 +211,11 @@ test.describe("a file an import cannot use", () => {
       await expect(said(page), name).toHaveText(words)
     }
     expect((await entries(project)).map((entry) => entry.text)).toEqual(["Keep the retries in the worker"])
+    // The command line says the same.
+    const latin = await scratch("latin1.md", Buffer.from("## Preferences\n- Meet at the café\n", "latin1"))
+    const refused = await vector(project, "import-latin1", ["memory", "import", latin])
+    expect(refused.code).not.toBe(0)
+    expect(refused.stderr + refused.stdout).toContain("This file is not UTF-8 text")
     // The same file twice brings nothing new.
     await importFile(page, await scratch("whole.json", whole))
     await expect(said(page)).toHaveText("Nothing new to import. 1 was already in memory.")

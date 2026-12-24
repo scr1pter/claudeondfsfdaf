@@ -1,6 +1,5 @@
 // A browser call in the chat (blend 6.D, "Transcript browser row"): what Vector did and where, opening to the picture it
 // took and what the page answered. Only in the new design: today's chat keeps its generic row.
-import type { ToolPart } from "@vectordevai/sdk/v2"
 import { BasicTool, GenericTool } from "@vectordevai/session-ui/basic-tool"
 import { ToolRegistry, type ToolProps } from "@vectordevai/session-ui/message-part"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
@@ -8,7 +7,7 @@ import { createMemo, Show, untrack } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
-import { browserCall, isBrowserTool } from "./steps"
+import { rowCall } from "./steps"
 
 let registered = false
 export function registerBrowserRow() {
@@ -34,21 +33,21 @@ function Row(props: ToolProps) {
   const call = createMemo(() => {
     const input = unwrap(props.input)
     const id = props.sessionID
-    if (!id || props.status !== "completed") return
+    // A call still being written has no input to name it by.
+    if (!id || (props.status !== "completed" && props.status !== "running")) return
     return untrack(() => {
-      const calls = (sync().data.message[id] ?? [])
-        .flatMap((message) => sync().data.part[message.id] ?? [])
-        .filter((part): part is ToolPart => part.type === "tool" && isBrowserTool(part))
-      const at = calls.findLastIndex((part) => unwrap(part.state.input) === input)
-      const part = calls[at]
-      return part && browserCall(part, calls.slice(0, at))
+      // Read as it is, past the store's own reading of every part, which takes most of the time.
+      const parts = unwrap(sync().data.part)
+      return rowCall(unwrap(sync().data.message[id] ?? []), (message) => parts[message] ?? [], input)
     })
   })
-  const done = () => {
+  const said = () => {
+    if (props.status === "pending") return ""
     const verb = call()?.verb
     return verb ? [language.t(verb), call()?.target].filter(Boolean).join(" ") : language.t("vxs.browser.row.undone")
   }
   const output = () => call()?.output.trim()
+  const opens = () => !!call()?.shot || !!output()
   return (
     <Show when={props.status !== "completed" || call()} fallback={<GenericTool {...props} />}>
       <BasicTool
@@ -57,9 +56,10 @@ function Row(props: ToolProps) {
         trigger={{
           title: language.t("vxs.browser.label"),
           subtitleClass: "vxs-browser-said",
-          subtitle: [done(), call()?.where].filter(Boolean).join(" · "),
+          subtitle: [said(), call()?.where].filter(Boolean).join(" · "),
         }}
-        hideDetails={props.hideDetails || (!call()?.shot && !output())}
+        hideDetails={props.hideDetails || !opens()}
+        still={!opens()}
       >
         <div data-vxs-part="browser-call">
           <Show when={call()?.shot}>

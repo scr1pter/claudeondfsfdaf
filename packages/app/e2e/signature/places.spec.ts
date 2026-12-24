@@ -53,6 +53,47 @@ test("Agent Dashboard, opened from More: Escape goes back, also from the sidebar
   }
 })
 
+test("Agent Dashboard: a second Escape or click on Close, before it is gone, does not go one page further", async ({
+  page,
+}) => {
+  await open(page, { review: true })
+  await page.keyboard.press("Escape")
+  await page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first().click()
+  await expect(page.locator("[data-vxs-header]")).toContainText("Shorten Windows installer progress copy")
+  const from = page.url()
+  for (const how of ["Escape", "Close"]) {
+    await verb(page, "More").click()
+    await page.getByRole("menuitem", { name: /^Agent Dashboard/ }).click()
+    await expect(close(page, "Agent Dashboard")).toBeVisible()
+    await close(page, "Agent Dashboard").evaluate((button: HTMLElement, how) => {
+      for (const _ of [1, 2])
+        if (how === "Close") button.click()
+        else
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          )
+    }, how)
+    await expect(place(page, "agent-dashboard")).toHaveCount(0)
+    await page.waitForTimeout(700)
+    expect(page.url()).toBe(from)
+  }
+})
+
+for (const [id, name] of [
+  ["automations", "Automations"],
+  ["artifacts", "Artifacts"],
+] as const)
+  test(`${name}: Escape closes it from the sidebar too`, async ({ page }) => {
+    const { from } = await open(page, { review: true })
+    await page.keyboard.press("Escape")
+    await verb(page, name).click()
+    await expect(close(page, name)).toBeVisible()
+    await verb(page, "Search").focus()
+    await page.keyboard.press("Escape")
+    await expect(place(page, id)).toHaveCount(0)
+    expect(page.url()).toBe(from)
+  })
+
 test("Connected tools, opened by its address: Escape goes Home", async ({ page }) => {
   const setup = artifacts()
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")

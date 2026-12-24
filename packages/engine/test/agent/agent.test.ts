@@ -11,6 +11,7 @@ import PROMPT_REVIEW from "../../src/agent/prompt/review.txt"
 import { VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { GENERAL_SUBAGENT } from "../../src/agent/subagent-kind"
 import { NATIVE_SPECIALISTS } from "@vectordevai/core/agent/specialists"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { WorkflowMarkers } from "../../src/orchestration/constants"
 import { Auth } from "../../src/auth"
@@ -985,6 +986,76 @@ it.instance("sensitive credential files require approval by default", () =>
     expect(Permission.evaluate("read", ".ssh/id_ed25519", build.permission).action).toBe("ask")
     expect(Permission.evaluate("read", "src/index.ts", build.permission).action).toBe("allow")
   }),
+)
+
+it.instance("a file that holds secrets by its name asks first, a repository's own settings files do not", () =>
+  Effect.gen(function* () {
+    const held = [
+      ".env",
+      "server.key",
+      "signing.p12",
+      "certs/app.pfx",
+      "putty.ppk",
+      "android/release.jks",
+      "debug.keystore",
+      "deploy/.netrc",
+      ".pypirc",
+      ".pgpass",
+      "web/.htpasswd",
+      "credentials",
+      "gcloud/credentials",
+      "keys/id_rsa",
+      "id_dsa",
+      "id_ecdsa",
+      "id_ecdsa_sk",
+      "keys/id_ed25519",
+      "id_ed25519_sk",
+      "home/.docker/config.json",
+      ".kube/config",
+    ].flatMap((file) => [file, file.toUpperCase()])
+    const open = [
+      ".npmrc",
+      "packages/app/.npmrc",
+      ".envrc",
+      ".git/config",
+      ".env.example",
+      "keys/id_rsa.pub",
+      "src/credentials.ts",
+      "src/credentials/chain.ts",
+      "README.md",
+    ]
+    for (const name of ["build", "plan", "general", "explore", "review", "judge", "security", "research"]) {
+      const agent = yield* load((svc) => svc.get(name))
+      const actions = (files: string[]) =>
+        files.map((file) => `${name} ${file} ${Permission.evaluate("read", file, agent.permission).action}`)
+      expect(actions(held)).toEqual(held.map((file) => `${name} ${file} ask`))
+      expect(actions(open)).toEqual(open.map((file) => `${name} ${file} allow`))
+    }
+    // The second engine's agents start from the same read rules.
+    const build = yield* load((svc) => svc.get("build"))
+    expect(
+      build.permission
+        .filter((rule) => rule.permission === "read")
+        .map((rule) => ({ action: "read", resource: rule.pattern, effect: rule.action })),
+    ).toEqual([...AgentV2.readDefaults])
+  }),
+)
+
+it.instance(
+  "a person's own read rules decide about files that hold secrets",
+  () =>
+    Effect.gen(function* () {
+      const build = yield* load((svc) => svc.get("build"))
+      const action = (file: string) => Permission.evaluate("read", file, build.permission).action
+      expect(action("deploy/.netrc")).toBe("allow")
+      expect(action("debug.keystore")).toBe("deny")
+      expect(action(".npmrc")).toBe("ask")
+      expect(action("keys/id_rsa")).toBe("ask")
+    }),
+  {
+    trusted: true,
+    config: { permission: { read: { "*.netrc": "allow", "*.keystore": "deny", ".npmrc": "ask" } } },
+  },
 )
 
 it.instance(

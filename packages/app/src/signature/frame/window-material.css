@@ -98,6 +98,18 @@ html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-c
   }
 }
 
+/* Two places stand on a lighter ground than the sidebar's own: the Live card and the selected row. Over the brightest
+   material their quietest text would fall under 4.5:1. */
+html[data-shell="signature"][data-vxs-material="vibrancy"] [data-vxs-part="live"],
+html[data-shell="signature"][data-vxs-material="mica"] [data-vxs-part="live"] {
+  --vxs-text-3: var(--vxs-text-2);
+}
+
+html[data-shell="signature"][data-vxs-material="vibrancy"] [data-vxs-sidebar] [aria-current="page"] [data-slot="del"],
+html[data-shell="signature"][data-vxs-material="mica"] [data-vxs-sidebar] [aria-current="page"] [data-slot="del"] {
+  color: #f18f94;
+}
+
 /* The system draws the colours, and drops the box shadows that carry the edge, the selected row and the inset ring. */
 @media (forced-colors: active) {
   html[data-shell="signature"] [data-vxs-sidebar] {

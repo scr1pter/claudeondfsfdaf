@@ -1,4 +1,4 @@
-import type { Computer } from "@vectordevai/schema/computer"
+import { Computer } from "@vectordevai/schema/computer"
 import type { Message, Part, ToolPart } from "@vectordevai/sdk/v2"
 import { computerShot } from "@vectordevai/session-ui/computer-labels"
 import { groupParts, isComputerTool, runOpen } from "@vectordevai/session-ui/message-part-group"
@@ -116,7 +116,8 @@ export function cardModel(state: State | undefined, rootID: string | undefined):
 }
 
 function pause(reason: Computer.PauseReason, app: string | undefined): HolderCard["pause"] {
-  if (reason === "secure_input") return { key: PAUSE[reason], app, detail: "computer.pause.secureTyping.description" }
+  if (reason === "secure_input")
+    return { key: PAUSE[reason], app: Computer.quoted(app), detail: "computer.pause.secureTyping.description" }
   return { key: PAUSE[reason] }
 }
 

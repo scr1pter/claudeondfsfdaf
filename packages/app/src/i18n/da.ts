@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Foreslået",
   "command.category.view": "Vis",
@@ -428,8 +429,7 @@ export const dict = {
   "language.tr": "Türkçe",
 
   "toast.permissions.autoaccept.on.title": "Accepterer tilladelser automatisk",
-  "toast.permissions.autoaccept.on.description":
-    "Anmodninger om tilladelse godkendes automatisk. Ændringer af Vector Cloud-konti, følsomme browserhandlinger, computerbrug og gentagne værktøjskald spørger stadig.",
+  "toast.permissions.autoaccept.on.description": `Anmodninger om tilladelse godkendes automatisk. Ændringer af Vector Cloud-konti, følsomme browserhandlinger, ${Hands.NAME} og gentagne værktøjskald spørger stadig.`,
   "toast.permissions.autoaccept.off.title": "Stoppet med at acceptere tilladelser automatisk",
   "toast.permissions.autoaccept.off.description": "Anmodninger om tilladelse vil kræve godkendelse",
   "toast.permissions.mode.failed.title": "Vector kunne ikke ændre tilstanden",
@@ -865,6 +865,7 @@ export const dict = {
     "Kør en shell-kommando uden for shell-sandkassen. Tillad altid lader hver senere kommando, der ikke kan køre i sandkassen, køre uden for den uden at spørge",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Åbn en terminal uden for shell-sandkassen. Der spørges hver gang",
+  "session.permission.read.link": "{{name}} er et link til {{target}}",
   "session.permission.unsandboxed.command": "Kommando",
 
   "session.delete.failed.title": "Kunne ikke slette session",

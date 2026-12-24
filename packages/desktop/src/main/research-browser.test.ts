@@ -329,6 +329,7 @@ const electron = {
 mock.module("electron", () => ({ default: electron, ...electron }))
 
 const research = await import("./research-browser")
+const { setLeaving } = await import("./browser-agent")
 
 const ARTICLE = web.url("article", "/")
 // A page on another site, with no robots.txt (so every path is allowed).
@@ -459,6 +460,18 @@ describe("research browsers", () => {
     expect(windows[1]!.children.has(latest())).toBe(true)
     await close("ses_lead")
     expect(windows[1]!.destroyed).toBe(true)
+  })
+
+  test("asked for while Vector quits, none opens and no window does", async () => {
+    const before = [views.length, windows.length]
+    setLeaving(() => true)
+    const refused = await send({ command: "research.scroll", sessionID: "ses_lead" })
+    setLeaving(() => false)
+    expect(refused).toMatchObject({ ok: false, error: "Vector is quitting." })
+    expect([views.length, windows.length]).toEqual(before)
+    // Its slot and its place in the run are free again.
+    expect((await send({ command: "research.scroll", sessionID: "ses_lead" })).ok).toBe(true)
+    await close("ses_lead")
   })
 
   test("a run has at most its count of browsers open, and an agent past it waits for one to close", async () => {

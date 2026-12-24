@@ -49,6 +49,8 @@ const it = testEffect(
   ),
 )
 const git = { git: true }
+// Windows keeps no permission bits and allows no "*" or ":" in a name.
+const windows = process.platform === "win32"
 const model = { providerID: ProviderV2.ID.make("test"), modelID: ModelV2.ID.make("test") }
 
 const project = Effect.gen(function* () {
@@ -157,7 +159,7 @@ describe("FileUndo against git", () => {
         expect(root.read("run.sh")).toBe("one\r\ntwo\r\nthree\r\nFOUR")
         const last = yield* undo("run.sh", second)
         expect(root.read("run.sh")).toBe("one\r\ntwo\r\nthree\r\nfour")
-        expect(statSync(root.at("run.sh")).mode & 0o777).toBe(0o755)
+        if (!windows) expect(statSync(root.at("run.sh")).mode & 0o777).toBe(0o755)
         expect((yield* root.git("status", "--porcelain")).trim()).toBe("")
         yield* restore(last)
         yield* restore(done)
@@ -265,7 +267,7 @@ describe("FileUndo against git", () => {
         rmSync(root.at("src"), { recursive: true })
         yield* restore(done)
         expect(root.read("src/new.sh")).toBe("one\ntwo\n")
-        expect(statSync(root.at("src/new.sh")).mode & 0o777).toBe(0o755)
+        if (!windows) expect(statSync(root.at("src/new.sh")).mode & 0o777).toBe(0o755)
 
         yield* root.git("add", "src/new.sh")
         yield* undo("src/new.sh", block)
@@ -289,7 +291,7 @@ describe("FileUndo against git", () => {
           const done = yield* undo("dir/gone.sh", block)
           expect(done.change).toBe("file-restored")
           expect(root.read("dir/gone.sh")).toBe("one\r\ntwo")
-          expect(statSync(root.at("dir/gone.sh")).mode & 0o111).not.toBe(0)
+          if (!windows) expect(statSync(root.at("dir/gone.sh")).mode & 0o111).not.toBe(0)
           expect(yield* shown("dir/gone.sh")).toBeUndefined()
           const status = (yield* root.git("status", "--porcelain")).trim()
           expect(status).toBe("")
@@ -303,10 +305,30 @@ describe("FileUndo against git", () => {
   )
 
   it.instance(
+    "a deleted file comes back with the line ends git writes here",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* project
+        yield* root.git("config", "core.autocrlf", "true")
+        root.write("gone.txt", "one\r\ntwo\r\n")
+        yield* root.commit
+        rmSync(root.at("gone.txt"))
+        const [block] = drawn((yield* shown("gone.txt"))?.patch)
+        const done = yield* undo("gone.txt", block)
+        expect(root.read("gone.txt")).toBe("one\r\ntwo\r\n")
+        expect((yield* root.git("status", "--porcelain")).trim()).toBe("")
+        yield* restore(done)
+        expect(existsSync(root.at("gone.txt"))).toBe(false)
+      }),
+    git,
+  )
+
+  it.instance(
     "against the branch's base, blocks that were committed too",
     () =>
       Effect.gen(function* () {
         const root = yield* project
+        yield* root.git("config", "core.autocrlf", "false")
         yield* root.git("branch", "-M", "main")
         root.write("a.ts", "one\ntwo\nthree\n")
         root.write("gone.ts", "gone\n")
@@ -339,7 +361,7 @@ describe("FileUndo against git", () => {
     () =>
       Effect.gen(function* () {
         const root = yield* project
-        const names = ["a*b.txt", "[id].tsx", "sp ace é.txt", ":(top)x"]
+        const names = ["[id].tsx", "sp ace é.txt", ...(windows ? [] : ["a*b.txt", ":(top)x"])]
         names.forEach((name) => root.write(name, "one\n"))
         yield* root.commit
         names.forEach((name) => root.write(name, "two\n"))
@@ -373,6 +395,12 @@ describe("FileUndo against git", () => {
         const [link] = drawn((yield* shown("link"))?.patch)
         expect(yield* reason(undo("link", link))).toBe("unsupported")
         expect(yield* reason(undo("linked.txt", block))).toBe("unsupported")
+        expect((yield* Effect.flip(undo("linked.txt", block))).message).toBe(
+          "This file has a second name (a hard link), so Vector does not change it.",
+        )
+        expect((yield* Effect.flip(undo("link", link))).message).toBe(
+          "This is a link to another file, so Vector does not change it.",
+        )
         expect(yield* reason(undo("locked.txt", block))).toBe("read-only")
         expect(yield* reason(undo("case.up", { line: 1, before: "ONE\n", after: "TWO\n" }))).toBe("unsupported")
         expect(yield* reason(undo("../outside.txt", block))).toBe("unsupported")
@@ -400,7 +428,7 @@ describe("FileUndo against git", () => {
         expect(yield* said("a.ts")).toBe("This file has a second name (a hard link), so Vector does not change it.")
         rmSync(root.at("a.ts"))
         mkdirSync(root.at("a.ts"))
-        const plain = "This is not a plain file in the open folder, so Vector does not change it."
+        const plain = "This is not a plain file inside the repository, so Vector does not change it."
         expect(yield* said("a.ts")).toBe(plain)
         expect(yield* said("../beside.ts")).toBe(plain)
       }),
@@ -596,7 +624,7 @@ describe("FileUndo of a turn's changes", () => {
         expect(existsSync(root.at("made.ts"))).toBe(false)
         const gone = yield* undo("tool.sh", block("tool.sh"), "turn", run.ids)
         expect(readFileSync(root.at("tool.sh")).toString("latin1")).toBe("caf\xe9\r\nend")
-        expect(statSync(root.at("tool.sh")).mode & 0o111).not.toBe(0)
+        if (!windows) expect(statSync(root.at("tool.sh")).mode & 0o111).not.toBe(0)
         expect(yield* run.diffs()).toEqual([])
         yield* restore(made)
         yield* restore(gone)

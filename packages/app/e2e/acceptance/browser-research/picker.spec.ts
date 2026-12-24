@@ -309,6 +309,213 @@ test("never reads what is typed into fields, and refuses a password or card fiel
   expect(named(read.attributes, "action")).toBe("/pay")
 })
 
+test("what stands in an editor was typed, whichever of its elements is pointed at", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<div id="rich" contenteditable="true"><p id="line">rich-private</p></div>
+      <div id="box" role="textbox"><p id="part">box-private</p></div>
+      <div id="otp" contenteditable="true"><p id="code">code-private</p></div>
+      <iframe id="design" src="/design"></iframe><p id="own">Own words</p>`,
+    { pages: { [`${SITE}/design`]: `<p id="note">design-private</p>` } },
+  )
+  await page.frameLocator("#design").locator("#note").waitFor()
+  await page.evaluate(() => {
+    ;(document.querySelector("#design") as HTMLIFrameElement).contentDocument!.designMode = "on"
+  })
+  for (const selector of ["#line", "#part"]) {
+    expect(await picker.at(...(await centre(page, selector)))).toMatchObject({ label: `p${selector}`, secret: false })
+    expect(JSON.stringify(await picker.read())).not.toContain("private")
+  }
+  const note = (await page.frameLocator("#design").locator("#note").boundingBox())!
+  expect((await picker.at(note.x + 5, note.y + 5))?.label).toBe("p#note")
+  expect(JSON.stringify(await picker.read())).not.toContain("private")
+  // An editor for a code is refused as a code field is, and so is what stands in it.
+  expect(await picker.at(...(await centre(page, "#code")))).toMatchObject({ label: "p#code", secret: true })
+  expect(await picker.read()).toBeUndefined()
+  await picker.at(...(await centre(page, "#own")))
+  expect((await picker.read()).text).toBe("Own words")
+})
+
+test("a choice of a list is left out, also when it is the choice that is picked", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<select id="many" multiple size="4"><optgroup label="Group"><option id="one">choice-private</option></optgroup></select>`,
+  )
+  expect((await picker.at(...(await centre(page, "#one"))))?.label).toBe("option#one")
+  expect(JSON.stringify(await picker.read())).not.toContain("private")
+  expect((await picker.move("parent"))?.label).toBe("optgroup")
+  expect(JSON.stringify(await picker.read())).not.toContain("private")
+})
+
+test("an address in a style goes without its sign-in, query and data, as every address does", async ({ page }) => {
+  const picker = await open(page, `<div id="photo">Photo</div><div id="drawn">Drawn</div>`, {
+    head: `#photo{background-image:url("https://ada:pw-private@files.test/a.png?sid=private#private"),url("/b.png?x=private")}#drawn{background-image:url("data:image/svg+xml,private")}`,
+  })
+  await picker.at(...(await centre(page, "#photo")))
+  const read = await picker.read()
+  expect(named(read.styles, "background-image")).toBe(`url("https://files.test/a.png"), url("${SITE}/b.png")`)
+  expect(JSON.stringify(read)).not.toContain("private")
+  await picker.at(...(await centre(page, "#drawn")))
+  expect(named((await picker.read()).styles, "background-image")).toBe('url("data:image/svg+xml…")')
+})
+
+test("what the page does not show is in the outline without its text", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<section id="box"><b>Seen</b><span id="gone" hidden>gone-private</span><i class="off">off-<u>private</u></i><em class="unseen">unseen-private</em></section>`,
+    { head: ".off{display:none}.unseen{visibility:hidden}#box{display:block;height:60px}" },
+  )
+  const box = (await page.locator("#box").boundingBox())!
+  await picker.at(box.x + 400, box.y + 40)
+  const read = await picker.read()
+  expect(read.label).toBe("section#box")
+  expect(read.html).toContain("<b>Seen</b>")
+  expect(read.html).toContain('<span id="gone" hidden>…</span>')
+  expect(JSON.stringify(read)).not.toContain("private")
+})
+
+test("what shows inside a hidden element is kept, and the hidden element's own words are not", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<section id="box"><b id="seen">Seen</b><div id="veil">veil-private<i id="lit">Lit</i></div><p class="clear">clear-private</p><details id="more"><summary>More</summary>more-private<u>deep-private</u></details><div class="kept">kept-private</div><x-card id="card">unslotted-private</x-card></section>`,
+    {
+      head: "#veil{visibility:hidden}#lit{visibility:visible}.clear{opacity:0}.kept{content-visibility:hidden;height:20px}",
+    },
+  )
+  await page.locator("#card").evaluate((element) => {
+    element.attachShadow({ mode: "open" }).append("Card")
+  })
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const read = await picker.read()
+  expect(read.html).toContain('<i id="lit">Lit</i>')
+  expect(read.text).toContain("Lit")
+  expect(read.text).toContain("Card")
+  expect(JSON.stringify(read)).not.toContain("private")
+  // The arrow keys reach the hidden parent of what shows, and it is read by the same rule.
+  await picker.at(...(await centre(page, "#lit")))
+  expect((await picker.move("parent"))?.label).toBe("div#veil")
+  const veil = await picker.read()
+  expect(veil.text).toBe("Lit")
+  expect(JSON.stringify(veil)).not.toContain("private")
+})
+
+test("an editor is one through shadow roots and frames, by its role, by its style and by its kind", async ({
+  page,
+}) => {
+  const picker = await open(
+    page,
+    `<div id="host" contenteditable="true"></div>
+      <div contenteditable="true"><iframe id="inner" src="/inner"></iframe></div>
+      <iframe id="body" src="/body"></iframe>
+      <div id="styled"><p id="line">line-private</p></div>
+      <button id="combo" role="combobox" aria-label="City">combo-private</button>
+      <div role="listbox"><div id="one" role="option" title="title-private" aria-label="label-private">option-private</div></div>
+      <div class="monaco-editor"><div class="view-lines"><span id="code">code-private</span></div></div>
+      <div contenteditable="true"><a id="link" class="link" href="/href-private" title="title-private">link-private</a></div>`,
+    {
+      head: "div,button{height:24px}iframe{border:0;height:24px}#styled{-webkit-user-modify:read-write}p{margin:0}",
+      pages: {
+        [`${SITE}/inner`]: `<p id="note">inner-private</p>`,
+        [`${SITE}/body`]: `<body contenteditable="true"><p id="note">body-private</p></body>`,
+      },
+    },
+  )
+  await page.locator("#host").evaluate((element) => {
+    const line = document.createElement("p")
+    line.id = "deep"
+    line.textContent = "deep-private"
+    element.attachShadow({ mode: "open" }).append(line)
+  })
+  for (const [selector, label] of [
+    ["#deep", "p#deep"],
+    ["#line", "p#line"],
+    ["#combo", "button#combo"],
+    ["#one", "div#one"],
+    ["#code", "span#code"],
+    ["#link", "a#link"],
+  ] as const) {
+    expect((await picker.at(...(await centre(page, selector))))?.label).toBe(label)
+    expect(JSON.stringify(await picker.read()), selector).not.toContain("private")
+  }
+  for (const frame of ["#inner", "#body"]) {
+    const note = (await page.frameLocator(frame).locator("#note").boundingBox())!
+    expect((await picker.at(note.x + 5, note.y + 5))?.label).toBe("p#note")
+    expect(JSON.stringify(await picker.read()), frame).not.toContain("private")
+    expect((await picker.move("parent"))?.label).toBe("body")
+    expect(JSON.stringify(await picker.read()), frame).not.toContain("private")
+  }
+  // What the page itself says about the field stays.
+  await picker.at(...(await centre(page, "#combo")))
+  expect(named((await picker.read()).attributes, "aria-label")).toBe("City")
+  await picker.at(...(await centre(page, "#link")))
+  expect((await picker.read()).attributes).toEqual([
+    { name: "id", value: "link" },
+    { name: "class", value: "link" },
+  ])
+})
+
+test("no way the arrow keys go gives a choice, or what stands in a frame in design mode", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<select multiple size="5"><optgroup label="group-private"><option id="one">one-private</option><option id="two">two-private</option></optgroup></select>
+      <section id="box"><iframe id="design" src="/design"></iframe></section>`,
+    { pages: { [`${SITE}/design`]: `<p id="note">design-private</p>` } },
+  )
+  await page.frameLocator("#design").locator("#note").waitFor()
+  await page.evaluate(() => {
+    document.querySelector<HTMLIFrameElement>("#design")!.contentDocument!.designMode = "on"
+  })
+  const walk = async (ways: [string, string][]) => {
+    for (const [way, label] of ways) {
+      expect((await picker.move(way))?.label).toBe(label)
+      expect(JSON.stringify(await picker.read()), label).not.toContain("private")
+    }
+  }
+  await picker.at(...(await centre(page, "#one")))
+  await walk([
+    ["next", "option#two"],
+    ["parent", "optgroup"],
+    ["parent", "select"],
+  ])
+  const note = (await page.frameLocator("#design").locator("#note").boundingBox())!
+  expect((await picker.at(note.x + 5, note.y + 5))?.label).toBe("p#note")
+  await walk([
+    ["parent", "body"],
+    ["parent", "html"],
+    ["parent", "iframe#design"],
+    ["parent", "section#box"],
+  ])
+})
+
+test("no address in what is read has a sign-in, a query, a fragment or a script", async ({ page }) => {
+  const secret = "https://ada:pw-private@files.test/a.png?sid=private#private"
+  const picker = await open(
+    page,
+    `<section id="box"><img src="${secret}" srcset="${secret} 2x" alt="A"><video poster="${secret}" src="${secret}"></video><form action="${secret}"><button formaction="${secret}">Send</button></form><a href="${secret}" data-url="${secret}" style="--at:url('${secret}')">Link</a></section>
+      <div id="set">Set</div><a href="ftp://ada:pw-private@files.test/a">Files</a><br><a href="javascript:go('js-private')">Go</a>`,
+    {
+      head: `#set{background-image:image-set(url("${secret}") 1x,url("${secret}") 2x);mask-image:url("${secret}");border-image:url("${secret}") 1;list-style-image:url("${secret}");cursor:url("${secret}"),auto;filter:url("${secret}")}`,
+    },
+  )
+  await picker.at(...(await centre(page, "#box")))
+  for (let step = 0; step < 4 && (await picker.read()).label !== "section#box"; step++) await picker.move("parent")
+  const box = await picker.read()
+  expect(box.label).toBe("section#box")
+  expect(box.html.split('"https://files.test/a.png"')).toHaveLength(7)
+  expect(JSON.stringify(box)).not.toContain("private")
+  await picker.move("next")
+  const set = await picker.read()
+  expect(set.label).toBe("div#set")
+  expect(named(set.styles, "background-image")).toContain('image-set(url("https://files.test/a.png")')
+  expect(JSON.stringify(set)).not.toContain("private")
+  for (const label of ["Files", "Go"]) {
+    const at = (await page.getByText(label, { exact: true }).boundingBox())!
+    expect((await picker.at(at.x + 5, at.y + 5))?.label).toBe("a")
+    expect(JSON.stringify(await picker.read())).not.toContain("private")
+  }
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {
@@ -337,6 +544,183 @@ test("a picture has neither the outline nor what is typed into fields, and the p
   expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
   expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
   expect(await page.locator("#name").evaluate((element) => getComputedStyle(element).color)).toBe("rgb(0, 0, 255)")
+})
+
+test("a picture has nothing typed in a document that is an editor, nor in text with a colour of its own", async ({
+  page,
+}) => {
+  const picker = await open(
+    page,
+    `<section id="box"><div contenteditable="true"><p class="own">MMMM</p></div><iframe id="design" src="/design"></iframe><b id="seen">Seen</b></section>`,
+    {
+      head: "#box,iframe{display:block}iframe{border:0;width:400px;height:60px}p{margin:0;color:#00f;font:900 40px sans-serif}.own{-webkit-text-fill-color:#00f}",
+      pages: { [`${SITE}/design`]: `<p id="note">MMMM</p>` },
+    },
+  )
+  await page.frameLocator("#design").locator("#note").waitFor()
+  await page.evaluate(() => {
+    ;(document.querySelector("#design") as HTMLIFrameElement).contentDocument!.designMode = "on"
+  })
+  const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 0, 0])).count).toBeGreaterThan(0)
+  expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
+  expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
+})
+
+test("a picture has nothing of what a component keeps in a closed shadow root", async ({ page }) => {
+  const picker = await open(page, `<section id="box"><sealed-field></sealed-field><b id="seen">Seen</b></section>`, {
+    head: "sealed-field{display:block}",
+  })
+  await page.evaluate(() =>
+    customElements.define(
+      "sealed-field",
+      class extends HTMLElement {
+        connectedCallback() {
+          const field = document.createElement("input")
+          field.value = "MMMM"
+          field.style.cssText = "color:#00f;font:900 40px sans-serif"
+          this.attachShadow({ mode: "closed" }).append(field)
+        }
+      },
+    ),
+  )
+  const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 0, 0])).count).toBeGreaterThan(0)
+  expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
+  expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
+})
+
+test("a picture has nothing typed that is selected, drawn by a background, pasted or behind a shadow root", async ({
+  page,
+}) => {
+  for (const [what, body, setup] of [
+    ["selected", `<input id="field" value="MMMM">`, () => document.querySelector<HTMLInputElement>("#field")!.select()],
+    [
+      "highlighted",
+      `<div id="field" contenteditable="true">MMMM</div>`,
+      () => {
+        const range = document.createRange()
+        range.selectNodeContents(document.querySelector("#field")!)
+        CSS.highlights.set("found", new Highlight(range))
+      },
+    ],
+    ["gradient", `<div class="gradient" contenteditable="true">MMMM</div>`, () => undefined],
+    ["gradient field", `<input class="gradient" value="MMMM">`, () => undefined],
+    [
+      "pasted",
+      `<div contenteditable="true"><canvas id="field" width="60" height="40"></canvas></div>`,
+      () => {
+        const context = document.querySelector<HTMLCanvasElement>("#field")!.getContext("2d")!
+        context.fillStyle = "#00f"
+        context.fillRect(0, 0, 60, 40)
+      },
+    ],
+    [
+      "shadow of an editor",
+      `<div id="field" contenteditable="true"></div>`,
+      () => document.querySelector("#field")!.attachShadow({ mode: "open" }).append("MMMM"),
+    ],
+  ] as const) {
+    const picker = await open(page, `<section id="box">${body}<b id="seen">Seen</b></section>`, {
+      head: `#box{display:block}#box>:first-child{font:900 40px sans-serif;height:50px;color:#00f}::selection{color:#00f;background:#fff}::highlight(found){color:#00f}#box>.gradient{background:linear-gradient(#00f,#00f);-webkit-background-clip:text;-webkit-text-fill-color:transparent}`,
+    })
+    await page.evaluate(setup)
+    const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+    await picker.at(...(await centre(page, "#seen")))
+    expect((await picker.move("parent"))?.label).toBe("section#box")
+    const clip = (await picker.run<Clip>(coverFields))!
+    const shot = await page.screenshot({ clip, caret: "initial" })
+    await picker.run(stopPicker)
+    expect.soft((await painted(page, shot, [0, 0, 255])).count, what).toBe(0)
+    expect((await painted(page, shot, [0, 0, 0])).count, what).toBeGreaterThan(0)
+    const after = await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])
+    expect(after.count, what).toBeGreaterThan(0)
+    expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
+    expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0)
+    await page.unrouteAll()
+    await page.goto("about:blank")
+  }
+})
+
+test("a sealed component's own drawing is left out of a picture, and what the page put into it is kept", async ({
+  page,
+}) => {
+  const picker = await open(
+    page,
+    `<section id="box"><sealed-chip></sealed-chip><sealed-field><i id="name">Name</i></sealed-field><b id="seen">Seen</b></section>`,
+    { head: "sealed-chip,sealed-field{display:block}#name{color:#0f0;font:900 40px sans-serif}" },
+  )
+  await page.evaluate(() => {
+    const field =
+      (tag: "input" | "textarea", style = "") =>
+      () => {
+        const made = document.createElement(tag)
+        made.value = "MMMM"
+        made.style.cssText = `color:#00f;font:900 40px sans-serif;${style}`
+        return made
+      }
+    const seal = (name: string, ...parts: (() => HTMLElement)[]) =>
+      customElements.define(
+        name,
+        class extends HTMLElement {
+          connectedCallback() {
+            this.attachShadow({ mode: "closed" }).append(...parts.map((part) => part()))
+          }
+        },
+      )
+    seal("sealed-chip", field("textarea", "-webkit-text-fill-color:#00f"))
+    seal("sealed-field", () => document.createElement("slot"), field("input"), field("textarea"))
+  })
+  const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 255, 0])).count).toBeGreaterThan(0)
+  expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
+  expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
+})
+
+test("a picture has nothing typed at the end of a page of many thousand elements", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<div hidden>${"<i></i>".repeat(50_000)}</div><section id="box"><input id="name" value="MMMM"><b id="seen">Seen</b></section>`,
+    { head: "input{color:#00f;font:900 40px sans-serif}" },
+  )
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 0, 0])).count).toBeGreaterThan(0)
+})
+
+test("no picture is taken of a page that has not drawn its fields empty", async ({ page }) => {
+  const picker = await open(page, `<section id="box"><input value="typed"><b id="seen">Seen</b></section>`)
+  await picker.at(...(await centre(page, "#seen")))
+  expect(await picker.run<Clip>(coverFields)).toBeDefined()
+  await picker.run(uncoverFields)
+  await picker.run((win: Window) => {
+    win.requestAnimationFrame = () => 0
+  })
+  expect(await picker.run<Clip>(coverFields)).toBeUndefined()
+  await picker.run(stopPicker)
+  expect(await page.locator("input").getAttribute("style")).toBeNull()
 })
 
 test("a selector finds its element alone, by names people gave it before its place in the page", async ({ page }) => {
