@@ -29,6 +29,8 @@ Permission questions
 
 - "Allow always" saves the command exactly as it is written, except for a short list of commands that only read or print.
   Its tooltip says what is saved, for which repository or worktree, and what would still ask.
+- A saved "Allow always" answers only a line written in plain words; one with a variable, a wildcard or a redirect asks
+  again.
 - A question takes an answer once it can be read, and says so when it was answered elsewhere.
 - A question spells out hidden characters, names the folder a command runs in, and scrolls a long command inside itself.
 - A phone allows only what it shows in full.
@@ -48,7 +50,8 @@ Memory
 
 Trusting a repository
 
-- After "Stop trusting", an open conversation no longer sends the instruction files the repository's settings name.
+- After "Stop trusting", an open conversation no longer sends the instruction files the repository's settings name, nor
+  memory the repository ships.
 
 Conversations and invitations
 
