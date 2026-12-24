@@ -2,6 +2,7 @@
 // Live (⌘⇧E and ⌘⇧L go to the redesign, B12 and D14), and the dev toggle for the flag.
 import { createSignal } from "solid-js"
 import { handFocus, SIDEBAR_TOGGLE } from "../frame/hand-focus"
+import { windowCovered } from "../frame/window-cover"
 import { defineCommand } from "../registry/commands"
 
 const general = "vxs.frame.group.general" as const
@@ -41,6 +42,7 @@ export default [
     group: navigation,
     keybind: "mod+b",
     override: true,
+    when: () => !windowCovered(),
     run: (ctx) => handFocus(ctx.sidebar.toggle, SIDEBAR_TOGGLE),
   }),
   defineCommand({
@@ -103,8 +105,8 @@ export default [
     override: true,
     run: (ctx) => {
       // The full sidebar, the rail and the header's pill answer. A hidden sidebar over a page without that header
-      // (Settings) has none of them.
-      if (ctx.sidebar.mode() === "hidden" && !document.querySelector("[data-vxs-header]"))
+      // has none of them. Settings, which takes the whole window, has the pill in its own first row.
+      if (ctx.sidebar.mode() === "hidden" && !windowCovered() && !document.querySelector("[data-vxs-header]"))
         ctx.sidebar.setMode("expanded")
       ctx.requestLive()
     },

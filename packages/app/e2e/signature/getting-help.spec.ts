@@ -1024,7 +1024,7 @@ test.describe("the Help drawer", () => {
     await expect(help(page)).toHaveCount(0)
     await expect(page).toHaveURL(/\/place\/settings/)
     await openHelp(page)
-    await page.locator('[data-vxs="route-header"]').click({ position: { x: 300, y: 10 } })
+    await page.locator('[data-vxs-settings="nav"] [data-part="person"]').click({ position: { x: 300, y: 10 } })
     await page.keyboard.press("Escape")
     await expect(page).not.toHaveURL(/\/place\/settings/)
   })

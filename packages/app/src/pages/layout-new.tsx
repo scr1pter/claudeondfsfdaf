@@ -156,6 +156,7 @@ import { provideInstalledAgentHost } from "@/signature/screens/agents/session/ho
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { provideShellBridge, type Expected, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
+import { leaveCover, windowCovered } from "@/signature/frame/window-cover"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
 import { parsePlacePath, placeHref } from "@/signature/registry/places"
 import { otherRunModels } from "@/signature/screens/workflows/runs/model"
@@ -1055,7 +1056,11 @@ export default function NewLayout(props: ParentProps) {
       title: language.t("command.settings.open"),
       category: language.t("command.category.settings"),
       keybind: "mod+comma",
-      onSelect: () => openSettings(),
+      // Pressed again, the shortcut goes back from Settings.
+      onSelect: (source) => {
+        if (source === "keybind" && leaveCover()) return
+        openSettings()
+      },
     },
     {
       id: "vector.navigation.toggle",
@@ -1065,6 +1070,7 @@ export default function NewLayout(props: ParentProps) {
           ? "Hide Vector sidebar"
           : "Show Vector sidebar",
       category: "Vector",
+      disabled: signature() && windowCovered(),
       onSelect: () => (signature() ? shellSidebar.toggle() : setNavigationVisible((visible) => !visible)),
     },
     // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).

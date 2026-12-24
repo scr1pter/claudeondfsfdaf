@@ -4,11 +4,12 @@
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
+import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, on, onCleanup } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
-import { commands } from "../registry/load.glob"
+import { commands, places } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { giveFocusBack } from "../settings/pages/give-focus-back"
 import { SignatureSidebar } from "../sidebar/sidebar"
@@ -20,6 +21,7 @@ import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
+import { coverColumn, setWindowCovered, windowCovered } from "./window-cover"
 import { useWindowMaterialAttribute } from "./window-material"
 
 /** Registers every command file once, and lets `override` keybinds beat legacy ones (B12). */
@@ -82,9 +84,7 @@ function useDialogFocus() {
     if (!(event.target instanceof HTMLElement)) return
     // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
     const menu = event.target.closest('[role="menu"]')
-    const place = menu
-      ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`)
-      : event.target
+    const place = menu ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : event.target
     if (place && !place.closest(PASSING)) focus.last = place
   })
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
@@ -136,11 +136,27 @@ function useSingleEscape() {
   )
 }
 
+/** A place with `cover: "window"` stands alone in the window (window-cover.ts). */
+function useWindowCover() {
+  const location = useLocation()
+  createEffect(() => {
+    const cover = places.match(location.pathname)?.cover
+    setWindowCovered(cover === "window")
+    if (cover) return void document.documentElement.setAttribute("data-vxs-cover", cover)
+    document.documentElement.removeAttribute("data-vxs-cover")
+  })
+  onCleanup(() => {
+    setWindowCovered(false)
+    document.documentElement.removeAttribute("data-vxs-cover")
+  })
+}
+
 export function SignatureFrame() {
   useSignatureCommands()
   useWindowMaterialAttribute()
   useDialogFocus()
   useSingleEscape()
+  useWindowCover()
   const sidebar = useShellSidebar()
   const language = useLanguage()
 
@@ -148,7 +164,7 @@ export function SignatureFrame() {
   createEffect(() =>
     document.documentElement.style.setProperty(
       "--vxs-toast-left",
-      `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`,
+      `${document.documentElement.dataset.vxsSurface ? 0 : windowCovered() ? coverColumn() : sidebar.column()}px`,
     ),
   )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))

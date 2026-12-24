@@ -57,7 +57,8 @@ const holdsPlace = (place: HTMLElement | undefined) => {
   return Boolean(at && at !== document.body && !place.contains(at) && place.querySelector(STEP))
 }
 
-const CLOSE = '[data-vxs="route-header"] [data-vxs="route-close"]'
+/** The route header's Close, or the Back of a place that takes the whole window. */
+const CLOSE = '[data-vxs="route-header"] [data-vxs="route-close"], [data-vxs="cover-back"]'
 
 /** Presses the place's Close button on an Escape that nothing else wanted. The answer stops it. */
 export function onLeftoverEscape(place: () => HTMLElement | undefined) {
