@@ -1,6 +1,7 @@
 // Saves what the user types in the code editor, one queue per file. The disk also changes from outside (an
 // agent, git, another program), so every save reads the file first and writes only over the text the edit was made on.
-// Anything else is a conflict: the draft is kept, nothing is written, and the user's next key decides for the draft.
+// Anything else is a conflict: the draft is kept, nothing is written, and the user's next key decides for the draft,
+// unless it takes back what they had typed: then the disk's text is shown. They can also ask for that text outright.
 
 export type FileDisk = {
   /** Names the file among all servers and repositories. */
@@ -24,7 +25,9 @@ type Owner = {
   changed: (path: string, state: FileState) => void
   /** The disk has another text than the one shown, and nothing typed stands against it: read the file again. */
   outdated: (path: string) => void
-  conflicted: (path: string) => void
+  /** `useDisk` gives the draft up for the text that was found on disk, also when the draft has been saved since. */
+  conflicted: (path: string, useDisk: () => void) => void
+  /** Said once for a file until a save of it succeeds or the user asks for one. */
   failed: (path: string, error: unknown) => void
   busy: (saving: boolean) => void
 }
@@ -38,6 +41,12 @@ type Entry = {
   typed: boolean
   /** The text found on disk that the draft was not made on. */
   conflict?: string
+  /** After a conflict was decided for the draft: the other text, and the base to come back to until the draft is saved. */
+  rival?: { text: string; base?: string }
+  /** The draft that could not be saved. It is not tried again by itself until it changes. */
+  refused?: string
+  /** The last error the user was told of. */
+  told?: string
   timer?: ReturnType<typeof setTimeout>
   queue: Promise<void>
   /** The editor has closed: what is left to save is saved, and nothing is reported back. */
@@ -60,7 +69,12 @@ function report(path: string, entry: Entry) {
 }
 
 function enqueue(path: string, entry: Entry, job: () => Promise<void>) {
-  entry.queue = entry.queue.then(job).catch((error: unknown) => entry.owner.failed(path, error))
+  entry.queue = entry.queue.then(job).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error)
+    if (entry.told === message) return
+    entry.told = message
+    entry.owner.failed(path, error)
+  })
   return entry.queue
 }
 
@@ -80,6 +94,7 @@ function meet(path: string, entry: Entry, text: string) {
     entry.base = text
     entry.draft = text
     entry.conflict = undefined
+    entry.rival = undefined
     // Shown from here, before the app has read the file again: the next key must land on this text.
     entry.typed = true
     report(path, entry)
@@ -88,7 +103,26 @@ function meet(path: string, entry: Entry, text: string) {
   }
   if (entry.conflict === text) return
   entry.conflict = text
-  entry.owner.conflicted(path)
+  entry.owner.conflicted(path, () => useDisk(path, entry))
+}
+
+function useDisk(path: string, entry: Entry) {
+  const text = entry.conflict ?? entry.rival?.text
+  if (text === undefined) return
+  clearTimeout(entry.timer)
+  entry.timer = undefined
+  entry.base = entry.conflict ?? entry.base
+  entry.conflict = undefined
+  entry.rival = undefined
+  entry.draft = text
+  entry.typed = true
+  report(path, entry)
+  void save(path, entry).then(() => forget(entry))
+}
+
+/** A closed editor's file is let go once the disk has all of it. */
+function forget(entry: Entry) {
+  if (entry.closed && !dirty(entry) && left.get(entry.disk.key) === entry) left.delete(entry.disk.key)
 }
 
 function save(path: string, entry: Entry): Promise<void> {
@@ -98,7 +132,9 @@ function save(path: string, entry: Entry): Promise<void> {
     if (!dirty(entry) || entry.conflict !== undefined) return
     const owner = entry.owner
     owner.busy(true)
+    const text = entry.draft
     const after = await write(path, entry).catch((error: unknown) => {
+      entry.refused = text
       owner.busy(false)
       throw error
     })
@@ -116,6 +152,9 @@ async function write(path: string, entry: Entry) {
   const text = entry.draft
   await entry.disk.write(text)
   entry.base = text
+  entry.refused = undefined
+  entry.told = undefined
+  if (entry.rival) entry.rival = { text: entry.rival.text }
   report(path, entry)
   // Typed on meanwhile.
   if (dirty(entry) && entry.timer === undefined) void save(path, entry)
@@ -193,13 +232,23 @@ export function createFileSaver(input: Owner) {
       const entry = entries.get(path)
       if (!entry) return
       if (entry.conflict !== undefined) {
+        entry.rival = { text: entry.conflict, base: entry.base }
         entry.base = entry.conflict
         entry.conflict = undefined
       }
       entry.draft = text
       entry.typed = true
       report(path, entry)
-      arm(path, entry)
+      if (entry.rival?.base !== text) return arm(path, entry)
+      // Back at the text the draft was made on: nothing of the user's is left to stand against the disk's. The editor
+      // is told of its own text first, and of the other one once it is done with the key.
+      clearTimeout(entry.timer)
+      entry.timer = undefined
+      void enqueue(path, entry, async () => {
+        if (entry.draft !== text) return
+        if (entry.rival?.base === text) return useDisk(path, entry)
+        arm(path, entry)
+      })
     },
     /** Writes a text the user asked for as a whole, such as a rename across files. */
     put(path: string, text: string, disk: () => FileDisk) {
@@ -215,6 +264,9 @@ export function createFileSaver(input: Owner) {
         await entry.disk.write(text)
         entry.base = text
         entry.conflict = undefined
+        entry.rival = undefined
+        entry.refused = undefined
+        entry.told = undefined
         report(path, entry)
         entry.disk.saved()
       })
@@ -230,11 +282,23 @@ export function createFileSaver(input: Owner) {
     async save(path: string) {
       const entry = entries.get(path)
       if (!entry) return false
+      entry.told = undefined
       await save(path, entry)
       return !dirty(entry)
     },
-    async saveAll() {
-      await Promise.all([...entries].map(([path, entry]) => save(path, entry)))
+    /** Before something reads the disk: saves one file, or every file, but for text that was refused as it is. */
+    async sync(path?: string) {
+      await Promise.all(
+        [...entries]
+          .filter(([name, entry]) => (path === undefined || name === path) && entry.refused !== entry.draft)
+          .map(([name, entry]) => save(name, entry)),
+      )
+    },
+    /** The server is there again: what it could not take is tried once more. */
+    async retry() {
+      await Promise.all(
+        [...entries].filter(([, entry]) => entry.refused !== undefined).map(([path, entry]) => save(path, entry)),
+      )
     },
     /** The editor closes, or shows another repository: saves what is left and starts afresh. */
     async close() {
@@ -244,9 +308,7 @@ export function createFileSaver(input: Owner) {
         closing.map(([path, entry]) => {
           entry.closed = true
           left.set(entry.disk.key, entry)
-          return save(path, entry).then(() => {
-            if (entry.closed && !dirty(entry) && left.get(entry.disk.key) === entry) left.delete(entry.disk.key)
-          })
+          return save(path, entry).then(() => forget(entry))
         }),
       )
     },

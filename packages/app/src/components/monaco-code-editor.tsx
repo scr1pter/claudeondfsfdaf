@@ -1,6 +1,7 @@
 import { createEffect, onCleanup, onMount, untrack } from "solid-js"
 import * as monaco from "monaco-editor"
-import { TYPING_ARM_MS, textEdits, typingPlan, typingSteps } from "./agent-edit-intent"
+import { TYPING_ARM_MS, typingPlan, typingSteps } from "./agent-edit-intent"
+import { textMoves, type LineEdit } from "./text-moves"
 import { activeAttributions, ATTRIBUTION_TTL_MS, type AgentAttribution, type LineRange } from "./editor-attribution"
 import { useSettings } from "@/context/settings"
 import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker"
@@ -91,8 +92,8 @@ export type MonacoLanguageService = {
   codeActions?: (file: string, range: LanguageRange) => Promise<MonacoLanguageCodeAction[]>
   readFile: (file: string) => Promise<string>
   writeFile: (file: string, content: string) => Promise<void>
-  /** Puts unsaved text on disk before the server is asked about it. Without it the editor's text is written as it is. */
-  syncFile?: (file: string) => Promise<void>
+  /** Puts a file's unsaved text on disk before the server is asked about it; without a name, every file's. Without it the editor's text is written as it is. */
+  syncFile?: (file?: string) => Promise<void>
   /** With `syncFile`: the user has text in the file that could not be put on disk. */
   unsaved?: (file: string) => boolean
   /** Tells the user why a quick fix was not applied. */
@@ -150,6 +151,23 @@ async function loadLocation(service: MonacoLanguageService, location: MonacoLang
     uri,
     range: monacoRange(location.range),
   }
+}
+
+/** Whole lines replaced, put in or taken out, as the edit Monaco takes. */
+function lineEdit(model: monaco.editor.ITextModel, edit: LineEdit) {
+  const eol = model.getEOL()
+  const text = edit.lines.join(eol)
+  const last = model.getLineCount()
+  const range = (fromLine: number, fromColumn: number, toLine: number, toColumn: number) =>
+    new monaco.Range(fromLine, fromColumn, toLine, toColumn)
+  if (edit.from === edit.to) {
+    if (edit.from < last) return { range: range(edit.from + 1, 1, edit.from + 1, 1), text: text + eol }
+    const end = model.getLineMaxColumn(last)
+    return { range: range(last, end, last, end), text: eol + text }
+  }
+  if (edit.lines.length > 0) return { range: range(edit.from + 1, 1, edit.to, model.getLineMaxColumn(edit.to)), text }
+  if (edit.to < last) return { range: range(edit.from + 1, 1, edit.to + 1, 1), text: "" }
+  return { range: range(edit.from, model.getLineMaxColumn(edit.from), last, model.getLineMaxColumn(last)), text: "" }
 }
 
 function syncToDisk(service: MonacoLanguageService, model: monaco.editor.ITextModel) {
@@ -319,7 +337,8 @@ function ensureLanguageProviders() {
       provideRenameEdits: async (model, position, newName) => {
         const service = languageServiceRegistry.get(model.uri.toString())
         if (!service) return { edits: [] }
-        await syncToDisk(service, model)
+        // A rename may reach any file.
+        await (service.syncFile ? service.syncFile() : syncToDisk(service, model))
         const version = model.getVersionId()
         const edits = await service.rename(model.uri.fsPath, languagePosition(position), newName)
         // With `syncFile`, text typed meanwhile has moved the places the server named.
@@ -831,8 +850,8 @@ export function MonacoCodeEditor(props: {
 
   // Sync an external value in without setValue: setValue discards decorations
   // and the undo stack, so per-agent attribution would vanish on the very
-  // update that produced it. Only what differs is replaced, so Monaco moves the
-  // caret, the selections and the marks with the text around them.
+  // update that produced it. Only the lines that differ are replaced, so the
+  // marks on the others stay, and every caret stays with its line.
   const applyExternal = (model: monaco.editor.ITextModel, value: string) => {
     if (!editor) return
     // Read back from the model: Monaco makes a file's line endings all the same.
@@ -842,21 +861,32 @@ export function MonacoCodeEditor(props: {
     }
     if (follows() && value === givenFrom && model.getValue() === given) return
     givenFrom = value
+    const moves = textMoves(model.getValue(monaco.editor.EndOfLinePreference.LF), value.replace(/\r\n|\r/g, "\n"))
+    const selections = editor.getSelections()
+    const moved = selections?.map((selection) => {
+      const start = moves.place({ line: selection.startLineNumber, column: selection.startColumn })
+      const caret = { line: selection.endLineNumber, column: selection.endColumn }
+      const end = selection.isEmpty() ? start : moves.end(caret)
+      return monaco.Selection.createWithDirection(
+        start.line,
+        start.column,
+        end.line,
+        end.column,
+        selection.getDirection(),
+      )
+    })
     applyingExternal = true
+    // A step of its own for undo, or taking back a letter would take the other side's change with it.
+    model.pushStackElement()
     model.pushEditOperations(
-      editor.getSelections(),
-      textEdits(model.getValue(), value.replace(/\r\n|\r|\n/g, model.getEOL())).map((edit) => ({
-        range: monaco.Range.fromPositions(
-          model.getPositionAt(edit.offset),
-          model.getPositionAt(edit.offset + edit.deleteLength),
-        ),
-        text: edit.insert,
-        // Lines put in before the caret's own push it down; text put in after the caret leaves it where it is.
-        forceMoveMarkers: edit.insert.endsWith("\n"),
-      })),
-      () => null,
+      selections,
+      moves.edits.map((edit) => lineEdit(model, edit)),
+      () => moved ?? null,
     )
+    model.pushStackElement()
     applyingExternal = false
+    // Monaco keeps a caret's offset in a rewritten block, which can be another line.
+    if (moved) editor.setSelections(moved)
     given = model.getValue()
     lookPainted = undefined
   }

@@ -293,7 +293,14 @@ function EditorHeader(props: {
                 title={language.t("vxs.editor.followingWaitTip")}
                 // The code keeps the focus while the button is pressed, or the editor would go there by itself first.
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => waiting().go()}
+                aria-label={language.t("vxs.editor.followingGo", {
+                  name: props.name,
+                  file: baseName(waiting().path),
+                })}
+                onClick={() => {
+                  waiting().go()
+                  focusNext(codeField)
+                }}
               >
                 <span data-slot="dot" aria-hidden="true" />
                 <span data-slot="text">

@@ -67,7 +67,8 @@ export type CodeEditorView = {
     collapse: (path: string) => void
     refresh: () => void
   }
-  search: (text: string) => Promise<SearchHit[]>
+  /** At most `limit` places; the server alone gives ten. */
+  search: (text: string, limit: number) => Promise<SearchHit[]>
   problems: EditorProblem[]
   ignoreProblem: (problem: EditorProblem) => void
   follow: AgentFollow

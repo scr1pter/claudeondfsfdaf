@@ -14778,6 +14778,7 @@ export type FindTextData = {
     directory?: string
     workspace?: string
     pattern: string
+    limit?: number
   }
   url: "/find"
 }

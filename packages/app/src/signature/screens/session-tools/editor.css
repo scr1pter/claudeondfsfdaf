@@ -195,7 +195,8 @@ html[data-shell="signature"] [data-vxs-header][data-kind="editor"] {
 }
 
 @container vxs-editor-header (max-width: 640px) {
-  html[data-shell="signature"] [data-vxs-part="editor-following"] {
+  html[data-shell="signature"] [data-vxs-part="editor-following"]:not(:has(> button)),
+  html[data-shell="signature"] [data-vxs-part="editor-following"] > button > [data-slot="text"] {
     display: none;
   }
 }
