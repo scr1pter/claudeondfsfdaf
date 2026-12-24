@@ -2,6 +2,7 @@ import { createMemo, Show, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
+import { modelWait } from "@/pages/session/model-wait"
 import { useSync } from "@/context/sync"
 import { ResearchPlanCard } from "@/features/research/plan-card"
 import { planCard, planPart, stickyMode } from "@/features/research/research-model"
@@ -94,10 +95,13 @@ export function SessionComposerRegion(props: {
     const words = runningToolWords(sync().data.part[last.id] ?? [])
     return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
   }
-  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", what
-  // the plan is at, the running helper's step, the running tool, or "Thinking".
+  const waiting = () =>
+    signature() ? modelWait(sync().data.session_status[controller.sessionID() ?? ""], language.t) : undefined
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, what it waits for,
+  // "Researching", what the plan is at, the running helper's step, the running tool, or "Thinking".
   const phrase = (running?: string) =>
     controller.phrase() ??
+    waiting() ??
     (signature() && !computer()
       ? researching()
         ? language.t("vxs.research.working")

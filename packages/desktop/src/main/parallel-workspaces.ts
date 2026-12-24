@@ -3326,9 +3326,6 @@ async function fileContentsEqual(a: string, b: string) {
   return hashA === hashB
 }
 
-// After a completed merge or discard nothing runs in the isolated checkout
-// again, so remove the worktree, its branch, and the per-run directory. The
-// record keeps the diff text and logs as durable history.
 /** Others that still work in this folder, or whose merge kept it: their record is what says where their files are. */
 function holdsFolder(record: ParallelWorkspaceRecord) {
   return readRecords().filter(
@@ -3336,6 +3333,9 @@ function holdsFolder(record: ParallelWorkspaceRecord) {
   )
 }
 
+// After a completed merge or discard nothing runs in the isolated checkout
+// again, so remove the worktree, its branch, and the per-run directory. The
+// record keeps the diff text and logs as durable history.
 async function cleanupIsolation(record: ParallelWorkspaceRecord) {
   // A shared tree belongs to the team, not to one member. Removing it here
   // would delete a checkout teammates are still working in, and for a

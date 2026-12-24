@@ -513,14 +513,22 @@ test("the palette closed over the screenshots does not bring the page back over 
   // By attribute: the one below is hidden from the accessibility tree while another is open.
   const dialogs = page.locator('[role="dialog"]')
   await expect(dialogs).toHaveCount(1)
+  // Shortcuts wait while a dialog is open, and the sidebar is out of reach: only the app itself can open one over it.
   await page.keyboard.press("Control+k")
+  await page.waitForTimeout(500)
+  await expect(dialogs).toHaveCount(1)
+  await page
+    .getByRole("button", { name: "Search", exact: true, includeHidden: true })
+    .first()
+    .evaluate((button: HTMLElement) => button.click())
   await expect(dialogs).toHaveCount(2)
+  const before = (await sent(page, "setVisible")).length
   await page.keyboard.press("Escape")
   await expect(dialogs).toHaveCount(1)
-  // The app shows the page again when a dialog closes; this pane then hides it again.
-  await expect
-    .poll(async () => (await sent(page, "setVisible")).slice(-2).map((item) => item.visible))
-    .toEqual([true, false])
+  // The screenshots are an open dialog themselves, so nothing shows the page again, not for a moment.
+  await page.waitForTimeout(500)
+  expect((await sent(page, "setVisible")).slice(before).map((item) => item.visible)).not.toContain(true)
+  expect((await view(page)).shown).toBe(false)
   await expect(page.locator("[data-vxs-browser-film]")).toBeVisible()
 })
 

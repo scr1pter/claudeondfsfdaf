@@ -78,6 +78,24 @@ test("the desktop's own engine goes by the name of the computer", async ({ page 
   await expect(page.getByRole("group", { name: "Other servers" }).getByRole("button")).toHaveText(["build-box"])
 })
 
+test("the page rests while the start waits for the engine", async ({ page }) => {
+  const asked = page.waitForRequest(/127\.0\.0\.1:4096\/global\/health/)
+  await open(page, "", { engine: "down" })
+  await asked
+  // The first requests bring code and pictures with them.
+  await page.waitForTimeout(1500)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Performance.enable")
+  const read = async () =>
+    Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((item) => [item.name, item.value]))
+  const before = await read()
+  await page.waitForTimeout(2000)
+  const after = await read()
+  // Without a pause between its questions the page is busy all the time; with one, next to never.
+  const busy = (after.TaskDuration! - before.TaskDuration!) / (after.Timestamp! - before.Timestamp!)
+  expect(busy).toBeLessThan(0.5)
+})
+
 test("another server is picked from the keyboard: it is tried first, and named only when it fails too", async ({
   page,
 }) => {
