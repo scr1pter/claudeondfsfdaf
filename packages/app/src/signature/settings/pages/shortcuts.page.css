@@ -159,12 +159,12 @@ html[data-shell="signature"] [data-vxs-shortcuts] [data-part="key"][aria-pressed
 html[data-shell="signature"] [data-vxs-shortcuts] [data-part="conflict"] {
   position: fixed;
   z-index: 25;
-  left: var(--vxs-toast-left, 0px);
+  left: var(--vxs-stage-left, 0px);
   right: 0;
   bottom: 24px;
   margin: 0 auto;
   width: 400px;
-  max-width: calc(100% - var(--vxs-toast-left, 0px) - 64px);
+  max-width: calc(100% - var(--vxs-stage-left, 0px) - 64px);
   display: flex;
   align-items: flex-start;
   gap: 10px;

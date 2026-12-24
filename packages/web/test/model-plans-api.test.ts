@@ -425,6 +425,8 @@ const catalogOptions = (): ModelPlanCatalogOptions => ({
 })
 /** Every chat request the server took, until its settlement is done. */
 const served: Promise<void>[] = []
+/** The server's side of each chat answer, in the same order. */
+const answers: ServerResponse[] = []
 const server = createServer((request, response) => {
   // /chat is the gateway as the other tests call it; the /api/model-plans paths are what Vector itself requests.
   if (request.url === "/api/model-plans/models")
@@ -435,6 +437,7 @@ const server = createServer((request, response) => {
   if (request.url === "/api/model-plans/checkout") return void handleModelPlanCheckout(request, response, fetcher)
   if (request.url === "/api/model-plans/topup") return void handleModelTopupRemoved(request, response)
   if (request.url === "/api/model-plans/portal") return void handleModelPlanPortal(request, response, fetcher)
+  answers.push(response)
   served.push(
     handleModelPlanChat(request, response, state.gatewayFetcher ?? fetcher, {
       ...catalogOptions(),
@@ -2092,10 +2095,13 @@ describe("A17 admission and chat", () => {
     const waiting: Promise<unknown>[] = []
     Reflect.set(globalThis, context, { get: () => ({ waitUntil: (work: Promise<unknown>) => waiting.push(work) }) })
     const gate = Promise.withResolvers<void>()
+    const provider: number[] = []
     state.gatewayFetcher = Object.assign(
       async (input: string | URL | Request, init?: RequestInit) => {
         if (String(init?.body).includes(JSON.stringify(ADMISSION_SCRIPTS.SETTLE))) await gate.promise
-        return fetcher(input, init)
+        const response = await fetcher(input, init)
+        if (String(input).endsWith("/chat/completions")) provider.push(response.status)
+        return response
       },
       { preconnect: fetch.preconnect },
     )
@@ -2108,6 +2114,9 @@ describe("A17 admission and chat", () => {
       if (set.chatDelay) {
         for (let tries = 0; tries < 200 && !state.dispatches; tries++) await Bun.sleep(10)
         abort.abort()
+        // Node, which serves this in production, closes the response when its client goes away. The node:http of Bun
+        // 1.3.14 tells the server nothing once the request's body has been read, so the test closes it as Node does.
+        answers.at(-1)!.destroy()
       }
       await answer
       // The client has everything it will get, and the request still counts in full.
@@ -2120,6 +2129,8 @@ describe("A17 admission and chat", () => {
     await Promise.all(waiting)
     expect(await ledger()).toMatchObject({ reservedMicro: 0, committedMicro: micro })
     expect(Number(await redis(["ZCARD", inflight]))).toBe(0)
+    // The provider's request ended with its client: waiting for the provider's answer would settle just the same.
+    if (set.chatDelay) expect(provider).toEqual([])
   })
 
   test("a client that stops reading is settled at the request's deadline, never left to the platform's kill", async () => {

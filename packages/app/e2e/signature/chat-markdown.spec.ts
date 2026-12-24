@@ -110,6 +110,20 @@ for (const signature of [true, false]) {
     await expect(answer.locator("pre").last().locator("span[style*='--syntax-']").first()).toBeAttached()
   })
 
+  test(`${look}: code stands as code at once, also when its colours cannot be loaded`, async ({ page }) => {
+    // The language's file, on the dev server and in the build. The first never comes, the second fails.
+    const held = Promise.withResolvers<void>()
+    await page.route(/\/(?:langs_dist_)?cpp[-.][^/]*js/, (route) => held.promise.then(() => route.abort()))
+    await open(page, signature, `# START\n\n\`\`\`cpp\nint a = 1;\n\`\`\`\n\n\`\`\`ts\nconst a = 1\n\`\`\`\n`)
+    const answer = page.locator('[data-component="markdown"]', { hasText: "START" })
+    await expect(answer.locator("h1")).toHaveText("START")
+    await expect(answer.locator("pre")).toHaveText(["int a = 1;", "const a = 1"])
+    held.resolve()
+    // One language that cannot be loaded leaves the other code its colours.
+    await expect(answer.locator("pre").last().locator("span[style*='--syntax-']").first()).toBeAttached()
+    await expect(answer.locator("pre")).toHaveText(["int a = 1;", "const a = 1"])
+  })
+
   test(`${look}: HTML and styles shown as code are read as code`, async ({ page }) => {
     const code = `const a = <div style={{ position: "absolute" }} />\nconst b = { ...open, [props.id]: true }`
     await open(page, signature, `START, or <br> here:\n\n\`\`\`tsx\n${code}\n\`\`\`\n`)

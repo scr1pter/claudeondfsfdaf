@@ -47,11 +47,13 @@ test("Stop them too on the Stop notice gives the keyboard to the message box", a
 // Closing any notice gives the keyboard back to where it was, and only then to the message box.
 test("Dismiss on the Stop notice gives the keyboard back to where it was", async ({ page }) => {
   const notice = await stopped(page)
-  await expect(submitButton(page)).toBeFocused()
+  // Not Stop itself: it is turned off now, and a browser takes the focus from such a button when it draws next.
+  const model = page.locator('[data-chip="model"]').filter({ visible: true }).first()
+  await model.focus()
   await notice.getByRole("button", { name: "Dismiss", exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(notice).toHaveCount(0)
-  await expect(submitButton(page)).toBeFocused()
+  await expect(model).toBeFocused()
 })
 
 test("Dismiss on the Stop notice, with the keyboard nowhere, gives it to the message box", async ({ page }) => {

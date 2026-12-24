@@ -15,9 +15,12 @@
   document.documentElement.dataset.colorScheme = "dark"
   document.documentElement.style.backgroundColor = "#080808"
 
-  // The Signature shell mirrors its flag here so the first frame already has its tokens.
+  // The Signature shell mirrors its flag here so the first frame already has its tokens. Without a mirror the build's
+  // default counts, which vite.js writes on <html>.
   try {
-    if (localStorage.getItem("vector.signature.v1") === "1") document.documentElement.dataset.shell = "signature"
+    var signature = localStorage.getItem("vector.signature.v1")
+    if (signature ? signature === "1" : document.documentElement.hasAttribute("data-signature-default"))
+      document.documentElement.dataset.shell = "signature"
   } catch {}
 
   var metas = document.querySelectorAll("meta[name='theme-color']")

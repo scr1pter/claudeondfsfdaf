@@ -26,7 +26,6 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useSignature } from "@/signature/flag"
-import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { onCodiumChange } from "@/vector-account"
 import { held } from "@/utils/resource"
 import { isPassingError } from "@/utils/server-errors"
@@ -160,10 +159,13 @@ export function useHostedComputer(sessionID: () => string | undefined) {
       if (sessionID() === id) void reconnect()
     }
   }
+  // Reports the engine took for a chat. `linked` is read again after that, and until then would offer them once more.
+  const [returned, setReturned] = createSignal<readonly { session: string; job: string }[]>([])
   const returnHere = async (jobID: string) => {
     const id = sessionID()
     if (!id) throw new Error("Open the conversation where this hosted report should return.")
     await sdk().client.experimental.hosted.attach({ sessionID: id, jobID }, { throwOnError: true })
+    setReturned((all) => [...all, { session: id, job: jobID }])
     void reconnect()
   }
   return {
@@ -215,6 +217,8 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     linked,
     prepareReturn,
     returnHere,
+    /** The engine took this job's report for this chat, whether or not `linked` says so yet. */
+    returned: (jobID: string) => returned().some((item) => item.session === sessionID() && item.job === jobID),
   }
 }
 
@@ -268,11 +272,12 @@ function useRetention(chat: () => Chat) {
       .catch((error: unknown) => void setMissing(isPassingError(error) ? undefined : session))
   }
   createEffect(() => void readChat())
-  const verdict = () => zdr.hold(retained) ?? ("off" as const)
+  // While it is read again it may have changed, so the "off" from before is not one to act on.
+  const verdict = () => zdr.hold(retained) ?? (zdr.answer() === "reading" ? ("unknown" as const) : ("off" as const))
   return {
     verdict,
-    /** Nothing new would come of asking again: the server is gone, or the chat on it, or a guest may not read it. */
-    final: () => !connection() || (retained() === undefined && missing() === chat().session) || zdr.guest(),
+    /** Nothing new would come of asking again: the server is gone, or the chat on it. */
+    final: () => !connection() || (retained() === undefined && missing() === chat().session),
     /**
      * The answer to act on: read again first what is not known, then asked of the engine itself, which may know of a
      * change that the app has not heard of.
@@ -325,7 +330,8 @@ function useHostedControl(chat: () => Chat) {
   })
   const why = (now: Verdict | undefined) => {
     if (!now || now === "off") return undefined
-    return language.t(now === "unknown" ? "vxs.cloud.zdr.unread" : "vxs.cloud.zdr")
+    if (now === "unknown") return language.t("vxs.cloud.zdr.unread")
+    return language.t(now === "started" ? "vxs.cloud.zdr.started" : "vxs.cloud.zdr")
   }
   return {
     held: () => why(verdict()),
@@ -827,8 +833,6 @@ export function useHostedStart(
   input: {
     prompt: string
     mode: Mode
-    size?: HostedSize
-    minutes?: number
     /** Says how it went. Default: a toast. */
     toast?: typeof showToast
     /** How a delivery time reads in that toast. */
@@ -858,8 +862,8 @@ export function useHostedStart(
   const plan = () => status()?.plan
   const [mode, setMode] = createSignal<Mode>(input.mode)
   const [prompt, setPrompt] = createSignal(input.prompt.slice(0, LIMITS.prompt))
-  const [size, setSize] = createSignal<HostedSize>(input.size ?? "standard")
-  const [minutes, setMinutes] = createSignal(input.minutes ?? 60)
+  const [size, setSize] = createSignal<HostedSize>("standard")
+  const [minutes, setMinutes] = createSignal(60)
   const [criteria, setCriteria] = createSignal("")
   const [deliverAt, setDeliverAt] = createSignal(timeInputValue(defaultDeliverBy(Date.now())))
   const [problem, setProblem] = createSignal<string>()
@@ -1067,22 +1071,6 @@ export function DialogRunOnCloudComputer(props: {
   })
   const unsure = () =>
     language.t(job.mode() === "morning" ? "vxs.codium.morning.unsure" : "vxs.commands.cloud.unsure")
-  // Done by Morning has a form of its own in the Signature shell, which takes over what was typed here.
-  const morning = () => {
-    if (hasDoor("morning")) dialog.close()
-    openDoor(
-      "morning",
-      {
-        computer: props.computer,
-        prompt: job.prompt(),
-        size: job.size(),
-        minutes: job.minutes(),
-        shut: props.shut,
-        onStarted: props.onStarted,
-      },
-      () => job.setMode("morning"),
-    )
-  }
 
   return (
     <Dialog title={COMPOSER_ACTION} description={HOSTED_LINE} class="hosted-dialog">
@@ -1097,7 +1085,7 @@ export function DialogRunOnCloudComputer(props: {
               role="tab"
               class="hosted-tab"
               aria-selected={job.mode() === "morning"}
-              onClick={morning}
+              onClick={() => job.setMode("morning")}
             >
               Done by Morning
             </button>

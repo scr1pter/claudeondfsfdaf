@@ -2400,7 +2400,12 @@ export const ShellTool = Tool.define(
           execute: (params: Parameters, ctx: Tool.Context) =>
             Effect.gen(function* () {
               const instanceCtx = yield* InstanceState.context
-              const shell = ctx.extra?.[PlanShell.EXTRA] ? PlanShell.own(yield* config.getGlobal()) : configured
+              const global = yield* config.getGlobal()
+              const shell = ctx.extra?.[PlanShell.EXTRA]
+                ? PlanShell.own(global)
+                : ctx.manual && (yield* ctx.manual())
+                  ? PlanShell.computers(cfg, global)
+                  : configured
               const cwd = params.workdir
                 ? yield* permission.resolvePath(params.workdir, instanceCtx.directory, shell)
                 : instanceCtx.directory

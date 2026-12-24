@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test"
 import type { Configuration } from "electron-builder"
+import { mkdtemp, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
 import path from "node:path"
+import { generateIdentitySources } from "./scripts/computer-helper-identity"
 
 const vectorDesktopEntry = "resources/linux/vector-desktop.desktop"
 
@@ -102,6 +105,37 @@ test("installs every channel in a folder of its own, and the published app where
   })
   for (const kind of ["folder", "updater", "deb", "rpm"])
     expect(new Set(channels.map((item) => names[item.channel]![kind]))).toHaveProperty("size", channels.length)
+})
+
+test("packs every channel under the names its Vector Hands helper is built to serve, and no other", async () => {
+  const require = createRequire(import.meta.url)
+  const builderRequire = createRequire(require.resolve("electron-builder/package.json"))
+  const { AppInfo } = await import(builderRequire.resolve("app-builder-lib/out/appInfo.js"))
+  const metadata = await Bun.file(path.join(import.meta.dirname, "package.json")).json()
+  const previous = process.env.VECTOR_CHANNEL
+  const packed: string[][] = []
+  for (const { channel } of channels) {
+    process.env.VECTOR_CHANNEL = channel
+    const config = (await import(`./electron-builder.config.ts?hands=${channel}`)).default as Configuration
+    // WinPackager.js and NsisTarget.js name the program after productFilename; macPackager.js writes the bundle id.
+    const info = (options: Configuration["win"] | Configuration["mac"]) =>
+      new AppInfo({ metadata: { ...metadata, ...config.extraMetadata }, config }, "1.0.0", options)
+    packed.push([channel, info(config.mac).macBundleIdentifier, `${info(config.win).productFilename}.exe`])
+  }
+  if (previous === undefined) delete process.env.VECTOR_CHANNEL
+  else process.env.VECTOR_CHANNEL = previous
+
+  // The tables compiled into the helpers. Each refuses a parent they do not name (same_install_parent in
+  // windows/src/parent_identity.cpp, matchesContainingApplication in macos/Sources/Lifecycle.swift).
+  const directory = await mkdtemp(path.join(tmpdir(), "vector-hands-names-"))
+  const [swift, header] = await Promise.all(
+    generateIdentitySources(directory).map((file) => Bun.file(file).text()),
+  ).finally(() => rm(directory, { recursive: true }))
+  const mac = [...swift!.matchAll(/Channel\(name: "(.*?)", appId: "(.*?)",.*windowsExecutable: "(.*?)"\)/g)]
+  const windows = [...header!.matchAll(/^ {4}\{"(.*?)", "(.*?)", ".*", "(.*?)"\},$/gm)]
+  for (const table of [mac, windows]) expect(table.map((row) => row.slice(1)).toSorted()).toEqual(packed.toSorted())
+  // The published program keeps its name: updates and pinned shortcuts go by it.
+  expect(packed).toContainEqual(["prod", "ai.vector.app", "Vector.exe"])
 })
 
 test("ships the branded Vector Linux launcher", async () => {

@@ -122,7 +122,7 @@ void identity_tables() {
 
   struct Channel { std::string_view name; std::string_view app; std::string_view binary; std::string_view word; };
   constexpr std::array<Channel, 3> channels{{
-    {"prod", "ai.vector.app", "vector-desktop.exe", ""},
+    {"prod", "ai.vector.app", "Vector.exe", ""},
     {"beta", "ai.vector.app.beta", "vector-desktop-beta.exe", " Beta"},
     {"dev", "ai.vector.app.dev", "vector-desktop-dev.exe", " Dev"},
   }};
@@ -144,7 +144,7 @@ void identity_tables() {
   require(identity::kVectorBundleIds.size() == bundles.size(), "identity.vector-bundle-count");
   for (size_t index = 0; index < bundles.size(); ++index)
     require(identity::kVectorBundleIds[index] == bundles[index], "identity.vector-bundle-matrix");
-  constexpr std::array<std::string_view, 4> binaries{{"vector-desktop.exe", "vector-desktop-beta.exe", "vector-desktop-dev.exe", "vector-computer.exe"}};
+  constexpr std::array<std::string_view, 4> binaries{{"Vector.exe", "vector-desktop-beta.exe", "vector-desktop-dev.exe", "vector-computer.exe"}};
   require(identity::kVectorWindowsBinaries.size() == binaries.size(), "identity.vector-binary-count");
   for (size_t index = 0; index < binaries.size(); ++index)
     require(identity::kVectorWindowsBinaries[index] == binaries[index], "identity.vector-binary-matrix");

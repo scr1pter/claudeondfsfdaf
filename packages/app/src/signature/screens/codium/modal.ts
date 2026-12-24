@@ -22,9 +22,10 @@ export function useModal(close: () => void) {
 
   const from = document.activeElement
   // From the form to the jobs: the form is gone when the jobs close, so what opened the form stays. A control of any
-  // other dialog goes with that dialog too, and the message box takes its place.
+  // other dialog goes with that dialog too, and the message box takes its place, as it does for the row under it.
+  const passing = '[role="dialog"], [role="menu"], [data-component="vxs-chip-row"]'
   if (from instanceof HTMLElement && !from.closest("[data-vxs-codium]"))
-    opened.from = from === document.body || from.closest('[role="dialog"], [role="menu"]') ? undefined : from
+    opened.from = from === document.body || from.closest(passing) ? undefined : from
   onCleanup(() =>
     setTimeout(() => {
       if (dialog.active) return

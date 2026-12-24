@@ -76,7 +76,8 @@ export async function sendBugReport(
     version: deps.version ?? app.getVersion(),
     platform: platform(),
     arch: arch(),
-    channel: process.env.VECTOR_CHANNEL || "prod",
+    // Compiled in: an installed app has no such variable, so Vector Beta's reports would say "prod".
+    channel: import.meta.env.VECTOR_CHANNEL || "prod",
   })
   // Vector Local's `support-report` source: off until the person allows it, so a report is never sent unlabelled.
   const post = async (token?: string) =>
