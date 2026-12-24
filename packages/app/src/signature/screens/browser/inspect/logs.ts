@@ -2,6 +2,7 @@
 // numbers are tested without the app.
 import {
   closeSecret,
+  holdsSecret,
   LOG_TEXT_RAW,
   openSecret,
   redactLogText,
@@ -105,8 +106,9 @@ export function timeText(ms: number | undefined) {
 }
 
 const ROWS_KEPT = 1_000
-/** How many lines one secret can hide: a long private key's. What comes after is read as lines again. */
+/** How many lines one secret can hide: a long private key's, and a list's or an object's. */
 const HIDDEN_LINES = 400
+const HIDDEN_INSIDE = 20
 // A key starts where its marker ends the line; a message that only speaks of one goes on after it, or no key follows.
 const KEY_START = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:\\n)?["'`]?[\s,+\\]*$/
 const KEY_END = /-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
@@ -147,7 +149,7 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
     if (open.until === "sum") return KEY_SUM.test(bare) || KEY_END.test(bare)
     if (open.until === "key")
       return [KEY_LINE, KEY_LAST, KEY_SUM, KEY_HEADER, KEY_END].some((shape) => shape.test(bare))
-    return open.until !== "indent" || /^\s/.test(text)
+    return holdsSecret(open, text.replace(CONTAINER, ""))
   }
   const read = () => {
     const whole = line()
@@ -169,8 +171,10 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
   const next = (whole: string): typeof now.open => {
     const text = whole.trim()
     if (!text) return now.open
+    // What a cut line leaves open is not known.
+    if (now.cut) return undefined
     const holds = held(whole)
-    if (holds && now.lines < HIDDEN_LINES) {
+    if (holds && now.lines < (now.open?.until === "close" ? HIDDEN_INSIDE : HIDDEN_LINES)) {
       const open = now.open!
       if (open.until === "sum") return undefined
       if (open.until === "key") {
@@ -229,10 +233,12 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
   }
 }
 
-/** A line of a key without what is around it in a container's log (`web | MIIE…`) or in quotes. */
+/** What stands before a line in a container's log: `web | `. */
+const CONTAINER = /^[\w.-]{1,40}\s{1,9}\|\s/
+/** A line of a key without what is around it in such a log or in quotes. */
 const bareLine = (text: string) =>
   text
-    .replace(/^[\w.-]{1,40}\s{1,9}\|\s/, "")
+    .replace(CONTAINER, "")
     .replace(/^[\s"'`+]{0,40}/, "")
     .replace(/(?:\\n)?["'`]?[\s,+\\]{0,40}$/, "")
 

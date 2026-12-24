@@ -1435,9 +1435,9 @@ describe("the request log", () => {
     say("{ token: { value: 'leaked', type: 'x' } }")
     const agents = await run({ contextId: "ses_long", command: "listTabs" })
     expect(agents.console).toHaveLength(4)
-    ;[agents.console, agent.readBrowserAgentLogs("ses_long").console].forEach((entries) =>
-      expect(JSON.stringify(entries)).not.toMatch(/leaked|ghp_|u001b/),
-    )
+    const texts = agent.readBrowserAgentLogs("ses_long")
+    expect(JSON.stringify(texts)).not.toMatch(/leaked|ghp_|u001b/)
+    expect(texts.console[0]!.message.length).toBeLessThanOrEqual(2_000)
     await run({ contextId: "ses_long", command: "closeBrowser" })
   })
 
@@ -1774,6 +1774,49 @@ describe("the logs Inspect reads", () => {
     await Bun.sleep(20)
     agent.readBrowserAgentLogs("ses_quiet")
     expect(agent.closeIdleContexts(idleFrom + agent.IDLE_CLOSE_MS + 1)).toContain("ses_quiet")
+  })
+
+  test("the agent's own reports are what they were without Inspect, but for a text too long to read", async () => {
+    await run({ contextId: "ses_plain", command: "openUrl", url: "http://localhost:3000/?queryKey=todos&page=2" })
+    const page = latest().webContents
+    const say = (message: string, sourceId = "") =>
+      page.emit("console-message", { level: "error", message, sourceId, lineNumber: 7 })
+    const id = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+    const messages = [
+      `TypeError: x is undefined, keyCode: 13, primaryKey: id, session: started, commit of ${id}`,
+      "\u001b[31msession: started\u001b[39m\nqueryKey: todos",
+      // Longer than Inspect shows of one.
+      `keyCode: 13 ${"b ".repeat(4_900)}`,
+    ]
+    messages.forEach((message) => say(message, `http://localhost:3000/${id}/app.js?v=${id}`))
+    say("api_key=leaked1")
+    const url = `http://localhost:3000/api/${id}?queryKey=todos&keyCode=13&list=${"b,".repeat(2_000)}`
+    request(page, url, "xhr")({ statusCode: 404 })
+    const report = await run({ contextId: "ses_plain", command: "readLogs" })
+    const location = `http://localhost:3000/${id}/app.js?v=${id}:7`
+    expect(report.console).toEqual([
+      ...messages.map((message) => ({ level: "error" as const, message, location })),
+      { level: "error", message: "api_key=[REDACTED]", location: undefined },
+    ])
+    expect(report.network!.at(-1)!.url).toBe(url)
+    expect(report.networkErrors.at(-1)!.url).toBe(url)
+    expect(report.url).toBe("http://localhost:3000/?queryKey=todos&page=2")
+    // The same entries, as Inspect shows them.
+    const shown = agent.readBrowserAgentLogs("ses_plain")
+    expect(shown.console[0]!.message).toBe(
+      "TypeError: x is undefined, keyCode: [REDACTED], primaryKey: [REDACTED], session: [REDACTED], commit of [REDACTED]",
+    )
+
+    // One a page made too long is cut, with no half secret at the end, and costs no more than another.
+    const started = performance.now()
+    say("-eyJaaaaaaaaaaa".repeat(20_000))
+    say(`${"b ".repeat(4_990)}ghp_leaked${"a".repeat(40)} ${"b ".repeat(5_000)}`)
+    expect(performance.now() - started).toBeLessThan(500)
+    const long = (await run({ contextId: "ses_plain", command: "readLogs" })).console.slice(-2)
+    long.forEach((entry) => expect(entry.message.length).toBeLessThanOrEqual(10_000))
+    expect(long[1]!.message).toEndWith("b …")
+    expect(JSON.stringify(long)).not.toContain("ghp_")
+    await run({ contextId: "ses_plain", command: "closeBrowser" })
   })
 
   test("secrets are masked and long text is cut", async () => {

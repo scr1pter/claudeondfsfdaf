@@ -463,6 +463,9 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
       now.tabs = [...now.tabs, { id: now.active, url, title: "" }]
     }
     if (input.command === "switchTab" && input.tabId) now.active = input.tabId
+    // As the desktop: what a page logged while it was private is forgotten as it is shared.
+    if (input.command === "setShared" && input.shared !== false && front()?.private && seed.logs)
+      Object.assign(seed.logs, { console: [], requests: [] })
     if (input.command === "setShared")
       now.tabs = now.tabs.map((tab) =>
         tab.id === (input.tabId ?? now.active) ? { ...tab, private: input.shared === false } : tab,
@@ -516,10 +519,16 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
     },
     { capture: true },
   )
+  /** How a test holds up the reading of the logs, or has it fail. */
+  const read = { wait: undefined as Promise<void> | undefined, fails: false }
   const inspectParts = {
     readBrowserAgentLogs: async (contextId: string, tabId?: string) => {
       sent.push({ command: "logs", contextId, tabId })
-      return { ...structuredClone(seed.logs!), contextId, tabId }
+      const found = { ...structuredClone(seed.logs!), contextId, tabId }
+      const { wait, fails } = read
+      await wait
+      if (fails) throw new Error("The desktop did not answer.")
+      return found
     },
     ...(seed.picker
       ? {
@@ -588,6 +597,7 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
       sent,
       /** What the page logged: a test adds to it. */
       logs: seed.logs,
+      read,
       /** Vector's own command: it reaches the desktop without going through the panel. */
       agent: (input: FakeCommand) => act(input, true),
       /** Another session's Vector at work in a browser of its own: every window hears of it. */

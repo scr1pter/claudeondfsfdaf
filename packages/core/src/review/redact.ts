@@ -78,13 +78,16 @@ const ADDRESS_USER = /\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>]+@/gi
 const SCHEME = /\b(Bearer|Basic|Digest)(\s+)(?!realm\b)[A-Za-z0-9+/=_\-.:~]{4,}/gi
 // "password hunter2": no separator, and a word that is not plain prose.
 const SPOKEN = /\b(pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)(\s+(?:is\s+)?)(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
-const SPOKEN_CODE = /\b((?:otp|pin)\s+(?:is\s+)?|code\s+is\s+|code\s+(?=\d{6}))\d{4,10}\b/gi
+// `password "x"` and "password is: x": what is quoted, or stands after the colon, is a value whatever it looks like.
+const SPOKEN_VALUE =
+  /(?<!\bunexpected[ \t])\b(pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)(\s+is\s*:\s*|\s+(?:is\s+)?(?=["'`]))("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|[^\s"'`,;]+)/gi
+const SPOKEN_CODE = /\b((?:otp|pin)\s+(?:is:?\s+)?|code\s+is:?\s+|code\s+(?=\d{6}))\d{4,10}\b/gi
 // "accessToken X": a name of several words, which prose has only before the words of NOT_GIVEN.
 const SPOKEN_NAME = /(?<![\w.-])([\w.-]+)([ \t]+)([^\s"'`,;:=()[\]{}<>]{6,})/g
 const NOT_GIVEN =
   /^(?:accepted|cannot|changed|check|cleared|constraint|created|deleted|error|exists|expired|expires|expiry|failed|generated|header|invalid|loaded|middleware|missing|provided|received|refresh|refreshed|rejected|removed|required|should|source|stored|undefined|updated|validated|validation|verified|violates|violation|without)\b/i
 // "--token X" and "-u name:X", as commands are given them.
-const FLAG = /(?<![\w-])(--?)([\w.-]+)([ \t]+)("[^"\n]*"?|'[^'\n]*'?|[^\s-]\S*)/g
+const FLAG = /(?<![\w.-])(--?)([\w.-]+)([ \t]+)("[^"\n]*"?|'[^'\n]*'?|[^\s-]\S*)/g
 const FLAG_USER = /(?<![\w-])(-u|--user)([ \t]+[^\s:]{1,100}:)\S+/g
 // One cookie of a list, known by what stands after it.
 const COOKIE_PAIR =
@@ -93,7 +96,7 @@ const COOKIE_PAIR =
 const COOKIE_ROW = /\b((?:TRUE|FALSE)[ \t]+\/\S{0,200}[ \t]+(?:TRUE|FALSE)[ \t]+\d+[ \t]+\S{1,200}[ \t]+)\S[^\n]*/g
 
 // A name and its separator, at the start of the name alone, so a long run of letters is read once.
-const NAMED = /(?<![\w.-])([\w.-]+)((?:\[\w{0,40}\])?[\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
+const NAMED = /(?<![\w.-])([\w.-]+)((?:\[[\w.-]{0,40}\]){0,4}[\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
 // Words that make a name a secret's wherever they stand in it, whole or run together with another (`authtoken`), and
 // those that do so only at its end. `author`, `keyboard` and `passed` are other words.
 const PASSWORD_WORD = /^(?:pass|pw|passkeys?)$|(?:pass(?:word|wd|phrase|code)s?|pwd)$/
@@ -140,9 +143,16 @@ export function redactLogText(text: string, more = false) {
   const plain = withoutTerminalCodes(text.slice(0, LOG_TEXT_RAW))
   const cut = more || text.length > LOG_TEXT_RAW || plain.length > LOG_TEXT_READ
   const read = maskText(maskEncoded(plain.slice(0, LOG_TEXT_READ)))
-  const kept = cut ? read.slice(0, -LOG_TEXT_DROPPED) : read
+  const kept = cut ? withoutCutEnd(read) : read
   return cut || kept.length > LOG_TEXT_MAX ? `${kept.slice(0, LOG_TEXT_MAX - 1)}…` : kept
 }
+
+/**
+ * Masked text whose raw text was cut, without its end, which may be half a secret that no pattern knows. A mask read
+ * what stands before it to its end, so only what follows the last one goes.
+ */
+export const withoutCutEnd = (read: string) =>
+  read.slice(0, Math.max(read.length - LOG_TEXT_DROPPED, read.lastIndexOf(MASK) + MASK.length, 0))
 
 function maskText(text: string) {
   return maskRuns(
@@ -169,6 +179,9 @@ function maskText(text: string) {
           : `${name}${space}${MASK}`,
       )
       .replace(SPOKEN, `$1$2${MASK}`)
+      .replace(SPOKEN_VALUE, (whole, name: string, space: string, value: string) =>
+        NOT_GIVEN.test(value) ? whole : `${name}${space}${masked(value).masked}`,
+      )
       .replace(SPOKEN_CODE, `$1${MASK}`),
   )
 }
@@ -215,6 +228,8 @@ const wordsOf = (name: string) =>
 /** What kind of secret a name says it holds, if any. */
 function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
   const words = wordsOf(name)
+  // `AuthError: Token expired` names what went wrong.
+  if (/^(?:error|exception)$/.test(words.at(-1) ?? "")) return undefined
   if (words.some((word) => PASSWORD_WORD.test(word))) return "password"
   if (words.some((word) => SECRET_WORD.test(word) || TOKENS_WORD.test(word))) return "secret"
   // A `key` alone finds something in a list as often as it opens something.
@@ -224,6 +239,13 @@ function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
   if (COOKIE_WORD.test(word)) return "cookie"
   return LAST_WORD.test(word) && !/^use[A-Z]/.test(name) ? "secret" : undefined
 }
+
+/** The same for a name with others in brackets, as forms send them: `user[password]`. */
+const kindOfAll = (match: RegExpExecArray) => {
+  const inner = innerName(match)
+  return kindOf(match[1]!) ?? (inner ? kindOf(inner) : undefined)
+}
+const innerName = (match: RegExpExecArray) => /([\w.-]+)\](?!\[)/.exec(match[2]!)?.[1]
 
 const lastWord = (words: string[]) => words.findLast((word) => !TAIL_WORD.test(word)) ?? ""
 
@@ -277,12 +299,12 @@ const reading = (text: string, from: number) => (value: RegExp) => {
 /** How long the secret is that a name is given, or undefined when it is given none. */
 function secretValue(text: string, match: RegExpExecArray, from: number) {
   const name = match[1]!
-  const short = name.toLowerCase().replace(/[-_.]?(?:\d+|value|hash)$/, "")
+  const short = (innerName(match) ?? name).toLowerCase().replace(/[-_.]?(?:\d+|value|hash)$/, "")
   const before = text.slice(Math.max(0, match.index - 14), match.index)
   const query = /[?&#;]$/.test(before)
   const read = reading(text, from)
   const kind =
-    kindOf(name) ??
+    kindOfAll(match) ??
     ((query && IN_QUERY.test(short)) || (short === "key" && SPACED_KEY.test(before)) ? "secret" : undefined)
   if (!kind && name === "value") {
     const found = read(QUOTED) ?? read(WORD)
@@ -295,6 +317,8 @@ function secretValue(text: string, match: RegExpExecArray, from: number) {
     )
     return found && called && (cookie || kindOf(called)) ? masked(found) : undefined
   }
+  // A name with nothing after it, and an ordinary line below.
+  if (match[2]!.includes("\n") && !isLone(text.slice(from).split("\n", 1)[0]!)) return undefined
   if (!kind)
     return /(?:^|[-_.])code$/.test(short) && /^["']?\d{6,10}\b/.test(text.slice(from, from + 12))
       ? { length: read(QUOTED)?.length ?? read(WORD)!.length, masked: MASK }
@@ -346,20 +370,42 @@ export type OpenSecret = { until: "next" } | { until: "indent" } | { until: "clo
 
 /** What a line of a log (without its colours) leaves open, for the lines after it to be masked. */
 export function openSecret(line: string): OpenSecret | undefined {
-  const text = line.slice(0, LOG_TEXT_READ)
+  if (line.length > LOG_TEXT_READ) return undefined
+  const text = line
   NAMED.lastIndex = 0
   for (let match = NAMED.exec(text); match; match = NAMED.exec(text)) {
     const from = NAMED.lastIndex
-    if (!kindOf(match[1]!) || UNEXPECTED.test(text.slice(Math.max(0, match.index - 14), match.index))) continue
+    if (!kindOfAll(match) || UNEXPECTED.test(text.slice(Math.max(0, match.index - 14), match.index))) continue
     const rest = text.slice(from).trim()
     if (!rest || /^(?:"""|''')$/.test(rest)) return { until: "next" }
     if (/^[|>][-+]?$/.test(rest)) return { until: "indent" }
     if (!/^[[{]/.test(rest)) continue
     const { length, depth } = nesting(rest)
-    if (depth > 0) return { until: "close", depth }
+    if (depth > 0) return /[[{]$/.test(rest) ? { until: "close", depth } : undefined
     NAMED.lastIndex = from + length
   }
   return undefined
+}
+
+/** One value and nothing else, or cookies: `ab12`, `"a b"`, `- ab12`, `{ value: 1 }`, `a=1; b=2`. */
+const isLone = (line: string) => /^\s*(?:(?:- )?\S+\s*$|["'`]|[[{](?:[\s"'{[]|$)|[\w.-]+=[^\s;]+;)/.test(line)
+
+const VALUE = /(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s"'`,]+|[[{].*)/.source
+const INSIDE = [
+  // The end of a list or an object, and a string in one.
+  /^\s*[\]})"'`]/,
+  // Set in: a value, a name with one, or another list or object.
+  new RegExp(`^\\s+(?:[\\w.$-]+\\s*(?::|=>)\\s*)?${VALUE},?\\s*$`),
+  // Not set in, it has to say that more follows.
+  new RegExp(`^[\\w.$-]+\\s*(?::|=>)\\s*(?:${VALUE},|[[{])\\s*$`),
+  /^(?:[\w.+/=-]+,|\{.*\},|[[{])\s*$/,
+]
+
+/** Whether a line can belong to what the one before it left open. An ordinary line of the log does not. */
+export function holdsSecret(open: OpenSecret, line: string) {
+  if (open.until === "indent") return /^\s/.test(line)
+  if (open.until === "next") return isLone(line)
+  return INSIDE.some((shape) => shape.test(line.slice(0, LOG_TEXT_READ)))
 }
 
 /** How a line changes what the one before it left open. */

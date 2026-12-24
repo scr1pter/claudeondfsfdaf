@@ -316,11 +316,14 @@ export function createInspect(browser: BrowserController) {
   ])
 
   // ---- The logs ----
+  /** Counts the pages whose rows were shown: what was read of the one before is not this one's. */
+  const pages = { count: 0 }
   const read = () => {
     const id = browser.front()?.id
+    const page = pages.count
     return logs?.read(browser.contextId, id || undefined).then(
       (found) => {
-        if (id !== browser.front()?.id) return
+        if (page !== pages.count) return
         setRows("console", reconcile(consoleRows(found), { key: "id" }))
         setRows("network", reconcile(networkRows(found), { key: "id" }))
         setRows({ page: found.url, zoom: found.zoom })
@@ -328,11 +331,21 @@ export function createInspect(browser: BrowserController) {
       () => undefined,
     )
   }
+  // Rows that were logged while a tab was private, or by another tab, are gone before this one's are read, however long
+  // that takes. The desktop forgets the private ones itself when the tab is shared.
   createEffect(
-    on([active, browser.blank, () => browser.front()?.id, () => browser.front()?.url], ([on, blank]) => {
-      if (!on || blank) return setRows({ console: [], network: [], page: "", zoom: undefined })
-      void read()
+    on([active, browser.blank, () => browser.front()?.id, () => !!browser.front()?.private], ([on, blank]) => {
+      pages.count++
+      setRows({ console: [], network: [], page: "", ...(on && !blank ? {} : { zoom: undefined }) })
     }),
+  )
+  createEffect(
+    on(
+      [active, browser.blank, () => browser.front()?.id, () => browser.front()?.url, () => !!browser.front()?.private],
+      ([on, blank]) => {
+        if (on && !blank) void read()
+      },
+    ),
   )
   const listed = createMemo(() => settings().open && settings().tool !== "server")
   createEffect(() => {

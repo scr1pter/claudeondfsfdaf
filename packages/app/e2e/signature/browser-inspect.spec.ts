@@ -12,6 +12,7 @@ import { seedSignature } from "./flag"
 type FakeDesktop = {
   sent: FakeCommand[]
   logs: typeof inspectLogs & { zoom?: { least: number; most: number } }
+  read: { wait?: Promise<void>; fails: boolean }
   agent(command: FakeCommand): unknown
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
@@ -177,7 +178,9 @@ test("an element picked on the page goes into the message with its note and its 
   await expect(chips(page)).toHaveCount(0)
 })
 
-test("a note is kept as it is typed: sending from the message box takes it along and ends picking", async ({ page }) => {
+test("a note is kept as it is typed: sending from the message box takes it along and ends picking", async ({
+  page,
+}) => {
   const { prompts } = await open(page)
   await pickPro(page)
   const field = note(page).getByRole("textbox", { name: "Note for this pick" })
@@ -269,7 +272,9 @@ test("a typed note outlives Done and another device", async ({ page }) => {
   await page.keyboard.type("both")
   await page.keyboard.press("Enter")
   await expect.poll(() => prompts().length).toBe(1)
-  const files = prompts()[0]!.filter((part) => part.mime === "text/plain").map(text)
+  const files = prompts()[0]!
+    .filter((part) => part.mime === "text/plain")
+    .map(text)
   expect(files.map((file) => /The user's note: (.*)/.exec(file)?.[1])).toEqual(["Kept by Done", "Kept by Tablet"])
 })
 
@@ -310,7 +315,86 @@ test("a private tab gives the chat nothing until it is shared again", async ({ p
   await page.keyboard.press("Escape")
   await browser(page).locator('[data-slot="shared"]').click()
   await expect(button(page, "Pick an element")).toBeEnabled()
+  // What was logged while it was private is gone; what comes now can be sent.
+  await expect(rows(page)).toHaveCount(0)
+  await expect(send).toBeDisabled()
+  await logs(page, "logged once shared")
+  await rows(page)
+    .getByRole("button", { name: /logged once shared/ })
+    .click()
   await expect(send).toBeEnabled()
+})
+
+/** What the page has logged, in place of all it had. */
+const logs = (page: Page, message: string) =>
+  page.evaluate((message) => {
+    const { logs } = (window as unknown as { __browser: FakeDesktop }).__browser
+    logs.console = [{ id: `log_${message}`, level: "error", message }]
+  }, message)
+
+test("no row of a private tab is there to send once the tab in front is a shared one", async ({ page }) => {
+  await open(page)
+  const share = browser(page).locator('[data-slot="shared"]')
+  /** How the desktop answers the reads from here on: at once, only when told to, or not. */
+  const reading = (how: "slow" | "fails" | "well") =>
+    page.evaluate((how) => {
+      const { read } = (window as unknown as { __browser: FakeDesktop }).__browser
+      read.wait =
+        how === "slow" ? new Promise<void>((resolve) => Object.assign(window, { answer: resolve })) : undefined
+      read.fails = how === "fails"
+    }, how)
+  const answer = () => page.evaluate(() => (window as unknown as { answer: () => void }).answer())
+  const secret = rows(page).filter({ hasText: "logged in private" })
+  const reads = async () => (await sent(page, "logs")).length
+  const goPrivate = async () => {
+    await share.click()
+    await expect(share).toHaveAttribute("aria-pressed", "false")
+    await logs(page, "logged in private")
+    await expect(secret).toHaveCount(1)
+  }
+
+  // The next read fails, so nothing would take the place of the old rows.
+  await goPrivate()
+  await reading("fails")
+  await share.click()
+  await expect(share).toHaveAttribute("aria-pressed", "true")
+  await expect(rows(page)).toHaveCount(0)
+  const failed = await reads()
+  await expect.poll(reads).toBeGreaterThan(failed + 1)
+  await expect(rows(page)).toHaveCount(0)
+  await reading("well")
+
+  // A read that began while it was private is answered after it was shared.
+  await goPrivate()
+  await reading("slow")
+  const slow = await reads()
+  await expect.poll(reads).toBeGreaterThan(slow)
+  // No later read takes the place of the one that waits.
+  await reading("fails")
+  await share.click()
+  await expect(share).toHaveAttribute("aria-pressed", "true")
+  await expect(rows(page)).toHaveCount(0)
+  await answer()
+  await page.waitForTimeout(200)
+  await expect(rows(page)).toHaveCount(0)
+  await reading("well")
+  await logs(page, "logged once shared")
+  await expect(rows(page)).toHaveText([/logged once shared/])
+
+  // Another tab in front, which is shared, before the next read is answered.
+  await button(page, "New tab").click()
+  await browser(page).getByRole("textbox").first().fill("vectordev.ai/docs/browser")
+  await page.keyboard.press("Enter")
+  const tabs = browser(page).locator('[data-vxs-part="browser-tabs"]').getByRole("tab")
+  await expect(tabs).toHaveCount(2)
+  await goPrivate()
+  await reading("slow")
+  await tabs.first().click()
+  await expect(share).toHaveAttribute("aria-pressed", "true")
+  await expect(rows(page)).toHaveCount(0)
+  await logs(page, "logged in the shared tab")
+  await reading("well")
+  await expect(rows(page)).toHaveText([/logged in the shared tab/])
 })
 
 /** Opens every place that has a way into the chat, one after the other. */
@@ -350,7 +434,8 @@ test("no way into the chat works on a private tab, by button or by keys", async 
   const inChat = chips(page).or(page.locator('[data-vxs-composer="box"] [data-slot="attachments"] [data-slot="tile"]'))
   const pick = button(page, "Pick an element")
   const press = async () => {
-    for (const key of keys) await page.keyboard.press(key.replace("mod", "Meta").replace("alt", "Alt").replace("shift", "Shift"))
+    for (const key of keys)
+      await page.keyboard.press(key.replace("mod", "Meta").replace("alt", "Alt").replace("shift", "Shift"))
   }
   const ways = () =>
     page.locator("[data-to-chat]").evaluateAll((all) =>
@@ -401,11 +486,14 @@ test("no way into the chat works on a private tab, by button or by keys", async 
 
   // Shared again, the same button does add one.
   await browser(page).locator('[data-slot="shared"]').click()
+  await logs(page, "logged once shared")
   await rows(page).first().getByRole("button", { name: "Send to chat" }).click({ force: true })
   await expect(inChat).toHaveCount(1)
 })
 
-test("while another session has the site open the page stays at full size, and the readout says so", async ({ page }) => {
+test("while another session has the site open the page stays at full size, and the readout says so", async ({
+  page,
+}) => {
   await open(page)
   const readout = browser(page).locator('[data-slot="readout"]')
   await expect(readout).toHaveText(/^375 × 812 · \d\d%$/)

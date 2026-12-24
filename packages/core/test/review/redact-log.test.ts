@@ -67,6 +67,20 @@ describe("text of a page's or a server's log", () => {
     ["got 9f8e7s3cret7d6c5b4a39281706f5e4"],
     ["GET /reset/Zk9s3cretQ2wE4rT6yU8iO1pA 200"],
     ["secret wJa1rXUtnFEMs3cret/K7MDENG/bPxRfiCYEX4MPLEK"],
+    // Names in brackets, as forms send them.
+    ["user[password]=s3cret"],
+    ["user[token]=s3cret&user[name]=Ada"],
+    ["form[0][api-key]: s3cret"],
+    ["https://a.test/?user[password]=s3cret&b=1"],
+    ["https://a.test/?user%5Bpassword%5D=s3cret&b=1"],
+    // In quotes, or after "is:".
+    ['token "s3cret"'],
+    ['password "s3cret"'],
+    ["CREATE USER me WITH PASSWORD 's3cret two'"],
+    ["Temporary password is: s3cret"],
+    // On a line of its own.
+    ["token:\ns3cret"],
+    ["Cookies:\n  a=s3cret; b=s3cret"],
     // Cookies as a jar's file and as an object have them.
     ["localhost\tFALSE\t/\tTRUE\t0\tconnect.sid\ts3cret"],
     ["{ name: 'sid', value: 's3cret' }"],
@@ -103,10 +117,14 @@ describe("text of a page's or a server's log", () => {
   test("the id of a session's own access key is masked", () =>
     expect(redactLogText("using ASIAIOSFODNN7EXAMPLE now")).toBe("using [REDACTED] now"))
 
-  test.each([["otp 482913"], ["otp: 4829"], ["code: 482913"], ["Your code is 4829"], ["verification_code=482913"]])(
-    "%s keeps no code",
-    (line) => expect(redactLogText(line)).not.toContain("4829"),
-  )
+  test.each([
+    ["otp 482913"],
+    ["otp: 4829"],
+    ["code: 482913"],
+    ["Your code is 4829"],
+    ["Your OTP is: 482913"],
+    ["verification_code=482913"],
+  ])("%s keeps no code", (line) => expect(redactLogText(line)).not.toContain("4829"))
 
   test.each([
     ["No cookie: request to /api failed with 401 at auth.ts:20"],
@@ -125,6 +143,12 @@ describe("text of a page's or a server's log", () => {
     ["src/token.ts:41:7 loaded, at password-field.tsx:12"],
     ["tokens: { prompt: 12, completion: 30 }, total_tokens=42"],
     ["SyntaxError: Unexpected token: { in JSON at position 3"],
+    ["AuthError: Token expired"],
+    ["TokenException: none given, auth_error=expired"],
+    ["Cookies:\nGET / 200"],
+    ["Password:\n12:00:01 GET / 200"],
+    ["user[name]=Ada, prices[key]=3"],
+    ['Unexpected token "a1", token is: missing'],
     ["accessToken is missing, refreshToken expired"],
     ["{ name: 'Alice', value: 'blue' }"],
     ["https://a.test/in?redirect=https%3A%2F%2Fb.test%2F%3Fpage%3D2"],
@@ -166,6 +190,21 @@ describe("text of a page's or a server's log", () => {
       expect(redactLogText(coloured(`${"a".repeat(before)} ghp_${"s3cret".repeat(6)}`))).not.toContain("ghp_")
   })
 
+  test("a mask that stands at the cut is kept with what is before it", () => {
+    const random = Array.from({ length: 1_500 }, (_, index) => `aB3${"xK9mZ2pQ7r"[index % 10]}`).join("")
+    expect(redactLogText(`Error: bad image data:image/png;base64,${random}`)).toBe(
+      "Error: bad image data:image/png;base64,[REDACTED]…",
+    )
+    expect(redactLogText(`data:text/plain;base64,${random.slice(0, 5_000)}`)).toBe("data:text/plain;base64,[REDACTED]…")
+    expect(redactLogText(`Login failed for user 7, status 500, session: {"a":"${"b, ".repeat(2_400)}"}`)).toBe(
+      "Login failed for user 7, status 500, session: [REDACTED]…",
+    )
+    // What comes after it may be half a secret.
+    expect(redactLogText(`Login failed, token=${"x".repeat(LOG_TEXT_MAX * 2 - 34)} ghp_s3cret${"a".repeat(40)}`)).toBe(
+      "Login failed, token=[REDACTED]…",
+    )
+  })
+
   test("a page cannot make it slow", () => {
     const parts = ["csrf", "x-amz-", "?token", "&", `password${" ".repeat(50)}`, "token ", "a.", "a://", "credential"]
     const more = ["\\", "signature.", "a=", "eyJ", "sk-", "[", '"', 'password:\\"', "a@", "-----BEGIN PRIVATE KEY-----"]
@@ -181,9 +220,18 @@ describe("text of a page's or a server's log", () => {
       'value:"',
       '\\"',
       "TRUE / ",
+      "-1.",
+      "a[b]",
+      'token "',
+      "token is: ",
+      "password:\n",
     ]
     const started = performance.now()
     ;[...parts, ...more, ...wide].forEach((part) => redactLogText(part.repeat(1_000_000 / part.length)))
     expect(performance.now() - started).toBeLessThan(1_000)
+    // Alone this took 50 ms, a hundred times its share of the above.
+    const flags = performance.now()
+    Array.from({ length: 10 }, () => redactLogText("-1.".repeat(1_333)))
+    expect(performance.now() - flags).toBeLessThan(100)
   })
 })

@@ -210,6 +210,40 @@ describe("the drawer's rows", () => {
     expect(shown(`token: {\n${"x: 1,\n".repeat(500)}`).at(-1)).toBe("x: 1,")
   })
 
+  test("an ordinary line hides nothing of what comes after it", () => {
+    const after = ["GET / 200", "TypeError: boom", '{"level":30,"msg":"ready"}', "[12:00:01] GET /a 200", "compiled"]
+    const json = (length: number) => `{"user":7,"session":{"list":["${"b, ".repeat(length / 3)}"]}}`
+    ;[
+      json(6_000),
+      json(60_000),
+      "Error: invalid token: [",
+      "Invalid api_key: { is not allowed",
+      "? auth: [y/N",
+      "Cookies:",
+      // It was cut, so where it ends is not known.
+      `${"a ".repeat(30_000)} token: {`,
+      `${"a ".repeat(2_500)} token: {`,
+    ].forEach((line) =>
+      expect(read([line, ...after, ""].join("\n")).rows().slice(1).map((row) => row.message)).toEqual(after),
+    )
+    // Nor what is set in below one that was cut, or that goes on after its bracket.
+    ;[
+      "Invalid api_key: { is not allowed",
+      "? auth: [y/N",
+      `${"a ".repeat(2_500)} token: {`,
+      // Its colours come before the limit, and the end of its object after it.
+      `${"\u001b[31m".repeat(7_998)}a token: { value: 1 }`,
+    ].forEach((line) =>
+      expect(read(`${line}\n  port: 3000\n`).rows().at(-1)?.message).toBe("port: 3000"),
+    )
+    // Inside of a list or an object lines are masked, but not for long when it never closes.
+    const inside = ["  value: 'leaked',", "  type: 'x',", "  more: [", "    'leaked',", "    leaked", "  ],", "}"]
+    const rows = read(["token: {", ...inside, ...after, ""].join("\n")).rows().map((row) => row.message)
+    expect(rows).toEqual(["token: [REDACTED]", ...inside.map(() => "[REDACTED]"), ...after])
+    const open = read(`token: {\n${"  x: 1,\n".repeat(60)}`).rows()
+    expect(open.filter((row) => row.message === "[REDACTED]").length).toBeLessThan(25)
+  })
+
   test("a private key is hidden to its end, and a line that only speaks of one hides nothing", () => {
     const line = "leaked+/".repeat(8)
     const key = (kind: string, more = "") =>
