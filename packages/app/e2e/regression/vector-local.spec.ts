@@ -405,11 +405,12 @@ test.describe("the new design", () => {
   }) => {
     const state = await setup(page, { onboarding: true })
     await page.goto("/")
-    // Getting started opens by itself on a first start: one click from the first screen, as in the old design.
-    const guide = page.getByRole("dialog", { name: "Getting started" })
-    await expect(guide).toBeVisible({ timeout: 30_000 })
-    await expect(guide).toContainText("Models you host")
-    await guide.getByRole("button", { name: "Set up" }).click()
+    // A first start has the "Get set up" card and no dialog over it: one click from the first screen, as in the old
+    // design.
+    const card = page.getByRole("region", { name: "Get set up", exact: true })
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await card.getByRole("button", { name: "Models I host", exact: true }).click()
     await finishWizard(page, state)
   })
 })

@@ -2,6 +2,7 @@
 // dot), an optional second line, a child's connector, and the hover actions that take the meta's place. The Live strip
 // draws its items with it too (Chat 166-220): an item's own row shows its kind and time or, when it needs you, Review.
 import { createSignal, Match, onCleanup, Show, Switch } from "solid-js"
+import { showAsk } from "../../composer/ask-on-screen"
 import { useFrameContext } from "../../frame/frame-context"
 import { CloudGlyph, HandsGlyph, VectorscopeGlyph } from "../glyphs"
 import { RowActions } from "../menus/row"
@@ -19,6 +20,7 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
   const density = () => (props.strip ? "default" : props.tree.view().density)
   const trunk = () => connector(props.row.pos, rowHeight(density(), props.row.line2 ? 2 : 1))
   const pick = () => {
+    if (props.row.live?.review && showAsk(props.row.href)) return
     if (props.row.href) ctx.navigate(props.row.href)
   }
   const menu = (value: boolean) => {

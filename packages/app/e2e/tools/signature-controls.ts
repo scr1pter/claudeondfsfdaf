@@ -3194,7 +3194,7 @@ export async function boardStages(browser: Browser, board: string, state: State,
   const request = {
     board,
     out: join(out, "board.png"),
-    props: state.props,
+    props: state.drawn,
     clip: "window" as const,
     masks: state.masks,
     // Some boards let their message box fall below the window (see board-shot.ts).
