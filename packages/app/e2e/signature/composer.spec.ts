@@ -392,7 +392,7 @@ test("flag on: a message sent from the code editor while an ask is open waits in
   await editor.fill("While you wait, check the labels too")
   await editor.press("Enter")
   await expect(editor).toHaveText("")
-  // The conversation stays beside the code, with its queue.
+  // The conversation stays beside the code, with its queue; there is no second one in the editor.
   const queue = page.getByRole("region", { name: "Follow-up queue" })
   await expect(queue.locator('[data-slot="text"]')).toHaveText("While you wait, check the labels too")
   await expect(queue.getByRole("button", { name: "Steer" })).toBeInViewport({ ratio: 1 })
@@ -424,8 +424,10 @@ test("flag on: a helper's session has no message box beside the code, so no mess
   helper.parentID = parent.id
   await open(page, {}, withReadme(setup))
   await openEditor(page, "sidebar")
+  await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
   await expect(page.getByRole("button", { name: "Talk to this subagent" })).toBeVisible()
   await expect(page.locator('[data-component="prompt-input"]')).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
 })
 
 test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {

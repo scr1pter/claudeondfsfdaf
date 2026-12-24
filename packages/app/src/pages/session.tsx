@@ -2050,22 +2050,6 @@ export default function Page() {
     return true
   }
 
-  // For every message box of this session: the one under the chat, and in the Signature shell the code editor's.
-  const queueing = {
-    shouldQueue: shouldQueueFollowup,
-    queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
-    // Nothing sends what waits for a helper, and its chat shows no queue: there the words stay in the box.
-    get onQueue() {
-      return isChildSession() ? undefined : queueFollowup
-    },
-    onAbort: () => {
-      const id = params.id
-      if (!id) return
-      // Stop pauses the session's queue until Resume or a message sent from it (I7).
-      void followups.pause(followupServer(), id, "aborted")
-    },
-  }
-
   const followupDock = createMemo(() => {
     const queue = followupQueue()
     return (queue?.items ?? []).map((item) => ({
@@ -2090,20 +2074,6 @@ export default function Page() {
     if (!sessionID) return
     if (followups.sending(followupServer(), sessionID) === id) return
     void followups.remove(followupServer(), sessionID, id)
-  }
-
-  const followupView = () => {
-    const sessionID = params.id
-    if (!sessionID || isChildSession()) return undefined
-    const paused = followupQueue()?.paused
-    return {
-      items: followupDock(),
-      sending: followups.sending(followupServer(), sessionID),
-      paused: paused ? pausedText(paused.reason, language.t) : undefined,
-      onSend: sendFollowup,
-      onDelete: removeFollowup,
-      onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
-    }
   }
 
   const halt = (sessionID: string) =>
@@ -2290,7 +2260,19 @@ export default function Page() {
         collapsed: () => view().todoCollapsed.get(),
         onToggle: () => view().todoCollapsed.set(!view().todoCollapsed.get()),
       },
-      followup: followupView,
+      followup: () => {
+        const sessionID = params.id
+        if (!sessionID || isChildSession()) return undefined
+        const paused = followupQueue()?.paused
+        return {
+          items: followupDock(),
+          sending: followups.sending(followupServer(), sessionID),
+          paused: paused ? pausedText(paused.reason, language.t) : undefined,
+          onSend: sendFollowup,
+          onDelete: removeFollowup,
+          onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
+        }
+      },
       revert: () =>
         rolled().length > 0
           ? {
@@ -2337,9 +2319,17 @@ export default function Page() {
               comments.clear()
               resumeScroll()
             }}
-            {...queueing}
+            shouldQueue={shouldQueueFollowup}
+            queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
+            onQueue={queueFollowup}
             autoSubmit={handoff()?.session === params.id ? handoff()?.text : undefined}
             onAutoSubmit={() => setHandoff(undefined)}
+            onAbort={() => {
+              const id = params.id
+              if (!id) return
+              // Stop pauses the session's queue until Resume or a message sent from it (I7).
+              void followups.pause(followupServer(), id, "aborted")
+            }}
           />
         }
       />

@@ -1866,7 +1866,6 @@ function previewAssetRefs(htmlPath: string, html: string) {
   return [...out]
 }
 
-/** How the code editor's message box queues for the open session, and what waits there: the editor covers the chat's. */
 export function CodespaceWorkbench(props: {
   modified: () => readonly string[]
   kinds: () => ReadonlyMap<string, Kind>
