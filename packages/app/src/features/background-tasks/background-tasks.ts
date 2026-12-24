@@ -417,7 +417,7 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
       setBoard("truncated", "engine", observed.truncated)
       // Each answer replaces both: a guest's or an older engine's has neither, and none may linger.
       setBoard("limits", readLimits(observed.limits))
-      setBoard("shells", observedShells ?? [])
+      setBoard("shells", reconcile(observedShells ?? [], { key: "id" }))
     }
     if (input.desktop && !local && board.desktop.length) {
       setBoard(
