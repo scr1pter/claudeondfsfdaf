@@ -62,10 +62,11 @@ async function open(page: Page, input: Input = {}) {
   await show(page)
 }
 
+/** Settings has the whole window and its own address, so a reload comes back to the same page. */
 async function reopen(page: Page) {
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await show(page)
+  await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
 }
 
 const root = (page: Page) => page.locator('[data-vxs-settings="content"]')

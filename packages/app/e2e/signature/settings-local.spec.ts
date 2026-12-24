@@ -71,6 +71,7 @@ test("Web access: a stricter choice applies at once, a looser one asks", async (
   await expect(root(page).getByText("Web access is None.")).toBeVisible()
   await expect(root(page).getByText("Local · no web")).toBeVisible()
   await pick(page, /^Web access None/, "Ask")
+  await expect(page.getByRole("alertdialog")).toContainText("It lets more requests through: Web access becomes Ask.")
   await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click()
   await expect(root(page).getByText("Web access is Ask.")).toBeVisible()
   expect(asked("local").map((body) => body.confirm === true)).toEqual([false, false, true])
@@ -83,6 +84,8 @@ test("a server is added after the question, says it is not encrypted first, and 
   await button(page, "Add server").click()
   const address = root(page).getByRole("textbox", { name: "Server address" })
   await expect(address).toBeFocused()
+  // The field's border shows the focus; no second ring is drawn inside it.
+  await expect(address).toHaveCSS("outline-style", "none")
   await address.fill("http://lab:9000")
   // Once for gpu-box on the list, once for the address in the field.
   await expect(root(page).getByText(PLAIN)).toHaveCount(2)
@@ -94,6 +97,13 @@ test("a server is added after the question, says it is not encrypted first, and 
   await button(page, "Remove lab").click()
   await expect(root(page).getByText("http://lab:9000", { exact: true })).toHaveCount(0)
   expect(asked("local").at(-1)).toMatchObject({ endpoints: { remove: ["http://lab:9000"] } })
+})
+
+test("what is off is named without other makers' agents or the word team", async ({ page }) => {
+  await open(page)
+  await expect(root(page).getByText("External agents make their own connections", { exact: false })).toBeVisible()
+  await expect(root(page).getByText("Your organization’s members and shared config")).toBeVisible()
+  await expect(root(page).getByText(/\bteams?\b/i)).toHaveCount(0)
 })
 
 test("a server that gives no answer Vector knows says so, and no more", async ({ page }) => {
@@ -376,6 +386,8 @@ test("the setup walks its six steps and turns Vector Local on at the last", asyn
   expect(asked("servers")).toHaveLength(0)
   await next.click()
   await expect(setup.getByRole("cell", { name: "coder-large" })).toBeVisible()
+  await expect(setup.getByRole("row").last()).toContainText("embed-small")
+  await expect(setup.getByRole("row").last()).toContainText("Embeddings only")
   expect(asked("servers").map((body) => body.url)).toEqual(["http://gpu-box:8000/v1", "http://localhost:8080/v1"])
   await next.click()
   // The roles that are set already stay chosen, not the largest model the setup picks the first time.
