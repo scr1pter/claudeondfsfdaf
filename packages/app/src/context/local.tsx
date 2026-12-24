@@ -355,9 +355,14 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       } satisfies State
     }
 
-    // Only what was chosen: the rest is still to come from the conversation when it is not read yet (`restore`).
+    // Only what was chosen while the rest is still to come from the conversation. Else the agent on screen goes with it,
+    // or this one would change along with the agent of another conversation.
     const write = (next: Partial<State>) => {
-      const state = { ...scope(), ...next } satisfies State
+      const state = {
+        ...scope(),
+        ...(coming() || scope()?.agent ? {} : { agent: agent.current()?.name }),
+        ...next,
+      } satisfies State
 
       const session = id()
       if (session) {

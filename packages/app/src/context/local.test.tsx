@@ -235,3 +235,18 @@ test("an agent chosen before the conversation was read does not move it to a fre
   await Bun.sleep(0)
   expect(local.model.current()?.id).toBe(free.id)
 })
+
+test("a conversation without messages keeps its agent when only its effort was chosen", async () => {
+  setZdr({ settled: true })
+  route.id = "ses_empty"
+  read[route.id] = []
+  const local = mount()
+  local.model.variant.set("medium")
+  await Bun.sleep(0)
+  expect(local.agent.current()?.name).toBe("build")
+  route.id = "ses_another"
+  local.agent.set("docs")
+  route.id = "ses_empty"
+  await Bun.sleep(0)
+  expect(local.agent.current()?.name).toBe("build")
+})
