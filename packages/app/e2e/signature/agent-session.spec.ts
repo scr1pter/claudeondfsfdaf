@@ -705,6 +705,123 @@ for (const side of [228, 460])
     if (stage!.width <= 900) expect(cover!.width).toBeCloseTo(stage!.width, 0)
   })
 
+test.describe("the model menu by key", () => {
+  const chip = (page: Page) => page.locator('[data-action="external-agent-model"]')
+  const menu = (page: Page) => page.getByRole("menu", { name: "This agent’s models" })
+  const focused = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement).innerText)
+  const inView = (page: Page, selector: string) =>
+    page.evaluate((selector) => {
+      const list = document.querySelector('[data-vxs-agent="models"] [data-slot="list"]')!.getBoundingClientRect()
+      const row = document.querySelector(`[data-vxs-agent="models"] ${selector}`)!.getBoundingClientRect()
+      return row.top >= list.top - 1 && row.bottom <= list.bottom + 1
+    }, selector)
+  const openByKey = async (page: Page) => {
+    await chip(page).focus()
+    await page.keyboard.press("Enter")
+    await expect(menu(page).locator('[aria-checked="true"]')).toBeFocused()
+  }
+
+  test("it keeps its place while the agent at work changes its record", async ({ page }) => {
+    await open(page, { record: { status: "editing" } })
+    await readOnOpen(page)
+    await openByKey(page)
+    for (const _ of [1, 2, 3]) await page.keyboard.press("ArrowDown")
+    const before = await focused(page)
+    await page.evaluate(() => {
+      const record = (window as unknown as { agentSession: { record: Record<string, unknown> } }).agentSession.record
+      Object.assign(record, { lastAction: "Editing one more file", revision: Number(record.revision) + 1 })
+    })
+    // The records are read every 1.5 s while an agent works.
+    await page.waitForTimeout(3500)
+    expect(await focused(page)).toBe(before)
+    await page.keyboard.press("Enter")
+    await expect(menu(page)).toHaveCount(0)
+    expect((await asked(page, "setRuntimeModel")).length).toBe(1)
+  })
+
+  test("a name with a space in it can be typed", async ({ page }) => {
+    await open(page)
+    await readOnOpen(page)
+    await openByKey(page)
+    await page.keyboard.type("claude sonnet", { delay: 40 })
+    await expect(menu(page)).toBeVisible()
+    expect(await asked(page, "setRuntimeModel")).toEqual([])
+    expect(await focused(page)).toMatch(/^Claude Sonnet/)
+    // Once the search is over, Space picks the row again.
+    await page.waitForTimeout(700)
+    await page.keyboard.press("Space")
+    await expect(menu(page)).toHaveCount(0)
+    expect(JSON.stringify(await asked(page, "setRuntimeModel"))).toContain("sonnet")
+  })
+
+  test("the row that has the focus is always in view, and so is the current model when it opens", async ({ page }) => {
+    await open(page, { record: { runtimeModel: "zz-custom" } })
+    await readOnOpen(page)
+    await chip(page).click()
+    await expect(menu(page)).toBeVisible()
+    await expect.poll(() => inView(page, '[aria-checked="true"]')).toBe(true)
+    await page.keyboard.press("Escape")
+    await openByKey(page)
+    await page.keyboard.press("Home")
+    const rows = await menu(page).getByRole("menuitemradio").count()
+    expect(rows).toBeGreaterThan(10)
+    for (const row of Array.from({ length: rows }, (_, index) => index)) {
+      await expect(menu(page).getByRole("menuitemradio").nth(row)).toBeFocused()
+      expect(await inView(page, ":focus")).toBe(true)
+      await page.keyboard.press("ArrowDown")
+    }
+  })
+
+  for (const path of [undefined, `/place/agent-dashboard/${boardRecord.id}`])
+    test(`the shortcut opens it ${path ? "on the dashboard's page" : "from the task's link"}`, async ({ page }) => {
+      await open(page, {}, { path })
+      await readOnOpen(page)
+      await session(page).locator("textarea").focus()
+      await page.keyboard.press("Meta+'")
+      await expect(menu(page)).toBeVisible()
+    })
+})
+
+test("Back to an agent's page from an agent of another task keeps the page and what is typed", async ({ page }) => {
+  await open(page, {}, { path: `/place/agent-dashboard/${boardRecord.id}` })
+  await readOnOpen(page)
+  await page.evaluate(() => {
+    type Row = Record<string, unknown>
+    const fake = (window as unknown as { agentSession: { record: Row } }).agentSession
+    const api = (window as unknown as { api: { parallelWorkspaces: Record<string, unknown> } }).api.parallelWorkspaces
+    const other: Row = { ...structuredClone(fake.record), id: "ws_other", parentSessionId: "ses_other" }
+    const rows = () => [fake.record, other]
+    api.list = async (scope: Row) =>
+      structuredClone(
+        rows().filter((r) => r.sourcePath === scope.sourcePath && r.parentSessionId === scope.parentSessionId),
+      )
+    api.refresh = async (id: string) => structuredClone(rows().find((r) => r.id === id))
+  })
+  const go = (path: string) =>
+    page.evaluate((path) => {
+      history.pushState(null, "", path)
+      window.dispatchEvent(new PopStateEvent("popstate"))
+    }, path)
+  await go("/place/agent-dashboard/ws_other")
+  await expect(session(page)).toHaveAttribute("data-workspace-id", "ws_other")
+  await go(scenario().paths.session)
+  await expect(session(page)).toHaveAttribute("data-workspace-id", boardRecord.id)
+  await page.waitForTimeout(1500)
+  await page.goBack()
+  await expect(session(page)).toHaveAttribute("data-workspace-id", "ws_other")
+  await box(page).focus()
+  await page.keyboard.type("typed while the lists are read again", { delay: 120 })
+  await expect(box(page)).toBeFocused()
+  await expect(box(page)).toHaveValue("typed while the lists are read again")
+})
+
+test("a merged agent opened from its task's link stays open to be read", async ({ page }) => {
+  await open(page, { record: { status: "merged", mergeState: "merged" } })
+  await expect(session(page)).toBeVisible()
+  await page.waitForTimeout(2500)
+  await expect(session(page)).toBeVisible()
+})
+
 test("with the switch off, today's workspace shows", async ({ page }) => {
   await open(page, {}, { on: false })
   await expect(page.locator("section.vector-agent-workspace")).toBeVisible()
