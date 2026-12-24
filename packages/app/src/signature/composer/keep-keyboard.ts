@@ -5,23 +5,25 @@ export const WAIT_MS = 700
 
 /**
  * Puts the focus on the message box. An Enter or Space right after it was the second press for the button that had the
- * focus, so it must not send what is half written there, nor may a third. The next other key, or the wait, ends that.
+ * focus, so it must not send what is half written there, nor may a third. The next other key, words that come without one
+ * (dictation, a paste with the mouse), or the wait, ends that.
  */
 export function giveToBox(box: HTMLElement | null | undefined) {
   if (!box) return
   box.focus({ preventScroll: true })
   // Told by when a key went down, not by when the page got to it: a page that was busy must not let the second one by.
   const end = { at: performance.now() + WAIT_MS }
+  const over = new AbortController()
   const heard = (event: KeyboardEvent) => {
     // On its own it writes nothing: it may be the first half of the shortcut that sends.
     if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) return
-    if ((event.key !== "Enter" && event.key !== " ") || event.timeStamp > end.at)
-      return box.removeEventListener("keydown", heard, { capture: true })
+    if ((event.key !== "Enter" && event.key !== " ") || event.timeStamp > end.at) return over.abort()
     end.at = event.timeStamp + WAIT_MS
     event.preventDefault()
     event.stopImmediatePropagation()
   }
-  box.addEventListener("keydown", heard, { capture: true })
+  box.addEventListener("keydown", heard, { capture: true, signal: over.signal })
+  box.addEventListener("input", () => over.abort(), { signal: over.signal })
 }
 
 /** Gives the focus of `from`, a button that was pressed, to the message box on screen, unless something else took it. */

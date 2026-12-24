@@ -217,6 +217,17 @@ test("a free model that may train on prompts says so wherever the page offers it
   await expect(listed("Free model 2")).not.toContainText(label)
 })
 
+test("a model is found by the name it is shown under, on the page and in a job's menu", async ({ page }) => {
+  await open(page, { free: true })
+  await page.getByRole("textbox", { name: "Search models" }).fill("auto (f")
+  await expect(show(page, "Auto (free)")).toBeVisible()
+  await expect(show(page, "Free model 1")).toHaveCount(0)
+  await chip(page, "Titles and summaries").click()
+  await menu(page).getByRole("textbox").fill("auto (f")
+  await expect(menu(page).getByRole("button", { name: /^Auto \(free\)/ })).toBeVisible()
+  await expect(menu(page).getByRole("button", { name: /^Free model 1/ })).toHaveCount(0)
+})
+
 test("the keys of a word an input method is still writing do nothing else on the page", async ({ page }) => {
   await open(page)
   const press = (field: Locator, key: string) => field.dispatchEvent("keydown", { key, isComposing: true })
