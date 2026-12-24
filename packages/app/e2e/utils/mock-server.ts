@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test"
 
-const emptyList = new Set(["/skill", "/command", "/lsp", "/formatter", "/vcs/status", "/vcs/diff"])
+const emptyList = new Set(["/skill", "/command", "/lsp", "/formatter", "/vcs/status", "/vcs/diff", "/find/file"])
 const emptyObject = new Set(["/global/config", "/config", "/provider/auth", "/mcp"])
 
 const REPLY = Symbol("mock reply")

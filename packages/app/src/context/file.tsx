@@ -215,7 +215,7 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
       sdk()
         .client.find.files({ query, dirs })
         .then(
-          (x) => (x.data ?? []).map(path.normalize),
+          (x) => (Array.isArray(x.data) ? x.data : []).map(path.normalize),
           () => [],
         )
 
