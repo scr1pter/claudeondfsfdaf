@@ -1217,16 +1217,35 @@ export function checkoutSettingsNotice(input: {
   return `The repository's hooks in ${hooks.folder} can only be changed outside the sandbox. ${keeper} keeps that folder read-only, because Git runs the hooks in it, also when it runs outside the sandbox. So a command here cannot edit or install a hook, or switch to a commit whose hooks differ. Do that from your own terminal.`
 }
 
+// The repositories a command was told of (madeRepositoryNotice), by their note, so that the next one does not hear it
+// again.
+const announced = new Map<string, string>()
+
+/** The notes about repositories Vector does not use in `folders` before a command runs there, for madeRepositoryNotice. */
+export function madeRepositories(folders: readonly string[]) {
+  // One that is gone may be made again.
+  announced.forEach((folder, file) => {
+    if (GitGuard.made(folder)?.file !== file) announced.delete(file)
+  })
+  return folders.flatMap((folder) => GitGuard.made(folder)?.file ?? [])
+}
+
 /**
- * What the shell tool adds after a command under Vector Local's sandbox makes a repository where Vector works
- * (GitGuard.remember): commands go on using it, and Vector's own git does not. Undefined for any other run.
+ * What the shell tool adds after a command under Vector Local's sandbox, whatever it ran (git init, cargo new), where
+ * Vector works in a repository that was made after the first one (GitGuard.remember): commands go on using it, and
+ * Vector's own git does not. `before` are the ones that were there when it started, which its owner may have made, or a
+ * command in the background. Undefined where a command was told already.
  */
-export function madeRepositoryNotice(input: { command: string; output: string; folders: readonly string[] }) {
-  if (!/\bgit\b[^|;&]*\binit\b/.test(input.command) && !input.output.includes("Initialized empty Git repository"))
-    return
-  const made = input.folders.flatMap((folder) => GitGuard.made(folder) ?? []).at(0)
+export function madeRepositoryNotice(input: { before: readonly string[]; folders: readonly string[] }) {
+  const made = input.folders
+    .flatMap((folder) => GitGuard.made(folder) ?? [])
+    .find((repository) => !announced.has(repository.file))
   if (!made) return
-  return `Vector does not use the repository in ${made.folder}, because a command made it while Vector Local is on, and Git runs the programs a repository's settings name. Its changes do not show in Vector, and Vector cannot commit them. Commands here can go on using it. To have Vector use it too, its owner has to delete ${made.file}.`
+  announced.set(made.file, made.folder)
+  const why = input.before.includes(made.file)
+    ? "it was made after a command first ran there with Vector Local on"
+    : "a command made it while Vector Local is on"
+  return `Vector does not use the repository in ${made.folder}, because ${why}, and Git runs the programs a repository's settings name. Its changes do not show in Vector, and Vector cannot commit them. Commands here can go on using it. To have Vector use it too, its owner has to delete ${made.file}.`
 }
 
 function linkedWorktreeMetadata(workspaceRoot: string) {

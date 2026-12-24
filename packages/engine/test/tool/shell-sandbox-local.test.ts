@@ -1,3 +1,4 @@
+import { $ } from "bun"
 import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmodSync,
@@ -165,6 +166,41 @@ describe("a repository a command makes where Vector works", () => {
         rmSync(path.join(folder, ".git"), { recursive: true })
         expect(yield* vcs.commit({ message: "all" })).toMatchObject({ committed: true })
         expect(existsSync(marker)).toBe(false)
+      }).pipe(provideInstance(folder))
+    }),
+  )
+
+  // cargo new, uv init and rails new make a repository too, and say nothing of it.
+  liveUnless(!starts)("is said once, whatever made it", () =>
+    Effect.gen(function* () {
+      const folder = yield* tmpdirScoped()
+      const tools = yield* tmpdirScoped()
+      writeFileSync(path.join(tools, "maker"), "#!/bin/sh\ngit init -q\n", { mode: 0o755 })
+      const run = `sh '${path.join(tools, "maker")}'`
+      yield* Effect.gen(function* () {
+        yield* local("ask")
+        const tool = yield* shell()
+        const said = (command: string) =>
+          tool.execute({ command }, context()).pipe(
+            Effect.map((result) => {
+              expect(result.metadata.exit).toBe(0)
+              return result.output.match(/Vector does not use the repository in .*? on,/)?.[0]
+            }),
+          )
+        const made = `Vector does not use the repository in ${folder}, because a command made it while Vector Local is on,`
+        expect(yield* said("true")).toBeUndefined()
+        expect(yield* said(run)).toBe(made)
+        expect(yield* said("git status")).toBeUndefined()
+        // Made again after its owner removed it.
+        rmSync(path.join(folder, ".git"), { recursive: true })
+        expect(yield* said(run)).toBe(made)
+        // One the owner makes meanwhile, or a command in the background, is not this command's.
+        rmSync(path.join(folder, ".git"), { recursive: true })
+        expect(yield* said("true")).toBeUndefined()
+        yield* Effect.promise(() => $`git init -q`.cwd(folder).quiet())
+        expect(yield* said("true")).toBe(
+          `Vector does not use the repository in ${folder}, because it was made after a command first ran there with Vector Local on,`,
+        )
       }).pipe(provideInstance(folder))
     }),
   )

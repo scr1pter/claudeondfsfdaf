@@ -2008,6 +2008,7 @@ export const ShellTool = Tool.define(
       })
 
       const offline = requiredSandbox(input, trusted)
+      const before = Sandbox.madeRepositories([input.cwd, input.workspaceRoot])
       const notice = offline?.type === "sandboxed" ? offline.notice : undefined
       // The first command of a session in Vector Local's sandbox says what it limits, before its own output. A command
       // the sandbox refused says nothing of it, so the session's next command still does.
@@ -2168,13 +2169,7 @@ export const ShellTool = Tool.define(
             }) ?? Sandbox.checkoutSettingsNotice({ ...failed, folders: [input.cwd, input.workspaceRoot] }))
           : undefined
       if (linked) meta.push(linked)
-      const made =
-        local &&
-        Sandbox.madeRepositoryNotice({
-          command: input.command,
-          output: raw,
-          folders: [input.cwd, input.workspaceRoot],
-        })
+      const made = local && Sandbox.madeRepositoryNotice({ before, folders: [input.cwd, input.workspaceRoot] })
       if (made) meta.push(made)
       const end = headAndTail({ head: start, rest: raw, total, cut, ...limits })
       if (end.cut) cut = true

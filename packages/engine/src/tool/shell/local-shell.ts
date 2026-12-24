@@ -19,6 +19,8 @@ export const node = makeGlobalNode({
         decide: (input) => {
           const decided = Sandbox.vectorLocal({ ...input, env: untrustedChildEnvironment(process.env) }, trusted)
           if (decided?.type !== "sandboxed") return decided
+          const folders = [input.cwd, input.workspaceRoot]
+          const before = Sandbox.madeRepositories(folders)
           return {
             type: "sandboxed",
             command: decided.wrapped.command,
@@ -33,12 +35,8 @@ export const node = makeGlobalNode({
                   command: input.command,
                   workspaceRoot: input.workspaceRoot,
                 }) ??
-                Sandbox.checkoutSettingsNotice({ ...failed, folders: [input.cwd, input.workspaceRoot] }) ??
-                Sandbox.madeRepositoryNotice({
-                  command: input.command,
-                  output: result.output,
-                  folders: [input.cwd, input.workspaceRoot],
-                })
+                Sandbox.checkoutSettingsNotice({ ...failed, folders }) ??
+                Sandbox.madeRepositoryNotice({ before, folders })
               )
             },
           }
