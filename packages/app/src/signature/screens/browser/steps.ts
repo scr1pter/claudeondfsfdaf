@@ -61,6 +61,7 @@ const PAST: Record<string, VxsKey> = {
 const PRESENT: Record<string, VxsKey> = {
   open_url: "vxs.browser.step.opening",
   open_tab: "vxs.browser.step.opening",
+  resize: "vxs.browser.step.resizing",
   click: "vxs.browser.step.clicking",
   type: "vxs.browser.step.typing",
 }

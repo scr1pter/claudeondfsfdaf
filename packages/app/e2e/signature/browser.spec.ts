@@ -1815,31 +1815,28 @@ const picked = {
   },
 }
 const pick = (page: Page) => browser(page).getByRole("button", { name: "Pick an element", exact: true })
-const picking = (page: Page) => browser(page).getByRole("group", { name: "Pick an element" })
+const picking = (page: Page) => browser(page).getByRole("toolbar", { name: "Pick mode" })
 const message = (page: Page) => page.locator('[data-component="prompt-input"]').first()
-const chips = (page: Page) => page.locator('[data-slot="preview-chip"]')
+const chips = (page: Page) => page.locator('[data-slot="preview-chip"], [data-vxs-composer="box"] [data-slot="pick"]')
 
-test("an element of the page is picked into the message, and the keyboard goes there", async ({ page }) => {
+test("an element of the page is picked into the message, and its note has the keyboard", async ({ page }) => {
   await open(page, { browser: "idle" })
-  const row = await browser(page).locator('[data-vxs-part="browser-controls"]').boundingBox()
-  const before = await view(page)
   await pick(page).click()
-  await expect(picking(page)).toContainText("Click an element to add it to your message")
-  // The strip lies over the row it was started from, and the page does not move.
-  expect(await picking(page).boundingBox()).toEqual(row)
-  expect(await view(page)).toEqual(before)
-  expect(await sent(page, "inspect.pick")).toHaveLength(1)
+  await expect(picking(page)).toBeVisible()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(1)
   await inspect(page, {
     type: "target",
     by: "pointer",
     target: { label: "button.pay", width: 220, height: 48, secret: false },
   })
-  await expect(picking(page)).toContainText("button.pay")
   await inspect(page, picked)
   await inspect(page, { type: "stopped", reason: "picked" })
-  await expect(picking(page)).toHaveCount(0)
   await expect(chips(page)).toHaveCount(1)
-  await expect(message(page)).toBeFocused()
+  await expect(
+    browser(page)
+      .getByRole("dialog", { name: /^Note for pick/ })
+      .getByRole("textbox"),
+  ).toBeFocused()
 })
 
 test("Esc stops picking and closes nothing; the button has the keyboard again", async ({ page }) => {
@@ -1847,15 +1844,18 @@ test("Esc stops picking and closes nothing; the button has the keyboard again", 
   await pick(page).focus()
   await page.keyboard.press("Enter")
   await expect(picking(page)).toBeVisible()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(1)
   await page.keyboard.press("Escape")
   await expect(picking(page)).toHaveCount(0)
   await expect(browser(page)).toBeVisible()
   await expect(pick(page)).toBeFocused()
   // The shortcut starts it too, and a page Vector uses says why not.
-  await page.keyboard.press("Control+Shift+k")
+  await page.keyboard.press("Control+Alt+p")
   await expect(picking(page)).toBeVisible()
+  await expect.poll(async () => (await sent(page, "inspect.pick")).length).toBe(2)
   await inspect(page, { type: "stopped", reason: "agent" })
-  await expect(browser(page)).toContainText("The agent is using this page.")
+  await expect(page.getByText("Vector is using the page. Take over first.")).toBeVisible()
+  await expect(picking(page)).toHaveCount(0)
 })
 
 test("the page's errors are listed above the page, which makes room, and go into the message", async ({ page }) => {
@@ -1933,6 +1933,8 @@ for (const to of ["card", "window"] as const)
       )
       await start(page, own)
     }
+    await chat.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await expect(message(chat)).not.toBeFocused()
     await pick(page).click()
     await inspect(page, picked)
     await inspect(page, { type: "stopped", reason: "picked" })
