@@ -5,9 +5,14 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
-import { createSignal, onMount, Show } from "solid-js"
+import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useShellBridge } from "../../frame/shell-bridge"
+
+/** Also a merged agent whose folder the merge had to keep: nothing else in the redesign leads to that folder. */
+export const canRemove = (bridge: ReturnType<typeof useShellBridge>, id: string) =>
+  bridge.workspaceItems().some((item) => item.id === id && item.removable) ||
+  bridge.parallelRecords().some((record) => record.id === id && record.folderKept)
 
 export function AgentMenu(props: { id: string; name: string; onReview?: () => void; onRemove?: () => void }) {
   const language = useLanguage()
@@ -62,6 +67,10 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
   const bridge = useShellBridge()
   const [check, setCheck] = createSignal<"reading" | "read" | "failed">("reading")
   const [busy, setBusy] = createSignal(false)
+  // What the desktop asked instead of removing, such as the ignored files that would go. It takes only the text back.
+  const [question, setQuestion] = createSignal<string>()
+  let settle: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(settle))
   const read = () =>
     bridge.workspaces.refresh(props.id).then(
       (done) => (done ? "read" : "failed"),
@@ -69,11 +78,14 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
     )
   onMount(() => void read().then(setCheck))
   const item = () => bridge.workspaceItems().find((item) => item.id === props.id)
-  const removable = () => item()?.removable === true
+  const removable = () => canRemove(bridge, props.id)
   const record = () => bridge.parallelRecords().find((item) => item.id === props.id)
   const shared = () => Boolean(record()?.teamId) || record()?.isolatedPath === record()?.sourcePath
   const count = () => record()?.changedFilesCount ?? 0
   const finding = () => {
+    if (question()) return question()
+    // It just left the list.
+    if (busy() && !record()) return undefined
     if (check() === "reading") return language.t("vxs.agents.remove.checking")
     if (!removable() && item() && ["needs review", "complete"].includes(record()?.status ?? "") && count())
       return count() === 1
@@ -81,7 +93,8 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
         : language.t("vxs.agents.remove.review.other", { count: count() })
     if (!removable()) return language.t("vxs.agents.remove.blocked")
     if (check() === "failed") return language.t("vxs.agents.remove.unknown")
-    if (!count()) return undefined
+    // What it changed is merged; only its folder is left.
+    if (!count() || record()?.folderKept) return undefined
     return count() === 1
       ? language.t("vxs.agents.remove.unmerged.one")
       : language.t("vxs.agents.remove.unmerged.other", { count: count() })
@@ -89,24 +102,36 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
   const remove = async () => {
     if (busy() || !removable()) return
     const id = props.id
+    const asked = question()
     const done = props.onRemoved
     const warned = check()
     setBusy(true)
     const now = await read()
-    setBusy(false)
     setCheck(now)
     // What this last look found was not in the question that was answered: ask again with it.
-    if (!removable() || (now === "failed" && warned !== "failed")) return
+    if (!removable() || (now === "failed" && warned !== "failed")) {
+      setQuestion(undefined)
+      setBusy(false)
+      return
+    }
+    bridge.workspaces.clearError()
+    await bridge.workspaces.remove(id, asked)
+    const error = bridge.workspaces.error()
+    bridge.workspaces.clearError()
+    setQuestion(error || undefined)
+    // The second click of a double click is no answer to a question that came up between the two.
+    if (error) {
+      settle = setTimeout(() => setBusy(false), 400)
+      return
+    }
     props.onClose()
-    // A failure says so in a toast and leaves the agent where it is.
-    await bridge.workspaces.remove(id)
     done()
   }
   return (
     <VxsDialog open alert width={480} onOpenChange={(open) => !open && props.onClose()}>
       <VxsDialogHeader
         title={language.t("vxs.agents.remove", { name: props.name })}
-        description={language.t(shared() ? "vxs.agents.remove.shared" : "vxs.agents.remove.text")}
+        description={language.t(shared() && !question() ? "vxs.agents.remove.shared" : "vxs.agents.remove.text")}
       />
       <VxsDialogBody>
         <p data-vxs-agents="finding" role="status">

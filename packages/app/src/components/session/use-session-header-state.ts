@@ -11,6 +11,7 @@ import { useTerminal } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { useSignature } from "@/signature/flag"
 import { decode64 } from "@/utils/base64"
 import { hasActiveVerification } from "@/utils/session-activity"
 import { sessionActivity } from "./session-actions-model"
@@ -21,6 +22,7 @@ export function useSessionHeaderState() {
   const sdk = useSDK()
   const permission = usePermission()
   const terminal = useTerminal()
+  const signature = useSignature()
   const { params, view } = useSessionLayout()
 
   const projectDirectory = createMemo(() => decode64(params.dir) ?? "")
@@ -47,8 +49,10 @@ export function useSessionHeaderState() {
       (sync().data.message[params.id] ?? []).flatMap((message) => sync().data.part[message.id] ?? []),
     )
   })
-  // A permission or a question, this session's or one of its subagents', that waits for the person.
+  // A permission or a question, this session's or one of its subagents', that waits for the person. Today's design keeps
+  // its three words.
   const waiting = createMemo(() => {
+    if (!signature()) return false
     const data = sync().data
     return (
       !!sessionPermissionRequest(

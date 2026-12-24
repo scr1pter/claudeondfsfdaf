@@ -3,7 +3,9 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useModels } from "@/context/models"
-import { useServerSync } from "@/context/server-sync"
+import { useGlobal } from "@/context/global"
+import { ServerConnection, serverName } from "@/context/server"
+import { useHomeServer } from "@/pages/home-data"
 import { showToast } from "@/utils/toast"
 import { automationsApi } from "./automations-api"
 import type { AutomationInput, AutomationRecord } from "./schedule-model"
@@ -15,7 +17,8 @@ export function useAutomations(input: {
   watch?: () => void
 }) {
   const models = useModels()
-  const serverSync = useServerSync()
+  const global = useGlobal()
+  const home = useHomeServer()
   const [automations, setAutomations] = createSignal<AutomationRecord[]>([])
   const [automationsError, setAutomationsError] = createSignal("")
   // Nothing scheduled and not read yet are both an empty list; a screen must not say the first for the second.
@@ -61,10 +64,25 @@ export function useAutomations(input: {
   async function createAutomation(input: AutomationInput) {
     const api = automationsApi()
     if (!api) return false
+    // Every run happens on this computer's own engine, whichever server the app has selected. The repositories offered are
+    // those of the server Home shows.
+    const from = home.focusedServer()
+    if (from && !ServerConnection.local(from)) {
+      showToast({
+        variant: "error",
+        title: "Automations run only on this computer",
+        description: `Nothing was scheduled: this repository is on ${serverName(from)}. Choose one on this computer.`,
+      })
+      return false
+    }
+    const servers = global.servers.list()
+    const here = servers.find(ServerConnection.builtin) ?? servers.find((server) => ServerConnection.local(server))
+    if (!here) return false
+    const sync = global.ensureServerCtx(here).sync
     await models.ready.promise
     // The run happens in this project, whose own settings can close a provider the rest of the app offers.
-    await serverSync().providersSettled(input.directory)
-    const [project] = serverSync().child(input.directory, { bootstrap: false })
+    await sync.providersSettled(input.directory)
+    const [project] = sync.child(input.directory, { bootstrap: false })
     if (!project.provider_loaded) {
       showToast({
         variant: "error",

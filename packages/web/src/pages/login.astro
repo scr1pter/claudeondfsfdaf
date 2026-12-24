@@ -1,7 +1,6 @@
 ---
 import { AuthPage } from "../components/marketing/account/AuthPage"
 import MarketingLayout from "../components/marketing/MarketingLayout.astro"
-import vectorMark from "../assets/vector-mark.webp"
 import { wordmarkCells, wordmarkWidth } from "../lib/wordmark"
 import "../components/marketing/account/account.css"
 
@@ -9,20 +8,107 @@ export const prerender = true
 ---
 
 <MarketingLayout title="Sign in to Vector" description="Sign in or create a free Vector account to download the desktop app and use the CLI." noindex>
-  <div class="signin">
-    <header class="signin-top">
-      <a class="signin-logo" href="/" aria-label="Vector home">
-        <img src={vectorMark.src} alt="" width="26" height="26" />
+  <div class="login">
+    <main>
+      <a class="login-logo" href="/" aria-label="Vector home">
         <svg viewBox={`0 0 ${wordmarkWidth} 7`} fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
           {wordmarkCells.map((cell) => <rect x={cell.x} y={cell.y} width="1" height="1" />)}
         </svg>
       </a>
-    </header>
-    <div class="signin-art" aria-hidden="true"></div>
-    <main class="signin-panel">
       <AuthPage client:only="react">
         <div slot="fallback" class="signin-form signin-loading" role="status">Loading sign-in…</div>
       </AuthPage>
     </main>
   </div>
 </MarketingLayout>
+
+<style is:global>
+  /* One column of plain text and rectangles, as on /codium. The form's own layout is account.css. */
+  .login {
+    min-height: 100svh;
+    display: grid;
+    place-items: center;
+    padding: 56px 20px 72px;
+    color: #edebf0;
+    color-scheme: dark;
+    background: #0d0c0f;
+    font-family: var(--font-sans);
+  }
+
+  .login > main {
+    width: min(360px, 100%);
+  }
+
+  .login-logo {
+    display: inline-block;
+    padding: 10px 0;
+    margin-bottom: 34px;
+    color: #b69cff;
+  }
+
+  .login-logo svg {
+    display: block;
+    width: 120px;
+    height: 21px;
+  }
+
+  .login .signin-form {
+    width: 100%;
+  }
+
+  .login .signin-form h1 {
+    color: inherit;
+    font-size: 30px;
+    font-weight: 400;
+  }
+
+  .login :is(.signin-button, .signin-input, .auth-error, .auth-notice) {
+    border-radius: 2px;
+  }
+
+  .login :is(.signin-button, .signin-input) {
+    box-shadow: none;
+  }
+
+  .login .signin-primary {
+    color: #0d0c0f;
+    background: #edebf0;
+    border-color: #edebf0;
+  }
+
+  .login .signin-primary:is(:hover, :focus-visible):not(:disabled) {
+    background: #fff;
+    border-color: #fff;
+    box-shadow: none;
+  }
+
+  .login .signin-secondary {
+    background: transparent;
+    border-color: rgba(237, 235, 240, 0.34);
+  }
+
+  .login .signin-secondary:hover:not(:disabled) {
+    background: rgba(237, 235, 240, 0.07);
+    border-color: rgba(237, 235, 240, 0.5);
+    box-shadow: none;
+  }
+
+  .login .signin-input {
+    background: transparent;
+    border-color: rgba(237, 235, 240, 0.22);
+  }
+
+  .login .signin-input:hover {
+    border-color: rgba(237, 235, 240, 0.4);
+  }
+
+  .login .signin-input:is(:focus, :focus-visible) {
+    border-color: #edebf0;
+  }
+
+  .login :is(.signin-switch, .signin-legal) {
+    max-width: none;
+    margin-inline: 0;
+    text-align: left;
+  }
+</style>

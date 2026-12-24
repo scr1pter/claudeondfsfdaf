@@ -157,7 +157,13 @@ function isCurrentSessionNotFoundError(error: unknown, sessionID: string | undef
 }
 
 async function runPromptRollbackMutation<T, R>(input: {
-  capturePrompt: () => { current: () => T[]; set: (value: T[]) => void; reset: () => void }
+  capturePrompt: () => {
+    current: () => T[]
+    set: (value: T[]) => void
+    reset: () => void
+    terminal: () => boolean
+    setShell: (shell: boolean) => void
+  }
   optimistic: (prompt: { set: (value: T[]) => void; reset: () => void }) => void
   request: () => Promise<R>
   complete: (result: R) => void
@@ -166,7 +172,12 @@ async function runPromptRollbackMutation<T, R>(input: {
 }) {
   const prompt = input.capturePrompt()
   const previous = prompt.current().slice()
-  batch(() => input.optimistic(prompt))
+  const terminal = prompt.terminal()
+  batch(() => {
+    input.optimistic(prompt)
+    // What comes back into the box is a message, also where a terminal command stood.
+    prompt.setShell(false)
+  })
   await input
     .request()
     .then(input.complete)
@@ -174,6 +185,7 @@ async function runPromptRollbackMutation<T, R>(input: {
       batch(() => {
         input.rollback()
         prompt.set(previous)
+        prompt.setShell(terminal)
       })
       input.fail(error)
     })
