@@ -62,6 +62,7 @@ const QueryParameterSchemas: Record<string, OpenApiSchema> = {
   "GET /experimental/session archived": QueryBooleanOpenApi,
   "GET /experimental/session/{sessionID}/tasks/{taskID}/changes diff": QueryBooleanOpenApi,
   "GET /find/file limit": { type: "integer", minimum: 1, maximum: 200 },
+  "GET /find limit": { type: "integer", minimum: 1, maximum: 1000 },
   "GET /local/egress since": { type: "integer", minimum: 0 },
   "GET /local/egress blocked": QueryBooleanOpenApi,
   "GET /local/egress/export since": { type: "integer", minimum: 0 },

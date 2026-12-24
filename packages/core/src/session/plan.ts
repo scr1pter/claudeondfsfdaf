@@ -134,7 +134,7 @@ export function finished(plan: SessionPlan.Plan, status: View["status"]) {
 }
 
 /** The distinct files a plan names. */
-export function files(plan: SessionPlan.Plan) {
+export function files(plan: Pick<SessionPlan.Plan, "steps">) {
   return [...new Set(plan.steps.flatMap((step) => step.files.map((file) => file.path)))]
 }
 

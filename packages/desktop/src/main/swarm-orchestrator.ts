@@ -530,6 +530,7 @@ export async function mergeSwarmRun(id: string, force = false) {
     ...current,
     status: "merged",
     currentStep: "Swarm changes merged into main",
+    error: undefined,
     completedAt: now(),
     summary: `Merged the swarm's ${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? "" : "s"} into the repository.`,
     logs: [...current.logs, `${now()}  Aggregate diff merged into the repository.`].slice(-240),
@@ -544,14 +545,20 @@ export async function mergeSwarmRunSelection(id: string, selection: UnifiedDiffS
   return updateRun(id, (current) => ({
     ...current,
     status: refreshed.status === "merged" ? "merged" : "needs review",
-    currentStep:
-      refreshed.status === "merged" ? "All approved changes merged" : "Approved changes merged; review remains",
+    currentStep: merged.error
+      ? "Selective merge blocked"
+      : refreshed.status === "merged"
+        ? "All approved changes merged"
+        : "Approved changes merged; review remains",
     completedAt: refreshed.status === "merged" ? now() : current.completedAt,
     changedFiles: refreshed.changedFiles,
     diff: refreshed.diff,
     riskLevel: refreshed.riskLevel,
     error: refreshed.error,
-    logs: [...current.logs, `${now()}  Selective aggregate review applied.`].slice(-240),
+    logs: [
+      ...current.logs,
+      `${now()}  ${merged.error ? `Selective merge blocked: ${merged.error}` : "Selective aggregate review applied."}`,
+    ].slice(-240),
   }))
 }
 

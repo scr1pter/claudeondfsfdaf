@@ -13,6 +13,7 @@ import type { ProgressStep } from "@/features/onboarding/onboarding"
 import type { PullRequests } from "@/features/pull-requests/pull-requests"
 import type { AgentTeam, ParallelWorkspaceRecord, SwarmRunRecord, TeamTopology } from "@/pages/layout-new"
 import type { CollaborationShape } from "@/pages/layout-collaboration"
+import type { RunModel } from "@/signature/screens/workflows/runs/model"
 import type { WorkspaceMode } from "@/utils/workspace-mode"
 
 /** One value a screen reads and writes; NewLayout keeps it. */
@@ -47,6 +48,8 @@ export type WorkspaceActions = {
   /** Takes a finished workspace off the list and deletes its copy. */
   remove(id: string): Promise<void>
   pullRequest(id: string): Promise<void>
+  /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
+  branch(id: string): Promise<string | undefined>
   /** The main working tree's own diff, to set beside the agent's. Reads only. */
   mainDiff(id: string): Promise<string>
   /** The unsent message to an agent that runs on the person's own tools. */
@@ -101,6 +104,10 @@ export type LauncherForm = {
   compareRuntimes: Accessor<AgentRuntime[]>
   /** Coordinated runs. */
   strategy: Field<"economy" | "balanced" | "quality">
+  /** The run uses the chosen model alone. Otherwise Vector plans and routes over `runModels` too. */
+  onlyModel: Field<boolean>
+  /** The other connected models a run may use beside the chosen one. */
+  runModels: Accessor<RunModel[]>
   maxAgents: Field<number>
   concurrency: Field<number>
   /** Working alone, in one shared copy, or in the main working tree. */
@@ -222,6 +229,7 @@ const empty: ShellBridge = {
     closeReview: noop,
     remove: idle,
     pullRequest: idle,
+    branch: async () => undefined,
     mainDiff: async () => "",
     draft: () => "",
     setDraft: noop,
@@ -258,6 +266,8 @@ const empty: ShellBridge = {
     compare: field(false),
     compareRuntimes: () => [],
     strategy: field<"economy" | "balanced" | "quality">("balanced"),
+    onlyModel: field(false),
+    runModels: () => [],
     maxAgents: field(8),
     concurrency: field(4),
     sharing: field<TeamTopology>("isolated"),

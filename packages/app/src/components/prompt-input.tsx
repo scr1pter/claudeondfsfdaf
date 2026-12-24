@@ -302,8 +302,8 @@ export interface PromptInputProps {
   onSettingsBack?: (all: boolean) => void
   /** The chips as they were left, once they are the person's again. */
   onSettingsLeft?: (settings: KeptSettings) => void
-  /** The repository's agents and models are still being read. */
-  reading?: boolean
+  /** Where the page is with the repository's agents and models, when it follows that itself. */
+  reading?: "loading" | "failed" | "ready"
   /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
   onChanged?: () => void
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
@@ -2184,7 +2184,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         setWaiting(undefined)
         if (!done) return
         const missing = props.needs
-        if (missing) return missing.open(own.shown)
+        if (missing) return missing.open(keepSettings(chips))
         return submission.handleSubmit(event, options)
       })
     }
@@ -2197,7 +2197,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Send for what is in the box now.
   createEffect(() => {
     const own = waiting()
-    if (!own || (prompt.current() === own.words && sameChoice(own.shown, keepSettings(chips)))) return
+    if (!own) return
+    const now = keepSettings(chips)
+    if (prompt.current() === own.words && sameChoice(own.shown, now)) {
+      // The first model shown counts when none was known at Enter.
+      if (!own.shown.model && now.model) own.shown = now
+      return
+    }
     untrack(() => {
       setWaiting(undefined)
       props.onChanged?.()
@@ -2212,10 +2218,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       chips.setShell(kept.shell)
       chips.setAccess(kept.access)
     })
-    // The models could not be read: nothing more will come, so the message stays and Send works again.
-    if (sync().data.provider_ready && !sync().data.provider_loaded) return untrack(() => props.onSettingsBack?.(false))
-    if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
-    if (props.reading) return
+    // Nothing more will come: the message stays and Send works again.
+    if (props.reading === "failed") return untrack(() => props.onSettingsBack?.(false))
+    if (props.reading === "loading") return
     untrack(() => {
       void restoreSettings(chips, kept).then((all) => {
         if (!composerGone.value) props.onSettingsBack?.(all)
@@ -2229,8 +2234,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // prompt in the composer and points the user at connecting one.
   createEffect(() => {
     const text = props.autoSubmit
-    if (!text || props.keptSettings || props.reading) return
-    if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
+    if (!text || props.keptSettings) return
+    // After a failure too: the send reads them again, and says why when the message has to stay.
+    const read = props.reading
+      ? props.reading !== "loading"
+      : sync().data.provider_loaded && !props.controls.model.loading && !props.controls.agents.loading
+    if (!read) return
     // Wait for the default model to be chosen, unless there is none to choose.
     const selection = props.controls.model.selection
     if (!selection.current() && selection.list().length > 0) return
@@ -2479,16 +2488,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     props.ref?.(el)
   }
   const showAgentControl = createMemo(() => props.controls.agents.visible && props.controls.agents.options.length > 0)
+  // The menu reports the agent in use as chosen again whenever its list is built anew, as when the providers are read.
+  // That took the focus, which closed an open model picker, and put the agent's own model over the person's.
+  const selectAgent = (value: string | undefined) => {
+    if (value === props.controls.agents.current) return
+    // Nothing is named when the person picks the agent in use again: it stays, with the model they gave it.
+    if (value !== undefined || !signature()) props.controls.agents.select(value)
+    restoreFocus()
+  }
   const agentControlState = createMemo<ComposerAgentControlState>(() => ({
     title: language.t("command.agent.cycle"),
     keybind: command.keybindParts("agent.cycle"),
     options: props.controls.agents.options,
     current: props.controls.agents.current,
     style: control(),
-    onSelect: (value) => {
-      props.controls.agents.select(value)
-      restoreFocus()
-    },
+    onSelect: selectAgent,
   }))
   /** The row the arrows are on, for a screen reader: the editor keeps the focus. */
   const activeOption = () => {
@@ -2738,7 +2752,6 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               title: modelChipTitle(),
               note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
-              providerID: props.controls.model.selection.current()?.provider?.id,
               selection: props.controls.model.selection,
               loading: providersLoading(),
               onClose: restoreFocus,
@@ -3422,10 +3435,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             size="normal"
                             options={props.controls.agents.options}
                             current={props.controls.agents.current}
-                            onSelect={(value) => {
-                              props.controls.agents.select(value)
-                              restoreFocus()
-                            }}
+                            onSelect={selectAgent}
                             class="capitalize max-w-[160px] text-text-base"
                             valueClass="truncate text-13-regular text-text-base"
                             triggerStyle={control()}
@@ -3728,6 +3738,10 @@ type ComposerModelControlState = {
 }
 
 function ComposerAgentControl(props: { state: ComposerAgentControlState }) {
+  // The same names are the same list, so an open menu stays open while the page around it loads.
+  const options = createMemo(() => props.state.options, [], {
+    equals: (a, b) => a.length === b.length && a.every((name, index) => name === b[index]),
+  })
   return (
     <div class="relative">
       <div class="pointer-events-none absolute left-2 top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center text-v2-icon-icon-muted">
@@ -3745,7 +3759,7 @@ function ComposerAgentControl(props: { state: ComposerAgentControlState }) {
       >
         <Select
           size="normal"
-          options={props.state.options}
+          options={options()}
           current={props.state.current}
           onSelect={props.state.onSelect}
           class="max-w-[175px] justify-start text-v2-text-text-faint [&_[data-component=icon]]:text-v2-icon-icon-muted"

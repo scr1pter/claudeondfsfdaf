@@ -288,13 +288,9 @@ test("the link rows open Playbooks and Connected tools", async ({ page }) => {
   await button(page, "Open").first().click()
   await expect(page).toHaveURL(/\/place\/settings\/playbooks$/)
   await app.reload()
-  // Until Connected tools has its place, the row opens today's list and its review settings here.
   await button(page, "Open").nth(1).click()
-  await root(page).getByLabel("Review rounds").fill("2")
-  await button(page, "Save review settings").click()
-  await expect.poll(() => app.saves).toMatchObject([{ connect: { review: { max_rounds: 2 } } }])
-  await button(page, "Close").click()
-  await expect(root(page).getByLabel("Review rounds")).toHaveCount(0)
+  await expect(page).toHaveURL(/\/place\/connections$/)
+  await expect(page.getByRole("heading", { level: 1, name: "Connected tools" })).toBeVisible()
 })
 
 test("Vectorscope saves the model, the variant and the switch together", async ({ page }) => {
@@ -320,7 +316,7 @@ test("Vectorscope's model comes from the same picker as the composer's", async (
     .getByRole("button", { name: /^Model, / })
     .click()
   await page.getByPlaceholder("Search models").fill("Haiku")
-  await page.locator('[data-option-key="vector-plan:claude-haiku-5-5"]').click()
+  await page.getByRole("dialog", { name: "Choose model" }).locator('[data-slot="row"]', { hasText: "Haiku" }).click()
   await expect(root(page).getByText("Your changes are not saved yet.")).toBeVisible()
   await expect(root(page).getByRole("button", { name: /^Model, .*Haiku/ })).toBeVisible()
   await root(page).getByRole("button", { name: "Variant Default", exact: true }).click()
