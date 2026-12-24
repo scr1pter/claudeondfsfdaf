@@ -5,11 +5,11 @@
 const ready = (el: HTMLElement) => el.isConnected && el.checkVisibility() && !el.closest("[inert]")
 
 /**
- * Does `act`. If that leaves the focus on nothing, it goes to the first of `next` (selectors or elements, best first)
- * that can take it. Someone whose focus is still somewhere keeps it, and someone who had none gets none. `fromMenu`: a menu's row
+ * Does `act`. If that leaves the focus on nothing, it goes to the first of `next` (selectors, best first) that can
+ * take it. Someone whose focus is still somewhere keeps it, and someone who had none gets none. `fromMenu`: a menu's row
  * acts once its menu is gone, so nothing has the focus before `act` either.
  */
-export function handFocus(act: () => void, next: (string | HTMLElement)[], fromMenu = false) {
+export function handFocus(act: () => void, next: string[], fromMenu = false) {
   const before = document.activeElement
   act()
   if (!fromMenu && (!before || before === document.body)) return
@@ -19,7 +19,7 @@ export function handFocus(act: () => void, next: (string | HTMLElement)[], fromM
       const on = document.activeElement
       if (on instanceof HTMLElement && on !== document.body && ready(on)) return
       next
-        .flatMap((item) => (typeof item === "string" ? [...document.querySelectorAll<HTMLElement>(item)] : [item]))
+        .flatMap((selector) => [...document.querySelectorAll<HTMLElement>(selector)])
         .find(ready)
         ?.focus({ preventScroll: true })
     }),

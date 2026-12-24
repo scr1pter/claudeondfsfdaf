@@ -11,6 +11,9 @@ export type Note = {
   /** The undo's id, so taking it back before the session heard of it leaves nothing to say. */
   readonly id: string
   readonly file: string
+  readonly target: string
+  /** Every file whose text the diff may hold, `target` among them; none when that is not known. */
+  readonly names?: readonly string[]
   readonly action: "undid" | "put back"
   /** What was in the file and what is there now, as diff lines. */
   readonly diff: string
@@ -54,23 +57,33 @@ export function take(sessionID: string) {
 // A file's name comes from the repository, so it may hold a line break or a tag like any other text in it.
 const named = (file: string) => TaskSize.neutralizeTags(file.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " "))
 
-export function render(notes: readonly Note[]) {
+/** `shown` says whether the session's model may see the diff of a note. Without it a note only names the file. */
+export function render(notes: readonly Note[], shown: (note: Note) => boolean) {
   return [
     "<system-reminder>",
     "Since your last reply the user changed files themselves, in the Changes view:",
-    ...notes.flatMap((note) => [
-      "",
-      note.action === "undid"
-        ? `They undid this change in ${named(note.file)}. The diff shows what the undo did:`
-        : `They put back the change they had undone in ${named(note.file)}. The diff shows what that did:`,
-      "```diff",
-      TaskSize.neutralizeTags(
-        note.diff.length > MAX_DIFF ? note.diff.slice(0, MAX_DIFF) + "\n(cut off here)" : note.diff,
-      ),
-      "```",
-    ]),
+    ...notes.flatMap((note) => {
+      if (!shown(note))
+        return [
+          "",
+          note.action === "undid"
+            ? `They undid a change in ${named(note.file)}.`
+            : `They put back a change they had undone in ${named(note.file)}.`,
+        ]
+      return [
+        "",
+        note.action === "undid"
+          ? `They undid this change in ${named(note.file)}. The diff shows what the undo did:`
+          : `They put back the change they had undone in ${named(note.file)}. The diff shows what that did:`,
+        "```diff",
+        TaskSize.neutralizeTags(
+          note.diff.length > MAX_DIFF ? note.diff.slice(0, MAX_DIFF) + "\n(cut off here)" : note.diff,
+        ),
+        "```",
+      ]
+    }),
     "",
-    "Leave these places as they are now unless the user asks for something else. The files differ from what you last read, so read them again before you edit them.",
+    "Leave these places as they are now unless the user asks for something else. The files are no longer as they were, so read them again before you edit them.",
     "</system-reminder>",
   ].join("\n")
 }

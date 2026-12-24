@@ -41,6 +41,25 @@ describe("prompt attachment session ownership", () => {
     })
   })
 
+  test("leaves the caret behind what was typed while the picture was read", async () => {
+    await createRoot(async (dispose) => {
+      const prompt = createPromptState()
+      prompt.set([{ type: "text", content: "look", start: 0, end: 4 }], 4)
+      const attachments = createPromptAttachmentsCore({
+        capture: prompt.capture,
+        editor: () => document.createElement("div"),
+      })
+      const pending = attachments.addAttachment(new File([new Uint8Array(1024 * 1024)], "a.png", { type: "image/png" }))
+
+      prompt.set([{ type: "text", content: "look here", start: 0, end: 9 }], 9)
+      await pending
+
+      expect(images(prompt)).toHaveLength(1)
+      expect(prompt.cursor()).toBe(9)
+      dispose()
+    })
+  })
+
   test("keeps every file in a batch on the session where the batch started", async () => {
     await createRoot(async (dispose) => {
       const sessions = { A: createPromptState(), B: createPromptState() }

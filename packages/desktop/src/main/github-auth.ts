@@ -21,6 +21,7 @@ const LOGIN_KEY = "login"
 const AVATAR_KEY = "avatarUrl"
 
 const SECURE_STORAGE_ERROR = "Vector can't store the GitHub token securely on this system."
+const CANCELLED = "GitHub sign-in was cancelled."
 const NETWORK_ERROR = "Couldn't reach GitHub. Check your internet connection and try again."
 
 export type GithubAuthStatus = {
@@ -63,6 +64,8 @@ type DeviceFlow = {
 }
 
 let activeFlow: DeviceFlow | null = null
+// Counts the sign-ins begun, so a code that comes late is known as an earlier one's.
+let begun = 0
 
 export function apiHeaders(token: string): Record<string, string> {
   return {
@@ -86,6 +89,7 @@ export async function startDeviceLogin(input?: { workflow?: boolean }): Promise<
   if (!vaultSecrets.available()) throw new Error(SECURE_STORAGE_ERROR)
   // Restarting sign-in drops any stale flow so an old poll loop can't race us.
   cancelDeviceLogin()
+  const own = ++begun
 
   const res = await fetch("https://github.com/login/device/code", {
     method: "POST",
@@ -109,6 +113,9 @@ export async function startDeviceLogin(input?: { workflow?: boolean }): Promise<
       data?.error_description || data?.error || `GitHub rejected the sign-in request (HTTP ${res.status}).`,
     )
   }
+
+  // A newer sign-in has begun: taking its place would leave its poll with nothing that can stop it.
+  if (own !== begun) throw new Error(CANCELLED)
 
   const expiresIn = data.expires_in ?? 900
   activeFlow = {
@@ -156,10 +163,10 @@ export async function completeDeviceLogin(): Promise<GithubDeviceLoginResult> {
   if (!flow) return { ok: false, error: "No GitHub sign-in is in progress. Start again." }
   try {
     while (true) {
-      if (flow.cancelled) return { ok: false, error: "GitHub sign-in was cancelled." }
+      if (flow.cancelled) return { ok: false, error: CANCELLED }
       if (Date.now() >= flow.expiresAt) return { ok: false, error: "The sign-in code expired. Start again." }
       await pollDelay(flow)
-      if (flow.cancelled) return { ok: false, error: "GitHub sign-in was cancelled." }
+      if (flow.cancelled) return { ok: false, error: CANCELLED }
 
       const res = await fetch("https://github.com/login/oauth/access_token", {
         method: "POST",

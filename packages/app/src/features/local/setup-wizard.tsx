@@ -318,7 +318,7 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
       <Show when={!state.done}>
         <DialogFooter>
           <Show when={step() > 1}>
-            <ButtonV2 variant="ghost" onClick={setup.back}>
+            <ButtonV2 variant="ghost" data-action="local-setup-back" onClick={setup.back}>
               Back
             </ButtonV2>
           </Show>
@@ -338,7 +338,7 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
               </ButtonV2>
             </Match>
             <Match when={step() < STEPS.length - 1}>
-              <ButtonV2 variant="contrast" data-action="local-setup-next" onClick={setup.next}>
+              <ButtonV2 variant="contrast" data-action="local-setup-next" disabled={state.saving} onClick={setup.next}>
                 {step() === 3 && !state.checks.some((item) => item.result) ? "Skip checks" : "Next"}
               </ButtonV2>
             </Match>

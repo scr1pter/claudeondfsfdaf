@@ -30,6 +30,11 @@ export type PartGroup =
       type: "edits"
       refs: PartRef[]
     }
+  | {
+      key: string
+      type: "browser"
+      refs: PartRef[]
+    }
 
 type Item = { messageID: string; part: PartType }
 
@@ -39,6 +44,11 @@ export function isContextGroupTool(part: PartType): part is ToolPart {
 
 export function isComputerTool(part: PartType): part is ToolPart {
   return part.type === "tool" && part.tool === Hands.ID
+}
+
+/** A call of the agent's own browser. One that failed says why in a row of its own. */
+function isBrowserStep(part: PartType): part is ToolPart {
+  return part.type === "tool" && part.tool === "browser" && part.state.status !== "error"
 }
 
 /** A finished edit, write or patch: under the Signature design its files show as a card. */
@@ -100,7 +110,7 @@ export function sameGroups(a: readonly PartGroup[] | undefined, b: readonly Part
  * on a question (see `runOpen`).
  *
  * `signature` groups as the Signature boards draw it: consecutive finished edits form one card, keyed by its first
- * member, and a search or read that failed keeps a row of its own.
+ * member, and so do consecutive browser calls. A search, read or browser call that failed keeps a row of its own.
  */
 export function groupParts(parts: Item[], open = false, signature = false) {
   const result: PartGroup[] = []
@@ -108,10 +118,15 @@ export function groupParts(parts: Item[], open = false, signature = false) {
   const run: PartRef[] = []
   const notes: Item[] = []
   const edits: PartRef[] = []
+  const browser: PartRef[] = []
 
   const flushEdits = () => {
     if (edits.length === 0) return
     result.push({ key: `edits:${edits[0]!.partID}`, type: "edits", refs: edits.splice(0) })
+  }
+  const flushBrowser = () => {
+    if (browser.length === 0) return
+    result.push({ key: `browser:${browser[0]!.partID}`, type: "browser", refs: browser.splice(0) })
   }
   const flushContext = () => {
     if (context.length === 0) return
@@ -124,12 +139,20 @@ export function groupParts(parts: Item[], open = false, signature = false) {
 
   parts.forEach((item) => {
     if (signature && isFinishedEdit(item.part)) {
+      flushBrowser()
       flushContext()
       closeRun()
       edits.push(ref(item))
       return
     }
     flushEdits()
+    if (signature && isBrowserStep(item.part)) {
+      flushContext()
+      closeRun()
+      browser.push(ref(item))
+      return
+    }
+    flushBrowser()
     if (isContextGroupTool(item.part) && !(signature && item.part.state.status === "error")) {
       closeRun()
       context.push(ref(item))
@@ -149,6 +172,7 @@ export function groupParts(parts: Item[], open = false, signature = false) {
   })
 
   flushEdits()
+  flushBrowser()
   flushContext()
   if (open) run.push(...notes.splice(0).map(ref))
   closeRun()

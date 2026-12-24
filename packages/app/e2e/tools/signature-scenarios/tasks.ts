@@ -17,6 +17,8 @@ const seconds = (count: number) => NOW - count * 1000
 
 export type TasksOptions = ScenarioOptions & {
   hands?: "working" | "needs" | "paused" | "off"
+  /** The folder Hands works in, when it is not the open conversation's. */
+  handsFolder?: string
   empty?: boolean
   /** Engine flags, e.g. `{ workflows: true }`. */
   capabilities?: Record<string, unknown>
@@ -214,7 +216,10 @@ const holderMessages = () => ({
   ],
 })
 
-export function computerScript(hands: NonNullable<TasksOptions["hands"]>): FakeComputerScript | undefined {
+export function computerScript(
+  hands: NonNullable<TasksOptions["hands"]>,
+  directory = projects[0]!.directory,
+): FakeComputerScript | undefined {
   if (hands === "off") return undefined
   const phase = hands === "needs" ? "asking" : hands === "paused" ? "paused" : "working"
   return {
@@ -225,7 +230,7 @@ export function computerScript(hands: NonNullable<TasksOptions["hands"]>): FakeC
       mode: "foreground",
       holder: {
         sessionID: RECHECK_ID,
-        directory: projects[0]!.directory,
+        directory,
         title: RECHECK_TITLE,
         startedAt: seconds(108),
         actions: 9,
@@ -237,7 +242,7 @@ export function computerScript(hands: NonNullable<TasksOptions["hands"]>): FakeC
         ? {
             ask: {
               requestID: ASK_ID,
-              directory: projects[0]!.directory,
+              directory,
               kind: "app" as const,
               title: "Allow Vector Hands to use Vector Dev?",
               canAlways: true,
@@ -392,7 +397,7 @@ export default function scenario(options: TasksOptions = {}): Scenario {
             })
           : route.fallback(),
       )
-      const script = computerScript(hands)
+      const script = computerScript(hands, options.handsFolder)
       if (!script) return
       await page.addInitScript((computer) => {
         const target = window as Window & { __vectorE2E?: Record<string, unknown> }

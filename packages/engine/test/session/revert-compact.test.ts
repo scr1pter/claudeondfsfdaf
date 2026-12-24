@@ -820,9 +820,27 @@ describe("revert + compact workflow", () => {
           const cut = ["a.txt +2 -1", "b.txt +1 -1"]
           yield* revert.revert({ sessionID: sid, messageID: a2.id, partID: second.id })
           expect(told.at(-1)).toEqual(cut)
+          const read = (yield* summary.diff({ sessionID: sid })).map(
+            (item) => `${item.file} +${item.additions} -${item.deletions}`,
+          )
+          expect(read).toEqual(cut)
           yield* revert.cleanup(yield* session.get(sid))
           expect(told.at(-1)).toEqual(cut)
           expect((yield* session.get(sid)).summary).toEqual({ files: 2, additions: 3, deletions: 2 })
+
+          // A request that is stopped in its first step has no closing snapshot of its own.
+          const u3 = yield* user(sid)
+          const a3 = yield* assistant(sid, u3.id, dir)
+          yield* session.updatePart({
+            messageID: a3.id,
+            sessionID: sid,
+            id: PartID.ascending(),
+            type: "step-start",
+            snapshot: yield* snapshot.track(),
+          })
+          yield* write(files.a, "two\nthree\nfour\n")
+          yield* summary.summarize({ sessionID: sid, messageID: u3.id, to: yield* snapshot.track() })
+          expect(told.at(-1)).toEqual(["a.txt +3 -1", "b.txt +1 -1"])
           yield* unsubscribe
         }),
       { git: true },

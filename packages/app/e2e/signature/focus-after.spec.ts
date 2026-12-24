@@ -1,11 +1,14 @@
 // A control used by keyboard may take itself away. The keyboard then goes to the next sensible thing (the next row, else
-// the message box; for the branch menu, its button), never to nothing.
+// the message box; after a notice, to where it was), never to nothing.
 // Run: bunx playwright test e2e/signature/focus-after.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import composer from "../tools/signature-scenarios/composer"
+import conversation from "../tools/signature-scenarios/conversation"
 import header from "../tools/signature-scenarios/header"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
+
+const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
 async function open(page: Page, setup: Scenario = header()) {
   await page.setViewportSize({ width: 1520, height: 900 })
@@ -115,7 +118,7 @@ async function notice(page: Page, words: string | { title: string }) {
     )
     toast.showToast(words)
   }, words)
-  return page.locator('[data-component="toast-v2"]').getByRole("button", { name: "Dismiss" })
+  return page.locator('[data-vxs="toast"]').getByRole("button", { name: "Dismiss" })
 }
 
 for (const key of ["Enter", "Space", "Escape"])
@@ -146,7 +149,9 @@ for (const key of ["Enter", "Escape"])
     await expect(place).toBeFocused()
   })
 
-test("a notice closed over the branch menu gives the keyboard to the menu's button", async ({ page }) => {
+test("a notice closed over the open branch menu gives the keyboard back to the menu, and Escape then to its button", async ({
+  page,
+}) => {
   const setup = header()
   await open(page, {
     ...setup,
@@ -165,13 +170,51 @@ test("a notice closed over the branch menu gives the keyboard to the menu's butt
   await button.focus()
   await page.keyboard.press("Enter")
   const menu = page.getByRole("dialog", { name: "Switch branch" })
-  await expect(menu.getByRole("combobox")).toBeFocused()
-  const dismiss = page.locator('[data-component="toast-v2"]').getByRole("button", { name: "Dismiss" })
+  const field = menu.getByRole("combobox")
+  await expect(field).toBeFocused()
+  const dismiss = page.locator('[data-vxs="toast"]').getByRole("button", { name: "Dismiss" })
   await dismiss.focus()
   await page.keyboard.press("Enter")
   await expect(dismiss).toHaveCount(0)
-  await expect(button).toBeFocused()
+  await expect(field).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
   await expect(button).toBeFocused()
+})
+
+test("Show more in the sidebar gives the keyboard to the first row it brings", async ({ page }) => {
+  await open(page)
+  const rows = page.locator("[data-vxs-sidebar] [data-vxs-key]")
+  const keys = () => rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-vxs-key")))
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ }).first()
+  await more.focus()
+  const before = await keys()
+  await page.keyboard.press("Enter")
+  await expect.poll(async () => (await keys()).length).toBeGreaterThan(before.length)
+  const first = (await keys()).find((key) => !before.includes(key))
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.closest("[data-vxs-key]")?.getAttribute("data-vxs-key")))
+    .toBe(first)
+})
+
+test("an unread session opened from the rail gives the keyboard to its message box", async ({ page }) => {
+  const setup = conversation({ header: true })
+  await open(page, { ...setup, storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "rail" }) } })
+  const tile = page.locator('[data-vxs-rail-tile][data-kind="unread"]').first()
+  const name = (await tile.getAttribute("aria-label")) ?? ""
+  await tile.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0)
+  await expect(box(page)).toBeFocused()
+})
+
+test("the review's row in a chat gives the keyboard to the Vectorscope page it opens", async ({ page }) => {
+  await open(page, conversation({ header: true }))
+  await page
+    .locator("[data-vxs-transcript]")
+    .getByRole("button", { name: /^Vectorscope review/ })
+    .focus()
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/\/place\/vectorscope/)
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-vectorscope]"))).toBe(true)
 })

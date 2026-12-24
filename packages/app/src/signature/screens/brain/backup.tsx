@@ -16,6 +16,7 @@ import {
   vectorOffer,
 } from "@/components/settings-v2/memory-backup-model"
 import type { VaultPlatform, VaultResult, VaultStatus, VaultVersions } from "@/context/platform"
+import { setVaultCode, vaultCode } from "@/features/memory/vault-code"
 import { onCodiumChange } from "@/vector-account"
 import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
@@ -46,7 +47,6 @@ function Backup(props: { vault: VaultPlatform }) {
   const t = brain.t
   const [status, setStatus] = createSignal<VaultStatus>()
   const [versions, setVersions] = createSignal<VaultVersions>()
-  const [code, setCode] = createSignal<string>()
   const [repo, setRepo] = createSignal("")
   const [busy, setBusy] = createSignal(false)
   const [asking, setAsking] = createSignal<"code" | "delete">()
@@ -150,7 +150,7 @@ function Backup(props: { vault: VaultPlatform }) {
     act(
       () => props.vault.backup(),
       (result) => {
-        if (result.code) setCode(result.code)
+        if (result.code) setVaultCode(result.code)
         // A refused first backup may mean that a vault is there already, so what it holds shows then too.
         if (result.ok || (!result.status.hasVault && placed(result.status))) void load()
       },
@@ -268,7 +268,7 @@ function Backup(props: { vault: VaultPlatform }) {
           </Show>
           <Show when={readOnlyLine(listing(), now())}>{(line) => <Warning>{line()}</Warning>}</Show>
 
-          <Show when={code()}>
+          <Show when={vaultCode()}>
             {(value) => (
               <section data-brain="panel" aria-label={t("vxs.brain.backup.code.label")}>
                 <h2>{t("vxs.brain.backup.code.label")}</h2>
@@ -285,7 +285,7 @@ function Backup(props: { vault: VaultPlatform }) {
                   >
                     {t("vxs.brain.copy")}
                   </Action>
-                  <Action kind="ghost" onClick={() => setCode(undefined)}>
+                  <Action kind="ghost" onClick={() => setVaultCode(undefined)}>
                     {t("vxs.brain.backup.code.saved")}
                   </Action>
                 </div>
@@ -395,6 +395,7 @@ function Backup(props: { vault: VaultPlatform }) {
                     () => props.vault.remove(),
                     (result) => {
                       if (!result.ok) return
+                      setVaultCode(undefined)
                       setAsking(undefined)
                       setVersions(undefined)
                     },

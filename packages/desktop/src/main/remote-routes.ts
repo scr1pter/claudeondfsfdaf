@@ -1,5 +1,6 @@
 import type { WebAuthn } from "@vectordevai/core/webauthn/verify"
 import { Connect } from "@vectordevai/schema/connect"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { ApprovalError, type PasskeyApprovals } from "./remote-passkey"
 
 // What a paired phone may ask of this computer's engine (WP A41, S6): an allowlist of the engine's HTTP routes, each
@@ -416,9 +417,12 @@ export function createRemoteRoutes(deps: RouteDependencies) {
       : undefined
   }
 
+  // What the person cannot see on the phone they cannot allow there: a question about using the computer arrives without its app
+  // and step (withoutScreen), so it is answered on this computer.
   function approvalUnavailable(request: { permission: unknown; metadata: unknown }) {
     if (
       request.permission === "connect_cloud" ||
+      (typeof request.permission === "string" && PermissionPolicy.handsAsk(request.permission)) ||
       (request.permission === "connect_write" &&
         !Connect.writeApprovalDetails(request.metadata, Connect.MAX_PHONE_APPROVAL_DIFF))
     )

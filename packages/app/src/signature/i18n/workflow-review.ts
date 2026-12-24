@@ -62,7 +62,8 @@ export const workflowReview = {
   "vxs.review.mainNoneCopy":
     "Vector sees no changes in the main folder. This agent works in a copy; if the folder does not use Git, its changes cannot show here.",
   "vxs.review.mainLoading": "Loading main working tree…",
-  "vxs.review.mainFailed": "Vector could not read the main working tree. Choose Refresh main to try again.",
+  "vxs.review.mainFailed": "Vector could not read the main working tree.",
+  "vxs.review.mainAgain": "Try again",
   "vxs.review.mainTree": "Main working tree",
   "vxs.review.agentTree": "Agent worktree",
   "vxs.review.readOnly": "Viewing changes — merge controls are disabled in this view.",

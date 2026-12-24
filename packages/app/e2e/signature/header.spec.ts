@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import panels from "../tools/signature-scenarios/panels"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
 import { installSseTransport } from "../utils/sse-transport"
 import { seedSignature } from "./flag"
@@ -431,3 +432,43 @@ for (const on of [true, false])
     expect(mark).toBeTruthy()
     expect((await other.waitForConnection()).headers["x-vector-profile"]).toBe(mark)
   })
+
+test("the Live list keeps the row with the focus while another session starts", async ({ page }) => {
+  const setup = scenario()
+  const sessionID = setup.paths.session.split("/").at(-1)!
+  const directory = setup.mock.sessions.find((item) => item.id === sessionID)!.directory
+  const sent: unknown[] = []
+  await open(page, {
+    mode: "hidden",
+    setup: { ...setup, mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...sent] } },
+  })
+  await page.locator('[data-vxs-part="live-pill"]').press("Enter")
+  const rows = page.locator('[data-vxs-part="live-row"]')
+  await expect(rows.first()).toBeVisible()
+  const listed = await rows.count()
+  await rows.first().focus()
+  sent.push({ directory, payload: { type: "session.status", properties: { sessionID, status: { type: "busy" } } } })
+  await expect(rows).toHaveCount(listed + 1)
+  await expect(rows.first()).toBeFocused()
+})
+
+test("the Panels menu keeps the row with the focus while a pane's count arrives", async ({ page }) => {
+  await open(page, { setup: panels() })
+  const held = Promise.withResolvers<void>()
+  await page.route(/\/diff(\?|$)/, async (route) => {
+    await held.promise
+    await route.fallback()
+  })
+  await page.locator('[data-vxs-header] [data-vxs-tool="changes"]').click()
+  await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const changes = menu.getByRole("menuitemradio", { name: "Changes" })
+  await expect(changes).toHaveText(/^ChangesCtrl/)
+  await changes.focus()
+  await page.keyboard.press("ArrowDown")
+  const browser = menu.getByRole("menuitemradio", { name: "Browser" })
+  await expect(browser).toBeFocused()
+  held.resolve()
+  await expect(changes).toHaveText(/^Changes6/)
+  await expect(browser).toBeFocused()
+})

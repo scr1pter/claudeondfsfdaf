@@ -3,6 +3,7 @@ import { ServerConnection } from "@/context/server"
 import { sessionHref } from "@/utils/session-route"
 import {
   editorWorkspacePreparation,
+  holdLaunch,
   materializeParallelWorkspaceParent,
   parallelWorkspaceComposerAvailable,
   parallelWorkspaceHref,
@@ -222,4 +223,51 @@ test("a missing team checkout or failed lookup stops the join instead of silentl
       },
     }),
   ).rejects.toThrow("Workspace service unavailable")
+})
+
+// The launcher while its agent starts, which takes as long as copying the repository.
+function launcher() {
+  const state = { name: "Login", prompt: "Fix the login page", openings: 1, open: true }
+  const launch = holdLaunch({
+    name: () => state.name,
+    setName: (value) => (state.name = value),
+    prompt: () => state.prompt,
+    setPrompt: (value) => (state.prompt = value),
+    openings: () => state.openings,
+    close: () => (state.open = false),
+  })
+  return { state, launch }
+}
+
+test("a launch that is ready empties and closes the launcher it was pressed in", () => {
+  const { state, launch } = launcher()
+  expect(launch.finish()).toBe(true)
+  expect(state).toEqual({ name: "", prompt: "", openings: 1, open: false })
+})
+
+test("the next task written while an agent starts keeps its words and its launcher", () => {
+  const typed = launcher()
+  typed.state.prompt = "Fix the login page. Then write the sign-up tests"
+  expect(typed.launch.finish()).toBe(false)
+  expect(typed.state).toEqual({
+    name: "",
+    prompt: "Fix the login page. Then write the sign-up tests",
+    openings: 1,
+    open: true,
+  })
+  // The agent that is starting keeps the name it was launched with.
+  typed.state.name = "Sign-up"
+  expect(typed.launch.name).toBe("Login")
+
+  const reopened = launcher()
+  Object.assign(reopened.state, { name: "Sign-up", prompt: "Write the sign-up tests", openings: 2 })
+  expect(reopened.launch.finish()).toBe(false)
+  expect(reopened.state).toEqual({ name: "Sign-up", prompt: "Write the sign-up tests", openings: 2, open: true })
+})
+
+test("a launcher opened again before anything was written stays open, without the words that were launched", () => {
+  const { state, launch } = launcher()
+  state.openings = 2
+  expect(launch.finish()).toBe(false)
+  expect(state).toEqual({ name: "", prompt: "", openings: 2, open: true })
 })

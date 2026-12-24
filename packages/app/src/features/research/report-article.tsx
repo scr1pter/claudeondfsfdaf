@@ -46,7 +46,7 @@ export function showCited(root: HTMLElement | undefined, cited: { source: string
 
 function Article(props: ResearchReportArticleProps) {
   const language = useLanguage()
-  const run = useResearchRun({ sessionID: () => props.sessionID, runID: () => props.runID })
+  const run = useResearchRun({ sessionID: () => props.sessionID, runID: () => props.runID, only: true })
   const report = createMemo(() => run.detail()?.report)
   const head = createMemo(() => reportHead(report() ?? ""))
   // Citations that follow each other stand side by side, as the board draws them, with only their own margin between.

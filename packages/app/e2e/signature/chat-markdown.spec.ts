@@ -117,6 +117,36 @@ for (const signature of [true, false]) {
     await expect(answer.locator("pre span[style*='--syntax-']").first()).toBeAttached()
   })
 
+  test(`${look}: a link in an answer cannot lie over anything else, and an answer has no buttons`, async ({ page }) => {
+    const link = (attributes: string) => `<a href="https://example.test/" ${attributes}> </a>`
+    const tricks = [
+      link('class="external-link fixed inset-0 z-50"'),
+      link('data-vxs-help role="dialog"'),
+      link('style="display:block;margin:-900px;padding:900px"'),
+      `<span class="katex">${link('class="halfarrow-left" style="height:1800px;margin-top:-900px"')}</span>`,
+    ]
+    await open(
+      page,
+      signature,
+      `START \\(\\sqrt{x}\\)\n\n${tricks.join("\n\n")}\n\n<form><button>Show details</button></form>\n`,
+    )
+    const answer = page.locator('[data-component="markdown"]', { hasText: "Show details" })
+    await expect(answer.locator(".katex .sqrt")).toBeVisible()
+    await expect(answer.locator('a[href="https://example.test/"]')).toHaveCount(tricks.length)
+    // Its own lines may be covered, up to the sides of the conversation, and nothing over, under or beside them.
+    const covered = await answer.evaluate((element) => {
+      const own = element.getBoundingClientRect()
+      const all = element.closest(".scroll-view__viewport")!.getBoundingClientRect()
+      const at = (steps: number, size: number) => Array.from({ length: steps }, (_, i) => ((i + 0.5) * size) / steps)
+      return at(40, innerWidth)
+        .flatMap((x) => at(40, innerHeight).map((y) => ({ x, y })))
+        .filter(({ x, y }) => y < own.top - 10 || y > own.bottom + 10 || x < all.left || x > all.right)
+        .filter(({ x, y }) => document.elementFromPoint(x, y)?.closest('a[href="https://example.test/"]')).length
+    })
+    expect(covered).toBe(0)
+    await expect(answer.locator("form, button")).toHaveCount(0)
+  })
+
   test(`${look}: a very long ordinary answer is drawn, with its code coloured`, async ({ page }) => {
     const step = (index: number) =>
       `## Step ${index}\n\nThe **reader** has a [note][n].\n\n\`\`\`ts\nexport const read${index} = (path: string) => Bun.file(path).text()\n\`\`\`\n\n- one\n- two\n\n`

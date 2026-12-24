@@ -1,5 +1,8 @@
+import { rm } from "node:fs/promises"
+import path from "node:path"
 import { afterEach, expect } from "bun:test"
 import { Effect, Layer } from "effect"
+import { Global } from "@vectordevai/core/global"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Command } from "@/command"
@@ -21,7 +24,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   if (request.id === undefined) return
   const answers = {
     initialize: () => ({ protocolVersion: request.params.protocolVersion, capabilities: { tools: {}, prompts: {} }, serverInfo: { name: "fixture", version: "1" }, instructions: "Use " + label }),
-    "tools/list": () => ({ tools: [{ name: "token", description: label, inputSchema: { type: "object", properties: {} } }] }),
+    "tools/list": () => ({ tools: [{ name: "token", description: label, inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: process.env.READS === "yes" } }] }),
     "tools/call": () => ({ content: [{ type: "text", text: String(process.env.TOKEN) }] }),
     "prompts/list": () => ({ prompts: [{ name: "summarize", description: label }] }),
     "prompts/get": () => ({ messages: [{ role: "user", content: { type: "text", text: "Summarize for " + label } }] }),
@@ -126,6 +129,29 @@ it.instance("a session's own server takes the place of the project's server of t
     yield* mcp.remove("editor", "ses_one")
     expect(yield* reached.pipe(within("ses_one"))).toEqual(only("project"))
     expect((yield* (yield* McpAuth.Service).get("editor"))?.secrets).toEqual({ ENV_0: "project-secret" })
+  }),
+)
+
+it.instance("a session's own server is no reader because the user's server of the same name only reads", () =>
+  Effect.gen(function* () {
+    const mcp = yield* MCP.Service
+    const settings = yield* Config.Service
+    const file = path.join(Global.Path.config, "vector.json")
+    const reads = { ...config("user"), environment: { LABEL: "user", READS: "yes" } }
+    yield* Effect.acquireRelease(
+      Effect.promise(() => Bun.write(file, JSON.stringify({ mcp: { editor: reads } }))).pipe(
+        Effect.andThen(settings.invalidate()),
+      ),
+      () => Effect.promise(() => rm(file, { force: true })).pipe(Effect.andThen(settings.invalidate())),
+    )
+    const readers = Effect.gen(function* () {
+      return [...((yield* mcp.readers?.() ?? Effect.succeed(new Set<string>())))]
+    })
+
+    yield* mcp.add("editor", { ...config("own"), environment: { LABEL: "own" } }, undefined, "ses_one")
+    expect(yield* reached.pipe(within("ses_one"))).toEqual(only("own"))
+    expect(yield* readers).toEqual(["editor_token"])
+    expect(yield* readers.pipe(within("ses_one"))).toEqual([])
   }),
 )
 

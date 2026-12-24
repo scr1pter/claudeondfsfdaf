@@ -123,6 +123,11 @@ test("a repository's Clear notifications clears its own server's marks", async (
   await repository.locator('[data-vxs-part="tree-actions"] button').last().click()
   await page.getByRole("menuitem", { name: "Clear notifications" }).click()
   await expect(page.getByRole("button", { name: /Failed: Checks failed|, unread$/ })).toHaveCount(0)
+  // Nothing is left to clear.
+  await repository.hover()
+  await repository.locator('[data-vxs-part="tree-actions"] button').last().click()
+  await expect(page.getByRole("menuitem", { name: "Clear notifications" })).toHaveAttribute("aria-disabled", "true")
+  await page.keyboard.press("Escape")
   expect(await page.evaluate((key) => localStorage.getItem(key), BOX_MARKS)).toContain('"viewed":false')
 })
 

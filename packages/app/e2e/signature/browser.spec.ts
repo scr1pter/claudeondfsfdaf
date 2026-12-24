@@ -3,9 +3,12 @@
 // the panel sends, when it hides the view, and what it shows. No real site is opened.
 // Run: bunx playwright test e2e/signature/browser.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
+import { PreviewReport } from "@vectordevai/core/preview-report"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
+  PAGE_ERRORS,
+  pageReport,
   REDIRECTS,
   TABLET_ID,
   type BrowserOptions,
@@ -21,6 +24,7 @@ type FakeDesktop = {
   activity(tabs: number): void
   crash(): void
   elsewhere(url: string, busy: boolean): void
+  inspect(event: Omit<PreviewReport.Event, "contextId">): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
 
@@ -409,6 +413,8 @@ test("a browser call in the chat says what was done, and opens to its picture", 
   const row = page
     .locator('[data-vector-session-conversation] [data-slot="collapsible-trigger"]')
     .filter({ hasText: "Clicked “Max” · localhost:4321/codium" })
+    .last()
+  await rows(page).first().locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(row).toHaveAttribute("aria-expanded", "false")
   expect(
     await row.locator('[data-slot="basic-tool-tool-subtitle"]').evaluate((node) => getComputedStyle(node).font),
@@ -1482,6 +1488,8 @@ for (const kind of ["chat", "browser", undefined] as const)
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
     await expect(kind === "browser" ? browser(page) : page.locator("[data-vector-session-conversation]")).toBeVisible()
     await expect(page.locator('[data-vxs-part="hidden-chrome"]')).toHaveCount(kind ? 0 : 1)
+    // Not even an empty one: it reads every repository and gives the keys for the next session their order.
+    await expect(page.locator('[data-vxs-part="sidebar-slot"]')).toHaveCount(kind ? 0 : 1)
     await expect(page.locator("[data-vxs-session-tabs]")).toHaveCount(kind ? 0 : 1)
   })
 
@@ -1652,4 +1660,276 @@ test("Settings forgets a dev server on another computer that ended", async ({ pa
   await endStudioServer(page)
   await expect(servers).toContainText("On studio.test:4096")
   await expect(servers.getByRole("button", { name: "Stop vector-web" })).toHaveCount(0)
+})
+
+// ---- Pick an element, and the page's errors ----
+
+const inspect = (page: Page, event: object) =>
+  page.evaluate((input) => (window as unknown as { __browser: FakeDesktop }).__browser.inspect(input as never), event)
+const picked = {
+  type: "picked",
+  more: false,
+  picked: {
+    label: "button.pay",
+    text: pageReport(
+      "element",
+      PreviewReport.element({
+        page: "http://localhost:4321/codium",
+        title: "Codium",
+        label: "button.pay",
+        selector: "main > button.pay",
+        inside: [],
+        box: { x: 40, y: 40, width: 220, height: 48 },
+        viewport: { width: 800, height: 600, scrollX: 0, scrollY: 0 },
+        attributes: [],
+        text: "Choose Max",
+        styles: [],
+        html: "<button class=pay>Choose Max</button>",
+      }),
+    ),
+  },
+}
+const pick = (page: Page) => browser(page).getByRole("button", { name: "Pick an element", exact: true })
+const picking = (page: Page) => browser(page).getByRole("group", { name: "Pick an element" })
+const message = (page: Page) => page.locator('[data-component="prompt-input"]').first()
+const chips = (page: Page) => page.locator('[data-slot="preview-chip"]')
+
+test("an element of the page is picked into the message, and the keyboard goes there", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  const row = await browser(page).locator('[data-vxs-part="browser-controls"]').boundingBox()
+  const before = await view(page)
+  await pick(page).click()
+  await expect(picking(page)).toContainText("Click an element to add it to your message")
+  // The strip lies over the row it was started from, and the page does not move.
+  expect(await picking(page).boundingBox()).toEqual(row)
+  expect(await view(page)).toEqual(before)
+  expect(await sent(page, "inspect.pick")).toHaveLength(1)
+  await inspect(page, {
+    type: "target",
+    by: "pointer",
+    target: { label: "button.pay", width: 220, height: 48, secret: false },
+  })
+  await expect(picking(page)).toContainText("button.pay")
+  await inspect(page, picked)
+  await inspect(page, { type: "stopped", reason: "picked" })
+  await expect(picking(page)).toHaveCount(0)
+  await expect(chips(page)).toHaveCount(1)
+  await expect(message(page)).toBeFocused()
+})
+
+test("Esc stops picking and closes nothing; the button has the keyboard again", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await pick(page).focus()
+  await page.keyboard.press("Enter")
+  await expect(picking(page)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(picking(page)).toHaveCount(0)
+  await expect(browser(page)).toBeVisible()
+  await expect(pick(page)).toBeFocused()
+  // The shortcut starts it too, and a page Vector uses says why not.
+  await page.keyboard.press("Control+Shift+k")
+  await expect(picking(page)).toBeVisible()
+  await inspect(page, { type: "stopped", reason: "agent" })
+  await expect(browser(page)).toContainText("The agent is using this page.")
+})
+
+test("the page's errors are listed above the page, which makes room, and go into the message", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  const errors = browser(page).getByRole("button", { name: "2 page errors" })
+  await expect(errors).toHaveCount(0)
+  const before = await view(page)
+  await inspect(page, { type: "issues", issues: PAGE_ERRORS })
+  await errors.click()
+  const list = browser(page).getByRole("region", { name: "Page errors" })
+  await expect(list.getByRole("listitem")).toHaveCount(2)
+  const box = (await list.boundingBox())!
+  await expect.poll(async () => (await view(page)).y).toBeCloseTo(before.y + box.height, 0)
+  await list.getByRole("button", { name: "Send all" }).click()
+  await expect(list).toHaveCount(0)
+  await expect(chips(page)).toHaveCount(1)
+  await expect(message(page)).toBeFocused()
+  await expect.poll(async () => (await view(page)).y).toBeCloseTo(before.y, 0)
+})
+
+test("Esc in the list of the page's errors closes the list, and Vector's run goes on", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  await inspect(page, { type: "issues", issues: PAGE_ERRORS })
+  const errors = browser(page).getByRole("button", { name: "2 page errors" })
+  await errors.click()
+  await browser(page).getByRole("region", { name: "Page errors" }).getByRole("button", { name: "Send all" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(browser(page).getByRole("region", { name: "Page errors" })).toHaveCount(0)
+  await expect(errors).toBeFocused()
+  await expect(browser(page)).toHaveAttribute("data-phase", "driving")
+})
+
+test("with no page there is nothing to pick from", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  await expect(pick(page)).toBeDisabled()
+})
+
+for (const to of ["card", "window"] as const)
+  test(`what is sent to the chat goes to the message in view, ${to === "card" ? "in the card over the page" : "in the main window"}`, async ({
+    page,
+    context,
+  }) => {
+    // Two copies of the app, as in the desktop app: the one with the page, and the one with the chat.
+    const own = to === "card" ? undefined : "browser"
+    const chat = await context.newPage()
+    const start = async (copy: Page, kind: string | undefined) => {
+      if (kind)
+        await copy.addInitScript((kind) => {
+          Object.assign(window, { __vectorE2E: { computer: {}, surface: kind } })
+          new MutationObserver(() => {
+            if (document.documentElement) document.documentElement.dataset.vxsSurface = kind
+          }).observe(document, { childList: true })
+        }, kind)
+      const setup = scenario({ browser: "idle", chatCard: true })
+      await copy.setViewportSize(kind === "chat" ? { width: 380, height: 540 } : { width: 1520, height: 900 })
+      await installScenario(copy, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await seedSignature(copy, { on: true, storage: { ...setup.storage } })
+      await copy.goto(setup.paths.session)
+      await copy.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    }
+    if (to === "card") {
+      await open(page, { browser: "idle", chatCard: true })
+      await start(chat, "chat")
+      await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+    }
+    if (to === "window") {
+      await start(chat, undefined)
+      await chat.evaluate(() =>
+        (
+          window as unknown as { api: { browserWindow: { open(input: object): Promise<void> } } }
+        ).api.browserWindow.open({
+          contextId: location.pathname.split("/").at(-1),
+          route: location.pathname,
+        }),
+      )
+      await start(page, own)
+    }
+    await pick(page).click()
+    await inspect(page, picked)
+    await inspect(page, { type: "stopped", reason: "picked" })
+    await expect(chips(chat)).toHaveCount(1)
+    // Said once, however often it was asked.
+    await chat.waitForTimeout(600)
+    await expect(chips(chat)).toHaveCount(1)
+    await chat.bringToFront()
+    await expect(message(chat)).toBeFocused()
+    await expect(chips(page)).toHaveCount(0)
+  })
+
+// ---- The chat's own row of what Vector did in the browser ----
+
+const rows = (page: Page) => page.locator('[data-vxs-part="browser-group"]')
+
+test("browser calls in a row are one row with its first pictures, which open at full size", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await expect(rows(page)).toHaveCount(2)
+  const first = rows(page).first()
+  await expect(first).toContainText("BrowserClicked “Max” · localhost:4321/codium5 steps")
+  await expect(rows(page).last()).toContainText("Typed into “Search docs” · vectordev.ai/docs/browser2 steps")
+  await expect(first.locator('[data-slot="shots"] button')).toHaveCount(4)
+  await first.getByRole("button", { name: "Step 2: Resized to 768 × 1024. Open the screenshot" }).click()
+  const film = page.getByRole("dialog", { name: "Screenshots" })
+  await expect(film).toContainText("Step 2 of 7")
+  await page.keyboard.press("Escape")
+  await expect(film).toHaveCount(0)
+  await expect(first.getByRole("button", { name: /^Step 2: / })).toBeFocused()
+  await first.getByRole("button", { name: "Show 2 more screenshots" }).click()
+  await expect(film).toContainText("Step 4 of 7")
+})
+
+test("a picture in the chat opens the browser when its panel is closed", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await browser(page).getByRole("button", { name: "Close browser", exact: true }).click()
+  await expect(browser(page)).toHaveCount(0)
+  await rows(page)
+    .last()
+    .getByRole("button", { name: /^Step 1: / })
+    .click()
+  await expect(page.getByRole("dialog", { name: "Screenshots" })).toContainText("Step 6 of 7")
+  await expect(browser(page)).toHaveCount(1)
+})
+
+test("the row says that Vector works, waits or stands still", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  const last = rows(page).last()
+  await expect(last).toContainText("Typing into “Search docs”")
+  await expect(last).not.toContainText("steps")
+  await expect(last.locator("[data-pending]")).toHaveCount(1)
+  await browser(page).getByRole("button", { name: "Take over" }).click()
+  await expect(last).toContainText("Paused · you have control")
+  await expect(rows(page).first()).toContainText("5 steps")
+})
+
+test("a picture of an older turn opens its call in the chat", async ({ page }) => {
+  const setup = scenario({ browser: "idle" })
+  const list = setup.mock.pageMessages
+  const later = {
+    info: {
+      id: "msg_4000_user",
+      sessionID: setup.sessionID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: "build",
+      model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    },
+    parts: [
+      {
+        id: "prt_z",
+        sessionID: setup.sessionID,
+        messageID: "msg_4000_user",
+        type: "text",
+        text: "Thanks, that is all.",
+      },
+    ],
+  }
+  await installScenario(
+    page,
+    {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        pageMessages: (id, limit, before) => {
+          const found = list(id, limit, before)
+          return id === setup.sessionID ? { ...found, items: [...found.items, later] } : found
+        },
+      },
+    },
+    test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+  )
+  await seedSignature(page, { on: true, storage: { ...setup.storage } })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await rows(page)
+    .first()
+    .getByRole("button", { name: /^Step 2: / })
+    .click()
+  await expect(page.getByAltText("The page after this step")).toHaveCount(1)
+  await expect(page.getByRole("dialog", { name: "Screenshots" })).toHaveCount(0)
+})
+
+test("a picture in the chat card opens in the window the card floats in", async ({ page, context }) => {
+  await open(page, { browser: "idle", chatCard: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  const card = await context.newPage()
+  await card.addInitScript(() => {
+    Object.assign(window, { __vectorE2E: { computer: {}, surface: "chat" } })
+    new MutationObserver(() => {
+      if (document.documentElement) document.documentElement.dataset.vxsSurface = "chat"
+    }).observe(document, { childList: true })
+  })
+  const setup = scenario({ browser: "idle", chatCard: true })
+  await card.setViewportSize({ width: 380, height: 540 })
+  await installScenario(card, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(card, { on: true, storage: { ...setup.storage } })
+  await card.goto(setup.paths.session)
+  await card.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await rows(card)
+    .last()
+    .getByRole("button", { name: /^Step 2: / })
+    .click()
+  await expect(page.getByRole("dialog", { name: "Screenshots" })).toContainText("Step 7 of 7")
 })
