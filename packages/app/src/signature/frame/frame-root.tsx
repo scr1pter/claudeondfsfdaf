@@ -97,7 +97,8 @@ function useDialogFocus() {
   // reads on there: scrolling with the keys or a click on its text leaves the focus where it is.
   const restore = (last: HTMLElement | undefined, looks: number, wait: number, resting?: Element) => {
     focus.timer = setTimeout(() => {
-      const free = () => document.activeElement === document.body || document.activeElement === resting
+      const free = () =>
+        document.activeElement === document.body || (document.activeElement === resting && !focus.used)
       if (free() && last?.isConnected) last.focus({ preventScroll: true })
       const fallback = document.activeElement === document.body && document.querySelector<HTMLElement>(FALLBACK)
       if (fallback) fallback.focus({ preventScroll: true })
