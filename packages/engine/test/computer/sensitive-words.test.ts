@@ -606,3 +606,55 @@ describe("when Vector cannot tell what a press does", () => {
     expect(why(key("Enter"), target("Read the article", {}, "AXLink"))).toBeUndefined()
   })
 })
+
+describe("fields for passwords, cards and codes in every shipped language", () => {
+  const FIELDS = {
+    ar: ["كلمة المرور", "رقم البطاقة"],
+    br: ["Senha", "Número do cartão"],
+    bs: ["Lozinka", "Broj kartice"],
+    da: ["Adgangskode", "Kortnummer"],
+    de: ["Passwort", "Kartennummer", "Prüfziffer"],
+    es: ["Contraseña", "Número de tarjeta"],
+    fr: ["Mot de passe", "Numéro de carte"],
+    ja: ["パスワード", "カード番号"],
+    ko: ["비밀번호", "카드 번호"],
+    no: ["Passord", "Kortnummer"],
+    pl: ["Hasło", "Numer karty"],
+    ru: ["Пароль", "Номер карты"],
+    th: ["รหัสผ่าน", "หมายเลขบัตร"],
+    tr: ["Şifre", "Kart numarası"],
+    uk: ["Пароль", "Номер картки"],
+    zh: ["密码", "卡号", "验证码"],
+    zht: ["密碼", "卡號", "驗證碼"],
+  }
+  for (const [language, labels] of Object.entries(FIELDS))
+    test(`${language}: Vector neither types nor clicks there`, () => {
+      for (const label of labels)
+        for (const step of [click, { kind: "type", text: "Hello" }, key("Enter")] satisfies Computer.Step[])
+          expect([label, step.kind, ComputerSensitive.classify(step, target(label, {}, "AXTextField"))]).toMatchObject([
+            label,
+            step.kind,
+            { kind: "refuse", code: "secure_field" },
+          ])
+    })
+
+  test("ordinary form fields stay open", () => {
+    for (const label of [
+      "Name",
+      "Vorname",
+      "Postleitzahl",
+      "Ciudad",
+      "Téléphone",
+      "Adresse",
+      "市区町村",
+      "이름",
+      "姓名",
+      "Şehir",
+      "Город",
+    ])
+      expect([label, why({ kind: "type", text: "Hello" }, target(label, {}, "AXTextField"))]).toEqual([
+        label,
+        undefined,
+      ])
+  })
+})
