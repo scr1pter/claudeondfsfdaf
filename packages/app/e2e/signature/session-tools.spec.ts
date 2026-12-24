@@ -965,6 +965,30 @@ for (const how of ["Enter", "click"] as const)
     await expect(terminalTabs(page).nth(1)).toHaveText("Pin Down it")
   })
 
+test("a finished terminal ends with its exit code, once however often it is opened", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await open(page, { busy: false, terminals: true })
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  const shown = async () => {
+    const box = (await terminals(page).locator('[data-component="terminal"] canvas').boundingBox())!
+    await page.mouse.move(box.x + 1, box.y + 1)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width - 20, box.y + box.height - 4, { steps: 5 })
+    await page.mouse.up()
+    await page.evaluate(() => document.execCommand("copy"))
+    return page.evaluate(() => navigator.clipboard.readText())
+  }
+  for (const _ of ["first", "again"]) {
+    await terminalTabs(page).nth(2).click()
+    await expect.poll(async () => (await shown()).match(/Process exited with code 0/g)?.length).toBe(1)
+    expect(await shown()).toContain("Tests  14 passed (14)")
+    // A terminal that still runs has no such line.
+    await terminalTabs(page).nth(1).click()
+    await expect.poll(shown).toContain("Watching for file changes")
+    expect(await shown()).not.toContain("Process exited")
+  }
+})
+
 test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", async ({ page }) => {
   await open(page, { busy: false, terminals: true })
   await page.locator('[data-vxs-tool="terminal"]').click()

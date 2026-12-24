@@ -721,7 +721,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         return
       }
       dictation = handle
-      if (handle && globalThis.window?.api) {
+      // The Signature box shows a pill with its own Stop in the microphone's place, which says it all.
+      if (handle && globalThis.window?.api && !signature()) {
         showToast({ title: "Listening", description: "Tap the microphone again when you are finished." })
       }
     } finally {

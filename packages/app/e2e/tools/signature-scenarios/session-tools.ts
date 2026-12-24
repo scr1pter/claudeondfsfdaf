@@ -232,9 +232,19 @@ const HITS = [
   submatches: [],
 }))
 
+/** A terminal as the engine lists it, with what its shell has printed so far. */
+export type SampleTerminal = {
+  id: string
+  title: string
+  owner?: { kind: "agent"; sessionID: string }
+  status: "running" | "exited"
+  exitCode?: number
+  output: string
+}
+
 const ESC = "\u001b["
-const TERMINALS = [
-  { id: "pty_zsh", title: "zsh", owner: undefined, status: "running", output: "" },
+const TERMINALS: SampleTerminal[] = [
+  { id: "pty_zsh", title: "zsh", status: "running", output: "" },
   {
     id: "pty_dev",
     title: "dev server",
@@ -254,7 +264,12 @@ const TERMINALS = [
     owner: { kind: "agent", sessionID: WARN_ID },
     status: "exited",
     exitCode: 0,
-    output: "",
+    output: [
+      `${ESC}38;2;182;159;247m~/vector${ESC}38;2;149;146;156m  scope-evidence  ${ESC}0m$ pnpm --filter @vector/app test ai-review`,
+      `${ESC}38;2;169;167;176m PASS  src/features/pull-requests/ai-review.test.ts`,
+      " Tests  14 passed (14)",
+      `${ESC}38;2;149;146;156m Time   3.2s${ESC}0m`,
+    ].join("\r\n"),
   },
 ]
 
@@ -268,9 +283,14 @@ const json = (route: Route, body: unknown) =>
 const reads = (route: Route) =>
   route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
 
-async function terminals(page: Page, shell?: (typed: string) => void, failed?: boolean) {
+export async function terminals(
+  page: Page,
+  shell?: (typed: string) => void,
+  failed?: boolean,
+  shown: SampleTerminal[] = TERMINALS,
+) {
   const failure = { id: 1, command: "bun run check --filter @vector/app", cwd: directory, exitCode: 3 }
-  const listed: Record<string, unknown>[] = TERMINALS.map((item, index) => ({
+  const listed: Record<string, unknown>[] = shown.map((item, index) => ({
     ...(failed && index === 0 ? { failure } : {}),
     id: item.id,
     title: item.title,
@@ -299,7 +319,10 @@ async function terminals(page: Page, shell?: (typed: string) => void, failed?: b
   })
   await page.routeWebSocket(/\/pty\/[^/]+\/connect/, (socket) => {
     const id = new URL(socket.url()).pathname.split("/")[2]
-    socket.send(TERMINALS.find((item) => item.id === id)?.output ?? "")
+    const terminal = shown.find((item) => item.id === id)
+    socket.send(terminal?.output ?? "")
+    // As the engine does: a finished terminal replays what it printed and closes.
+    if (terminal?.status === "exited") void socket.close({ code: 1000 })
     socket.onMessage((typed) => shell?.(typed.toString()))
   })
 }
