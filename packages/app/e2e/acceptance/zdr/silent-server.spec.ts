@@ -33,9 +33,10 @@ const UNKNOWN =
 const MYTHOS_REFUSAL =
   "Not sent: zero data retention is on, and this model requires 30-day data retention. Nothing left this computer. Pick a model marked Ready."
 
-const silent = { connections: new Set<net.Socket>() }
+const silent = { connections: new Set<net.Socket>(), asked: 0 }
 const server = net.createServer((socket) => {
   silent.connections.add(socket)
+  silent.asked++
   socket.on("error", () => undefined)
   socket.on("close", () => silent.connections.delete(socket))
 })
@@ -88,6 +89,7 @@ test("a conversation opens at once, and a message sent meanwhile goes only after
   await sendPrompt(page, "Summarize the archive")
   await waitForReply(page, "The archive holds three reports.")
   archived.url = page.url()
+  const asked = silent.asked
   await setZdr(true)
 
   await model.text("Second answer.")
@@ -102,15 +104,16 @@ test("a conversation opens at once, and a message sent meanwhile goes only after
   await expect(page.locator('[data-component="zdr-waiting"]')).toHaveText(WAITING)
   // Pressing it again while it waits sends nothing twice.
   await page.keyboard.press("Enter")
-  await zdr.release()
-  await expect.poll(() => silent.connections.size, { message: "the engine asks the silent server" }).toBeGreaterThan(0)
+  await model.settle()
   await expect(page.locator('[data-component="zdr-waiting"]')).toHaveText(WAITING)
   expect(seen).toEqual([])
+  await zdr.release()
   await waitForReply(page, "Second answer.")
   await expect(page.locator('[data-component="zdr-waiting"]')).toHaveCount(0)
   await expect(composer(page)).toHaveText("")
   expect(seen.filter((event) => event === "message sent")).toHaveLength(1)
-  expect(seen.indexOf("message sent")).toBeGreaterThan(seen.indexOf("zdr answered"))
+  expect(seen[0], "what came first").toBe("zdr answered")
+  expect(silent.asked, "connections the engine made to the silent server").toBeGreaterThan(asked)
   await model.settle()
   expect((await model.chats()).map((hit) => hit.body.model)).toEqual(["test-model", "mythos-preview", "test-model"])
 })

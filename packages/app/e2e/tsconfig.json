@@ -78,6 +78,7 @@
     "./acceptance/harness.ts",
     "./acceptance/helpers.ts",
     "./acceptance/model-server.ts",
+    "./acceptance/zdr/support.ts",
     "./acceptance/**/*.spec.ts"
   ]
 }
