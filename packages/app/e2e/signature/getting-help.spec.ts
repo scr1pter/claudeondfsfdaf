@@ -109,6 +109,13 @@ const feedback = (page: Page) => page.locator('[data-vxs-dialog="feedback"]')
 const notes = (page: Page) => page.locator('[data-vxs-dialog="release-notes"]')
 const update = (page: Page) => page.locator('[data-vxs-dialog="update"]')
 const tour = (page: Page) => page.locator('[data-vxs-tour="welcome"]')
+const withoutModels = (page: Page) =>
+  page.route(/\/provider(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: { all: [], connected: [], default: {} },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  )
 const prompt = (page: Page) => page.locator('[data-vxs-prompt] [data-component="prompt-input"]')
 const press = (page: Page, key: string, times = 1) =>
   Array.from({ length: times }).reduce<Promise<void>>(
@@ -412,15 +419,7 @@ test.describe("Getting started", () => {
   })
 
   test("without a model the first step leads to the providers, and to models you host", async ({ page }) => {
-    const none = async (target: Page) => {
-      await target.route(/\/provider(?:\?|$)/, (route) =>
-        route.fulfill({
-          json: { all: [], connected: [], default: {} },
-          headers: { "access-control-allow-origin": "*" },
-        }),
-      )
-    }
-    await open(page, { flags: { tour: true }, before: none })
+    await open(page, { flags: { tour: true }, before: withoutModels })
     await openStarting(page)
     const steps = starting(page).getByRole("list", { name: "First steps" }).getByRole("listitem")
     await expect(steps.nth(0)).toContainText("To do: Connect a model")
@@ -511,6 +510,47 @@ test.describe("a question that comes by itself", () => {
     await alone(page, starting(page))
     await page.keyboard.press("Escape")
     await expect(starting(page)).toHaveCount(0)
+    await asked(page)
+  })
+
+  test("waits until the tour that Getting started began is over", async ({ page }) => {
+    const answer = await late(page)
+    await openStarting(page)
+    await answer()
+    await starting(page).getByRole("button", { name: "Take the tour" }).click()
+    await expect(tour(page)).toBeVisible()
+    await wait(page)
+    await alone(page, tour(page))
+    await tour(page).getByRole("button", { name: "Start" }).click()
+    const stop = page.getByRole("dialog", { name: "Tour, step 1 of 4" })
+    await expect(stop).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(stop).toHaveCount(0)
+    await asked(page)
+  })
+
+  // Shown for a moment, a question counts as asked, and the dialog that replaced it would be its end.
+  test("does not come up for a moment before the dialog that Set up opens", async ({ page }) => {
+    const answer = await late(page, { flags: { tour: true }, before: withoutModels })
+    await openStarting(page)
+    await answer()
+    await page.evaluate(() => {
+      const shown = { names: [] as string[] }
+      Object.assign(window, { shown })
+      new MutationObserver(() => {
+        const names = Array.from(document.querySelectorAll('[role="dialog"]')).map((item) => item.textContent ?? "")
+        shown.names.push(...names.filter((text) => text.includes("Trust this repository?")))
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+    await starting(page).getByRole("button", { name: "Set up" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    const next = page.getByRole("dialog")
+    await expect(next).toBeVisible()
+    await wait(page)
+    await expect(next).toBeVisible()
+    expect(await page.evaluate(() => (window as unknown as { shown: { names: string[] } }).shown.names)).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect(next).toHaveCount(0)
     await asked(page)
   })
 

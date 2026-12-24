@@ -1,10 +1,13 @@
 // What a dialog or drawer borrows while it shows and gives back when it leaves: the focus, the app's shortcuts and
-// the room the browser's own pages take. (The quick tour has its own copy, tied to its steps.)
+// the room the browser's own pages take.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { createEffect, onCleanup } from "solid-js"
 import { useCommand } from "@/context/command"
 
 const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
+
+/** What had the focus before. Kept by the owner, it outlives a surface that leaves for a while and comes back. */
+export type Origin = { back?: HTMLElement }
 
 /**
  * The focus goes back to what had it. A menu that opened the surface closes while the surface is already up, and its
@@ -12,8 +15,7 @@ const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
  * back, so both ends of a move count. Whatever took the focus on purpose as the surface left (the tour, another dialog,
  * a new message) keeps it.
  */
-export function returnFocus(surface: () => HTMLElement | undefined) {
-  const place = { back: undefined as HTMLElement | undefined }
+export function returnFocus(surface: () => HTMLElement | undefined, place: Origin = {}) {
   const note = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement) || target === document.body || surface()?.contains(target)) return
     if (target.closest('[role="menu"], [data-focus-trap]')) return

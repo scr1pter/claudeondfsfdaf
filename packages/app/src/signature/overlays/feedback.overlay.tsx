@@ -21,6 +21,7 @@ function Feedback(props: OverlayProps) {
   // is alone on the screen, and then this is back as it was: its words, and a report on its way.
   dialog.hold(() => undefined)
   const covered = () => typeof dialog.active === "object"
+  const origin = {}
   const desktop = Boolean(window.api && "reportBug" in window.api)
   const [sending, setSending] = createSignal(false)
   const [error, setError] = createSignal<string>()
@@ -53,6 +54,7 @@ function Feedback(props: OverlayProps) {
         name="feedback"
         width={520}
         focus={() => (sent() ? done : field)}
+        origin={origin}
         // A report on its way is not left behind without its answer.
         onClose={() => (sending() ? undefined : props.close())}
       >

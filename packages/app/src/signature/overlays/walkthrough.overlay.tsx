@@ -155,7 +155,8 @@ function Walkthrough(props: WalkthroughProps) {
       // Once the key that ended it has passed: it is no shortcut, also when the person has made one of that letter.
       setTimeout(() => command.keybinds(true))
       returnSidebar(sidebar)
-      // A dialog that took over has the focus now.
+      // A dialog that took over has the focus now, or is just taking it; the frame gives it back after that one.
+      if (typeof dialog.active === "object") return
       if (!card?.contains(document.activeElement) && document.activeElement !== document.body) return
       const drafting = back?.isContentEditable && back.textContent?.trim()
       // The question's first button takes the focus as it does without a tour (composer/docks.tsx).
@@ -166,33 +167,10 @@ function Walkthrough(props: WalkthroughProps) {
     })
   })
 
-  // A page in Vector's browser is a native view, drawn over everything in the window, so it hides as it does for a
-  // dialog (pages/layout-new.tsx). A dialog that closes shows it again, also the ⌘K list this tour was opened from.
-  const run = window.api?.runBrowserAgent
-  const showBrowser = (visible: boolean) =>
-    void run?.({ contextId: "modal", command: "setVisible", visible }).catch(() => undefined)
-  createEffect(() => {
-    if (dialog.active) return
-    let left = false
-    onCleanup(() => (left = true))
-    queueMicrotask(() => {
-      if (!left) showBrowser(false)
-    })
-  })
-  onCleanup(() => {
-    if (!dialog.active) showBrowser(true)
-  })
-
-  // The tour gives way, and may be offered again, when a dialog opens or something starts to wait for an answer: the
-  // question has to be seen and answered.
-  createEffect(
-    on(
-      () => Boolean(dialog.active),
-      (open, before) => {
-        if (open && before === false) props.close()
-      },
-    ),
-  )
+  // An open dialog to the rest of the app: what opens by itself waits, and the browser's native pages hide
+  // (pages/layout-new.tsx). The tour gives way, and may be offered again, when a dialog comes that cannot wait, or when
+  // something starts to wait for an answer: the question has to be seen and answered.
+  dialog.hold(props.close)
   createEffect(
     on(
       () =>

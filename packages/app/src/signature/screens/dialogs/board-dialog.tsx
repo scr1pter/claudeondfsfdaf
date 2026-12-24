@@ -4,7 +4,7 @@
 // as long as it is mounted.
 import { Dialog } from "@kobalte/core/dialog"
 import type { JSX, ParentProps } from "solid-js"
-import { hideBrowserPages, returnFocus, suspendShortcuts } from "./borrow"
+import { hideBrowserPages, returnFocus, suspendShortcuts, type Origin } from "./borrow"
 
 export function BoardDialog(
   props: ParentProps<{
@@ -14,12 +14,14 @@ export function BoardDialog(
     role?: "alertdialog"
     /** What takes the focus first, from the dialog itself; without it, the first control. */
     focus?: (panel: HTMLElement | undefined) => HTMLElement | undefined
+    /** For a dialog that hides for another and comes back: where the focus goes once it is closed. */
+    origin?: Origin
     onKeyDown?: (event: KeyboardEvent) => void
     onClose(): void
   }>,
 ) {
   let panel: HTMLDivElement | undefined
-  returnFocus(() => panel)
+  returnFocus(() => panel, props.origin)
   suspendShortcuts()
   hideBrowserPages()
 

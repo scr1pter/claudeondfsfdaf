@@ -43,7 +43,10 @@ function GettingStarted(props: OverlayProps) {
     props.close()
     next?.()
   }
-  /** The model step's own buttons close the dialog themselves, or keep it while the person signs in in the browser. */
+  /**
+   * The model step's own buttons close the dialog themselves, or keep it while the person signs in in the browser. What
+   * takes this dialog's place closes it as well: closed first, it would let a waiting question in between.
+   */
   const connect = (go: () => void) => {
     seen()
     go()
@@ -189,7 +192,7 @@ function GettingStarted(props: OverlayProps) {
                         </span>
                         <VxsButton
                           data-action="onboarding-models-you-host"
-                          onClick={() => leave(() => void hostModels())}
+                          onClick={() => connect(() => void hostModels())}
                         >
                           {ctx.t("vxs.gettingStarted.host.setUp")}
                         </VxsButton>
@@ -204,7 +207,7 @@ function GettingStarted(props: OverlayProps) {
         <div data-part="actions">
           <VxsButton
             title={ctx.t("vxs.gettingStarted.tourTip")}
-            onClick={() => leave(() => openDoor("walkthrough", { source: "started" }))}
+            onClick={() => connect(() => openDoor("walkthrough", { source: "started" }))}
           >
             {ctx.t("vxs.gettingStarted.tour")}
           </VxsButton>

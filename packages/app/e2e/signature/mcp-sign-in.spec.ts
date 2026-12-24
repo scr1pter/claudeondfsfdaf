@@ -337,6 +337,32 @@ test("asked while a bug report is being written, it takes the report's place, an
   await expect.poll(app.callbacks).toHaveLength(1)
   await expect(report.getByRole("textbox")).toHaveValue("The panel jumps")
   await expect(report.getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(report).toHaveCount(0)
+  await expect(
+    page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }),
+  ).toBeFocused()
+})
+
+test("asked while the tour is shown, it ends the tour and has the focus", async ({ page }) => {
+  const app = await open(page)
+  const engine = Promise.withResolvers<void>()
+  app.held.until = engine.promise
+  await authorize(page).click()
+  const help = page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true })
+  await help.click()
+  await page.getByRole("menuitem", { name: "Take the tour", exact: true }).click()
+  const tour = page.getByRole("dialog", { name: "Tour, welcome" })
+  await expect(tour).toBeVisible()
+  engine.resolve()
+  await expect(ask(page)).toBeVisible()
+  await expect(tour).toHaveCount(0)
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.type(ENDED)
+  await finish(page).click()
+  await expect(ask(page)).toHaveCount(0)
+  await expect.poll(app.callbacks).toHaveLength(1)
+  await expect(help).toBeFocused()
 })
 
 test("asked late over another page, it gives the focus back to what was written there", async ({ page }) => {
