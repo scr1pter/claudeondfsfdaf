@@ -12,7 +12,7 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
@@ -68,6 +68,8 @@ export function OtherModel() {
   const all = () => command.trigger("model.choose")
   // The menu gives the focus back to its button first: a picker opened before that would lose it, and close again.
   const next: { run?: () => void } = {}
+  // With its last model the menu goes too, without a word.
+  createEffect(() => rows().size === 0 && setOtherModelOpen(false))
   onCleanup(() => setOtherModelOpen(false))
   return (
     <Show
