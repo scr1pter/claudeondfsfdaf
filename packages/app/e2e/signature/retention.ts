@@ -80,7 +80,7 @@ export async function openBox(
     "/config": {},
     "/provider/auth": {},
     "/mcp": {},
-    "/experimental/capabilities": { zeroDataRetention: true },
+    "/experimental/capabilities": { backgroundSubagents: false, zeroDataRetention: true },
   }
   const capabilities = input.here ? { capabilities: { zeroDataRetention: true } } : {}
   await page.setViewportSize({ width: 1520, height: 900 })

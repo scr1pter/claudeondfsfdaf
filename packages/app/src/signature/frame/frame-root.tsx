@@ -4,11 +4,12 @@
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
+import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, on, onCleanup } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
-import { commands } from "../registry/load.glob"
+import { commands, places } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { giveFocusBack } from "../settings/pages/give-focus-back"
 import { SidebarUpdate } from "../sidebar/footer/update"
@@ -22,6 +23,7 @@ import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
+import { coverColumn, followQuestion, setWindowCovered, windowCovered } from "./window-cover"
 import { useWindowMaterialAttribute } from "./window-material"
 
 /** Registers every command file once, and lets `override` keybinds beat legacy ones (B12). */
@@ -145,11 +147,31 @@ function useSingleEscape() {
   )
 }
 
+/** A place with `cover: "window"` stands alone in the window (window-cover.ts). */
+function useWindowCover() {
+  const location = useLocation()
+  createEffect(() => {
+    const cover = places.match(location.pathname)?.cover
+    setWindowCovered(cover === "window")
+    if (cover) return void document.documentElement.setAttribute("data-vxs-cover", cover)
+    document.documentElement.removeAttribute("data-vxs-cover")
+  })
+  createEffect(() => {
+    const shell = windowCovered() && document.querySelector("[data-vxs-shell]")
+    if (shell) onCleanup(followQuestion(shell))
+  })
+  onCleanup(() => {
+    setWindowCovered(false)
+    document.documentElement.removeAttribute("data-vxs-cover")
+  })
+}
+
 export function SignatureFrame() {
   useSignatureCommands()
   useWindowMaterialAttribute()
   useDialogFocus()
   useSingleEscape()
+  useWindowCover()
   const sidebar = useShellSidebar()
   const language = useLanguage()
   const dialog = useDialog()
@@ -158,7 +180,7 @@ export function SignatureFrame() {
   createEffect(() =>
     document.documentElement.style.setProperty(
       "--vxs-toast-left",
-      `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`,
+      `${document.documentElement.dataset.vxsSurface ? 0 : windowCovered() ? coverColumn() : sidebar.column()}px`,
     ),
   )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))

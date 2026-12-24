@@ -18,6 +18,8 @@ const repository = (directory: string) => ({
       },
     },
     file: {
+      // No file has the report's name yet.
+      read: () => Promise.resolve({ data: { type: "text", content: "" } }),
       write: (input: { directory: string }) => {
         written.push({ client: directory, directory: input.directory })
         return Promise.resolve({ data: true })

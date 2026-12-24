@@ -80,7 +80,7 @@ test("an archived row offers Unarchive on hover and in its menu, never Archive",
     "Rename",
     "Pin",
     "Copy session link",
-    "Unarchive session",
+    "Unarchive",
   ])
   await page.keyboard.press("Escape")
   await row(page, RELEASE.id).hover()
@@ -88,10 +88,20 @@ test("an archived row offers Unarchive on hover and in its menu, never Archive",
   await expect(button(page, RELEASE.id, `Archive ${RELEASE.title}`)).toHaveCount(0)
 })
 
+test("Archive and Unarchive say what became of the session", async ({ page }) => {
+  await open(page, archiveServer())
+  const said = page.locator('[data-vxs="toast"][data-variant="line"]')
+  await (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive", exact: true }).click()
+  await expect(said).toHaveText("Moved back to the sidebar")
+  await row(page, RELEASE.id).hover()
+  await button(page, RELEASE.id, `Archive ${RELEASE.title}`).click()
+  await expect(said.filter({ visible: true })).toHaveText("Archived. View › Show archived lists it.")
+})
+
 test("Unarchive in the menu puts an old session back in the list, where it stays", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)
-  await (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive session" }).click()
+  await (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive", exact: true }).click()
   await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
     `${RELEASE.title}, Done`,
   )
@@ -233,7 +243,7 @@ test("a refused unarchive says so and leaves the row archived, to try again", as
   const server = archiveServer()
   server.state.fail = true
   await open(page, server)
-  await (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive session" }).click()
+  await (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive", exact: true }).click()
   await expect(page.getByText(FAILED)).toBeVisible()
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
   server.state.fail = false
@@ -300,7 +310,7 @@ test("an open menu keeps its action when another window acts first: Unarchive ne
 }) => {
   const server = archiveServer()
   await open(page, server)
-  const item = (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive session" })
+  const item = (await menu(page, RELEASE.id)).getByRole("menuitem", { name: "Unarchive", exact: true })
   await expect(item).toBeVisible()
   server.unarchive(RELEASE.id)
   await expect(row(page, RELEASE.id).locator('[data-component="vxs-tree-row"][data-state="done"]')).toHaveCount(1)
@@ -435,7 +445,8 @@ test("an archived session that works or waits is in Live, says so and can be una
     id: "per_rel",
     sessionID: RELEASE.id,
     permission: "bash",
-    patterns: ["pnpm lint"],
+    // The marker the engine puts before a command after computer use is not for the reader.
+    patterns: ["#after-screen pnpm lint"],
     always: [],
     metadata: {},
   }
@@ -487,7 +498,7 @@ test("the open archived session's menu in the header offers Unarchive", async ({
   server.archive(WARN_ID)
   await expect.poll(() => archivedNames(page)).toEqual([`${WARN}, Archived`, ...SHOWN])
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()
-  await page.getByRole("menuitem", { name: "Unarchive session" }).click()
+  await page.getByRole("menuitem", { name: "Unarchive", exact: true }).click()
   await expect.poll(() => server.writes).toEqual([`unarchive ${WARN_ID}`])
   await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()

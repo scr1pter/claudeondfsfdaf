@@ -1246,10 +1246,27 @@ test("the review cap takes a price, and what is not one is put back", async ({ p
   expect(app.saved[0]).toMatchObject({ connect: { review: { max_cost_usd: 3.5 } } })
 })
 
+test("Escape does not close the screen over a review cap that is being typed", async ({ page }) => {
+  const app = await open(page, { path: "/place/connections", idle: true, review: { max_cost_usd: 5 } })
+  const cap = screen(page).getByRole("textbox", { name: "Review cap in dollars" })
+  await cap.fill("3.5")
+  await page.keyboard.press("Escape")
+  // The step back would come at once; the screen is still there after it could have.
+  await page.waitForTimeout(700)
+  await expect(cap).toHaveValue("3.5")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.saved).toMatchObject([{ connect: { review: { max_cost_usd: 3.5 } } }])
+  // Saved, nothing is lost: Escape leaves.
+  await screen(page).getByRole("button", { name: "Close" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(cap).toHaveCount(0)
+})
+
 test("Run without a session open says what is missing and starts nothing later", async ({ page }) => {
   await open(page, { path: "/place/connections", idle: true })
   await tool(page, "workflow:release-checklist").getByRole("button", { name: /^Run/ }).click()
-  await expect(page.getByText("Main agent unavailable")).toBeVisible()
+  await expect(page.getByText("Open a repository first")).toBeVisible()
+  await expect(page.getByText("A workflow runs in a session. Open one, then press Run again.")).toBeVisible()
   await page.evaluate((event) => {
     const counts = Object.assign(window as unknown as { looks: number; opened: number }, { looks: 0, opened: 0 })
     window.addEventListener(event, () => counts.opened++)

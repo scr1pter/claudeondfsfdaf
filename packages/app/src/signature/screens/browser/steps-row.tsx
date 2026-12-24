@@ -3,6 +3,7 @@ import { Show } from "solid-js"
 import type { BrowserController } from "./controller"
 import { OrbitGlyph } from "./glyphs"
 import type { BrowserStep } from "./steps"
+import { toChat } from "./to-chat"
 
 export function StepRow(props: { browser: BrowserController; step: BrowserStep; index: number }) {
   const t = props.browser.t
@@ -57,8 +58,8 @@ export function StepRow(props: { browser: BrowserController; step: BrowserStep; 
               type="button"
               data-slot="send"
               data-hover
-              title={t("vxs.browser.steps.sendTitle")}
-              onClick={() => props.browser.attach(shot())}
+              {...toChat(props.browser, "step", { title: t("vxs.browser.steps.sendTitle") })}
+              onClick={() => props.browser.attach("step", shot())}
             >
               {t("vxs.browser.steps.send")}
             </button>

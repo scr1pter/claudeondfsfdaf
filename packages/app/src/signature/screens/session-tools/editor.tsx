@@ -9,6 +9,7 @@ import { ResizeHandle } from "@vectordevai/ui/resize-handle"
 import { MonacoCodeEditor, type MonacoAgentCursor } from "@/components/monaco-code-editor"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { provideChat } from "@/signature/composer/ask-on-screen"
 import { useFrameContext } from "@/signature/frame/frame-context"
 import { headerPaddingLeft } from "@/signature/frame/sidebar-store"
 import { LivePill } from "@/signature/header/live-popover"
@@ -29,6 +30,7 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
   const [explorerWidth, setExplorerWidth] = createSignal(EXPLORER.start)
   const [agent, setAgent] = createSignal(true)
   const [agentWidth, setAgentWidth] = createSignal(AGENT.start)
+  provideChat(() => setAgent(true))
   const [jump, setJump] = createSignal<{ path: string; line: number; token: number }>()
   const [route, setRoute] = createSignal<HTMLElement>()
   const [conversation, setConversation] = createSignal<HTMLElement>()

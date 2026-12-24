@@ -1,7 +1,7 @@
 // The sidebar's list of sessions on a server that keeps its own (audit 1: 4, 33, 34, 35, 42 and 47): it comes from
 // every folder of a repository, reaches every session the server has, follows what happens to them elsewhere, and
 // says so when a read fails.
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, minutes, projects, type Scenario } from "../tools/signature-scenarios/base"
 import treeScenario from "../tools/signature-scenarios/sidebar"
@@ -46,6 +46,21 @@ const json = (route: Route, body: unknown, status = 200) =>
     headers: { "access-control-allow-origin": "*" },
     body: JSON.stringify(body),
   })
+
+/**
+ * What waits and what runs in the sample, without its sessions of this repository: its list is served without them. In a
+ * list that an engine sent whole, a session that is not archived is there also when it asks, and "Show N more" counts on
+ * that.
+ */
+function withoutOwn(setup: Scenario, directory: string) {
+  const own = new Set(setup.mock.sessions.flatMap((row) => (row.directory === directory ? [row.id] : [])))
+  return {
+    permissions: (setup.mock.permissions as { sessionID: string }[]).filter((ask) => !own.has(ask.sessionID)),
+    sessionStatus: Object.fromEntries(
+      Object.entries(setup.mock.sessionStatus as Record<string, unknown>).filter(([id]) => !own.has(id)),
+    ),
+  }
+}
 
 /**
  * One repository's sessions as an engine keeps them. It lists a folder's own ones, the last changed first, at most
@@ -98,7 +113,11 @@ function serve(
     change: (setup: Scenario): Scenario => ({
       ...setup,
       storage: { ...setup.storage, ...options.storage },
-      mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...events.splice(0)] },
+      mock: {
+        ...setup.mock,
+        ...withoutOwn(setup, project.directory),
+        events: () => [...(setup.mock.events?.() ?? []), ...events.splice(0)],
+      },
       setup: async (page, baseURL) => {
         await setup.setup?.(page, baseURL)
         await page.route(/\/session(?:\?|$)/, (route) => {
@@ -125,7 +144,9 @@ function serve(
           if (asked(route, "PATCH")) return json(route, update(id, route.request().postDataJSON()))
           if (!asked(route)) return route.fallback()
           const row = find(id)
-          return row ? json(route, row) : json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
+          return row
+            ? json(route, row)
+            : json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
         })
         await page.route(/\/project(?:\?|$)/, async (route) => {
           if (!asked(route)) return route.fallback()
@@ -164,7 +185,10 @@ function serve(
         await page.route(/\/session\/status(?:\?|$)/, (route) => {
           const directory = folder(route)
           if (!directory) return route.fallback()
-          return json(route, Object.fromEntries((options.running?.[directory] ?? []).map((id) => [id, { type: "busy" }])))
+          return json(
+            route,
+            Object.fromEntries((options.running?.[directory] ?? []).map((id) => [id, { type: "busy" }])),
+          )
         })
       },
     }),
@@ -207,7 +231,8 @@ const names = (page: Page, selector: string) =>
 /** This repository's own rows: its sessions' ids start with ses_x_. */
 const listed = (page: Page) =>
   names(page, '[data-vxs-part="tree-host"] [data-vxs-key^="ses_x_"] [data-component="vxs-tree-row"]')
-const inLive = (page: Page) => names(page, '[data-vxs-part="live"] [data-vxs-key^="ses_x_"] [data-component="vxs-tree-row"]')
+const inLive = (page: Page) =>
+  names(page, '[data-vxs-part="live"] [data-vxs-key^="ses_x_"] [data-component="vxs-tree-row"]')
 const pinned = (page: Page) => names(page, '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
 const row = (page: Page, id: string) => page.locator(`[data-vxs-part="tree-host"] [data-vxs-key="${id}"]`)
 /** The line under a repository's rows that opens the rest. */
@@ -254,7 +279,28 @@ test("Show more reads every folder of the repository", async ({ page }) => {
   await expect(more(page)).toHaveText("Show 16 more")
   await more(page).getByRole("button").click()
   await expect.poll(() => listed(page)).toHaveLength(17)
-  await expect(page.getByRole("button", { name: /^Show \d+ (more|sessions)$/ }).filter({ hasText: "16" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /^Show \d+ (more|sessions)$/ }).filter({ hasText: "16" })).toHaveCount(
+    0,
+  )
+})
+
+test("Show more hands the keyboard to the first row it brought", async ({ page }) => {
+  const server = serve([
+    ...many(3, "ses_x_new_", "New", 30),
+    ...many(8, "ses_x_old_", "Older", 3000),
+    ...many(2, "ses_x_tree_", "Worktree", 5000, { directory: WORKTREE }),
+  ])
+  await open(page, server)
+  await expect.poll(() => listed(page)).not.toHaveLength(0)
+  const before = await listed(page)
+  await more(page).getByRole("button").focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(async () => (await listed(page)).length).toBeGreaterThan(before.length)
+  const first = (await listed(page)).find((name) => !before.includes(name))!
+  await expect(page.locator('[data-vxs-part="tree-host"]').getByRole("button", { name: first })).toBeFocused()
+  // The next Tab goes on from there, not from the top of the window.
+  await page.keyboard.press("Tab")
+  await expect(page.locator('[data-vxs-part="tree-host"] :focus')).toHaveCount(1)
 })
 
 test("a row that Show more brought can be renamed and archived", async ({ page }) => {
@@ -382,12 +428,11 @@ test("Show more reaches every one of 250 sessions and gives no number it does no
 })
 
 for (const old of [false, true])
-  test(`archived sessions hide no older one${old ? ", also on a server that cannot leave them out" : ""}`, async ({ page }) => {
+  test(`archived sessions hide no older one${old ? ", also on a server that cannot leave them out" : ""}`, async ({
+    page,
+  }) => {
     const server = serve(
-      [
-        ...many(80, "ses_x_gone_", "Archived", 30).map(archived),
-        ...many(8, "ses_x_old_", "Older", 9000),
-      ],
+      [...many(80, "ses_x_gone_", "Archived", 30).map(archived), ...many(8, "ses_x_old_", "Older", 9000)],
       { old },
     )
     await open(page, server)
@@ -416,6 +461,58 @@ test("Pinned leaves out an archived session and follows one that changes elsewhe
   server.archive("ses_x_pin")
   await expect.poll(() => pinned(page)).toEqual([])
 })
+
+for (const name of ["the folder's route", "the server's route"] as const)
+  test(`Pin in the header of a session opened by ${name}, and in its row, are one pin`, async ({ page }) => {
+    const server = serve([session("ses_x_pin", "Release checklist", 90), session("ses_x_other", "Hover cards", 95)], {
+      storage: { "vector.global.dat:shell.pinned": JSON.stringify({ keys: [] }) },
+    })
+    const byServer = `/server/${base64Encode("http://127.0.0.1:4096")}/session/`
+    const byFolder = `/${base64Encode(codium.directory)}/session/`
+    const [here, there] = name === "the folder's route" ? [byFolder, byServer] : [byServer, byFolder]
+    await open(page, server, `${here}ses_x_pin`)
+    await expect(row(page, "ses_x_pin")).toBeVisible()
+    const header = page.getByRole("button", { name: "More options", exact: true })
+    const dots = row(page, "ses_x_pin").locator('[data-vxs-part="tree-actions"] button').last()
+    const says = async (trigger: Locator, item: "Pin" | "Unpin") => {
+      // A row draws its buttons once it has the focus.
+      if (trigger === dots) await row(page, "ses_x_pin").locator('[data-component="vxs-tree-row"]').focus()
+      await trigger.focus()
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("menuitem", { name: item, exact: true })).toBeVisible()
+      await expect(page.getByRole("menuitem", { name: item === "Pin" ? "Unpin" : "Pin", exact: true })).toHaveCount(0)
+    }
+    const choose = async (trigger: Locator, item: "Pin" | "Unpin") => {
+      await says(trigger, item)
+      await page.getByRole("menuitem", { name: item, exact: true }).focus()
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("menu")).toHaveCount(0)
+    }
+
+    // By keyboard, in the header: the row says so too.
+    await choose(header, "Pin")
+    await expect.poll(() => pinned(page)).toEqual(["Release checklist, Done"])
+    await expect(header).toBeFocused()
+    await says(dots, "Unpin")
+    await page.keyboard.press("Escape")
+
+    // The other kind of route shows the same pin and takes it away.
+    await page.evaluate((path) => {
+      history.pushState(null, "", path)
+      dispatchEvent(new PopStateEvent("popstate"))
+    }, `${there}ses_x_pin`)
+    await expect(row(page, "ses_x_pin").locator('[aria-current="page"]')).toBeVisible()
+    await expect.poll(() => pinned(page)).toEqual(["Release checklist, Done"])
+    await choose(header, "Unpin")
+    await expect.poll(() => pinned(page)).toEqual([])
+
+    // By keyboard in the row, then by mouse in the header.
+    await choose(dots, "Pin")
+    await expect.poll(() => pinned(page)).toEqual(["Release checklist, Done"])
+    await header.click()
+    await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
+    await expect.poll(() => pinned(page)).toEqual([])
+  })
 
 test("a pinned session that is gone is not asked for again with every change", async ({ page }) => {
   const server = serve([session("ses_x_new", "Port the hover cards", 30)], {

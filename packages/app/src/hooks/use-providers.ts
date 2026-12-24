@@ -24,6 +24,13 @@ function connectedProvider(provider: ProviderInfo | undefined): ProviderInfo[] {
   return provider ? [provider] : []
 }
 
+/** The connected providers of a catalog, without the ones Vector never shows. */
+export function connectedProviders(catalog: ReturnType<typeof selectProviderCatalog>) {
+  return catalog.connected
+    .filter((id) => !isHiddenProvider(id, catalog.all.get(id)))
+    .flatMap((id) => connectedProvider(catalog.all.get(id)))
+}
+
 export function useProviders(directory?: Accessor<string | undefined>) {
   const serverSync = useServerSync()
   const params = useParams()
@@ -73,11 +80,7 @@ export function useProviders(directory?: Accessor<string | undefined>) {
         Iterable.filter((p) => !isHiddenProvider(p.id, p)),
         (v) => Array.from(v),
       ),
-    connected: () => {
-      return providers()
-        .connected.filter((id) => !isHiddenProvider(id, providers().all.get(id)))
-        .flatMap((id) => connectedProvider(providers().all.get(id)))
-    },
+    connected: () => connectedProviders(providers()),
     paid: () => {
       const connected = new Set(providers().connected)
       return [

@@ -173,6 +173,12 @@ export type PhoneAlertsAPI = {
   send: (alert: { event: PhoneAlertEvent; title: string; route?: "sessions" | "approvals" }) => Promise<NotifyResult>
 }
 
+/** Which of Codium's 80% usage alerts this computer has sent, kept once for every window (main/usage-alerts.ts). */
+export type UsageAlertsAPI = {
+  claim: (key: string) => Promise<boolean>
+  release: (key: string) => Promise<void>
+}
+
 export type { AgentTeam, TeamCollaborationGraph, TeamLink, TeamMessage, TeamTopology } from "../main/agent-team-model"
 export type { LocalMemoryState } from "../main/local-memory"
 export type { DesktopLocalStatus } from "../main/local-mode"
@@ -632,6 +638,10 @@ export type BrowserAgentLogs = {
   contextId: string
   tabId?: string
   url: string
+  /**
+   * How far a device can be zoomed while the page cannot be scaled, such as with developer tools on it: not at all.
+   */
+  zoom?: { least: number; most: number }
   console: BrowserAgentConsoleEntry[]
   requests: BrowserAgentRequestEntry[]
 }
@@ -690,6 +700,8 @@ export type BrowserAgentInput = {
   milliseconds?: number
   deltaY?: number
   bounds?: BrowserAgentBounds
+  /** setBounds: the page is laid out at a device's size and drawn scaled by `zoom`, in corners this round. */
+  device?: { width: number; height: number; zoom: number; radius: number }
   visible?: boolean
   /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string
@@ -1026,13 +1038,14 @@ export type ElectronAPI = {
     onChange(callback: () => void): () => void
   }
   phoneAlerts: PhoneAlertsAPI
+  usageAlerts: UsageAlertsAPI
   vault: VaultAPI
   ops: OpsAPI
   hosted: HostedAPI
   askHelpAssistant: (input: {
     messages: { role: "user" | "assistant"; content: string }[]
     context: string
-  }) => Promise<{ reply?: string; error?: string }>
+  }) => Promise<{ reply?: string; error?: string; held?: boolean }>
   agentTeams: AgentTeamsAPI
   convertHeic: (bytes: Uint8Array) => Promise<{ data: Uint8Array; mime: string } | { error: string }>
   runtime: RuntimeAPI

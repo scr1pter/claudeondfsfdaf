@@ -13,7 +13,7 @@ import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { ServerConnection, serverName } from "@/context/server"
+import { ServerConnection, serverName, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
@@ -21,6 +21,7 @@ import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { createSessionOwnership } from "@/pages/session/session-ownership"
+import { pinNames } from "@/signature/frame/pinned-store"
 import { useShellPinned } from "@/signature/frame/stores"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
@@ -68,6 +69,7 @@ export function useSessionActions(
   const dialog = useDialog()
   const language = useLanguage()
   const pinned = useShellPinned()
+  const server = useServer()
   const { params } = useSessionKey()
   const serverSDK = useServerSDK()
   const platform = usePlatform()
@@ -242,7 +244,7 @@ export function useSessionActions(
 
   /**
    * Takes a session out of the archive. `restored` runs together with its return to the session list, so a list that
-   * shows it does not draw a moment without it.
+   * shows it does not draw a moment without it. True once the session is back.
    */
   const unarchive = async (sessionID: string, restored?: (session: Session) => void) => {
     // The server can be switched before the answer comes; the session is this one's.
@@ -254,19 +256,27 @@ export function useSessionActions(
       .catch(() => undefined)
     if (!result?.data?.id) {
       showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
-      return
+      return false
     }
     // Another window can archive it again before this answer arrives; its event has been applied by then.
     const now = target.session.get(sessionID)?.time.archived
-    if (now && now !== before) return
+    if (now && now !== before) return false
     const session = result.data
     batch(() => {
       restored?.(session)
       target.session.remember(session)
     })
+    return true
   }
 
-  const pinServer = () => serverKey() ?? "local"
+  // Pinned under any name of the session's server is pinned, and Unpin takes away each of them, so the header, the row
+  // and the sidebar's Pinned group always agree.
+  const pinServers = () => {
+    const key = serverKey()
+    const own = key ? requireServerKey(key) : server.key
+    return pinNames(own, own === server.key)
+  }
+  const isPinned = (sessionID: string) => pinServers().some((name) => pinned.isPinned(name, sessionID))
 
   const canPush = () => ServerConnection.here(platform.platform, serverSDK().server)
   const refusePush = () =>
@@ -298,17 +308,15 @@ export function useSessionActions(
     /** The route of another session in this checkout (the subagent breadcrumb's parent). */
     href,
     open: (sessionID: string) => navigate(href(sessionID)),
-    pinned: (sessionID: string) => pinned.isPinned(pinServer(), sessionID),
+    pinned: isPinned,
     togglePin: (sessionID: string) =>
-      pinned.isPinned(pinServer(), sessionID)
-        ? pinned.unpin(pinServer(), sessionID)
-        : pinned.pin(pinServer(), sessionID),
-    copyLink: (sessionID: string) =>
+      isPinned(sessionID)
+        ? pinServers().forEach((name) => pinned.unpin(name, sessionID))
+        : pinned.pin(serverKey() ?? "local", sessionID),
+    copyLink: (sessionID: string, copied: string) =>
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())
-        .then(() =>
-          showToast({ variant: "success", icon: "circle-check", title: language.t("session.share.copy.copied") }),
-        )
+        .then(() => showToast({ variant: "success", icon: "circle-check", title: copied }))
         .catch((err: unknown) =>
           showToast({ variant: "error", title: language.t("common.requestFailed"), description: errorMessage(err) }),
         ),

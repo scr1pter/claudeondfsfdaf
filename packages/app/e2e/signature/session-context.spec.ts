@@ -156,7 +156,8 @@ test("a compaction that was undone is not one any more", async ({ page }) => {
   await openPane(page, { options: { compacted: 3, undone: 14, measured: {} } })
   await expect(pane(page).getByText("50% of context used")).toBeVisible()
   await expect(pane(page)).not.toContainText("Compacted")
-  // It waits for the undone messages, which it would delete, and not for a reply after the compaction.
+  // Not "Nothing new to summarise yet." either: the button waits for the rolled back messages, as it says.
+  await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
   await expect(compact(page)).toHaveAccessibleDescription("Available when no messages are rolled back.")
 })
 

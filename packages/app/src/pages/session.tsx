@@ -106,7 +106,14 @@ import {
   shouldShowFileTree,
   typingTerminal,
 } from "@/pages/session/helpers"
-import { checkCommitMessage, commitTarget, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
+import {
+  checkCommitMessage,
+  commitTarget,
+  commitWarning,
+  leftOutText,
+  type CommitCheck,
+} from "@/pages/session/commit-check"
+import { readVcsChanges } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -922,25 +929,17 @@ export default function Page() {
       enabled,
       // A change put back from a notice while another page is open marks this out of date, to be read on return.
       refetchOnMount: true,
-      queryFn: mode
-        ? () =>
-            sdk()
-              .client.vcs.diff({ mode })
-              .then((result) => list(result.data))
-              .catch((error) => {
-                console.debug("[session-review] failed to load vcs diff", { mode, error })
-                return []
-              })
-        : skipToken,
+      queryFn: mode ? () => readVcsChanges(() => sdk().client.vcs.diff({ mode }), language.t) : skipToken,
     }
   })
   const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
   const reviewDiffs = () => {
     if (store.changes === "git" || store.changes === "branch")
       // avoids suspense
-      return vcsQuery.isFetched ? (vcsQuery.data ?? []) : []
+      return vcsQuery.isFetched ? (vcsQuery.data?.files ?? []) : []
     return turnDiffs()
   }
+  const reviewProblem = () => (vcsMode() && vcsQuery.isFetched ? vcsQuery.data?.problem : undefined)
   const reviewCount = () => reviewDiffs().length
   const hasReview = () => reviewCount() > 0
   const reviewReady = () => {
@@ -981,6 +980,14 @@ export default function Page() {
         return
       }
       const sha = data.sha ? data.sha.slice(0, 7) : undefined
+      if (data.leftOut?.length) {
+        showToast({
+          variant: "default",
+          title: "Some changes were not committed",
+          description: leftOutText(data.leftOut),
+        })
+        return
+      }
       showToast({
         variant: "success",
         title: `Committed${target(input.from)}`,
@@ -1487,6 +1494,14 @@ export default function Page() {
   const reviewEmpty = (input: { loadingClass: string; emptyClass: string }) => {
     if (store.changes === "git" || store.changes === "branch") {
       if (!reviewReady()) return <div class={input.loadingClass}>{language.t("session.review.loadingChanges")}</div>
+      const problem = reviewProblem()
+      if (problem)
+        return (
+          <div class={input.emptyClass}>
+            <div class="text-14-medium text-text-strong">{language.t("ui.sessionReviewV2.empty.problem.title")}</div>
+            <div class="text-14-regular text-text-weak max-w-md break-words select-text">{problem}</div>
+          </div>
+        )
       return empty(reviewEmptyText())
     }
 
@@ -1511,6 +1526,9 @@ export default function Page() {
       if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
+    // A folder that Vector did not read says so before anything about a plan.
+    const problem = reviewProblem()
+    if (problem) return <SessionReviewEmptyChangesV2 problem={problem} />
     return (
       <PlanChanges sessionID={params.id}>
         <SessionReviewEmptyChangesV2 />

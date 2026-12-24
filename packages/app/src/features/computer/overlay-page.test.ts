@@ -308,7 +308,10 @@ describe("views", () => {
           expect(button).toEqual({ action: "stop", label: "Stop" })
           continue
         }
-        expect(Boolean(button.arm)).toBe(button.action === "allow" || button.action === "resume")
+        // Every button that lets Vector go on, for each can take the place of Take over under a hand on its way there.
+        expect(Boolean(button.arm)).toBe(
+          ["allow", "resume", "continue", "keep-going", "hand-over"].includes(button.action),
+        )
         expect(Boolean(button.clickOnly)).toBe(item.ask?.kind === "sensitive" && view.tone === "ask")
         if (view.tone === "ask" && item.ask) expect(button.requestID).toBe(item.ask.requestID)
         else expect(button.requestID).toBeUndefined()
@@ -793,6 +796,10 @@ describe("page script", () => {
     send(banner({ phase: "handoff", ask: ask("handoff", { requestID: "perm_h" }) }))
     answer = () => Promise.resolve(false)
     click(button("Continue"))
+    await flush()
+    expect(acts).toEqual([])
+    vi.advanceTimersByTime(700)
+    click(button("Continue"))
     expect(button("Continue").disabled).toBe(true)
     await flush()
     expect(button("Continue").disabled).toBe(false)
@@ -812,6 +819,7 @@ describe("page script", () => {
     // Without the preload nothing is sent, and the ask stays answerable.
     Reflect.deleteProperty(window, "computerOverlay")
     send(banner({ phase: "asking", ask: ask("check_in", { requestID: "perm_c" }) }))
+    vi.advanceTimersByTime(700)
     click(button("Keep going"))
     await flush()
     expect(button("Keep going").disabled).toBe(false)

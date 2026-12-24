@@ -53,7 +53,7 @@ beforeAll(async () => {
     ServerConnection: {},
     useServer: () => ({}),
   }))
-  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({}) }))
+  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({}), useOptionalServerSDK: () => undefined }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => ({}) }))
   mock.module("@/context/sync", () => ({ useSync: () => () => ({}) }))
   // On its own, without the row that hides it where there is no room.

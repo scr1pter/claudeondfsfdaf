@@ -1552,6 +1552,7 @@ toolTests.instance("localized Coller uses its observed shortcut for Paste consen
       expect(asks).toHaveLength(1)
       expect(asks[0].metadata).toMatchObject({
         why: "paste",
+        text: "Original copied text beyond a preview Original copied text…",
         targetName: "Coller",
         clipboardHash: createHash("sha256").update(text).digest("hex"),
         target: { scope: "app-menu", menuPath: ["Édition", "Coller"], menuShortcut: ["Command", "v"] },
@@ -2825,6 +2826,26 @@ toolTests.instance("a run that Vector finishes is given back without a word of a
   ),
 )
 
+for (const halted of [false, true])
+  toolTests.instance(`the end of a run is ${halted ? "a stop when the person stopped it" : "no stop by itself"}`, () =>
+    toolCase(({ execute, sessionID, bridge }) =>
+      Effect.gen(function* () {
+        const run = new AbortController()
+        yield* execute({ action: "screenshot", app: "Notes" }, { taskAbort: run.signal })
+        const computer = yield* ComputerSession.Service
+        if (halted) yield* computer.halt(sessionID)
+        // The prompt loop aborts this signal at the end of each run, also of one that is simply done.
+        run.abort()
+        yield* computer.release(sessionID)
+        const release = bridge.calls().find((call) => call.body.command === "release")?.body
+        expect(release).toBeDefined()
+        expect(release && "stopped" in release).toBe(halted)
+        const log = yield* readComputerLog(sessionID)
+        expect(log.records.some((entry) => entry.decision === "stop")).toBe(halted)
+      }),
+    ),
+  )
+
 toolTests.instance("a stop another conversation caused does not end this one's turn", () =>
   toolCase(({ desktop, execute }) =>
     Effect.gen(function* () {
@@ -2879,6 +2900,30 @@ for (const [name, later] of [
           }),
         ),
     )
+
+// Sent while Vector still worked, so it is newer than the answer that the Stop cut off, or there was no answer yet.
+toolTests.instance("a message written before the Stop does not give the computer back", () =>
+  toolCase(({ execute, sessionID, bridge, messages }) =>
+    Effect.gen(function* () {
+      const written = messages.at(-1)!
+      yield* store(written)
+      const computer = yield* ComputerSession.Service
+      yield* computer.halt(sessionID)
+      const refused = yield* execute({ action: "screenshot", app: "Notes" })
+      expect(refused.metadata.code).toBe("stopped")
+      expect(refused.output).toContain("waits until they write here again")
+      expect(bridge.commands()).not.toContain("acquire")
+
+      const again = follow(written, "Go on", {})
+      yield* store(again)
+      const result = yield* execute({ action: "screenshot", app: "Notes" })
+      expect(result.metadata.code).toBeUndefined()
+      expect(bridge.calls().find((call) => call.body.command === "acquire")?.body).toMatchObject({
+        asked: again.info.time.created,
+      })
+    }),
+  ),
+)
 
 // Stop on a phone reaches only the engine, which marks the answer it cut off. Stop at a question leaves its own mark.
 for (const how of ["anywhere", "at a question of Vector Hands"] as const)

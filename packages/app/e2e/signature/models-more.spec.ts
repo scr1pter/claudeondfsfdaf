@@ -5,8 +5,11 @@
 // model-picker/manage-groups.test.ts.
 // Run: bunx playwright test e2e/signature/models-more.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { FREE_MODEL_TRAINING_QUESTION } from "../../src/utils/free-model-policy-notice"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
+import commands from "../tools/signature-scenarios/commands"
 import models, { type ModelsOptions } from "../tools/signature-scenarios/model-picker"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { openSettings } from "../utils/app"
@@ -772,7 +775,107 @@ test("flag on: in a short window the question scrolls and its buttons stay in vi
 const pillOf = (page: Page) => page.locator('[data-action="prompt-local-pill"]')
 const sentOf = (page: Page) => page.getByRole("dialog", { name: "Vector Local, this session", exact: true })
 
-test("flag on: on Vector Local the pill opens what the session sent, over the message box's left edge", async ({
+test("flag on: on Vector Local the place button has a lock and says so, and without it opens its menu", async ({
+  page,
+}) => {
+  await open(page, { local: true, sent: {} })
+  const place = page.locator('[data-vxs-composer="box"] ~ [data-component="vxs-chip-row"] [data-chip="host"]')
+  await expect(place).toHaveAccessibleName(
+    /^This (Mac|computer), Vector Local: your network\. Open it to see what this session sent$/,
+  )
+  await expect(place.locator('[data-slot="lock"]')).toBeVisible()
+  await expect(pillOf(page)).toHaveCount(1)
+  await place.hover()
+  await expect(page.getByRole("tooltip")).toHaveText(/^This (Mac|computer) · Vector Local: your network$/)
+  // In terminal mode it stays: what was sent can be read there too.
+  await editorOf(page).click()
+  await page.keyboard.type("!")
+  await expect(page.locator('[data-component="vxs-chip-row"]')).toHaveAttribute("data-terminal", "")
+  await place.click()
+  await expect(sentOf(page)).toBeVisible()
+
+  await open(page)
+  await expect(place).toHaveAccessibleName(/^This (Mac|computer)$/)
+  await expect(place.locator('[data-slot="lock"]')).toHaveCount(0)
+  await place.click()
+  await expect(page.getByRole("menu", { name: "Host" })).toBeVisible()
+})
+
+/** Vector Local on an app whose plan has the cloud computer. `allow` is read again on each request. */
+async function openCloud(page: Page, route: "session" | "draft", local: { allow: boolean }) {
+  const events: unknown[] = []
+  const inner = commands({ cloud: {} })
+  const scenario = { ...inner, mock: { ...inner.mock, events: () => events.splice(0), eventRetry: 100 } }
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, scenario, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(/\/local(?:\?|$)/, (request) =>
+    request.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: {
+        policy: {
+          ...LocalPolicy.OFF,
+          enabled: true,
+          web: "network",
+          allow: local.allow
+            ? [{ source: "cloud-computer", reason: "Night builds", added_at: 1, added_by: "app" }]
+            : [],
+        },
+        locked: [],
+        log: { directory: "/Users/you/.local/share/vector/local", retain_days: 30 },
+        agent: false,
+        sources: LocalSources.SOURCES,
+      },
+    }),
+  )
+  await page.route(/\/local\/egress\/summary(?:\?|$)/, (request) =>
+    request.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, json: {} }),
+  )
+  await seedSignature(page, { storage: scenario.storage })
+  await page.goto(route === "draft" ? scenario.paths["new-session"] : scenario.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(pillOf(page)).toBeVisible()
+  /** What the engine sends when its policy changed: the app reads it again. */
+  return () => events.push({ directory: "global", payload: { type: "local.updated", properties: {} } })
+}
+
+test("flag on: where Vector Local lets work go to the cloud computer, the place button still offers it", async ({
+  page,
+}) => {
+  const local = { allow: false }
+  await openCloud(page, "session", local)
+  const runOn = page.getByRole("group", { name: "Run on" })
+  await pillOf(page).click()
+  await expect(sentOf(page)).toBeVisible()
+  await expect(runOn).toHaveCount(0)
+  local.allow = true
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await pillOf(page).click()
+  await expect(runOn.getByRole("button", { name: /^This (Mac|computer)$/ })).toHaveAttribute("aria-pressed", "true")
+  await runOn.getByRole("button", { name: "Cloud computer", exact: true }).click()
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" })).toBeVisible()
+})
+
+test("flag on: a new session meant for the cloud computer can come back once Vector Local shuts it", async ({
+  page,
+}) => {
+  const local = { allow: true }
+  const changed = await openCloud(page, "draft", local)
+  const runOn = page.getByRole("group", { name: "Run on" })
+  await pillOf(page).click()
+  await runOn.getByRole("button", { name: "Cloud computer", exact: true }).click()
+  await expect(pillOf(page)).toHaveAccessibleName(/^Cloud computer, Vector Local: your network/)
+  await expect(pillOf(page)).toBeFocused()
+  local.allow = false
+  changed()
+  await pillOf(page).click()
+  await expect(runOn.getByRole("button", { name: "Cloud computer", exact: true })).toBeDisabled()
+  await runOn.getByRole("button", { name: /^This (Mac|computer)$/ }).click()
+  await expect(pillOf(page)).toHaveAccessibleName(/^This (Mac|computer), Vector Local: your network/)
+})
+
+test("flag on: on Vector Local the place button opens what the session sent, over the message box's left edge", async ({
   page,
 }) => {
   await open(page, { local: true, sent: {} })

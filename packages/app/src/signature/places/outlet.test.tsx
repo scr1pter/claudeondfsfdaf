@@ -53,6 +53,7 @@ beforeAll(async () => {
   mock.module("@vectordevai/ui/signature/icon", () => ({ VxsIcon: () => null }))
   mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
   mock.module("../frame/stores", () => ({ useShellSidebar: () => ({ mode: () => "expanded" }) }))
+  mock.module("./part-boundary", () => ({ PartBoundary: (props: { children: unknown }) => props.children }))
   mock.module("../header/live-popover", () => ({ LivePill: () => null }))
   mock.module("../frame/frame-context", () => ({ useFrameContext: () => frame }))
   mock.module("../registry/load.glob", () => ({
@@ -83,8 +84,22 @@ afterAll(() => {
   mock.restore()
 })
 
+/** The router's own way to go somewhere, and the page that is drawn only once the test says so. */
+const route: { navigate?: (path: string) => void; arrive?: () => void } = {}
+function Slow() {
+  const [chat] = solid.createResource(() => new Promise<string>((resolve) => (route.arrive = () => resolve("slow"))))
+  return solid.createComponent(solid.Show, {
+    get when() {
+      return chat()
+    },
+    keyed: true,
+    children: "slow",
+  })
+}
+
 /** A place with a header of its own, as Settings and Vectorscope have it. */
 function Closing() {
+  route.navigate = loaded.router!.useNavigate()
   const leave = loaded.createLeave!(frame, "closing")
   return solid.createComponent(loaded.VxsRouteHeader!, { title: "Closing", closeLabel: "Close", onClose: leave.run })
 }
@@ -115,8 +130,15 @@ function open(address: string) {
       () =>
         solid.createComponent(router.MemoryRouter, {
           history,
+          root: (props) =>
+            solid.createComponent(solid.Suspense, {
+              get children() {
+                return props.children
+              },
+            }),
           get children() {
             return [
+              solid.createComponent(router.Route, { path: "/slow", component: Slow }),
               solid.createComponent(router.Route, { path: "/", component: () => "home" }),
               solid.createComponent(router.Route, { path: "/place/:id/*rest", component: loaded.PlaceOutlet }),
             ]
@@ -157,6 +179,23 @@ test("with the switch off a place goes Home", async () => {
 
 const escape = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
 
+test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
+  setReady(true)
+  // The first test that uses the history: nothing is in it yet.
+  expect(loaded.history!.historyPath()).toBeUndefined()
+  document.body.innerHTML = "<button>Opened it</button>"
+  const opener = document.querySelector("button")!
+  opener.focus()
+  const app = open("/place/closing")
+  await settle()
+  opener.blur()
+  escape()
+  expect(asked).toEqual(["/"])
+  app.go("/")
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  expect(document.activeElement).toBe(opener)
+})
+
 test("Escape presses Close, which leaves once however often it is pressed, past all of the place's pages", async () => {
   setReady(true)
   for (const path of ["/session", "/place/closing/one", "/place/closing/two"]) loaded.history!.followHistory(path)
@@ -167,7 +206,6 @@ test("Escape presses Close, which leaves once however often it is pressed, past 
   expect(asked).toEqual(["common.goBack", "common.goBack"])
   expect(loaded.history!.historyPath()).toBe("/session")
   escape()
-  app.go("/place/closing/one")
   await settle()
   escape()
   app.go("/")
@@ -196,18 +234,36 @@ for (const [place, arrives] of [
     expect(loaded.history!.historyPath()).toBe("/session")
   })
 
-test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
+test("a page of the place that is asked for on the way out stays, and can be closed again", async () => {
   setReady(true)
-  while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
-  document.body.innerHTML = "<button>Opened it</button>"
-  const opener = document.querySelector("button")!
-  opener.focus()
+  for (const path of ["/session", "/place/closing/one"]) loaded.history!.followHistory(path)
+  const app = open("/place/closing/one")
+  await settle()
+  escape()
+  expect(asked).toEqual(["common.goBack"])
+  app.go("/place/closing/two")
+  loaded.history!.followHistory("/place/closing/two")
+  // Longer than a step back is waited for.
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  expect([app.path(), ...asked]).toEqual(["/place/closing/two", "common.goBack"])
+  escape()
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  expect(loaded.history!.historyPath()).toBe("/session")
+})
+
+test("while another page is on its way, Escape does not take a step back in its place", async () => {
+  setReady(true)
+  for (const path of ["/session", "/place/closing"]) loaded.history!.followHistory(path)
   const app = open("/place/closing")
   await settle()
-  opener.blur()
+  route.navigate!("/slow")
+  await settle()
+  expect(app.path()).toBe("/place/closing")
   escape()
-  expect(asked).toEqual(["/"])
-  app.go("/")
-  await new Promise((resolve) => setTimeout(resolve, 80))
-  expect(document.activeElement).toBe(opener)
+  // Longer than a step back is waited for.
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  expect([app.path(), ...asked]).toEqual(["/place/closing"])
+  route.arrive!()
+  await settle()
+  expect([app.path(), app.text(), ...asked]).toEqual(["/slow", "slow"])
 })

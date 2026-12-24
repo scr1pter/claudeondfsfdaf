@@ -17,7 +17,9 @@ import {
 import { createMemo, onMount, Show } from "solid-js"
 import { useSessionActions } from "@/components/session/session-actions"
 import { SDKProvider } from "@/context/sdk"
+import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
+import type { VxsKey } from "../../i18n"
 import { ArchiveGlyph, DotsGlyph, UnarchiveGlyph } from "../tree/glyphs"
 import type { Tree } from "../tree/use-tree"
 
@@ -27,6 +29,8 @@ type Props = {
   title: string
   directory: string
   href?: string
+  /** In the Live strip, whose rows end 5 px before the list's. */
+  strip?: boolean
   anchor: () => HTMLElement | undefined
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -53,8 +57,15 @@ function Actions(props: Props) {
   // Another window can archive or unarchive the session while its menu is open here: the menu keeps the action it
   // opened with, so the row under the pointer never turns into its opposite. Doing either twice changes nothing.
   const offered = createMemo<boolean>((last) => (props.open && last !== undefined ? last : archived()))
-  const archive = () => void props.tree.run(props.id, () => actions.archive(props.id))
-  const unarchive = () => void props.tree.run(props.id, () => actions.unarchive(props.id, props.tree.restorer()))
+  const say = (key: VxsKey) => (done: boolean) => {
+    if (done) showToast({ variant: "success", title: ctx.t(key) })
+  }
+  const archive = () =>
+    void props.tree.run(props.id, () => actions.archive(props.id).then(say("vxs.tree.row.archived")))
+  const unarchive = () =>
+    void props.tree.run(props.id, () =>
+      actions.unarchive(props.id, props.tree.restorer()).then(say("vxs.tree.row.unarchived")),
+    )
   const press = (event: MouseEvent, action: () => void) => {
     if (props.tree.pointed.allows(props.id, event.detail)) action()
   }
@@ -91,7 +102,7 @@ function Actions(props: Props) {
       </Show>
       <VxsMenu
         placement="right-start"
-        gutter={-4}
+        gutter={props.strip ? 1 : -4}
         shift={0}
         flip={false}
         getAnchorRect={() => props.anchor()?.getBoundingClientRect()}
@@ -118,11 +129,8 @@ function Actions(props: Props) {
             {ctx.t("vxs.tree.row.window")}
           </VxsMenuItem>
           <VxsMenuItem onSelect={() => actions.rename(props.id)}>{ctx.t("vxs.tree.row.rename")}</VxsMenuItem>
-          {/* Pinned is what the tree lists: a session pinned on another route of this server reads Unpin here too. */}
-          <VxsMenuItem
-            onSelect={() => (props.tree.isPinned(props.id) ? props.tree.unpin(props.id) : actions.togglePin(props.id))}
-          >
-            {ctx.t(props.tree.isPinned(props.id) ? "vxs.tree.row.unpin" : "vxs.tree.row.pin")}
+          <VxsMenuItem onSelect={() => actions.togglePin(props.id)}>
+            {ctx.t(actions.pinned(props.id) ? "vxs.tree.row.unpin" : "vxs.tree.row.pin")}
           </VxsMenuItem>
           <Show when={!offered()}>
             <VxsMenuItem
@@ -133,7 +141,9 @@ function Actions(props: Props) {
               {ctx.t(props.tree.isUnread(props.id) ? "vxs.tree.row.markRead" : "vxs.tree.row.markUnread")}
             </VxsMenuItem>
           </Show>
-          <VxsMenuItem onSelect={() => void actions.copyLink(props.id)}>{ctx.t("vxs.tree.row.copy")}</VxsMenuItem>
+          <VxsMenuItem onSelect={() => void actions.copyLink(props.id, ctx.t("vxs.tree.row.copied"))}>
+            {ctx.t("vxs.tree.row.copy")}
+          </VxsMenuItem>
           <Show when={offered() || !props.tree.isHelper(props.id)}>
             <VxsMenuSeparator />
             {/* Two rows: one acts once the menu is closed, when `offered` follows the session again. */}

@@ -612,7 +612,8 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="source"] 
 /* Documents: today's Markdown in the board's sizes. */
 html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] {
   box-sizing: border-box;
-  max-width: 560px;
+  /* The board's 560 px are the words alone. */
+  max-width: 608px;
   margin: 0 auto;
   padding: 24px 24px 40px;
   user-select: text;

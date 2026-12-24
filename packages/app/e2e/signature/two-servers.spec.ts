@@ -119,11 +119,19 @@ async function open(
       "/mcp": {},
       "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
       "/local/egress/summary": counters,
-      "/local/recommend": { hardware: { summary: "16 GB of memory" }, roles: {}, summary: "Little is free", label: "" },
-      "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
+      "/local/recommend": {
+        hardware: { summary: "64 GB of memory", kind: "cpu", total: 64, usable: 48 },
+        tier: "cpu",
+        summary: "",
+        label: "",
+        date: "",
+        roles: {},
+        alternatives: [],
+      },
+      "/experimental/capabilities": { backgroundSubagents: false, zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
-      // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time.
-      // A new session has none, so that its setup card still offers the ways to one.
+      // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time. The
+      // setup card of a new session offers ways to get models only where there are none.
       "/provider": said.draft ? { all: [], connected: [], default: {} } : setup.mock.provider,
       ...said.more,
     }
@@ -245,12 +253,12 @@ const desktop = async (page: Page) => {
   )
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
+    // The engine is the app's own there, not an address on this computer, which can be a tunnel.
     const body = (await response.text())
       .replace("void bootstrap()", "Object.assign(platform, __desktop);\nvoid bootstrap()")
-      // Its own engine is no address of the list.
-      .replace(/(const server = \{\s*)type: "http",/, '$1type: "sidecar", variant: "base",')
-    if (!body.includes("__desktop")) throw new Error("entry.tsx no longer starts with bootstrap()")
-    if (!body.includes('variant: "base"')) throw new Error("entry.tsx no longer declares its server object")
+      .replace("servers: [server]", 'servers: [{ ...server, type: "sidecar", variant: "base" }]')
+    if (!body.includes("__desktop") || !body.includes('"sidecar"'))
+      throw new Error("entry.tsx no longer starts with bootstrap() and one server")
     return route.fulfill({ response, body })
   })
 }
@@ -306,7 +314,8 @@ for (const on of [true, false]) {
     page,
   }) => {
     await open(page, { here: "off", box: "on" }, on)
-    await expect(pill(page)).toHaveText("Local on build-box.test")
+    if (on) await expect(pill(page)).toHaveAccessibleName(/^build-box\.test, Vector Local\b/)
+    if (!on) await expect(pill(page)).toHaveText("Local on build-box.test")
     await ask(page)
     await expect(page.getByText(/^(Off in Vector Local|Vector Local is on for build-box.test)/).first()).toBeVisible()
     await expect(page.getByRole("dialog")).toHaveCount(0)

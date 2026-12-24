@@ -398,7 +398,7 @@ export async function compareImages(
     const result = await page.evaluate(pageCompare, {
       board: dataUrl(boardPng),
       app: dataUrl(appPng),
-      masks: [...(options.masks ?? []), ...builtIn],
+      masks: [...(options.masks ?? []).filter((mask) => !mask.words), ...builtIn],
       tolerance: TOLERANCE,
       grow: GROW,
       maxRatio: MAX_RATIO,

@@ -39,6 +39,7 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { displayName } from "@/pages/layout/helpers"
+import { LocalStatusPill } from "@/features/local/status-pill"
 import { showToast } from "@/utils/toast"
 import { ChipMenuRadioItem } from "./chip-menu"
 import type { CloudPlace } from "./cloud-place"
@@ -111,7 +112,10 @@ export function useHomes() {
   }
 }
 
-/** The host this composer runs on. Its menu names it and, in a session, offers the move to a cloud computer. */
+/**
+ * The host this composer runs on. Its menu names it and, in a session, offers the move to a cloud computer. While Vector
+ * Local is on it has a lock, and opens what this session sent (model-picker/sent.tsx).
+ */
 export function HostChip(props: {
   /** Left out where the cloud computer is not offered (an agent's own session). */
   cloud?: CloudPlace
@@ -126,7 +130,9 @@ export function HostChip(props: {
   const chosen = () => props.cloud?.chosen() === true
   const label = () => (chosen() ? language.t("vxs.composer.host.cloud") : host().label)
   const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
-  return (
+  const row = useChipRow()
+  const local = () => (row?.local()?.reader.status()?.policy.enabled ? row.local() : undefined)
+  const menu = () => (
     <VxsMenu placement="top-start" modal={false}>
       <VxsTooltip label={label()} placement="top">
         <VxsMenuTrigger
@@ -173,6 +179,23 @@ export function HostChip(props: {
         </Show>
       </VxsMenuContent>
     </VxsMenu>
+  )
+  return (
+    <Show when={local()} fallback={menu()}>
+      {(local) => (
+        <LocalStatusPill
+          reader={local().reader}
+          sessionID={local().sessionID}
+          sessionTitle={local().sessionTitle}
+          place={{
+            label: label(),
+            here: host().label,
+            glyph: <HostGlyph cloud={chosen() || !host().local} />,
+            cloud: props.cloud,
+          }}
+        />
+      )}
+    </Show>
   )
 }
 

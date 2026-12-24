@@ -200,6 +200,8 @@ import type {
   GlobalHealthResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
+  GlobalZdrErrors,
+  GlobalZdrResponses,
   InstanceDisposeErrors,
   InstanceDisposeResponses,
   LocalCheckErrors,
@@ -2952,6 +2954,18 @@ export class Global extends HeyApiClient {
   }
 
   /**
+   * Get whether zero data retention is on
+   *
+   * Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.
+   */
+  public zdr<ThrowOnError extends boolean = false>(options?: Options<never, ThrowOnError>) {
+    return (options?.client ?? this.client).get<GlobalZdrResponses, GlobalZdrErrors, ThrowOnError>({
+      url: "/global/zdr",
+      ...options,
+    })
+  }
+
+  /**
    * Dispose instance
    *
    * Clean up and dispose all Vector instances, releasing all resources.
@@ -5461,7 +5475,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Add MCP server
    *
-   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.
+   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, only that root session and the subagents that work in its folder can use the server; a subagent in an isolated folder of its own cannot. It is never saved or listed, and ends when it is removed for the session or the engine stops.
    */
   public add<ThrowOnError extends boolean = false>(
     parameters?: {

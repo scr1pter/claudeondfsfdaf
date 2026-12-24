@@ -143,6 +143,7 @@ function mount(shown: Computer.ComputerState) {
             onWatch: () => undefined,
             onOpen: () => undefined,
             onReview: () => undefined,
+            onPress: () => undefined,
           })
         },
       })

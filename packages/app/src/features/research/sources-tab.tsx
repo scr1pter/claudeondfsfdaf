@@ -1,10 +1,13 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import type { Message, MemoryResearchSource, ResearchNote } from "@vectordevai/sdk/v2/client"
 import { ResearchSignals } from "@vectordevai/core/research/signals"
+import { useLocal } from "@/context/local"
 import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useSignature } from "@/signature/flag"
+import { askModel } from "@/features/zdr/ask"
+import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { SignatureSources } from "./signature-sources"
 import { ResearchSourceViewer } from "./source-viewer"
@@ -57,6 +60,7 @@ function LegacySources(props: ResearchSourcesProps) {
   const sdk = useSDK()
   const permission = usePermission()
   const sync = useSync()
+  const local = useLocal()
   const [picked, setPicked] = createSignal<string>()
   const [viewing, setViewing] = createSignal<{ source: string; note?: string }>()
   const research = useResearchRun({ sessionID: () => props.sessionID, runID: picked })
@@ -88,25 +92,32 @@ function LegacySources(props: ResearchSourcesProps) {
     const source = detail()?.sources.find((item) => item.id === current.source)
     return source ? { source, note: current.note } : undefined
   })
+  const [wrapping, setWrapping] = createSignal(false)
   const wrapUp = async () => {
+    const client = sdk().client
     const lead = run()?.session_id ?? props.sessionID
     const last = (sync().data.message?.[lead] ?? []).findLast(
       (message): message is Extract<Message, { role: "user" }> => message.role === "user",
     )
-    if (!(await permission.settle(lead, sdk().directory))) return
-    const result = await sdk()
-      .client.session.promptAsync({
+    setWrapping(true)
+    if (!(await permission.settle(lead, sdk().directory, client))) return void setWrapping(false)
+    await askModel(local.zdr, () =>
+      client.session.promptAsync({
         sessionID: lead,
         agent: AGENT,
         ...(last ? { model: { providerID: last.model.providerID, modelID: last.model.modelID } } : {}),
         ...(last?.model.variant ? { variant: last.model.variant } : {}),
         parts: [{ type: "text", text: WRAP_UP }],
-      })
-      .then(
-        () => true,
-        () => false,
+      }),
+    )
+      .catch((error: unknown) =>
+        showToast({
+          title: "Could not ask for the report",
+          description: formatServerError(error),
+          variant: "error",
+        }),
       )
-    if (!result) showToast({ title: "Could not ask for the report", variant: "error" })
+      .finally(() => setWrapping(false))
   }
 
   // Until the first answers are here the pane says so, and has nothing else. Later reads leave it as it is.
@@ -127,7 +138,13 @@ function LegacySources(props: ResearchSourcesProps) {
             <span data-slot="research-title">Sources</span>
             <span data-component="research-preview-label">{PREVIEW}</span>
             <Show when={run()?.status === "running" && run()?.session_id === props.sessionID}>
-              <button type="button" data-slot="research-button" style={{ "margin-left": "auto" }} onClick={wrapUp}>
+              <button
+                type="button"
+                data-slot="research-button"
+                style={{ "margin-left": "auto" }}
+                disabled={wrapping()}
+                onClick={() => void wrapUp()}
+              >
                 Wrap up
               </button>
             </Show>

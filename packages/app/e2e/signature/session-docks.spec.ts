@@ -11,6 +11,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
 import docks, { QUESTION_ID, questions, TRIED } from "../tools/signature-scenarios/session-docks"
+import { installDoorFixtures } from "./doors-fixture"
 import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
@@ -278,6 +279,23 @@ test("a question minimizes to its text, and Escape dismisses it", async ({ page 
   await expect(app.editor).toBeFocused()
 })
 
+test("Dismiss by keyboard leaves the message box the focus, and a second Enter sends nothing", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const dock = page.getByRole("region", { name: "Question from Vector" })
+  await app.editor.click()
+  await page.keyboard.type("not yet")
+  await armed(page, "1 of 2")
+  await dock.getByRole("button", { name: "Dismiss", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(app.answers).toEqual([{ path: `/question/${QUESTION_ID}/reject`, body: null }])
+  app.replied(QUESTION_ID)
+  await expect(app.editor).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(dock).toHaveCount(0)
+  await expect(app.editor).toHaveText("not yet")
+  expect(app.answers()).toHaveLength(1)
+})
+
 test("the shortcut goes on to the next question and then sends", async ({ page }) => {
   const app = await open(page, { ...busy, question: true })
   const dock = page.getByRole("region", { name: "Question from Vector" })
@@ -422,9 +440,58 @@ test("under a question, a model that zero data retention refuses gets no message
   await expect
     .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
     .toBeLessThan(dock.y)
+  // So does "Workflow started", the wide one.
+  await notice.evaluate((el) =>
+    el.closest('[data-vxs="toast"]')!.firstElementChild!.setAttribute("data-vxs-workflow-started", ""),
+  )
+  await expect
+    .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThan(dock.y)
   await expect(app.editor).toHaveText("Then update the changelog")
   await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
   expect(app.posts).toEqual([])
+})
+
+test("while an ask waits, a notice keeps clear of it, and of a dialog at the top of the window", async ({ page }) => {
+  await installDoorFixtures(page, { toast: true })
+  await open(page, { ...busy, question: true })
+  const question = page.getByRole("region", { name: "Question from Vector" })
+  await expect(question).toBeVisible()
+  await page.evaluate(() => {
+    ;(globalThis as unknown as { showVxsToast(options: Record<string, unknown>): void }).showVxsToast({
+      title: "Update failed",
+      persistent: true,
+    })
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    dialog.style.cssText = "position:fixed;left:400px;right:20px;top:20px;height:240px;z-index:300"
+    document.body.append(dialog)
+  })
+  const box = () => page.locator('[data-vxs="toast"]').evaluate((el) => el.getBoundingClientRect().toJSON())
+  await expect.poll(async () => (await box()).top).toBeGreaterThanOrEqual(260)
+  expect((await box()).bottom).toBeLessThanOrEqual((await question.boundingBox())!.y)
+})
+
+test("a command after computer use is shown once, with the reason it asks", async ({ page }) => {
+  const reason = "This conversation used your computer. Check this command before it runs; text on screen can"
+  const app = await open(page, {
+    ...busy,
+    ask: {
+      permission: "bash",
+      patterns: ["git push", "#after-screen git push"],
+      always: [],
+      metadata: { command: "cd ../site && git push", reason: `${reason} influence the agent.` },
+    },
+  })
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock.locator('[data-slot="command"]')).toHaveText(["cd ../site && git push"])
+  await expect(dock).toContainText(reason)
+  await expect(dock.getByRole("button")).toHaveText(["Deny", "Allow once"])
+  // A screen reader hears the whole command and the reason, and neither says the engine's marker.
+  const said = page.getByRole("alert").filter({ hasText: "cd ../site && git push" })
+  await expect(said).toContainText(reason)
+  await expect(page.getByText("#after-screen")).toHaveCount(0)
+  expect(app.answers()).toEqual([])
 })
 
 for (const item of [

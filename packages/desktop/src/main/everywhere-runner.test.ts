@@ -1,12 +1,14 @@
 import { installFetchGuard } from "../../../web/test/lib/everywhere-fetch-guard"
 import { afterEach, expect, test } from "bun:test"
 import { branchFor } from "@vectordevai/core/everywhere/publish"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { COMPUTER_CAPS, READINESS_FIELDS, READINESS_QUERY, TIMING, createJobId, randomId, type EverywhereJob, type Readiness, type Settle } from "@vectordevai/schema/everywhere"
 import { renderResult } from "@vectordevai/schema/everywhere-policy"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
+import { runsInProgress } from "./background-mode"
 import { createLedger, type RunnerLedger } from "./everywhere-ledger"
 import { createEverywhereJobsClient, createEverywhereRunner, localAllows, WorktreeUnavailable, type RunnerDeps } from "./everywhere-runner"
 import type { RunnerSettings } from "./everywhere-settings"
@@ -85,7 +87,7 @@ function fixture() {
     git: () => git, engine: () => engine, privateRepository: async () => true,
     openPr: async () => { calls.push({ kind: "open-pr" }); return "https://github.com/acme/app/pull/4" }, now: () => time,
     every: (_, work) => { tick = work; return () => { tick = undefined } },
-    localPolicy: () => local,
+    localPolicy: () => local, zdrHold: async () => undefined,
   }
   return { job, ledger, calls, results, deps, engine, git, prompted,
     settings: (value: Partial<RunnerSettings>) => { settings = { ...settings, ...value } },
@@ -522,6 +524,15 @@ test("a GitHub job whose pull request could not be opened settles changes naming
     headSha: "c".repeat(40), files: 1, checks: "skipped" }])
 })
 
+test("a git Vector Local refuses settles failed in words that name no folder of this computer", async () => {
+  const f = fixture()
+  const git: RunnerGit = { ...f.git, stage: async () => { throw new GitGuard.Refused("Vector did not run git here. /fixture/project/.git/commondir") } }
+  await createEverywhereRunner({ ...f.deps, git: () => git }).offer("fixture-offer")
+  expect(f.results).toEqual([{ jid: f.job.jid, lease: f.job.lease.id, outcome: "failed",
+    summary: "Vector Local did not let git run in this repository, so nothing was published. Vector's log on this computer says why." }])
+  expect(f.calls.some((call) => call.kind === "commit" || call.kind === "push")).toBe(false)
+})
+
 test("absence of the safe worktree capability never calls an unsafe engine endpoint", async () => {
   const f = fixture()
   await createEverywhereRunner({ ...f.deps, safeWorktree: undefined }).offer("fixture-offer")
@@ -601,6 +612,71 @@ test("a posting-check error uses fixed summary text and never opens a dialog", a
   }
   await createEverywhereRunner(f.deps).offer("fixture-offer")
   expect(f.results[0]?.summary).toContain("Summary withheld by your posting check")
+})
+
+// ZDR-2: the jobs service stores what a job answers and passes it on, so under zero data retention none of it is the
+// model's: not the reply that settles the job, nor the pull request's summary.
+const ZDR_KEPT = "Zero data retention keeps this job's reply on the computer that ran it."
+for (const reason of ["on", "started", "unknown", "unreadable"] as const) {
+  test(`a job under zero data retention (${reason}) settles with fixed words and never the model's reply`, async () => {
+    const zdrHold: RunnerDeps["zdrHold"] = async () => {
+      if (reason === "unreadable") throw new Error("The engine stopped.")
+      return reason
+    }
+    const summaries: string[] = []
+    const run = async (change: (f: ReturnType<typeof fixture>) => void) => {
+      const f = fixture()
+      change(f)
+      f.engine.summary = async () => { throw new Error("The reply is not read") }
+      await createEverywhereRunner({ ...f.deps, zdrHold, openPr: async (input) => {
+        summaries.push(input.summary)
+        return "https://github.com/acme/app/pull/4"
+      } }).offer("fixture-offer")
+      expect(f.results).toHaveLength(1)
+      return { result: f.results[0]!, ledger: await f.ledger.inspect() }
+    }
+    const published = await run(() => {})
+    expect(published.result).toMatchObject({
+      outcome: "changes", files: 1, prUrl: "https://github.com/acme/app/pull/4",
+      summary: `${ZDR_KEPT} Its changes are on the branch. 1 file changed. Pull request: https://github.com/acme/app/pull/4`,
+    })
+    expect(summaries).toEqual([`${ZDR_KEPT} Its changes are on the branch. 1 file changed.`])
+    expect(published.ledger).toMatchObject({ jobs: [], pending: [] })
+    expect((await run((f) => f.ask())).result).toMatchObject({
+      outcome: "needs-approval", needs: ["external_directory"], summary: `${ZDR_KEPT} It stopped at something only a person can approve.`,
+    })
+    expect((await run((f) => { f.git.stage = async () => ({ held: [], files: 0, diff: "" }) })).result).toMatchObject({
+      outcome: "no-changes", summary: `${ZDR_KEPT} It made no changes.`,
+    })
+    expect((await run((f) => f.settings({ push: false }))).result).toMatchObject({
+      outcome: "held", summary: `${ZDR_KEPT} Its changes stay on that computer. 1 file changed.`,
+    })
+  })
+}
+
+test("zero data retention turned on while a job publishes keeps its reply, and a receipt from before is replayed without it", async () => {
+  const f = fixture()
+  const attempts: Settle[] = []
+  const zdr = { on: false }
+  const asked: (string | undefined)[] = []
+  const deps: RunnerDeps = {
+    ...f.deps,
+    zdrHold: async (session) => { asked.push(session); return zdr.on ? "on" : undefined },
+    jobs: { ...f.deps.jobs, settle: async (result) => { attempts.push(structuredClone(result)); throw new Error("Fixture service unavailable") } },
+  }
+  await createEverywhereRunner(deps).offer("fixture-offer")
+  expect(attempts[0]).toMatchObject({ outcome: "changes", summary: "Fixed retry handling." })
+  expect(new Set(asked)).toEqual(new Set(["ses_everywhere"]))
+  zdr.on = true
+  await createEverywhereRunner({ ...deps, jobs: f.deps.jobs }).recover()
+  expect(f.results).toEqual([{ ...attempts[0]!, summary: `${ZDR_KEPT} Its changes are on the branch. 1 file changed. Pull request: https://github.com/acme/app/pull/4` }])
+  expect((await f.ledger.inspect()).pending).toEqual([])
+
+  const during = fixture()
+  zdr.on = false
+  during.git.push = async () => { zdr.on = true; return true }
+  await createEverywhereRunner({ ...during.deps, zdrHold: deps.zdrHold }).offer("fixture-offer")
+  expect(during.results[0]?.summary).toStartWith(ZDR_KEPT)
 })
 
 test("every approval is rejected and the run cannot publish partial unapproved work", async () => {
@@ -786,10 +862,13 @@ test("a successful heartbeat acknowledgement keeps a live job running past the o
     expect(f.calls.some((call) => call.kind === "abort")).toBe(false)
     expect(f.results).toHaveLength(0)
     expect((await f.ledger.inspect()).jobs).toHaveLength(1)
+    // Background mode counts it, so closing the last window does not end the job.
+    expect(runsInProgress()).toBe(true)
   } finally {
     runner.stop()
     await running
   }
+  expect(runsInProgress()).toBe(false)
   expect(f.results[0]?.outcome).toBe("cancelled")
   expect(f.calls.some((call) => ["commit", "push", "open-pr"].includes(call.kind))).toBe(false)
   expect((await f.ledger.inspect()).jobs).toHaveLength(0)

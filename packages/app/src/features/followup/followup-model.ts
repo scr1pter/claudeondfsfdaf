@@ -18,8 +18,11 @@ export type FollowupClaim = { messageID: string; claimedAt: number }
 
 export type FollowupItem = FollowupDraft & { id: string; claim?: FollowupClaim }
 
-/** Why a queue stopped sending: the last run hit a spend stop, was stopped, or ended in another error. */
-export type PauseReason = "budget" | "aborted" | "error"
+/**
+ * Why a queue stopped sending: the last run hit a spend stop, was stopped, or ended in another error, or it wrote a
+ * plan that waits and that the queued words know nothing of.
+ */
+export type PauseReason = "budget" | "aborted" | "error" | "plan"
 
 export type FollowupQueue = {
   items: FollowupItem[]
@@ -88,6 +91,16 @@ export function lastRunEnded(messages: readonly MessageLike[] | undefined): Last
     return { id: message.id, ended: "error" }
   }
   return { ended: "ok" }
+}
+
+/**
+ * The last run as this item meets it. Words queued for another agent before a plan was written are no go-ahead for it:
+ * while the plan waits they hold the queue until the person resumes it or presses Send now. `plan` is the message that
+ * holds the waiting plan, or the request for it.
+ */
+export function lastRunBefore(item: Pick<FollowupItem, "id" | "agent">, lastRun: LastRun, plan: string | undefined): LastRun {
+  if (lastRun.ended !== "ok" || plan === undefined || item.agent === "plan" || item.id > plan) return lastRun
+  return { ...lastRun, ended: "plan" }
 }
 
 /**
@@ -214,7 +227,7 @@ function parseItem(value: unknown): FollowupItem | undefined {
   return item
 }
 
-const PAUSE_REASONS = new Set<string>(["budget", "aborted", "error"])
+const PAUSE_REASONS = new Set<string>(["budget", "aborted", "error", "plan"])
 
 /** Reads a stored queue, dropping what does not parse. */
 export function parseQueue(value: unknown): FollowupQueue | undefined {

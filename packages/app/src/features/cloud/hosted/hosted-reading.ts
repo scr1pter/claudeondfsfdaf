@@ -5,7 +5,7 @@ import { usePlatform, type HostedPlatform } from "@/context/platform"
 import { useSignature } from "@/signature/flag"
 import { decodeHostedStatus, isLive, type HostedSession, type HostedStatus } from "./hosted-model"
 import type { HostedFailure } from "./hosted-pane-model"
-import type { HostedRequest } from "./hosted-requests"
+import type { HostedRequest, HostedWords } from "./hosted-requests"
 
 export type Answer = Awaited<ReturnType<HostedPlatform["request"]>>
 export const UNREACHABLE: Answer = {
@@ -94,7 +94,8 @@ export function putSession(session: HostedSession) {
 export function useHostedReading(mode: Accessor<"computer" | "kept" | undefined>) {
   const platform = usePlatform()
   const signature = useSignature()
-  const request = async (input: HostedRequest): Promise<Answer> =>
+  /** Everything but a job, whose words are asked about first (`useHostedStart`). */
+  const request = async (input: Exclude<HostedRequest, HostedWords>): Promise<Answer> =>
     platform.hosted ? platform.hosted.request(input).catch(() => UNREACHABLE) : UNREACHABLE
 
   const reader = () => request({ kind: "status" })

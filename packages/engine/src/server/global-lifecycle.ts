@@ -5,10 +5,12 @@ import type { InstanceContext } from "@/project/instance-context"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionStatus } from "@/session/status"
 import { Clock, Deferred, Effect, Option, RcMap } from "effect"
+import { Config } from "@vectordevai/core/config"
 import { Location } from "@vectordevai/core/location"
 import { PtyHold } from "@vectordevai/core/pty/hold"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { LocationServiceMap } from "@vectordevai/core/location-service-map"
+import { SessionV2 } from "@vectordevai/core/session"
 import { Event } from "./event"
 
 export const emitGlobalDisposed = Effect.sync(() =>
@@ -178,5 +180,56 @@ function deferDispose(store: InstanceStore.Interface, ctx: InstanceContext, busy
     Effect.asVoid,
   )
 }
+
+/**
+ * Stops the V2 runner (scheduled and parallel agents) using a repository's settings once its approval is withdrawn. It
+ * keeps its own services for each folder, with the settings they loaded, for an hour after their last use, whether or
+ * not the folder is open here too. Each folder that loaded them trusted closes when no session runs in it, so a turn
+ * and what it asks of the owner end as they started, and the next work there loads without them.
+ */
+export const reloadRevokedLocations = Effect.fn("Server.reloadRevokedLocations")(function* () {
+  const locations = Option.getOrUndefined(yield* Effect.serviceOption(LocationServiceMap.Service))
+  const sessions = Option.getOrUndefined(yield* Effect.serviceOption(SessionV2.Service))
+  if (!locations || !sessions) return
+  const revoked = (ref: Location.Ref) =>
+    Config.Service.use((config) => config.revoked?.() ?? Effect.succeed(false)).pipe(
+      Effect.provide(locations.get(ref)),
+      // One whose settings cannot be read closes too, since it may run the ones no longer trusted.
+      Effect.catchCause(() => Effect.succeed(true)),
+    )
+  const running = (ref: Location.Ref) =>
+    sessions.active.pipe(
+      Effect.flatMap((ids) => Effect.forEach(ids, (id) => sessions.get(id).pipe(Effect.option))),
+      Effect.map((active) =>
+        active.some(
+          (session) =>
+            Option.isSome(session) &&
+            session.value.location.directory === ref.directory &&
+            session.value.location.workspaceID === ref.workspaceID,
+        ),
+      ),
+    )
+  yield* Effect.forEach(
+    yield* RcMap.keys(locations.rcMap),
+    Effect.fnUntraced(function* (ref) {
+      if (!(yield* revoked(ref))) return
+      // It leaves the map as its invalidation starts, so work after this request opens the folder anew.
+      if (!(yield* running(ref)))
+        return yield* locations.invalidate(ref).pipe(Effect.forkDetach({ startImmediately: true }), Effect.asVoid)
+      const key = `${ref.workspaceID ?? ""}\0${ref.directory}`
+      if (closing.has(key)) return
+      closing.add(key)
+      yield* Effect.gen(function* () {
+        while (yield* running(ref)) yield* Effect.sleep("1 second")
+        // Approved again meanwhile, it keeps what it loaded.
+        if (yield* revoked(ref)) yield* locations.invalidate(ref)
+      }).pipe(Effect.ensuring(Effect.sync(() => closing.delete(key))), Effect.forkDetach, Effect.asVoid)
+    }),
+    { discard: true },
+  )
+})
+
+// V2 folders whose close waits on their running sessions, so a second revoke does not wait twice.
+const closing = new Set<string>()
 
 export * as GlobalLifecycle from "./global-lifecycle"
