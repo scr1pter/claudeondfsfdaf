@@ -20,6 +20,8 @@ import { Note, PreviewPill } from "./signature-parts"
 import { useResearchReport } from "./use-research-report"
 
 const FORMATS: readonly ReportFormat[] = ["markdown", "json", "docx", "pdf"]
+/** The shortest time that counts as an answer, not as the second click of a double click. */
+const SECOND_PRESS = 400
 
 /**
  * A finished report in the chat: its title, how many sources it read, its answer, and Open, Export and Forget. The
@@ -40,6 +42,7 @@ export function SignatureReportCard(
   let article: HTMLDivElement | undefined
   let forget: HTMLButtonElement | undefined
   let gone: HTMLDivElement | undefined
+  let asked = 0
   // The card leaves with the button that was pressed, so the line in its place takes the keyboard.
   const [leaving, setLeaving] = createSignal(false)
   createEffect(() => {
@@ -104,7 +107,13 @@ export function SignatureReportCard(
               />
             </div>
           </Show>
-          <div data-slot="actions">
+          <div
+            data-slot="actions"
+            onKeyDown={(event) => {
+              // A held key would press again and again, through the question to an answer.
+              if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault()
+            }}
+          >
             <VxsButton
               size={24}
               aria-label={language.t(
@@ -150,7 +159,10 @@ export function SignatureReportCard(
                   kind="danger"
                   title={language.t("vxs.research.report.forget.tip")}
                   disabled={report.busy()}
-                  onClick={() => setAsking(true)}
+                  onClick={() => {
+                    asked = Date.now()
+                    setAsking(true)
+                  }}
                 >
                   {language.t("vxs.research.report.forget")}
                 </VxsButton>
@@ -174,7 +186,8 @@ export function SignatureReportCard(
                 size={24}
                 kind="danger"
                 disabled={report.busy()}
-                onClick={() => {
+                onClick={(event) => {
+                  if (event.detail > 1 || Date.now() - asked < SECOND_PRESS) return
                   setAsking(false)
                   setLeaving(true)
                   void report.forget()

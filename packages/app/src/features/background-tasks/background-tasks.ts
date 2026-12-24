@@ -2,6 +2,7 @@ import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, 
 import { createStore, produce, reconcile } from "solid-js/store"
 import type { Session } from "@vectordevai/sdk/v2"
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
+import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import type { Task } from "@vectordevai/schema/task"
 import type { Prompt } from "@/context/prompt"
 import type { DirectorySync } from "@/context/sync"
@@ -996,7 +997,9 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
     draft: (agent) => drafts[agent.task?.id ?? agent.sessionID ?? agent.key] ?? "",
     setDraft: (agent, text) => setDrafts(agent.task?.id ?? agent.sessionID ?? agent.key, text),
     capabilities,
-    limits: () => board.limits,
+    limits: () =>
+      board.limits &&
+      CodiumUsage.limits(board.limits, [...board.tasks, ...board.desktop, ...Object.values(board.runs).flat()]),
     shells: () => board.shells,
     interrupted,
     promotable,

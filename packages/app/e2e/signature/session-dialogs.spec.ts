@@ -882,11 +882,18 @@ test("status: the chip says when the server does not answer, and when it does ag
   expect(await color()).toBe(ready)
 })
 
-test("status: an MCP server that failed shows on the chip", async ({ page }) => {
-  await open(page, { mcp: { docs: { status: "failed", error: "Connection refused" } } })
-  const chip = page.getByRole("button", { name: "Status: Ready. An MCP server failed. Server configurations" })
-  await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toHaveCSS("background-color", "rgb(232, 119, 125)")
-})
+for (const issue of [
+  { status: "failed", error: "Connection refused" },
+  { status: "needs_client_registration", error: "Register a client first" },
+])
+  test(`status: an MCP server that ${issue.status.replaceAll("_", " ")} shows on the chip`, async ({ page }) => {
+    await open(page, { mcp: { docs: issue } })
+    const chip = page.getByRole("button", { name: "Status: Ready. An MCP server failed. Server configurations" })
+    await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toHaveCSS(
+      "background-color",
+      "rgb(232, 119, 125)",
+    )
+  })
 
 test("status: a plugin that did not start says so, in a toast and in its tab", async ({ page }) => {
   const message = "Failed to load plugin vector-notify@1.2.0: no default export"

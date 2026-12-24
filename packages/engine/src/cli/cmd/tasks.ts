@@ -491,9 +491,12 @@ function usd(value: number) {
   return `$${value.toFixed(2)}`
 }
 
-/** "5 of 8 running · 2 waiting · 12 of 32 started this request · $3.10 of $25.00 subagent spend" (5.B.10, I9). */
-export function formatLimits(limits: Task.Limits) {
-  const spend = limits.spend
+/**
+ * "5 of 8 running · 2 waiting · 12 of 32 started this request · $3.10 of $25.00 subagent spend" (5.B.10, I9); without
+ * the spend while only Codium works.
+ */
+export function formatLimits(limits: Task.Limits, tasks: readonly Task.Info[]) {
+  const spend = CodiumUsage.limits(limits, tasks).spend
   const amount = !spend
     ? undefined
     : spend.unknownSteps > 0
@@ -515,7 +518,7 @@ export function formatLimits(limits: Task.Limits) {
 
 export function formatTasks(tasks: readonly Task.Info[], options: { limits?: Task.Limits; now?: number } = {}) {
   const now = options.now ?? Date.now()
-  const head = options.limits ? [formatLimits(options.limits)] : []
+  const head = options.limits ? [formatLimits(options.limits, tasks)] : []
   if (!tasks.length) return [...head, "No subagent tasks."].join("\n")
   return [...head, ...tasks.map((task) => taskLines(task, now).join("\n"))].join("\n")
 }

@@ -56,6 +56,36 @@ export function taskText(task: Pick<Task.Info, "usage" | "costKind" | "measuredC
   return [withCodium(tokens, codium), ...(ownCost ? [withCodium(ownCost, codium)] : [])]
 }
 
+const AT_WORK = new Set<Task.Status>(["queued", "running", "waiting_on_user"])
+
+/**
+ * A conversation's limits, without the subagent spend while the request paid nothing in dollars and every agent at work
+ * runs on Codium, whose usage is a share of the month. A workflow run names no model: its agents do when they are
+ * listed too, else what its steps were billed to.
+ */
+export function limits(
+  value: Task.Limits,
+  tasks: readonly Pick<Task.Info, "id" | "status" | "model" | "billing" | "costKind" | "workflow">[],
+): Task.Limits {
+  const spend = value.spend
+  if (!spend || spend.spentUsd > 0 || spend.unknownSteps > 0 || spend.stopped) return value
+  const working = tasks.filter((task) => AT_WORK.has(task.status))
+  const listed = working.length ? working : tasks
+  const agents = listed.filter(
+    (task) =>
+      task.workflow?.role !== "run" ||
+      !listed.some((item) => item.workflow?.role === "agent" && item.workflow.runID === task.id),
+  )
+  const codium = Billing.onlyCodium(
+    agents.map((task) => {
+      if (task.workflow?.role === "run")
+        return { model: Billing.of(task) && task.costKind !== "unknown" ? Billing.CODIUM_PROVIDER_ID : undefined }
+      return { model: task.model?.providerID }
+    }),
+  )
+  return codium ? { ...value, spend: undefined } : value
+}
+
 type BillingMessage = Parameters<typeof Billing.of>[0] & { role?: string }
 export type Aggregate = Parameters<typeof Billing.of>[0] & {
   codiumSteps?: number
