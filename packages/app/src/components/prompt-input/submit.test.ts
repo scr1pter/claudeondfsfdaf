@@ -2559,6 +2559,29 @@ describe("the first send of a draft", () => {
       }
     })
 
+  test("a queued command leaves the comments in the box, as one sent at once does; a queued message takes them", async () => {
+    commands = [{ name: "review" }]
+    params = { id: "session-1" }
+    const queued: Array<{ context: unknown[] }> = []
+    const queue = async (text: string, mode: "normal" | "shell") => {
+      const box = written(text, [comment])
+      await composer({
+        prompt: box,
+        info: () => ({ id: "session-1" }),
+        mode: () => mode,
+        working: () => true,
+        shouldQueue: () => true,
+        onQueue: (draft) => void queued.push(draft),
+      }).handleSubmit(enter)
+      expect(box.text()).toBe("")
+      return box.context.items().map((item) => item.commentID)
+    }
+    expect(await queue("/review the parser", "normal")).toEqual(["c1"])
+    expect(await queue("bun test", "shell")).toEqual(["c1"])
+    expect(await queue("fix this", "normal")).toEqual([])
+    expect(queued.map((draft) => draft.context.length)).toEqual([0, 0, 1])
+  })
+
   test("a first message goes to the session made for it, also when another page is opened meanwhile", async () => {
     search = { draftId: "draft-first" }
     selected = "main"

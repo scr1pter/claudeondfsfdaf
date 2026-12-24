@@ -1849,11 +1849,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !isNewSession &&
       (blockedQueue || (!isPlanMode && queues(input.shouldQueue, { alternate, command: mode === "shell" || slash })))
     ) {
-      if (input.onQueue?.(mode === "shell" ? { ...draft, shell: true } : draft) === false) {
+      // A command carries no comments and no files from the box: they stay there, as when it is sent at once.
+      const queued = mode === "shell" || slash ? { ...draft, context: [] } : draft
+      if (input.onQueue?.(mode === "shell" ? { ...queued, shell: true } : queued) === false) {
         restorePastes(target, "", marks)
         return
       }
-      for (const item of context) submission.target().context.remove(item.key)
+      for (const item of queued.context) submission.target().context.remove(item.key)
       clearInput()
       return true
     }
