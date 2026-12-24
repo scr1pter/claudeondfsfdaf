@@ -272,11 +272,15 @@ export default function scenario(options: AgentDashboardOptions = {}): Scenario 
             configurable: true,
             value: {
               parallelWorkspaces: {
-                // The desktop lists the workspaces of the task that is asked about, and no other's.
-                list: async (scope?: { sourcePath?: string; parentSessionId?: string }) =>
-                  scope?.sourcePath === directory && scope.parentSessionId === parent
-                    ? structuredClone(fake.records)
-                    : [],
+                // As the desktop (listParallelWorkspaces): a task that is named, also as undefined, leaves out all others.
+                list: async (scope: { sourcePath?: string; parentSessionId?: string } = {}) =>
+                  structuredClone(
+                    fake.records.filter(
+                      (item) =>
+                        (!scope.sourcePath || item.sourcePath === scope.sourcePath) &&
+                        (!("parentSessionId" in scope) || item.parentSessionId === scope.parentSessionId),
+                    ),
+                  ),
                 // As the desktop: a refusal throws, and what is removed is gone from the next list.
                 remove: async (id: string) => {
                   fake.calls.push({ method: "remove", id })

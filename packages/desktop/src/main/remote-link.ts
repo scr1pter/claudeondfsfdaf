@@ -100,6 +100,11 @@ const STREAMED = new Set([
   "connect.run.updated",
 ])
 
+/** A plan while it is written (SessionPlan.DRAFT_FIELD), which the phone does not draw. */
+const drafted = (event: EngineEvent) =>
+  event.payload.type === "message.part.delta" &&
+  (event.payload.properties as Record<string, unknown> | undefined)?.field === "draft"
+
 export type RemoteSocket = {
   readonly readyState: number
   binaryType: string
@@ -426,7 +431,7 @@ export function createRemoteLink(deps: LinkDependencies) {
     try {
       for await (const event of deps.engine.events(controller.signal)) {
         turns.observe(event.payload, event.directory)
-        if (state.watching && STREAMED.has(event.payload.type)) await queueEvent(event)
+        if (state.watching && STREAMED.has(event.payload.type) && !drafted(event)) await queueEvent(event)
         if (!state.watching && turns.size === 0) break
       }
     } catch (error) {

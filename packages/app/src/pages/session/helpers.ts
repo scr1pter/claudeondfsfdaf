@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import type { TerminalReveal } from "@/context/terminal"
 import { LEGACY_PANEL_IDS } from "@/signature/registry/panels"
+import { isWindowsRoot } from "@/context/file/path"
 import { same } from "@/utils/same"
 
 const emptyTabs: string[] = []
@@ -284,12 +285,14 @@ export const createSizing = () => {
 
 export type Sizing = ReturnType<typeof createSizing>
 
-/** A file's path inside the repository; the input itself when it is not in it. Windows drives match in either case. */
+/** A file's path inside the repository; the input itself when it is not in it. Windows paths match in either case. */
 export function repositoryPath(directory: string, input: string) {
-  const plain = (path: string) => path.replace(/\\/g, "/").replace(/^[a-z]:/, (drive) => drive.toUpperCase())
-  const root = plain(directory).replace(/\/+$/, "")
+  const windows = isWindowsRoot(directory)
+  const plain = (value: string) => (windows ? value.replace(/\\/g, "/") : value)
   const path = plain(input)
-  if (path === root) return ""
-  if (path.startsWith(`${root}/`)) return path.slice(root.length + 1)
-  return input
+  const root = plain(directory).replace(/\/+$/, "")
+  const same = (a: string, b: string) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b)
+  if (same(path, root)) return ""
+  if (same(path.slice(0, root.length + 1), `${root}/`)) return path.slice(root.length + 1)
+  return path
 }

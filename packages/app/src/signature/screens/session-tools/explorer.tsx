@@ -245,11 +245,14 @@ function Search(props: {
   )
   const [hits] = createResource(
     () => searched() || undefined,
-    (text) =>
-      props.view.search(text).then(
+    (text): Promise<{ found?: SearchHit[] }> =>
+      // One more than is shown tells whether there are more.
+      props.view.search(text, SEARCH_LIMIT + 1).then(
         (found) => ({ found }),
         () => ({ found: undefined }),
       ),
+    // Without a first value even `latest` waits, and the whole session leaves the page during the first search.
+    { initialValue: { found: [] } },
   )
   const groups = createMemo(() => {
     const files = new Map<string, SearchHit[]>()

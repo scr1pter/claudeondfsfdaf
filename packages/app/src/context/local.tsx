@@ -275,12 +275,19 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       },
     }
 
-    const currentSelection = () =>
-      firstModel(
+    const currentSelection = () => {
+      // Until the project's list is there, or when it could not be read, nothing can be checked against it: the saved
+      // choice stays, and nothing else takes its place.
+      if (!sync().data.provider_loaded) {
+        const saved = scope()?.model ?? agent.current()?.model
+        return saved && resolveSelection(saved)
+      }
+      return firstModel(
         () => scope()?.model,
         () => agent.current()?.model,
         fallback,
       )
+    }
     const current = () => {
       const item = currentSelection()
       if (!item) return
@@ -372,9 +379,11 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
        * so the composer can say why it is held.
        */
       selected: currentSelection,
-      /** The model server the engine says the current model's requests go to, when someone hosts it. */
-      hosted: () => {
-        const item = current()
+      /** Whether this draft or session keeps a model of its own: a picked one, or one that came with a picked agent. */
+      picked: () => !!scope()?.model,
+      /** The model server the engine says the current model's requests (or `key`'s) go to, when someone hosts it. */
+      hosted: (key?: ModelKey) => {
+        const item = key ? models.find(key) : current()
         return item ? hostedServer(providers.hosted(), { providerID: item.provider.id, modelID: item.id }) : undefined
       },
       recent,

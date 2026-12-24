@@ -4,6 +4,7 @@ import { cloud } from "./cloud"
 import { codium } from "./codium"
 import { automations } from "./automations"
 import { composer } from "./composer"
+import { conversation } from "./conversation"
 import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
@@ -14,11 +15,13 @@ import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { connections } from "./connections"
 import { plan } from "./plan"
 import { agents } from "./agents"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
+import { modelsMore } from "./models-more"
 import { settings } from "./settings"
 import { settingsPermissions } from "./settings-permissions"
 import { settingsZdr } from "./settings-zdr"
@@ -29,13 +32,13 @@ import { settingsGithub } from "./settings-github"
 import { settingsHands } from "./settings-hands"
 import { settingsLocal } from "./settings-local"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { gettingHelp } from "./getting-help"
 import { workflows } from "./workflows"
 import { settingsUsage } from "./settings-usage"
 import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
-import { hands } from "./hands"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { settingsRemote } from "./settings-remote"
@@ -49,6 +52,7 @@ import { settingsAccessibility } from "./settings-accessibility"
 import { settingsNotifications } from "./settings-notifications"
 import { settingsRoadmap } from "./settings-roadmap"
 import { settingsShortcuts } from "./settings-shortcuts"
+import { hands } from "./hands"
 import { settingsModels } from "./settings-models"
 
 export const signature = {
@@ -56,19 +60,22 @@ export const signature = {
   ...sidebar,
   ...header,
   ...composer,
+  ...conversation,
   ...panels,
   ...tree,
+  ...walkthrough,
+  ...cloud,
   ...sessionDialogs,
+  ...connections,
   ...plan,
   ...research,
   ...agentSession,
   ...agents,
   ...commands,
-  ...cloud,
   ...automations,
   ...editor,
-  ...walkthrough,
   ...models,
+  ...modelsMore,
   ...settings,
   ...settingsPermissions,
   ...settingsZdr,
@@ -77,6 +84,7 @@ export const signature = {
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...gettingHelp,
   ...codium,
   ...workflows,
   ...settingsUsage,
@@ -84,7 +92,6 @@ export const signature = {
   ...settingsEverywhere,
   ...settingsReview,
   ...tasks,
-  ...hands,
   ...workflowReview,
   ...workflowRuns,
   ...settingsRemote,
@@ -102,6 +109,7 @@ export const signature = {
   ...settingsRoadmap,
   ...settingsShortcuts,
   ...onboarding,
+  ...hands,
   ...settingsModels,
 }
 

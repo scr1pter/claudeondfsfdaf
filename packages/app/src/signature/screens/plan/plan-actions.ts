@@ -145,8 +145,9 @@ export function usePlanActions(plan: UsePlan) {
     /** Empties the pane, and stops the run that carries the plan out. Finished work stays. */
     discard: () =>
       once(async () => {
-        // A run that goes on needs its plan: without the stop there is no discard either.
-        if (plan.view().state === "running" && (await composer()?.stop()) === false) {
+        // A run that goes on needs its plan, and one that writes would write another: without the stop there is no
+        // discard either.
+        if (["running", "drafting"].includes(plan.view().state) && (await composer()?.stop()) === false) {
           failed()
           return false
         }

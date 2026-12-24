@@ -43,3 +43,8 @@ export function keyStays(event: KeyboardEvent) {
   }
   return event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")
 }
+
+/** Whether a new shortcut is being recorded, such as the one that stops Hands: then every key is the recorder's. */
+export function recordsKeys(event: KeyboardEvent) {
+  return event.target instanceof Element && event.target.closest('[data-part="recorder"]') !== null
+}
