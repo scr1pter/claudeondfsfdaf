@@ -195,6 +195,59 @@ test("in Settings a search is emptied first, and a longer text is kept wherever 
   await expect(door).toBeFocused()
 })
 
+/** The app loaded anew in a session whose chat does not come before the test says so: the way back to it is slow. */
+async function slow(page: Page) {
+  const { from } = await open(page, { review: true })
+  const chat = Promise.withResolvers<void>()
+  await page.route(new RegExp(`:4096/session/${new URL(from).pathname.split("/").at(-1)}/message`), async (route) => {
+    await chat.promise
+    await route.fallback()
+  })
+  await page.goto(from)
+  await expect(verb(page, "Vectorscope")).toBeVisible({ timeout: 30_000 })
+  return { from, arrive: () => chat.resolve() }
+}
+
+for (const [id, name] of [
+  ["vectorscope", "Vectorscope"],
+  ["settings", "Settings"],
+] as const)
+  test(`${name}: Back, and then Escape before the session is there, goes no page further`, async ({ page }) => {
+    const { from, arrive } = await slow(page)
+    const door = page.locator("[data-vxs-sidebar]").getByRole("button", { name: new RegExp(`^${name}`) })
+    await door.click()
+    await expect(place(page, id)).toBeVisible()
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
+    await expect(place(page, id)).toBeVisible()
+    await page.keyboard.press("Escape")
+    await page.waitForTimeout(700)
+    arrive()
+    await expect(place(page, id)).toHaveCount(0)
+    expect(page.url()).toBe(from)
+  })
+
+test("Settings opened again while the way back is slow: it stays, and closes to the session after that", async ({
+  page,
+}) => {
+  const { from, arrive } = await slow(page)
+  const door = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true })
+  const settings = place(page, "settings")
+  await door.click()
+  await settings.getByRole("button", { name: "Notifications", exact: true }).click()
+  await expect(page).toHaveURL(/notifications$/)
+  await settings.getByRole("button", { name: "Close settings" }).click()
+  await door.click()
+  await page.waitForTimeout(1_000)
+  // The router lands on the last address asked for once the session it left has answered.
+  arrive()
+  await expect(settings.getByRole("button", { name: "Close settings" })).toBeVisible()
+  await page.waitForTimeout(700)
+  await expect(page).toHaveURL(/\/place\/settings$/)
+  await settings.getByRole("button", { name: "Close settings" }).click()
+  await expect(settings).toHaveCount(0)
+  expect(page.url()).toBe(from)
+})
+
 test("in Artifacts the words of the filter do not keep the place open", async ({ page }) => {
   const setup = artifacts()
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")

@@ -4,8 +4,8 @@
 // opened by its address has nothing before it: Home. A step that goes nowhere ends at Home too, or the closed page
 // would stay on screen; one still on its way (a slow page, a busy computer) is waited for. Until the place is gone it is
 // asked to leave once, however often Escape is pressed.
-import { useIsRouting } from "@solidjs/router"
-import { createSignal, onCleanup } from "solid-js"
+import { useIsRouting, useLocation } from "@solidjs/router"
+import { createEffect, createSignal, on, onCleanup } from "solid-js"
 import type { FrameContext } from "../registry/context"
 import { parsePlacePath } from "../registry/places"
 import { canBack, historyBack, historyPath, lastPathWhere } from "../sidebar/top/history"
@@ -21,6 +21,7 @@ export function createLeave(
   own = (path: string) => parsePlacePath(path.replace(/[?#].*/, ""))?.id === id,
 ) {
   const opener = document.activeElement
+  const location = useLocation()
   const routing = useIsRouting()
   const [leaving, setLeaving] = createSignal(false)
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
@@ -29,18 +30,34 @@ export function createLeave(
     if (!routing()) return home()
     stuck.timer = setTimeout(arrive, 100)
   }
+  const wait = () => (stuck.timer = setTimeout(arrive, 500))
   onCleanup(() => {
     clearTimeout(stuck.timer)
     if (leaving()) returnFocus(opener)
   })
+  // The way back can take a while. A page of this place that comes up meanwhile was asked for by the person: it stays.
+  createEffect(
+    on(
+      () => location.pathname + location.search + location.hash,
+      (path) => {
+        if (!leaving() || !own(path)) return
+        clearTimeout(stuck.timer)
+        setLeaving(false)
+      },
+      { defer: true },
+    ),
+  )
   return {
     /** From the click until the place is gone. */
     leaving,
     run() {
       if (leaving()) return
       setLeaving(true)
+      // Back was pressed before, and the page it leads to is still on its way: that is the way out already.
+      const at = historyPath()
+      if (at !== undefined && !own(at)) return void wait()
       if (!lastPathWhere((path) => !own(path))) return home()
-      stuck.timer = setTimeout(arrive, 500)
+      wait()
       historyBack(ctx.trigger)
       while (canBack() && own(historyPath() ?? "")) historyBack(ctx.trigger)
     },

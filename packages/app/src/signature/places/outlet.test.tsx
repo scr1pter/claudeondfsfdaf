@@ -138,28 +138,10 @@ test("with the switch off a place goes Home", async () => {
 
 const escape = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
 
-test("Escape presses Close, which leaves once however often it is pressed, past all of the place's pages", async () => {
-  setReady(true)
-  for (const path of ["/session", "/place/closing/one", "/place/closing/two"]) loaded.history!.followHistory(path)
-  const app = open("/place/closing/two")
-  await settle()
-  escape()
-  // Both pages of the place at once, before either could land: what follows the address then sees one way back.
-  expect(asked).toEqual(["common.goBack", "common.goBack"])
-  expect(loaded.history!.historyPath()).toBe("/session")
-  escape()
-  app.go("/place/closing/one")
-  await settle()
-  escape()
-  app.go("/")
-  await settle()
-  escape()
-  expect(asked).toEqual(["common.goBack", "common.goBack"])
-})
-
 test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
   setReady(true)
-  while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
+  // The first test that uses the history: nothing is in it yet.
+  expect(loaded.history!.historyPath()).toBeUndefined()
   document.body.innerHTML = "<button>Opened it</button>"
   const opener = document.querySelector("button")!
   opener.focus()
@@ -171,4 +153,50 @@ test("opened by its address, Escape goes Home, and gives the focus back once the
   app.go("/")
   await new Promise((resolve) => setTimeout(resolve, 80))
   expect(document.activeElement).toBe(opener)
+})
+
+test("Escape presses Close, which leaves once however often it is pressed, past all of the place's pages", async () => {
+  setReady(true)
+  for (const path of ["/session", "/place/closing/one", "/place/closing/two"]) loaded.history!.followHistory(path)
+  const app = open("/place/closing/two")
+  await settle()
+  escape()
+  // Both pages of the place at once, before either could land: what follows the address then sees one way back.
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  expect(loaded.history!.historyPath()).toBe("/session")
+  escape()
+  await settle()
+  escape()
+  app.go("/")
+  await settle()
+  escape()
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+})
+
+test("a page of the place that is asked for on the way out stays, and can be closed again", async () => {
+  setReady(true)
+  for (const path of ["/session", "/place/closing/one"]) loaded.history!.followHistory(path)
+  const app = open("/place/closing/one")
+  await settle()
+  escape()
+  expect(asked).toEqual(["common.goBack"])
+  app.go("/place/closing/two")
+  loaded.history!.followHistory("/place/closing/two")
+  // Longer than a step back is waited for.
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  expect([app.path(), ...asked]).toEqual(["/place/closing/two", "common.goBack"])
+  escape()
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  expect(loaded.history!.historyPath()).toBe("/session")
+})
+
+test("after Back, while the page before is still on its way, Escape takes no step more", async () => {
+  setReady(true)
+  for (const path of ["/first", "/session", "/place/closing"]) loaded.history!.followHistory(path)
+  open("/place/closing")
+  await settle()
+  loaded.history!.historyBack(() => {})
+  escape()
+  expect(asked).toEqual([])
+  expect(loaded.history!.historyPath()).toBe("/session")
 })
