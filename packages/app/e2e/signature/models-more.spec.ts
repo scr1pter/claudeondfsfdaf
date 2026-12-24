@@ -766,17 +766,17 @@ for (const link of ["What Vector sent", "What Vector Local covers"])
 
 test("flag on: Settings opens the settings of Vector Local, by mouse and by keyboard", async ({ page }) => {
   await open(page, { local: true, sent: {} })
-  const settings = page.locator(".settings-v2-dialog")
-  const tab = settings.getByRole("tab", { name: "Vector Local", exact: true })
+  const settings = page.locator('[data-vxs-settings="root"]')
+  const title = settings.getByRole("heading", { level: 1, name: "Vector Local", exact: true })
   await pillOf(page).click()
   await sentOf(page).getByRole("button", { name: "Settings", exact: true }).click()
-  await expect(tab).toHaveAttribute("aria-selected", "true")
+  await expect(title).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(settings).toHaveCount(0)
   await pillOf(page).focus()
   await page.keyboard.press("Enter")
   await sentOf(page).getByRole("button", { name: "Settings", exact: true }).press("Enter")
-  await expect(tab).toHaveAttribute("aria-selected", "true")
+  await expect(title).toBeVisible()
 })
 
 test("flag on: Enter held on the pill opens the popover and presses nothing in it", async ({ page }) => {
