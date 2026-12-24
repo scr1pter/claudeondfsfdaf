@@ -1746,6 +1746,41 @@ describe("queued follow-up submission", () => {
     if (scenario.plan && scenario.queued) expect(queued[0]).toMatchObject({ agent: "plan" })
   })
 
+  // The engine refuses a terminal command during a run, also while that run waits for an answer.
+  test.each([
+    { name: "waits while the turn runs", working: true, queued: 1, shell: 0 },
+    { name: "runs at once between turns, under a helper's question", working: false, queued: 0, shell: 1 },
+  ])("a terminal command typed under a question $name", async (scenario) => {
+    params = { id: "session-1" }
+    const queued: unknown[] = []
+    const submit = createPromptSubmit({
+      prompt,
+      info: () => ({ id: "session-1" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "shell",
+      working: () => scenario.working,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      shouldQueue: () => false,
+      queueWhileBlocked: () => true,
+      onQueue: (draft) => {
+        queued.push(draft)
+      },
+    })
+    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(queued).toHaveLength(scenario.queued)
+    expect(sentShell).toHaveLength(scenario.shell)
+    if (scenario.queued) expect(queued[0]).toMatchObject({ shell: true })
+  })
+
   test("keeps the draft intact when the task queue rejects it", async () => {
     params = { id: "session-1" }
     const queued: unknown[] = []

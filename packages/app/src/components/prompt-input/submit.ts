@@ -1841,8 +1841,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
-    // The engine refuses a shell command while a plan waits, so one typed there waits in the queue as well.
-    const blockedQueue = (mode === "normal" || input.plan?.waiting()) && input.queueWhileBlocked?.()
+    // The engine refuses a shell command during a run and while a plan waits, so one typed there waits in the queue too.
+    const blockedQueue = (mode === "normal" || busy || input.plan?.waiting()) && input.queueWhileBlocked?.()
     // A plan's button never waits in the queue: the plan would still offer it, and a second press would add another.
     if (
       !prepared &&
