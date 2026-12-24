@@ -4568,6 +4568,17 @@ export function SessionSidePanel(props: {
     layout.fileTree.setTab(value)
   }
 
+  // The editor fills the window and has no chip. Left among the tabs behind another pane, it came up when that pane
+  // closed, and stayed active behind the closed panel, to come up at its next opening.
+  createEffect(() => {
+    if (tabs().active() !== "codespace" && tabs().all().includes("codespace")) tabs().close("codespace")
+  })
+  createEffect(
+    on([sessionKey, layout.ready], () => {
+      if (!view().reviewPanel.opened() && tabs().active() === "codespace") tabs().close("codespace")
+    }),
+  )
+
   const closePanel = () => {
     view().reviewPanel.close()
     layout.fileTree.close()

@@ -661,6 +661,23 @@ test("Escape in the Tasks pane closes that pane, not Changes beside it", async (
   await expect(panel).toHaveAttribute("aria-hidden", "false")
 })
 
+test("closing a pane opened over the editor shows the pane beside it, not the editor again", async ({ page }) => {
+  await open(page, { busy: false })
+  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(strip.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true")
+  await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
+  await expect(editor(page)).toBeVisible()
+  await page.evaluate(
+    (sessionID) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail: { sessionID } })),
+    WARN_ID,
+  )
+  await expect(strip.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true")
+  await strip.getByRole("button", { name: "Close Sources" }).click()
+  await expect(strip.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true")
+  await expect(editor(page)).toHaveCount(0)
+})
+
 test("the Panels menu still counts the changed files once the panel is closed again", async ({ page }) => {
   await open(page, { busy: false })
   const panel = page.locator("#review-panel")
