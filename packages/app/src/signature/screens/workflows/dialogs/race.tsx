@@ -125,6 +125,7 @@ export function RaceDialog(props: RaceProps) {
               value={race.state[lane.key]}
               disabled={working()}
               host={host()}
+              started={props.started}
               pick={(ref) => edit(lane.key, ref)}
             />
           )}
@@ -163,6 +164,7 @@ function Lane(props: {
   value: string
   disabled: boolean
   host: HTMLElement | undefined
+  started: RaceProps["started"]
   pick: (ref: string) => void
 }) {
   const language = useLanguage()
@@ -188,6 +190,7 @@ function Lane(props: {
           visible: () => true,
           current: () => modelName.find(props.value),
           set: (key) => key && props.pick(`${key.providerID}/${key.modelID}`),
+          started: props.started,
         }}
         portalMount={props.host}
         overlayZIndex={1}

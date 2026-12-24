@@ -714,6 +714,13 @@ test("race: zero data retention keeps its models out, and an agreement opens ove
   await expect(lane(page, "First lane")).toBeFocused()
 })
 
+test("race: for a chat that began under zero data retention the lanes keep to it once it is off", async ({ page }) => {
+  await open(page, { zdr: true, zdrStarted: true })
+  await openRace(page)
+  await lane(page, "First lane").click()
+  await expect(models(page).getByRole("button", { name: "Not zero data retention (2)" })).toBeVisible()
+})
+
 test("race: a model hidden in Manage models can still be chosen", async ({ page }) => {
   await open(
     page,
