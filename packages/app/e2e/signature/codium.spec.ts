@@ -736,6 +736,34 @@ test("cancel, once, and the keyboard stays in the list", async ({ page }) => {
   await expect(link(page)).toBeFocused()
 })
 
+for (const on of [true, false])
+  test(`one job's action holds up no other job, and its refusal stays${on ? "" : ", with the redesign off"}`, async ({
+    page,
+  }) => {
+    await open(
+      page,
+      { refuse: { "approve-job": { status: 409, message: "Vector is busy with this job. Try again shortly." } } },
+      { on },
+    )
+    await link(page).click()
+    const list = page.getByRole("dialog")
+    const slow = (kinds: string[]) =>
+      page.evaluate((kinds) => void ((window as unknown as CodiumWindow).__cloud.waits = kinds), kinds)
+    const approve = list.getByRole("button", { name: "Approve: open the pull request" })
+    await slow(["approve-job", "cancel-job"])
+    await approve.click()
+    await list.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect.poll(async () => (await calls(page, "cancel-job")).map((call) => call.id)).toEqual([QUEUED_JOB])
+    // Its own buttons still wait.
+    await approve.click({ force: true })
+    expect(await calls(page, "approve-job")).toHaveLength(1)
+    await slow(["cancel-job"])
+    await expect(list).toContainText("Vector is busy with this job. Try again shortly.")
+    await slow([])
+    await expect(list).toContainText("Cancelled")
+    await expect(list).toContainText("Vector is busy with this job. Try again shortly.")
+  })
+
 test("a report returns to this conversation, and its pull request opens on approval", async ({ page }) => {
   await open(page)
   await link(page).click()
