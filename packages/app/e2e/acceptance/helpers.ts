@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
-import { settingsAt, signature } from "../utils/app"
+import { readPermission, settingsAt, signature } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
 import { lastUserText, type Hit, type Reply } from "./model-server"
@@ -430,7 +430,7 @@ export async function waitForIdle(page: Page) {
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
   const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
-  await expect(dock).toBeVisible()
+  await readPermission(page)
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
   await dock.getByRole("button", { name: label, exact: true }).click()
   await expect(dock).toBeHidden()

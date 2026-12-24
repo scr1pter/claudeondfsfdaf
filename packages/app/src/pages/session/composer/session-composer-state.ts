@@ -119,9 +119,14 @@ export function createSessionComposerController(options?: { closeMs?: number | (
         })
     }
 
+    // Answered already: the engine's word that the question is settled is on its way.
+    if (store.accepted === perm.id) return
     setStore("responding", perm.id)
     sdk()
       .client.permission.respond({ sessionID: perm.sessionID, permissionID: perm.id, response })
+      .then(() => {
+        if (permissionRequest()?.id === perm.id) setStore("accepted", perm.id)
+      })
       .catch((err: unknown) => {
         const description = err instanceof Error ? err.message : String(err)
         showToast({ title: language.t("common.requestFailed"), description })

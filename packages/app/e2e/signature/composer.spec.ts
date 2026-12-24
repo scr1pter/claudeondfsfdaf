@@ -16,6 +16,7 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import scenario from "../tools/signature-scenarios/header"
 import searchScenario from "../tools/signature-scenarios/search"
 import { installScenario, NOW, type Scenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
+import { readPermission } from "../utils/app"
 import { editorBox, openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
@@ -379,6 +380,7 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   const reply = page.waitForRequest(
     (request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith(`/permissions/${ask.id}`),
   )
+  await readPermission(page)
   await page.keyboard.press("Enter")
   expect((await reply).postDataJSON()).toEqual({ response: "once" })
   answered = true

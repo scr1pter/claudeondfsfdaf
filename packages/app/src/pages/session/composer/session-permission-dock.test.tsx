@@ -401,6 +401,11 @@ function controllerContexts(request = app()) {
   }
 }
 
+/** Lets the engine's answer to a decide() arrive. */
+async function settled() {
+  for (const _ of Array.from({ length: 10 })) await Promise.resolve()
+}
+
 function controller(request = app()) {
   contexts = controllerContexts(request)
   return solid.createRoot((dispose) => {
@@ -564,6 +569,24 @@ describe("Hands permission controller", () => {
     await Promise.resolve()
     expect(view.legacy).toHaveBeenCalledWith({ sessionID: "session", permissionID: "ordinary", response: "once" })
     expect(view.modern).not.toHaveBeenCalled()
+  })
+
+  test("an answered question takes no second answer, the next one takes its own", async () => {
+    const bash = (id: string) => ({ ...app(id), permission: "bash" })
+    const view = controller(bash("first"))
+    view.state.decide("once", "first")
+    await settled()
+    // The engine has the answer; its word that the question is settled is still on its way.
+    view.state.decide("always", "first")
+    expect(view.legacy).toHaveBeenCalledTimes(1)
+
+    view.setData("permission", "session", [bash("second")])
+    view.state.decide("reject", "second")
+    expect(view.legacy).toHaveBeenLastCalledWith({
+      sessionID: "session",
+      permissionID: "second",
+      response: "reject",
+    })
   })
 
   test("another tool's computer_ permission blocks the composer and answers like any ordinary ask", async () => {

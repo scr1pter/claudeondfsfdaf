@@ -41,6 +41,7 @@ import {
 import { useSignature } from "@/signature/flag"
 import { PlanDock } from "@/signature/screens/plan/plan-dock"
 import { shownPlan } from "@/signature/screens/plan/plan-shown"
+import { createAnswerGuard } from "./answer-guard"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -228,7 +229,10 @@ export function SessionComposerRegion(props: {
         <Show when={controller.state.permissionRequest()?.id} keyed>
           {(requestID) => {
             const request = () => controller.state.permissionRequest()!
+            const early = createAnswerGuard()
             const decide = (response: "once" | "always" | "reject") => {
+              // Vector Hands' question keeps a delay of its own.
+              if (!PermissionPolicy.handsAsk(request().permission) && early()) return
               controller.onResponseSubmit()
               return controller.state.decide(response, requestID)
             }
