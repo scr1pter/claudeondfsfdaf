@@ -35,7 +35,7 @@ On a real Mac and on a real Windows 11 PC (22H2 or later), with a bright wallpap
 3. Reduce transparency (Mac: Accessibility, Display. Windows: Colours, Transparency effects) on and off, then click the window: solid, then see-through. The same with Increase contrast or a contrast theme.
 4. Mac: open the Browser panel, load a page, open and close a menu over it, switch sessions, close the panel. The page never disappears; the sidebar is solid for as long and returns. The same with the cloud computer's screen.
 5. Full screen and back, also with the switch changed in between: the traffic lights stand in the middle of the 44 px header, 16 px from the left.
-6. Click another app: the sidebar stays calm when the window is inactive. Minimise, hide and bring back.
+6. Click another app: the sidebar stays calm when the window is inactive. Minimise, hide and bring back. On Windows also maximise, snap to one half and restore: the sidebar keeps its tint and no caption bar appears.
 7. The new design's switch off and on, twice quickly: no white or black flash, today's window with the lights at their old place, then the new one again. Two windows at once.
 8. Quit and start again: no flash at the start. Zoom in and out: on Windows the caption buttons grow with the header.
 9. The inset frame, the slim rail and the hidden sidebar.
