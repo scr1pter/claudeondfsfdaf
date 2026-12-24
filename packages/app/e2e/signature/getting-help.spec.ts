@@ -282,7 +282,8 @@ test.describe("Getting started", () => {
     await open(page)
     await moreButton(page).focus()
     await page.keyboard.press("Enter")
-    await expect(page.getByRole("menu")).toBeVisible()
+    // An open menu takes the focus a moment after it is drawn.
+    await expect(page.getByRole("menuitem").first()).toBeFocused()
     await page.keyboard.press("End")
     await expect(page.getByRole("menuitem", { name: /^Getting started/ })).toBeFocused()
     await page.keyboard.press("Enter")
