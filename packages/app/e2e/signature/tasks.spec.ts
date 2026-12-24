@@ -243,8 +243,14 @@ test("flag on: Ask the agent on a finding stays in this conversation while a que
     .getByRole("article", { name: /^Vectorscope finding/ })
     .getByRole("button", { name: "Ask the agent" })
     .click()
-  // It waits behind the question, as a typed message does.
+  // In the box, to be read and sent; then it waits behind the question, as every message does.
+  const dock = page.locator('[data-component="session-prompt-dock"]')
+  const box = dock.locator('[contenteditable="true"]').last()
+  await expect(box).toContainText("Vectorscope found a problem")
+  await expect(page.getByRole("button", { name: "Steer" })).toHaveCount(0)
+  await dock.locator('[data-action="prompt-submit"]').last().click()
   await expect(page.getByRole("button", { name: "Steer" })).toBeVisible()
+  await expect(box).toHaveText("")
   await expect(page.locator("#main-content, main").first()).toContainText("Vectorscope found a problem")
   await expect(page).toHaveURL(/ses_warn/)
   expect(made).toEqual([])
@@ -522,12 +528,35 @@ test("flag on: Details shows what a subagent did, in a phase and on an interrupt
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
+test("flag on: a phase and a helper on its own say how many tokens each helper on an own key used", async ({
+  page,
+}) => {
+  const pane = await open(page, { tokens: { ses_scope_88: 24_300, ses_scope_97: 910, ses_sub: 1_250_000 } })
+  const used = (name: string) =>
+    pane
+      .getByRole("row")
+      .filter({ has: page.getByRole("button", { name }) })
+      .getByRole("cell")
+      .nth(2)
+  await expect(pane.getByRole("table")).toHaveCount(0)
+  await pane.getByRole("button", { name: /^Double-check 1\/2/ }).click()
+  const phase = pane.getByRole("table", { name: "Agents in Double-check" })
+  await expect(phase.getByRole("columnheader").nth(2)).toHaveText("Tokens")
+  await expect(used("Open Verify review.render.ts:88")).toHaveText("24.3k")
+  await expect(used("Open Verify review.render.ts:97")).toHaveText("910")
+  await pane.getByRole("button", { name: "Show details of List every place that renders evidence" }).click()
+  await expect(used("Open List every place that renders evidence")).toHaveText("1.25M")
+  // Codium is counted in percent only, so a helper on it shows no tokens.
+  await pane.getByRole("button", { name: "Show details of Swarm worker 3" }).click()
+  await expect(used("Open Swarm worker 3")).toHaveText("Codium")
+})
+
 test("flag on: the Morning line opens its jobs", async ({ page }) => {
   const pane = await open(page, { cloud: "working" })
   await pane.getByRole("button", { name: /^Done by Morning/ }).click()
   const jobs = page.getByRole("dialog")
   await expect(jobs).toContainText("Upgrade the site’s framework on vectordev.ai")
-  // The list stays open over the message box, so the button keeps the keyboard, and a second Enter sends nothing.
+  // The list stays open over the message box and keeps the keyboard, and a second Enter sends nothing.
   const sent: string[] = []
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().includes("/hosted-jobs")) sent.push(request.url())
@@ -535,7 +564,10 @@ test("flag on: the Morning line opens its jobs", async ({ page }) => {
   await jobs.getByRole("button", { name: "Return report here" }).first().focus()
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.length).toBe(1)
-  await expect(jobs.locator(":focus")).toHaveText(/^(Return report|Report connected) here$/)
+  // The engine took it, so the button goes at once, though the list of connected jobs still comes back empty here.
+  const job = jobs.getByRole("listitem").filter({ hasText: "Upgrade the site’s framework" })
+  await expect(job).toBeFocused()
+  await expect(job.getByRole("button", { name: "Return report here" })).toHaveCount(0)
   await page.keyboard.press("Enter")
   await expect(jobs.locator(":focus")).toHaveCount(1)
   expect(sent).toHaveLength(1)

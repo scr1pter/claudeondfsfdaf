@@ -25,7 +25,9 @@ async function connectedTools(page: Page) {
   // The new design's Settings leads to a page of its own, which takes the place of Settings.
   await row.click()
   await expect(settings).toHaveCount(0)
-  return page.getByRole("region", { name: "Connected tools", exact: true })
+  await expect(page.getByRole("region", { name: "Connected tools", exact: true })).toBeVisible()
+  // Not by its role: a question over the page hides it from those, and Settings has a part of the same name.
+  return page.locator('[data-vxs-place="connections"]')
 }
 
 /** What a review may cost, in dollars. */
@@ -66,6 +68,8 @@ test("connected write approval shows the full patch as text before an explicit o
     (request) =>
       request.method() === "POST" && new URL(request.url()).pathname === "/permission/per_connected_write/reply",
   )
+  // The new design counts no press in an ask's first moment, so that none is given by accident.
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
   await dock.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await approval).postDataJSON()).toEqual({ reply: "once", confirm: true })
 })
@@ -634,7 +638,9 @@ async function closeWhileAsking(page: Page, design: "old" | "new") {
   hold = true
   await saveCap(tools, design)
   await entered
-  await page.keyboard.press("Escape")
+  if (design === "old") await page.keyboard.press("Escape")
+  // Escape keeps an amount that is being typed there.
+  if (design === "new") await tools.getByRole("button", { name: "Close Connected tools", exact: true }).click()
   await expect(tools).toHaveCount(0)
   const response = page.waitForResponse(
     (response) =>

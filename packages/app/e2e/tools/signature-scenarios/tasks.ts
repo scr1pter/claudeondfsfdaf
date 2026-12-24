@@ -28,6 +28,8 @@ export type TasksOptions = ScenarioOptions & {
   finding?: boolean
   /** Engine flags, e.g. `{ workflows: true }`. */
   capabilities?: Record<string, unknown>
+  /** The tokens each helper used so far, by its id: these run on a key of the person. The other helpers are Codium. */
+  tokens?: Record<string, number>
 }
 
 const task = (id: string, input: Record<string, unknown>) => ({
@@ -449,7 +451,12 @@ export default function scenario(options: TasksOptions = {}): Scenario {
       taskList: ({ sessionID }) =>
         sessionID === WARN_ID && !options.empty
           ? {
-              tasks: tasks(),
+              tasks: tasks().map((item) => {
+                const total = options.tokens?.[item.id]
+                return total === undefined
+                  ? item
+                  : { ...item, billing: undefined, model: { providerID: "own", modelID: "coder" }, usage: { total, tokensOwnOnly: true } }
+              }),
               limits: { running: 3, queued: 1, maxRunning: 8, launched: 5, maxPerRequest: 12 },
               shells: shells(),
               truncated: false,

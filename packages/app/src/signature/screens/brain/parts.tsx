@@ -24,6 +24,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import type { VxsKey } from "../../i18n"
+import { holdsText } from "../../places/escape"
 import { useBrain, type ReadState } from "./brain"
 import { codeParts } from "./format"
 import { createOnce, holdFocus } from "./read"
@@ -322,11 +323,17 @@ export function Editor(props: {
   )
 }
 
-/** Escape closes the row's own box and not Settings around it. */
-export function escape(event: KeyboardEvent, close: () => void) {
-  if (event.key !== "Escape") return
+/**
+ * Escape closes the row's own box and not Settings around it. Words the person changed are not thrown away by the key,
+ * only by Cancel: Settings leaves them alone too (places/escape.ts).
+ */
+export function escape(event: KeyboardEvent & { currentTarget: Element }, close: () => void, written?: boolean) {
+  if (event.key !== "Escape" || event.isComposing) return
   event.preventDefault()
   event.stopPropagation()
+  // Wherever in the box the focus is. A single line is forgotten as the focus leaves it: a box with some says itself
+  // whether anything is `written`.
+  if (written ?? [event.target, ...event.currentTarget.querySelectorAll("textarea")].some(holdsText)) return
   close()
 }
 

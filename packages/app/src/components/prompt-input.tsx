@@ -134,6 +134,7 @@ import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
+import { useTypeBehind } from "@/utils/type-behind"
 import { same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
@@ -158,6 +159,7 @@ import {
 import { registerComposerActions } from "@/signature/commands/composer-actions"
 import { OFF_STATE, lacksSize, modelsKeptOff, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
+import { openDoor } from "@/signature/frame/doors"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
 import { dictationAvailable, dictationOff, startDictation, type DictationHandle } from "@/services/dictation"
@@ -1677,18 +1679,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    */
   const showCloud = (text: string, started?: (cut: boolean) => void) => {
     const sessionID = props.controls.session.id
-    return dialog.show(() => (
-      <DialogRunOnCloudComputer
-        computer={cloudComputer}
-        prompt={text}
-        // The box may be gone by then (a question takes its place): this is still about the conversation it was in.
-        shut={(again) => cloudShut(again, sessionID)}
-        onStarted={(cut) => {
-          if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
-          started?.(cut)
-        }}
-      />
-    ))
+    const job = {
+      computer: cloudComputer,
+      prompt: text,
+      // The box may be gone by then (a question takes its place): this is still about the conversation it was in.
+      shut: (again: () => void) => cloudShut(again, sessionID),
+      onStarted: (cut: boolean) => {
+        if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
+        started?.(cut)
+      },
+    }
+    openDoor("morning", { ...job, mode: "now" }, () => dialog.show(() => <DialogRunOnCloudComputer {...job} />))
   }
 
   /** Only a draft that went out whole goes. Its attachments were not part of the job. */
@@ -1708,7 +1709,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  const [search] = useSearchParams<{ draftId?: string }>()
+  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
   const openTabs = useTabs()
   /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
   const cloudPlace: CloudPlace = {
@@ -2544,16 +2545,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  // What waits for `props.chat`, or for `files` on their way into its box: the words, and whether they were a command and
-  // what they were allowed to do.
+  // What waits for `props.chat`, or for `files` on their way into its box: the words with their files and comments, and
+  // whether they were a command and what they were allowed to do.
   type Files = { box: ReturnType<typeof prompt.capture>; stops: number; why?: string }
   const [early, setEarly] = createSignal<{
     words: Prompt
+    beside: string
     shell: boolean
     access: ComposerMode
-    sessionID?: string
+    /** Whether its session was deleted. */
+    gone: () => boolean
     files?: Files
   }>()
+  const beside = () => JSON.stringify(prompt.context.items().map((item) => item.key))
   const withoutFiles = (words: Prompt) => words.filter((part) => part.type !== "image")
   const sending = () =>
     !!early() ||
@@ -2589,7 +2593,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     composerGone.value = true
     const own = early()
     // A session that was deleted took its message box along.
-    if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
+    if (own && !own.gone())
       showToast({
         title: language.t("vxs.chatPlace.unsent"),
         description: language.t(own.files ? "prompt.toast.filesComing.held" : "vxs.chatPlace.unsent.left"),
@@ -2606,19 +2610,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       needs || early() || send.stopping() || store.mode === "shell" ? undefined : filesComing(prompt.capture())
     if (files) {
       event.preventDefault()
-      const held: Files = { box: prompt.capture(), stops: stopsOf(props.controls.session.id) }
+      const id = props.controls.session.id
+      const sessions = serverSync().session
+      const held: Files = { box: prompt.capture(), stops: stopsOf(id) }
       const own = {
         words: prompt.current(),
+        beside: beside(),
         shell: false,
         access: chips.access(),
-        sessionID: props.controls.session.id,
+        gone: () => !!id && sessions.deleted(id),
         files: held,
       }
       setEarly(own)
       return files.then((came) => {
         if (composerGone.value || early() !== own) return
         setEarly(undefined)
-        const stopped = stopsOf(own.sessionID) !== held.stops
+        const stopped = stopsOf(id) !== held.stops
         if (came && !stopped) return handleSubmit(event, options)
         showToast({
           title: language.t("prompt.toast.filesComing.title"),
@@ -2636,11 +2643,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (early()) return event.preventDefault()
     if (chat) {
       event.preventDefault()
+      const id = props.controls.session.id
+      const sessions = serverSync().session
       const own = {
         words: prompt.current(),
+        beside: beside(),
         shell: chips.shell(),
         access: chips.access(),
-        sessionID: props.controls.session.id,
+        gone: () => !!id && sessions.deleted(id),
       }
       setEarly(own)
       return chat.then((came) => {
@@ -2676,11 +2686,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // for its answer, so only a mode that allows more than the one at Send counts.
     const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
     const now = prompt.current()
-    // The files that came are what it waits for.
+    // By content: the engine's count of a PDF's pages writes the prompt again with the same words and files. Files that
+    // come are what the message waits for.
     const kept = own.files
       ? prompt.capture() === own.files.box && same(withoutFiles(now), withoutFiles(own.words))
-      : now === own.words
-    if (kept && chips.shell() === own.shell && allows <= 0) return
+      : same(now, own.words)
+    if (kept && beside() === own.beside && chips.shell() === own.shell && allows <= 0) return
     setEarly(undefined)
     showToast({
       title: language.t("vxs.chatPlace.unsent"),
@@ -2746,6 +2757,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (text === true ? send.blank() : !holdsHandoff(prompt.current(), text)) return
       void sendDraft(new Event("submit"))
     })
+  })
+
+  useTypeBehind({
+    editor: () => editorRef,
+    box: () => prompt.capture(),
+    // A message that came with the page goes out first, without these words.
+    ready: () => prompt.ready() && !props.autoSubmit && !search.prompt,
   })
 
   const handleKeyDown = (event: KeyboardEvent) => {

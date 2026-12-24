@@ -33,6 +33,7 @@ import {
   SettingsStatus,
   SettingsSwitch,
 } from "../parts"
+import { keepFocusWhile } from "./give-focus-back"
 import { usePlanStatus } from "./plan-status"
 import "./everywhere.css"
 
@@ -47,6 +48,7 @@ export default function EverywherePage() {
     },
     settled: true,
   })
+  keepFocusWhile(jobs.saving)
   const status = () => {
     if (jobs.view().state === "loading") return undefined
     if (jobs.line().problem) return "needs" as const

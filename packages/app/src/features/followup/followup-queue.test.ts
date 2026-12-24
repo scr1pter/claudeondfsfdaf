@@ -16,6 +16,8 @@ let sendFollowupDraft: typeof import("@/components/prompt-input/submit").sendFol
 beforeAll(async () => {
   // The router's client build is not what bun test loads; these drainers never navigate.
   mock.module("@solidjs/router", () => ({
+    useBeforeLeave: () => undefined,
+    useIsRouting: () => () => false,
     useNavigate: () => () => undefined,
     useParams: () => ({}),
     useLocation: () => ({}),
@@ -127,7 +129,14 @@ function engine(
   const known = options.commands ?? []
   // `mode`: what the engine answers when it is told the conversation's mode; `asked`: in which order it was told that
   // and what zero data retention allows.
-  const state = { hang: false, mode: true, told: 0, asked: [] as string[] }
+  // `changing`: a mode picked since, until the engine has taken it.
+  const state = {
+    hang: false,
+    mode: true,
+    told: 0,
+    asked: [] as string[],
+    changing: undefined as Promise<boolean> | undefined,
+  }
   const take = async (messageID: string | undefined) => {
     if (messageID) received.add(messageID)
     if (state.hang) await new Promise(() => {})
@@ -205,6 +214,7 @@ function engine(
         state.asked.push("zero data retention")
         return true
       },
+      changing: () => state.changing,
     })
   return { client, prompts, commands, shells, received, known, state, statuses, writes, send, sendQueued }
 }
@@ -609,6 +619,29 @@ describe("follow-up drainer", () => {
     expect(await drain.send(SESSION, "item_1")).toBe(true)
     expect(fake.state.told).toBe(2)
     expect(fake.state.asked).toEqual(["mode", "mode", "zero data retention"])
+    expect(fake.prompts).toHaveLength(1)
+    drain.dispose()
+  })
+
+  test("a queued message that goes by itself waits for the mode the person has just picked", async () => {
+    const store = createFollowupStore({ backend: memoryBackend() })
+    const fake = engine()
+    const { drain } = drainer({
+      store,
+      showing: new Set([SESSION]),
+      env: fakeEnv({ send: (item, id) => fake.sendQueued(item, id) }),
+    })
+    await add(store, queue.queuedItem(draft("run the migration"), "item_1"))
+    const picked = Promise.withResolvers<boolean>()
+    fake.state.changing = picked.promise
+    const going = drain.attempt(SESSION)
+    for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fake.state.asked).toEqual(["mode", "zero data retention"])
+    expect(fake.prompts).toEqual([])
+    fake.state.changing = undefined
+    picked.resolve(true)
+    expect(await going).toBe("sent")
+    expect(fake.state.asked).toEqual(["mode", "zero data retention", "zero data retention"])
     expect(fake.prompts).toHaveLength(1)
     drain.dispose()
   })

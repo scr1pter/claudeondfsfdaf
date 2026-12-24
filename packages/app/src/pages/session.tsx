@@ -41,6 +41,7 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useSignature } from "@/signature/flag"
 import { handFocus } from "@/signature/frame/hand-focus"
 import { setPanelFacts } from "@/signature/session/panel-slots"
@@ -775,6 +776,8 @@ export default function Page() {
       // The new design keeps its message box beside a question; a message sent then queues, as a typed one does.
       const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
+      // The box is empty, but may wait for a terminal command: these are words for the agent.
+      if (signature()) prompt.capture().setShell(false)
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
       return true
@@ -978,7 +981,10 @@ export default function Page() {
   }
 
   createEffect(() =>
-    setPanelFacts("listed", signature() && store.changes !== "git" && reviewReady() ? reviewCount() : undefined),
+    setPanelFacts(
+      "listed",
+      signature() && store.changes !== "git" && reviewReady() && !reviewProblem() ? reviewCount() : undefined,
+    ),
   )
   onCleanup(() => setPanelFacts("listed", undefined))
 
@@ -1151,7 +1157,8 @@ export default function Page() {
   let promptDock: HTMLDivElement | undefined
   let dockHeight = 0
   let scroller: HTMLDivElement | undefined
-  let content: HTMLDivElement | undefined
+  // The chat may arrive after its page, and each session has its own.
+  const [content, setContent] = createSignal<HTMLDivElement>()
   let revealMessage = (_id: string) => {}
   let scrollToEnd = () => {}
   let scrollMark = 0
@@ -1561,6 +1568,12 @@ export default function Page() {
     )
   }
 
+  // Changes that are read now take the button's place, and the keyboard goes on in them.
+  const retryChanges = () =>
+    void vcsQuery.refetch().then((read) => {
+      if (read.data && !read.data.problem) setTree("asked", {})
+    })
+
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
     if ((store.changes === "git" || store.changes === "branch") && !reviewReady()) {
@@ -1572,7 +1585,19 @@ export default function Page() {
     }
     // A folder that Vector did not read says so before anything about a plan.
     const problem = reviewProblem()
-    if (problem) return <SessionReviewEmptyChangesV2 problem={problem} />
+    if (problem)
+      return (
+        <SessionReviewEmptyChangesV2
+          problem={problem}
+          action={
+            <Show when={signature()}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+                {language.t("vxs.review.tryAgain")}
+              </VxsButton>
+            </Show>
+          }
+        />
+      )
     return (
       <PlanChanges sessionID={params.id}>
         <SessionReviewEmptyChangesV2 />
@@ -1645,6 +1670,9 @@ export default function Page() {
     onModeChange: (mode: ChangeMode) => setStore("changes", mode),
     get empty() {
       return reviewEmptyV2()
+    },
+    get unread() {
+      return !!reviewProblem()
     },
     get footer() {
       return reviewFooterV2()
@@ -2044,14 +2072,11 @@ export default function Page() {
     scrollMark += 1
   }
 
-  createResizeObserver(
-    () => content,
-    () => {
-      const el = scroller
-      if (el) scheduleScrollState(el)
-      fill()
-    },
-  )
+  createResizeObserver(content, () => {
+    const el = scroller
+    if (el) scheduleScrollState(el)
+    fill()
+  })
 
   let captureHistoryAnchor = () => {}
   let restoreHistoryAnchor = (_done: boolean) => {}
@@ -2636,6 +2661,8 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
+    // The messages are asked for again once the server is back: what was wrong may be over.
+    createEffect(on(timeline.broken, (now, before) => before && !now && reset()))
     return (
       <SessionErrorFallback
         error={error}
@@ -2696,7 +2723,7 @@ export default function Page() {
                   }
                   centered={centered()}
                   setContentRef={(el) => {
-                    content = el
+                    setContent(el)
                     autoScroll.contentRef(el)
 
                     const root = scroller

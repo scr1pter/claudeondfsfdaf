@@ -2,7 +2,7 @@
 /* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
 html[data-shell="signature"] [data-vxs-palette="frame"][data-vxs-palette] {
   align-items: flex-start;
-  padding: 96px 16px 16px calc(var(--vxs-toast-left, 0px) + 16px);
+  padding: 96px 16px 16px calc(var(--vxs-stage-left, 0px) + 16px);
 }
 
 html[data-shell="signature"] [data-vxs-screen="palette"] {
@@ -31,7 +31,7 @@ html[data-shell="signature"] [data-vxs-screen="palette"][data-expanded] {
   animation: vxs-ov-pop-in var(--vxs-dur-pop-in) var(--vxs-ease) both;
 }
 /* The board dims the window and does not blur it. */
-html[data-shell="signature"]:has([data-vxs-screen="palette"]) [data-vxs="scrim"] {
+html[data-shell="signature"] [data-vxs="scrim"]:has(+ [data-vxs-palette]) {
   backdrop-filter: none;
 }
 

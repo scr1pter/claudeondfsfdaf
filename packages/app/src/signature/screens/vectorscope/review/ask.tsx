@@ -125,7 +125,8 @@ function Box(props: { state: VectorscopeState } & NonNullable<ReturnType<Vectors
               onKeyDown={(event) => {
                 if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing) return
                 event.preventDefault()
-                if (ready()) props.state.ask.send()
+                // The press that opened the box may still be held.
+                if (ready() && !event.repeat) props.state.ask.send()
               }}
             />
             <button

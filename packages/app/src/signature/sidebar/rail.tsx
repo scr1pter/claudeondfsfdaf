@@ -12,7 +12,7 @@ import { MESSAGE_BOX } from "../frame/toast-focus"
 import { accountWords, useAccountRow } from "./footer/account"
 import { useSidebarUpdate } from "./footer/update"
 import { DiamondGlyph, NewSessionGlyph, SearchGlyph, SpinnerGlyph, UpdateGlyph, VectorscopeGlyph } from "./glyphs"
-import { shortcut } from "./keys"
+import { useShortcuts } from "./keys"
 import { RailLive } from "./rail-live"
 import { GearGlyph, RunningMark, ShowSidebarGlyph } from "./tree/glyphs"
 import { Keyed } from "./tree/keyed"
@@ -20,6 +20,7 @@ import type { Tree } from "./tree/use-tree"
 
 export function SidebarRail(props: { tree: Tree }) {
   const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const tree = props.tree
   const account = useAccountRow().row
   const update = useSidebarUpdate()
@@ -56,7 +57,7 @@ export function SidebarRail(props: { tree: Tree }) {
           data-vxs-rail-button
           data-rail="show"
           aria-label={ctx.t("vxs.frame.sidebar.show")}
-          title={`${ctx.t("vxs.frame.sidebar.show")}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
+          title={shortcuts.tip(ctx.t("vxs.frame.sidebar.show"), "sidebar")}
           onClick={() => handFocus(ctx.sidebar.toggle, SIDEBAR_TOGGLE)}
         >
           <ShowSidebarGlyph />
@@ -67,7 +68,7 @@ export function SidebarRail(props: { tree: Tree }) {
           data-vxs-rail-button
           data-rail="new"
           aria-label={ctx.t("vxs.sidebar.verb.newSession")}
-          title={`${ctx.t("vxs.sidebar.verb.newSession")}  ${shortcut(ctx, "⌘N", "Ctrl+N")}`}
+          title={shortcuts.tip(ctx.t("vxs.sidebar.verb.newSession"), "newSession")}
           onClick={() => ctx.bridge.open.newSession()}
         >
           <NewSessionGlyph />
@@ -78,7 +79,7 @@ export function SidebarRail(props: { tree: Tree }) {
           data-vxs-rail-button
           data-rail="search"
           aria-label={ctx.t("vxs.sidebar.verb.search")}
-          title={`${ctx.t("vxs.sidebar.verb.search")}  ${shortcut(ctx, "⌘K", "Ctrl+K")}`}
+          title={shortcuts.tip(ctx.t("vxs.sidebar.verb.search"), "search")}
           onClick={() => openDoor("search", {}, ctx.bridge.open.find)}
         >
           <SearchGlyph />
@@ -202,7 +203,7 @@ export function SidebarRail(props: { tree: Tree }) {
         data-vxs-rail-button
         data-rail="settings"
         aria-label={ctx.t("vxs.sidebar.settings")}
-        title={`${ctx.t("vxs.sidebar.settings")}  ${shortcut(ctx, "⌘,", "Ctrl+,")}`}
+        title={shortcuts.tip(ctx.t("vxs.sidebar.settings"), "settings")}
         onClick={() => ctx.bridge.open.settings()}
       >
         <GearGlyph />

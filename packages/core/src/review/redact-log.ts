@@ -28,12 +28,15 @@ const LOG_SHAPES = [
   /\bwhsec_[A-Za-z0-9]{16,}/g,
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
   /\b(?:nfp|sbp|npm|hf)_[A-Za-z0-9]{20,}/g,
+  /\bnpg_[A-Za-z0-9]{10,}/g,
   /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
   /\bASIA[0-9A-Z]{16}\b/g,
   /\bAIza[A-Za-z0-9_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*){0,2}/g,
   /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END|$)/g,
 ]
+/** Hides the keys and tokens that are known by their own look, for every masker of a log. */
+export const maskShapes = (text: string) => LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
 /** Addresses whose path is the secret. */
 const SECRET_PATH = /\b(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[^\s"'<>]+/gi
 // A user and password in any scheme's address (https, wss, postgres). The password may hold an "@" itself.
@@ -41,15 +44,17 @@ const SECRET_PATH = /\b(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[^\
 const ADDRESS_PASSWORD = /(:\/\/)[^\s/@:"'<>[]{0,200}:(?!\d{1,5}(?:[/?#\s"'<>]|$))[^\s"'<>@]{1,200}@/g
 const ADDRESS_USER = /\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>]+@/gi
 const SCHEME = /\b(Bearer|Basic|Digest)(\s+)(?!realm\b)[A-Za-z0-9+/=_\-.:~]{4,}/gi
-// "password hunter2": no separator, and a word that is not plain prose.
+// "password hunter2": no separator, and a word that is not plain prose: it has a digit before it ends.
 const SPOKEN =
-  /\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+(?:is\s+)?)(?!\(\d{1,3}\))(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
+  /\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+(?:is\s+)?)(?!\(\d{1,3}\))(?=[^\s\d"',;]{0,200}\d)[^\s"',;]{4,}/gi
 // `password "x"` and "password is: x": what is quoted, or stands after the colon, is a value whatever it looks like.
 const SPOKEN_VALUE =
   /(?<!\bunexpected[ \t])\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+is\s*:\s*|\s+(?:is\s+)?(?=["'`]))("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|[^\s"'`,;]+)/gi
 const SPOKEN_CODE = /\b((?:otp|pin)\s+(?:is:?\s+)?|code\s+is:?\s+|code\s+(?=\d{6}))\d{4,10}\b/gi
 // "accessToken X": a name of several words, which prose has only before the words of NOT_GIVEN.
 const SPOKEN_NAME = /(?<![\w.-])([\w.-]+)([ \t]+)([^\s"'`,;:=()[\]{}<>]{6,})/g
+const SEVERAL_WORDS = /[a-z][A-Z]|\w[-_.]\w/
+const SPOKEN_WORD = /pass|pwd|token|jwt|secret/i
 const NOT_GIVEN =
   /^(?:accepted|cannot|changed|check|cleared|constraint|created|deleted|error|exists|expired|expires|expiry|failed|generated|header|invalid|loaded|middleware|missing|provided|received|refresh|refreshed|rejected|removed|required|should|source|stored|undefined|updated|validated|validation|verified|violates|violation|without)\b/i
 // "--token X" and "-u name:X", as commands are given them.
@@ -72,6 +77,8 @@ const PASSWORD_WORD = /^(?:pass|pw|passkeys?)$|(?:pass(?:word|wd|phrase|code)s?|
 const SECRET_WORD =
   /^(?:auth|dsn|creds?)$|(?:token|secrets?|bearer|credentials?|jwt|(?:api|auth|access|private|public|secret|signing|encryption|service|master|client)keys?(?:id)?)$|^(?:api|access|secret|private)key/
 const TOKENS_WORD = /tokens$/
+/** What opens a wallet or an account without its password: several words, or a code for the day the phone is lost. */
+const RECOVERY = /\bmnemonic\b|\b(?:seed|recovery|backup)[ \t]+(?:phrase|words|codes?)$/i
 const LAST_WORD = /^(?:.*(?:signature|csrf|xsrf)|session|sessionid|phpsessid|sess|sessid|sid|otp|sig)$/
 const COOKIE_WORD = /(?:cookies?2?|authorization)$/
 /** What a name can end with after the word that says what it is. */
@@ -94,8 +101,8 @@ const FORM_PART = /(\bform-data;[^\n]{0,40}?\bname="([^"\n]{1,100})"[^\n]*\n(?:[
 const FORM_LINE = /\bform-data;[^\n]{0,40}?\bname="([^"\n]{1,100})"[^\n]*$/
 /** `Session {`, `Set(2) {`, `[Object: null prototype] {`: what an object is, before it. */
 const CLASS_NAME = /^(?:\[[\w: ]{1,60}\]|[\w.$]{1,60}(?:\(\d{1,9}\))?)[ \t]{1,9}(?=[[{])/
-/** Signs that JSON or HTML writes as escapes. */
-const ESCAPED_SIGN = /\\+u00(2[267]|3[cde])|&(?:quot|amp|apos|lt|gt|#34|#38|#39|#x2[267]);/gi
+/** Signs that JSON or HTML writes as escapes. A run of backslashes is read once, from its start. */
+const ESCAPED_SIGN = /(?<!\\)\\+u00(2[267]|3[cde])|&(?:quot|amp|apos|lt|gt|#34|#38|#39|#x2[267]);/gi
 const ENTITIES: Record<string, string> = {
   "&quot;": '"',
   "&#34;": '"',
@@ -154,6 +161,9 @@ export function redactLogWhole(text: string) {
 /** Whether what has this name is a secret by the rules here. */
 export const namesSecret = (name: string) => !!kindOf(name)
 
+/** Whether it is what opens a wallet or an account without its password. */
+export const namesRecovery = (name: string) => RECOVERY.test(wordsOf(name).join(" "))
+
 /**
  * Masked text whose raw text was cut, without its end, which may be half a secret that no pattern knows. A mask read
  * what stands before it to its end, so only what follows the last one goes.
@@ -185,37 +195,44 @@ function byCommandRules(text: string) {
 }
 
 function maskText(text: string) {
-  return maskRuns(
-    maskNamed(
-      LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
-        .replace(SECRET_PATH, `$1${MASK}`)
-        .replace(ADDRESS_USER, `$1${MASK}@`)
-        .replace(ADDRESS_PASSWORD, `$1${MASK}@`)
-        .replace(SCHEME, `$1$2${MASK}`)
-        .replace(COOKIE_ROW, `$1${MASK}`)
-        .replace(ELEMENT, (whole, start: string, name: string) => (kindOf(name) ? `${start}${MASK}` : whole))
-        .replace(FORM_PART, (whole, start: string, name: string) => (kindOfField(name) ? `${start}${MASK}` : whole))
-        .replace(FLAG_USER, `$1$2${MASK}`)
-        .replace(FLAG, (whole, dash: string, name: string, space: string) =>
-          kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
-        ),
-    )
-      .replace(COOKIE_PAIR, `$1${MASK}`)
-      .replace(SPOKEN_NAME, (whole, name: string, space: string, value: string) =>
+  const named = maskNamed(
+    maskShapes(text)
+      .replace(SECRET_PATH, `$1${MASK}`)
+      .replace(ADDRESS_USER, `$1${MASK}@`)
+      .replace(ADDRESS_PASSWORD, `$1${MASK}@`)
+      .replace(SCHEME, `$1$2${MASK}`)
+      .replace(COOKIE_ROW, `$1${MASK}`)
+      .replace(ELEMENT, (whole, start: string, name: string) => (kindOf(name) ? `${start}${MASK}` : whole))
+      .replace(FORM_PART, (whole, start: string, name: string) => (kindOfField(name) ? `${start}${MASK}` : whole))
+      .replace(FLAG_USER, `$1$2${MASK}`)
+      .replace(FLAG, (whole, dash: string, name: string, space: string) =>
+        kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
+      ),
+  )
+  return maskRuns(maskSpoken(named.includes(";") ? named.replace(COOKIE_PAIR, `$1${MASK}`) : named))
+}
+
+/** What stands after its name with no separator. The rules are dear, so a text without such a name is not read by them. */
+function maskSpoken(text: string) {
+  const read = SEVERAL_WORDS.test(text)
+    ? text.replace(SPOKEN_NAME, (whole, name: string, space: string, value: string) =>
         value.startsWith(MASK) ||
         NOT_GIVEN.test(value) ||
         FILE.test(name) ||
-        !/[a-z][A-Z]|[\w][-_.][\w]/.test(name) ||
+        !SEVERAL_WORDS.test(name) ||
         !endsSecret(name)
           ? whole
           : `${name}${space}${MASK}`,
       )
-      .replace(SPOKEN, `$1$2${MASK}`)
-      .replace(SPOKEN_VALUE, (whole, name: string, space: string, value: string) =>
-        NOT_GIVEN.test(value) ? whole : `${name}${space}${masked(value).masked}`,
-      )
-      .replace(SPOKEN_CODE, `$1${MASK}`),
-  )
+    : text
+  const spoken = SPOKEN_WORD.test(read)
+    ? read
+        .replace(SPOKEN, `$1$2${MASK}`)
+        .replace(SPOKEN_VALUE, (whole, name: string, space: string, value: string) =>
+          NOT_GIVEN.test(value) ? whole : `${name}${space}${masked(value).masked}`,
+        )
+    : read
+  return spoken.replace(SPOKEN_CODE, `$1${MASK}`)
 }
 
 /** An address inside an address is written in escapes (`redirect=https%3A%2F%2F…%3Ftoken%3D…`), and read without them. */
@@ -265,7 +282,7 @@ function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
   const words = wordsOf(name)
   // `AuthError: Token expired` names what went wrong.
   if (/^(?:error|exception)$/.test(words.at(-1) ?? "")) return undefined
-  if (words.some((word) => PASSWORD_WORD.test(word))) return "password"
+  if (words.some((word) => PASSWORD_WORD.test(word)) || namesRecovery(name)) return "password"
   if (words.some((word) => SECRET_WORD.test(word) || TOKENS_WORD.test(word))) return "secret"
   // A `key` alone finds something in a list as often as it opens something.
   if (words.length > 1 && words.some((word) => /^keys?$/.test(word))) return "secret"
@@ -343,6 +360,7 @@ function secretValue(text: string, match: RegExpExecArray, from: number) {
   const read = reading(text, from)
   const kind =
     kindOfAll(match) ??
+    (RECOVERY.test(before + short) ? "password" : undefined) ??
     ((query && namesOf(match).some((item) => IN_QUERY.test(withoutCount(item)))) ||
     (short === "key" && SPACED_KEY.test(before))
       ? "secret"

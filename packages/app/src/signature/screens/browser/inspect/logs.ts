@@ -117,6 +117,9 @@ const KEY_LINE = /^[A-Za-z0-9+/]{40,}={0,2}$/
 /** The last line of a key is shorter, and a PGP key has a checksum after it. */
 const KEY_LAST = /^[A-Za-z0-9+/]{1,39}={0,2}$/
 const KEY_SUM = /^=[A-Za-z0-9+/]{4}$/
+/** Back to the start of the line, as npm's turning sign goes: what a return does. */
+// oxlint-disable-next-line no-control-regex
+const FIRST_COLUMN = /\x1b\[1?G/g
 const KEY_HEADER = /^(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): /
 
 /** A terminal's output from one place in it. `within` says that place is inside a line that is not wanted. */
@@ -164,7 +167,7 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
   }
   const extend = (piece: string) => {
     now.length += piece.length
-    const text = now.text + piece
+    const text = (now.text + piece).replace(FIRST_COLUMN, "\r")
     // Only what was drawn last on the line is kept.
     const start = text.lastIndexOf("\r", endOf(text) - 1) + 1
     now.cut = text.length - start > LOG_TEXT_RAW || (now.cut && start === 0)

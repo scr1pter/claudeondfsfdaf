@@ -66,6 +66,7 @@ type Seed = {
 type Entry = {
   id: string
   locked?: { plan: string }
+  minPlan?: string
   manualOnly?: boolean
   role?: string
   auto?: { floor: string; default: string; ceiling: string }
@@ -188,6 +189,7 @@ test("Plus sees its models, Max's locked with the plan that unlocks them, and Co
     lab: "deepseek",
     weight: 1,
     role: "default",
+    minPlan: "vector-10",
   })
   // Plus's default and ceiling are both DeepSeek; its floor is Luna. Auto's window is its smallest role's; its lab and
   // weight are its default model's (§4.12 lists both for every entry).
@@ -225,9 +227,18 @@ test("Plus sees its models, Max's locked with the plan that unlocks them, and Co
     expect(find(tiers, id)).toMatchObject({ locked: { plan: "vector-100", name: "Max" } })
   expect(find(tiers, GROK)).toMatchObject({ lab: "xai" })
   service({ plan: "vector-100" }, { models: tiered(), qualify: everything })
-  expect((await models()).body.models.filter((model: Entry) => model.locked).map((model: Entry) => model.id)).toEqual([
+  const max = (await models()).body
+  expect(max.models.filter((model: Entry) => model.locked).map((model: Entry) => model.id)).toEqual([
     "openai/gpt-6.1-sol:deepest",
   ])
+  // Every plan is told the same cheapest plan of each model, and for a locked one it is the plan that unlocks it.
+  const cheapest = (body: { models: Entry[] }) =>
+    Object.fromEntries(body.models.filter((model) => !model.auto).map((model) => [model.id, model.minPlan]))
+  expect(cheapest(max)).toEqual(cheapest(tiers))
+  expect(find(max, SOL)?.minPlan).toBe("vector-100")
+  expect(find(max, LUNA)?.minPlan).toBe("vector-10")
+  for (const model of [...tiers.models, ...max.models].filter((model: Entry) => model.locked))
+    expect(model.minPlan).toBe(model.locked.plan)
 })
 
 test("old clients get only usable models in the four-field shape, Plus's set without a plan, and no Auto", async () => {
@@ -516,6 +527,7 @@ test("a preview opens a model to Ultra only, and says so on every other plan", a
     expect((await models()).body.models).toEqual([
       expect.objectContaining({
         id: "fixture/preview",
+        minPlan: "vector-200",
         locked: { plan: "vector-200", name: "Ultra", previewUntil: until },
       }),
     ])
