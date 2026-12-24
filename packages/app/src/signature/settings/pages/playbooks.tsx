@@ -126,6 +126,9 @@ function Workflows(props: {
                   autocomplete="off"
                   placeholder={field.placeholder}
                   disabled={form.saving()}
+                  // The message names its field first ("Agents at once: enter ...").
+                  aria-invalid={form.error()?.startsWith(field.label) || undefined}
+                  aria-describedby={form.error()?.startsWith(field.label) ? `${id}-error` : undefined}
                   value={form.draft[field.key] ?? ""}
                   onInput={(event) => form.setDraft(field.key, event.currentTarget.value)}
                 />
@@ -134,7 +137,7 @@ function Workflows(props: {
           </For>
         </div>
         <Show when={form.error()}>
-          <p data-part="error" role="alert">
+          <p id={`${id}-error`} data-part="error" role="alert">
             {form.error()}
           </p>
         </Show>

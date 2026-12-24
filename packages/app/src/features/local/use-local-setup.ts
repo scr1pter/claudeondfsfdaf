@@ -17,6 +17,7 @@ import {
   SIZE_INVALID,
   WEB_ACCESS,
   checksFor,
+  configRoles,
   finite,
   noTools,
   noToolsMain,
@@ -50,6 +51,8 @@ type Check = {
 export function useLocalSetup(props: {
   reader?: LocalStatusReader
   confirm?: (input: Loosening) => Promise<boolean>
+  /** Set up again: starts from the roles in the config when the main agent's model is on a server just added. */
+  keepRoles?: boolean
   onDone?: (status?: LocalStatus) => void
   onClose: () => void
 }) {
@@ -155,13 +158,25 @@ export function useLocalSetup(props: {
     // This computer's memory is read here too when Find servers found servers, which reads none. Adding lasts until it
     // is read, so Add cannot add the servers again meanwhile.
     const roles = unlocked(
-      await suggestAddedRoles(added, async () => {
-        await recommend()
-        return state.recommendation?.hardware.usable
-      }),
+      (await keptRoles(current, added)) ??
+        (await suggestAddedRoles(added, async () => {
+          await recommend()
+          return state.recommendation?.hardware.usable
+        })),
     )
     setState({ adding: false, added, roles, checks: checksFor(roles), web: status()?.policy.web ?? "ask" })
     setStep(1)
+  }
+
+  const keptRoles = async (current: VectorClient, added: readonly LocalAddedServer[]) => {
+    if (!props.keepRoles) return
+    const saved = await current.global.config.get({ throwOnError: false }).catch(() => undefined)
+    const roles = configRoles(saved?.data)
+    const offered = added.flatMap((item) => item.models.map((model) => `${item.provider}/${model}`))
+    if (!roles.agent || !offered.includes(roles.agent)) return
+    return Object.fromEntries(
+      Object.entries(roles).filter(([, model]) => model && offered.includes(model)),
+    ) as typeof roles
   }
 
   const setRole = (role: Role, model: string) => {

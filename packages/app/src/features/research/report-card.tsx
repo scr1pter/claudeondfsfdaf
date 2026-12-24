@@ -2,6 +2,7 @@ import { Show, Suspense, createMemo, createSignal } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { Markdown } from "@vectordevai/session-ui/markdown"
 import { ToolRegistry, type ToolComponent, type ToolProps } from "@vectordevai/session-ui/message-part"
+import { useSessionLayout } from "@/pages/session/session-layout"
 import { useSignature } from "@/signature/flag"
 import { useFrameContext } from "@/signature/frame/frame-context"
 import type { FrameContext } from "@/signature/registry/context"
@@ -67,12 +68,20 @@ function ResearchReportRow(props: ToolProps & { plain?: ToolComponent }) {
 
 function SignatureReportRow(props: ToolProps & { plain?: ToolComponent }) {
   const ctx = useFrameContext()
+  const layout = useSessionLayout()
   return (
     <SignatureReportCard
       {...props}
       onOpen={(input) => openReport(ctx, input)}
-      // As Forget in the pane does: the report leaves the list and its count.
-      onForgotten={(runID) => heldArtifacts()?.hide(`report:${runID}`)}
+      // As Forget in the pane does: the report leaves the list and its count. A pane that showed only this research
+      // has nothing left to show and closes.
+      onForgotten={(runID) => {
+        const held = heldArtifacts()
+        held?.hide(`report:${runID}`)
+        const active = layout.tabs().active()
+        if (active === "sources" || (active === "artifacts" && held?.items(held.scope()).length === 0))
+          layout.view().reviewPanel.close()
+      }}
     />
   )
 }

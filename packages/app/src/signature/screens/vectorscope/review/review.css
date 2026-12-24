@@ -219,6 +219,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-n
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-note"]:has(button) {
+  min-height: 29px;
+}
 html[data-shell="signature"]
   [data-vxs-vectorscope-surface]
   [data-vxs-part="vr-bar"]
@@ -1152,6 +1155,224 @@ html[data-shell="signature"]
   [data-vxs-vectorscope-surface]
   :is([data-vxs-part="vr-merge"], [data-vxs-part="vr-merge-confirm"])[data-component] {
   padding: 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-confirm"][data-component] {
+  background: var(--vxs-failed);
+  border-color: transparent;
+  font-weight: 600;
+  color: #161519;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-confirm"][data-component]:not(:disabled):hover {
+  background: color-mix(in srgb, var(--vxs-failed) 90%, #fff);
+}
+
+/* ---- Ask the agent ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask"][aria-expanded="true"][data-component] {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] > span:first-child {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] > span:nth-child(3) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] [data-component] {
+  padding: 0 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-box"] {
+  position: relative;
+  flex: none;
+  padding: 10px clamp(16px, calc(2.6vw / var(--vxs-zoom, 1)), 32px) 16px;
+  background: var(--vxs-main);
+  box-shadow: 0 -1px 0 var(--vxs-hairline), 0 -16px 24px color-mix(in srgb, var(--vxs-main) 85%, transparent);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-box"] > div {
+  max-width: 720px;
+  margin: 0 auto;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] > span:not([data-vxs-part]) {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] > span:first-child {
+  font-weight: 600;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] {
+  min-width: 0;
+  height: 22px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 6px;
+  background: var(--vxs-chip-fill);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span:first-child {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span[data-working] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-message"] {
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 14px;
+  background: var(--vxs-raised);
+  box-shadow: var(--vxs-raised-highlight), var(--vxs-shadow-composer);
+  transition: border-color 120ms;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-message"]:focus-within {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] {
+  width: fit-content;
+  max-width: 200px;
+  height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-bottom: 8px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child {
+  height: 16px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span:first-child {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span > span {
+  font-weight: 400;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:last-child {
+  padding-right: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] > textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  max-height: 132px;
+  box-sizing: border-box;
+  field-sizing: content;
+  padding: 3px 4px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font: 400 14px/22px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] > textarea::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"] {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: var(--vxs-accent-strong);
+  color: #fff;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"]:disabled {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text-disabled);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"]:not(:disabled):hover {
+  filter: brightness(1.1);
 }
 
 /* ---- Menus with two lines to a row ---- */

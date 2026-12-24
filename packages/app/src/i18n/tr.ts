@@ -450,6 +450,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Otomatik kabul durduruldu",
   "toast.permissions.autoaccept.off.description": "Düzenleme ve yazma izinleri onay gerektirecek",
   "toast.permissions.mode.failed.title": "Vector modu değiştiremedi",
+  "toast.permissions.mode.unknown.description":
+    "Vector, burada düzenleme ve komutlardan önce sorulup sorulmadığını denetleyemedi. Hiçbir şey gönderilmedi veya değiştirilmedi. Yeniden deneyin.",
   "toast.permissions.mode.refused.description":
     "Bu sohbet başka bir pencerede veya başka bir bilgisayarda Manual olarak ayarlandı. Modu oradan değiştirin veya yeni bir sohbet başlatın.",
 

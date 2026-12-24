@@ -112,7 +112,7 @@ test("Don't flag this again saves a rule, and Undo takes it out again", async ({
   await openReview(page)
   await dismiss(page, tone(page), "Don't flag this again")
   const gone = page.locator('[data-vxs-part="vr-finding"][data-dismissed]').filter({ hasText: "Stale evidence prints" })
-  await expect(gone).toContainText("Won't be flagged again · saved to .vector/RULES.md")
+  await expect(gone).toContainText("Don't flag this again · saved to .vector/RULES.md")
   expect(await calls(page, "rules.save")).toEqual([
     expect.objectContaining({ description: expect.stringContaining("Stale evidence prints") }),
   ])
@@ -160,20 +160,98 @@ test("Apply fix writes the suggestion into the checkout once", async ({ page }) 
   await expect(tone(page).getByRole("button", { name: "Apply fix" })).toHaveCount(0)
 })
 
-test("Ask the agent sends a confirmed finding to the open task", async ({ page }) => {
+test("Ask the agent opens a box, sends what is written there to the open task, and says where it went", async ({
+  page,
+}) => {
   const { from } = await openReview(page)
   const off = tone(page).getByRole("button", { name: "Ask the agent" })
   await expect(off).toHaveAttribute("aria-disabled", "true")
   await off.press("Enter")
+  const box = page.getByRole("region", { name: "Ask the agent" })
+  const message = box.getByRole("textbox", { name: "Message to the agent" })
+  await expect(box).toHaveCount(0)
+
+  const ask = crash(page).getByRole("button", { name: "Ask the agent" })
+  await ask.click()
+  await expect(ask).toHaveAttribute("aria-expanded", "true")
+  await expect(box.getByTitle("The task you have open")).toBeVisible()
+  await expect(message).toBeFocused()
+  await expect(message).toHaveValue(
+    "Check this Vectorscope finding on #2184 and fix it in your checkout: The CLI report reads evidence from findings saved before it existed.",
+  )
+  // Escape closes the box alone, and what was written stays with the finding.
+  await message.fill("Is this one real?")
+  await page.keyboard.press("Escape")
+  await expect(box).toHaveCount(0)
+  await expect(ask).toBeFocused()
   await expect(screen(page)).toBeVisible()
+  await page.keyboard.press("Enter")
+  await expect(message).toHaveValue("Is this one real?")
+  await message.fill("")
+  await expect(box.getByRole("button", { name: "Send" })).toBeDisabled()
+  await page.keyboard.press("Enter")
+  await expect(box).toBeVisible()
+  await message.fill("Is this one real?")
 
   const sent = page.waitForRequest(
-    (request) => request.method() === "POST" && (request.postData() ?? "").includes("The CLI report reads"),
+    (request) => request.method() === "POST" && (request.postData() ?? "").includes("Is this one real?"),
   )
-  await crash(page).getByRole("button", { name: "Ask the agent" }).click()
+  await page.keyboard.press("Enter")
   await expect(screen(page)).toHaveCount(0)
   expect(page.url()).toBe(from)
   expect(new URL((await sent).url()).pathname).toContain(new URL(from).pathname.split("/").at(-1))
+  expect((await sent).postData()).toContain("Treat it as a claim to check")
+  expect((await sent).postData()).toContain("The CLI report reads")
+
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^Vectorscope/ })
+    .click()
+  await expect(crash(page).getByText("Sent to the agent in")).toBeVisible()
+  await crash(page).getByRole("button", { name: "Open the task" }).click()
+  await expect(screen(page)).toHaveCount(0)
+  expect(page.url()).toBe(from)
+})
+
+test("without the finding in its context the message goes alone", async ({ page }) => {
+  await openReview(page)
+  await crash(page).getByRole("button", { name: "Ask the agent" }).click()
+  const box = page.getByRole("region", { name: "Ask the agent" })
+  await expect(box.getByText("Blocking · The CLI report reads")).toBeVisible()
+  await box.getByRole("button", { name: "Remove finding from context" }).click()
+  await expect(box.getByText("Blocking · The CLI report reads")).toHaveCount(0)
+  await box.getByRole("textbox").fill("Which test covers this?")
+  const sent = page.waitForRequest(
+    (request) => request.method() === "POST" && (request.postData() ?? "").includes("Which test covers this?"),
+  )
+  await box.getByRole("button", { name: "Send" }).click()
+  expect((await sent).postData()).not.toContain("<finding>")
+})
+
+test("a new pull request is written over the one that is open", async ({ page }) => {
+  await openReview(page)
+  const button = page.getByRole("button", { name: "New pull request", exact: true })
+  const title = page.getByRole("textbox", { name: "Title" })
+  await button.click()
+  await expect(button).toHaveAttribute("aria-expanded", "true")
+  await expect(title).toBeFocused()
+  await expect(review(page)).toBeVisible()
+  await button.focus()
+  await page.keyboard.press("Escape")
+  await expect(title).toHaveCount(0)
+  await expect(review(page)).toBeVisible()
+
+  await button.click()
+  const submit = page.getByRole("button", { name: "Create on GitHub" })
+  await submit.click()
+  await expect(title).toBeFocused()
+  expect(await calls(page, "create")).toEqual([])
+  await title.fill("Warn on evidence")
+  await expect(page.getByRole("checkbox", { name: "Create as draft" })).not.toBeChecked()
+  await submit.click()
+  await expect(page.getByText("Pull request created.")).toBeVisible()
+  await expect(review(page)).toBeVisible()
+  expect(await calls(page, "create")).toEqual([expect.objectContaining({ title: "Warn on evidence", draft: false })])
 })
 
 test("Fix in a new workspace opens a workspace with the finding as its task", async ({ page }) => {
@@ -205,8 +283,8 @@ test("Merge asks first, forgets the question when the page is left, and merges w
     .getByRole("button", { name: /Warn on review/ })
     .click()
   await expect(merge.getByRole("button", { name: "Merge…" })).toBeVisible()
-  await merge.getByRole("button", { name: "Rebase" }).click()
   await merge.getByRole("button", { name: "Merge…" }).click()
+  await merge.getByRole("button", { name: "Rebase" }).click()
   expect(await calls(page, "merge")).toEqual([])
   await merge.getByRole("button", { name: "Confirm rebase merge" }).click()
   await expect

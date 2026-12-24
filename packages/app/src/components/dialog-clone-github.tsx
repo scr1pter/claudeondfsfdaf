@@ -11,6 +11,7 @@ import { useGlobal } from "@/context/global"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection } from "@/context/server"
 import { useTabs } from "@/context/tabs"
+import { OffInLocal } from "@/features/local/off-in-local"
 import { useSignature } from "@/signature/flag"
 import { showToast } from "@/utils/toast"
 import { uuid } from "@/utils/uuid"
@@ -340,6 +341,9 @@ export function DialogCloneGithub(props: { onOpened: (directory: string) => void
       description="Clone a GitHub repository to this computer and open it in Vector."
       class="w-full max-w-[560px] mx-auto [&_[data-slot=dialog-body]]:min-h-0 [&_[data-slot=dialog-body]]:overflow-y-auto [&_[data-slot=dialog-body]]:overscroll-contain"
     >
+      <div class="px-6 empty:hidden">
+        <OffInLocal source={["github", "git-remote"]} named />
+      </div>
       <Switch>
         <Match when={store.mode === "checking"}>
           <div class="flex items-center justify-center gap-3 p-10">

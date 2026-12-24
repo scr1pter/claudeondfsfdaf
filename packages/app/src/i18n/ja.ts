@@ -416,6 +416,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "権限の自動承認を停止しました",
   "toast.permissions.autoaccept.off.description": "権限の要求には承認が必要になります",
   "toast.permissions.mode.failed.title": "モードを変更できませんでした",
+  "toast.permissions.mode.unknown.description":
+    "ここで編集やコマンドの前に確認されるかどうかを Vector は確かめられませんでした。何も送信・変更されていません。もう一度お試しください。",
   "toast.permissions.mode.refused.description":
     "この会話は別のウィンドウまたは別のコンピューターで Manual に設定されました。そちらで変更するか、新しい会話を始めてください。",
   "toast.model.none.title": "モデルが選択されていません",

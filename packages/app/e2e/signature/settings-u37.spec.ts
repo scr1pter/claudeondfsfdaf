@@ -117,7 +117,7 @@ async function open(page: Page, settings: string, orgs?: Org[]) {
   )
   const show = async () => {
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-    await page.locator("[data-vxs-sidebar]").waitFor()
+    await page.locator("[data-vxs-sidebar]").waitFor({ state: "attached" })
     await page.keyboard.press("F9")
     await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
   }
@@ -140,9 +140,19 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
-  // The menu takes the focus a moment after it is drawn.
-  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="menu"]'))).toBe(true)
-  await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
+  const rows = page.getByRole("menuitemradio")
+  // The menu moves the focus to a row itself once it is open; a key before that has nothing to move.
+  const focused = () => rows.evaluateAll((all) => all.indexOf(document.activeElement as HTMLElement))
+  await expect.poll(focused).toBeGreaterThanOrEqual(0)
+  await page.keyboard.press("Home")
+  await expect.poll(focused).toBe(0)
+  const wanted = page.getByRole("menuitemradio", { name: option, exact: true })
+  const place = await wanted.evaluate((row) => [...document.querySelectorAll('[role="menuitemradio"]')].indexOf(row))
+  for (const row of Array.from({ length: place }, (_, index) => index + 1)) {
+    await page.keyboard.press("ArrowDown")
+    await expect.poll(focused).toBe(row)
+  }
+  await expect(wanted).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(select(page, name)).toContainText(shown)
 }
@@ -195,8 +205,10 @@ test("General: Restore default settings works by keyboard and by mouse", async (
   await mousePick(page, "Follow-up behavior", "Queue")
   const confirm = page.getByRole("group", { name: "Confirm restore" })
   await restore.press("Enter")
+  await expect(confirm).toBeInViewport({ ratio: 1 })
   await confirm.getByRole("button", { name: "Cancel" }).press("Enter")
   await expect(confirm).toHaveCount(0)
+  await expect(restore).toBeFocused()
   await expect(select(page, "Follow-up behavior")).toContainText("Queue")
   await restore.press("Enter")
   await confirm.getByRole("button", { name: "Restore", exact: true }).press("Enter")
@@ -385,6 +397,7 @@ test("Browser: the profile rows ask before clearing, and links open where chosen
   await confirm.getByRole("button", { name: "Clear" }).focus()
   await page.keyboard.press("Enter")
   await expect(confirm).toHaveCount(0)
+  await expect(clear).toBeFocused()
 
   await expect(select(page, "Open external links in")).toContainText("Your default browser")
   // Left alone, a plain click on a message's link is not taken over; a tool output's link, which nothing else would
@@ -443,7 +456,7 @@ async function account(page: Page, orgs: Org[], input: { fails?: boolean; go?: P
   const switched = await organizations(page, orgs, input)
   const show = async () => {
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-    await page.locator("[data-vxs-sidebar]").waitFor()
+    await page.locator("[data-vxs-sidebar]").waitFor({ state: "attached" })
     await page.keyboard.press("F9")
     await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible()
   }

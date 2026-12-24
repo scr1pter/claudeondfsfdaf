@@ -11,9 +11,9 @@ import { seedSignature } from "./flag"
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const EMAIL = "person@example.com"
 
-async function open(page: Page, input: AccountOptions & { sidebar?: number } = {}) {
+async function open(page: Page, input: AccountOptions & { width?: number } = {}) {
   const setup = scenario({ ...input, settings: "account" })
-  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   // The boards' sample without its account, so the heading and the sidebar say what the stand-in bridge says.
   const key = "vector.signature.sample.v1"
@@ -22,7 +22,7 @@ async function open(page: Page, input: AccountOptions & { sidebar?: number } = {
     storage: {
       ...setup.storage,
       [key]: JSON.stringify({ ...sample, account: undefined }),
-      [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(setup.paths.session)
@@ -185,9 +185,9 @@ test("signed out offers Sign in to Vector, which can be cancelled, and nothing t
   expect(await calls(page)).toEqual([["start"], ["cancel"]])
 })
 
-for (const sidebar of [228, 460]) {
-  test(`the page fits beside a ${sidebar} px sidebar`, async ({ page }) => {
-    await open(page, { sidebar, codium: "founding", reports: true, email: EMAIL })
+for (const width of [1132, 900]) {
+  test(`the page fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, { width, codium: "founding", reports: true, email: EMAIL })
     await button(page, "Delete account…").click()
     const content = page.locator('[data-vxs-settings="content"]')
     await expect.poll(() => content.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)

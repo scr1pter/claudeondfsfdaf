@@ -837,8 +837,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       if (capabilitiesQuery.isPending || capabilitiesQuery.fetchStatus !== "idle") return "reading"
       return !capabilitiesQuery.isError && capabilitiesQuery.data?.answered ? "answered" : "failed"
     },
-    /** Nothing at all answered the last time, not even as an engine from before the route does. */
-    capabilitiesUnreached: () => capabilitiesQuery.isError,
+    /** Nothing answered the last time, or only with a failure: not even as an engine from before the route does. */
+    capabilitiesUnreached: () => capabilitiesQuery.isError || capabilitiesQuery.data?.failed === true,
     rereadCapabilities: () => capabilitiesQuery.refetch(),
     mcp: {
       add: async (

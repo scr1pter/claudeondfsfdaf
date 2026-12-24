@@ -486,7 +486,7 @@ html[data-shell="signature"] .vxs-github-run [data-part="task"] {
 }
 
 html[data-shell="signature"] .vxs-github-run textarea[data-part="field"] {
-  padding: 7px 10px 5px;
+  padding: 6px 10px;
   resize: none;
   font: 400 13px/20px var(--vxs-font-ui);
 }
