@@ -25,19 +25,25 @@ export type Frame = {
   radius: number
 }
 
-/** The least a page can be zoomed to. */
-const MIN_ZOOM = 0.25
+/** How far a page can be zoomed: what Chromium allows, unless the desktop says otherwise. */
+export type Zoom = { least: number; most: number }
+const ZOOM: Zoom = { least: 0.25, most: 5 }
 
-export function deviceFrame(input: { device: DeviceId; rotated: boolean; room: Size }): Frame {
+export function deviceFrame(input: { device: DeviceId; rotated: boolean; room: Size; zoom?: Zoom }): Frame {
+  const zoom = input.zoom ?? ZOOM
   const room = {
     width: Math.max(1, input.room.width - EDGE.across),
     height: Math.max(1, input.room.height - EDGE.down),
   }
-  if (input.device === "fit") return { page: room, ...room, scale: 1, radius: 6 }
+  if (input.device === "fit") {
+    const scale = clamp(1, zoom.least, zoom.most)
+    const page = { width: Math.round(room.width / scale), height: Math.round(room.height / scale) }
+    return { page, ...room, scale, radius: 6 }
+  }
   const size = SIZES[input.device]
   const whole = input.rotated && canRotate(input.device) ? { width: size.height, height: size.width } : size
-  const scale = Math.max(MIN_ZOOM, Math.min(room.width / whole.width, room.height / whole.height, 1))
-  // In a panel too narrow for a desktop at the least zoom the page is a smaller one, and the readout says so.
+  const scale = clamp(Math.min(room.width / whole.width, room.height / whole.height, 1), zoom.least, zoom.most)
+  // Where the zoom is held and the device has no room at it, the page is a smaller one, and the readout says so.
   const page = {
     width: Math.min(whole.width, Math.round(room.width / scale)),
     height: Math.min(whole.height, Math.round(room.height / scale)),

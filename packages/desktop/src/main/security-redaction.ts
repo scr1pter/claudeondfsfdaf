@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { redactSignIns } from "@vectordevai/core/review/redact"
+import { redactLogText } from "@vectordevai/core/review/redact"
 
 // One alternation feeds both the object-key check and the inline `key: value`
 // match. They used to be written out twice and had already drifted: an object
@@ -34,8 +34,8 @@ export function redactText(input: string) {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]")
 }
 
-/** Text of a page's console, requests and addresses, for a person to read and send on: no cookie, credentials header or password. */
-export const redactPageLog = (input: string) => redactSignIns(redactText(input))
+/** Text of a page's console, requests and addresses, for a person to read and send on: by the server log's own rules. */
+export const redactPageLog = (input: string) => redactLogText(input).replaceAll(homedir(), "~")
 
 /**
  * A page's address for the log: where it is, without the query and the part after `#`. A live view's link carries its

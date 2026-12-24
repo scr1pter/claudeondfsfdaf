@@ -153,8 +153,10 @@ const requestCount = { value: 0 }
 const maskedTexts = new Map<string, string>()
 const MASKED_MAX = 1_000
 
-const framedViews = new WeakSet<WebContentsView>()
-const watchedViews = new WeakSet<WebContentsView>()
+const roundViews = new WeakMap<WebContentsView, number>()
+/** What Chromium allows a page. */
+const LEAST_ZOOM = 0.25
+const MOST_ZOOM = 5
 
 const PAGE_CHANGED =
   "Another page came in front while Vector was pressing keys, so it stopped. List the tabs before going on."
@@ -237,8 +239,6 @@ const QUIET_WAIT_MS = 5_000
 const REQUESTS_KEPT = 200
 const CONSOLE_KEPT = 200
 const CONSOLE_REPORTED = 30
-// The most of one message or URL that Inspect is handed: a page can log megabytes, or request a long data: URL.
-const LOG_TEXT_MAX = 2_000
 // The wait helpers run in their own JavaScript world, which shares the page's DOM but not its globals, so a page
 // cannot stop them by replacing setTimeout, MutationObserver or Promise.
 const WAIT_WORLD = 1_291
@@ -802,45 +802,68 @@ function place(context: BrowserContext) {
       tab.window = target
     }
     tab.view.setBounds(shown?.bounds ?? PARK_BOUNDS)
-    frameDevice(context, tab, shown ? context.device : undefined)
+    const radius = shown ? (context.device?.radius ?? 0) : 0
+    if (radius !== (roundViews.get(tab.view) ?? 0)) tab.view.setBorderRadius(radius)
+    roundViews.set(tab.view, radius)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
   })
+  zoomPages()
   releasePark()
 }
 
 /**
- * Shows a page as the device Inspect chose: the view has the frame's size, and the page's zoom makes that the device's
+ * Shows pages as the device Inspect chose: a view has the frame's size, and its page's zoom makes that the device's
  * width in the page's own pixels, so its media queries answer as on that device.
+ *
+ * Electron keeps a page's zoom by its host, for every page of this partition on it and over a restart. So this decides
+ * for all of them at once: a host has a frame's zoom only while that frame's page is the only one in front on it. Two
+ * sessions on one site would change each other's page, one of them perhaps hidden with Vector at work in it, so then
+ * both stay at full size, and Inspect is told (deviceZoom). Any other zoom is a leftover, and is put back.
  */
-function frameDevice(context: BrowserContext, tab: BrowserTab, device: BrowserContext["device"]) {
-  const contents = tab.view.webContents
-  if (!watchedViews.has(tab.view)) {
-    watchedViews.add(tab.view)
-    // A page on another host comes with the zoom kept for that host.
-    contents.on("did-navigate", () => {
-      const shown = tab.window && tab.window === context.hostWindow && tab.id === context.active
-      frameDevice(context, tab, shown ? context.device : undefined)
+function zoomPages() {
+  const fronts = frontPages()
+  const zooms = new Map(
+    fronts.flatMap((page) =>
+      page.device && !sharesHost(page, fronts) ? [[page.host, page.device.zoom] as const] : [],
+    ),
+  )
+  Array.from(contexts.values())
+    .flatMap((context) => context.tabs)
+    .map((tab) => tab.view.webContents)
+    .filter((contents) => !contents.isDestroyed())
+    .forEach((contents) => {
+      const zoom = zooms.get(zoomHost(contents)) ?? 1
+      if (Math.abs(contents.getZoomFactor() - zoom) > 0.001) contents.setZoomFactor(zoom)
     })
-  }
-  if (device) {
-    if (Math.abs(contents.getZoomFactor() - device.zoom) > 0.001) contents.setZoomFactor(device.zoom)
-    tab.view.setBorderRadius(device.radius)
-    framedViews.add(tab.view)
-    return
-  }
-  if (framedViews.delete(tab.view)) tab.view.setBorderRadius(0)
-  // Only a device frame ever zooms these pages, and Electron keeps a page's zoom by its host: for every tab on it, and
-  // after a restart, also one that never got to put it back. So any zoom on a page outside a frame is a leftover.
-  if (Math.abs(contents.getZoomFactor() - 1) < 0.001) return
-  // The page in front may be on the same host, in its frame.
-  const front = context.device && context.hostWindow ? activeTab(context) : undefined
-  if (front && front !== tab && pageHost(front.view.webContents) === pageHost(contents)) return
-  contents.setZoomFactor(1)
 }
 
-function pageHost(contents: WebContents) {
-  const url = contents.isDestroyed() ? "" : contents.getURL()
-  return URL.canParse(url) ? new URL(url).hostname : ""
+/** The page each task has in front, with the device it is shown as. */
+function frontPages() {
+  return Array.from(contexts.values()).flatMap((context) => {
+    const contents = activeTab(context)?.view.webContents
+    if (!contents || contents.isDestroyed()) return []
+    return [{ context, host: zoomHost(contents), device: context.hostWindow ? context.device : undefined }]
+  })
+}
+
+function sharesHost(page: { context: BrowserContext; host: string }, fronts: ReturnType<typeof frontPages>) {
+  return fronts.some((other) => other.context !== page.context && other.host === page.host)
+}
+
+/** What Chromium keeps a page's zoom by. */
+function zoomHost(contents: WebContents) {
+  const url = contents.getURL()
+  return URL.canParse(url) ? new URL(url).hostname || url : url
+}
+
+/** How far a device can be zoomed now, in the panel's own pixels: what Chromium allows, or full size alone. */
+function deviceZoom(context: BrowserContext) {
+  if (!context.hostWindow || context.hostWindow.isDestroyed()) return undefined
+  const app = context.hostWindow.webContents.getZoomFactor()
+  const fronts = frontPages()
+  const page = fronts.find((item) => item.context === context)
+  if (page && sharesHost(page, fronts)) return { least: 1 / app, most: 1 / app }
+  return { least: LEAST_ZOOM / app, most: MOST_ZOOM / app }
 }
 
 function viewport(context: BrowserContext) {
@@ -920,6 +943,8 @@ function createTab(context: BrowserContext) {
     contents.on("destroyed", stop)
   }
   wireTab(context, tab)
+  // A page on another host comes with the zoom kept for that host.
+  contents.on("did-navigate", zoomPages)
   interceptFileChoosers(context, tab)
   place(context)
   return tab
@@ -1730,17 +1755,18 @@ export function clearLogs() {
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
  * use, so an open drawer never keeps an idle browser alive. redactText masked the entries when they were logged, and
- * redactPageLog masks here what it leaves of a cookie, a credentials header or a password.
+ * redactPageLog masks here what that leaves, and cuts them: a page can log megabytes, or request a long data: URL.
  */
 export function readBrowserAgentLogs(contextId: string, tabId?: string): BrowserAgentLogs {
   const id = contextId.trim()
   const context = contexts.get(id)
   const tab = context?.tabs.find((item) => item.id === (tabId ?? context.active))
-  if (!tab || tab.view.webContents.isDestroyed()) return { contextId: id, url: "", console: [], requests: [] }
+  if (!context || !tab || tab.view.webContents.isDestroyed()) return { contextId: id, url: "", console: [], requests: [] }
   return {
     contextId: id,
     tabId: tab.id,
     url: inspectText(tab.view.webContents.getURL()),
+    zoom: deviceZoom(context),
     console: tab.consoleLogs.map((entry) => ({
       id: logId(entry),
       level: entry.level,
@@ -1781,13 +1807,9 @@ function inspectText(text: string) {
   const known = maskedTexts.get(text)
   if (known !== undefined) return known
   if (maskedTexts.size >= MASKED_MAX) maskedTexts.clear()
-  const masked = cutLogText(redactPageLog(text))
+  const masked = redactPageLog(text)
   maskedTexts.set(text, masked)
   return masked
-}
-
-function cutLogText(text: string) {
-  return text.length > LOG_TEXT_MAX ? `${text.slice(0, LOG_TEXT_MAX - 1)}…` : text
 }
 
 /**
@@ -2100,8 +2122,7 @@ async function runBrowserAgentInContext(
             context.lastBounds = scaledBounds(event.sender, input.bounds)
             const app = event.sender.getZoomFactor()
             context.device = input.device && {
-              // What Chromium allows a page.
-              zoom: Math.min(5, Math.max(0.25, input.device.zoom * app)),
+              zoom: Math.min(MOST_ZOOM, Math.max(LEAST_ZOOM, input.device.zoom * app)),
               radius: Math.round(input.device.radius * app),
             }
             place(context)

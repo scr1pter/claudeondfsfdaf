@@ -9,11 +9,13 @@ import { createStore, reconcile } from "solid-js/store"
 import { useCommand } from "@/context/command"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
 import type { BrowserController } from "../controller"
+import { addressParts } from "../browser-state"
 import { browserControl, browserRuns, setBrowserView, sideView, surface } from "../control-store"
 import { pageLogsApi, pickerApi, type Picked, type Refusal } from "./desktop"
-import { deviceFrame, type DeviceId, type Frame, type Rect } from "./devices"
+import { deviceFrame, type DeviceId, type Frame, type Rect, type Zoom } from "./devices"
 import { onPickEscape } from "./escape"
 import { consoleRows, networkRows, rowLabel, type ConsoleRow, type LogRow, type NetworkRow } from "./logs"
 import { areaParts, attachmentsOf, elementParts, logPart, splitAttachments, withNote } from "./report"
@@ -21,7 +23,8 @@ import { createServerLog } from "./server-log"
 import { inspectSettings, setCleared, setInspect, type Tool } from "./store"
 
 export const PICK_COMMAND = "browser.pickElement"
-const POLL_MS = 1_000
+/** The logs are read again this often: while their rows are on screen, and for the number of errors alone. */
+const POLL_MS = { rows: 1_000, errors: 4_000 }
 /** The buttons of pick mode stand under the page while it is live, since nothing can be drawn over it. */
 const PALETTE_ROOM = 52
 /** The page's new size has to be painted before a picture of it is taken. */
@@ -55,6 +58,7 @@ async function cut(shot: string, area: Rect, width: number) {
 export function createInspect(browser: BrowserController) {
   const prompt = usePrompt()
   const sdk = useSDK()
+  const sync = useSync()
   const command = useCommand()
   const picker = pickerApi()
   const key = browser.sessionKey
@@ -78,6 +82,15 @@ export function createInspect(browser: BrowserController) {
     area: undefined as Rect | undefined,
   })
 
+  const logs = pageLogsApi()
+  const [rows, setRows] = createStore({
+    console: [] as ConsoleRow[],
+    network: [] as NetworkRow[],
+    page: "",
+    /** How far the desktop can zoom this page now. */
+    zoom: undefined as Zoom | undefined,
+  })
+
   // ---- The page as a device ----
   const reserve = () => (pick.aiming ? PALETTE_ROOM : 0)
   const frame = createMemo((): Frame => {
@@ -86,6 +99,7 @@ export function createInspect(browser: BrowserController) {
         device: settings().device,
         rotated: settings().rotated,
         room: { width: room.width, height: room.height - reserve() },
+        zoom: rows.zoom,
       })
     // The plain page, inside its 2 px edge.
     const page = { width: Math.max(1, room.width - 4), height: Math.max(1, room.height - 4 - reserve()) }
@@ -97,7 +111,8 @@ export function createInspect(browser: BrowserController) {
   // ---- Picking ----
   // Each start, stop and change of picking is a turn: what an earlier one was waiting for no longer counts.
   let turn = 0
-  const pickable = () => available && browser.desktop && !browser.blank() && browser.phase() !== "driving"
+  const pickable = () =>
+    available && browser.desktop && !browser.blank() && !browser.private() && browser.phase() !== "driving"
   const refused = (reason: Refusal) =>
     showToast({
       variant: "error",
@@ -173,9 +188,13 @@ export function createInspect(browser: BrowserController) {
     setPick("note", parts[0]!.id)
     void freeze()
   }
+  /** An area is on its way into the message: a second Enter does not send it twice. */
+  let cutting = false
   const pickArea = async (area: Rect) => {
     const shot = pick.shot
+    if (cutting) return
     if (!shot || area.width < 4 || area.height < 4) return void setPick("area", undefined)
+    cutting = true
     const page = frame().page
     const mine = turn
     const parts = areaParts({
@@ -184,6 +203,7 @@ export function createInspect(browser: BrowserController) {
       size: page,
       shot: await cut(shot, area, page.width),
     })
+    cutting = false
     if (mine !== turn) return
     batch(() => {
       add(parts)
@@ -201,12 +221,13 @@ export function createInspect(browser: BrowserController) {
   )
   const pin = (id: string | undefined) => pins().find((item) => item.id === id)
   const noted = () => pin(pick.note)
-  const saveNote = (text: string, send: boolean) => {
-    const id = pick.note
+  /** The note is kept with its pick as it is typed, so nothing that ends picking or sends the message loses it. */
+  const draftNote = (id: string, text: string) =>
     prompt.set(
       prompt.current().map((part) => (part.type === "image" && part.id === id ? withNote(part, text) : part)),
       prompt.cursor(),
     )
+  const saveNote = (send: boolean) => {
     setPick("note", undefined)
     if (!send) return
     leave()
@@ -235,6 +256,18 @@ export function createInspect(browser: BrowserController) {
   )
   // Another page, or Vector at work on this one, ends it.
   createEffect(on([pickable, () => browser.front()?.id, () => browser.front()?.url], leave, { defer: true }))
+  // So does sending the message it was for: a new one is in the chat, or a queued one left the composer at once with its
+  // text and its picks.
+  const asked = createMemo(
+    () => (sync().data.message[browser.contextId] ?? []).findLast((message) => message.role === "user")?.id,
+  )
+  createEffect(on(asked, leave, { defer: true }))
+  const written = createMemo(() => prompt.current().some((part) => part.type !== "image" && !!part.content.trim()))
+  createEffect(
+    on([written, () => pins().length], ([now, count], was) => {
+      if (was?.[0] && was[1] && !now && !count) leave()
+    }),
+  )
   // The page is laid out anew at another size, so nothing drawn on it holds.
   createEffect(
     on(
@@ -268,8 +301,6 @@ export function createInspect(browser: BrowserController) {
   ])
 
   // ---- The logs ----
-  const logs = pageLogsApi()
-  const [rows, setRows] = createStore({ console: [] as ConsoleRow[], network: [] as NetworkRow[], page: "" })
   const read = () => {
     const id = browser.front()?.id
     return logs?.read(browser.contextId, id || undefined).then(
@@ -277,37 +308,55 @@ export function createInspect(browser: BrowserController) {
         if (id !== browser.front()?.id) return
         setRows("console", reconcile(consoleRows(found), { key: "id" }))
         setRows("network", reconcile(networkRows(found), { key: "id" }))
-        setRows("page", found.url)
+        setRows({ page: found.url, zoom: found.zoom })
       },
       () => undefined,
     )
   }
-  // Once for the number of errors the closed drawer shows, and again and again only while its rows are on screen.
   createEffect(
     on([active, browser.blank, () => browser.front()?.id, () => browser.front()?.url], ([on, blank]) => {
-      if (!on || blank) return setRows({ console: [], network: [], page: "" })
+      if (!on || blank) return setRows({ console: [], network: [], page: "", zoom: undefined })
       void read()
     }),
   )
+  const listed = createMemo(() => settings().open && settings().tool !== "server")
   createEffect(() => {
-    if (!logs || !active() || browser.blank() || !settings().open || settings().tool === "server") return
-    void read()
-    const timer = setInterval(() => (document.hidden ? undefined : void read()), POLL_MS)
+    if (!logs || !active() || browser.blank()) return
+    if (listed()) void read()
+    const timer = setInterval(
+      () => (document.hidden ? undefined : void read()),
+      listed() ? POLL_MS.rows : POLL_MS.errors,
+    )
     onCleanup(() => clearInterval(timer))
   })
   const started = createMemo(() =>
     browser.servers.rows().flatMap((row) => {
       const terminal = row.terminal()
-      return terminal ? [{ name: row.name, terminal }] : []
+      return terminal ? [{ name: row.name, port: row.port, terminal }] : []
     }),
   )
+  /** The started server the page in front is on. */
+  const pageServer = () => {
+    const url = browser.front()?.url ?? ""
+    if (!addressParts(url).local) return undefined
+    return started().find((server) => server.port === `:${new URL(url).port}`)
+  }
+  /** Whose output is shown: the one asked for, until the page moves to another server; else the page's own. */
+  const source = createMemo(() => {
+    const wanted = settings().server
+    const own = pageServer()
+    const chosen = started().find((server) => server.name === wanted?.name)
+    if (chosen && (!own || own.name === wanted?.page)) return chosen
+    return own ?? started()[0]
+  })
   const serverLog = createServerLog({
-    server: () => (active() && settings().open && settings().tool === "server" ? started()[0] : undefined),
+    server: () => (active() && settings().open && settings().tool === "server" ? source() : undefined),
   })
   const shown = <Row extends { id: string }>(list: readonly Row[], cleared: readonly string[]) =>
     list.filter((row) => !cleared.includes(row.id))
-  const consoleShown = createMemo(() => shown(rows.console, settings().cleared.console))
-  const networkShown = createMemo(() => shown(rows.network, settings().cleared.network))
+  const tab = () => browser.front()?.id ?? ""
+  const consoleShown = createMemo(() => shown(rows.console, settings().cleared.console[tab()] ?? []))
+  const networkShown = createMemo(() => shown(rows.network, settings().cleared.network[tab()] ?? []))
   const [selected, setSelected] = createSignal<string>()
   const list = (): readonly LogRow[] => {
     if (settings().tool === "console") return consoleShown()
@@ -353,6 +402,7 @@ export function createInspect(browser: BrowserController) {
     noted,
     openNote: (id: string) => setPick("note", id),
     closeNote: () => setPick("note", undefined),
+    draftNote,
     saveNote,
     // The drawer
     open: () => settings().open,
@@ -368,12 +418,23 @@ export function createInspect(browser: BrowserController) {
       setCleared(
         key,
         tool,
+        tab(),
         rows[tool].map((row) => row.id),
       )
     },
     selected: () => list().find((row) => row.id === selected()),
     select: (id: string) => setSelected((now) => (now === id ? undefined : id)),
+    /** The started servers, when there is more than one to choose from. */
+    sources: () => (started().length > 1 ? started().map((server) => server.name) : []),
+    source: () => source()?.name,
+    setSource: (name: string) => setInspect(key, { server: { name, page: pageServer()?.name } }),
+    serverFailed: () => settings().tool === "server" && serverLog.failed(),
+    /** Private means Vector does not see the page: nothing here goes into the chat. */
+    private: browser.private,
+    /** Another session's page is on this site, so the desktop shows this one at full size. */
+    zoomHeld: () => !!rows.zoom && rows.zoom.least === rows.zoom.most,
     send: (row: LogRow) => {
+      if (browser.private()) return
       const id = `${row.id} ${rowLabel(row)}`
       if (attachmentsOf(prompt.current()).some((part) => part.id === sent.get(id))) return
       const part = logPart(row, rows.page)

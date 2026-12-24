@@ -468,7 +468,7 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
           >
             <MoreGlyph />
           </VxsMenuTrigger>
-          <MoreMenu browser={props.browser} inspect={props.inspect} ctx={props.ctx} onData={() => setData(true)} />
+          <MoreMenu browser={props.browser} inspect={props.inspect} ctx={props.ctx} onData={() => setData(true)} onServers={() => setServers(true)} />
         </VxsMenu>
         <SiteData browser={props.browser} anchor={more} open={data()} onOpenChange={setData} />
         <Show
@@ -560,7 +560,7 @@ function PageTab(props: { browser: BrowserController; tab: BrowserAgentTab; sele
   )
 }
 
-function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: PanelContext; onData(): void }) {
+function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: PanelContext; onData(): void; onServers(): void }) {
   const t = props.browser.t
   const url = () => props.browser.front()?.url ?? ""
   const external = () => {
@@ -573,18 +573,15 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
     }
     showToast({ title: t("vxs.browser.popupBlocked"), description: t("vxs.browser.popupBlocked.detail") })
   }
-  const deviceShot = () =>
-    t("vxs.inspect.shot.name", {
-      device: t(`vxs.inspect.name.${props.inspect.device()}`),
-      width: Math.round(props.inspect.frame().page.width),
-      height: Math.round(props.inspect.frame().page.height),
-    })
+  // The picture is as large as the page is drawn, so its name does not give the device's size.
+  const deviceShot = () => t("vxs.inspect.shot.name", { device: t(`vxs.inspect.name.${props.inspect.device()}`) })
+  const running = () => props.browser.servers.rows().filter((server) => server.status() === "running").length
   // The menu hands the focus back to its button as it goes. A popover open by then would take that for a click
   // outside, and close.
   let next: (() => void) | undefined
   return (
     <VxsMenuContent
-      width={248}
+      width={props.inspect.active() ? 272 : 248}
       label={t("vxs.browser.options")}
       onCloseAutoFocus={() => {
         if (next) setTimeout(next)
@@ -603,6 +600,18 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
         <VxsMenuItem onSelect={props.inspect.toggle}>{t("vxs.inspect.menu")}</VxsMenuItem>
       </Show>
       <VxsMenuSeparator />
+      {/* Board Browser C's own rows: board Browser A's menu has neither this nor the last line. */}
+      <Show when={props.inspect.active()}>
+        <VxsMenuItem onSelect={() => (next = props.onServers)}>
+          <span data-vxs-menu-servers>
+            <span>{t("vxs.browser.servers")}</span>
+            <span>
+              {running() ? t("vxs.inspect.menu.running", { count: running() }) : t("vxs.inspect.menu.running.none")}
+            </span>
+          </span>
+        </VxsMenuItem>
+        <VxsMenuSeparator />
+      </Show>
       <VxsMenuItem disabled={!url()} onSelect={external}>
         {t("vxs.browser.menu.external")}
       </VxsMenuItem>
@@ -621,6 +630,9 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
         {t("vxs.browser.menu.data")}
       </VxsMenuItem>
       <VxsMenuItem onSelect={() => openDoor("settings", { rest: "browser" }, props.ctx.bridge.open.settings)}>{t("vxs.browser.menu.settings")}</VxsMenuItem>
+      <Show when={props.inspect.active()}>
+        <div data-vxs-menu-off>{t("vxs.inspect.menu.off")}</div>
+      </Show>
     </VxsMenuContent>
   )
 }

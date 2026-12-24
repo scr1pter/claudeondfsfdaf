@@ -247,11 +247,7 @@ export function createBrowserController(input: {
   const syncBounds = () => {
     const rect = viewport()?.getBoundingClientRect()
     if (!rect || blank() || !state.attached) return
-    void quiet({
-      command: "setBounds",
-      bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-      ...(device ? { device } : {}),
-    })
+    void quiet({ command: "setBounds", bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, ...(device ? { device } : {}) })
   }
 
   const failed = (key: VxsKey, error?: unknown) =>

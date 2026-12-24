@@ -34,6 +34,8 @@ export type BrowserOptions = ScenarioOptions & {
   inspect?: boolean
   /** The dev server does not run until it is started. Default: only in the empty state. */
   stopped?: boolean
+  /** The site's package has a second dev server, on :4331. */
+  two?: boolean
   /** The desktop has the element picker. Default true with `inspect`. */
   picker?: boolean
   /** The turn edited a file, so its reply ends with the edited-files card. */
@@ -510,7 +512,7 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
   const inspectParts = {
     readBrowserAgentLogs: async (contextId: string, tabId?: string) => {
       sent.push({ command: "logs", contextId, tabId })
-      return { ...seed.logs, contextId, tabId }
+      return { ...structuredClone(seed.logs!), contextId, tabId }
     },
     ...(seed.picker
       ? {
@@ -576,6 +578,8 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
   Object.assign(window, {
     __browser: {
       sent,
+      /** What the page logged: a test adds to it. */
+      logs: seed.logs,
       /** Vector's own command: it reaches the desktop without going through the panel. */
       agent: act,
       view: () => {
@@ -696,7 +700,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       fileList: () => [{ name: "pnpm-lock.yaml", path: "pnpm-lock.yaml", absolute: `${SITE.directory}/pnpm-lock.yaml`, type: "file", ignored: false }],
       fileContent: (path) => ({
         type: "text",
-        content: path === "package.json" ? JSON.stringify({ name: "vector-web", scripts: { dev: "astro dev", build: "astro build" } }) : "",
+        content: path === "package.json" ? JSON.stringify({ name: "vector-web", scripts: { dev: "astro dev", build: "astro build", ...(options.two ? { "dev:docs": "vite --port 4331" } : {}) } }) : "",
       }),
     },
     setup: async (page: Page, baseURL: string) => {
@@ -715,10 +719,11 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       await page.route(/\/pty(?:\?|$)/, (route) => {
         if (route.request().method() !== "POST") return route.fallback()
         server.up = true
-        return json(route, { id: "pty_site", title: "vector-web", command: "pnpm", args: ["run", "dev"], cwd: SITE.directory, status: "running", pid: 1 })
+        const second = (route.request().postDataJSON() as { args?: string[] }).args?.includes("dev:docs")
+        return json(route, { id: second ? "pty_docs" : "pty_site", title: "vector-web", command: "pnpm", args: ["run", "dev"], cwd: SITE.directory, status: "running", pid: 1 })
       })
       // That server's terminal, for whoever reads its output.
-      await page.route(/\/pty\/pty_site\/connect-token/, (route) => json(route, { ticket: "ticket_site", expires_in: 60 }))
+      await page.route(/\/pty\/pty_(site|docs)\/connect-token/, (route) => json(route, { ticket: "ticket_site", expires_in: 60 }))
       if (options.inspect)
         await page.routeWebSocket(/\/pty\/pty_site\/connect/, (socket) => {
           const cursor = Number(new URL(socket.url()).searchParams.get("cursor"))
@@ -728,7 +733,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       await page.route(/^http:\/\/localhost:\d+\//, (route) => {
         const url = new URL(route.request().url())
         if (url.origin === new URL(baseURL).origin) return route.fallback()
-        return url.origin === DEV_SERVER && server.up ? route.fulfill({ status: 200, body: "" }) : route.abort()
+        return [DEV_SERVER, ...(options.two ? ["http://localhost:4331"] : [])].includes(url.origin) && server.up ? route.fulfill({ status: 200, body: "" }) : route.abort()
       })
       await page.addInitScript(fakeDesktop, {
         ...(options.inspect ? { logs: inspectLogs } : {}),

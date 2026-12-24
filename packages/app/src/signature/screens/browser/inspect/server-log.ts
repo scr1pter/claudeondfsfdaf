@@ -2,34 +2,55 @@
 // it. The engine keeps a terminal's last output and sends it to every reader, so reading here takes nothing from that
 // tab. This never writes to it. Only a server started from the app has such a tab; for any other there is no output.
 import { Option, Schema } from "effect"
-import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
+import { createEffect, createSignal, on, onCleanup } from "solid-js"
+import { createStore, reconcile } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
-import { serverRows } from "./logs"
+import { createServerLines, type OutputPoint, type ServerRow } from "./logs"
 
 const readCursor = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ cursor: Schema.Number })))
-const KEPT = 200_000
-const RETRY_MS = 2_000
-/** Where the user cleared each terminal's output, in the engine's own count of it. */
-const clearedAt = new Map<string, number>()
+const RETRY_MS = { first: 2_000, most: 30_000 }
+const DRAW_MS = 50
+/** Where the user cleared each terminal's output. */
+const clearedAt = new Map<string, OutputPoint>()
 
 export function createServerLog(input: { server(): { name: string; terminal: string } | undefined }) {
   const sdk = useSDK()
   const server = useServerSDK()
-  const [output, setOutput] = createSignal("")
-  let end = 0
+  // By their ids, so a row the user has focused stays the same element while more is printed.
+  const [state, setState] = createStore({ rows: [] as ServerRow[] })
+  const [failed, setFailed] = createSignal(false)
+  const lines = { now: createServerLines("") }
+  const show = () => setState("rows", reconcile(lines.now.rows(), { key: "id" }))
 
   createEffect(
     on(
       () => input.server()?.terminal,
       (terminal) => {
-        setOutput("")
+        const name = input.server()?.name ?? ""
+        lines.now = createServerLines(name)
+        show()
+        setFailed(false)
         if (!terminal) return
         const directory = sdk().directory
-        const now: { socket?: WebSocket; retry?: ReturnType<typeof setTimeout>; over: boolean } = { over: false }
+        const now = {
+          over: false,
+          wait: RETRY_MS.first,
+          socket: undefined as WebSocket | undefined,
+          retry: undefined as ReturnType<typeof setTimeout> | undefined,
+          draw: undefined as ReturnType<typeof setTimeout> | undefined,
+        }
+        const draw = () => {
+          now.draw ??= setTimeout(() => {
+            now.draw = undefined
+            show()
+          }, DRAW_MS)
+        }
         const again = () => {
-          if (!now.over) now.retry = setTimeout(() => void connect(), RETRY_MS)
+          if (now.over) return
+          now.retry = setTimeout(start, now.wait)
+          now.wait = Math.min(RETRY_MS.most, now.wait * 2)
         }
         const connect = async () => {
           const ticket = await sdk()
@@ -43,13 +64,13 @@ export function createServerLog(input: { server(): { name: string; terminal: str
             )
           if (now.over) return
           const url = sdk().url
-          const cursor = clearedAt.get(terminal) ?? 0
+          const from = clearedAt.get(terminal) ?? { cursor: 0 }
           const socket = new WebSocket(
             terminalWebSocketURL({
               url,
               id: terminal,
               directory,
-              cursor,
+              cursor: from.cursor,
               ticket,
               sameOrigin: new URL(url, location.href).origin === location.origin,
               username: server().server.http?.username ?? "vector",
@@ -58,30 +79,44 @@ export function createServerLog(input: { server(): { name: string; terminal: str
           )
           socket.binaryType = "arraybuffer"
           now.socket = socket
-          // A new connection sends everything from there once more.
           socket.addEventListener("open", () => {
-            end = cursor
-            setOutput("")
+            // A new connection sends everything from there once more.
+            lines.now = createServerLines(name, from)
+            now.wait = RETRY_MS.first
+            setFailed(false)
           })
           socket.addEventListener("message", (event) => {
             if (typeof event.data === "string") {
-              end += event.data.length
-              return void setOutput((text) => (text + event.data).slice(-KEPT))
+              lines.now.add(event.data)
+              return draw()
             }
-            // A control frame: the engine's count, which is ahead of ours when it no longer kept the start.
             const bytes = new Uint8Array(event.data)
             const told =
               bytes[0] === 0
                 ? Option.getOrUndefined(readCursor(new TextDecoder().decode(bytes.subarray(1))))
                 : undefined
-            if (told) end = told.cursor
+            if (!told) return
+            lines.now.reached(told.cursor)
+            draw()
           })
-          socket.addEventListener("close", again)
+          // An error is always followed by a close.
+          socket.addEventListener("close", () => {
+            if (now.over) return
+            setFailed(true)
+            again()
+          })
         }
-        void connect()
+        const start = () =>
+          void connect().catch(() => {
+            if (now.over) return
+            setFailed(true)
+            again()
+          })
+        start()
         onCleanup(() => {
           now.over = true
           clearTimeout(now.retry)
+          clearTimeout(now.draw)
           now.socket?.close()
         })
       },
@@ -89,11 +124,14 @@ export function createServerLog(input: { server(): { name: string; terminal: str
   )
 
   return {
-    rows: createMemo(() => serverRows(output(), input.server()?.name ?? "")),
+    rows: () => state.rows,
+    /** Its terminal cannot be reached. It is tried again. */
+    failed,
     clear: () => {
       const terminal = input.server()?.terminal
-      if (terminal) clearedAt.set(terminal, end)
-      setOutput("")
+      if (!terminal) return
+      clearedAt.set(terminal, lines.now.clear())
+      show()
     },
   }
 }

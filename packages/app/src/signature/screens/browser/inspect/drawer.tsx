@@ -63,8 +63,8 @@ export function InspectDrawer(props: {
           type="button"
           data-slot="send"
           data-hover
-          title={t("vxs.inspect.drawer.send.title")}
-          disabled={!open() || !props.inspect.selected()}
+          title={t(props.inspect.private() ? "vxs.inspect.private" : "vxs.inspect.drawer.send.title")}
+          disabled={!open() || !props.inspect.selected() || props.inspect.private()}
           onClick={() => {
             const row = props.inspect.selected()
             if (row) props.inspect.send(row)
@@ -104,7 +104,21 @@ export function InspectDrawer(props: {
                   <span data-slot="mark">
                     <ServersGlyph />
                   </span>
-                  <span data-slot="name">{server.name}</span>
+                  <Show
+                    when={props.inspect.sources().includes(server.name)}
+                    fallback={<span data-slot="name">{server.name}</span>}
+                  >
+                    <button
+                      type="button"
+                      data-slot="name"
+                      data-hover
+                      aria-pressed={props.inspect.source() === server.name}
+                      title={t("vxs.inspect.server.show", { name: server.name })}
+                      onClick={() => props.inspect.setSource(server.name)}
+                    >
+                      {server.name}
+                    </button>
+                  </Show>
                   <span data-slot="port">{server.port}</span>
                   <span data-slot="gap" />
                   <span role="status" data-slot="state" data-state={server.status()}>
@@ -125,7 +139,15 @@ export function InspectDrawer(props: {
               )}
             </For>
           </Show>
-          <Show when={props.inspect.rows().length === 0}>
+          <Show when={tool() === "server" && props.inspect.sources().length > 0}>
+            <div data-slot="whose">{t("vxs.inspect.server.whose", { name: props.inspect.source() ?? "" })}</div>
+          </Show>
+          <Show when={props.inspect.serverFailed()}>
+            <div role="status" data-slot="none">
+              {t("vxs.inspect.server.failed")}
+            </div>
+          </Show>
+          <Show when={props.inspect.rows().length === 0 && !props.inspect.serverFailed()}>
             <div data-slot="none">{t(`vxs.inspect.drawer.none.${tool()}`)}</div>
           </Show>
           <Show when={tool() === "network" && props.inspect.rows().length > 0}>
@@ -204,7 +226,12 @@ function Row(props: { browser: BrowserController; inspect: Inspect; row: LogRow 
         </Switch>
       </button>
       <span data-slot="act">
-        <button type="button" onClick={() => props.inspect.send(props.row)}>
+        <button
+          type="button"
+          disabled={props.inspect.private()}
+          title={props.inspect.private() ? t("vxs.inspect.private") : undefined}
+          onClick={() => props.inspect.send(props.row)}
+        >
           {t("vxs.inspect.drawer.send")}
         </button>
       </span>

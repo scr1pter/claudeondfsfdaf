@@ -14,6 +14,7 @@ export function InspectTools(props: { browser: BrowserController; inspect: Inspe
   const command = useCommand()
   const frame = () => props.inspect.frame()
   const pickTitle = () => {
+    if (props.inspect.private()) return t("vxs.inspect.private")
     const keys = command.keybind(PICK_COMMAND)
     return keys ? t("vxs.inspect.pick.keys", { keys }) : t("vxs.browser.pick")
   }
@@ -36,7 +37,7 @@ export function InspectTools(props: { browser: BrowserController; inspect: Inspe
             )}
           </For>
         </div>
-        <span data-slot="readout" title={t("vxs.inspect.readout.title")}>
+        <span data-slot="readout" title={t(props.inspect.zoomHeld() ? "vxs.inspect.readout.held" : "vxs.inspect.readout.title")}>
           {t("vxs.inspect.readout", {
             width: Math.round(frame().page.width),
             height: Math.round(frame().page.height),

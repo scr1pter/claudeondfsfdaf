@@ -159,6 +159,7 @@ export function PickMarks(props: { browser: BrowserController; inspect: Inspect 
               <Note
                 browser={props.browser}
                 inspect={props.inspect}
+                id={id}
                 number={pin().number}
                 text={pin().report.note}
                 x={places(pin().box).note.x}
@@ -175,6 +176,7 @@ export function PickMarks(props: { browser: BrowserController; inspect: Inspect 
 function Note(props: {
   browser: BrowserController
   inspect: Inspect
+  id: string
   number: number
   text: string
   x: number
@@ -186,7 +188,8 @@ function Note(props: {
     const frame = requestAnimationFrame(() => field?.focus({ preventScroll: true }))
     onCleanup(() => cancelAnimationFrame(frame))
   })
-  const save = (send: boolean) => props.inspect.saveNote(field?.value ?? "", send)
+  // Typing changes it: the field is only given it once.
+  const text = props.text
   return (
     <div
       role="dialog"
@@ -199,17 +202,18 @@ function Note(props: {
         rows={3}
         aria-label={t("vxs.inspect.note")}
         placeholder={t("vxs.inspect.note.placeholder")}
+        onInput={(event) => props.inspect.draftNote(props.id, event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
           event.preventDefault()
-          save(event.metaKey || event.ctrlKey)
+          props.inspect.saveNote(event.metaKey || event.ctrlKey)
         }}
       >
-        {props.text}
+        {text}
       </textarea>
       <div>
         <span>{t("vxs.inspect.note.keys", { mod: mod() })}</span>
-        <button type="button" onClick={() => save(false)}>
+        <button type="button" onClick={() => props.inspect.saveNote(false)}>
           {t("vxs.inspect.note.attach")}
         </button>
       </div>

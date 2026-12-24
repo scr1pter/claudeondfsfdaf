@@ -9,7 +9,10 @@ type Settings = {
   rotated: boolean
   open: boolean
   tool: Tool
-  cleared: Record<Exclude<Tool, "server">, readonly string[]>
+  /** By the page's tab. */
+  cleared: Record<Exclude<Tool, "server">, Readonly<Record<string, readonly string[]>>>
+  /** The started server whose output was asked for, and the one the page in front belonged to then. */
+  server?: { name: string; page?: string }
 }
 
 const START: Settings = {
@@ -17,12 +20,14 @@ const START: Settings = {
   rotated: false,
   open: true,
   tool: "console",
-  cleared: { console: [], network: [] },
+  cleared: { console: {}, network: {} },
 }
 const [sessions, setSessions] = createStore<Record<string, Settings>>({})
 
 export const inspectSettings = (key: string) => sessions[key] ?? START
 export const setInspect = (key: string, change: Partial<Settings>) =>
   setSessions(key, (now) => ({ ...START, ...now, ...change }))
-export const setCleared = (key: string, tool: Exclude<Tool, "server">, ids: readonly string[]) =>
-  setInspect(key, { cleared: { ...inspectSettings(key).cleared, [tool]: ids } })
+export const setCleared = (key: string, tool: Exclude<Tool, "server">, tab: string, ids: readonly string[]) => {
+  const cleared = inspectSettings(key).cleared
+  setInspect(key, { cleared: { ...cleared, [tool]: { ...cleared[tool], [tab]: ids } } })
+}

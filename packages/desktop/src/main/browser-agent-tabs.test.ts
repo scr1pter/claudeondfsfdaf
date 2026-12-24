@@ -224,7 +224,9 @@ class FakeWindow extends Emitter {
   readonly sent: { channel: string; payload: { contextId: string; url: string } }[] = []
   readonly webContents = {
     send: (channel: string, payload: { contextId: string; url: string }) => void this.sent.push({ channel, payload }),
+    getZoomFactor: () => this.zoom,
   }
+  zoom = 1
   destroyed = false
   constructor(readonly options?: Record<string, unknown>) {
     super()
@@ -258,8 +260,8 @@ const run = (input: BrowserAgentInput, event?: unknown) =>
   agent.runBrowserAgent(event as Parameters<typeof agent.runBrowserAgent>[0], input)
 // A Preview panel in a window of its own, at zoom 1.
 const panel = () => {
-  const sender = { getZoomFactor: () => 1 }
   const window = new FakeWindow()
+  const sender = window.webContents
   senders.set(sender, window)
   return { event: { sender }, window }
 }
@@ -1072,6 +1074,45 @@ describe("the device Inspect shows the page as", () => {
     await run({ contextId: "ses_undevice", command: "detach" })
     expect([view.webContents.zoom, view.radius]).toEqual([1, 0])
     await run({ contextId: "ses_undevice", command: "closeBrowser" })
+  })
+
+  test("two tasks on one site never change each other's page: neither is scaled, and Inspect is told", async () => {
+    await run({ contextId: "ses_one", command: "openUrl", url: "http://localhost:3000/" })
+    const one = latest().webContents
+    const measure = await show("ses_one")
+    await measure({ device })
+    expect(one.zoom).toBe(0.5)
+    expect(agent.readBrowserAgentLogs("ses_one").zoom).toEqual({ least: 0.25, most: 5 })
+    // Vector opens the site for another task, in a page nobody sees.
+    await run({ contextId: "ses_two", command: "openUrl", url: "http://localhost:4000/hidden" })
+    const two = latest().webContents
+    expect([one.zoom, two.zoom]).toEqual([1, 1])
+    expect(agent.readBrowserAgentLogs("ses_one").zoom).toEqual({ least: 1, most: 1 })
+    expect(agent.readBrowserAgentLogs("ses_two").zoom).toBeUndefined()
+    await measure({ device })
+    expect([one.zoom, two.zoom]).toEqual([1, 1])
+    // It is behind another page of its task: it takes the frame's zoom, and loses it before Vector is back on it.
+    await run({ contextId: "ses_two", command: "openTab", url: "http://127.0.0.1:4000/" })
+    expect(one.zoom).toBe(0.5)
+    expect(latest().webContents.zoom).toBe(1)
+    await run({ contextId: "ses_two", command: "switchTab", tabId: "tab_1" })
+    expect([one.zoom, two.zoom]).toEqual([1, 1])
+    // Gone, the frame has the site for itself again.
+    await run({ contextId: "ses_two", command: "closeBrowser" })
+    await measure({ device })
+    expect(one.zoom).toBe(0.5)
+    await run({ contextId: "ses_one", command: "closeBrowser" })
+  })
+
+  test("the limits of the zoom are told for the window's own zoom", async () => {
+    await run({ contextId: "ses_small", command: "openUrl", url: "http://localhost:3000/" })
+    const { event, window } = panel()
+    window.zoom = 0.5
+    await run({ contextId: "ses_small", command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId: "ses_small", command: "setBounds", bounds: BOUNDS, device: { zoom: 0.3, radius: 6 } }, event)
+    expect(latest().webContents.zoom).toBe(0.25)
+    expect(agent.readBrowserAgentLogs("ses_small").zoom).toEqual({ least: 0.5, most: 10 })
+    await run({ contextId: "ses_small", command: "closeBrowser" })
   })
 
   test("a zoom left on a site when the app died in a frame is gone when the site opens", async () => {

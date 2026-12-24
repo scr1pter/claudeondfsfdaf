@@ -1,10 +1,12 @@
 // What Inspect asks of the desktop app: the page's console and requests, and the picker that runs in the page.
 import type { BrowserAgentInput } from "@/features/browser-agent/types"
+import type { Zoom } from "./devices"
 
 export type PageLogs = {
   contextId: string
   tabId?: string
   url: string
+  zoom?: Zoom
   console: { id: string; level: "debug" | "info" | "warn" | "error"; message: string; location?: string }[]
   requests: {
     id: string

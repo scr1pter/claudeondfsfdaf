@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { describe, expect, test } from "bun:test"
 import { loggedAddress, redactPageLog, redactText, redactValue } from "./security-redaction"
 
@@ -47,6 +48,10 @@ describe("security redaction", () => {
       nested: { accessToken: "[REDACTED]", status: 401 },
     })
   })
+})
+
+test("a page's log text is masked by the shared rules, without this computer's own folder", () => {
+  expect(redactPageLog(`token=s3cret1 in ${homedir()}/site`)).toBe("token=[REDACTED] in ~/site")
 })
 
 describe("a page's own logs", () => {

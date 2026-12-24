@@ -750,6 +750,57 @@ html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="server
   color: var(--vxs-text-row);
 }
 
+/* With two servers started, a name chooses whose output is shown. */
+html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="server"] button[data-slot="name"] {
+  height: 24px;
+  margin-left: 2px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="inspect-drawer"]
+  [data-slot="server"]
+  button[data-slot="name"][aria-pressed="true"] {
+  background: var(--vxs-row-selected);
+}
+
+html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="whose"] {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+/* The More menu's rows while Inspect is on (board Browser C). */
+html[data-shell="signature"] [data-vxs-menu-servers] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-menu-servers] > :first-child {
+  flex: 1;
+}
+
+html[data-shell="signature"] [data-vxs-menu-servers] > :last-child {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-menu-off] {
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
 html[data-shell="signature"] [data-vxs-part="inspect-drawer"] [data-slot="server"] [data-slot="port"] {
   margin-left: 6px;
   font-variant-numeric: tabular-nums;

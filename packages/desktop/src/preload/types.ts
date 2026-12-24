@@ -611,6 +611,11 @@ export type BrowserAgentLogs = {
   contextId: string
   tabId?: string
   url: string
+  /**
+   * While a panel shows the page: how far a device can be zoomed there now. Both are full size while another task's page
+   * is on the same site, since the two would share one zoom.
+   */
+  zoom?: { least: number; most: number }
   console: BrowserAgentConsoleEntry[]
   requests: BrowserAgentRequestEntry[]
 }

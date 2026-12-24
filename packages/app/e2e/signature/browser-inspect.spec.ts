@@ -2,13 +2,16 @@
 // The page is a native view of the desktop app, so the desktop here is a stand-in (signature-scenarios/browser.ts):
 // what these prove is which commands the panel sends, when it hides the page, and what goes into the message.
 // Run: bunx playwright test e2e/signature/browser-inspect.spec.ts
-import { expect, test, type Page, type Request } from "@playwright/test"
+import { expect, test, type Page, type Request, type WebSocketRoute } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import { inspectLogs } from "../tools/signature-scenarios/browser-inspect-page"
 import { seedSignature } from "./flag"
 
 type FakeDesktop = {
   sent: FakeCommand[]
+  logs: typeof inspectLogs & { zoom?: { least: number; most: number } }
+  agent(command: FakeCommand): unknown
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
 type SentFile = { type: string; mime?: string; url?: string; filename?: string; text?: string }
@@ -142,7 +145,7 @@ test("a screenshot from the menu is named after the device", async ({ page }) =>
   await open(page)
   await button(page, "More").click()
   await page.getByRole("menuitem", { name: "Add a screenshot of this device to the chat" }).click()
-  await expect(page.locator('[data-vxs-composer="box"] [data-slot="attachments"]')).toContainText("Phone 375 × 812.png")
+  await expect(page.locator('[data-vxs-composer="box"] [data-slot="attachments"]')).toContainText("Phone view.png")
 })
 
 test("an element picked on the page goes into the message with its note and its picture", async ({ page }) => {
@@ -171,6 +174,97 @@ test("an element picked on the page goes into the message with its note and its 
   // Sending ends it: the page is back.
   await expect.poll(async () => (await native(page)).shown).toBe(true)
   await expect(chips(page)).toHaveCount(0)
+})
+
+test("a note is kept as it is typed: sending from the message box takes it along and ends picking", async ({ page }) => {
+  const { prompts } = await open(page)
+  await pickPro(page)
+  const field = note(page).getByRole("textbox", { name: "Note for this pick" })
+  await field.pressSequentially("Two words, typed on")
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue("Two words, typed on")
+  await composer(page).click()
+  await page.keyboard.type("fix this")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  expect(text(prompts()[0]!.find((part) => part.mime === "text/plain"))).toContain("Two words, typed on")
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+})
+
+test("a typed note outlives Done and another device", async ({ page }) => {
+  const { prompts } = await open(page)
+  await pickPro(page)
+  await note(page).getByRole("textbox").pressSequentially("Kept by Done")
+  await button(page, "Done").click()
+  await pickPro(page)
+  await note(page).getByRole("textbox").pressSequentially("Kept by Tablet")
+  await button(page, "Tablet 768").click()
+  await expect(note(page)).toHaveCount(0)
+  await composer(page).click()
+  await page.keyboard.type("both")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  const files = prompts()[0]!.filter((part) => part.mime === "text/plain").map(text)
+  expect(files.map((file) => /The user's note: (.*)/.exec(file)?.[1])).toEqual(["Kept by Done", "Kept by Tablet"])
+})
+
+test("Enter pressed twice adds an area once", async ({ page }) => {
+  await open(page, { picker: false })
+  await button(page, "Pick an element").click()
+  const surface = browser(page).getByRole("button", { name: /^Pick an area:/ })
+  await expect(surface).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await surface.evaluate((element) => {
+    const enter = () => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    enter()
+    enter()
+  })
+  await expect(note(page)).toBeVisible()
+  await expect(chips(page)).toHaveCount(1)
+})
+
+test("a private tab gives the chat nothing until it is shared again", async ({ page }) => {
+  await open(page)
+  const why = "This tab is private, so Vector does not see it. Share it to use this."
+  await rows(page)
+    .first()
+    .getByRole("button", { name: /^Error: Uncaught TypeError/ })
+    .click()
+  const send = drawer(page).locator('[data-slot="bar"] [data-slot="send"]')
+  await expect(send).toBeEnabled()
+  await browser(page).locator('[data-slot="shared"]').click()
+  await expect(button(page, "Pick an element")).toBeDisabled()
+  await expect(button(page, "Pick an element")).toHaveAttribute("title", why)
+  await expect(send).toBeDisabled()
+  await expect(send).toHaveAttribute("title", why)
+  await expect(rows(page).first().getByRole("button", { name: "Send to chat" })).toBeDisabled()
+  await browser(page).locator('[data-slot="shared"]').click()
+  await expect(button(page, "Pick an element")).toBeEnabled()
+  await expect(send).toBeEnabled()
+})
+
+test("while another session has the site open the page stays at full size, and the readout says so", async ({ page }) => {
+  await open(page)
+  const readout = browser(page).locator('[data-slot="readout"]')
+  await expect(readout).toHaveText(/^375 × 812 · \d\d%$/)
+  await page.evaluate(() => {
+    ;(window as unknown as { __browser: FakeDesktop }).__browser.logs.zoom = { least: 1, most: 1 }
+  })
+  await expect(readout).toHaveText(/^375 × \d{3} · 100%$/)
+  await expect(readout).toHaveAttribute("title", /^Another session has a page of this site open/)
+  await expect.poll(async () => (await device(page))?.zoom).toBe(1)
+})
+
+test("the menu opens the dev servers and says what the browser keeps off", async ({ page }) => {
+  await open(page)
+  await button(page, "More").click()
+  await expect(page.getByRole("menu")).toContainText(
+    "Downloads, camera, microphone and location are off in Vector’s browser.",
+  )
+  await page.getByRole("menuitem", { name: "Dev servers 1 running" }).press("Enter")
+  await expect(page.locator("[data-vxs-browser-servers]")).toBeVisible()
+  await expect(page.getByRole("menu")).toHaveCount(0)
 })
 
 test("removing a pick's chip takes its picture and its mark on the page away", async ({ page }) => {
@@ -300,18 +394,38 @@ test("the drawer lists what the desktop read, clears it, and sends a row to the 
   expect(text(files[0])).toContain("/og/codium.png")
 })
 
-test("the desktop's logs are read again only while their rows are on screen", async ({ page }) => {
+test("the number of errors stays true while the drawer is closed or on the server log", async ({ page }) => {
   await open(page)
-  const reads = async () => (await sent(page, "logs")).length
-  const from = await reads()
-  await expect.poll(reads, { timeout: 5_000 }).toBeGreaterThan(from + 1)
+  const fail = (id: string) =>
+    page.evaluate((id) => {
+      const { logs } = (window as unknown as { __browser: FakeDesktop }).__browser
+      logs.console.push({ ...logs.console[0]!, id })
+    }, id)
+  await expect(drawer(page).getByRole("img", { name: "2 errors" })).toBeVisible()
   await button(page, "Collapse the drawer").click()
-  await page.waitForTimeout(200)
-  const closed = await reads()
-  await page.waitForTimeout(2_300)
-  expect(await reads()).toBe(closed)
-  await button(page, "Expand the drawer").press("Enter")
-  await expect.poll(reads, { timeout: 5_000 }).toBeGreaterThan(closed + 1)
+  await fail("late1")
+  await expect(drawer(page).getByRole("img", { name: "3 errors" })).toBeVisible()
+  await drawer(page).getByRole("tab", { name: "Server log" }).click()
+  await fail("late2")
+  await expect(drawer(page).getByRole("img", { name: "4 errors" })).toBeVisible()
+})
+
+test("Clear is each tab's own", async ({ page }) => {
+  await open(page)
+  await expect(rows(page)).toHaveCount(4)
+  await button(page, "Clear").click()
+  await expect(rows(page)).toHaveCount(0)
+  await page.evaluate(() =>
+    (window as unknown as { __browser: FakeDesktop }).__browser.agent({
+      command: "openTab",
+      url: "http://localhost:4321/two",
+    }),
+  )
+  await expect(browser(page).getByRole("tab", { selected: true })).toHaveCount(2)
+  await expect(rows(page)).toHaveCount(4)
+  await button(page, "Clear").click()
+  await browser(page).locator('[data-vxs-part="browser-tabs"]').getByRole("tab").first().click()
+  await expect(rows(page)).toHaveCount(0)
 })
 
 test("the server log is the output of the server started here, and empty without one", async ({ page }) => {
@@ -325,6 +439,64 @@ test("the server log is the output of the server started here, and empty without
   await expect(rows(page).last()).toContainText("12:41:04 page reload /codium")
   await button(page, "Clear").click()
   await expect(drawer(page).getByText("No server output yet")).toBeVisible()
+})
+
+test("a chosen line of the server log stays chosen and focused while more is printed", async ({ page }) => {
+  await open(page, { stopped: true })
+  const socket: { now?: WebSocketRoute } = {}
+  await page.routeWebSocket(/\/pty\/pty_site\/connect/, (route) => {
+    socket.now = route
+    route.send("first\r\nERR one\r\nunfinished")
+  })
+  await drawer(page).getByRole("tab", { name: "Server log" }).click()
+  await button(page, "Start vector-web").click()
+  const line = drawer(page).getByRole("button", { name: "ERR one", exact: true })
+  await line.focus()
+  await page.keyboard.press("Enter")
+  socket.now!.send(` line\r\n${"more of it, to push the oldest out\r\n".repeat(1_100)}ERR two\r\n`)
+  await expect(rows(page)).toHaveCount(1_000)
+  // The chosen line is among those that went: nothing else is chosen in its place.
+  await expect(drawer(page).locator('[data-slot="bar"] [data-slot="send"]')).toBeDisabled()
+  const last = drawer(page).getByRole("button", { name: "ERR two", exact: true })
+  await last.focus()
+  await page.keyboard.press("Enter")
+  socket.now!.send("and more\r\n".repeat(5))
+  await expect(rows(page).last()).toContainText("and more")
+  await expect(last).toBeFocused()
+  await drawer(page).locator('[data-slot="bar"] [data-slot="send"]').click()
+  await expect(chips(page)).toHaveText("server log · ERR two")
+})
+
+test("a terminal that cannot be reached is said, and tried again", async ({ page }) => {
+  await open(page, { stopped: true })
+  const tries = { count: 0 }
+  await page.routeWebSocket(/\/pty\/pty_site\/connect/, async (route) => {
+    tries.count += 1
+    if (tries.count === 1) return route.close({ code: 1011 })
+    route.send("ready\r\n")
+  })
+  await drawer(page).getByRole("tab", { name: "Server log" }).click()
+  await button(page, "Start vector-web").click()
+  await expect(drawer(page).getByText("Couldn’t read the server’s output. Trying again…")).toBeVisible()
+  await expect(rows(page)).toHaveText(/ready/)
+  await expect(drawer(page).getByText("Couldn’t read the server’s output. Trying again…")).toHaveCount(0)
+})
+
+test("with two servers started the log is the page's own server's, and the other's when asked for", async ({ page }) => {
+  await open(page, { stopped: true, two: true })
+  await page.routeWebSocket(/\/pty\/pty_(site|docs)\/connect/, (route) =>
+    route.send(route.url().includes("pty_docs") ? "docs output\r\n" : "site output\r\n"),
+  )
+  await drawer(page).getByRole("tab", { name: "Server log" }).click()
+  await button(page, "Start dev:docs").click()
+  await expect(rows(page)).toHaveText(/docs output/)
+  await button(page, "Start dev").click()
+  // The page is on :4321.
+  await expect(drawer(page).getByText("Output of dev", { exact: true })).toBeVisible()
+  await expect(rows(page)).toHaveText(/site output/)
+  await button(page, "dev:docs").press("Enter")
+  await expect(drawer(page).getByText("Output of dev:docs", { exact: true })).toBeVisible()
+  await expect(rows(page)).toHaveText(/docs output/)
 })
 
 test("a server that something else started says it only answers, and has no output", async ({ page }) => {

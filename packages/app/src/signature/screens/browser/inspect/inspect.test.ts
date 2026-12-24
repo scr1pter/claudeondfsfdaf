@@ -1,11 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import type { PageLogs } from "./desktop"
 import { areaBetween, areaByKey, deviceFrame, pickPlaces } from "./devices"
-import { consoleRows, networkRows, rowLabel, serverRows, shortSource, sizeText, timeText } from "./logs"
+import { consoleRows, networkRows, rowLabel, createServerLines, shortSource, sizeText, timeText } from "./logs"
 import { areaParts, elementParts, logPart, readReport, splitAttachments, withNote } from "./report"
 
 const room = { width: 576, height: 613 }
 const text = (part: { dataUrl: string }) => new TextDecoder().decode(Buffer.from(part.dataUrl.split(",")[1]!, "base64"))
+
+const read = (output: string) => {
+  const lines = createServerLines("web")
+  lines.add(output)
+  return lines
+}
 
 describe("the device a page is shown as", () => {
   test("is as large as the room allows and never larger than life", () => {
@@ -36,6 +42,15 @@ describe("the device a page is shown as", () => {
       scale: 0.25,
       radius: 6,
     })
+  })
+
+  test("is not scaled at all while the desktop holds the page at full size", () => {
+    const zoom = { least: 1, most: 1 }
+    const frame = deviceFrame({ device: "tablet", rotated: false, room, zoom })
+    expect(frame).toMatchObject({ scale: 1, page: { width: 544, height: 559 }, width: 544, height: 559 })
+    // In a window that is itself zoomed to 80%, full size is 125% of its own pixels.
+    const small = deviceFrame({ device: "fit", rotated: false, room, zoom: { least: 1.25, most: 1.25 } })
+    expect(small).toMatchObject({ scale: 1.25, page: { width: 435, height: 447 }, width: 544 })
   })
 
   test("Fit lays the page out at the size it has on screen", () => {
@@ -136,13 +151,51 @@ describe("the drawer's rows", () => {
   })
 
   test("a server's output is read without its colours, redrawn lines and secrets", () => {
-    const rows = serverRows(
-      "\u001b]0;title\u0007\u001b[32mready\u001b[39m\r\n\r\nbuilding 1%\rbuilding 100%\r\ncookie: a=leaked1; b=leaked2\r\nAuthorization: Basic leaked3\r\nDB password=leaked4\r\nkey sk-aaaaaaaaaaaaaaaaaaaaaaaa",
-      "web",
-    )
+    const rows = read(
+      "\u001b]0;title\u0007\u001b[32mready\u001b[39m\r\n\r\nbuilding 1%\rbuilding 100%\r\ncookie: a=leaked1; b=leaked2\r\nAuthorization: Basic leaked3\r\nDB password=leaked4\r\nkey sk-aaaaaaaaaaaaaaaaaaaaaaaa\nAPI_KEY=leaked5\n{\"access_token\":\"leaked6\"}\nglpat-leakedleakedleaked\n-----BEGIN PRIVATE KEY-----\nleaked7\n-----END PRIVATE KEY-----\ndone",
+    ).rows()
     expect(rows.slice(0, 2).map((row) => row.message)).toEqual(["ready", "building 100%"])
-    expect(rows).toHaveLength(6)
+    expect(rows.at(-1)?.message).toBe("done")
+    expect(rows).toHaveLength(13)
     expect(JSON.stringify(rows)).not.toMatch(/leaked|sk-a|\\u001b/)
+  })
+
+  test("a line keeps its id while more is printed, older ones go, and all of it is sent once more", () => {
+    const before = "GET /a\r\n".repeat(995)
+    const lines = read(`${before}ERR one\r\nlat`)
+    const row = lines.rows().find((item) => item.message === "ERR one")!
+    const unfinished = lines.rows().at(-1)!
+    lines.add("er\r\n")
+    lines.add("GET /b\r\n".repeat(500))
+    expect(lines.rows()).toHaveLength(1_000)
+    // The very same row: it was not read again.
+    expect(lines.rows().find((item) => item.id === row.id)).toBe(row)
+    expect(lines.rows().find((item) => item.id === unfinished.id)?.message).toBe("later")
+    // A new connection from where the engine still has it: the ids are the places in all of the output.
+    const all = `${before}ERR one\r\nlater\r\n`
+    const again = read(all.slice(20))
+    again.reached(all.length)
+    expect(again.rows().find((item) => item.message === "ERR one")?.id).toBe(row.id)
+    // Its first line lost its start, and perhaps the name of a secret with it.
+    expect(again.rows()).toHaveLength(all.split("\n").length - 1 - 3)
+  })
+
+  test("clearing hides what was printed, the line being printed too, also after a new connection", () => {
+    const lines = read("one\ntwo")
+    const point = lines.clear()
+    lines.add(" ends\nthree\n")
+    expect(lines.rows().map((row) => row.message)).toEqual(["three"])
+    const again = createServerLines("web", point)
+    again.add("one\ntwo ends\nthree\n".slice(point.cursor))
+    expect(again.rows()).toEqual(lines.rows())
+  })
+
+  test("a line without an end costs no more as it grows", () => {
+    const lines = createServerLines("web")
+    const started = performance.now()
+    Array.from({ length: 2_000 }, () => lines.add("csrf".repeat(100)))
+    lines.rows()
+    expect(performance.now() - started).toBeLessThan(1_000)
   })
 
   test("a row's name in the chat says what it is about", () => {
