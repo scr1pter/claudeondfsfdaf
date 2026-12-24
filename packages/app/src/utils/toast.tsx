@@ -2,6 +2,7 @@ import { Icon, type IconProps } from "@vectordevai/ui/icon"
 import { Toast, showToast as showLegacyToast, type ToastOptions, type ToastVariant } from "@vectordevai/ui/toast"
 import { ToastV2, showToastV2 } from "@vectordevai/ui/v2/toast-v2"
 import { readSignatureMirror } from "@/signature/flag"
+import { watchToastClose } from "@/signature/frame/toast-focus"
 
 let v2 = false
 
@@ -17,6 +18,8 @@ export function ToastRegion(props: { v2: boolean }) {
 export function showToast(options: ToastOptions | string) {
   if (!v2) return showLegacyToast(options)
   if (typeof options === "string") return showToastV2(options)
+
+  if (readSignatureMirror()) watchToastClose()
 
   return showToastV2({
     ...options,

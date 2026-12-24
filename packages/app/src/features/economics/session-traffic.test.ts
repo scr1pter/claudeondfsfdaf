@@ -142,6 +142,7 @@ function createApp(engine: ReturnType<typeof createEngine>) {
     client: (dir) => client(dir),
     working: (sessionID) => session.data.session_working(sessionID),
     cached: (sessionID) => session.get(sessionID),
+    deleted: (sessionID) => session.deleted(sessionID),
     save: async (sample) => {
       saved.push(sample)
     },

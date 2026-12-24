@@ -35,6 +35,11 @@
   html[data-shell="signature"] [data-component="dialog-overlay"] {
     background: var(--vxs-scrim) !important;
   }
+  /* The shared check box in today's dialogs holds its hidden input: placed against the dialog, focusing or clicking it
+     scrolled the form out of sight. */
+  html[data-shell="signature"] [data-component="checkbox"] {
+    position: relative;
+  }
   /* Larger targets setting: Signature buttons only. */
   html[data-shell="signature"][data-vector-larger-targets="true"] button[data-component^="vxs-"] {
     min-height: 42px !important;

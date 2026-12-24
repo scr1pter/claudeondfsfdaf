@@ -7,6 +7,7 @@ import { mergeDeep } from "remeda"
 import { Schema } from "effect"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { Global } from "@vectordevai/core/global"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { ROUTE_REFUSALS } from "@vectordevai/core/review/privacy"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ZdrPolicy } from "@vectordevai/core/zdr/policy"
@@ -119,6 +120,8 @@ export function refresh() {
   const policy = current()
   ChildEnvironment.inheritZdr(policy.enabled)
   ReviewSessionAdmission.holdEverySession(policy.enabled)
+  // While it is on, the network log lists every request.
+  Egress.configureZdr({ enabled: policy.enabled, web: policy.web })
   const heard = JSON.stringify(policy)
   const changed = state.heard !== undefined && heard !== state.heard
   state.heard = heard

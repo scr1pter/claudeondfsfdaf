@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test"
-import { signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -206,15 +205,7 @@ test.describe("helpers", () => {
     page,
     model,
   }) => {
-    // bug: a select row in the Settings dialog cannot be changed. Clicking the row's list button opens the list and
-    // closes it at once (the dialog's focus trap pulls focus back to the tab button); from the keyboard (focus, Enter)
-    // the list opens but its options sit under the dialog, aria-hidden, and a click on one lands on the row behind it.
-    // Repro: Settings > General > Follow-up behavior (or Stop button), click the list: no option can be picked.
-    // Suspect: SelectRow in app/src/components/settings-v2/parts/page.tsx renders SelectV2 without a mount inside the
-    // dialog or an overlay z-index (SelectV2 portals to body by default); computer.tsx passes
-    // mount=closest('[data-slot="dialog-content"]') and vectorscope.tsx passes portalMount and overlayZIndex.
     await openProject(page)
-    test.fail(!(await signature(page)), "bug: Settings select lists close at once or open under the Settings dialog")
     const settings = await openSettings(page, "General")
     await pickOption(settings, "Stop button", "Stop the main turn and its helpers")
     await page.keyboard.press("Escape")

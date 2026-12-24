@@ -1,6 +1,7 @@
-import { describe, expect, mock, beforeEach } from "bun:test"
+import { afterAll, describe, expect, mock, beforeEach } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Effect } from "effect"
+import { restoreMcpSdk } from "../fixture/mcp-sdk"
 import { testEffect } from "../lib/effect"
 
 // Track what options were passed to each transport constructor
@@ -40,6 +41,8 @@ void mock.module("@modelcontextprotocol/sdk/client/sse.js", () => ({
     }
   },
 }))
+
+afterAll(restoreMcpSdk)
 
 beforeEach(() => {
   transportCalls.length = 0

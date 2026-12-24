@@ -388,7 +388,9 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
         `This work changes or leaves out newer work that others put into ${base} on GitHub, and the review does not show that: ${undone
           .slice(0, 8)
           .map((item) => item.file)
-          .join(", ")}${undone.length > 8 ? `, and ${undone.length - 8} more` : ""}. Nothing was pushed. Have the agent look at those files again, or open the pull request once more to publish the work as it is.`,
+          .join(
+            ", ",
+          )}${undone.length > 8 ? `, and ${undone.length - 8} more` : ""}. Nothing was pushed. Have the agent look at those files again, or open the pull request once more to publish the work as it is.`,
       )
     }
   }

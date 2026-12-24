@@ -3,6 +3,7 @@ import type { AgentPart as MessageAgentPart, FilePart, Part, TextPart } from "@v
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { AgentPart, ComputerPart, FileAttachmentPart, ImageAttachmentPart, Prompt } from "@/context/prompt"
+import { foldShots } from "@/features/preview-inspect/preview-inspect-model"
 
 type Inline =
   | {
@@ -256,7 +257,7 @@ export function extractPromptFromParts(parts: Part[], opts?: { directory?: strin
   }
 
   if (images.length === 0) return result
-  return [...result, ...images]
+  return [...result, ...foldShots(images)]
 }
 
 const WORD = /[\p{L}\p{N}_]/u

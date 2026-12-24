@@ -112,4 +112,40 @@ describe("State", () => {
       expect(finalized).toBe(2)
     }),
   )
+
+  it.effect("drops a closing scope's transforms without rebuilding", () =>
+    Effect.gen(function* () {
+      let finalized = 0
+      let released = false
+      const state = State.create({
+        initial: () => ({ values: [] as string[] }),
+        draft: (draft) => ({ add: (item: string) => draft.values.push(item) }),
+        finalize: () => Effect.sync(() => finalized++),
+      })
+      const scope = yield* Scope.make()
+      yield* state
+        .transform((draft) => {
+          draft.add("closing")
+        })
+        .pipe(Scope.provide(scope))
+      expect(finalized).toBe(1)
+
+      yield* State.discard(
+        Effect.gen(function* () {
+          yield* State.settled(
+            Effect.sync(() => {
+              released = true
+            }),
+          )
+          yield* Scope.close(scope, Exit.void)
+          expect(released).toBe(false)
+        }),
+      )
+      expect(finalized).toBe(1)
+      expect(released).toBe(true)
+
+      yield* state.reload()
+      expect(state.get().values).toEqual([])
+    }),
+  )
 })

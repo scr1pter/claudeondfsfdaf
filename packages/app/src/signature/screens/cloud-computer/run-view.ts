@@ -55,8 +55,11 @@ function listen(pane: HostedPanePlatform) {
 export function useRunView(input: {
   pane: HostedPanePlatform
   run: () => string | undefined
-  /** What the run allows now: watching, control, or no view at all (starting, stopping, ended). */
-  mode: () => Mode | undefined
+  /**
+   * What the run allows now: watching, control, or no view at all (starting, stopping, ended). "asking" while that is
+   * not known: no view is asked for, and one that is there stays.
+   */
+  mode: () => Mode | "asking" | undefined
   bounds: () => HostedPaneBounds
   /** The view closed: the run may have ended, or control may have gone back. */
   closed: () => Promise<void>
@@ -93,6 +96,7 @@ export function useRunView(input: {
       if (!run) return
       clearTimeout(closing.get(run))
       closing.delete(run)
+      if (mode === "asking") return
       if (!mode) return forget(input.pane, run)
       const now = untrack(() => views[run])
       if (now?.mode === mode && (now.phase === "connecting" || now.phase === "live")) return
@@ -112,7 +116,7 @@ export function useRunView(input: {
       void input.closed().then(() => {
         const now = untrack(view)
         const mode = untrack(input.mode)
-        if (gone || !now || !mode || phase === "ended" || settled(now.refused)) return
+        if (gone || !now || !mode || mode === "asking" || phase === "ended" || settled(now.refused)) return
         const delay = retryDelay(now.tries)
         if (delay !== undefined) timer = setTimeout(() => void open(run, mode, now.tries + 1), delay)
       })
@@ -137,7 +141,7 @@ export function useRunView(input: {
     retry: () => {
       const run = input.run()
       const mode = input.mode()
-      if (run && mode) void open(run, mode, 0)
+      if (run && mode && mode !== "asking") void open(run, mode, 0)
     },
   }
 }

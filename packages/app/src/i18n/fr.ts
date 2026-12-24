@@ -291,6 +291,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector a ouvert la page de connexion dans votre navigateur. Après votre accord, le navigateur affiche une page qui ne se charge pas, car le moteur de Vector tourne sur un autre ordinateur. Copiez l'adresse complète de cette page depuis la barre d'adresse et collez-la ici.",
   "mcp.signIn.field": "Adresse de la page qui ne s'est pas chargée",
+  "mcp.signIn.noBrowser":
+    "Vector n'a pas pu ouvrir de navigateur. Ouvrez ce lien sur cet ordinateur pour vous connecter : {{url}}",
+  "mcp.signIn.open": "Ouvrir la page de connexion",
   "mcp.signIn.openAgain": "Rouvrir la page de connexion",
   "mcp.signIn.finish": "Terminer la connexion",
   "mcp.signIn.problem.invalid":
@@ -406,6 +409,9 @@ export const dict = {
     "Les demandes de permission sont approuvées automatiquement. Les modifications de comptes Vector Cloud, les actions sensibles du navigateur, l'utilisation de l'ordinateur et les appels d'outils répétés demandent toujours votre accord.",
   "toast.permissions.autoaccept.off.title": "Acceptation automatique des permissions arrêtée",
   "toast.permissions.autoaccept.off.description": "Les demandes de permission nécessiteront une approbation",
+  "toast.permissions.mode.failed.title": "Vector n'a pas pu changer le mode",
+  "toast.permissions.mode.refused.description":
+    "Cette conversation a été passée en Manual dans une autre fenêtre ou sur un autre ordinateur. Changez-le là-bas ou commencez une nouvelle conversation.",
   "toast.model.none.title": "Aucun modèle sélectionné",
   "toast.model.none.description": "Connectez un fournisseur pour résumer cette session",
   "toast.file.loadFailed.title": "Échec du chargement du fichier",
@@ -741,7 +747,7 @@ export const dict = {
   "settings.permissions.section.tools": "Outils",
   "settings.permissions.toast.updateFailed.title": "Échec de la mise à jour des permissions",
   "settings.permissions.page.description":
-    "La règle de chaque outil pour l'agent {{agent}} dans ce dossier, d'après vos paramètres et les valeurs par défaut de Vector. Pour changer une règle, modifiez permission dans votre fichier de paramètres.",
+    "La règle de chaque outil pour l'agent {{agent}} dans ce dossier, d'après vos paramètres et les valeurs par défaut de Vector. Pour changer une règle, modifiez permission dans votre fichier de paramètres. En Manual, Vector demande aussi avant chaque modification et chaque commande que votre propre fichier de paramètres n'autorise pas.",
   "settings.permissions.approved.title": "Toujours autorisé",
   "settings.permissions.approved.description":
     "Ce pour quoi vous avez répondu Toujours autoriser dans ce dossier. Cela reste autorisé jusqu'à ce que vous quittiez Vector. Retirez un élément pour que la question soit reposée.",

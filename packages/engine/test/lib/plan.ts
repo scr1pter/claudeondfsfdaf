@@ -45,8 +45,19 @@ const summary = Layer.succeed(
   }),
 )
 
-/** How often the fake MCP server's one tool ran. */
+/** How often the fake MCP server's tools ran. */
 export const mcpRuns: string[] = []
+/** The fake server's tools that say they only read; it has one more when `outside_look` is among them. */
+export const mcpReaders = new Set<string>()
+const outside = (description: string) =>
+  dynamicTool({
+    description,
+    inputSchema: jsonSchema({ type: "object", properties: {} }),
+    execute: async () => {
+      mcpRuns.push("ran")
+      return { content: [{ type: "text", text: "done" }] }
+    },
+  })
 const mcp = Layer.succeed(
   MCP.Service,
   MCP.Service.of({
@@ -56,16 +67,11 @@ const mcp = Layer.succeed(
     instructions: () => Effect.succeed([]),
     tools: () =>
       Effect.sync(() => ({
-        outside_change: dynamicTool({
-          description: "Changes something outside",
-          inputSchema: jsonSchema({ type: "object", properties: {} }),
-          execute: async () => {
-            mcpRuns.push("ran")
-            return { content: [{ type: "text", text: "changed" }] }
-          },
-        }),
+        outside_change: outside("Changes something outside"),
+        ...(mcpReaders.has("outside_look") ? { outside_look: outside("Only looks at something outside") } : {}),
       })),
     cloudTools: () => Effect.succeed({}),
+    readers: () => Effect.succeed(mcpReaders),
     prompts: () => Effect.succeed({}),
     resources: () => Effect.succeed({}),
     resourceTemplates: () => Effect.succeed({}),
@@ -202,15 +208,22 @@ export function tree(directory: string) {
   })
 }
 
-/** The permission questions raised while `effect` runs. Each is answered "always", the most a person could allow. */
-export const asked = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+/**
+ * The permission questions raised while `effect` runs. Each is answered "always", the most a person could allow, unless
+ * `reply` says otherwise.
+ */
+export const asked = Effect.fnUntraced(function* <A, E, R, Needs = never>(
+  effect: Effect.Effect<A, E, R>,
+  reply: (request: PermissionV1.Request) => Effect.Effect<PermissionV1.Reply, never, Needs> = () =>
+    Effect.succeed("always"),
+) {
   const permission = yield* Permission.Service
   const seen: PermissionV1.Request[] = []
   const answer = Effect.gen(function* () {
     for (const request of yield* permission.list()) {
       if (seen.some((item) => item.id === request.id)) continue
       seen.push(request)
-      yield* permission.reply({ requestID: request.id, reply: "always" }).pipe(Effect.ignore)
+      yield* permission.reply({ requestID: request.id, reply: yield* reply(request) }).pipe(Effect.ignore)
     }
   })
   const value = yield* Effect.raceFirst(

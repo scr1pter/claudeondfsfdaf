@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page, Request } from "@playwright/test"
-import { signature } from "../../utils/app"
 import {
   answers,
   expect,
@@ -11,6 +10,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   sendPrompt,
   setSwitch,
@@ -70,6 +70,7 @@ test("a FAIL sends the work back to the agent, and the repair passes", async ({ 
   await setJudge(page, { on: true })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Repaired the helper after the judge's findings.")
 
@@ -122,6 +123,7 @@ test("thorough work that changes no file is not judged", async ({ page, model })
   await setJudge(page, { on: true })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "README.md introduces the project.")
   expect(prompts.map((body) => body.judge)).toEqual(["thorough"])
@@ -142,6 +144,7 @@ test("with the judge off a file change is not judged", async ({ page, model }) =
   await setJudge(page, { on: false })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Added the helper without a judge.")
   expect(await readFile(file, "utf8")).toBe(helper("unjudged"))
@@ -170,6 +173,7 @@ test("Large tasks leaves ordinary work unjudged and judges work asked to be thor
   await expect(settings).toBeHidden()
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
 
   await sendPrompt(page, ordinary)
   await waitForReply(page, "Added the small helper.")
@@ -204,6 +208,7 @@ test("three FAILs end the run after the third verdict", async ({ page, model }) 
   await openProject(page, project)
   await setJudge(page, { on: true })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Repair two done.")
   const cards = judgeCards(page)
@@ -218,26 +223,16 @@ test("three FAILs end the run after the third verdict", async ({ page, model }) 
 })
 
 test("Every task that changes files judges ordinary work", async ({ page, model }) => {
-  // Repro: Settings > General > LLM-as-a-judge on, then click the "Tasks the judge checks" select. Its list mounts and
-  // closes at once (the trace's snapshot after the click shows the listbox with data-closed), so neither option can be
-  // picked and the scope stays "Large tasks". SelectRow (settings-v2/parts/page.tsx) portals the SelectV2 list to the
-  // body, outside the modal Settings dialog's focus and hide-outside scope. The Hands retention row passes `mount` for
-  // exactly this reason ("a list portalled to the body sits under the dialog's layer and is marked aria-hidden",
-  // settings-v2/computer.tsx), as the VectorScope page passes portalMount (settings-v2/vectorscope.tsx); SelectRow
-  // passes neither.
   const project = await newProject("judge-changes")
   const file = path.join(project, "util.ts")
   const ask = "Add a helper to util.ts that doubles a number"
   await writeTurn(model, ask, file, "ordinary", "Added the helper.")
   await model.queue({ match: JUDGE_BRIEF, text: "VERDICT: PASS" })
   await openProject(page, project)
-  test.fail(
-    !(await signature(page)),
-    "bug: Settings select lists close as they open, so 'Tasks the judge checks' cannot be changed",
-  )
   await setJudge(page, { on: true, scope: "Every task that changes files" })
   const prompts = promptBodies(page)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Added the helper.")
   expect(prompts.map((body) => body.judge)).toEqual(["changes"])

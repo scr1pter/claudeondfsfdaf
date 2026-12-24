@@ -15,6 +15,7 @@ import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { vectorscope } from "./vectorscope"
 import { connections } from "./connections"
 import { plan } from "./plan"
 import { agents } from "./agents"
@@ -39,6 +40,7 @@ import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
+import { importSignins } from "./import-signins"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { settingsRemote } from "./settings-remote"
@@ -64,6 +66,7 @@ export const signature = {
   ...tree,
   ...walkthrough,
   ...cloud,
+  ...vectorscope,
   ...sessionDialogs,
   ...connections,
   ...plan,
@@ -91,6 +94,7 @@ export const signature = {
   ...settingsEverywhere,
   ...settingsReview,
   ...tasks,
+  ...importSignins,
   ...workflowReview,
   ...workflowRuns,
   ...settingsRemote,

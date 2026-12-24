@@ -121,6 +121,8 @@ export function createComputerOverlay(options: {
     cursorDisplay?: ComputerOverlayLayout.Display
     display?: ComputerOverlayLayout.Display
     aside: ComputerOverlayLayout.Aside
+    /** Whether the banner's buttons are in the row nearest the bottom of the screen. */
+    low: boolean
     asideTimer?: unknown
     pointerTimer?: unknown
     fadeTimer?: unknown
@@ -134,6 +136,7 @@ export function createComputerOverlay(options: {
     skin: "classic",
     cursor: { kind: "hide", visible: false },
     aside: ComputerOverlayLayout.HOME,
+    low: false,
     realPointer: false,
     pointerUntil: 0,
     epoch: 0,
@@ -210,7 +213,7 @@ export function createComputerOverlay(options: {
     if (record.kind === "banner") {
       const view = ComputerOverlayPage.bannerView(current, state.skin)
       if (view) {
-        const up = state.aside.aside && record.bounds.height > ComputerOverlayLayout.BANNER.height
+        const up = buttonsLow() && record.bounds.height > ComputerOverlayLayout.BANNER.height
         record.window.webContents.send("computer-overlay-state", up ? { ...view, up } : view)
         const requestID = current.ask?.requestID
         if (!requestID || !view.buttons.some((button) => button.requestID === requestID)) state.armed = undefined
@@ -387,6 +390,12 @@ export function createComputerOverlay(options: {
     }
   }
 
+  /** The buttons' row follows the banner. As tall as the screen allows it has one place only, so they keep their row. */
+  function buttonsLow() {
+    if (bannerBounds("top")?.y !== bannerBounds("bottom")?.y) state.low = state.aside.aside
+    return state.low
+  }
+
   async function render() {
     if (!state.current) return
     if (options.platform !== "darwin" && options.platform !== "win32")
@@ -492,6 +501,7 @@ export function createComputerOverlay(options: {
       for (const event of DISPLAY_EVENTS) state.dependencies.screen.removeListener(event, displaysChanged)
     state.listening = false
     state.aside = ComputerOverlayLayout.HOME
+    state.low = false
     state.cursor = { kind: "hide", visible: false }
     state.cursorDisplay = undefined
     state.realPointer = false
@@ -519,6 +529,7 @@ export function createComputerOverlay(options: {
     const home = bannerBounds("top")
     if (!home) return
     state.aside = ComputerOverlayLayout.stepAside(state.aside, home, point, time.now())
+    buttonsLow()
     const bounds = bannerBounds()
     const banner = windows.get("banner")
     if (bounds && banner && !banner.window.isDestroyed()) {
