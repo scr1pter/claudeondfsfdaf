@@ -13,6 +13,7 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProjectV2 } from "@vectordevai/core/project"
 import { ProjectTable } from "@vectordevai/core/project/sql"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
 import { SessionV1 } from "@vectordevai/core/v1/session"
@@ -81,6 +82,40 @@ describe("SessionV2.create", () => {
       expect((yield* session.list({ limit: 1 })).map((item) => item.id)).toEqual([task.id])
       expect((yield* session.get(planner.id)).internal).toBe("swarm.planner")
     }),
+  )
+
+  it.effect(
+    "a child takes over the mark of a session that has sent under zero data retention, also from further up",
+    () =>
+      Effect.gen(function* () {
+        const session = yield* SessionV2.Service
+        const { db } = yield* Database.Service
+        const metadata = (sessionID: SessionV2.ID) =>
+          db
+            .select({ metadata: SessionTable.metadata })
+            .from(SessionTable)
+            .where(eq(SessionTable.id, sessionID))
+            .get()
+            .pipe(Effect.map((row) => row?.metadata))
+        const chat = yield* session.create({ location })
+        const before = yield* session.create({ location, parentID: chat.id })
+        expect(yield* metadata(before.id)).toBeFalsy()
+
+        const mark = { [ReviewSessionAdmission.ZDR_STICKY_METADATA]: { since: 1 } }
+        yield* db
+          .update(SessionTable)
+          .set({ metadata: { ...mark, title: "the chat's own" } })
+          .where(eq(SessionTable.id, chat.id))
+          .run()
+
+        // The mark alone: what else the chat's metadata says is about the chat.
+        const planner = yield* session.create({ location, parentID: chat.id, internal: "swarm.planner" })
+        expect(yield* metadata(planner.id)).toEqual(mark)
+        // Its own parent was made before the chat first sent under it, and has no mark.
+        const further = yield* session.create({ location, parentID: before.id })
+        expect(yield* metadata(further.id)).toEqual(mark)
+        expect(yield* metadata((yield* session.create({ location })).id)).toBeFalsy()
+      }),
   )
 
   it.effect("returns the original session when the ID is retried", () =>
