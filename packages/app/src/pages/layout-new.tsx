@@ -1251,12 +1251,17 @@ export default function NewLayout(props: ParentProps) {
   const dashboardAlone = () =>
     onPlace() && !taskOpen() && !agentPlaceID() && parsePlacePath(location.pathname)?.id === "agent-dashboard"
   // The desktop looks only at folders of this computer; another server's are not here to look at.
-  const folderCheck = () =>
-    signature() && server.scope() === ServerScope.local
+  const folderCheck = (key?: ServerConnection.Key) =>
+    signature() && server.scope(key) === ServerScope.local
       ? (window as unknown as { api?: { pathExists?: (path: string) => Promise<boolean> } }).api?.pathExists
       : undefined
-  const presentRepository = createPresentFolder(taskRepository, folderCheck)
-  const presentLastRepository = createPresentFolder(server.projects.last, folderCheck)
+  // A draft can be for another server than the one in use.
+  const draftServer = () => {
+    const draftID = activeDraftID()
+    return tabs.store.flatMap((tab) => (tab.type === "draft" && tab.draftID === draftID ? [tab.server] : []))[0]
+  }
+  const presentRepository = createPresentFolder(taskRepository, () => folderCheck(draftServer()))
+  const presentLastRepository = createPresentFolder(server.projects.last, () => folderCheck())
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
   const placeRepository = () => presentRepository() ?? (taskOpen() ? undefined : presentLastRepository())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
