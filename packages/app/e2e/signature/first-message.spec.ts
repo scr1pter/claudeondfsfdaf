@@ -31,6 +31,19 @@ const policy = {
   models: [],
 }
 
+/** With it on, the scenario's model has no agreement. */
+const held = [
+  {
+    providerID: "vector-plan",
+    modelID: "vector/codium-auto",
+    name: "Codium Auto",
+    status: "needs-agreement",
+    refusal: "codium-unaccepted",
+    why: "Codium has no agreement yet.",
+    fix: "Pick a model marked Ready.",
+  },
+]
+
 /** The page's own reads name the folder; the sidebar's, which stands outside the page, names none. */
 const ofPage = (url: string) => new URL(url).searchParams.has("directory")
 
@@ -38,8 +51,12 @@ const ofPage = (url: string) => new URL(url).searchParams.has("directory")
  * A new session. With `late` its engine reloads its settings while the first message makes the session, so the page
  * reads zero data retention for the first time then: that read is answered after the session was made. With `late` or
  * `hold` the session's messages wait for the test; with `hold` the session itself does too. `refuse` fails the message.
+ * `retention`: the engine has zero data retention from the start, and it is off.
  */
-async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean }) {
+async function open(
+  page: Page,
+  input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean; retention?: boolean },
+) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
   const read = { started: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
@@ -53,7 +70,7 @@ async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boo
       ...setup,
       mock: {
         ...setup.mock,
-        capabilities: () => ({ zeroDataRetention: engine.reloaded }),
+        capabilities: () => ({ zeroDataRetention: !!input.retention || engine.reloaded }),
         eventRetry: 200,
         events: () => {
           if (!engine.reloaded || engine.told) return []
@@ -216,6 +233,85 @@ for (const on of [true, false]) {
     await expect.poll(() => box(page).innerText()).toBe(`${TEXT}\nThen name the file`)
   })
 }
+
+test("words dictated while the first message goes out come to the session made of it", async ({ page }) => {
+  await page.addInitScript(() => {
+    MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    Object.assign(window, {
+      SpeechRecognition: undefined,
+      webkitSpeechRecognition: class {
+        onresult?: (event: unknown) => void
+        onend?: () => void
+        start() {
+          Object.assign(window, { listening: true })
+        }
+        stop() {
+          Object.assign(window, {
+            speak: () => {
+              this.onresult?.({ results: [Object.assign([{ transcript: "Then name the file" }], { isFinal: true })] })
+              this.onend?.()
+            },
+          })
+        }
+        abort() {}
+      },
+    })
+  })
+  const { made, messages } = await open(page, { on: true, hold: true })
+  await send(page)
+  await page.getByRole("button", { name: "Dictate prompt" }).click()
+  await page.waitForFunction(() => "listening" in window)
+  made.resolve()
+  messages.resolve()
+  await expectSession(page)
+  await page.waitForFunction(() => "speak" in window)
+  await page.evaluate(() => (window as unknown as { speak: () => void }).speak())
+  await expect(box(page)).toHaveText("Then name the file")
+})
+
+// The last question before the first message leaves is what zero data retention allows now.
+for (const answer of ["slow", "on", "missing"] as const)
+  test(`a first message keeps its words and its mode while zero data retention is ${answer}`, async ({ page }) => {
+    await open(page, { on: true, retention: true })
+    const sent: { agent?: string }[] = []
+    page.on("request", (request) => {
+      if (/\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()) && request.method() === "POST")
+        sent.push(request.postDataJSON())
+    })
+    const mode = page.locator('[data-action="prompt-mode"]')
+    await mode.click()
+    await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+    await expect(mode).toHaveAccessibleName("Mode: Plan")
+    await box(page).click()
+    const wait = Promise.withResolvers<void>()
+    const asked = Promise.withResolvers<void>()
+    await page.route(/\/zdr(?:\?|$)/, async (route) => {
+      asked.resolve()
+      if (answer === "missing") return
+      if (answer === "slow") await wait.promise
+      await route.fulfill(json({ ...policy, enabled: answer === "on", models: answer === "on" ? held : [] }))
+    })
+    await page.keyboard.type(TEXT)
+    await page.keyboard.press("Enter")
+    await asked.promise
+    // The session is there by then, with nothing in it: the words and the mode are in its own box.
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(mode).toHaveAccessibleName("Mode: Plan")
+    if (answer === "slow") {
+      await page.waitForTimeout(1_500)
+      expect(sent).toEqual([])
+      wait.resolve()
+      await expectSession(page)
+      await expect.poll(() => sent.map((body) => body.agent)).toEqual(["plan"])
+      await expect(box(page)).toHaveText("")
+      return
+    }
+    const why = answer === "on" ? "Zero data retention is on" : "Your message was not sent"
+    await expect(page.getByText(why, { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+    await expect(box(page)).toHaveText(TEXT)
+    await expect(mode).toHaveAccessibleName("Mode: Plan")
+    expect(sent).toEqual([])
+  })
 
 test("a half-written message outlives turning the design off, and on again at the next start", async ({ page }) => {
   await open(page, { on: true })

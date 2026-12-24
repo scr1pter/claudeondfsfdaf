@@ -932,6 +932,80 @@ test("flag on: after Stop the dictation pill says that it is transcribing, and s
   expect(looks).toEqual({ height: 28, wave: "none" })
 })
 
+/** The browser's own speech engine: it hears `words` and says so only once `answer` is called after Stop. */
+const speech = (page: Page, words: string) =>
+  page.addInitScript((words) => {
+    MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    const state = { listening: 0, stopped: 0, answer: () => {} }
+    Object.assign(window, {
+      speech: state,
+      SpeechRecognition: undefined,
+      webkitSpeechRecognition: class {
+        onresult?: (event: unknown) => void
+        onend?: () => void
+        start() {
+          state.listening++
+        }
+        stop() {
+          state.stopped++
+          state.answer = () => {
+            this.onresult?.({ results: [Object.assign([{ transcript: words }], { isFinal: true })] })
+            this.onend?.()
+          }
+        }
+        abort() {}
+      },
+    })
+  }, words)
+const heard = (page: Page) =>
+  page.evaluate(() => {
+    const state = (window as unknown as { speech: { listening: number; stopped: number } }).speech
+    return [state.listening, state.stopped]
+  })
+const answer = (page: Page) =>
+  page.evaluate(() => (window as unknown as { speech: { answer: () => void } }).speech.answer())
+
+for (const other of ["the same folder", "another folder"])
+  test(`dictated words stay with the session they were spoken for when the page goes to ${other}`, async ({ page }) => {
+    const setup = scenario()
+    const own = setup.mock.sessions.find((row) => row.id === setup.sessionID)!
+    const next = setup.mock.sessions.find(
+      (row) =>
+        (row.directory === own.directory) === (other === "the same folder") && row.id !== own.id && !row.parentID,
+    )!
+    await speech(page, "and check the dates")
+    await open(page, {}, setup)
+    const editor = page.locator('[data-component="prompt-input"]')
+    const go = (id: string) =>
+      page.evaluate(
+        (to) => {
+          history.pushState({}, "", to)
+          dispatchEvent(new PopStateEvent("popstate"))
+        },
+        page
+          .url()
+          .replace(/[^/]+$/, id)
+          .replace(/^https?:\/\/[^/]+/, ""),
+      )
+    await editor.click()
+    await page.keyboard.type("Fix the login test")
+    await page.getByRole("button", { name: "Dictate prompt" }).click()
+    await expect.poll(() => heard(page)).toEqual([1, 0])
+    await go(String(next.id))
+    await expect(page).toHaveURL(new RegExp(`/session/${next.id}$`))
+    // The microphone does not listen on for a page that was left.
+    await expect.poll(() => heard(page)).toEqual([1, 1])
+    await expect(editor).toHaveText("")
+    await editor.click()
+    await page.keyboard.type("Words of the second")
+    await answer(page)
+    await page.waitForTimeout(300)
+    await expect(editor).toHaveText("Words of the second")
+    await expect(editor).toBeFocused()
+    await go(String(own.id))
+    await expect(editor).toHaveText("Fix the login test and check the dates")
+  })
+
 test("flag off: a file dropped beside the open code editor stands in the message once", async ({ page }) => {
   const setup = withReadme(scenario())
   await page.setViewportSize({ width: 1520, height: 900 })
