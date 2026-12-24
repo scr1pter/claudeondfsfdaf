@@ -203,6 +203,7 @@ function EditStep(props: {
           aria-label={ctx.t("vxs.plan.edit.title", { step: props.number })}
           aria-invalid={untitled() ? true : undefined}
           maxLength={SessionPlan.LIMITS.title}
+          readOnly={props.drafts.saving()}
           value={step()?.title ?? ""}
           onInput={(event) => props.drafts.write(props.id, { title: event.currentTarget.value })}
         />
@@ -212,6 +213,7 @@ function EditStep(props: {
           data-slot="about-field"
           aria-label={ctx.t("vxs.plan.edit.description", { step: props.number })}
           maxLength={SessionPlan.LIMITS.text}
+          readOnly={props.drafts.saving()}
           value={step()?.description ?? ""}
           onInput={(event) => props.drafts.write(props.id, { description: event.currentTarget.value })}
         />

@@ -17,7 +17,9 @@ const SECOND: SessionPlan.Plan = {
   ...PLAN,
   version: "plan_2",
   title: "A second plan",
-  steps: PLAN.steps.slice(0, 2).map((step, index) => ({ ...step, id: `second_${index}`, title: `Second ${index + 1}` })),
+  steps: PLAN.steps
+    .slice(0, 2)
+    .map((step, index) => ({ ...step, id: `second_${index}`, title: `Second ${index + 1}` })),
 }
 
 type Sent = { url: string; noReply?: boolean; parts: { text?: string; metadata?: Record<string, unknown> }[] }
@@ -62,9 +64,14 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
   await expect(pane(page)).toBeVisible()
 
   const push = (type: string, properties: Record<string, unknown>) =>
-    queue.push({ directory: projects[0]!.directory, payload: { type, properties: { sessionID: WARN_ID, ...properties } } })
+    queue.push({
+      directory: projects[0]!.directory,
+      payload: { type, properties: { sessionID: WARN_ID, ...properties } },
+    })
   const message = (info: { id: string } & Record<string, unknown>, part: Record<string, unknown>) => {
-    push("message.updated", { info: { sessionID: WARN_ID, time: { created: Date.now(), completed: Date.now() }, ...info } })
+    push("message.updated", {
+      info: { sessionID: WARN_ID, time: { created: Date.now(), completed: Date.now() }, ...info },
+    })
     push("message.part.updated", {
       part: { id: `prt_${info.id}`, sessionID: WARN_ID, messageID: info.id, ...part },
       time: Date.now(),
@@ -97,7 +104,14 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
           type: "tool",
           callID: id,
           tool: "plan_write",
-          state: { status: "completed", input: {}, output: "", title: "", metadata: { plan }, time: { start: 1, end: 2 } },
+          state: {
+            status: "completed",
+            input: {},
+            output: "",
+            title: "",
+            metadata: { plan },
+            time: { start: 1, end: 2 },
+          },
         },
       ),
   }
@@ -117,7 +131,8 @@ const title = (page: Page, step: number) => pane(page).getByRole("textbox", { na
 const path = (page: Page) => pane(page).getByRole("textbox", { name: "Path of a file in this repository", exact: true })
 const stripTab = (page: Page, name: string) =>
   page.locator('#review-panel [data-vxs-part="panel-tabs"] [role="tab"]').filter({ hasText: name })
-const shownTab = (page: Page) => page.locator('#review-panel [data-vxs-part="panel-tabs"] [role="tab"][aria-selected="true"]')
+const shownTab = (page: Page) =>
+  page.locator('#review-panel [data-vxs-part="panel-tabs"] [role="tab"][aria-selected="true"]')
 
 async function only(sent: Sent[]) {
   await expect.poll(() => sent.length).toBe(1)
@@ -134,7 +149,11 @@ async function fail(page: Page) {
     (url) => new RegExp(`/session/${WARN_ID}/message$`).test(url.pathname),
     (route) =>
       route.request().method() === "POST"
-        ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: { name: "UnknownError", data: {} } })
+        ? route.fulfill({
+            status: 500,
+            headers: { "access-control-allow-origin": "*" },
+            json: { name: "UnknownError", data: {} },
+          })
         : route.fallback(),
   )
 }
@@ -218,9 +237,38 @@ test("a kept comment follows its step to its new place and title", async ({ page
   await expect(pane(page).locator('[data-slot="gone"]')).toBeEmpty()
 })
 
+for (const answer of ["saved", "refused"] as const)
+  test(`an edit stands still while it is ${answer}, so no word typed then is lost`, async ({ page }) => {
+    const app = await open(page, { comments: {} })
+    const gate = Promise.withResolvers<void>()
+    await page.route(new RegExp(`/session/${WARN_ID}/message(?:\\?|$)`), async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      await gate.promise
+      if (answer === "saved") return route.fallback()
+      return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} })
+    })
+    await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+    await title(page, 1).fill("Read the code")
+    await button(page, "Save plan").click()
+    await only(app.sent)
+    await title(page, 1).focus()
+    await page.keyboard.type(" and more")
+    await button(page, "Move step 1").press("ArrowDown")
+    await expect(title(page, 1)).toHaveValue("Read the code")
+    gate.resolve()
+    if (answer === "saved") return expect(title(page, 1)).toHaveCount(0)
+    await expect(title(page, 1)).not.toHaveAttribute("readonly", "")
+    await title(page, 1).fill("Read the code and more")
+    await expect(title(page, 1)).toHaveValue("Read the code and more")
+  })
+
 test("a comment whose step a newer version dropped goes, and the pane says so once", async ({ page }) => {
   const app = await open(page, { comments: { note: NOTE, tests: "Cover Windows too" } })
-  app.writes("msg_2000_assistant", { ...PLAN, version: "plan_1b", steps: PLAN.steps.filter((step) => step.id !== "note") })
+  app.writes("msg_2000_assistant", {
+    ...PLAN,
+    version: "plan_1b",
+    steps: PLAN.steps.filter((step) => step.id !== "note"),
+  })
   const said = pane(page).getByText("1 comment was removed: the plan no longer has its step.", { exact: true })
   await expect(said).toBeVisible()
   await expect(chips(page)).toHaveCount(1)
@@ -237,7 +285,9 @@ test("a typed file is added on Save, and a wrong path keeps the field and sends 
   await expect(path(page)).toBeFocused()
   await page.keyboard.type("../outside.ts")
   await button(page, "Save plan").click()
-  await expect(pane(page).getByText("Use a path inside this repository, such as src/app.ts.", { exact: true })).toBeVisible()
+  await expect(
+    pane(page).getByText("Use a path inside this repository, such as src/app.ts.", { exact: true }),
+  ).toBeVisible()
   await expect(path(page)).toBeFocused()
   await expect(path(page)).toHaveValue("../outside.ts")
   expect(app.sent).toHaveLength(0)
@@ -383,7 +433,9 @@ test("a step is dragged by its handle, and Escape gives the drag up without clos
 test("a handle says how to use it, and the arrow keys move its step and say where to", async ({ page }) => {
   await open(page, { comments: {} })
   await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
-  await expect(button(page, "Move step 1")).toHaveAccessibleDescription("Drag to reorder, or press the up and down arrow keys")
+  await expect(button(page, "Move step 1")).toHaveAccessibleDescription(
+    "Drag to reorder, or press the up and down arrow keys",
+  )
   await button(page, "Move step 1").press("ArrowDown")
   expect(await order(page)).toEqual(["state", "find", "note", "tests", "check"])
   await expect(button(page, "Move step 2")).toBeFocused()
@@ -414,7 +466,12 @@ test("a newer version during an edit keeps the edit, and Save says so instead of
   await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
   await title(page, 1).fill("Mine")
   const [first, ...rest] = PLAN.steps
-  app.writes("msg_2000_assistant", { ...PLAN, version: "plan_1b", title: "Written again", steps: [{ ...first!, title: "Theirs" }, ...rest] })
+  app.writes("msg_2000_assistant", {
+    ...PLAN,
+    version: "plan_1b",
+    title: "Written again",
+    steps: [{ ...first!, title: "Theirs" }, ...rest],
+  })
   await expect(pane(page).getByText("Written again", { exact: true })).toBeVisible()
   await expect(title(page, 1)).toHaveValue("Mine")
   await button(page, "Save plan").click()
