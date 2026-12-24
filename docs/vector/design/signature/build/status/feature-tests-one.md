@@ -46,6 +46,10 @@ Memory
 - An import says when a file is in another encoding, and the search model's download says why it failed.
 - The search model's download sends nothing but the request for the file.
 
+Trusting a repository
+
+- After "Stop trusting", an open conversation no longer sends the instruction files the repository's settings name.
+
 Conversations and invitations
 
 - An invitation's link lists the repository it was made for.
