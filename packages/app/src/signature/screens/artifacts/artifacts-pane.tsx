@@ -10,17 +10,19 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { ESCAPE_FIRST } from "../../frame/covers"
 import type { PanelContext } from "../../registry/context"
+import { ArtifactFeeds } from "./artifact-feeds"
 import { ArtifactGlyph, Chevron } from "./artifact-glyph"
 import { ArtifactPreview } from "./artifact-preview"
 import { ArtifactRow } from "./artifact-row"
 import { groupItems, KINDS, matches, step, timeLabel, type Scope, type TypeFilter } from "./artifacts-model"
 import { clearRequestedArtifact, requestedArtifact } from "./open"
 import { useArtifactSource, type ArtifactSource } from "./use-artifact-source"
+import { useOtherFolders } from "./use-artifacts"
 
 const TYPES = ["all", ...KINDS] as const
 /** From this width the full screen draws the list and the preview side by side. */
@@ -65,7 +67,21 @@ export function createToast() {
 export function ArtifactsPane(props: { ctx: PanelContext }) {
   const toast = createToast()
   const source = useArtifactSource({ ctx: props.ctx, notify: toast.notify })
-  return <ArtifactsView ctx={props.ctx} sources={[source]} toast={toast} />
+  const others = useOtherFolders()
+  const [sources, setSources] = createSignal<readonly ArtifactSource[]>([])
+  // Only the owner may list what other sessions made.
+  const folders = () => (source.artifacts.access() === "owner" ? others() : [])
+  return (
+    <>
+      <ArtifactFeeds
+        ctx={props.ctx}
+        notify={toast.notify}
+        folders={folders().map((directory) => ({ directory, root: "", project: "" }))}
+        onChange={setSources}
+      />
+      <ArtifactsView ctx={props.ctx} sources={[source, ...sources()]} toast={toast} />
+    </>
+  )
 }
 
 /**
@@ -86,8 +102,9 @@ export function ArtifactsView(props: {
   const viewID = () => (props.place ? "place" : sessionID())
   const view = (): View => views[viewID()] ?? { open: false }
 
-  // The pane has one source. An id holds its session, part or run, so ids do not meet between projects.
-  const items = (scope: Scope) => props.sources.flatMap((source) => source.artifacts.items(scope))
+  // The pane's first source is its session's folder. An id holds its session, part or run, so ids do not meet.
+  const asked = (scope: Scope) => (scope === "session" ? props.sources.slice(0, 1) : props.sources)
+  const items = (scope: Scope) => asked(scope).flatMap((source) => source.artifacts.items(scope))
   const owners = createMemo(
     () =>
       new Map(
@@ -109,10 +126,10 @@ export function ArtifactsView(props: {
     return all.every((item) => item === all[0]) ? all[0] : "owner"
   }
   const state = () => {
-    const all = props.sources.map((source) => source.artifacts.state())
+    const all = asked(scope()).map((source) => source.artifacts.state())
     return all.includes("loading") ? "loading" : all.includes("partial") ? "partial" : "ready"
   }
-  const failed = () => props.sources.filter((source) => source.artifacts.state() === "partial")
+  const failed = () => asked(scope()).filter((source) => source.artifacts.state() === "partial")
 
   const [text, setText] = createSignal("")
   const [searching, setSearching] = createSignal(false)
@@ -128,12 +145,14 @@ export function ArtifactsView(props: {
   const shown = createMemo(() =>
     inScope().filter((item) => matches(item, title(item), sessionTitle(item), { type: type(), text: text() })),
   )
-  // Each project's sessions, the project with the newest work first.
+  // Each repository's sessions, its worktrees' among them; the repository with the newest work first.
+  const rootOf = (item: Artifact.Info) => (props.place && owner(item)?.root) || ""
   const arrange = (list: readonly Artifact.Info[]) =>
-    [...Map.groupBy(list, owner)]
-      .flatMap(([source, own]) =>
-        source ? [{ source, groups: groupItems(own, (id) => source.artifacts.sessionTitle(id)) }] : [],
-      )
+    [...Map.groupBy(list, rootOf)]
+      .map(([root, own]) => {
+        const titles = new Map(own.map((item) => [item.sessionID, sessionTitle(item)]))
+        return { root, groups: groupItems(own, (id) => titles.get(id) ?? "") }
+      })
       .toSorted((a, b) => (b.groups[0]?.updated ?? 0) - (a.groups[0]?.updated ?? 0))
   const sections = createMemo(() => arrange(shown()))
   const flat = (list: ReturnType<typeof arrange>) =>
@@ -211,10 +230,13 @@ export function ArtifactsView(props: {
     // The keyboard goes with it, so Esc and Tab work on what has just opened.
     if (found && !request.then) later(() => part("back") ?? part("body"))
     if (!found || !request.then) return
-    const then = { open: source.actions.open, chat: source.actions.addToChat, sources: source.actions.sources }[
-      request.then
-    ]
-    untrack(() => then(found))
+    const then = {
+      open: () => source.actions.open(found),
+      chat: () => source.actions.addToChat(found),
+      sources: () => source.actions.sources(found, request.cited),
+    }[request.then]
+    // Opening the pane is still under way when its list was there already, and moving on inside that never settles.
+    setTimeout(then)
   })
 
   const toggleSearch = () => {
@@ -225,7 +247,7 @@ export function ArtifactsView(props: {
   }
 
   // By id, so a row keeps its picture and its focus while the session streams and the items are made anew.
-  const rows = (source: ArtifactSource, items: () => readonly Artifact.Info[]) => {
+  const rows = (items: () => readonly Artifact.Info[]) => {
     const known = createMemo(() => new Map(items().map((item) => [item.id, item])))
     return (
       <div data-part="rows">
@@ -233,17 +255,21 @@ export function ArtifactsView(props: {
           {(id) => (
             <Show when={known().get(id)}>
               {(item) => (
-                <ArtifactRow
-                  t={t}
-                  item={item()}
-                  title={title(item())}
-                  time={time(item().updated)}
-                  selected={(split() ? current()?.id : view().id) === id}
-                  loader={source.loader}
-                  onOpen={() => open(id)}
-                  onCopy={guest() ? undefined : () => source.actions.copy(item())}
-                  onDownload={() => source.actions.download(item())}
-                />
+                <Show when={owner(item())} keyed>
+                  {(source) => (
+                    <ArtifactRow
+                      t={t}
+                      item={item()}
+                      title={title(item())}
+                      time={time(item().updated)}
+                      selected={(split() ? current()?.id : view().id) === id}
+                      loader={source.loader}
+                      onOpen={() => open(id)}
+                      onCopy={guest() ? undefined : () => source.actions.copy(item())}
+                      onDownload={() => source.actions.download(item())}
+                    />
+                  )}
+                </Show>
               )}
             </Show>
           )}
@@ -376,16 +402,13 @@ export function ArtifactsView(props: {
               </VxsButton>
             </div>
           </Show>
-          <For each={sections().map((section) => section.source)}>
-            {(source) => {
-              const groups = () => sections().find((section) => section.source === source)?.groups ?? []
+          <For each={sections().map((section) => section.root)}>
+            {(root) => {
+              const groups = () => sections().find((section) => section.root === root)?.groups ?? []
               return (
-                <Show
-                  when={scope() === "project"}
-                  fallback={rows(source, () => groups().flatMap((group) => group.items))}
-                >
-                  <Show when={props.sources.length > 1}>
-                    <h2 data-part="project">{source.project}</h2>
+                <Show when={scope() === "project"} fallback={rows(() => groups().flatMap((group) => group.items))}>
+                  <Show when={props.place && new Set(props.sources.map((source) => source.root)).size > 1}>
+                    <h2 data-part="project">{props.sources.find((source) => source.root === root)?.project}</h2>
                   </Show>
                   <For each={groups().map((group) => group.session.id)}>
                     {(id) => {
@@ -408,7 +431,7 @@ export function ArtifactsView(props: {
                             <span data-part="space" />
                             <span data-part="time">{time(group()?.updated ?? 0)}</span>
                           </button>
-                          <Show when={!closed[id]}>{rows(source, () => group()?.items ?? [])}</Show>
+                          <Show when={!closed[id]}>{rows(() => group()?.items ?? [])}</Show>
                         </>
                       )
                     }}
@@ -466,6 +489,7 @@ export function ArtifactsView(props: {
           {(item) => (
             <ArtifactPreview
               t={t}
+              directory={source.directory}
               item={item()}
               title={title(item())}
               session={sessionTitle(item())}

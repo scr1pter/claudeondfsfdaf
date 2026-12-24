@@ -460,6 +460,8 @@ export type BrowserAgentPageEvent = {
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page has just crashed: it is blank until it is loaded again. */
+  crashed?: boolean
 }
 
 /**

@@ -1,9 +1,10 @@
 // The Signature frame's own parts inside NewLayout (build plan 1.3, seam 3): the sidebar, the overlays, the
 // feeds, the toasts and the commands. NewLayout renders <SignatureFrame/> in place of WorkspaceNavigation (and of the spotlight tour) while the
 // flag is on, and keeps every controller duty itself.
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
-import { createEffect, createMemo, onCleanup } from "solid-js"
+import { createEffect, createMemo, on, onCleanup } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
@@ -54,8 +55,47 @@ export function useSignatureCommands() {
   onCleanup(() => globalThis.removeEventListener("keydown", onKeyDown, true))
 }
 
+/** The message box, or the page of Settings, which has none. */
+const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]'
+
+/**
+ * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
+ * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
+ */
+function useDialogFocus() {
+  const dialog = useDialog()
+  const focus = {
+    last: undefined as HTMLElement | undefined,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+  }
+  makeEventListener(document, "focusin", (event) => {
+    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
+    focus.last = event.target
+  })
+  const free = () => document.activeElement === document.body
+  // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
+  const restore = (looks: number, wait: number) => {
+    focus.timer = setTimeout(() => {
+      if (free() && focus.last?.isConnected) focus.last.focus({ preventScroll: true })
+      if (free()) document.querySelector<HTMLElement>(FALLBACK)?.focus({ preventScroll: true })
+      if (looks > 1) restore(looks - 1, 50)
+    }, wait)
+  }
+  createEffect(
+    on(
+      () => !!dialog.active,
+      (open, before) => {
+        clearTimeout(focus.timer)
+        if (!open && before) restore(10, 0)
+      },
+    ),
+  )
+  onCleanup(() => clearTimeout(focus.timer))
+}
+
 export function SignatureFrame() {
   useSignatureCommands()
+  useDialogFocus()
   const sidebar = useShellSidebar()
   const language = useLanguage()
 

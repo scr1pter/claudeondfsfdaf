@@ -108,6 +108,16 @@ describe("titlebar history", () => {
     expect(followPath(sent, "/place/search", [], () => "/other")).toBe(sent)
   })
 
+  test("an old address is no page to come back to: what it led to takes its place", () => {
+    const start = visit(["/", "/a", "/L3JlcG8/session?prompt=hi", draft("one")], ["one"])
+    expect(start.stack).toEqual(["/a", draft("one")])
+    expect(backPath(start)?.to).toBe("/a")
+
+    const opened = visit(["/L3JlcG8/session/ses_1#message-1", "/server/key/session/ses_1"], [])
+    expect(opened.stack).toEqual(["/", "/server/key/session/ses_1"])
+    expect(backPath(opened)?.to).toBe("/")
+  })
+
   test("a draft whose handed prompt left the address is one entry", () => {
     expect(visit(["/a", `${draft("one")}&prompt=hi`, draft("one")], ["one"]).stack).toEqual(["/", "/a", draft("one")])
   })

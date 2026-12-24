@@ -66,10 +66,8 @@ export function useFilteredWslServers(filter: Accessor<string>) {
   })
 }
 
-export function WslServerSettings(props: {
-  controller: Controller
-  servers: ReturnType<typeof useFilteredWslServers>
-}) {
+/** What the WSL servers' rows do. A request that fails says so in a toast. */
+export function useWslServerActions() {
   const platform = usePlatform()
   const language = useLanguage()
   const wsl = useWslServers()
@@ -84,6 +82,16 @@ export function WslServerSettings(props: {
         description: error instanceof Error ? error.message : String(error),
       }),
   }))
+
+  return { api, wsl, request }
+}
+
+export function WslServerSettings(props: {
+  controller: Controller
+  servers: ReturnType<typeof useFilteredWslServers>
+}) {
+  const language = useLanguage()
+  const { api, wsl, request } = useWslServerActions()
 
   const remove = (key: ServerConnection.Key) => {
     request.mutate(() => props.controller.handleRemove(key))

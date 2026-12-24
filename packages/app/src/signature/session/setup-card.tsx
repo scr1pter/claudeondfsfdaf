@@ -1,20 +1,33 @@
 // The first run's "Get set up" card (Onboarding step=welcome): connect a model, open a project, try a safe first task.
 // It reads the same state the composer under it does, so a step done anywhere in the app is done here too. The sign-in
 // is the desktop app's; the other two ways to connect a model open the dialogs Getting started opens.
-import { createEffect, createMemo, Match, on, Show, Switch, type JSX, type ParentProps } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  Match,
+  on,
+  onCleanup,
+  Show,
+  Switch,
+  type JSX,
+  type ParentProps,
+} from "solid-js"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
-import { usePlatform } from "@/context/platform"
 import { pickerModelName } from "@/utils/provider-brand"
-import { showToast } from "@/utils/toast"
 import { LiveOrbit } from "../header/live-popover"
+import { useSignIn } from "../screens/onboarding/sign-in"
 import { useAccountRow } from "../sidebar/footer/account"
 import type { setupSteps } from "./new-session-model"
 
 export function SetupCard(props: {
   steps: ReturnType<typeof setupSteps>
+  /** The models have been read, so an account without one is known to have none. */
+  modelsRead: boolean
   /** The chosen project, "vector · ~/code/vector". */
   project?: string
   /** The computer the folder is picked on, as the sentence has it: "this Mac". */
@@ -26,46 +39,48 @@ export function SetupCard(props: {
   onTry: () => void
 }) {
   const language = useLanguage()
-  const platform = usePlatform()
+  const signIn = useSignIn()
   const account = useAccountRow().row
   const model = useModelWords(account)
   const signing = createMemo(() => {
     const row = account()
     return props.steps.model !== "done" && row.kind === "signed-out" && row.pending
   })
+  const failure = () => {
+    const row = account()
+    return row.kind === "signed-out" ? row.error : undefined
+  }
+  // Signed in, and still nothing to send a message to: signing in again would not help, a key does. The engine reads the
+  // account's models once the sign-in is done, so the card says so only when they have had a moment to come.
+  const signedIn = createMemo(() => props.steps.model !== "done" && account().kind === "account")
+  const [settled, setSettled] = createSignal(false)
+  createEffect(() => {
+    setSettled(false)
+    if (!signedIn()) return
+    const timer = setTimeout(() => setSettled(true), 2_000)
+    onCleanup(() => clearTimeout(timer))
+  })
+  const none = () => signedIn() && settled() && props.modelsRead
   let card: HTMLElement | undefined
+  // The control of this card the keyboard is on.
+  const held = { on: undefined as HTMLElement | undefined }
+  makeEventListener(document, "focusin", (event) => {
+    held.on = event.target instanceof HTMLElement && card?.contains(event.target) ? event.target : undefined
+  })
 
-  // A step's buttons leave with it; the keyboard goes on to the next one instead of back to the top of the window.
+  // A step's buttons leave with it; the keyboard goes on to the next one instead of back to the top of the window. It
+  // is never taken from anywhere else: a message being written would have its Enter start the first task.
   createEffect(
     on(
       [signing, () => props.steps.done],
       () =>
         queueMicrotask(() => {
-          if (document.activeElement !== document.body) return
+          if (document.activeElement !== document.body || !held.on || held.on.isConnected) return
           card?.querySelector<HTMLElement>("button")?.focus()
         }),
       { defer: true },
     ),
   )
-
-  const failed = (message?: string) =>
-    showToast({
-      variant: "error",
-      title: language.t("vxs.new.setup.model.signIn"),
-      description: message ?? language.t("freeModels.start.signInFailed"),
-    })
-  const signIn = () => {
-    // Outside the desktop app the engine itself is signed in, so this says how.
-    if (!platform.vectorAccount)
-      return void showToast({
-        title: language.t("vxs.new.setup.model.signIn"),
-        description: language.t("freeModels.start.signInEngine"),
-      })
-    void platform.vectorAccount
-      .start()
-      .then((status) => status.error && failed(status.error))
-      .catch(() => failed())
-  }
 
   return (
     <section ref={card} data-vxs-part="setup" aria-labelledby="vxs-setup-title">
@@ -90,25 +105,34 @@ export function SetupCard(props: {
             <Switch fallback={language.t("vxs.new.setup.model.detail")}>
               <Match when={props.steps.model === "done"}>{model()}</Match>
               <Match when={signing()}>{language.t("vxs.new.setup.model.signing")}</Match>
+              <Match when={none()}>{language.t("vxs.new.setup.model.none")}</Match>
+              <Match when={failure()}>{(message) => <span data-slot="error">{message()}</span>}</Match>
             </Switch>
           }
         >
           <Switch>
             <Match when={signing()}>
-              <VxsButton
-                kind="ghost"
-                size={24}
-                data-action="setup-cancel"
-                onClick={() => void platform.vectorAccount?.cancel()}
-              >
+              <VxsButton kind="ghost" size={24} data-action="setup-cancel" onClick={() => signIn.cancel()}>
                 {language.t("vxs.new.setup.model.cancel")}
               </VxsButton>
             </Match>
             <Match when={props.steps.model !== "done"}>
-              <VxsButton kind="primary" size={24} data-action="setup-sign-in" onClick={signIn}>
-                {language.t("vxs.new.setup.model.signIn")}
-              </VxsButton>
-              <VxsButton kind="ghost" size={24} data-action="setup-own-key" onClick={() => props.onOwnKey()}>
+              <Show when={!signedIn()}>
+                <VxsButton
+                  kind="primary"
+                  size={24}
+                  data-action="setup-sign-in"
+                  onClick={() => signIn.start(() => !!failure())}
+                >
+                  {language.t("vxs.new.setup.model.signIn")}
+                </VxsButton>
+              </Show>
+              <VxsButton
+                kind={none() ? "primary" : "ghost"}
+                size={24}
+                data-action="setup-own-key"
+                onClick={() => props.onOwnKey()}
+              >
                 {language.t("vxs.new.setup.model.ownKey")}
               </VxsButton>
               <VxsButton kind="ghost" size={24} data-action="setup-host" onClick={() => props.onHost()}>

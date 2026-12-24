@@ -455,6 +455,8 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
   )
 
   function handleClick(e: MouseEvent) {
+    // A citation, or a link its own screen has opened already.
+    if (e.defaultPrevented) return
     const link = (e.target as HTMLElement).closest("a.external-link") as HTMLAnchorElement | null
     if (link?.href) {
       e.preventDefault()

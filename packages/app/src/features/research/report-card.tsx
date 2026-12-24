@@ -3,6 +3,10 @@ import { Dynamic } from "solid-js/web"
 import { Markdown } from "@vectordevai/session-ui/markdown"
 import { ToolRegistry, type ToolComponent, type ToolProps } from "@vectordevai/session-ui/message-part"
 import { useSignature } from "@/signature/flag"
+import { useFrameContext } from "@/signature/frame/frame-context"
+import type { FrameContext } from "@/signature/registry/context"
+import { canShowArtifact, openArtifact } from "@/signature/screens/artifacts/open"
+import { heldArtifacts } from "@/signature/screens/artifacts/use-artifacts"
 import {
   CITE_PREFIX,
   GUEST,
@@ -42,11 +46,13 @@ export function openSources(detail: OpenSources) {
   window.dispatchEvent(new CustomEvent<OpenSources>(OPEN_SOURCES, { detail }))
 }
 
-/**
- * Shows a report: in the Sources pane, over the sources. The Artifacts pane takes this over once it is there
- * (`openArtifact`, U45), and this is then the only line to change.
- */
-export function openReport(input: { sessionID: string; runID: string }) {
+/** Shows a report: in the Artifacts pane, or in the Sources pane, over the sources, where that one cannot open. */
+export function openReport(
+  ctx: Pick<FrameContext, "has" | "trigger" | "signature">,
+  input: { sessionID: string; runID: string },
+) {
+  const id = `report:${input.runID}`
+  if (ctx.signature.on() && canShowArtifact(ctx, id) && openArtifact(ctx, id, "card")) return
   openSources({ ...input, view: "report" })
 }
 
@@ -54,8 +60,20 @@ function ResearchReportRow(props: ToolProps & { plain?: ToolComponent }) {
   const signature = useSignature()
   return (
     <Show when={signature()} fallback={<ResearchReportCard {...props} />}>
-      <SignatureReportCard {...props} onOpen={openReport} />
+      <SignatureReportRow {...props} />
     </Show>
+  )
+}
+
+function SignatureReportRow(props: ToolProps & { plain?: ToolComponent }) {
+  const ctx = useFrameContext()
+  return (
+    <SignatureReportCard
+      {...props}
+      onOpen={(input) => openReport(ctx, input)}
+      // As Forget in the pane does: the report leaves the list and its count.
+      onForgotten={(runID) => heldArtifacts()?.hide(`report:${runID}`)}
+    />
   )
 }
 

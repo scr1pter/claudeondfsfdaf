@@ -946,6 +946,8 @@ function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
       if (read?.data) return { client, data: read.data, failed: false }
       return { client, data: info.value?.client === client ? info.value.data : undefined, failed: true }
     },
+    // With a first value `latest` never holds the page back while a slow engine answers.
+    { initialValue: undefined },
   )
   const known = () => config.latest?.data
   const roles = createMemo(() => configRoles(known()))

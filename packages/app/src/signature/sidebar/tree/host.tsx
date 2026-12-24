@@ -4,6 +4,7 @@
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
+import { FirstRunRows, useFirstRun } from "../../screens/onboarding/first-run"
 import { DiamondGlyph } from "../glyphs"
 import { HostAddMenu } from "../menus/host-add"
 import { HostGlyph, HostsMenu } from "../menus/hosts"
@@ -18,6 +19,7 @@ import type { Tree, TreeGroup, TreeHost } from "./use-tree"
 
 export function HostGroup(props: { tree: Tree; host: TreeHost }) {
   const ctx = useFrameContext()
+  const first = useFirstRun()
   const [head, setHead] = createSignal<HTMLElement>()
   const tip = () =>
     [
@@ -91,10 +93,17 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         </Show>
       </div>
       <Show when={props.host.open}>
-        <Show when={!props.host.online || !props.host.groups.length}>
-          <div data-vxs-part="tree-note">
-            {props.host.note ?? ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
-          </div>
+        <Show
+          when={first() && props.host.current && props.host.online && !props.host.note}
+          fallback={
+            <Show when={!props.host.online || !props.host.groups.length}>
+              <div data-vxs-part="tree-note">
+                {props.host.note ?? ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
+              </div>
+            </Show>
+          }
+        >
+          <FirstRunRows />
         </Show>
         <Show
           when={grouped()}

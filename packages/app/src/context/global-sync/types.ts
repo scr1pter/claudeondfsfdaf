@@ -35,6 +35,8 @@ export type ProjectMeta = {
 
 export type State = {
   status: "loading" | "partial" | "complete"
+  /** The folder's own config was read, or could not be. */
+  config_read?: boolean
   agent: Agent[]
   command: Command[]
   reference: ReferenceInfo[]
@@ -50,10 +52,10 @@ export type State = {
   session: Session[]
   sessionTotal: number
   /**
-   * Root sessions `sessionTotal` still counts though they were archived while the list held them (event-reducer.ts).
-   * Only the new sidebar takes them off; today's keeps its count.
+   * The root sessions that are not archived. `sessionTotal` misses some archived in another window and counts others
+   * out again at each update; today's sidebar keeps that number, the new one reads this.
    */
-  sessionTotalArchived?: number
+  sessionCount: number
   session_status: {
     [sessionID: string]: SessionStatus
   }

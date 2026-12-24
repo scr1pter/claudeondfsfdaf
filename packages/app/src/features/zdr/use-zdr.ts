@@ -2,46 +2,60 @@ import type { VectorClient, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createResource, createRoot, createSignal, onCleanup } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useServer, type ServerConnection } from "@/context/server"
+import type { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { capabilitiesChanged } from "@/features/background-tasks/engine-capabilities"
+import { held } from "@/utils/resource"
 
 // Zero data retention as the app reads it: GET /zdr, only from an engine that reports zeroDataRetention, read again when
 // the engine reloads its settings (a change through these routes or by hand reloads it) or the app reconnects. The
 // routes are the owner's, so an invited guest gets 401 or 403. The policy is the engine process's, so the server's own
-// client reads it; `directory` only says whose providers the models are read for. `server` asks another server than the
-// one selected in the app; while it names none, nothing is read and nothing is known.
+// client reads it; `directory` only says whose providers the models are read for.
 
+/**
+ * `sdk` is for a chat, whose server need not be the one selected in the app; `server` for anything else that names the
+ * server it is about. Without them the selected one is asked.
+ */
 export function useZdrStatus(
-  options: { directory?: () => string | undefined; server?: () => ServerConnection.Any | undefined } = {},
+  options: {
+    directory?: () => string | undefined
+    sdk?: ReturnType<typeof useServerSDK>
+    server?: () => ServerConnection.Any | undefined
+  } = {},
 ) {
   const global = useGlobal()
   const server = useServer()
-  const selected = useServerSync()
-  const asked = createMemo(() => {
-    const conn = options.server ? options.server() : server.current
-    return conn ? global.ensureServerCtx(conn) : undefined
-  })
-  const sdk = () => asked()?.sdk
-  const serverSync = () => (options.server ? asked()?.sync : selected())
+  const serverSync = useServerSync()
+  const other = () => {
+    const connection = options.server?.()
+    return connection && global.ensureServerCtx(connection)
+  }
+  const sdk = createMemo(
+    () => other()?.sdk ?? options.sdk?.() ?? (server.current ? global.ensureServerCtx(server.current).sdk : undefined),
+  )
+  const sync = () => other()?.sync ?? serverSync()
   const [version, setVersion] = createSignal(0)
   const refresh = () => setVersion((value) => value + 1)
 
-  const [read, { mutate }] = createResource(
-    () => {
-      const current = sdk()
-      if (!current || !serverSync()?.capabilities().zeroDataRetention) return false
-      return { client: current.client, directory: options.directory?.(), version: version() }
-    },
-    (input) =>
-      input.client.zdr
-        .get(input.directory ? { directory: input.directory } : undefined, { throwOnError: false })
-        .then((result) => ({
-          data: isStatus(result.data) ? result.data : undefined,
-          status: result.response?.status,
-          error: result.error as unknown,
-        }))
-        .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
-  )
+  const ask = (input: { client: VectorClient; directory?: string }) =>
+    input.client.zdr
+      .get(input.directory ? { directory: input.directory } : undefined, { throwOnError: false })
+      .then((result) => ({
+        data: isStatus(result.data) ? result.data : undefined,
+        status: result.response?.status,
+        error: result.error as unknown,
+      }))
+      .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause }))
+  const [read, { mutate }] = createResource(() => {
+    const current = sdk()
+    if (!current || !sync().capabilities().zeroDataRetention) return false
+    return { client: current.client, directory: options.directory?.(), version: version() }
+  }, ask)
+  // A dialog opened here can outlive the component (a question takes the message box's place), and nothing above reads
+  // again after that. From then on `ensure` asks the engine itself, and `status` is what it said last.
+  const [gone, setGone] = createSignal(false)
+  const left: { answer?: Awaited<ReturnType<typeof ask>> } = {}
+  onCleanup(() => setGone(true))
 
   createEffect(() => {
     const current = sdk()
@@ -53,14 +67,13 @@ export function useZdrStatus(
     )
   })
 
-  // `latest` holds the whole page back (Suspense) until the first answer, so it is not asked before there is one.
-  const latest = () => (read.state === "ready" || read.state === "refreshing" ? read.latest : undefined)
+  const latest = () => (gone() ? left.answer : held(read))
   /** "read" also for an engine that has none. While it is anything else, zero data retention counts as on. */
   const known = () => {
-    const state = serverSync()?.capabilitiesState() ?? "unread"
+    const state = sync().capabilitiesState()
     if (state !== "read") return state
-    if (!serverSync()?.capabilities().zeroDataRetention) return "read"
-    if (read.state !== "ready") return "unread"
+    if (!sync().capabilities().zeroDataRetention) return "read"
+    if (gone() ? !left.answer : read.state !== "ready") return "unread"
     return latest()?.data ? "read" : "failed"
   }
   // The last wait ran out, so the next one asks the engine again instead of waiting for the same answer.
@@ -71,7 +84,7 @@ export function useZdrStatus(
     /** Waits up to `ms` for what the engine says, reading again what failed. False when it is still not known. */
     ensure: async (ms: number) => {
       const reread = async () => {
-        if (serverSync()?.capabilitiesState() !== "read") await serverSync()?.rereadCapabilities()
+        if (sync().capabilitiesState() !== "read") await sync().rereadCapabilities()
         refresh()
       }
       const settled = () =>
@@ -80,14 +93,28 @@ export function useZdrStatus(
             onCleanup(resolve)
             void limit.then(dispose)
             createEffect(() => {
-              if (known() !== "unread") dispose()
+              if (gone() || known() !== "unread") dispose()
             })
           }),
         )
-      if (known() === "read") return true
       const limit = new Promise<void>((resolve) => setTimeout(resolve, ms))
+      const direct = async () => {
+        left.answer = undefined
+        const answer = async () => {
+          if (sync().capabilitiesState() !== "read") await sync().rereadCapabilities()
+          const current = sdk()
+          if (current && sync().capabilities().zeroDataRetention)
+            return ask({ client: current.client, directory: options.directory?.() })
+        }
+        const over = new Promise<void>((resolve) => setTimeout(resolve, ms))
+        left.answer = (await Promise.race([answer(), over])) ?? undefined
+        return known() === "read"
+      }
+      if (gone()) return direct()
+      if (known() === "read") return true
       if (late || known() === "failed") await Promise.race([reread(), limit])
       await settled()
+      if (gone()) return direct()
       late = known() === "unread"
       return known() === "read"
     },
@@ -95,9 +122,7 @@ export function useZdrStatus(
     status: () => latest()?.data,
     loading: () => read.loading,
     /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
-    settled: () =>
-      serverSync()?.capabilitiesRead() === true &&
-      (!serverSync()?.capabilities().zeroDataRetention || latest() !== undefined),
+    settled: () => sync().capabilitiesRead() && (!sync().capabilities().zeroDataRetention || latest() !== undefined),
     guest: () => latest()?.status === 401 || latest()?.status === 403,
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {

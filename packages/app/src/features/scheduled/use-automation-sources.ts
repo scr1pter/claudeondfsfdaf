@@ -1,5 +1,6 @@
 // Where an automation can run: the open repositories, and the sessions in them it can continue.
 import { useQuery } from "@tanstack/solid-query"
+import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { createMemo, type Accessor } from "solid-js"
 import { buildHomeSessionRecords, HOME_SESSION_LIMIT, homeProjectFolders, type HomeServer } from "@/pages/home-data"
 import { displayName } from "@/pages/layout/helpers"
@@ -32,6 +33,7 @@ export function useAutomationSources(input: {
       // resume in.
       directory: record.session.directory,
       repository: record.project.worktree,
+      held: record.session.metadata?.[ZDR_STICKY_METADATA] !== undefined,
     })),
   )
   // The recents list only loads sessions for the focused repository, so opening
@@ -49,5 +51,5 @@ export function useAutomationSources(input: {
     },
   }))
 
-  return { repositories, sessions, loading: () => load.isLoading }
+  return { repositories, sessions, loading: () => load.isLoading, loaded: () => load.isSuccess }
 }
