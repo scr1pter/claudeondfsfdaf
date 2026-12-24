@@ -21,7 +21,8 @@ function paragraphKey(event: KeyboardEvent) {
 }
 
 // In a text these keys move the caret and select by paragraph, so there the four commands bound to them stand aside.
-// The window hears a key first, and the command list is only read after that.
+// The window hears a key first, and the command list is only read after that. They beat today's commands on the same
+// keys: while a repository's address becomes a draft, today's layout is there for a moment and would answer.
 const [paragraph, setParagraph] = createSignal(false)
 if (typeof window !== "undefined") {
   window.addEventListener("keydown", (event) => setParagraph(paragraphKey(event)), true)
@@ -51,6 +52,7 @@ export default [
     title: "vxs.frame.command.sessionPrevious",
     group: navigation,
     keybind: "alt+arrowup",
+    override: true,
     when,
     run: (ctx) => ctx.cycle("session", -1),
   }),
@@ -59,6 +61,7 @@ export default [
     title: "vxs.frame.command.sessionNext",
     group: navigation,
     keybind: "alt+arrowdown",
+    override: true,
     when,
     run: (ctx) => ctx.cycle("session", 1),
   }),
@@ -67,6 +70,7 @@ export default [
     title: "vxs.frame.command.projectPrevious",
     group: navigation,
     keybind: "alt+shift+arrowup",
+    override: true,
     when,
     run: (ctx) => ctx.cycle("project", -1),
   }),
@@ -75,6 +79,7 @@ export default [
     title: "vxs.frame.command.projectNext",
     group: navigation,
     keybind: "alt+shift+arrowdown",
+    override: true,
     when,
     run: (ctx) => ctx.cycle("project", 1),
   }),
