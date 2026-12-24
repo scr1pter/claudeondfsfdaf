@@ -202,3 +202,23 @@ test("Escape closes the memory file's editor only while nothing was changed in i
   press("Escape")
   expect(area()).toBeNull()
 })
+
+test("the page is read again once the memory file is saved, and once it is erased", async () => {
+  const file = disk("- Use Bun")
+  const lists: string[] = []
+  engine.memory = { settings, list: async () => ({ data: { entries: lists.push(file.content) } }) }
+  open(() => {
+    loaded.brain!.useBrain().read((client) => client.memory.list({}, { throwOnError: false }))
+    return solid.createComponent(loaded.tools!.MemoryFile, {})
+  })
+  await settle()
+  button("Edit local memory").click()
+  type("- Use pnpm")
+  button("Save").click()
+  await settle()
+  expect(lists).toEqual(["- Use Bun", "- Use pnpm"])
+  button("Erase everything").click()
+  button("Erase everything").click()
+  await settle()
+  expect(lists).toEqual(["- Use Bun", "- Use pnpm", ""])
+})
