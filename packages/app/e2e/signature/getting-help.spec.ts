@@ -386,7 +386,9 @@ test.describe("Getting started", () => {
     await openStarting(page)
     await starting(page).getByRole("button", { name: "Hide Getting started" }).click()
     await expect(starting(page)).toHaveCount(0)
-    await expect(page.getByText("Getting started is hidden. Help › Take the tour still works.")).toBeVisible()
+    await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText(
+      "Getting started is hidden. Help › Take the tour still works.",
+    )
     expect(await flags(page)).toMatchObject({ dismissed: true })
     await reload(page)
     await moreButton(page).click()
