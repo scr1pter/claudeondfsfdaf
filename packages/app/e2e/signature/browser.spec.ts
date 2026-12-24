@@ -2079,7 +2079,7 @@ test("the chat says what the browser waits for, and that the person has the page
   await open(page, { browser: "waiting" })
   const ask = page.locator('[data-vxs-composer="ask"]')
   await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
-  await expect(ask).toContainText("Allow always remembers this site. Local servers never ask.")
+  await expect(ask).toContainText("Allow always lasts until Vector quits. Local servers never ask.")
   // The step has not happened, and nothing goes on until it is answered.
   await expect(page.locator("[data-vector-session-conversation]")).not.toContainText("Opening vectordev.ai")
   await expect(page.locator('[data-vxs-composer="work"]')).toHaveCount(0)

@@ -125,6 +125,8 @@ export type BrowserTab = {
   emulated: boolean
   /** How the debugger lays out and draws the page while it is shown as a device (scaleTab). */
   scaled?: { width: number; height: number; scale: number }
+  /** Whether the debugger tells the page that the person likes light (lightenTab). */
+  light?: boolean
   /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
   issues: IssueLog
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
@@ -1198,6 +1200,7 @@ function place(context: BrowserContext) {
     if (radius !== (roundViews.get(tab.view) ?? 0)) tab.view.setBorderRadius(radius)
     roundViews.set(tab.view, radius)
     scaleTab(tab, shown ? context.device : undefined)
+    lightenTab(tab, !!shown && !!context.device?.light)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
     if (!page) setNativeView(tab.view, undefined)
     // In the Preview the page is on screen, and hears the truth about its focus again.
@@ -1237,6 +1240,20 @@ function scaleTab(tab: BrowserTab, device: BrowserContext["device"]) {
   void asked.catch(() => {
     if (tab.scaled === next) tab.scaled = undefined
   })
+}
+
+/** Shows a tab in light while Inspect asks for it, whatever Vector's own look: its media queries answer light. */
+function lightenTab(tab: BrowserTab, light: boolean) {
+  // As in scaleTab, nothing is asked before the tab's first page.
+  if (tab.contents.isDestroyed() || tab.contents.getURL() === "" || !!tab.light === light) return
+  tab.light = light
+  void tab.contents.debugger
+    .sendCommand("Emulation.setEmulatedMedia", {
+      features: light ? [{ name: "prefers-color-scheme", value: "light" }] : [],
+    })
+    .catch(() => {
+      if (tab.light === light) tab.light = !light
+    })
 }
 
 /** How many of its view's pixels one of a page's own takes. */
@@ -1372,7 +1389,11 @@ function createTab(context: BrowserContext) {
   }
   wireTab(context, tab)
   // A page on another host, or the one that says a load failed, comes with a zoom of its own.
-  const rescale = () => scaleTab(tab, context.hostWindow && tab.id === context.active ? context.device : undefined)
+  const rescale = () => {
+    const device = context.hostWindow && tab.id === context.active ? context.device : undefined
+    scaleTab(tab, device)
+    lightenTab(tab, !!device?.light)
+  }
   contents.on("did-navigate", rescale)
   contents.on("did-fail-provisional-load", rescale)
   interceptFileChoosers(context, tab)
@@ -1398,6 +1419,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
     tab.chooser = false
     tab.emulated = false
     tab.scaled = undefined
+    tab.light = undefined
   })
   tools.on("message", (_event, method, params) => {
     // With the Page domain on, a dialog can wait for the debugger to answer it: answered as disableDialogs answers it
@@ -2831,6 +2853,7 @@ async function runBrowserAgentInContext(
               height: input.device.height,
               zoom: input.device.zoom * app,
               radius: Math.round(input.device.radius * app),
+              light: input.device.light,
             }
             place(context)
           }

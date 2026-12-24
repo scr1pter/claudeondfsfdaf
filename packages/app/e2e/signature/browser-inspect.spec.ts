@@ -560,6 +560,7 @@ test("the menu is the board's, and Site permissions opens the site rules", async
   await button(page, "More").click()
   await expect(page.locator('[role="menu"] [role^="menuitem"]')).toHaveText([
     "Add a screenshot of this device to the chat",
+    "Show the page in light",
     "Dev servers1 running",
     "Check changes in the browser after each edit",
     "Browsing data…",
@@ -568,6 +569,32 @@ test("the menu is the board's, and Site permissions opens the site rules", async
   ])
   await page.getByRole("menuitem", { name: "Site permissions…" }).click()
   await expect(page.locator('[data-section="vxs.settings.browser.access"]')).toBeInViewport()
+})
+
+test("the page is shown in light with any device, and as it is again once Inspect is off", async ({ page }) => {
+  await open(page)
+  await button(page, "More").click()
+  const row = page.getByRole("menuitemcheckbox", { name: "Show the page in light" })
+  await expect(row).toHaveAttribute("aria-checked", "false")
+  expect((await device(page))?.light).toBeUndefined()
+  await row.press("Enter")
+  await expect(row).toHaveAttribute("aria-checked", "true")
+  await expect.poll(async () => (await device(page))?.light).toBe(true)
+  await page.keyboard.press("Escape")
+  await button(page, "Tablet 768").click()
+  await expect.poll(() => device(page)).toMatchObject({ width: 768, light: true })
+  await button(page, "Inspect").click()
+  await expect.poll(() => device(page)).toBeUndefined()
+})
+
+test("the keyboard keeps a place when Session usage or Open in a window takes its button away", async ({ page }) => {
+  await open(page)
+  await button(page, "Expand to full view").click()
+  await page.getByRole("button", { name: /^Session usage/ }).last().press("Enter")
+  await expect(page.getByRole("tab", { name: "Context", exact: true })).toBeFocused()
+  await page.getByRole("tab", { name: "Browser", exact: true }).click()
+  await button(page, "Open in a window").press("Enter")
+  await expect(button(page, "Show window")).toBeFocused()
 })
 
 test("checking changes after each edit is off until it is turned on, in the menu or with the dev servers", async ({
@@ -637,7 +664,7 @@ test("an ask to open a site names it in the chat and in the sidebar", async ({ p
   await open(page, { browser: "waiting" })
   const ask = page.locator('[data-vxs-composer="ask"]')
   await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
-  await expect(ask).toContainText("Allow always remembers this site. Local servers never ask.")
+  await expect(ask).toContainText("Allow always lasts until Vector quits. Local servers never ask.")
   await expect(ask).not.toContainText("https://")
   await expect(page.locator("#root")).toContainText("Wants to open vectordev.ai")
 })

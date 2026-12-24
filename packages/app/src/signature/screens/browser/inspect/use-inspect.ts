@@ -108,7 +108,11 @@ export function createInspect(browser: BrowserController) {
   })
   const framed = () => active() && !browser.blank() && room.width > 0
   createEffect(() =>
-    browser.setDevice(framed() ? { ...frame().page, zoom: frame().scale, radius: frame().radius } : undefined),
+    browser.setDevice(
+      framed()
+        ? { ...frame().page, zoom: frame().scale, radius: frame().radius, ...(settings().light ? { light: true } : {}) }
+        : undefined,
+    ),
   )
 
   // ---- Picking ----
@@ -284,12 +288,13 @@ export function createInspect(browser: BrowserController) {
       if (gone.some((id) => !wasChipRemoved(id))) leave()
     }),
   )
-  // The page is laid out anew at another size, so nothing drawn on it holds. A memo: the drawer's tab and whether it is
+  // The page is laid out anew at another size or drawn in light, so nothing drawn on it holds. A memo: the drawer's tab and whether it is
   // open are in the same store, and the page's picture only grows or shrinks with them.
   const layout = createMemo(() => {
     if (browserRuns(key)) return "run"
     const own = active() && settings().device !== "fit"
-    return own ? `${settings().device} ${settings().rotated}` : `${active()} ${room.width} ${room.height}`
+    const size = own ? `${settings().device} ${settings().rotated}` : `${active()} ${room.width} ${room.height}`
+    return `${size} ${settings().light}`
   })
   createEffect(
     on(
@@ -418,6 +423,8 @@ export function createInspect(browser: BrowserController) {
     rotated: () => settings().rotated,
     setDevice: (device: DeviceId) => setInspect(key, { device, rotated: false }),
     rotate: () => setInspect(key, { rotated: !settings().rotated }),
+    light: () => settings().light,
+    toggleLight: () => setInspect(key, { light: !settings().light }),
     frame,
     framed,
     room,

@@ -77,6 +77,8 @@ export const browserInspect = {
   "vxs.inspect.server.failed": "Couldn’t read the server’s output. Trying again…",
   "vxs.inspect.menu.running": "{{count}} running",
   "vxs.inspect.menu.running.none": "none running",
+  "vxs.inspect.menu.light": "Show the page in light",
+  "vxs.inspect.menu.light.title": "Show the page in light or dark",
   "vxs.inspect.menu.data": "Browsing data…",
   "vxs.inspect.menu.permissions": "Site permissions…",
   "vxs.inspect.menu.external": "Open in system browser",
