@@ -4,7 +4,12 @@ import type { Component } from "solid-js"
 import type { FrameContext } from "./context"
 import { collect, type Glyph, type VxsKey } from "./common"
 
-export type SettingsSearchEntry = { section: VxsKey; keywords: string[] }
+export type SettingsSearchEntry = {
+  section: VxsKey
+  /** A row of that section, found by its own name. Its address is the section's. */
+  row?: VxsKey
+  keywords: string[]
+}
 
 export type SettingsPageDefinition = {
   id: string
@@ -60,7 +65,7 @@ export function searchSettings(
   const hits: SettingsSearchHit[] = []
   for (const page of pages) {
     for (const entry of page.search) {
-      const haystack = [t(page.label), t(entry.section), ...entry.keywords]
+      const haystack = [t(page.label), t(entry.section), entry.row ? t(entry.row) : "", ...entry.keywords]
         .join(" ")
         .toLowerCase()
         .split(/[^\p{L}\p{N}]+/u)
