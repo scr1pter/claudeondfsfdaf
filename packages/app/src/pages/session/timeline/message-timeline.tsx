@@ -183,7 +183,7 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
 
 export function MessageTimeline(props: {
   actions?: UserActions
-  onReviewChanges?: () => void
+  onReviewChanges?: (file?: string) => void
   scroll: { overflow: boolean; bottom: boolean; jump: boolean }
   onResumeScroll: () => void
   setScrollRef: (el: HTMLDivElement | undefined) => void
