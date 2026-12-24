@@ -19,6 +19,7 @@ import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Agent } from "@/agent/agent"
 import { Permission } from "@/permission"
 import { Provider } from "@/provider/provider"
+import { Instruction } from "@/session/instruction"
 import { requirement } from "@/session/overflow"
 import { SystemPrompt } from "@/session/system"
 import { ToolJsonSchema } from "@/tool/json-schema"
@@ -773,6 +774,58 @@ const ROLES: Record<Role, { readonly agent: string; readonly label: string }> = 
   research: { agent: "research", label: "Deep research" },
 }
 
+// What a role sends a model with every request, and the context it needs for that: its agent's prompt and tools.
+const measure = Effect.fn("LocalSettings.measure")(function* (ref: ReturnType<typeof ModelV2.parse>, name: string) {
+  const providers = yield* Provider.Service
+  const agents = yield* Agent.Service
+  const registry = yield* ToolRegistry.Service
+  const agent = yield* agents.get(name)
+  const offered = yield* registry.tools({ providerID: ref.providerID, modelID: ref.modelID, agent })
+  // The tools the agent's own rules turn off are left out, as a session's request leaves them out (resolveTools).
+  const off = Permission.disabled(
+    offered.map((tool) => tool.id),
+    agent.permission,
+  )
+  const tools = offered
+    .filter((tool) => !off.has(tool.id))
+    .map((tool) => ({
+      name: tool.id,
+      description: tool.description,
+      parameters: ToolJsonSchema.fromTool(tool) as Record<string, unknown>,
+    }))
+  const model = yield* providers.getModel(ref.providerID, ref.modelID).pipe(Effect.option)
+  const system = agent.prompt ? [agent.prompt] : Option.isSome(model) ? SystemPrompt.provider(model.value) : []
+  // A session's request also carries the environment, the repository's instructions and the skills list. Without them
+  // a context this calls large enough would still be refused at the first message.
+  const prompts = yield* SystemPrompt.Service
+  const instruction = yield* Instruction.Service
+  const env = Option.isSome(model)
+    ? yield* prompts.environment(model.value, { tools: tools.map((tool) => tool.name) })
+    : { stable: [], session: [] }
+  const skills = yield* prompts.skills(agent, { learned: [] })
+  const rest = [...env.stable, ...env.session, ...(yield* instruction.system().pipe(Effect.orDie)), skills ?? ""]
+  return {
+    tools,
+    model,
+    required: requirement(
+      Token.estimate([...system, ...rest, ...tools.map((tool) => JSON.stringify(tool))].join("\n")),
+    ),
+  }
+})
+
+/** The context, in tokens, a role needs on a model, as Check models measures it. Nothing is sent to the model's server. */
+export const contextNeeded = Effect.fn("LocalSettings.contextNeeded")(function* (input: {
+  readonly model: string
+  readonly role?: Role
+}) {
+  const ref = ModelV2.parse(input.model)
+  if (!ref.providerID || !ref.modelID)
+    return refused("invalid", `Name the model as provider/model, such as ollama/qwen3-coder.`)
+  const measured = yield* measure(ref, ROLES[input.role ?? "agent"].agent)
+  if (Option.isNone(measured.model)) return refused("not-found", `Vector has no model called ${input.model}.`)
+  return { type: "measured" as const, tokens: measured.required }
+})
+
 /**
  * Check models for one model: 2 or 3 requests to its server with the role's real tools, as the agent sends them
  * (LocalProbe.check), after reading the server and comparing it with its identity pin. A result is written to the
@@ -790,8 +843,6 @@ export const checkModel = Effect.fn("LocalSettings.checkModel")(function* (input
 }) {
   const config = yield* Config.Service
   const providers = yield* Provider.Service
-  const agents = yield* Agent.Service
-  const registry = yield* ToolRegistry.Service
   const ref = ModelV2.parse(input.model)
   if (!ref.providerID || !ref.modelID)
     return refused("invalid", `Name the model as provider/model, such as ollama/qwen3-coder.`)
@@ -820,23 +871,7 @@ export const checkModel = Effect.fn("LocalSettings.checkModel")(function* (input
   const changed = pin ? LocalProbe.changes(pin, server) : []
   if (changed.length > 0) return refused("changed", LocalProbe.changedMessage(server.origin))
   const role = ROLES[input.role ?? "agent"]
-  const agent = yield* agents.get(role.agent)
-  const offered = yield* registry.tools({ providerID: ref.providerID, modelID: ref.modelID, agent })
-  // The tools the agent's own rules turn off are left out, as a session's request leaves them out (resolveTools).
-  const off = Permission.disabled(
-    offered.map((tool) => tool.id),
-    agent.permission,
-  )
-  const tools = offered
-    .filter((tool) => !off.has(tool.id))
-    .map((tool) => ({
-      name: tool.id,
-      description: tool.description,
-      parameters: ToolJsonSchema.fromTool(tool) as Record<string, unknown>,
-    }))
-  const model = yield* providers.getModel(ref.providerID, ref.modelID).pipe(Effect.option)
-  const system = agent.prompt ? [agent.prompt] : Option.isSome(model) ? SystemPrompt.provider(model.value) : []
-  const required = requirement(Token.estimate([...system, ...tools.map((tool) => JSON.stringify(tool))].join("\n")))
+  const { tools, model, required } = yield* measure(ref, role.agent)
   const free =
     server.class === "this-computer"
       ? yield* Effect.promise(() =>

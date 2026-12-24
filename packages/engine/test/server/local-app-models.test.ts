@@ -94,6 +94,31 @@ describe("a model server added in Vector, as the app reads it", () => {
     }
   })
 
+  test("says what context Vector's agent needs on a model, counting what the repository adds to every request", async () => {
+    await using plain = await tmpdir({ git: true })
+    await using instructed = await tmpdir({
+      git: true,
+      init: (dir) => Bun.write(path.join(dir, "AGENTS.md"), "Keep every change small and tested.\n".repeat(1_000)),
+    })
+    const ollama = await LocalServers.serve("ollama")
+    try {
+      const sdk = client(plain.path)
+      const added = await sdk.local.servers.add({ url: `${ollama.origin}/v1` }, { throwOnError: true })
+      await listing(sdk, plain.path, added.data.provider)
+      const model = `${added.data.provider}/${added.data.models[0]}`
+      const needs = async (directory: string) =>
+        (await client(directory).local.requirement({ directory, model }, { throwOnError: true })).data.tokens
+      const bare = await needs(plain.path)
+      expect(bare).toBeGreaterThan(8_000)
+      // 36,000 characters of instructions are about 9,000 tokens, and the room kept beside them grows with them.
+      expect(await needs(instructed.path)).toBeGreaterThan(bare + 8_000)
+      const unknown = await sdk.local.requirement({ directory: plain.path, model: "nobody/none" })
+      expect(unknown.error).toMatchObject({ data: { code: "not-found" } })
+    } finally {
+      await ollama.close()
+    }
+  })
+
   test("a listed company endpoint on the internet, or a priced model on this computer, keeps its dollar cap", async () => {
     await using tmp = await tmpdir({ git: true })
     const sdk = client(tmp.path)

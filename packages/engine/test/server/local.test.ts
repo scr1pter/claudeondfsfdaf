@@ -190,6 +190,7 @@ describe("the Local API", () => {
       ["POST", "/local/grant", { source: "embedding-model" }],
       ["POST", "/local/startup/release"],
       ["GET", "/local/recommend"],
+      ["GET", "/local/requirement?model=ollama/qwen3"],
     ]
     for (const [method, route, body] of routes) {
       const response = await send(method, route, body, guest)
