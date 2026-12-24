@@ -32,7 +32,7 @@ import { Wildcard } from "../util/wildcard"
 import type { RulePart } from "./config"
 import { matchPostImage, parseUnifiedDiff, type DiffFile, type DiffHunk, type DiffLine } from "./diff"
 import { isCodePath } from "./ignore"
-import { HELD_FILES } from "./permission"
+import { ASKED_FILES, HELD_FILES } from "./permission"
 import type { HeadFile, PromptInput } from "./prompt"
 import { REDACTED } from "./redact"
 import type { HeldFile, HoldbackReason, ReviewConfig } from "./types"
@@ -250,13 +250,22 @@ function reader(input: { env?: Record<string, string | undefined>; reading?: Bra
 }
 
 // Lowercased first, as every pattern is, so a path is judged alike on every platform: Wildcard ignores case only on
-// Windows, and the read tool's rules follow it. The grep tool reads it too (SF-14): under holdback it withholds every
-// line from a path this holds back, whatever the session's rules say (design item 2's backstop).
+// Windows. The grep tool reads it too (SF-14): under holdback it withholds every line from a path this holds back,
+// whatever the session's rules say (design item 2's backstop).
 export function heldReason(path: string): HoldbackReason | undefined {
+  return listedAs(HELD_FILES, path)
+}
+
+/** Whether an agent asks before it reads the file, for its name: heldReason's files but for what only a review holds. */
+export function askedAbout(path: string) {
+  return listedAs(ASKED_FILES, path) !== undefined
+}
+
+function listedAs(files: typeof HELD_FILES, path: string) {
   const lower = path.toLowerCase()
   const matches = (patterns: readonly string[]) => patterns.some((pattern) => Wildcard.match(lower, pattern))
   const setsValues = !matches(ENV_TEMPLATES) && (matches(ENV_DOTFILES) || matches(ENV_SCRIPTS) || !isCodePath(lower))
-  return HELD_FILES.find((held) => matches(held.patterns) && (held.reason !== "env-file" || setsValues))?.reason
+  return files.find((held) => matches(held.patterns) && (held.reason !== "env-file" || setsValues))?.reason
 }
 
 // A changed file's hunks and its head file's text, redacted as one text so that a key's header or an AWS key ID on

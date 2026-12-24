@@ -709,7 +709,7 @@ describe("scope", () => {
     }
     expect(promptsDigest(cards)).toBe("33640ce9df53572f")
     expect(promptsDigest({ ...cards, ...depth })).toBe("5afccaf054dc13d1")
-    expect(promptsDigest({ ...cards, ...graph, ...depth, ...held, ...strict })).toBe("d3b656ce92a51856")
+    expect(promptsDigest({ ...cards, ...graph, ...depth, ...held, ...strict })).toBe("00115f779631fa84")
   })
 
   test("size-skip keeps the default scope and batch coverage changes only the engine policy", () => {
@@ -979,7 +979,7 @@ describe("scope", () => {
   // marker (the denies, the held paths' word, the tools that redact) moves it here and not only in the pipeline pin.
   test("the prompts digest counts VS-34's tool half under holdback: secrets, and nothing else moves", () => {
     const secrets = promptsDigest({ holdback: "secrets" })
-    expect(secrets).toBe("7f25a74fe7a28f91")
+    expect(secrets).toBe("f912dd10439fb243")
     expect(secrets).not.toBe("2ea4244cd6d01e0b")
     expect(promptsDigest({ holdback: "off" })).toBe("5d59e9ee06077c23")
     expect(canonicalPrompts({ holdback: "secrets" }).slice(0, -4)).toEqual(canonicalPrompts())

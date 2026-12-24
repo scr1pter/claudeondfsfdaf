@@ -9,33 +9,10 @@ import type { HoldbackReason, ReviewConfig } from "./types"
 
 const READ_ONLY_TOOLS = ["read", "grep", "glob", "list"]
 
-// The read tool asks with a path relative to the worktree, and Wildcard's `*` crosses `/`, so each directory has a
-// root form (`.git/*`) and a nested one (`*/.git/*`). holdback.ts reads these lists, and CREDENTIAL_FILES below, to
-// keep the same files out of the model payload (VS-34), and reviewPermissionRules denies them to the read tool; they
-// are readonly so no importer can change what either does.
-export const ENV_FILES = ["*.env", "*.env.*"] as const
-
-export const SECRET_FILES = [
-  "*.pem",
-  "*.key",
-  "*.p12",
-  ".ssh/*",
-  "*/.ssh/*",
-  ".aws/*",
-  "*/.aws/*",
-  ".git/*",
-  "*/.git/*",
-  "*.npmrc",
-] as const
-
-// VS-34's payload-only list: credential files the read tool allows unless holdback is "secrets", each basename in a
-// root and a nested form as SECRET_FILES writes them, then four key-store suffixes. `id_ecdsa_sk` and `id_ed25519_sk`
-// are OpenSSH's names for security-key private keys, beside the addendum's. holdback.ts holds a changed file on it back
-// from the prompt; reviewPermissionRules denies it to the read tool under holdback "secrets" only (SF-14), so with the
-// key unset the rules are what they were. grep reads each file through the same rules.
-export const CREDENTIAL_FILES = Object.freeze([
+// Credential files by name alone, in a root and a nested form each, then four key-store suffixes. `id_ecdsa_sk` and
+// `id_ed25519_sk` are OpenSSH's names for security-key private keys, beside the addendum's.
+export const CREDENTIAL_NAMES: readonly string[] = Object.freeze([
   ...[
-    ".envrc",
     ".netrc",
     ".pypirc",
     ".pgpass",
@@ -54,13 +31,46 @@ export const CREDENTIAL_FILES = Object.freeze([
   "*.keystore",
 ])
 
-// Every file heldReason (holdback.ts) holds, by its reason, in the order it looks. The second engine's agents ask
-// before they read one of these (AgentV2.readDefaults).
-export const HELD_FILES: readonly { reason: HoldbackReason; patterns: readonly string[] }[] = [
-  { reason: "secret-file", patterns: SECRET_FILES },
-  { reason: "env-file", patterns: ENV_FILES },
-  { reason: "credential-file", patterns: CREDENTIAL_FILES },
-]
+// Every file that holds secrets by its name, once, by the reason a review gives, in the order heldReason looks.
+// `asked`: an agent of either engine asks before it reads one (AgentV2.readDefaults). `review`: what only a review
+// holds back beside those, a repository's own settings, which an agent reads without a question.
+// The read tool asks with a path relative to the worktree, and Wildcard's `*` crosses `/`, so each directory has a
+// root form (`.git/*`) and a nested one (`*/.git/*`). The lists are readonly so no importer can change what they do.
+const SECRETS = [
+  {
+    reason: "secret-file",
+    asked: ["*.pem", "*.key", "*.p12", ".ssh/*", "*/.ssh/*", ".aws/*", "*/.aws/*"],
+    review: [".git/*", "*/.git/*", "*.npmrc"],
+  },
+  { reason: "env-file", asked: ["*.env", "*.env.*"], review: [] },
+  {
+    reason: "credential-file",
+    asked: [...CREDENTIAL_NAMES, ".docker/config.json", "*/.docker/config.json", ".kube/*", "*/.kube/*"],
+    review: [".envrc", "*/.envrc"],
+  },
+] as const satisfies readonly { reason: HoldbackReason; asked: readonly string[]; review: readonly string[] }[]
+
+type Listed = readonly { readonly reason: HoldbackReason; readonly patterns: readonly string[] }[]
+
+/** The files an agent asks about before it reads them. */
+export const ASKED_FILES: Listed = SECRETS.map((held) => ({ reason: held.reason, patterns: held.asked }))
+
+/** The files a review holds back (heldReason): those an agent asks about, and what only a review leaves out. */
+export const HELD_FILES: Listed = SECRETS.map((held) => ({
+  reason: held.reason,
+  patterns: Object.freeze([...held.asked, ...held.review]),
+}))
+
+const heldAs = (reason: HoldbackReason) => HELD_FILES.find((held) => held.reason === reason)!.patterns
+
+// The two lists every review's rules deny the read tool (reviewPermissionRules).
+export const ENV_FILES = heldAs("env-file")
+export const SECRET_FILES = heldAs("secret-file")
+
+// VS-34's payload-only list: the read tool allows these unless holdback is "secrets". holdback.ts holds a changed file
+// on it back from the prompt; reviewPermissionRules denies it to the read tool under holdback "secrets" only (SF-14),
+// so with the key unset the rules are what they were. grep reads each file through the same rules.
+export const CREDENTIAL_FILES = heldAs("credential-file")
 
 // Only for the opt-in local `--checks`: the project's test and typecheck commands, bare or with paths and test names,
 // but never with a flag, because flags such as `go test -exec`, `npm test --script-shell`, `cargo test --config`,

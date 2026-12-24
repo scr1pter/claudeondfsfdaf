@@ -1,5 +1,6 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { AgentV2 } from "@vectordevai/core/agent"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
 import { Config } from "@/config/config"
 import { ConfigAgent } from "@/config/agent"
@@ -329,23 +330,8 @@ const layer = Layer.effect(
           ...Object.fromEntries(whitelistedDirs.map((dir) => [dir, "allow"])),
         } satisfies Record<string, "allow" | "ask" | "deny">
 
-        // mirrors github.com/github/gitignore Node.gitignore pattern for .env files
-        const readDefaults = {
-          "*": "allow",
-          "*.env": "ask",
-          "*.env.*": "ask",
-          "*.env.example": "allow",
-          "*.key": "ask",
-          "*.pem": "ask",
-          ".aws/*": "ask",
-          "**/.aws/*": "ask",
-          ".docker/config.json": "ask",
-          "**/.docker/config.json": "ask",
-          ".kube/*": "ask",
-          "**/.kube/*": "ask",
-          ".ssh/*": "ask",
-          "**/.ssh/*": "ask",
-        } satisfies Record<string, "allow" | "ask" | "deny">
+        // The second engine's own, so both ask about the same files.
+        const readDefaults = Object.fromEntries(AgentV2.readDefaults.map((rule) => [rule.resource, rule.effect]))
 
         const defaults = Permission.fromConfig({
           "*": "allow",
