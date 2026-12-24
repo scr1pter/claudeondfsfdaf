@@ -6,11 +6,20 @@ import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { commitStaged, GIT_MISSING, gitCommand, gitEnvironment, execGit, stageAll } from "./git"
-import { git, plantCommondir, plantGit, plantInside, repository, temporary } from "./git.fixture"
+import {
+  git,
+  plantCommondir,
+  plantGit,
+  plantInside,
+  plantLinkedBin,
+  repository,
+  temporary,
+} from "./git.fixture"
 
 const local = (enabled: boolean) =>
   Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
 const PATH = process.env.PATH
+const SYSTEM = ["/usr/bin", "/bin"].join(delimiter)
 beforeEach(() => void local(false))
 afterEach(() => {
   local(false)
@@ -32,6 +41,21 @@ posix("the git desktop main starts", () => {
     // One left in another project Vector has run git in does not run here either.
     const other = await repository(join(tmp.path, "other"))
     expect((await execGit(["branch", "--show-current"], { cwd: other })).stdout).toBe("main\n")
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  // The path of the PATH folder says it is the project's, though its real path does not.
+  test("is never one a link in the repository leads to", async () => {
+    await using tmp = await temporary()
+    const root = await repository(join(tmp.path, "project"))
+    const marker = join(tmp.path, "planted-ran")
+    process.env.PATH = await plantLinkedBin(root, join(tmp.path, "elsewhere"), marker, ["git"])
+    for (const enabled of [false, true]) {
+      local(enabled)
+      expect((await execGit(["branch", "--show-current"], { cwd: root })).stdout).toBe("main\n")
+      const [planted] = process.env.PATH.split(delimiter)
+      expect(gitEnvironment(root, { PATH: [planted, SYSTEM].join(delimiter) }).PATH).toBe(SYSTEM)
+    }
     expect(existsSync(marker)).toBe(false)
   })
 
@@ -190,8 +214,9 @@ posix("the environment for a program that starts git itself", () => {
   test("finds no git in the repository, and is otherwise the one it was given with Vector Local off", async () => {
     await using tmp = await temporary()
     const root = await repository(join(tmp.path, "project"))
-    const path = await plantGit(root, join(tmp.path, "planted-ran"))
-    expect(gitEnvironment(root, { PATH: path, HOME: tmp.path })).toEqual({ PATH, HOME: tmp.path })
+    const [planted] = (await plantGit(root, join(tmp.path, "planted-ran"))).split(delimiter)
+    const path = [planted, SYSTEM].join(delimiter)
+    expect(gitEnvironment(root, { PATH: path, HOME: tmp.path })).toEqual({ PATH: SYSTEM, HOME: tmp.path })
   })
 
   test("with Vector Local on keeps its git out of the repositories in this one, whatever the owner's config says", async () => {

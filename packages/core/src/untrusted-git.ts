@@ -67,7 +67,7 @@ export function outside(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ) {
-  return outsideRepository(platform === "win32" ? ["git.com", "git.exe"] : ["git"], cwd, env, platform)
+  return outsideRepository(platform === "win32" ? ["git.com", "git.exe"] : ["git"], cwd, env, { platform })
 }
 
 /**

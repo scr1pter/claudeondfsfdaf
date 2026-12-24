@@ -8,6 +8,7 @@ import { VaultGitHub } from "@vectordevai/core/vault/github"
 import type { VaultStore } from "@vectordevai/core/vault/store"
 import { Vault } from "@vectordevai/schema/vault"
 import { gitCommand } from "./git"
+import { policyNow } from "./local-policy"
 
 // Brain Vault's free backend in the desktop app (WP A45): a private GitHub repository the person owns, written over
 // their own git and git credentials, so nothing goes to Vector. The store itself is core's (vault/github.ts, A43):
@@ -48,7 +49,7 @@ export function subcommand(args: readonly string[]) {
  * computer (a path, which only tests use) is never decided. Nothing is decided with Vector Local off.
  */
 export function remoteRefusal(remote: string) {
-  if (!Egress.policy().enabled) return undefined
+  if (!policyNow().enabled) return undefined
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(remote) || !URL.canParse(remote)) return undefined
   const url = new URL(remote)
   const decided = Egress.decide({ source: "git-remote", url: `https://${url.host}/` })

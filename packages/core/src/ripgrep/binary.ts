@@ -104,7 +104,9 @@ export namespace RipgrepBinary {
           // Searches run outside any sandbox: an rg a command left in a PATH folder of a project Vector has open
           // (node_modules/.bin, an activated .venv/bin) never runs in place of the installed one.
           const system = yield* Effect.sync(() =>
-            outsideRepository([process.platform === "win32" ? "rg.exe" : "rg"], process.cwd()),
+            outsideRepository([process.platform === "win32" ? "rg.exe" : "rg"], process.cwd(), process.env, {
+              installed: true,
+            }),
           )
           if (system && (yield* fs.isFile(system).pipe(Effect.orDie))) return system
 
@@ -151,7 +153,8 @@ export namespace RipgrepBinary {
         filepath: Effect.gen(function* () {
           const found = yield* filepath
           // A folder opened since may hold the one found before, and an agent there may have written it.
-          if (path.dirname(found) === Global.Path.bin || stillOutside(found, process.cwd())) return found
+          if (path.dirname(found) === Global.Path.bin || stillOutside(found, process.cwd(), { installed: true }))
+            return found
           yield* invalidate
           return yield* filepath
         }).pipe(

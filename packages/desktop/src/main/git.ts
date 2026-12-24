@@ -1,13 +1,12 @@
 import { execFile, type ExecFileException } from "node:child_process"
-import { delimiter, isAbsolute } from "node:path"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
 import { GitStage } from "@vectordevai/core/git-stage"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { OpenFolders } from "@vectordevai/core/open-folders"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
-import { agentFolders } from "@vectordevai/core/util/outside-repository"
-import { WorkTree } from "@vectordevai/core/util/work-tree"
+import { outsidePath } from "@vectordevai/core/util/outside-repository"
+import { policyNow } from "./local-policy"
 
 /*
  * Every git desktop main starts goes through here (git-inventory.test.ts). It runs outside any sandbox, in folders an
@@ -41,6 +40,9 @@ export type GitResult = {
   error?: ExecFileException
 }
 
+// What cannot be taken back, or sends what the folder holds, reads whether Vector Local is on once more.
+const WRITES = new Set(["add", "update-index", "commit", "push"])
+
 /**
  * How to start a git command in `cwd`: the git, or undefined where there is none outside the repository, with its
  * arguments and environment. Or why it may not start (`refused`), in words for the person. For a caller that starts git
@@ -54,6 +56,7 @@ export function gitCommand(
 ) {
   // An agent that may write here may leave a program for a git that Vector starts in another project later.
   if (file === undefined) OpenFolders.add(cwd)
+  if (WRITES.has(args[GitGuard.subcommandAt(args)] ?? "")) policyNow()
   const guarded = GitGuard.start(args, cwd, env)
   if (guarded.refused !== undefined) return { refused: guarded.refused }
   return {
@@ -111,7 +114,7 @@ export function execGit(args: readonly string[], options: GitOptions) {
  * name.
  */
 export async function stageAll(options: Omit<GitOptions, "input">): Promise<GitResult> {
-  if (!Egress.policy().enabled) return execGit(["add", "-A"], options)
+  if (!policyNow().enabled) return execGit(["add", "-A"], options)
   const top = await execGit(["rev-parse", "--show-toplevel"], options)
   if (top.failed) return top
   const at = { ...options, cwd: top.stdout.replace(/\r?\n$/, ""), maxBuffer: 256 * 1024 * 1024, bytes: true }
@@ -133,6 +136,20 @@ export async function stageAll(options: Omit<GitOptions, "input">): Promise<GitR
 }
 
 /**
+ * Whether anything is staged, for commitStaged. Or, with Vector Local on, why git could not say (it was too slow, or
+ * failed), in words for the person: a commit made without knowing could be an empty one. With it off git finds out for
+ * itself when it commits.
+ */
+export async function findStaged(options: GitOptions): Promise<{ any: boolean; failed?: string }> {
+  const result = await execGit(["diff", "--cached", "--quiet"], options)
+  if (!result.failed || result.code === 1 || !Egress.policy().enabled) return { any: result.failed }
+  return {
+    any: false,
+    failed: `Git could not say whether anything is staged, so nothing was committed. ${result.stderr.trim() || "It took too long."}`,
+  }
+}
+
+/**
  * The arguments that commit what is staged, once something is known to be. With nothing to commit git looks inside the
  * repositories in this one, so with Vector Local on it is not asked to find out.
  */
@@ -141,28 +158,36 @@ export function commitStaged(message: string) {
 }
 
 /**
- * The environment for a program that starts git by name itself in `cwd` (the GitHub CLI): PATH without the folders an
- * agent may write, and with Vector Local on what gitCommand gives git, as far as an environment can say it. git reads
- * no option from there that keeps `status` and `diff` out of the repositories in this one, so the program must not run
- * those. Throws GitGuard.Refused where git may not start.
+ * The environment for a program that starts others by name itself, in the project at `project` or in none (the GitHub
+ * CLI, the hosting service's): PATH without the folders an agent may write (core outside-repository.ts), so no git or
+ * other program it starts is one an agent left, also while it runs.
+ */
+export function outsideEnvironment(project: string | undefined, env: NodeJS.ProcessEnv) {
+  return {
+    ...env,
+    ...Object.fromEntries(
+      Object.entries(env)
+        .filter(([name]) => name.toUpperCase() === "PATH")
+        .map(([name, value]) => [name, outsidePath(value ?? "", project, GIT_NAMES)]),
+    ),
+  }
+}
+
+const GIT_NAMES = process.platform === "win32" ? ["git.com", "git.exe", "git.bat", "git.cmd"] : ["git"]
+
+/**
+ * The environment for a program that starts git by name itself in `cwd` (the GitHub CLI): outsideEnvironment, and with
+ * Vector Local on what gitCommand gives git, as far as an environment can say it. git reads no option from there that
+ * keeps `status` and `diff` out of the repositories in this one, so the program must not run those: one that does
+ * (`gh pr create`, the Vercel CLI) may not run in a repository. Throws GitGuard.Refused where git may not start.
  */
 export function gitEnvironment(cwd: string, env: NodeJS.ProcessEnv): Record<string, string | undefined> {
   const command = gitCommand(["push"], cwd, env)
   if (command.refused !== undefined) throw new GitGuard.Refused(command.refused)
-  const folders = agentFolders(cwd)
   const settings = command.args.filter((_, index) => command.args[index - 1] === "-c")
   const before = Number(env.GIT_CONFIG_COUNT) || 0
-  const trusted = (entry: string) => {
-    const folder = entry.trim().replace(/^"(.*)"$/, "$1")
-    return isAbsolute(folder) && !folders.some((place) => WorkTree.within(WorkTree.real(folder), place))
-  }
   return {
-    ...command.env,
-    ...Object.fromEntries(
-      Object.entries(env)
-        .filter(([name]) => name.toUpperCase() === "PATH")
-        .map(([name, value]) => [name, value?.split(delimiter).filter(trusted).join(delimiter)]),
-    ),
+    ...outsideEnvironment(cwd, command.env),
     ...(settings.length > 0 ? { GIT_CONFIG_COUNT: String(before + settings.length) } : {}),
     ...Object.fromEntries(
       settings.flatMap((setting, index) => {

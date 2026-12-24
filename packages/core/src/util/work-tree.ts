@@ -1,6 +1,6 @@
 export * as WorkTree from "./work-tree"
 
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import path from "node:path"
 
 /**
@@ -51,6 +51,44 @@ export function around(folder: string) {
   return Array.from(new Set([start, top, main])).filter(
     (place): place is string => place !== undefined && place !== path.parse(place).root,
   )
+}
+
+/**
+ * What `file` resolves through, one part at a time as the system does, by real path: the folder holding each link met on
+ * the way, and at last the folder `file` is, or the one that holds it where it is a file. Whoever may write in one of
+ * them decides what `file` is. What is not there yet is named as it would be made. A path this user may not look at
+ * (macOS keeps some behind TCC) is taken as it is written.
+ */
+export function route(file: string): readonly string[] {
+  const windows = process.platform === "win32"
+  const split = (text: string) => text.split(windows ? /[\\/]/ : "/").filter(Boolean)
+  const start = windows ? path.resolve(file) : file
+  const places: string[] = []
+  const parts = split(start.slice(path.parse(start).root.length))
+  let current = path.parse(start).root || path.sep
+  let links = 0
+  try {
+    while (parts.length > 0) {
+      const name = parts.shift()!
+      const next = path.join(current, name)
+      const info = lstatSync(next, { throwIfNoEntry: false })
+      if (!info) return [...places, path.join(real(current), name, ...parts)]
+      if (info.isDirectory()) {
+        current = next
+        continue
+      }
+      places.push(real(current))
+      // A file on the way leaves the path naming nothing, until someone puts a folder there.
+      if (!info.isSymbolicLink() || ++links > 40) return places
+      const target = readlinkSync(next)
+      const top = path.parse(target).root
+      parts.unshift(...split(target.slice(top.length)))
+      if (top) current = path.resolve(current, top)
+    }
+    return [...places, real(current)]
+  } catch {
+    return [...places, real(file)]
+  }
 }
 
 /** The real path of `file`, or its absolute path where it does not exist. */

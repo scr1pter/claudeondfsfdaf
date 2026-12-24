@@ -18,6 +18,7 @@ import { OpenFolders } from "@vectordevai/core/open-folders"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { Shell } from "@vectordevai/core/shell"
+import { SharedFolders } from "@vectordevai/core/util/shared-folders"
 import { which } from "@vectordevai/core/util/which"
 import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { lazy } from "@/util/lazy"
@@ -110,39 +111,6 @@ const CREDENTIAL_FILES = [
 const DESKTOP_ROOTS = ["Library/Application Support", ".config"]
 const DESKTOP_APP_IDS = ["ai.vector.app", "ai.vector.app.beta", "ai.vector.app.dev"]
 const DESKTOP_SECRETS = ["secure-runtime"]
-
-// Package managers write into a shared per-user cache rather than the workspace,
-// so a sandbox that forbids these turns every first build into a failure. This is
-// the deliberate soft spot of the policy: what a cache holds stays writable, so the
-// sandbox bounds blast radius rather than promising containment against an agent
-// that is actively trying to escape. A PATH folder inside one (~/.bun/bin,
-// ~/.cargo/bin) is read-only all the same (programFolders), so no command can put a
-// program there that runs by name outside the sandbox later.
-const CACHES = [
-  ".cache",
-  ".npm",
-  ".bun",
-  ".yarn",
-  ".pnpm-store",
-  ".deno",
-  ".cargo",
-  ".rustup",
-  ".gradle",
-  ".m2",
-  ".gem",
-  ".nuget",
-  ".dotnet",
-  ".pub-cache",
-  ".cocoapods",
-  ".node-gyp",
-  ".electron",
-  ".local/share/pnpm",
-  ".local/state",
-  "go/pkg/mod",
-  "Library/Caches",
-  "Library/pnpm",
-  "Library/Developer/Xcode/DerivedData",
-]
 
 /**
  * Whether this computer has a sandbox to run a command in. `writable` holds the folders the command at hand may write
@@ -455,7 +423,7 @@ function bubblewrap(writable: readonly string[] = [], trusted = rootOnly) {
     ...writable,
     canonical(os.tmpdir()),
     canonical(Global.Path.cache),
-    ...CACHES.map((entry) => canonical(path.join(home, entry))),
+    ...SharedFolders.CACHES.map((entry) => canonical(path.join(home, entry))),
   ]
   const found = namedOnPath().flatMap((named) => {
     const binary = trusted(named)
@@ -1032,7 +1000,7 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
       !workspace && availability.mechanism === "seatbelt"
         ? ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]
         : []
-    const caches = CACHES.map((entry) => canonical(path.join(home, entry)))
+    const caches = SharedFolders.CACHES.map((entry) => canonical(path.join(home, entry)))
     // cwd is writable on purpose. A workdir outside the project has already been
     // approved through the external_directory permission, and silently failing
     // writes there would contradict a prompt the user just answered.
@@ -1431,9 +1399,9 @@ function containsOrSame(file: string, directory: string) {
 // What decides Vector Local, or runs outside the sandbox later, which no command in the sandbox may write: the user's
 // config folder, Vector's state folder (which holds the copy of the block the owner last confirmed), Vector's cache
 // folder, the company's policy folders and the desktop app's config folder. The cache folder sits inside the ~/.cache
-// grant (CACHES) and holds what the engine itself runs, imports or trusts: its binary folder (Global.Path.bin, where
-// ripgrep, language servers and anything core's which finds there come from), the plugin SDK and plugin-compat
-// modules, pulled skills and the provider policy.
+// grant (SharedFolders.CACHES) and holds what the engine itself runs, imports or trusts: its binary folder
+// (Global.Path.bin, where ripgrep, language servers and anything core's which finds there come from), the plugin SDK
+// and plugin-compat modules, pulled skills and the provider policy.
 function localProtected() {
   const desktop = Flag.VECTOR_CLIENT === "desktop" ? Flag.VECTOR_AGENT_CONFIG_DIR : undefined
   return [
@@ -1453,42 +1421,9 @@ function programFolders(searchPaths: readonly (string | undefined)[], grants: re
   const folders = searchPaths
     .flatMap((searchPath) => searchPath?.split(path.delimiter) ?? [])
     .filter((entry) => path.isAbsolute(entry))
-    .flatMap((entry) => {
-      const route = searchRoute(entry)
-      return [...route.holders, ...(route.folder === undefined ? [] : [route.folder])]
-    })
+    .flatMap(WorkTree.route)
     .filter((entry) => grants.some((grant) => containsOrSame(entry, grant)))
   return Array.from(new Set(folders))
-}
-
-// What a PATH entry resolves through, one part at a time as the kernel does: the folder it names (its real path as far
-// as it exists, then the parts not made yet), and the real folder holding each link or file met on the way. A file on
-// the way leaves the entry naming nothing, until a command replaces it with a folder. A path the engine may not inspect
-// (macOS keeps some behind TCC) is taken as it is written.
-function searchRoute(entry: string) {
-  const parts = entry.split(path.sep).filter(Boolean)
-  const holders: string[] = []
-  let current: string = path.sep
-  let links = 0
-  try {
-    while (parts.length > 0) {
-      const next = path.join(current, parts.shift()!)
-      const info = fs.lstatSync(next, { throwIfNoEntry: false })
-      if (!info) return { folder: path.join(next, ...parts), holders }
-      if (info.isDirectory()) {
-        current = next
-        continue
-      }
-      holders.push(current)
-      if (!info.isSymbolicLink() || ++links > 40) return { folder: undefined, holders }
-      const target = fs.readlinkSync(next)
-      parts.unshift(...target.split(path.sep).filter(Boolean))
-      if (path.isAbsolute(target)) current = path.sep
-    }
-    return { folder: current, holders }
-  } catch {
-    return { folder: canonical(entry), holders }
-  }
 }
 
 // A package cache that is itself on PATH keeps its data beside its programs, in folders it makes the first time it

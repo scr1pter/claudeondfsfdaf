@@ -26,6 +26,26 @@ export function readDesktopLocal(userData: string) {
   return LocalStartup.policy(desktopLocalFolders(userData))
 }
 
+// What applies this process's own policy where it is stricter than the one in effect: connectDesktopLocal sets it.
+const reader: { tighten?: () => void } = {}
+
+/** Has `policyNow` call `tighten` first. Returns how to stop. */
+export function readBeforeWrites(tighten: () => void) {
+  reader.tighten = tighten
+  return () => {
+    if (reader.tighten === tighten) reader.tighten = undefined
+  }
+}
+
+/**
+ * The policy in effect, for a git that stages, commits or pushes: what the desktop's own folders say now applies first
+ * where it is stricter. The engine says Vector Local was turned on, but one that is busy says it late or never.
+ */
+export function policyNow() {
+  reader.tighten?.()
+  return Egress.policy()
+}
+
 /**
  * The folders the desktop's engine reads Vector Local from: its global config folder, and its state and data folders,
  * where it keeps the block the owner last let apply.

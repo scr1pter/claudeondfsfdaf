@@ -8,7 +8,7 @@ import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { VaultError } from "@vectordevai/core/vault/error"
 import { VaultBackup } from "@vectordevai/core/vault/vault"
 import { createVaultBackup, localRefusal, type KeyRecord, type VaultSettings } from "./vault-backup"
-import { plantCommondir, plantGit, repository } from "./git.fixture"
+import { plantCommondir, plantGit, repository, temporary } from "./git.fixture"
 import { desktopGit, githubVaultStore, remoteRefusal, send, sizeWarning, subcommand } from "./vault-github"
 
 // WP A45: Brain Vault's free GitHub backend in the desktop app. The repository is checked to be private before every
@@ -221,6 +221,8 @@ describe("the desktop's GitHub backend", () => {
   })
 
   test.skipIf(process.platform === "win32")("never starts a git from the folder it runs in", async () => {
+    // Vector takes no program from the temporary folder, so that is another one here than the one `dir` is in.
+    await using _ = await temporary()
     const { dir } = fresh()
     const marker = join(dir, "ran")
     const cache = await repository(join(dir, "cache"))
