@@ -56,6 +56,7 @@ export const models = {
   "vxs.models.off.why": "Why",
   "vxs.models.off.why.aria": "Why is {{name}} off",
   "vxs.models.loading": "Loading this project’s models…",
+  "vxs.models.failed": "Vector could not read this project’s models. Close this list and open it to try again.",
   "vxs.models.none": "No models to show",
   "vxs.models.none.hint": "Connect a provider below to see more.",
   "vxs.models.connect": "Connect a provider…",

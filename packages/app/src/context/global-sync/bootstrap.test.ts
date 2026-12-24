@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createStore } from "solid-js/store"
-import { CancelledError, QueryClient, QueryObserver } from "@tanstack/solid-query"
+import { CancelledError, onlineManager, QueryClient, QueryObserver } from "@tanstack/solid-query"
 import type { Config, VectorClient, Project, Session } from "@vectordevai/sdk/v2/client"
 import type { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
 import {
@@ -300,6 +300,20 @@ describe("coveredByBootstrap", () => {
 })
 
 describe("bootstrapDirectory reloads", () => {
+  test("asks the engine for a project's models without a network too", async () => {
+    const client = heldClient()
+    onlineManager.setOnline(false)
+    try {
+      const loaded = new QueryClient().fetchQuery(loadProvidersQuery(ServerScope.local, "/project", client.sdk))
+      await until(() => client.providers.length > 0)
+      expect(client.providers).toHaveLength(1)
+      client.providers[0]!.resolve(PROVIDERS)
+      await loaded
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
   test("does not ask for the models of a project whose models nothing shows", async () => {
     const client = heldClient()
     const store = directoryState()

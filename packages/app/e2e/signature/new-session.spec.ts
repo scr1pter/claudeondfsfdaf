@@ -4,7 +4,7 @@
 // terminal, a small window and a long project name.
 // Run: bunx playwright test e2e/signature/new-session.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import base, { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { HOME, LONG, type NewSessionOptions } from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
 
@@ -630,10 +630,54 @@ test("a project that closes a provider never offers it, not for one frame, and a
   await page.waitForTimeout(500)
   expect(sent.created).toEqual([])
   await expect(editor(page)).toHaveText("Rename the sync helpers")
+  await expect(page.locator('[data-vxs-part="new-dock"] [aria-busy="true"]')).toBeVisible()
 
   held.resolve()
   await expect.poll(() => sent.prompts.length).toBe(1)
   expect(JSON.parse(sent.prompts[0]!.body)).toMatchObject({ model: { providerID: "anthropic", modelID: "own" } })
   expect(sent.created).toHaveLength(1)
   expect(await page.evaluate(() => (window as unknown as { closedSeen: string[] }).closedSeen)).toEqual([])
+})
+
+test("switching the agent while the models load keeps the session's saved model", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  await page.setViewportSize({ width: 1360, height: 860 })
+  const setup = base()
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(/\/provider(?:\?|$)/, async (route) => {
+    if (new URL(route.request().url()).searchParams.get("directory") === setup.directory) await held.promise
+    return route.fallback()
+  })
+  await page.route(/\/agent(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify([
+        { name: "build", mode: "primary" },
+        { name: "review", mode: "primary" },
+      ]),
+    }),
+  )
+  // The model used last is a free one, which is kept as a choice even when no list names it.
+  const model = JSON.stringify({
+    user: [],
+    recent: [{ providerID: "vector", modelID: "maker/coder:free" }],
+    variant: {},
+  })
+  await seedSignature(page, {
+    settings: { general: { showCustomAgents: true } },
+    storage: { ...setup.storage, "vector.global.dat:model": model },
+  })
+  await page.goto(setup.paths.session!)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+  await box.click()
+  await page.waitForTimeout(500)
+  await page.keyboard.press("ControlOrMeta+.")
+  await expect
+    .poll(() => page.evaluate(() => Object.values(localStorage).some((value) => value.includes('"agent":"review"'))))
+    .toBe(true)
+  held.resolve()
+  await expect(page.locator('[data-chip="model"]').filter({ visible: true }).first()).toContainText("Codium Auto")
 })

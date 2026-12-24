@@ -216,6 +216,8 @@ function warmSessions(input: {
 export const loadProvidersQuery = (scope: ServerScope, directory: string | null, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "providers"],
+    // The engine is usually on this computer, so being off the network is no reason to wait.
+    networkMode: "always",
     queryFn: () => retry(() => sdk.provider.list().then((x) => normalizeProviderList(x.data!))),
   })
 
@@ -234,13 +236,15 @@ export const loadPathQuery = (scope: ServerScope, directory: string | null, sdk:
 export const loadReferencesQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions<ReferenceInfo[]>({
     queryKey: [scope, directory, "references"] as const,
+    networkMode: "always",
     queryFn: () => retry(() => sdk.v2.reference.list().then((x) => x.data?.data ?? [])).catch(() => []),
     placeholderData: [],
   })
 
 /**
- * Whether what is loading now, or loaded a moment ago, already answers a global event. A busy engine opens the first
- * event stream only while the first load still runs; that load is as fresh as another one would be.
+ * Whether the app's own first load, still running or just done, already answers the first event stream. A busy engine
+ * opens that stream only while the load still runs. Projects are read again all the same: a session may have finished
+ * or asked something between their read and the stream.
  */
 export function coveredByBootstrap(input: { connected: boolean; booting: boolean; bootedAt: number; now: number }) {
   return (!input.connected && input.booting) || input.now - input.bootedAt < 1500

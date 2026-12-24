@@ -355,7 +355,7 @@ function NotZdrGroup(props: { rows: readonly PickerRow[]; onAgreement: (row: Pic
   )
 }
 
-function PickerEmpty(props: { term: string; loading?: boolean }) {
+function PickerEmpty(props: { term: string; loading?: boolean; failed?: boolean }) {
   const language = useLanguage()
   return (
     <Show
@@ -363,8 +363,15 @@ function PickerEmpty(props: { term: string; loading?: boolean }) {
       fallback={
         <div data-slot="model-picker-empty">
           <Show when={!props.loading} fallback={<span>Loading this project’s models…</span>}>
-            <span>No models to show</span>
-            <span>Connect a provider below to see more.</span>
+            <Show
+              when={!props.failed}
+              fallback={
+                <span>Vector could not read this project’s models. Close this list and open it to try again.</span>
+              }
+            >
+              <span>No models to show</span>
+              <span>Connect a provider below to see more.</span>
+            </Show>
           </Show>
         </div>
       }
@@ -692,6 +699,10 @@ const DialogSelectModel: Component<{ provider?: string; model?: ModelState }> = 
   const dialog = useDialog()
   const codiumPlans = useCodiumPurchase()
   const directory = () => decode64(local.slug())
+  const failedModels = () => {
+    const dir = directory()
+    return !!dir && !serverSync().child(dir)[0].provider_loaded
+  }
   const loadingModels = () => {
     const dir = directory()
     return !!dir && !serverSync().child(dir)[0].provider_ready
@@ -801,7 +812,10 @@ const DialogSelectModel: Component<{ provider?: string; model?: ModelState }> = 
       <DialogBody class="flex min-h-0 flex-1 flex-col">
         <ScrollView data-slot="select-model-scroll" class="min-h-0 flex-1">
           <div ref={listRef} data-slot="model-picker-list">
-            <Show when={sections().length > 0} fallback={<PickerEmpty term={search()} loading={loadingModels()} />}>
+            <Show
+              when={sections().length > 0}
+              fallback={<PickerEmpty term={search()} loading={loadingModels()} failed={failedModels()} />}
+            >
               <For each={picker.views()}>
                 {(view) => {
                   const section = view.section

@@ -137,6 +137,10 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     const child = dir ? serverSync().child(dir)[0] : undefined
     return child ? child.provider : serverSync().data.provider
   })
+  const failed = () => {
+    const dir = directory()
+    return !props.fixed && !!dir && !serverSync().child(dir)[0].provider_loaded
+  }
   const loading = () => {
     const dir = directory()
     return !props.fixed && !!dir && !serverSync().child(dir)[0].provider_ready
@@ -695,10 +699,12 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                     >
                       <div data-slot="empty">
                         <Show when={!loading()} fallback={language.t("vxs.models.loading")}>
-                          {language.t("vxs.models.none")}
-                          <Show when={!props.fixed}>
-                            <br />
-                            {language.t("vxs.models.none.hint")}
+                          <Show when={!failed()} fallback={language.t("vxs.models.failed")}>
+                            {language.t("vxs.models.none")}
+                            <Show when={!props.fixed}>
+                              <br />
+                              {language.t("vxs.models.none.hint")}
+                            </Show>
                           </Show>
                         </Show>
                       </div>

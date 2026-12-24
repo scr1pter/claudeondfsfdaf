@@ -97,6 +97,7 @@ export const loadMcpResourcesQuery = (scope: ServerScope, directory: string, sdk
 export const loadLspQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "lsp"] as const,
+    networkMode: "always",
     queryFn: () => sdk.lsp.status().then((r) => r.data ?? []),
   })
 
@@ -440,12 +441,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const directory = e.name
     const key = directoryKey(directory)
     const event = e.details
-    const recent = coveredByBootstrap({
-      connected,
-      booting: event.type === "server.connected" && bootstrap.isFetching,
-      bootedAt,
-      now: Date.now(),
-    })
+    const recent = Date.now() - bootedAt < 1500
     const updated = event.type === "session.updated" ? event.properties.info.id : undefined
     // Read before the session store writes the event into the objects the list holds too.
     const wasActive =
@@ -462,7 +458,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         event,
         project: globalStore.project,
         refresh: () => {
-          if (recent) return
+          const booting = event.type === "server.connected" && bootstrap.isFetching
+          if (coveredByBootstrap({ connected, booting, bootedAt, now: Date.now() })) return
           bootstrap.refetch()
         },
         setGlobalProject: setProjects,
