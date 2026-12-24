@@ -1001,9 +1001,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const ask = input.askInSession?.()
       const cloud = input.elsewhere?.()
       const keep = local.session.keep()
+      const client = sdk().client
       return (session: Made) => {
         if (accept) void permission.enableAutoAccept(session.id, session.directory)
-        if (ask) void permission.disableAutoAccept(session.id, session.directory)
+        // Manual chosen since then wins, as in a send.
+        if (ask || input.askInSession?.()) void permission.disableAutoAccept(session.id, session.directory)
         if (cloud)
           showToast({
             title: language.t("vxs.composer.host.cloud.left"),
@@ -1012,6 +1014,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const pass = passUnsent(box, session)
         if (!shown.get(box)?.length) {
           keep(session.directory, session.id)
+          // Another page of this server has its own copy of these choices by now, but every page asks the engine.
+          if (accept || ask) void permission.settle(session.id, session.directory, client)
           return void pass(terminal)
         }
         local.session.promote(session.directory, session.id)
@@ -1227,6 +1231,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const next = prompt.capture({ dir: base64Encode(session.directory), id: session.id })
     const copy = () => {
       next.set(box.current(), promptWords(box.current()).length)
+      next.context.items().forEach((item) => next.context.remove(item.key))
       box.context.items().forEach(next.context.add)
     }
     // Saved with the session at once: Vector can be closed before its page is drawn, and the draft's own copy goes.
@@ -1235,6 +1240,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       started.delete(box)
       // The session's box would send a terminal command as a message.
       if (terminal && box.dirty()) input.addToHistory(box.current(), "shell")
+      if (terminal) next.reset()
       if (!terminal) {
         copy()
         restorePastes(next, "", drafts.get(box))

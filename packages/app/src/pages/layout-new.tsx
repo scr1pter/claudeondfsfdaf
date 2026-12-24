@@ -1402,7 +1402,7 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
-  // The drafts a session is being made of: Editor pressed again, or a launch, waits for the same one.
+  // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
   const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
     const target = taskServer()
@@ -1442,7 +1442,10 @@ export default function NewLayout(props: ParentProps) {
     })
     if (!draft) return made
     materializing.set(draft.draftID, made)
-    return made.finally(() => materializing.delete(draft.draftID))
+    return made.catch((error: unknown) => {
+      materializing.delete(draft.draftID)
+      throw error
+    })
   }
 
   createEffect(() => {

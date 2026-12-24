@@ -36,5 +36,6 @@ export async function draftSession<T extends { id: string; directory: string }>(
     movePastes(from.capture(), to.capture())
     return session
   }
-  return input.create().then(carry).finally(taken.release)
+  // A step that throws at once must release the draft too.
+  return Promise.resolve().then(input.create).then(carry).finally(taken.release)
 }
