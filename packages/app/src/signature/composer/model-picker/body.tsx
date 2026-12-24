@@ -358,6 +358,12 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const onMouseDown = (event: MouseEvent) => {
     if (event.target instanceof Element && event.target.closest("button")) event.preventDefault()
   }
+  // Opening a section grows the popover upwards and puts a model under the pointer, so the second click of a double
+  // click on a header would choose that model.
+  const onClick = (event: MouseEvent) => {
+    if (event.detail < 2 || !(event.target instanceof Element)) return
+    if (event.target.closest('[data-slot="row"]')) event.stopPropagation()
+  }
   onMount(() => {
     const root = refs.root
     if (!root) return
@@ -365,9 +371,11 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     // Bound to the element itself: Solid's own handlers run at the document, after the app's shortcuts could have.
     surface.addEventListener("keydown", onKeyDown)
     root.addEventListener("mousedown", onMouseDown)
+    root.addEventListener("click", onClick)
     onCleanup(() => {
       surface.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("mousedown", onMouseDown)
+      root.removeEventListener("click", onClick)
     })
   })
   createEffect(() => {
