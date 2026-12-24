@@ -186,6 +186,7 @@ describe("the output of a failed command", () => {
         "https://a/reset/",
         "token:\n  a\n",
       ],
+      ...["sk-", "glpat-", "tokens: {", "tokens: [1,", "PWD=/", "No cookie: ", "PASS: ", "-aa -bb ", "'aa', '"],
     ]
     const texts = units.map((unit) => unit.repeat(Math.ceil(50_000 / unit.length)))
     for (const text of [...texts, `curl -${"u".repeat(50_000)}`]) {
@@ -195,7 +196,7 @@ describe("the output of a failed command", () => {
     }
   })
 
-  test.each(["'", '"', "=", "-", "\\", "aB3/", "password", "password="])(
+  test.each(["'", '"', "=", "-", "\\", "aB3/", "password", "password=", "sk-", "tokens: {"])(
     "masking a megabyte of %s is done soon",
     (unit) => {
       const started = performance.now()
@@ -549,5 +550,77 @@ describe("the output of a failed command", () => {
       "< set-cookie: [redacted]",
       "< content-type: application/json",
     ])
+  })
+
+  test("masks a secret after a second option, in brackets, in an argument, in SQL and as a default", () => {
+    const written = [
+      "keytool -genkey -storepass Zq81Hunter9",
+      "app -no-prompt -token Zq81Hunter9",
+      `python -c "import os; os.environ['API_KEY']='Zq81Hunter9'"`,
+      `node -e 'process.env["API_KEY"] = "Zq81Hunter9"'`,
+      `node -e "headers.set('X-Api-Key', 'Zq81Hunter9')"`,
+      `python -c "requests.get(u, auth=('me', 'Zq81Hunter9'))"`,
+      `[Environment]::SetEnvironmentVariable("API_KEY","Zq81Hunter9","User")`,
+      `ConvertTo-SecureString "Zq81Hunter9" -AsPlainText -Force`,
+      `psql -c "ALTER USER me WITH PASSWORD 'Zq81Hunter9'"`,
+      `mysql -e "CREATE USER me IDENTIFIED BY 'Zq81Hunter9'"`,
+      "redis-cli AUTH Zq81Hunter9",
+      "redis-cli CONFIG SET requirepass Zq81Hunter9",
+      "cargo login Zq81Hunter9",
+      "npx snyk auth Zq81Hunter9",
+      "twine upload -u me -p Zq81Hunter9 dist/a.whl",
+      "GITHUB_PAT=Zq81Hunter9 node x",
+      'TOKEN="${TOKEN:-Zq81Hunter9}" node x',
+      `node -e "const token = process.env.API_TOKEN ?? 'Zq81Hunter9'"`,
+    ]
+    expect(written.filter((text) => command(text, "", true).includes("Zq81Hunter9"))).toEqual([])
+    const printed = [
+      "[password] => Zq81Hunter9",
+      `$config['db_password'] = 'Zq81Hunter9';`,
+      "Set-Cookie: JSESSIONID=Zq81Hunter9",
+      "dial me:Zq81Hunter9@tcp(127.0.0.1:3306)/shop: refused",
+      "Invalid token Zq81Hunter9",
+      `password "Zq81Hunter9" is too weak`,
+      "api key Zq81Hunter9 is invalid",
+      `const apiKey = process.env.OPENAI_API_KEY || "Zq81Hunter9"`,
+    ]
+    expect(printed.filter((text) => output(text).output.includes("Zq81Hunter9"))).toEqual([])
+  })
+
+  test("keeps what a shell, a test runner and an error say after such a name, and where code reads a secret from", () => {
+    const kept = [
+      "bash: TOKEN: unbound variable",
+      "sh: 1: TOKEN: not found",
+      "bash: pass: command not found",
+      "cat: server.key: Permission denied",
+      "./get-token.sh: line 12: jq: command not found",
+      "--- PASS: TestToken (0.00s)",
+      "PASS: test_auth",
+      "FAILED tests/test_auth.py::TestToken::test_expired",
+      "note: required by Token::new",
+      "TokenExpiredError: jwt expired",
+      "jwt.exceptions.ExpiredSignatureError: Signature has expired",
+      "auth: reject expired tokens",
+      "  apiKey: process.env.OPENAI_API_KEY,",
+      `  token = os.environ["API_TOKEN"]`,
+      `  if (event.key === "Enter") return`,
+      "NEXT_PUBLIC_AUTH_URL=http://localhost:3000 JWT_EXPIRES_IN=7d COOKIE_DOMAIN=localhost",
+      `{"usage":{"input_tokens":1200,"output_tokens":340},"message":"context too long"}`,
+      "Token count: 1200",
+      "Setting pad_token_id: 128009",
+      "  -p, --password        prompt for a password",
+    ]
+    expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+    const same = [
+      `curl -H "Authorization: Bearer $TOKEN" https://example.com`,
+      `curl -H "Authorization: Bearer \${API_TOKEN}" https://example.com`,
+      "ssh -i ~/.ssh/key.pem ubuntu@example.com",
+      "vercel env add API_KEY production",
+      "docker run --env-file=.env app",
+      `git commit -m "auth: reject expired tokens"`,
+      "pytest tests/test_auth.py::TestToken::test_expired",
+      "gpg --export-secret-keys me@example.com",
+    ]
+    expect(same.map((text) => command(text, "", true))).toEqual(same)
   })
 })

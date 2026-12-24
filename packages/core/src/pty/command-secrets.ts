@@ -41,11 +41,11 @@ export function folder(path: string, env: Env) {
 
 // ---- What is no secret by its form
 
-// A checksum with its kind before it and as long as its kind is, an id or a commit in a path, and the hash a build puts
-// into a file's name. They are looked at after the names
-// ("API_KEY=<id>"), and only what is no secret of the environment is left.
+// A checksum with its kind before it and as long as its kind is, an id or a commit in a path, the hash a build puts into
+// a file's name, and the "::" of a language's path ("Token::new"). They are looked at after the names ("API_KEY=<id>"),
+// and only what is no secret of the environment is left.
 const HARMLESS =
-  /\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
+  /\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w)::(?=\w)|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
 
 // Characters no text means anything by, which stand for what is put aside while the rest is read.
 const PRIVATE_USE = /[\ue000-\uf8ff]/g
@@ -67,6 +67,20 @@ const PLAIN =
   /["']?(?:\d{1,3}(?![\w.-])|(?:undefined|null|none|true|false|yes|no|on|off|enabled|disabled|required|optional)\b(?=["']?[ \t]*(?:$|[,;)}\]|&]|["']?[\w-]{1,64}["']?[ \t]*[:=])))["']?/iy
 // "Unexpected token = in line 4": a parser's word for a character.
 const CHARACTER = /["'`]?(?:\w{1,2}|[^\w\s])["'`]?(?=\s|$)/y
+// What a shell says of a file or a variable of that name: "TOKEN: unbound variable", "server.key: Permission denied".
+const SHELL_SAYS =
+  /(?:command not found|(?:permission|access) denied|operation not permitted|no such file or directory|is a directory|not found|unbound variable|parameter (?:not set|null)|unable to)\b|line \d{1,6}(?=:)/iy
+// The first word of a sentence ("auth: reject expired tokens", "TokenExpiredError: jwt expired"), which no token or key
+// is. A password may be several plain words, so it is not asked after a name that says it holds one.
+const SENTENCE_STARTS =
+  /[A-Za-z][a-z]{0,13}(?:\.{3}(?=\s|$)|(?=[ \t]+["'(<`]?(?![\w.-]{1,64}["']?[ \t]{0,8}[:=])[A-Za-z]))/y
+const PHRASED = /(?:pass\w*|pwd|pw|secrets?|phrase|pin|cred\w*)["'\\]*$/i
+// A test runner's "PASS: TestToken (0.00s)".
+const TEST = /(?:[Tt]ests?(?=[A-Z_/-])|[\w.-]{1,64}(?=\/|::))[\w./:[\]-]{0,256}/y
+// Where code reads it from: the environment. What it falls back to ("process.env.KEY || 'abc'") is a value.
+const REFERENCE =
+  /(?:(?:process\.env|import\.meta\.env|(?:Bun|Deno)\.env|os\.environ|env|ENV)(?:\.(?:get|fetch))?(?:\.[A-Z][A-Z0-9_]*|[[(]["'][A-Z][A-Z0-9_]*["'][\])])|(?:os\.getenv|env)\(["'][A-Z][A-Z0-9_]*["']\)|\$env:[A-Za-z_]\w*)(?![\w.])/y
+const FALLBACK = /!?[ \t]{0,8}(?:\|\||\?\?|\bor\b)[ \t]{0,8}(?=["'`])/y
 
 // Code that asks for a secret: a constant or a variable that is given a call with no number in it and no text but the
 // word a person is asked with. The same for a shell's `$(…)`, unless it prints what it is given.
@@ -91,9 +105,9 @@ const PRINTED_LINES = /(?:[^\n\\]+|\\\n|\\)+/g
 const VALUE = String.raw`((?:[^\s"'\\$]+|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|\$'[^'\\]*(?:\\[\s\S][^'\\]*)*'|'[^']*'|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\\[\s\S]|[$"'])+)`
 
 // What stands where nobody gave a value: a variable or a command (in single quotes the shell reads neither, so there
-// only a name in capitals is one), a slot to fill in, a file that holds it, no letter or digit at all, or the words of
-// an error, a schema or a usage text ("--token requires a value", "password: string").
-const FILLED_IN = String.raw`(?:\$\{[^{}]*\}|\$\((?![^()]*\b(?:echo|printf)\b)(?:[^()\d]|\([^()\d]*\))*\)|\$\w+|[:/.,@-])+`
+// only a name in capitals is one; `${TOKEN:-abc}` gives one), a slot to fill in, a file that holds it, no letter or
+// digit at all, or the words of an error, a schema or a usage text ("--token requires a value", "password: string").
+const FILLED_IN = String.raw`(?:\$\{[^{}:=|?-]*(?::?\?[^{}"'?]*|:?-)?\}|\$env:\w+|\$\((?![^()]*\b(?:echo|printf)\b)(?:[^()\d]|\([^()\d]*\))*\)|\$\w+|[:/.,@-])+`
 const NOT_GIVEN = [
   new RegExp(String.raw`^(?:"${FILLED_IN}"|${FILLED_IN})[^\w"']*$`),
   /^["']?\$?\{?\$?[A-Z_]*\}\}?["']?\W*$/,
@@ -101,8 +115,8 @@ const NOT_GIVEN = [
   /^["']?(?:<[^<>\d]*>|\[[A-Za-z .-]*\]|\{+[A-Za-z .-]*\}+|%\w+%|%[a-z])["']?\W*$/,
   /^[<[{][A-Za-z.-]*$/,
   /^\W*$/,
-  /^["']?[\w./~-]+\.(?:json|ya?ml|toml|pem|key|crt|cert|p12|pfx|pub|txt|env|[cm]?[jt]sx?|py|rb|go|rs|java|kt|php|cs|html?|s?css|md)(?::\d+)*["']?\W*$/i,
-  /^["']?(?:a|an|and|are|argument|as|authentication|be|been|boolean|bytes|can|cannot|contains|could|does|enabled|disabled|empty|error|exceeded|expected|expects|expired|expires|failed|false|field|file|flag|for|found|from|has|have|header|if|in|include|incorrect|input|int|integer|invalid|is|it|just|length|login|mismatch|missing|must|needed|needs|new|no|none|not|null|number|object|of|ok|omit|on|option|optional|or|path|please|protected|rejected|required|requires|resolving|see|set|should|string|text|than|that|the|this|to|too|true|type|undefined|unexpected|unknown|unset|use|using|value|variable|was|were|when|will|with|within|without|wrong|yes|you|your|add|check|fix|handle|refresh|remove|rename|support|update|validate|basic|bearer|oauth2?|sso)["']?\W*$/i,
+  /^["']?[\w./~-]*\.(?:json|ya?ml|toml|pem|key|crt|cert|p12|pfx|pub|txt|env|[cm]?[jt]sx?|py|rb|go|rs|java|kt|php|cs|html?|s?css|md)(?::\d+)*["']?\W*$/i,
+  /^["'(]?(?:a|an|and|are|argument|as|authentication|be|been|boolean|bytes|can|cannot|contains|could|does|enabled|disabled|empty|error|exceeded|expected|expects|expired|expires|failed|false|field|file|flag|for|found|from|has|have|header|if|in|include|incorrect|input|int|integer|invalid|is|it|just|length|login|mismatch|missing|must|needed|needs|new|no|none|not|null|number|object|of|ok|omit|on|option|optional|or|path|please|protected|rejected|required|requires|resolving|see|set|should|string|text|than|that|the|this|to|too|true|type|undefined|unexpected|unknown|unset|use|using|value|variable|was|were|when|will|with|within|without|wrong|yes|you|your|add|check|fix|handle|refresh|remove|rename|support|update|validate|basic|bearer|oauth2?|sso|edit|same-origin)["']?\W*$/i,
 ]
 // None of those is long, and only a short text is worth the patterns' time.
 const given = (value: string) =>
@@ -119,22 +133,27 @@ const wordsOf = (name: string) =>
     .filter(Boolean)
 
 const SMELLS =
-  /^(?:pw|auth|dsn|creds?|otp|totp|pin|jwt|salt|cvc|cvv|sig|sid|sess|sessid|phpsessid|csrf|xsrf)$|(?<!by|com|en|over|sur|tres|under)pass$|(?:ssword|pass(?:wd|phrase|code|key)|pwd|token|secret|credential|bearer|authorization|signature|cookie|(?:api|auth|access|account|client|encryption|license|master|private|secret|service|session|shared|signing|storage)key)s?\d*$/
+  /^(?:pw|auth|dsn|creds?|otp|totp|pin|jwt|salt|cvc|cvv|sig|sid|sess|sessid|phpsessid|jsessionid|csrf|xsrf)$|(?<!by|com|en|over|sur|tres|under)pass$|(?:ssword|pass(?:wd|phrase|code|key)|pwd|token|secret|credential|bearer|authorization|signature|cookie|(?:api|auth|access|account|client|encryption|license|master|private|secret|service|session|shared|signing|storage)key)s?\d*$/
 // A `key` opens something, unless it finds something in a table, a list or a file.
-const FINDS = /^(?:cache|foreign|group|host|index|partition|primary|public|query|row|sort|unique)$/
+const FINDS =
+  /^(?:accessor|cache|column|foreign|group|host|hot|i18n|index|object|partition|primary|public|query|row|sort|unique)$/
+// The key a person pressed, and gpg's options that say what to do with its own keys.
+const NO_HOLDER = /(?:^|\.)(?:e|ev|evt|event)\.key$|^--(?:export|list)-(?:secret-)?(?:sub)?keys$/
 // What a word before or after makes of it: a switch, a count, a kind of it.
 const SWITCH =
   /^(?:allow|ask|disable|enable|has|is|max|min|missing|need|needs|no|num|require|requires|show|skip|total|use|without)$/
 const ABOUT =
-  /^(?:board|code|codes|count|counts|down|error|errors|event|exception|field|fields|frame|helper|index|length|limit|limits|manager|method|mode|name|policy|press|prompt|protected|provider|rate|scheme|size|sock|stdin|through|type|types|up|usage)$/
+  /^(?:algorithm|audience|board|code|codes|count|counts|domain|down|endpoint|error|errors|event|exception|exceptions|expired?|expires|expiry|field|fields|file|frame|helper|host|index|issuer|length|limit|limits|manager|method|mode|name|path|policy|port|press|prompt|protected|provider|rate|scheme|size|sock|stdin|through|ttl|type|types|up|ur[il]|usage)$/
 
 /** Whether a name says that it holds a secret, in any of its words. */
 function smells(name: string) {
   const words = wordsOf(name)
-  if (SWITCH.test(words[0] ?? "") || SOURCE_FILE.test(name)) return false
+  if (SWITCH.test(words[0] ?? "") || SOURCE_FILE.test(name) || NO_HOLDER.test(name)) return false
   return words.some((word, index) => {
     if (ABOUT.test(words[index + 1] ?? "")) return false
-    if (/^keys?$/.test(word)) return (words.length > 1 || /^--?key/.test(name)) && !FINDS.test(words[index - 1] ?? "")
+    // GITHUB_PAT is a personal access token, and a `pat` alone a pattern.
+    if (/^(?:keys?|pat)$/.test(word))
+      return (words.length > 1 || /^--?(?:key|pat)/.test(name)) && !FINDS.test(words[index - 1] ?? "")
     return SMELLS.test(word)
   })
 }
@@ -144,31 +163,37 @@ const HINTS =
   /(?:^|[^A-Za-z])(?:key|Key|KEY|[Ss]ession(?:_?[Ii][Dd])?|SESSION(?:_?ID)?)["']?$|[a-z](?:Key|Session(?:I[Dd])?)["']?$/
 const HINTED = /["']?(?=[A-Za-z]{0,128}\d)(?=\d{0,128}[A-Za-z])[A-Za-z0-9]{6,128}["']?(?![\w.=/:-])/y
 
-const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs)$/i
+const SOURCE_FILE =
+  /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs|sh|ps1|bat|log|pem|crt|cer|pub)["']?$/i
 // Three digits are no secret ("PASS=1"), and neither is any number of them ("tokens=4096", "key_id: 12045").
 const counted = (name: string, value: string) =>
   !/cv[cv]$/i.test(name) &&
   /^["']?[\d.,]{1,32}["']?\W*$/.test(value) &&
-  (value.replace(/\D/g, "").length <= 3 || /tokens$|(?:^|[^a-z])keys?(?:[^a-z]|$)/i.test(name))
+  (value.replace(/\D/g, "").length <= 3 || /tokens$|token_?id$|(?:^|[^a-z])keys?(?:[^a-z]|$)/i.test(name))
+
+// What is not hidden is read again for the names in it. A value longer than this is hidden instead, or a text that
+// repeats "PWD=/" or "tokens: {" would be read to its end from each of them.
+const READ_AGAIN = 1_024
 
 const hides = (name: string, value: string) =>
   smells(name) &&
   given(value) &&
   !counted(name, value) &&
   // The folder a shell is in.
-  !(/^(?:OLD)?PWD$/.test(name) && value.startsWith("/")) &&
+  !(/^(?:OLD)?PWD$/.test(name) && value.startsWith("/") && value.length <= READ_AGAIN) &&
   // A usage text's "--token TOKEN".
   !(/^[A-Z_]+\W*$/.test(value) && name.toUpperCase().replace(/\W/g, "_").endsWith(value.replace(/\W/g, "")))
 
 // ---- A value after its name
 
-// A name with its separator: "=", ":", "=>", "+=", or "=" as an address inside an address writes it. A path of a
-// language ("Token::new") is none. Read from the start of the name alone, so a long run of letters is read once.
+// A name with its separator: "=", ":", "=>", "+=", or "=" as an address inside an address writes it, also as code writes
+// it in brackets ("headers['X-Api-Key'] = "). A path of a language ("Token::new") is none. Read from the start of the
+// name alone, so a long run of letters is read once.
 const NAMED =
-  /(?<![\w.$%-])(["']?(?:(?!%(?:25){0,3}3D)[\w.$%-])+)((?:\[\w{0,40}\])?[\\"'`]{0,8}[ \t]*(?:=>|\+=|={1,3}|:(?!:)|%(?:25){0,3}3[AD])(?:[ \t]|\\ )*)/gi
+  /(?<![\w.$%-])(["']?(?:(?!%(?:25){0,3}3D)[\w.$%-])+)((?:\[\w{0,40}\])?[\\"'`]{0,8}(?:(?<=["'`])\]|\](?=[ \t]*=>))?[ \t]*(?:=>|\+=|={1,3}|:(?!:)|%(?:25){0,3}3[AD])(?:[ \t]|\\ )*)/gi
 const SPACED = /\b(?:access|api|encryption|license|master|private|secret|signing)[ \t]+$/i
 const ABSENT = /\b(?:missing|no|without)[ \t]+$/i
-const SCHEME = /(?:basic|bearer|digest|token|apikey)(?:[ \t]|\\ )+/iy
+const SCHEME = /["'`]?(?:basic|bearer|digest|token|apikey)(?:[ \t]|\\ )+/iy
 const ESCAPED = /(\\{1,8}["'])[^\n]*?\1/y
 const WHOLE = new RegExp(VALUE, "y")
 const TO_QUOTE = /[^"'\n]+/y
@@ -176,6 +201,8 @@ const PHRASE = /[^\n,;}"']+/y
 const SENTENCE = /[^\n,;}"']{1,512}/y
 const MIX = /\b(?=[a-z]{0,64}\d)(?=\d{0,64}[a-z])[a-z0-9]{6,64}\b/i
 const TO_END = /\S[^\n]*/y
+// A value in JSON, whose end is no space: `{"token":"abc","error":"not allowed"}`.
+const JSON_VALUE = /(?:"[^"\\\n]*(?:\\.[^"\\\n]*)*"|\d[\d.]{0,31})(?=[ \t]{0,8}(?:,[ \t]{0,8}["{[]|[}\]]))/y
 
 function named(line: string, aside = (text: string) => text) {
   const out: string[] = []
@@ -194,31 +221,47 @@ function named(line: string, aside = (text: string) => text) {
       out.push(line.slice(at.copied, start), quote, REDACTED, quote)
       at.copied = NAMED.lastIndex = start + length
     }
+    const smelly = smells(called)
+    const told = /:[ \t]+$/.test(match[2]) && (smelly || PLAINLY.test(name))
+    const header = /(?:cookie2?|authorization)["']?$/i.test(name)
+    const reference = smelly ? read(REFERENCE) : undefined
     const plain =
       (PLAINLY.test(name) ? read(PLAIN) : undefined) ??
-      (/\bunexpected $/i.test(line.slice(Math.max(0, match.index - 12), match.index)) ? read(CHARACTER) : undefined)
+      (/\bunexpected $/i.test(line.slice(Math.max(0, match.index - 12), match.index)) ? read(CHARACTER) : undefined) ??
+      (told ? read(SHELL_SAYS) : undefined) ??
+      (told && !header && !PHRASED.test(name) && !read(SCHEME) ? read(SENTENCE_STARTS) : undefined) ??
+      (told && /^X?PASS$/.test(name) ? read(TEST) : undefined) ??
+      reference
     if (plain) {
       out.push(line.slice(at.copied, match.index), aside(match[0] + plain))
       at.copied = NAMED.lastIndex = from + plain.length
+      const fallback = reference && read(FALLBACK, at.copied)
+      const value = fallback && read(WHOLE, at.copied + fallback.length)
+      if (value && given(value)) hide(at.copied + fallback.length, value.length)
       continue
     }
-    if (!smells(called)) {
+    if (!smelly) {
       const value = HINTS.test(name) ? read(HINTED) : undefined
       if (value) hide(from, value.length)
       continue
     }
     // A header's: all of the line, after the scheme that says how to read it.
-    if (/(?:cookie2?|authorization)["']?$/i.test(name)) {
+    if (header) {
       const scheme = read(SCHEME)
       const start = from + (scheme?.length ?? 0)
       // Digest's are quoted one by one.
       const value = (/^digest/i.test(scheme ?? "") ? undefined : read(TO_QUOTE, start)) ?? read(TO_END, start)
       // "No cookie: request to /api failed" tells of one that is not there.
-      if (value && ABSENT.test(line.slice(Math.max(0, match.index - 10), match.index)) && !/=|\S{24}/.test(value))
+      if (
+        value &&
+        value.length <= READ_AGAIN &&
+        ABSENT.test(line.slice(Math.max(0, match.index - 10), match.index)) &&
+        !/=|\S{24}/.test(value)
+      )
         continue
       if (
         value &&
-        (start > from ||
+        ((start > from && given(value)) ||
           value.length > 512 ||
           (given(value) && (/=|\d/.test(value) || /authorization["']?$/i.test(name))))
       )
@@ -244,8 +287,10 @@ function named(line: string, aside = (text: string) => text) {
       continue
     }
     // A list or an object under such a name is hidden whole.
-    const nested = /[[{]/.test(line[from] ?? "") && !line.startsWith(REDACTED, from)
-    const whole = nested ? line.slice(from, from + nesting(line, from)) : (read(WHOLE) ?? read(TO_END))
+    const nested = /[[{(]/.test(line[from] ?? "") && !line.startsWith(REDACTED, from)
+    const whole = nested
+      ? line.slice(from, from + nesting(line, from))
+      : ((/^\\*["']/.test(match[2]) ? read(JSON_VALUE) : undefined) ?? read(WHOLE) ?? read(TO_END))
     if (!whole) continue
     // What closes the list or the sentence it stands in is not part of it.
     const value = nested || /^["']/.test(whole) ? whole : whole.replace(/(?<![,;)}\]])[,;)}\]]+$/, "")
@@ -265,7 +310,8 @@ function named(line: string, aside = (text: string) => text) {
 }
 
 // "tokens: { prompt: 12, completion: 30 }"
-const numbers = (list: string) => !/[a-z]/i.test(list.replace(/["']?\b\w{1,40}["']?\s{0,8}:/g, ""))
+const numbers = (list: string) =>
+  list.length <= READ_AGAIN && !/[a-z]/i.test(list.replace(/["']?\b\w{1,40}["']?\s{0,8}:/g, ""))
 
 /** How long the list, the object or the arguments are that open at `from`. */
 function nesting(text: string, from: number) {
@@ -344,7 +390,7 @@ const PLACED: readonly Rule[] = [
     of: /\b(?:sshpass|mongo|login|redis-cli|zip|sqlcmd|ldap)/,
     secret: /(["']-[apPw]["'],\s*["'])([^"'\n]+)/g,
   },
-  { of: /\bredis-cli\b/, secret: after(String.raw`\s-a\s+`) },
+  { of: /\bredis-cli\b/, secret: after(String.raw`\s(?:-a|(?:auth|AUTH)(?:\s+default)?|requirepass)\s+`) },
   { of: /\b(?:mongo\w*|az\s+login)\b/, secret: after(String.raw`\s-p(?:\s+|=)`) },
   { of: /\b(?:7z[arz]?|unrar|rar)\s/, secret: after(String.raw`\s-p`) },
   // Never the port of an scp on the same line.
@@ -355,6 +401,11 @@ const PLACED: readonly Rule[] = [
   { of: /\bvercel\s/, secret: after(String.raw`\s-t\s+`) },
   { of: /\bopenssl\s/, secret: after(String.raw`\s-k\s+`) },
   { of: /\bopenssl\s/, secret: /(\bpass:)([^\s"']+)/g },
+  {
+    of: /^\s*(?:npx\s+|sudo\s+)?(?:cqlsh|eas|expo|psexec|security|twine)\s/,
+    typed: true,
+    secret: after(String.raw`\s-[pPw]\s+(?!-|\d{1,5}(?:\s|$))`),
+  },
   { of: /\bhtpasswd\s/, secret: after(String.raw`\s-\w{0,8}b\w{0,8}\s+\S+\s+\S+\s+`) },
   { of: /\bgh\s+secret\s+set\b/, secret: after(String.raw`\s(?:-b|--body)(?:\s+|=)?`) },
   // What a store of secrets is given, whatever it is called there.
@@ -362,8 +413,21 @@ const PLACED: readonly Rule[] = [
     of: /\b(?:secrets?\s+(?:set|put|create|add)|create\s+secret|vault\s+(?:kv\s+put|write))\b/,
     secret: after(String.raw`(?<![\w.-])[\w.-]{1,128}=`),
   },
-  { typed: true, secret: after(String.raw`\b(?:secrets?\s+put|env\s+add)\s+[\w.-]+\s+(?!-)`) },
-  { typed: true, secret: after(String.raw`\b(?:vault\s+login|bw\s+unlock|bw\s+login\s+\S+)\s+(?!-)`) },
+  {
+    typed: true,
+    secret: after(
+      // `vercel env add NAME production` names where it is for, and asks for the value.
+      String.raw`\b(?:secrets?\s+(?:put|set)|env\s+add)\s+["']?[\w.:-]+["']?\s+(?!-|(?:production|preview|development|staging)(?:\s|$))`,
+    ),
+  },
+  {
+    typed: true,
+    secret: after(
+      String.raw`\b(?:(?:vault|cargo|wandb)\s+login|bw\s+unlock|bw\s+login\s+\S+|snyk\s+auth|ngrok\s+authtoken|nuget\s+setapikey)\s+(?!-)`,
+    ),
+  },
+  { of: /\bsecrets?\s|\bSecureString\b/, typed: true, secret: after(String.raw`\s--value(?:\s+|=)`) },
+  { secret: after(String.raw`\b[Cc]onvert[Tt]o-[Ss]ecure[Ss]tring\s+(?:-[Ss]tring\s+)?(?!-)`) },
   { secret: after(String.raw`\blogin\s+\S{1,256}\s+password\s+`) },
   // Written into a program that reads its password there, or into a file that keeps one.
   {
@@ -372,6 +436,11 @@ const PLACED: readonly Rule[] = [
     secret: /(\b(?:echo|printf)\s+(?:-\w+\s+){0,4})((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\|>]|["'])+)/g,
   },
   { of: /-stdin|-S\b|token|passw|secret/i, typed: true, secret: after(String.raw`<<<\s*`) },
+  // SQL's, also as a database's error quotes it, and the same as a call.
+  { secret: /(\b(?:password|identified\s{1,8}(?:with\s{1,8}\S{1,64}\s{1,8})?by)\s{1,8}["'])([^"'\n]+)/gi },
+  { secret: /(\bpassword\s{0,8}\(\s{0,8}["'])(?=[^"'\n]{0,256}\d)([^"'\n]+)/gi },
+  // Go's address of a MySQL database.
+  { secret: /((?<![\w.-])[\w.-]{1,64}:)([^\s:@"'/]{1,256})(?=@(?:tcp|unix)\()/g },
   // A row of a password file and of a cookie jar.
   { secret: /^([^\s:]{1,256}:(?:\d{2,5}|\*):[^\s:]{1,256}:[^\s:]{1,256}:)(\S+)$/g },
   { secret: /(\b(?:TRUE|FALSE)\s+\/\S{0,256}\s+(?:TRUE|FALSE)\s+\d{1,16}\s+\S{1,256}\s+)(\S[^\n]*)/g },
@@ -397,16 +466,27 @@ const PLACED: readonly Rule[] = [
   // "Your token is: …", "one-time code: …", "code 482913".
   {
     secret:
-      /(\b(?:password|passphrase|token|secret|key|code)\s+(?:is:?|[^\n:=]{1,64}:)\s+)(?=[^\s]{0,256}\d)(\S{4,})/gi,
+      /(\b(?:password|passphrase|secret|code|(?:token|key)(?!\s+[^\n:=]{1,64}:\s+[\d.,]{1,32}(?:\s|$)))\s+(?:is:?|[^\n:=]{1,64}:)\s+)(?=[^\s]{0,256}\d)(\S{4,})/gi,
+  },
+  // "Invalid token abc12def34": letters with two digits among them, which no word of a sentence has.
+  {
+    secret:
+      /(\b(?:password|passphrase|passcode|token|secret|api[ _-]?key|access[ _-]?key)\s{1,8}["'`(]{0,2})(?=[a-z]{0,128}\d[a-z]{0,128}\d|\d[a-z]{0,128}\d)(?=\d{0,128}[a-z])([a-z0-9_]{8,128})(?![\w./:=(-])/gi,
   },
   { secret: /(\b(?:one-time|verification|device|user|login|security)\s+code:?\s+)([^\s"',;]{4,16})/gi },
 ]
 
 // Where the name stands beside its value with no separator between them: an option, the arguments of a call as an error
 // prints them, a setting and its value, the row of a table, a tag and its text, a pair of a name and a value.
-const BESIDE: readonly (Rule & { readonly digit?: boolean })[] = [
-  { secret: new RegExp(String.raw`((?<![\w-])(--?[\w.-]{2,128})(?:[ \t]|\\\n)+)(?!--|-\w(?!\w))${VALUE}`, "g") },
+// In a printed table of options, a plain word after two spaces describes it ("--password  prompt for a password").
+const BESIDE: readonly (Rule & { readonly digit?: boolean; readonly option?: boolean })[] = [
+  {
+    option: true,
+    secret: new RegExp(String.raw`((?<![\w-])(--?[\w.-]{2,128})(?:[ \t]|\\\n)+)(?!--|-\w(?!\w))${VALUE}`, "g"),
+  },
   { secret: /(["'`]--?([\w.-]{2,128})["'`],\s*["'`])(?!-)([^"'`\n]+)/g },
+  // "headers.set('X-Api-Key', 'abc1')", "[('password', 'abc1')]": the next name of a list has seldom a digit.
+  { digit: true, secret: /(["'`]([A-Za-z][\w.:-]{1,128})["'`],\s{0,8}["'`])([^"'`\n]{6,})/g },
   {
     typed: true,
     secret: new RegExp(
@@ -414,7 +494,7 @@ const BESIDE: readonly (Rule & { readonly digit?: boolean })[] = [
       "g",
     ),
   },
-  { digit: true, secret: /((?<![\w.$-])([A-Za-z][\w.-]{1,128})(?:[ \t]{2,}|[ \t]*[|│][ \t]*))([^\s|│]+)/g },
+  { digit: true, secret: /((?<![\w.$/-])([A-Za-z][\w.-]{1,128})(?:[ \t]{2,}|[ \t]*[|│][ \t]*))([^\s|│]+)/g },
   // "accessToken X": a name of several words, which prose has none of.
   {
     digit: true,
@@ -435,9 +515,10 @@ function placed(line: string, typed: boolean) {
   const reads = (item: Rule) => (typed || !item.typed) && (!item.of || item.of.test(line))
   const beside = BESIDE.filter(reads).reduce(
     (out, item) =>
-      out.replace(item.secret, (match, before: string, name: string, value: string) =>
-        hides(name, value) && (!item.digit || /\d/.test(value)) ? `${before}${REDACTED}` : match,
-      ),
+      replaced(out, item.secret, (before, name, value) => {
+        const plain = item.digit || (item.option && !typed && /[ \t]{2}$/.test(before))
+        return hides(name, value) && (!plain || /\d/.test(value))
+      }),
     line,
   )
   return PLACED.filter(reads)
@@ -452,6 +533,26 @@ function placed(line: string, typed: boolean) {
     .replace(VALUE_FIRST, (match, before: string, value: string, name: string) =>
       hides(name, value) ? `${before}${REDACTED}` : match,
     )
+}
+
+/**
+ * Hides each value `pattern` finds beside a name that `secret` says yes to. Otherwise the value is read again as a name
+ * of its own: of "-genkey -storepass abc" the second option has the secret.
+ */
+function replaced(text: string, pattern: RegExp, secret: (before: string, name: string, value: string) => boolean) {
+  const out: string[] = []
+  const at = { copied: 0 }
+  pattern.lastIndex = 0
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const from = match.index + match[1].length
+    if (!secret(match[1], match[2], match[3])) {
+      pattern.lastIndex = from - 1
+      continue
+    }
+    out.push(text.slice(at.copied, from), REDACTED)
+    at.copied = pattern.lastIndex
+  }
+  return out.join("") + text.slice(at.copied)
 }
 
 // ---- A value by its look
@@ -492,9 +593,10 @@ const short = (env: Env) =>
       : [],
   )
 
-// Tokens of services that BrainScan has no shape for, and those it has that a program broke over lines.
+// Tokens of services that BrainScan has no shape for, and those it has that a program broke over lines. A digit is looked
+// for near the start alone, so a long run of such starts ("sk-sk-sk-") is read once.
 const SHAPES =
-  /\beyJ[\w-]{10,}(?:\.[\w-]*){0,2}(?:\n(?=[\w.-]*\d)[\w.-]{6,}(?=\n|$))*|\b(?:gh[a-z]_|github_pat_|gl[a-z]{2,5}-|npm_|hf_|sk[-_]|xox[a-z]-)(?=[\w-]*\d)[\w-]{12,}(?:\n(?=[\w-]*\d)[\w-]{6,}(?=\n|$))?|\b(?:AGE-SECRET-KEY-1[0-9A-Z]{20,}|xapp-\d-[\w-]{10,}|SG\.[\w-]{16,}\.[\w-]{16,}|whsec_[\w+/=-]{16,}|ya29\.[\w.-]{16,}|dckr_[a-z]{3}_[\w-]{20,}|hv[bsr]\.[\w-]{16,}|(?:nfp|sbp|lin_api|shp[a-z]{2}|dop_v1|pypi)[_-][\w-]{20,}|ASIA[0-9A-Z]{16})|\b1\/\/0[\w-]{20,}/g
+  /\beyJ[\w-]{10,}(?:\.[\w-]*){0,2}(?:\n(?=[\w.-]{0,256}\d)[\w.-]{6,}(?=\n|$))*|\b(?:gh[a-z]_|github_pat_|gl[a-z]{2,5}-|npm_|hf_|sk[-_]|xox[a-z]-)(?=[\w-]{0,256}\d)[\w-]{12,}(?:\n(?=[\w-]{0,256}\d)[\w-]{6,}(?=\n|$))?|\b(?:AGE-SECRET-KEY-1[0-9A-Z]{20,}|xapp-\d-[\w-]{10,}|SG\.[\w-]{16,}\.[\w-]{16,}|whsec_[\w+/=-]{16,}|ya29\.[\w.-]{16,}|dckr_[a-z]{3}_[\w-]{20,}|hv[bsr]\.[\w-]{16,}|(?:nfp|sbp|lin_api|shp[a-z]{2}|dop_v1|pypi)[_-][\w-]{20,}|ASIA[0-9A-Z]{16})|\b1\/\/0[\w-]{20,}/g
 
 // Random letters in base64, which BrainScan leaves alone where slashes cut them into what could be the words of a path.
 // In random text most letters are of another kind than the one before (capital, small, digit or sign), in words few.
@@ -511,7 +613,7 @@ function random(run: string) {
 const MIXED = /(?<![\w.+/-])[A-Za-z0-9]{24,31}(?![\w+/=-]|\.\w)/g
 
 // A shorter one that is alone on its line, where a program prints what it was asked for.
-const ALONE = /^[ \t]*([\w+/.=-]{12,64})[ \t]*$/gm
+const ALONE = /^[ \t]*([\w+/.-]{12,64}={0,2})[ \t]*$/gm
 const mixes = (run: string) => /[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run)
 
 // The number of a payment card: its length, how it begins and its check digit.
