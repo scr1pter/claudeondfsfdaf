@@ -389,6 +389,28 @@ test("documents: by keyboard, Replace asks for a file, and a control that is use
   }
 })
 
+test("an engine that answers with nothing it was asked for takes no tab down", async ({ page }) => {
+  await open(page, {})
+  // After the sample's own answers, so these come first.
+  const empty: string[] = []
+  await page.route(/\/memory(\/|\?|$)/, (route) => {
+    if (route.request().resourceType() !== "fetch") return route.fallback()
+    empty.push(route.request().url())
+    return route.fulfill({ json: {} })
+  })
+  await page.reload()
+  await page.locator("[data-vxs-sidebar]").waitFor()
+  if (!(await brain(page).isVisible())) await page.keyboard.press("F9")
+  for (const name of ["Skills", "Memory", "Insights", "Documents", "Backup"]) {
+    const tab = brain(page).getByRole("tab", { name }).first()
+    await tab.click()
+    await expect(tab).toHaveAttribute("aria-selected", "true")
+    await page.waitForTimeout(500)
+    await expect(brain(page)).toBeVisible()
+  }
+  expect(empty.length).toBeGreaterThan(0)
+})
+
 test("backup: choosing the place keeps the focus", async ({ page }) => {
   await open(page, { tab: "Backup" })
   const place = brain(page).getByRole("button", { name: "Private GitHub repository" })

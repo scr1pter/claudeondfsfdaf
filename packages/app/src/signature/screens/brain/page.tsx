@@ -35,8 +35,8 @@ export default function BrainPage() {
   )
   const stats = brain.read((client) => client.memory.list({ filter: "review" }, { throwOnError: false }))
   const waiting = (value: BrainTab) => {
-    if (value === "memory") return stats.value?.stats.review ?? 0
-    if (value === "skills") return stats.value?.stats.skills.review ?? 0
+    if (value === "memory") return stats.value?.stats?.review ?? 0
+    if (value === "skills") return stats.value?.stats?.skills?.review ?? 0
     return 0
   }
   const buttons: HTMLButtonElement[] = []

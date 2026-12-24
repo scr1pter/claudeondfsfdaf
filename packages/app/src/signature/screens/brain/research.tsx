@@ -29,14 +29,14 @@ export function Research() {
   return (
     <>
       <Caption title="vxs.brain.section.research">
-        <Show when={(list.value?.runs.length ?? 0) > 0}>
+        <Show when={(list.value?.runs?.length ?? 0) > 0}>
           <Unseen>{kept()}</Unseen>
         </Show>
       </Caption>
       <Show when={brain.directory()} fallback={<p data-brain="quiet">{t("vxs.brain.research.noRepository")}</p>}>
         <Gate state={list.state()} has={!!list.value} retry={list.retry}>
           <Show
-            when={(list.value?.runs.length ?? 0) > 0}
+            when={(list.value?.runs?.length ?? 0) > 0}
             fallback={<p data-brain="quiet">{t("vxs.brain.research.none")}</p>}
           >
             <div data-brain="list" title={kept()}>

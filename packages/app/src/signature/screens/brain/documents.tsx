@@ -98,6 +98,8 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
     (client) => (brain.directory() ? client.memory.review.list({}, { throwOnError: false }) : undefined),
     { tick },
   )
+  // An engine that does not know this list may answer with something else: that must not take the window down.
+  const looked = () => (Array.isArray(looks.value) ? looks.value : [])
   usePolling(
     createMemo(() => polling(list.value)),
     createMemo(() => list.pending() || looks.pending()),
@@ -107,11 +109,11 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
   const shown = createMemo(() => (list.value?.documents ?? []).filter((document) => document.status !== "superseded"))
   // Conflicts, drift and held parts. A model's suggestions are not repeated here: their document's row counts them.
   const rows = createMemo(() =>
-    reviewRows((looks.value ?? []).filter((item) => item.kind !== "held" || item.detail.suggested !== true)),
+    reviewRows(looked().filter((item) => item.kind !== "held" || item.detail.suggested !== true)),
   )
   // The engine's own count on a document is of its held passages, so suggestions are counted from the review list.
   const suggestions = createMemo(() => {
-    const held = (looks.value ?? []).filter((item) => item.kind === "held" && item.detail.type !== "document")
+    const held = looked().filter((item) => item.kind === "held" && item.detail.type !== "document")
     const documents = held.flatMap((item) =>
       item.detail.suggested === true && typeof item.detail.document === "string" ? [item.detail.document] : [],
     )
