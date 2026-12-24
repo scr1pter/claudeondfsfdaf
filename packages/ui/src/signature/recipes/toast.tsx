@@ -7,8 +7,8 @@ import { Portal } from "solid-js/web"
  * Kobalte Toast underneath, looks from recipes/toast.css (data-vxs hooks). Everything visible is
  * a prop, so the caller translates. Region z-index 60 (SIG 6).
  *
- * One toast shows at a time, as the boards draw it. One that goes by itself comes before one that stays, which steps
- * back for it and returns, but never from under the pointer or the keyboard. A line that only says something is done
+ * One toast shows at a time, as the boards draw it. One that goes by itself comes before one that stays, or is there for
+ * more than ten seconds, which steps back for it and returns, but never from under the pointer or the keyboard. A line that only says something is done
  * makes way for the next toast at once.
  */
 
@@ -54,7 +54,8 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
   onMount(() =>
     region?.add({
       id: props.toastId,
-      stays: !!props.persistent,
+      // One that stays for long too: a failed save must not wait half a minute behind a notice.
+      stays: !!props.persistent || (variant() === "card" && (props.duration ?? 0) > WITH_BUTTON),
       brief: variant() !== "card" && !props.persistent && !buttons(),
     }),
   )

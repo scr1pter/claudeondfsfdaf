@@ -817,6 +817,7 @@ test("rename: the name is selected, and only a new one is sent", async ({ page }
   await expect(rename).toHaveCount(0)
   expect(requests).toEqual([])
   await pick(page, "Rename")
+  await expect(rename.getByRole("textbox")).toBeFocused()
   await page.keyboard.type("Stale evidence")
   await page.keyboard.press("Enter")
   await expect.poll(() => requests.map((request) => request.body)).toEqual([{ title: "Stale evidence" }])
