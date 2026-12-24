@@ -2,7 +2,14 @@
 // engine, sharing, the person's own names and removals, and that nothing of it exists with the flag off.
 // Run: bunx playwright test e2e/signature/artifacts.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
-import scenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, RESEARCH_ID, STACK_ID } from "../tools/signature-scenarios/artifacts"
+import scenario, {
+  ARTIFACTS_KEY,
+  ARTIFACTS_NOW,
+  HIDDEN,
+  RENAMES,
+  RESEARCH_ID,
+  STACK_ID,
+} from "../tools/signature-scenarios/artifacts"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
@@ -74,6 +81,9 @@ test("scope, type and text filters narrow the list, and Clear filter brings it b
   await expect(field).toBeFocused()
   await field.fill("tablet")
   await expect(rows(page)).toHaveCount(1)
+  // This Escape drops the word an input method is still composing, and nothing else.
+  await field.dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true })
+  await expect(field).toHaveValue("tablet")
   await field.fill("no such thing")
   await expect(pane(page).getByText("No artifacts match")).toBeVisible()
   await pane(page).getByRole("button", { name: "Clear filter" }).click()
@@ -153,6 +163,16 @@ test("a file known to be too big, or gone, is never read", async ({ page }) => {
   expect(asked.filter((url) => /big|gone/.test(url))).toEqual([])
 })
 
+/** The public copy of a session that follows it, as the engine tells of it. */
+const share = () => ({
+  id: "a".repeat(32),
+  url: `https://vectordev.ai/s/${"a".repeat(32)}`,
+  expiresAt: ARTIFACTS_NOW + 86_400_000,
+  updatedAt: ARTIFACTS_NOW,
+  revision: 1,
+  updates: true,
+})
+
 test("Copy share link opens the share dialog for a private session and copies the message's link for a public one", async ({
   page,
 }) => {
@@ -165,7 +185,7 @@ test("Copy share link opens the share dialog for a private session and copies th
   await open(page, {}, async () => {
     await page.route(new RegExp(`/session/${STACK_ID}(?:\\?|$)`), async (route) => {
       if (!shared.on) return route.fallback()
-      return route.fulfill({ json: { id: STACK_ID, share: { url: "https://share.example/s/abc" } } })
+      return route.fulfill({ json: { id: STACK_ID, share: share() } })
     })
     await page.route(/\/share\/preview(?:\?|$)/, (route) =>
       route.fulfill({ json: { messages: [{ id: "msg_3000_stack_user" }, { id: "msg_3001_stack_assistant" }] } }),
@@ -182,8 +202,42 @@ test("Copy share link opens the share dialog for a private session and copies th
   shared.on = true
   await pane(page).getByRole("button", { name: "Copy share link" }).click()
   await expect(pane(page).getByRole("status").filter({ hasText: "Link copied" })).toBeVisible()
-  expect(await page.evaluate(() => Reflect.get(window, "copied"))).toBe("https://share.example/s/abc#message-2")
+  expect(await page.evaluate(() => Reflect.get(window, "copied"))).toBe(`${share().url}#message-2`)
 })
+
+for (const old of [
+  { name: "is a one-time copy", share: { updates: false } },
+  { name: "has expired", share: { expiresAt: ARTIFACTS_NOW - 1 } },
+  { name: "is from before the artifact", share: { updatedAt: 1 } },
+])
+  test(`Copy share link gives no link when the public copy ${old.name}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: async (text: string) => void Object.assign(window, { copied: text }) },
+      })
+    })
+    const shared = { on: false }
+    await open(page, {}, async () => {
+      await page.route(new RegExp(`/session/${STACK_ID}(?:\\?|$)`), (route) => {
+        if (!shared.on) return route.fallback()
+        return route.fulfill({ json: { id: STACK_ID, share: { ...share(), ...old.share } } })
+      })
+      await page.route(/\/share\/preview(?:\?|$)/, (route) =>
+        route.fulfill({ json: { messages: [{ id: "msg_3000_stack_user" }, { id: "msg_3001_stack_assistant" }] } }),
+      )
+    })
+    await openPane(page)
+    await row(page, /^Page: Plan cards/).click()
+    shared.on = true
+    await pane(page).getByRole("button", { name: "Copy share link" }).click()
+    await expect(
+      pane(page).getByRole("status").filter({
+        hasText: "This session’s public copy may not include this artifact, so there is no link to copy.",
+      }),
+    ).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await page.evaluate(() => Reflect.get(window, "copied"))).toBeUndefined()
+  })
 
 test("Rename and Delete change this list only, and last over a reload", async ({ page }) => {
   const writes: string[] = []

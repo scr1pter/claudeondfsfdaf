@@ -40,7 +40,7 @@ export function useModal(close: () => void) {
  * The key that opens or closes an overlay may stay down. Its repeats would press whatever has the keyboard next, or type
  * there: Escape would go on to stop Vector's work. They go nowhere until a key is pressed anew.
  */
-function dropRepeats() {
+export function dropRepeats() {
   const drop = (event: KeyboardEvent) => {
     if (!event.repeat) return window.removeEventListener("keydown", drop, true)
     event.preventDefault()

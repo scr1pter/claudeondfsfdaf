@@ -12,6 +12,7 @@ import { useLanguage } from "@/context/language"
 import { commandPermissionScope, shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
+import { PausedGlyph } from "@/signature/screens/browser/glyphs"
 import { giveFocus } from "./docks-session"
 import { keepKeyboard } from "./keep-keyboard"
 
@@ -19,16 +20,18 @@ import { keepKeyboard } from "./keep-keyboard"
 const NAME = "\u0001"
 
 /** The line over the docks while a turn runs: the orbit, then how long, on what, and what is happening. */
-export function SignatureWorkLine(props: { children: JSX.Element }) {
+export function SignatureWorkLine(props: { children: JSX.Element; paused?: boolean }) {
   return (
-    <div data-vxs-composer="work">
+    <div data-vxs-composer="work" data-paused={props.paused ? "" : undefined}>
       <span data-slot="orbit" aria-hidden="true">
-        <svg width="10" height="10" viewBox="0 0 12 12">
-          <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3" />
-          <g class="vxs-orbit" style={{ "transform-origin": "6px 6px", animation: "vxs-orbit 1.6s linear infinite" }}>
-            <circle cx="6" cy="1.75" r="1.5" fill="currentColor" />
-          </g>
-        </svg>
+        <Show when={!props.paused} fallback={<PausedGlyph />}>
+          <svg width="10" height="10" viewBox="0 0 12 12">
+            <circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3" />
+            <g class="vxs-orbit" style={{ "transform-origin": "6px 6px", animation: "vxs-orbit 1.6s linear infinite" }}>
+              <circle cx="6" cy="1.75" r="1.5" fill="currentColor" />
+            </g>
+          </svg>
+        </Show>
       </span>
       {props.children}
     </div>

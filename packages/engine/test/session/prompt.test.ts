@@ -414,7 +414,9 @@ const finishingSnapshots = testEffect(
               return Effect.promise(() => closingSnapshot.release.promise).pipe(Effect.as("closing"))
             }),
           patch: () => Effect.succeed({ hash: "opening", files: ["/changed.txt"] }),
-          restore: () => Effect.void,
+          restore: () => Effect.succeed([]),
+          undo: () => Effect.succeed({}),
+          changed: () => Effect.succeed([]),
           revert: () => Effect.void,
           diff: () => Effect.succeed(""),
           diffFull: () => Effect.succeed([]),

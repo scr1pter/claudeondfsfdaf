@@ -459,6 +459,18 @@ test.describe("the run", () => {
     await expect(sources(page).getByRole("heading", { name: "Research run · 1 researcher" })).toBeVisible()
   })
 
+  test("another question does not wake a run that was stopped or broke", async ({ page }) => {
+    for (const ended of [{ stopped: true }, { broken: true }]) {
+      await open(page, { phase: "running", ...ended, after: "question" })
+      const rows = page.locator('[data-vxs-research="row"]')
+      await expect(page.locator('[data-action="prompt-submit"]')).toHaveAccessibleName("Stop")
+      await expect(rows.filter({ hasText: "Judge" })).toContainText("Stopped with the run")
+      await expect(rows.filter({ hasText: "Research stopped" })).toHaveCount("broken" in ended ? 1 : 0)
+      await openSources(page)
+      await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible()
+    }
+  })
+
   test("a lead whose background researchers are at work, or have just come back, has not stopped", async ({ page }) => {
     await open(page, { phase: "running", background: "working" })
     const judge = page.locator('[data-vxs-research="row"]').filter({ hasText: "Judge" })

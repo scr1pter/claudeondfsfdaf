@@ -344,6 +344,7 @@ describe("PublicApi OpenAPI v2 errors", () => {
       ["post", "/session/{sessionID}/shell", ["SessionBusyError"]],
       ["post", "/session/{sessionID}/revert", ["SessionBusyError", "ConflictError"]],
       ["post", "/session/{sessionID}/unrevert", ["SessionBusyError", "ConflictError"]],
+      ["get", "/session/{sessionID}/revert/changed", ["SessionBusyError", "ConflictError"]],
       ["delete", "/session/{sessionID}/message/{messageID}", ["SessionBusyError"]],
       ["delete", "/session/{sessionID}/message/{messageID}/part/{partID}", ["SessionBusyError"]],
     ] as const) {

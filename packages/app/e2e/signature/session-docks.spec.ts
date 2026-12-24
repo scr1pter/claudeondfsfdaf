@@ -1385,6 +1385,81 @@ test("the rolled back messages come back one at a time", async ({ page }) => {
   await expect(dock.getByRole("button", { name: "1 rolled back message" })).toBeVisible()
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: words that were not sent stay in the box when a message is restored or taken back`, async ({
+    page,
+  }) => {
+    await open(page, { header: true, revert: true }, { on })
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    const dock = page.locator('[data-component="session-revert-dock"]')
+    const restore = async (count: string) => {
+      // Flag off, the list closes whenever it changes.
+      if (!on) await dock.getByText(count).click()
+      await dock
+        .getByRole("button", { name: /^Restore message/ })
+        .first()
+        .click()
+    }
+    await box.click()
+    await page.keyboard.type("And the docs.")
+    await restore("2 rolled back messages")
+    await expect(box).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+    await restore("1 rolled back message")
+    await expect(dock).toHaveCount(0)
+    await expect(box).toHaveText("And the docs.")
+    await page.getByRole("button", { name: "Revert message", exact: true }).last().press("Enter")
+    await expect(box).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+  })
+
+test("Rewind and Move rewind forward keep words that were not sent", async ({ page }) => {
+  const app = await open(page, { header: true, revert: true })
+  const run = async (name: string) => {
+    await page.keyboard.press("Meta+k")
+    await expect(page.getByRole("dialog", { name: "Search" }).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type(name)
+    await page.getByRole("option", { name }).first().click()
+  }
+  await app.editor.click()
+  await page.keyboard.type("And the docs.")
+  await run("Rewind code + chat")
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/revert")).length).toBe(1)
+  await expect(app.editor).toHaveText(/\S\s*And the docs\.$/)
+  await page
+    .getByRole("button", { name: /^Restore message/ })
+    .first()
+    .click()
+  await expect(app.editor).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+  await run("Move rewind forward")
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/unrevert")).length).toBe(1)
+  await expect(app.editor).toHaveText("And the docs.")
+})
+
+test("words written while a message is restored stay when that fails", async ({ page }) => {
+  const app = await open(page, { header: true, revert: true })
+  const answer = Promise.withResolvers<void>()
+  await page.route(/\/session\/[^/]+\/revert(?:\?|$)/, async (route) => {
+    await answer.promise
+    return route.fulfill({
+      status: 500,
+      headers: { "access-control-allow-origin": "*" },
+      json: { name: "UnknownError", data: { message: "No room" } },
+    })
+  })
+  await page
+    .getByRole("button", { name: /^Restore message/ })
+    .first()
+    .click()
+  await expect(app.editor).toHaveText("Then update the tests to match.")
+  await app.editor.click()
+  await page.keyboard.press("Control+End")
+  await page.keyboard.type(" And the docs.")
+  answer.resolve()
+  await expect(page.getByText("No room").first()).toBeVisible()
+  await expect(app.editor).toHaveText("Then update the tests to match. And the docs.")
+  // Both are still rolled back.
+  await expect(page.getByRole("button", { name: "2 rolled back messages" })).toBeVisible()
+})
+
 for (const fails of [true, false])
   test(`a terminal command in the box ${fails ? "is still one after a message could not be restored" : "gives way to a restored message, which is no command"}`, async ({
     page,
@@ -1417,6 +1492,129 @@ for (const fails of [true, false])
     await page.keyboard.press("Enter")
     await expect.poll(() => ran).toEqual([fails ? "shell" : "prompt_async"])
   })
+
+/** What the engine says changed since the undo; answers the messages it was asked about. */
+async function changedFiles(page: Page) {
+  const asked: (string | null)[] = []
+  await page.route(/\/session\/[^/]+\/revert\/changed(?:\?|$)/, (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get("messageID"))
+    return route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: {
+        files: [
+          { file: "notes/release plan.md", removed: true },
+          { file: "packages/app/src/features/review/evidence-state.ts", removed: false },
+        ],
+        uncovered: true,
+      },
+    })
+  })
+  return asked
+}
+
+for (const on of [true, false]) {
+  const design = on ? "Signature" : "the older design"
+  const dialogOf = (page: Page) => page.getByRole(on ? "alertdialog" : "dialog", { name: "Some files changed since" })
+
+  test(`${design}: a restore asks about files changed since the undo, and Cancel changes nothing`, async ({ page }) => {
+    const app = await open(page, { header: true, revert: true }, { on })
+    const asked = await changedFiles(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("!npm publish")
+    const dock = page.locator('[data-component="session-revert-dock"]')
+    const rows = dock.getByRole("button", { name: /^Restore message/ })
+    if (!(await rows.count())) await dock.getByRole("button").first().click()
+    await expect(rows).toHaveCount(2)
+
+    await rows.first().press("Enter")
+    const dialog = dialogOf(page)
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText(
+      "Each of these files stays as it is, unless you tick “Use the old version” for it.",
+    )
+    await expect(dialog).toContainText("are not covered: they stay as they are now.")
+    const plan = dialog.getByRole("checkbox", { name: "notes/release plan.md" })
+    const code = dialog.getByRole("checkbox", { name: "packages/app/src/features/review/evidence-state.ts" })
+    await expect(plan).toBeFocused()
+    await expect(plan).not.toBeChecked()
+    await expect(code).not.toBeChecked()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(rows.first()).toBeFocused()
+    await expect(rows).toHaveCount(2)
+    await expect(box).toHaveText("npm publish")
+    expect(app.posts).toEqual([])
+
+    await rows.first().press("Enter")
+    await plan.press("Space")
+    await expect(plan).toBeChecked()
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click()
+    await expect
+      .poll(() => app.posts)
+      .toEqual([
+        {
+          path: `/session/${WARN_ID}/revert`,
+          body: { messageID: "msg_1021_user", overwrite: ["notes/release plan.md"] },
+        },
+      ])
+    await expect(dialog).toHaveCount(0)
+    await expect(box).toHaveText("Then update the tests to match.")
+    expect(asked).toEqual(["msg_1021_user", "msg_1021_user"])
+  })
+
+  test(`${design}: a second Enter on Undo does not send the message it brought back`, async ({ page }) => {
+    const app = await open(page, { header: true, revert: true }, { on })
+    await changedFiles(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("/undo")
+    await expect(page.locator('[data-slash-id="session.undo"]')).toBeVisible()
+    await page.keyboard.press("Enter")
+    await dialogOf(page).getByRole("button", { name: "Undo", exact: true }).press("Enter")
+    await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await expect(box).not.toHaveText("")
+    expect(app.posts.map((item) => item.path)).toEqual([`/session/${WARN_ID}/revert`])
+  })
+
+  test(`${design}: an undo further up and /redo ask too, and send no list when nothing is ticked`, async ({ page }) => {
+    const app = await open(page, { header: true, revert: true }, { on })
+    const asked = await changedFiles(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    const dialog = dialogOf(page)
+    const run = async (name: string) => {
+      await box.click()
+      await page.keyboard.type(`/${name}`)
+      await expect(page.locator(`[data-slash-id="session.${name}"]`)).toBeVisible()
+      await page.keyboard.press("Enter")
+    }
+
+    await run("undo")
+    await dialog.getByRole("button", { name: "Cancel" }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(box).toBeFocused()
+    await run("redo")
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click()
+    await expect
+      .poll(() => app.posts)
+      .toEqual([{ path: `/session/${WARN_ID}/revert`, body: { messageID: "msg_1021_user" } }])
+
+    const revert = page.getByRole("button", { name: "Revert message", exact: true }).first()
+    await revert.press("Enter")
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(dialog).toHaveCount(0)
+    await expect(revert).toBeFocused()
+    expect(app.posts).toHaveLength(1)
+    await revert.press("Enter")
+    await dialog.getByRole("button", { name: "Undo", exact: true }).click()
+    await expect.poll(() => app.posts.length).toBe(2)
+    expect(app.posts[1].body).toEqual({ messageID: asked[2] })
+    if (on) await expect(box).toBeFocused()
+  })
+}
 
 test("the stopped subagents: resume them all, or put the notice away", async ({ page }) => {
   const app = await open(page, { header: true, interrupted: true })
@@ -1530,6 +1728,31 @@ test("the suggestion to delegate hands over the tasks, and Not now puts it away 
   expect(app.posts).toEqual([])
 })
 
+test("Delegate adds the tasks after what is already written for an agent, each once", async ({ page }) => {
+  const app = await open(page, { header: true })
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  const words = launcher.getByRole("textbox", { name: "Agent instructions" })
+  const delegate = page.locator('[data-vxs-composer="suggestion"]').getByRole("button", { name: "Delegate" })
+  const add = async (text: string) => {
+    await app.editor.click()
+    await page.keyboard.press("End")
+    await page.keyboard.type(text)
+    await delegate.click()
+  }
+  const tasks = ["Run typecheck in parallel", "run the app tests", "run the packaging dry-run"]
+  await add(SPLIT)
+  await expect(words).toHaveValue(tasks.join("\n---\n"))
+  await words.fill("Fix the footer links")
+  await page.keyboard.press("Escape")
+  await expect(launcher).toHaveCount(0)
+  await add("; check the docs")
+  await expect(words).toHaveValue(["Fix the footer links", ...tasks, "check the docs"].join("\n---\n"))
+  await page.keyboard.press("Escape")
+  await expect(launcher).toHaveCount(0)
+  await add("; read the log")
+  await expect(words).toHaveValue(["Fix the footer links", ...tasks, "check the docs", "read the log"].join("\n---\n"))
+})
+
 test("the suggested model is taken with Use, and says what it rests on", async ({ page }) => {
   const app = await open(page, { header: true, tried: true })
   await app.editor.click()
@@ -1544,6 +1767,18 @@ test("the suggested model is taken with Use, and says what it rests on", async (
   await expect(page.locator('[data-component="vxs-chip-row"]')).toContainText(TRIED.name)
 })
 
+for (const on of [true, false]) {
+  test(`flag ${on ? "on" : "off"}: a suggested free model that may train on prompts says so before Use`, async ({
+    page,
+  }) => {
+    const app = await open(page, { header: true, tried: "may-train" }, { on })
+    await app.editor.click()
+    await page.keyboard.type("Fix the crash on start")
+    const use = page.getByRole("button", { name: "Use", exact: true })
+    await expect(use.locator("..")).toContainText("May train on your prompts")
+  })
+}
+
 test("the run that stopped at its step limit goes on with a new one", async ({ page }) => {
   const app = await open(page, { header: true, budget: true })
   const card = page.locator("[data-budget-stop]")
@@ -1552,6 +1787,24 @@ test("the run that stopped at its step limit goes on with a new one", async ({ p
   await card.getByRole("button", { name: "Continue with a new step limit" }).click()
   await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/prompt_async")).length).toBe(1)
 })
+
+for (const on of [true, false])
+  test(`a stop the conversation went on from offers no Continue when it is opened again, ${on ? "in the new design" : "with the switch off"}`, async ({
+    page,
+  }) => {
+    const options: Options = { header: true, budget: true }
+    await open(page, options, { on })
+    const card = page.locator("[data-budget-stop]")
+    const go = card.getByRole("button", { name: "Continue with a new step limit" })
+    await go.click()
+    await expect(go).toHaveCount(0)
+    options.budget = "continued"
+    await page.reload()
+    await expect(page.getByText("Continue from where you stopped.").first()).toBeVisible()
+    await expect(card).toContainText("Step limit reached: 60 of 60 steps used for this run.")
+    await expect(go).toHaveCount(0)
+    await expect(card).not.toContainText("Continuing starts a new run")
+  })
 
 for (const size of [
   { width: 1520, sidebar: 228 },

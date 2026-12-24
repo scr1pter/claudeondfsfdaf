@@ -277,12 +277,7 @@ export function useSessionActions(
   }
   const isPinned = (sessionID: string) => pinServers().some((name) => pinned.isPinned(name, sessionID))
 
-  // The desktop app pushes a folder of this computer. For a chat of another server that would be whatever lies at the
-  // same path here: files that chat has never seen. A localhost address can be a tunnel, so there only its own engine counts.
-  const canPush = () =>
-    platform.platform === "desktop"
-      ? ServerConnection.builtin(serverSDK().server)
-      : ServerConnection.local(serverSDK().server)
+  const canPush = () => ServerConnection.here(platform.platform, serverSDK().server)
   const refusePush = () =>
     showToast({
       variant: "error",

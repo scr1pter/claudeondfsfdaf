@@ -393,7 +393,7 @@ test.describe("the old design", () => {
     await expect(card).toBeVisible({ timeout: 30_000 })
     await expect(card).toContainText("Models you host (Vector Local)")
     await card.getByRole("button", { name: "Set up" }).click()
-    await finishWizard(page, state)
+    await finishWizard(page, state, false)
   })
 })
 
@@ -411,11 +411,11 @@ test.describe("the new design", () => {
     await expect(card).toBeVisible({ timeout: 30_000 })
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await card.getByRole("button", { name: "Models I host", exact: true }).click()
-    await finishWizard(page, state)
+    await finishWizard(page, state, true)
   })
 })
 
-async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>) {
+async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>, signature: boolean) {
   const wizard = page.locator(".vector-local-setup")
   // Find servers: this computer only, then the server it found, chosen.
   await expect(wizard).toContainText("It never scans your network")
@@ -481,7 +481,9 @@ async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>
 
   // The first Local session: the pill, no Fast for a model on a server you host, and the prompt on that model.
   await openSession(page)
-  await expect(pill(page)).toHaveText("Local · your network")
+  // The new design says it on the place icon.
+  if (signature) await expect(pill(page)).toHaveAccessibleName(/^This (Mac|computer), Vector Local: your network\./)
+  if (!signature) await expect(pill(page)).toHaveText("Local · your network")
   expect(await openSpeeds(page)).toEqual(["Normal", "Quick", "Deep researchPreview"])
   await page.keyboard.press("Escape")
 
@@ -795,7 +797,7 @@ test.describe("the new design", () => {
   test("the model picker lists what Vector Local turned off in a group of its own that says why", async ({ page }) => {
     await setup(page, pinned("ask"))
     await openSession(page)
-    await expect(pill(page)).toHaveText("Local")
+    await expect(pill(page)).toHaveAccessibleName(/^This (Mac|computer), Vector Local\. /)
     await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
     const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
     const group = modelSections(page, "Off in Vector Local (1)")

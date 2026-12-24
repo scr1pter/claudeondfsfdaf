@@ -1,8 +1,9 @@
 export * as Snapshot from "./snapshot"
 
 import { makeLocationNode } from "./effect/app-node"
+import { lstatSync, readdirSync } from "fs"
 import path from "path"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import { Config } from "./config"
 import { File } from "./file"
 import { FSUtil } from "./fs-util"
@@ -24,6 +25,11 @@ export class Error extends Schema.TaggedErrorClass<Error>()("Snapshot.Error", {
 export interface CompareInput {
   readonly from: ID
   readonly to: ID
+}
+
+export interface ChangedInput {
+  readonly from: ID
+  readonly paths: readonly RelativePath[]
 }
 
 export interface DiffInput extends CompareInput {
@@ -55,6 +61,12 @@ export interface Interface {
   readonly files: (input: CompareInput) => Effect.Effect<readonly RelativePath[], Error>
 
   /**
+   * List which of these project-relative paths are not on disk as a captured tree has them. A file no tree may hold,
+   * an ignored or a large one, counts as changed, and so does one with something else in its place.
+   */
+  readonly changed: (input: ChangedInput) => Effect.Effect<readonly RelativePath[], Error>
+
+  /**
    * Generate structured per-file diffs between two captured trees. `context`
    * controls unchanged lines around each unified diff hunk.
    */
@@ -82,6 +94,9 @@ export interface Interface {
 }
 
 export class Service extends Context.Service<Service, Interface>()("@vector/v2/Snapshot") {}
+
+// A larger file that git does not track is in no tree.
+const limit = 2 * 1024 * 1024
 
 const layer = Layer.effect(
   Service,
@@ -137,7 +152,7 @@ const layer = Layer.effect(
             repository: repo,
             scopes: [yield* scope()],
             ignores: source,
-            maximumUntrackedFileBytes: 2 * 1024 * 1024,
+            maximumUntrackedFileBytes: limit,
           }),
         )
       }).pipe(
@@ -158,6 +173,47 @@ const layer = Layer.effect(
         .ignored({ repository: source, paths: files })
         .pipe(Effect.mapError((cause) => failure("files", cause)))
       return files.filter((file) => !ignored.has(file))
+    })
+
+    const same = (a: string, b: string) =>
+      Effect.all([fs.stat(a), fs.stat(b)]).pipe(
+        Effect.map(([one, two]) => one.dev === two.dev && Option.getOrNull(one.ino) === Option.getOrNull(two.ino)),
+        Effect.catch(() => Effect.succeed(false)),
+      )
+
+    const changed = Effect.fn("Snapshot.changed")(function* (input: ChangedInput) {
+      if (!input.paths.length) return []
+      return yield* Effect.gen(function* () {
+        const repo = yield* repository()
+        const refreshed = yield* Effect.forEach(input.paths, (scope) =>
+          git.index.refresh({ repository: repo, scope, ignores: source, maximumUntrackedFileBytes: limit }),
+        )
+        const to = yield* git.tree.write(repo)
+        const differ = new Set(yield* git.tree.files({ repository: repo, from: Git.TreeID.make(input.from), to }))
+        const ignored = source ? yield* git.index.ignored({ repository: source, paths: input.paths }) : new Set()
+        const large = new Set(refreshed.flatMap((item) => item.skipped))
+        const found = yield* Effect.filter(input.paths, (file) =>
+          differ.has(file) || large.has(file)
+            ? Effect.succeed(true)
+            : ignored.has(file)
+              ? fs.existsSafe(path.join(worktree, file))
+              : Effect.succeed(false),
+        )
+        const unchanged = new Set<string>(input.paths.filter((file) => !found.includes(file)))
+        const blocked = yield* Effect.try({
+          try: () => new Set(input.paths.filter((file) => inTheWay(worktree, file, unchanged))),
+          catch: (cause) => failure("files", cause),
+        })
+        // On a disk that takes two spellings for one file, a change under the one is a change under the other.
+        return yield* Effect.filter(input.paths, (file) =>
+          found.includes(file) || blocked.has(file)
+            ? Effect.succeed(true)
+            : Effect.forEach(
+                found.filter((other) => fold(other) === fold(file)),
+                (other) => same(path.join(worktree, other), path.join(worktree, file)),
+              ).pipe(Effect.map((spelled) => spelled.includes(true))),
+        )
+      }).pipe(Effect.mapError((cause) => failure("files", cause)))
     })
 
     const diff = Effect.fn("Snapshot.diff")(function* (input: DiffInput) {
@@ -197,7 +253,7 @@ const layer = Layer.effect(
           repository: repo,
           scopes: Array.from(files.keys()),
           ignores: source,
-          maximumUntrackedFileBytes: 2 * 1024 * 1024,
+          maximumUntrackedFileBytes: limit,
         })
         .pipe(Effect.mapError((cause) => failure("preview", cause)))
       return yield* git.tree
@@ -225,7 +281,7 @@ const layer = Layer.effect(
         .pipe(Effect.mapError((cause) => failure("restore", cause)))
     })
 
-    return Service.of({ capture, files, diff, preview, restore, checkout })
+    return Service.of({ capture, files, changed, diff, preview, restore, checkout })
   }),
 )
 
@@ -242,12 +298,32 @@ export const noopLayer = Layer.succeed(
   Service.of({
     capture: () => Effect.succeed(undefined),
     files: () => Effect.succeed([]),
+    changed: () => Effect.succeed([]),
     diff: () => Effect.succeed([]),
     preview: () => Effect.succeed([]),
     restore: () => Effect.void,
     checkout: () => Effect.void,
   }),
 )
+
+/** Whether writing this file would remove a folder in its place or a file in the place of its folder. */
+function inTheWay(worktree: string, file: string, own: ReadonlySet<string>) {
+  const parts = file.split("/")
+  const names = parts.map((_, index) => parts.slice(0, index + 1).join("/"))
+  const stand = (name: string) => lstatSync(path.join(worktree, name), { throwIfNoEntry: false })
+  const at = names.find((name) => !stand(name)?.isDirectory())
+  if (at === file) return false
+  if (at !== undefined) return !!stand(at) && !own.has(at)
+  return readdirSync(path.join(worktree, file), { recursive: true, withFileTypes: true }).some(
+    (entry) =>
+      !entry.isDirectory() &&
+      !own.has(path.relative(worktree, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/")),
+  )
+}
+
+function fold(file: string) {
+  return file.normalize("NFC").toLowerCase()
+}
 
 function failure(operation: Error["operation"], cause: unknown) {
   if (cause instanceof Error && cause.operation === operation) return cause
