@@ -339,11 +339,17 @@ const layer = Layer.effect(
     ) {
       const result = yield* proc
         .run(
-          ChildProcess.make("git", repositoryArgs(repository, args), {
-            cwd: repository.worktree,
-            env: options?.env,
-            extendEnv: true,
-          }),
+          // A path is one file's own name, so a colon or brackets in it mean nothing else. The ignore check refuses
+          // the option and gets its names with "./" in front instead.
+          ChildProcess.make(
+            "git",
+            repositoryArgs(repository, args[0] === "check-ignore" ? args : ["--literal-pathspecs", ...args]),
+            {
+              cwd: repository.worktree,
+              env: options?.env,
+              extendEnv: true,
+            },
+          ),
           { stdin: options?.stdin },
         )
         .pipe(
@@ -458,10 +464,11 @@ const layer = Layer.effect(
       const ignored = input.ignores
         ? new Set(
             (yield* repositoryOperation("refresh", input.ignores, ["check-ignore", "--no-index", "--stdin", "-z"], {
-              stdin: candidates.join("\0") + "\0",
+              stdin: candidates.map((item) => `./${item}\0`).join(""),
             }).pipe(Effect.catch(() => Effect.succeed({ text: "", stderr: "" })))).text
               .split("\0")
-              .filter(Boolean),
+              .filter(Boolean)
+              .map((item) => item.slice(2)),
           )
         : new Set<string>()
       const allowed = candidates.filter((item) => !ignored.has(item))
@@ -509,7 +516,7 @@ const layer = Layer.effect(
             cwd: input.repository.worktree,
             extendEnv: true,
           }),
-          { stdin: input.paths.join("\0") + "\0" },
+          { stdin: input.paths.map((item) => `./${item}\0`).join("") },
         )
         .pipe(
           Effect.mapError(
@@ -533,7 +540,7 @@ const layer = Layer.effect(
           .toString("utf8")
           .split("\0")
           .filter(Boolean)
-          .map((file) => RelativePath.make(file)),
+          .map((file) => RelativePath.make(file.slice(2))),
       )
     })
 
@@ -565,6 +572,7 @@ const layer = Layer.effect(
       return (yield* repositoryOperation("list_files", input.repository, [
         "diff",
         "--name-only",
+        "--no-renames",
         "-z",
         input.from,
         input.to,
