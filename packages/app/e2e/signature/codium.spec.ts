@@ -44,7 +44,7 @@ function codiumTurns() {
     told: () => expect.poll(() => sent.length).toBe(0),
     send,
     questions,
-    /** The agent asks in this chat, so its question takes the message box's place. */
+    /** The agent asks in this chat: its question stands over the message box, or in today's design in its place. */
     ask: () => {
       const options = [{ label: "Docs", description: "" }]
       const asked = {
@@ -104,6 +104,7 @@ const link = (page: Page) => page.getByRole("button", { name: "Done by Morning: 
 /** Settings › Usage, which the ring opens. */
 const usage = (page: Page) => page.locator("[data-vxs-usage]")
 const composer = (page: Page) => page.locator('[data-component="prompt-input"]')
+const question = (page: Page) => page.locator('[data-vxs-composer="question"]')
 const calls = (page: Page, kind: string) =>
   page.evaluate((kind) => (window as unknown as CodiumWindow).__cloud.calls.filter((call) => call.kind === kind), kind)
 const codium = (page: Page) =>
@@ -392,8 +393,8 @@ test("zero data retention switched on while the form is open keeps the job here"
 })
 
 for (const late of [
-  { name: "while the engine is asked where the report goes", gone: false },
-  { name: "with a question in the message box's place", gone: true },
+  { name: "while the engine is asked where the report goes", asks: false },
+  { name: "with a question over the message box", asks: true },
 ])
   test(`zero data retention switched on ${late.name} keeps the job here`, async ({ page }) => {
     const turns = codiumTurns()
@@ -405,11 +406,11 @@ for (const late of [
       .getByLabel(/Success criteria/)
       .fill("It builds")
     const held: (() => void)[] = []
-    if (late.gone) {
+    if (late.asks) {
       turns.ask()
-      await expect(composer(page)).toHaveCount(0)
+      await expect(question(page)).toBeVisible()
     }
-    if (!late.gone) {
+    if (!late.asks) {
       await page.route(/\/hosted-jobs(?:\?|$)/, async (route) => {
         await new Promise<void>((done) => held.push(done))
         await route.fallback()
@@ -425,14 +426,14 @@ for (const late of [
     await asked
     await page.waitForTimeout(300)
     held.forEach((done) => done())
-    if (late.gone) await form(page).getByRole("button", { name: "Queue it" }).click()
+    if (late.asks) await form(page).getByRole("button", { name: "Queue it" }).click()
     await expect(toast(page)).toContainText("nothing goes to your cloud computer")
     await expect(form(page).getByRole("button", { name: "Queue it" })).toBeEnabled()
     expect(await calls(page, "queue")).toHaveLength(0)
   })
 
-for (const gone of [false, true])
-  test(`a zero data retention that cannot be read keeps the job here${gone ? ", also with a question in the message box's place" : ""}`, async ({
+for (const asks of [false, true])
+  test(`a zero data retention that cannot be read keeps the job here${asks ? ", also with a question over the message box" : ""}`, async ({
     page,
   }) => {
     const turns = codiumTurns()
@@ -443,9 +444,9 @@ for (const gone of [false, true])
     await form(page)
       .getByLabel(/Success criteria/)
       .fill("It builds")
-    if (gone) {
+    if (asks) {
       turns.ask()
-      await expect(composer(page)).toHaveCount(0)
+      await expect(question(page)).toBeVisible()
     }
     const failed = page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
     engine.fails = true
@@ -462,7 +463,7 @@ for (const gone of [false, true])
   })
 
 for (const on of [true, false])
-  test(`zero data retention switched on ${on ? "with" : "after"} a question in the message box's place keeps a job for now here${on ? "" : ", with the redesign off"}`, async ({
+  test(`zero data retention switched on ${on ? "with a question over" : "after a question in the place of"} the message box keeps a job for now here${on ? "" : ", with the redesign off"}`, async ({
     page,
   }) => {
     const turns = codiumTurns()
@@ -475,8 +476,9 @@ for (const on of [true, false])
     if (!on) await page.locator('[data-action="prompt-hosted"]').first().click()
     await page.getByRole("dialog").getByRole("textbox").first().fill("Fix the site")
     turns.ask()
-    await expect(composer(page)).toHaveCount(0)
-    // Today's box can start nothing while the question stands: it reads the plan with the message box.
+    if (on) await expect(question(page)).toBeVisible()
+    // Today's question takes the message box's place, and nothing can start then: the box reads the plan.
+    if (!on) await expect(composer(page)).toHaveCount(0)
     if (!on) turns.answer()
     if (!on) await expect(composer(page)).toBeVisible()
     const start = page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
@@ -613,7 +615,7 @@ test("Try again on an old message says nothing about a job that is queued since"
   expect(await calls(page, "queue")).toHaveLength(1)
 })
 
-test("a question in the message box's place leaves the form able to queue its job", async ({ page }) => {
+test("a question over the message box leaves the form able to queue its job", async ({ page }) => {
   const turns = codiumTurns()
   await open(page, {}, { turns })
   await openForm(page)
@@ -622,10 +624,10 @@ test("a question in the message box's place leaves the form able to queue its jo
     .getByLabel(/Success criteria/)
     .fill("It builds")
   turns.ask()
-  await expect(composer(page)).toHaveCount(0)
+  await expect(question(page)).toBeVisible()
   await form(page).getByRole("button", { name: "Queue it" }).click()
   await expect(form(page)).toHaveCount(0)
-  await expect(composer(page)).toHaveCount(0)
+  await expect(question(page)).toBeVisible()
   expect(await calls(page, "queue")).toHaveLength(1)
 })
 
