@@ -5836,8 +5836,8 @@ export default function NewLayout(props: ParentProps) {
                   </label>
                 </div>
                 <p class="rounded-[10px] border border-amber-300/15 bg-amber-300/[0.045] px-3 py-2 text-[11px] leading-5 text-amber-100/68">
-                  Concurrent agents share your configured provider keys and can multiply usage. Your repository remains
-                  untouched until you approve the final diff.
+                  Concurrent agents can multiply what is used of the plan, key or account they run on. Your repository
+                  remains untouched until you approve the final diff.
                 </p>
               </Show>
 

@@ -561,17 +561,19 @@ export function ArtifactsView(props: {
               }
               const asked = viewID()
               const gone = () => {
-                // Forgetting takes a moment. Whoever looks at something else by then keeps what they look at.
-                if (viewID() !== asked || current()?.id !== item.id) {
-                  source.artifacts.hide(item.id)
-                  return
-                }
                 const place = walk().findIndex((entry) => entry.id === item.id)
                 const next = walk()[place + 1] ?? walk()[place - 1]
+                // Forgetting takes a moment. Whoever looks at something else by then keeps what they look at.
+                const here = viewID() === asked && current()?.id === item.id
+                const line = row(item.id)?.closest('[data-part="row"]')
+                const focus = document.activeElement
+                // The preview goes too, but someone who types in the chat by then keeps the focus there.
+                const lost = here && (!focus || focus === document.body || root?.contains(focus))
+                const focused = line?.contains(focus)
                 source.artifacts.hide(item.id)
                 // Side by side the next row is also what the preview goes on with.
-                setViews(viewID(), { id: split() ? next?.id : undefined, open: false, from: undefined })
-                later(() => (next && row(next.id)) ?? part("search"))
+                if (here) setViews(asked, { id: split() ? next?.id : undefined, open: false, from: undefined })
+                if (lost || focused) later(() => (next && row(next.id)) ?? part("search"))
               }
               if (item.source.type !== "report") {
                 gone()

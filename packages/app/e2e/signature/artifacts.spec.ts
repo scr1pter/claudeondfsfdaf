@@ -1103,3 +1103,31 @@ test("Show in session does not pull back a person who went elsewhere", async ({ 
   await page.waitForTimeout(700)
   await expect(page).toHaveURL(/ses_codium_tablet/)
 })
+
+test("a report forgotten after going back to the list hands the focus to the next row", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  await open(page, {}, () =>
+    page.route(/\/memory\/research\/run_[^/]+(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback()
+      await held.promise
+      return route.fulfill({ json: true })
+    }),
+  )
+  await openPane(page)
+  const report = row(page, /^Report: What people ask/)
+  await report.click()
+  await pane(page)
+    .getByRole("button", { name: /Report actions|More actions/ })
+    .click()
+  await page.getByRole("menuitem", { name: /^Forget this research/ }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Forget", exact: true }).click()
+  await pane(page).getByRole("button", { name: "Back to Artifacts" }).click()
+  await expect(report).toBeFocused()
+  held.resolve()
+  await expect(report).toHaveCount(0)
+  await expect(
+    rows(page)
+      .filter({ has: page.locator(":focus") })
+      .or(pane(page).locator("[data-artifact]:focus")),
+  ).toHaveCount(1)
+})

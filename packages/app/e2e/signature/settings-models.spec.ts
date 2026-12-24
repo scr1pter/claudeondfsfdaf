@@ -437,3 +437,37 @@ test("a job's model changed and changed back quickly ends on the one picked last
   await expect.poll(() => sent).toEqual([{ model: "gpu-box/coder-large" }, { model: "" }])
   await expect(chip(page, "Main agent")).toHaveAccessibleName("Main agent model: Same as the session's model")
 })
+
+test("a job's save that never answers holds back no other job, and a failed one loses no later choice", async ({
+  page,
+}) => {
+  const sent = patches(page)
+  await open(page)
+  const held = Promise.withResolvers<void>()
+  const seen = { main: 0 }
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "PATCH" || !("model" in route.request().postDataJSON())) return route.fallback()
+    if (++seen.main > 1) return route.fallback()
+    await held.promise
+    return route.fulfill({ status: 500, json: {} })
+  })
+  const pick = async (job: string, name: RegExp | string) => {
+    await chip(page, job).click()
+    await menu(page).getByRole("button", { name }).click()
+    await expect(menu(page)).toHaveCount(0)
+  }
+  const same = "Same as the session's model"
+  await pick("Main agent", /coder-large/)
+  await pick("Vectorscope", /coder-small/)
+  await expect
+    .poll(() => sent)
+    .toEqual([{ model: "gpu-box/coder-large" }, { agent: { review: { model: "this-computer/cs-32" } } }])
+  await pick("Main agent", same)
+  await pick("Main agent", /coder-large/)
+  held.resolve()
+  await pick("Main agent", same)
+  await expect.poll(() => sent.length).toBe(5)
+  expect(sent.at(-1)).toEqual({ model: "" })
+  await expect(chip(page, "Main agent")).toHaveAccessibleName(`Main agent model: ${same}`)
+  await expect(view(page).getByRole("alert")).toHaveCount(0)
+})

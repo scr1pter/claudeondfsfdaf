@@ -9,6 +9,7 @@ import scenario, {
   type FakeRuns,
   type WorkflowRunsOptions,
 } from "../tools/signature-scenarios/workflow-runs"
+import { HOST_FOOTNOTE } from "../../src/features/agents/host-locally-model"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean } = {}) {
@@ -592,6 +593,8 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   await expect(ready).toHaveAttribute("aria-checked", "true")
   await expect(launcher.getByRole("button", { name: `${READY_AGENT.name} model: Agent default` })).toBeVisible()
   expect(await small(launcher)).toEqual([])
+  // A legal line, word for word today's.
+  await expect(launcher.getByText(HOST_FOOTNOTE, { exact: true })).toBeVisible()
 
   await search.fill("nothing like this")
   await expect(launcher.getByText("No coding agents match")).toBeVisible()
@@ -610,6 +613,7 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   await launcher.getByRole("button", { name: "Back to the agent launcher" }).click()
   await expect(launcher.getByRole("button", { name: "Change the installed runtime" })).toBeFocused()
   await expect(launcher.getByRole("radio", { name: /^Host locally/ })).toHaveAttribute("aria-checked", "true")
+  await expect(launcher.getByText(`${READY_AGENT.name} · Model: Agent default`, { exact: true })).toBeVisible()
   await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
   await launcher.getByRole("button", { name: "Launch agent" }).click()
   await expect(launcher).toHaveCount(0)
