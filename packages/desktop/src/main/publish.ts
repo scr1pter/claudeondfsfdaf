@@ -58,7 +58,8 @@ export type PublishTargetId = "vercel"
 // with whatever CLI happens to be installed.
 export const VERCEL_CLI_VERSION = "59.26.0"
 
-const NO_NODE = `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your project. Install Node.js 18 or later from nodejs.org, then publish again.`
+const noNode = () =>
+  `Publishing needs Node.js: Vector runs the Vercel CLI (vercel@${VERCEL_CLI_VERSION}) through npx, and npx was not found outside your project. ${policyNow().enabled ? "While Vector Local is on, Vector does not use the npx in pnpm's folder, because commands can write the Node.js it starts there. " : ""}Install Node.js 18 or later from nodejs.org, then publish again.`
 
 export type PublishTarget = {
   id: PublishTargetId
@@ -246,7 +247,7 @@ export async function detectPublishTargets(): Promise<PublishTarget[]> {
       problem,
       loginHint:
         problem === "no_node"
-          ? NO_NODE
+          ? noNode()
           : problem === "not_connected"
             ? "Connect Vercel in Vector Cloud > Connections to publish."
             : `Connected${connection.account ? ` as ${connection.account}` : ""}.`,
@@ -255,9 +256,11 @@ export async function detectPublishTargets(): Promise<PublishTarget[]> {
 }
 
 // The pinned CLI through the user's own npx, never one from the project, or undefined without Node. npm installs npx as
-// a .cmd shim on Windows, which Node will not run itself, so it goes through cmd.exe (shimmedCommand).
+// a .cmd shim on Windows, which Node will not run itself, so it goes through cmd.exe (shimmedCommand). One that lies in
+// a package cache itself is pnpm's, a script that starts files beside it. Vector Local's sandbox keeps the script but
+// not those: pnpm links them to its store, which commands must write. fnm's lies outside every cache.
 async function vercelCommand(directory?: string) {
-  const npx = await outsideAgentPath("npx", directory, agentEnvironment(), { installed: true })
+  const npx = await outsideAgentPath("npx", directory, agentEnvironment(), { installed: !policyNow().enabled })
   if (!npx) return
   const probe = await runProcess({
     ...shimmedCommand(npx, ["--version"]),
@@ -743,7 +746,7 @@ export async function publishProject(
   if (activePublishes.has(publishKey)) return fail("A publish is already running for this repository.")
 
   const command = options.command ?? (await vercelCommand(directory))
-  if (!command) return fail(NO_NODE, { errorCode: "no_node" })
+  if (!command) return fail(noNode(), { errorCode: "no_node" })
   const context = await prepareVercel(scope.projectPath, directory, options).catch((error: unknown) => error)
   if (!isLinkContext(context)) {
     return fail(context instanceof Error ? context.message : String(context), {
@@ -1096,7 +1099,7 @@ function classifyCliFailure(
     }
   }
   if (/command not found|ENOENT|npm ERR! code E404|could not determine executable/i.test(log)) {
-    return { error: NO_NODE, code: "no_node" }
+    return { error: noNode(), code: "no_node" }
   }
   return {
     error: `The Vercel CLI exited with code ${code ?? "unknown"} and printed no deployment URL. Read the log for its reason.`,

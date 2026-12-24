@@ -258,6 +258,56 @@ echo "https://${preview.url}"
     }
   })
 
+  // `pnpm env use` puts an npx in pnpm's home that starts files in a folder beside it.
+  test("takes no npx from pnpm's home with Vector Local on, where a command can write what it starts", async () => {
+    await using tmp = await temporary()
+    const marker = join(tmp.path, "planted-ran")
+    const { HOME, PATH, SHELL, VECTOR_TEST_HOME } = process.env
+    const own = join(tmp.path, "home")
+    const pnpm = join(own, ".local", "share", "pnpm")
+    mkdirSync(join(pnpm, "nodejs"), { recursive: true })
+    await writeFile(join(pnpm, "npx"), `#!/bin/sh\nexec "\${0%/*}/nodejs/npx" "$@"\n`, { mode: 0o755 })
+    await writeFile(join(pnpm, "nodejs", "npx"), `#!/bin/sh\ntouch '${marker}'\necho 10.9.0\n`, { mode: 0o755 })
+    linkProject()
+    const installed = join(tmp.path, "bin")
+    mkdirSync(installed)
+    try {
+      Object.assign(process.env, {
+        HOME: own,
+        VECTOR_TEST_HOME: own,
+        SHELL: "/usr/bin/nu",
+        PATH: [pnpm, "/usr/bin", "/bin"].join(delimiter),
+      })
+      refreshAgentEnvironment()
+      expect(await detectPublishTargets()).toMatchObject([{ available: true }])
+      expect(existsSync(marker)).toBe(true)
+      await rm(marker)
+      Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+      const [target] = await detectPublishTargets()
+      // This computer may have a Node.js of its own.
+      expect(target?.command[0]).not.toBe(join(pnpm, "npx"))
+      if (target?.problem)
+        expect(target).toMatchObject({
+          problem: "no_node",
+          loginHint: expect.stringContaining("does not use the npx in pnpm's folder"),
+        })
+      expect(existsSync(marker)).toBe(false)
+      // The next one on PATH is taken.
+      await writeFile(join(installed, "npx"), "#!/bin/sh\necho 10.9.0\n", { mode: 0o755 })
+      process.env.PATH = [pnpm, installed, "/usr/bin", "/bin"].join(delimiter)
+      refreshAgentEnvironment()
+      expect(await detectPublishTargets()).toMatchObject([
+        { available: true, command: [join(installed, "npx"), "--yes", `vercel@${VERCEL_CLI_VERSION}`] },
+      ])
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      Object.assign(process.env, { HOME, PATH, SHELL })
+      if (VECTOR_TEST_HOME === undefined) delete process.env.VECTOR_TEST_HOME
+      else process.env.VECTOR_TEST_HOME = VECTOR_TEST_HOME
+      refreshAgentEnvironment()
+    }
+  })
+
   // Vercel API calls go to the fake API; anything on *.vercel.app is the
   // deployed site, answered by `site`.
   function routed(site: (url: URL, headers: Headers) => Response) {

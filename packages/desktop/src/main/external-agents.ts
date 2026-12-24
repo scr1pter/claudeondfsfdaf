@@ -156,8 +156,9 @@ export async function resolveAgentPath(
 /**
  * The first `cli` that no agent could have put where it lies (core outside-repository.ts), in the project at `project`
  * or, where none is known, in any Vector has open. For a program that acts with the person's sign-in or starts others
- * itself. `installed` also takes one from a PATH folder inside a package cache (npx, as fnm and pnpm install Node.js):
- * the engine's sandbox keeps those as they are, but not the other folders such a program may lie in.
+ * itself. `installed` also takes one from a PATH folder inside a package cache (npx, as pnpm installs Node.js): the
+ * engine's sandbox keeps those as they are, but neither the other folders such a program may lie in nor the files it
+ * starts.
  */
 export async function outsideAgentPath(
   cli: string,
