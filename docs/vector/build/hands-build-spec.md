@@ -1925,9 +1925,9 @@ Files / functions:
 
 Refuse (the step never runs; the helper is the floor at the moment of input):
 - credential fields and secret-looking text: a secure text field (AX secure field / UIA
-  `IsPassword`), a field labelled password, OTP, code, CVV or card, or typed text that looks like a
-  secret (a Luhn-valid card number, an ID number, an API-key prefix). Code `secure_field`; the
-  model is told to use `handoff`.
+  `IsPassword`), a field labelled password, OTP, code (not a ZIP, country or promo code), CVV or
+  card, or typed text that looks like a secret (a Luhn-valid card number, an ID number, an API-key
+  prefix). Code `secure_field`; the model is told to use `handoff`.
 - an own-instruction document: `inspect.document` under `SessionMemory.source`, the prompt-guard
   paths, or Vector's config, memory and permission directories (INV-S11).
 - typing text into a `developer` app: IDEs are click-only, and code changes go through Vector's
@@ -1953,7 +1953,9 @@ answered by a person every time, with the section 1.5 C reason lines:
 - `unclear`: a press Vector cannot read in an app that sends: in a mail or messaging app a button
   without a name (or in a script the word list does not know) and a press on the bare window; in a
   browser Enter, or typed text with a line break, in a text field other than an address or search
-  field. Typing, scrolling, moving the focus, opening a menu, choosing a chat and closing stay quiet;
+  field; in all three typed text with a space or line break after a Tab. A form's field for an e-mail or
+  postal address is no address field. Text typed where a button has the focus asks as Space there does.
+  Typing, scrolling, moving the focus, opening a menu, choosing a chat and closing stay quiet;
 - `provider_check`: an OpenAI pending safety check or another provider safety flag (E9);
 - `flagged`: on-screen text that `flagged()` marks as instructions to an AI.
 - The verbs (pay, buy, purchase, order, send, post, publish, submit, delete, erase, transfer, sign,
