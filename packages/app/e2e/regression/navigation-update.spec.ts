@@ -810,4 +810,20 @@ test.describe("the new design", () => {
     await expect(rail(page).getByRole("button", { name: "Settings", exact: true })).toBeVisible()
     await expect(page.locator("[data-vector-update]")).toHaveCount(0)
   })
+
+  test("the updating spinner stops turning with reduced motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await openApp(page, { updater: "installing" })
+    const spinner = page.locator("[data-vector-update-spinner]")
+    await expect(spinner).toBeVisible()
+    expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("none")
+
+    await page.emulateMedia({ reducedMotion: "no-preference" })
+    await expect.poll(() => spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("vxs-orbit")
+
+    // The narrow sidebar's too.
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await openApp(page, { sidebar: "rail", updater: "installing" })
+    await expect(rail(page).locator("[data-vector-update-spinner]")).toHaveCSS("animation-name", "none")
+  })
 })
