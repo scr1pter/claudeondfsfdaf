@@ -1,4 +1,4 @@
-import { followups } from "../utils/app"
+import { followups, signature } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -46,7 +46,7 @@ const capable = { backgroundSubagents: false, computer: { available: true, proto
 test("@han finds the feature row, @Num finds Numbers with its icon, and never-listed apps never appear", async ({
   page,
 }) => {
-  const { composer } = await openComposer(page, ready)
+  const { composer } = await openComposer(page, ready, capable)
   await composer.pressSequentially("@han")
   const feature = page.locator('[data-computer-row="feature"]')
   await expect(feature).toContainText(`@${Hands.MENTION}`)
@@ -117,7 +117,7 @@ test("a model that cannot see images shows the screen-reader note under the comp
   page,
 }) => {
   // The fixture's only model reads text alone (capabilities.input.image false).
-  const { composer } = await openComposer(page, ready)
+  const { composer } = await openComposer(page, ready, capable)
   const note = page.locator('[data-component="computer-reader-notice"]')
   await composer.pressSequentially("put the receipts in a table ")
   await expect(note).toHaveCount(0)
@@ -169,7 +169,10 @@ test("when Hands is not set up, the pill opens onboarding and sending shows Set 
 test("an engine without the computer capability refuses the send and keeps the draft", async ({ page }) => {
   const { composer, prompts } = await openComposer(page, ready)
   await composer.pressSequentially("@han")
-  await expect(page.locator('[data-computer-row="feature"]')).toContainText("Let Vector use apps on your computer")
+  // The new design asks the engine as the list opens, so its row says it before anything is written.
+  await expect(page.locator('[data-computer-row="feature"]')).toContainText(
+    (await signature(page)) ? `${Hands.NAME} is not available on this engine` : "Let Vector use apps on your computer",
+  )
   await page.keyboard.press("Enter")
   await composer.pressSequentially("open my receipts")
   await page.keyboard.press("Enter")
@@ -288,6 +291,38 @@ test("app rows that land late keep the files in view and the row the user moved 
   // A query that finds no files lists every matching app.
   await composer.pressSequentially(" @s")
   await expect(page.locator('[data-computer-row="app"]')).toHaveCount(7)
+})
+
+test("Enter picks what was typed, also while the file search is still out", async ({ page }) => {
+  const { composer } = await openComposer(page, ready, capable)
+  const search = Promise.withResolvers<void>()
+  await page.route(/\/find\/file(?:\?|$)/, async (route) => {
+    const query = new URL(route.request().url()).searchParams.get("query")
+    if (query !== "o") await search.promise
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(query === "o" || query === "on" ? ["docs/overview.md", "docs/onboarding.md"] : []),
+    })
+  })
+  // Files found for the first letter stay while they match, so the list never holds what was not typed.
+  await composer.pressSequentially("@o")
+  await expect(page.locator("button", { hasText: "overview.md" })).toBeVisible()
+  await composer.pressSequentially("nb")
+  await expect(page.locator("button", { hasText: "onboarding.md" })).toBeVisible()
+  await expect(page.locator("button", { hasText: "overview.md" })).toHaveCount(0)
+  await clear(page, "@onb")
+  await composer.pressSequentially("@han")
+  await page.keyboard.press("Enter")
+  await expect(composer.locator('[data-type="computer"]')).toHaveCount(1)
+  await expect(composer.locator('[data-type="file"], [data-type="agent"]')).toHaveCount(0)
+  // Nothing known matches: Enter and Tab wait for the search instead of taking a row of the letters before.
+  await composer.pressSequentially("@hanqq")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Tab")
+  await expect(composer).toContainText("@hanqq")
+  await expect(composer.locator('[data-type="computer"]')).toHaveCount(1)
+  search.resolve()
 })
 
 test("a message sent while a queued @Hands message is checked at dispatch queues behind it", async ({ page }) => {

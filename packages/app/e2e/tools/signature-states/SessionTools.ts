@@ -5,7 +5,8 @@
 // with Settings > "Server status" on, which is off by default (standing decision). And the board's Search opens with
 // "evidenceState" typed in, the app's with an empty field: with the same word typed both list the same lines.
 //
-// U34B: view=editor (the board's default) and view=terminal. U34A: view=notfound and view=child. U34C the docks, U35 the overlays:
+// U34B: view=editor (the board's default) and view=terminal. U34A: view=context, view=notfound and view=child. U34C
+// the docks, U35 the overlays:
 // each adds its own values to `tweaks` and its own data to signature-scenarios/session-tools.ts or a file that wraps it.
 // The docks bring their own data (session-docks.ts), as does U34A (session-context.ts).
 
@@ -71,13 +72,14 @@ const docks2: StatePatch = {
   ],
 }
 
-// U34A. The gate's part of these views is the pane under its strip (--region 865,87,655,813), the stage beside the
-// sidebar (383,0,1137,900) and the notice above where the composer would be (592,836,720,48).
+// U34A. The gate's part of this view is the pane under its strip (--region 865,87,655,813).
 const context: StatePatch = {
   scenario: "session-context",
   scenarioOptions: { header: true },
   actions: [
-    { do: "click", selector: '[aria-label="View context usage"]' },
+    // The ring opens its pop-up; the pane is in the Panels menu too.
+    { do: "click", selector: '[data-vxs-tool="panels"]' },
+    { do: "click", selector: '[data-vxs-panels-menu] [role="menuitemradio"]:has-text("Context")' },
     { do: "wait", selector: "[data-vxs-context]" },
     { do: "hover", selector: "[data-vxs-header]" },
   ],

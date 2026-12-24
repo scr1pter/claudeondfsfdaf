@@ -1,12 +1,17 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import type { AsyncStorage } from "@solid-primitives/storage"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { createEffect, createRoot, createSignal } from "solid-js"
+import { createEffect, createRoot, createSignal, on } from "solid-js"
+import type { Platform } from "@/context/platform"
+import type { Prompt as Parts } from "@/context/prompt"
 import type { Tab } from "@/context/tabs"
 import { ServerScope } from "@/utils/server-scope"
+// The desktop's own: it keeps the main window and its chat card on the same draft.
+import { createStoreSync } from "../../desktop/src/renderer/surface"
 
 let Prompt: typeof import("@/context/prompt")
 let ServerConnection: typeof import("@/context/server").ServerConnection
+let platform: Pick<Platform, "platform" | "storage" | "syncStore">
 let read: ((value: string | null) => void) | undefined
 const saved: string[] = []
 // The route's server, as the address names it, and what stands around a message box.
@@ -41,12 +46,14 @@ beforeAll(async () => {
     }),
   }))
   mock.module("@/context/platform", () => ({
-    usePlatform: () => ({ platform: "desktop", storage: () => storage }),
+    usePlatform: () => platform,
   }))
 
   Prompt = await import("@/context/prompt")
   ServerConnection = (await import("@/context/server")).ServerConnection
 })
+
+beforeEach(() => (platform = { platform: "desktop", storage: () => storage }))
 
 describe("prompt persistence", () => {
   test("waits for an async draft to hydrate before reporting ready", async () => {
@@ -142,6 +149,77 @@ describe("prompt persistence", () => {
       type: "session",
       server: ServerConnection.Key.make("http://one"),
       sessionId: "session-1",
+    })
+  })
+
+  test("what is written, attached or sent in the other copy of the app is a new prompt here", async () => {
+    const ends: EventTarget[] = []
+    const copy = (surface: boolean) => {
+      const end = new EventTarget()
+      ends.push(end)
+      const channel = Object.assign(end, {
+        postMessage: (data: unknown) =>
+          ends
+            .filter((other) => other !== end)
+            .forEach((other) => queueMicrotask(() => other.dispatchEvent(new MessageEvent("message", { data })))),
+      })
+      platform = {
+        platform: "desktop",
+        storage: () => ({ ...storage, getItem: async () => null }),
+        syncStore: createStoreSync(surface, channel as unknown as BroadcastChannel),
+      }
+      return Prompt.createPromptSession(ServerScope.local, { dir: "ZGly", id: "ses_1" })
+    }
+    const text = (content: string) => ({ type: "text" as const, content, start: 0, end: content.length })
+    const pill = { type: "file" as const, path: "src/a.ts", content: "@src/a.ts", start: 0, end: 9 }
+    const picture = { type: "image" as const, id: "one", filename: "a.png", mime: "image/png", dataUrl: "data:," }
+    const plain = (prompt: Parts) => prompt.map((part) => ({ ...part }))
+    const drawn: Parts[] = []
+
+    await createRoot(async (dispose) => {
+      const main = copy(false)
+      const card = copy(true)
+      await Promise.all([main.ready.promise, card.ready.promise])
+      // As the message box does.
+      createEffect(
+        on(
+          () => main.current(),
+          (prompt) => drawn.push(plain(prompt)),
+        ),
+      )
+      await Promise.resolve()
+
+      card.set([text("fix the login page")], 18)
+      await Promise.resolve()
+      expect(drawn.at(-1)).toMatchObject([{ content: "fix the login page" }])
+      expect(main.cursor()).toBe(18)
+
+      // A message on its way keeps its words.
+      const sent = main.current()
+      card.set([text("fix the login page and "), pill, picture], 32)
+      await Promise.resolve()
+      expect(drawn.at(-1)).toMatchObject([
+        { content: "fix the login page and " },
+        { path: "src/a.ts" },
+        { type: "image", id: "one" },
+      ])
+      expect(plain(sent)).toMatchObject([{ content: "fix the login page" }])
+
+      card.set([text("fix the login page and "), pill], 32)
+      await Promise.resolve()
+      expect(drawn.at(-1)).toHaveLength(2)
+
+      card.reset()
+      await Promise.resolve()
+      expect(drawn.at(-1)).toMatchObject([{ type: "text", content: "" }])
+
+      // One change is one new prompt, and what this copy writes does not come back to it.
+      expect(drawn).toHaveLength(5)
+      main.set([text("a")], 1)
+      await Promise.resolve()
+      expect(drawn).toHaveLength(6)
+      expect(plain(card.current())).toMatchObject([{ content: "a" }])
+      dispose()
     })
   })
 })

@@ -23,6 +23,7 @@ function fixture(said?: { shortcut: boolean }) {
       checkInput: () => seen.push("check"),
       openShortcut: () => seen.push("shortcut"),
       shortcutTaken: () => seen.push("notice"),
+      turnRunning: () => seen.push("running"),
     },
     said,
   )
@@ -79,4 +80,15 @@ test("listening again for the same run does not say it again", () => {
   second.push({ problem: "stop_shortcut" })
   expect([first.seen, second.seen]).toEqual([["notice"], []])
   second.stop()
+})
+
+test("a Stop that the engine did not hear is said once in Vector's own window", () => {
+  const f = fixture()
+  f.push({})
+  f.push({ problem: "turn_running" })
+  f.push({ problem: "turn_running" })
+  expect(f.seen.splice(0)).toEqual(["running"])
+  f.push({})
+  f.push({ problem: "turn_running" })
+  expect(f.seen).toEqual(["running"])
 })

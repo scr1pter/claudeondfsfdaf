@@ -688,6 +688,16 @@ test("flag on: Escape closes the picker first, and the shortcut opens it", async
   await expect(searchOf(picker)).toBeFocused()
 })
 
+test("flag on: an Escape that drops a word an input method is still writing leaves the picker open", async ({
+  page,
+}) => {
+  await open(page)
+  const picker = await openPicker(page)
+  await searchOf(picker).dispatchEvent("keydown", { key: "Escape", isComposing: true })
+  await page.keyboard.type("codium")
+  await expect(searchOf(picker)).toHaveValue("codium")
+})
+
 test("flag on: in Settings, Escape closes the picker and leaves Settings open", async ({ page }) => {
   const app = await setup(page, {
     capabilities: { vectorscopeSettings: true, subagentLimits: true, workDelegation: true },

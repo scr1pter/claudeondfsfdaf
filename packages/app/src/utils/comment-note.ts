@@ -74,7 +74,12 @@ function lineRange(selection: FileSelection | undefined) {
 }
 
 export function formatCommentNote(input: { path: string; selection?: FileSelection; comment: string }) {
-  return `The user made the following comment regarding ${lineRange(input.selection)} of ${input.path}: ${input.comment}`
+  // The attached lines are read from today's file, so the same numbers name other lines there.
+  const old =
+    input.selection?.side === "deletions"
+      ? " as it was before the change, on the side of the diff that shows removed lines; what is attached is the file as it is now and can differ"
+      : ""
+  return `The user made the following comment regarding ${lineRange(input.selection)} of ${input.path}${old}: ${input.comment}`
 }
 
 /** The changed lines the user picked in the Changes view to have written again, for the agent only. */

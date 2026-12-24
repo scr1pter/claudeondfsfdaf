@@ -223,8 +223,11 @@ async function main(argv: string[]) {
   )[part - 1]!
   const screen = value("--frame")
   if (screen && screen !== "only" && screen !== "skip") throw new Error("--frame takes only or skip")
-  const chat = boards.find((board) => board.name === "Chat")?.list[0]
-  if (screen && !chat) throw new Error("--frame needs the board Chat")
+  // "skip" only has to know Chat's screen, so the board need not be among those asked for.
+  const chat = (
+    boards.find((board) => board.name === "Chat") ?? (screen === "skip" ? (await plan(["Chat"]))[0] : undefined)
+  )?.list[0]
+  if (screen === "only" && !chat) throw new Error("--frame only needs the board Chat")
   const todo = boards
     .filter((board) => mine.includes(board.name))
     .map((board) => ({

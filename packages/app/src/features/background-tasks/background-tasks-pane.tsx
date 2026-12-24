@@ -43,6 +43,7 @@ import type { Task } from "@vectordevai/schema/task"
 import { renderable } from "@vectordevai/session-ui/message-part"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useNavigate, useParams } from "@solidjs/router"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { oneClick, oneKey } from "@/utils/one-press"
 import { useSettings } from "@/context/settings"
@@ -137,13 +138,16 @@ export function BackgroundTasksPane() {
 function Pane(props: { tasks: BackgroundTasks }) {
   const tasks = props.tasks
   const sdk = useSDK()
+  const permission = usePermission()
   const dialog = useDialog()
   const race = () => {
     const sessionID = tasks.rootID()
     if (!sessionID || !tasks.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
+    const settle = () => permission.settle(sessionID, directory)
     void import("@/features/race/dialog").then((module) =>
-      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} />),
+      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} />),
     )
   }
   const pane = backgroundTasksPane

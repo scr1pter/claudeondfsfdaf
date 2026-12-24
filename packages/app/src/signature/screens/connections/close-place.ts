@@ -34,7 +34,12 @@ export function createPlaceClose(ctx: FrameContext, id: string, escape: () => bo
     setClosing(true)
     step()
   }
-  createEffect(on(ctx.pathname, (path) => closing() && parsePlacePath(path)?.id === id && step(), { defer: true }))
+  // After the histories have seen the page arrive, in effects of their own: a step taken before would count it as new.
+  createEffect(
+    on(ctx.pathname, () => queueMicrotask(() => closing() && parsePlacePath(ctx.pathname())?.id === id && step()), {
+      defer: true,
+    }),
+  )
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return

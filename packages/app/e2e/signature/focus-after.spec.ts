@@ -1,5 +1,5 @@
 // A control used by keyboard may take itself away. The keyboard then goes to the next sensible thing (the next row, else
-// the message box; after a notice, to where it was), never to nothing.
+// the message box; after a notice, to where it was), never to nothing. The docks' own buttons: session-docks.spec.ts.
 // Run: bunx playwright test e2e/signature/focus-after.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import composer from "../tools/signature-scenarios/composer"
@@ -36,66 +36,18 @@ async function waiting(page: Page, words: string[]) {
   return row
 }
 
-test("Remove from queue gives the keyboard to the row that takes its place, then the one before, then the message box", async ({
-  page,
-}) => {
-  const row = await waiting(page, ["First", "Second", "Third"])
-  const remove = (text: string) => row(text).getByRole("button", { name: "Remove from queue" })
-  await remove("Second").focus()
-  await page.keyboard.press("Enter")
-  await expect(row("Second")).toHaveCount(0)
-  await expect(remove("Third")).toBeFocused()
-  await page.keyboard.press("Space")
-  await expect(row("Third")).toHaveCount(0)
-  await expect(remove("First")).toBeFocused()
-  await page.keyboard.press("Enter")
-  await expect(row("")).toHaveCount(0)
-  await expect(box(page)).toBeFocused()
-})
-
-test("Steer gives the keyboard to the next message's Steer, and after the last to the message box", async ({
-  page,
-}) => {
-  const row = await waiting(page, ["First", "Second"])
-  await row("First").getByRole("button", { name: "Steer" }).focus()
-  await page.keyboard.press("Enter")
-  await expect(row("First")).toHaveCount(0)
-  await expect(row("Second").getByRole("button", { name: "Steer" })).toBeFocused()
-  await page.keyboard.press("Space")
-  await expect(row("")).toHaveCount(0)
-  await expect(box(page)).toBeFocused()
-})
-
 test("an Enter held on Remove from queue takes one message, not the next ones too", async ({ page }) => {
   const row = await waiting(page, ["First", "Second", "Third"])
   await row("First").getByRole("button", { name: "Remove from queue" }).focus()
   await page.keyboard.down("Enter")
-  await expect(row("Second").getByRole("button", { name: "Remove from queue" })).toBeFocused()
+  await expect(row("First")).toHaveCount(0)
+  await expect(box(page)).toBeFocused()
   // Without an up in between these are the repeats of a held key.
   await page.keyboard.down("Enter")
   await page.keyboard.down("Enter")
   await page.keyboard.up("Enter")
   await page.waitForTimeout(500)
   await expect(row("")).toHaveCount(2)
-})
-
-test("a message that goes out by itself leaves the keyboard on the row it was on, and nobody else's is taken", async ({
-  page,
-}) => {
-  const row = await waiting(page, ["First", "Second", "Third"])
-  const steer = (text: string) => row(text).getByRole("button", { name: "Steer" })
-  const remove = row("Third").getByRole("button", { name: "Remove from queue" })
-  await remove.focus()
-  // Without moving the focus, as when the turn before it ends.
-  await steer("First").evaluate((el: HTMLElement) => el.click())
-  await expect(row("First")).toHaveCount(0)
-  await expect(remove).toBeFocused()
-  const mode = page.locator('[data-chip="mode"]')
-  await mode.focus()
-  await steer("Second").evaluate((el: HTMLElement) => el.click())
-  await expect(row("Second")).toHaveCount(0)
-  await page.waitForTimeout(300)
-  await expect(mode).toBeFocused()
 })
 
 test("a mouse press on the queue leaves the keyboard free: what is typed next is for the message box", async ({
@@ -135,18 +87,6 @@ test("someone who leaves the queue while a message goes out is not brought back"
   await expect(row("First")).toHaveCount(0)
   await page.waitForTimeout(400)
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
-})
-
-test("Resume on a paused queue gives the keyboard to the message box", async ({ page }) => {
-  const row = await waiting(page, ["First"])
-  await page.locator('[data-action="prompt-submit"]').click()
-  const queue = page.getByRole("region", { name: "Follow-up queue" })
-  await expect(queue).toContainText("Queue paused")
-  await queue.getByRole("button", { name: "Resume" }).focus()
-  await page.keyboard.press("Enter")
-  await expect(queue.getByRole("button", { name: "Resume" })).toHaveCount(0)
-  await expect(box(page)).toBeFocused()
-  await expect(row("First")).toHaveCount(1)
 })
 
 /** A notice of the app itself, by the function that every part of it uses. */

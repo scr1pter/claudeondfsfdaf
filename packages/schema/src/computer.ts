@@ -841,9 +841,10 @@ export const ComputerState = Schema.Struct({
   secureInputHolder: optional(Safe(256)),
   /**
    * What the person has to do first. `helper_restart`: Resume starts a fresh helper. `input_check` (Windows): the
-   * mouse and keyboard check has to pass before Resume.
+   * mouse and keyboard check has to pass before Resume. `turn_running`, on a stopped run: the engine did not take the
+   * Stop, so the person ends the turn in the conversation.
    */
-  problem: optional(Schema.Literals(["helper_restart", "input_check", "stop_shortcut"])),
+  problem: optional(Schema.Literals(["helper_restart", "input_check", "stop_shortcut", "turn_running"])),
   ask: optional(
     Schema.Struct({
       requestID: RequestID,
@@ -1179,7 +1180,8 @@ export const ActResponse = Schema.Struct({
 export const BridgeCommands = {
   status: { request: command("status", {}), response: StatusResponse },
   acquire: {
-    request: command("acquire", { title: Safe(256), wait: optional(Schema.Boolean) }),
+    /** `asked` is when the person last wrote in this conversation, so that a stopped one cannot take it back alone. */
+    request: command("acquire", { title: Safe(256), wait: optional(Schema.Boolean), asked: optional(NonNegativeInt) }),
     response: AcquireResponse,
   },
   release: { request: command("release", { lease: Lease }), response: Ok },

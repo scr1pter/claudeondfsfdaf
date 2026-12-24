@@ -2167,6 +2167,57 @@ describe("navigation rules", () => {
     await run({ contextId, command: "closeBrowser" })
   })
 
+  // Electron never answers what a page was asked when that page closes first.
+  const never = () => new Promise<undefined>(() => {})
+  const closing = (view: FakeView) => {
+    Object.assign(view.page, { executeJavaScript: never, executeJavaScriptInIsolatedWorld: never })
+    setTimeout(() => view.page.close(), 50)
+  }
+
+  test("opening an address ends at once when its page closes itself, for the agent and for the user", async () => {
+    const contextId = "ses_opened_gone"
+    const { event } = panel()
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    for (const by of [undefined, event]) {
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/" }, by)
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/two" }, by)
+      closing(latest())
+      const opened = await run({ contextId, command: "openUrl", url: "http://localhost:3000/three" }, by)
+      expect(opened).toMatchObject({ ok: false, error: agent.PAGE_GONE, browserStatus: "running" })
+      expect((await run({ contextId, command: "listTabs" })).ok).toBe(true)
+    }
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a command that asks a page something ends at once when that page closes", async () => {
+    const contextId = "ses_asked_gone"
+    const asks: BrowserAgentInput[] = [
+      { command: "waitForText", text: "Done" },
+      { command: "readPage" },
+      { command: "inspectPageHtml" },
+    ]
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/" })
+    for (const ask of asks) {
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/two" })
+      closing(latest())
+      const report = await run({ contextId, ...ask })
+      expect(report).toMatchObject({ ok: false, error: agent.PAGE_GONE, url: "http://localhost:3000/" })
+    }
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a page that closes as a report asks it leaves nothing in that report", async () => {
+    const contextId = "ses_report_gone"
+    const { event, page } = await theirs(contextId)
+    page.title = "Your salary"
+    closing(latest())
+    const report = await run({ contextId, command: "readLogs" })
+    expect(report).toMatchObject({ ok: true, url: "", title: "", console: [], networkErrors: [], tabs: [] })
+    expect(report.network).toBeUndefined()
+    expect(told(report)).not.toMatch(/salary/i)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
   test("a page that breaks off after it landed keeps what it said", async () => {
     const contextId = "ses_broken_off"
     const url = "http://localhost:3000/"
