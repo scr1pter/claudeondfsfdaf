@@ -1597,7 +1597,7 @@ describe("a merge that stops half-way", () => {
     for (const [what, path] of [
       ["a new file", "new.ts"],
       ["a new file that git ignores", "notes/late.md"],
-      ["an edit to a file already copied", "notes/0.md"],
+      ["an edit to a file already copied", undefined],
     ] as const)
       test(`${what} during the copying keeps the folder after a ${way} merge`, async () => {
         await repository({ ".gitignore": "notes/\n", "b.txt": "before\n" })
@@ -1610,16 +1610,19 @@ describe("a merge that stops half-way", () => {
           way === "whole"
             ? mergeParallelWorkspace(record.id, true)
             : mergeParallelWorkspaceSelection(record.id, { files: ["b.txt"] })
-        const copied = () => {
+        // The first copy to appear: which of the files comes first is up to the disk.
+        const copied = async () => {
           const checkpoint = getParallelWorkspace(record.id)?.mergeCheckpointPath
-          return checkpoint ? join(checkpoint, "..", "left-behind", "notes", "0.md") : undefined
+          if (!checkpoint) return undefined
+          return (await readdir(join(checkpoint, "..", "left-behind", "notes")).catch(() => []))[0]
         }
-        while (!copied() || !(await exists(copied()!))) await Bun.sleep(1)
-        await writeFile(join(folder, path), "made or edited late\n")
+        while (!(await copied())) await Bun.sleep(1)
+        const late = path ?? join("notes", (await copied())!)
+        await writeFile(join(folder, late), "made or edited late\n")
         const merged = await merging
         expect(merged.mergeState).toBe("merged")
         expect(merged.finalSummary).toContain("made or edited in the agent's folder during the merge")
-        expect(await text(join(folder, path))).toBe("made or edited late\n")
+        expect(await text(join(folder, late))).toBe("made or edited late\n")
         expect(await text(join(sourcePath, "b.txt"))).toBe("agent\n")
         expect(listParallelWorkspaces().find((item) => item.id === record.id)?.folderKept).toBe(true)
       })
