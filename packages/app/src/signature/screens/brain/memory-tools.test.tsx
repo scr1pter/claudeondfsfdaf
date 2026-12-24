@@ -21,7 +21,11 @@ const browserStore = "solid-js/store/dist/store.js"
 const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
-const loaded: { tools?: typeof import("./memory-tools"); brain?: typeof import("./brain") } = {}
+const loaded: {
+  tools?: typeof import("./memory-tools")
+  model?: typeof import("./search-model")
+  brain?: typeof import("./brain")
+} = {}
 const engine: { memory: Record<string, unknown> } = { memory: {} }
 const cleanups: (() => void)[] = []
 // The whole page reads the learning settings; what they say does not matter here.
@@ -59,6 +63,7 @@ beforeAll(async () => {
   mock.module("@vectordevai/session-ui/markdown", () => ({ Markdown: () => null }))
   loaded.brain = await import("./brain")
   loaded.tools = await import("./memory-tools")
+  loaded.model = await import("./search-model")
 })
 beforeEach(() => {
   engine.memory = { settings }
@@ -221,4 +226,43 @@ test("the page is read again once the memory file is saved, and once it is erase
   button("Erase everything").click()
   await settle()
   expect(lists).toEqual(["- Use Bun", "- Use pnpm", ""])
+})
+
+test("a download of the search model that failed says why, until the next one starts", async () => {
+  const absent = {
+    state: "absent",
+    downloads: true,
+    options: [
+      {
+        id: "arctic-embed-xs-q8",
+        label: "Arctic Embed XS",
+        description: "Small and quick.",
+        owner: "Snowflake",
+        license: "Apache-2.0",
+        bytes: 24_000_000,
+        revision: "d8c86521",
+        sha256: "0".repeat(64),
+        source: "https://models.example.invalid",
+      },
+    ],
+  }
+  const model = { status: { ...absent, error: "Vector could not download the model: the host could not be reached" } }
+  engine.memory = {
+    settings,
+    model: {
+      get: async () => ({ data: model.status }),
+      update: async () => {
+        model.status = { ...absent, state: "downloading", error: "" }
+        return { data: model.status }
+      },
+    },
+  }
+  open(loaded.model!.SearchModel)
+  await settle()
+  expect(alert()).toBe(
+    "Vector could not download the model: the host could not be reached. Nothing was installed. You can try the download again.",
+  )
+  button("Download (24 MB)").click()
+  await settle()
+  expect(alert()).toBe("")
 })
