@@ -17,6 +17,18 @@ export const SCOPE_NOTES = [
   "Chats count against the per-run cap. Day and month totals include automations and parallel agents.",
 ]
 
+/** Commas between thousands, and nowhere else: 1,000 or 1,234,567.50. "0,500" is a half, so no zero comes first. */
+const THOUSANDS = /^\$?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/
+
+/** What a field says when `strayComma` turns its text down. */
+export const STRAY_COMMA = "Use a point for cents, as in 1.50, and commas only between thousands."
+
+/** A comma that does not separate thousands. The parsers drop every comma, so "0,50" would be read as 50. */
+export function strayComma(text: string) {
+  const typed = text.replace(/\s/g, "")
+  return typed.includes(",") && !THOUSANDS.test(typed)
+}
+
 // A blank field clears the limit. Anything else must be a positive dollar amount.
 export function parseUsd(text: string) {
   const trimmed = text.replace(/[$,\s]/g, "")
@@ -36,7 +48,7 @@ export function parseWarnAt(text: string) {
 }
 
 // `pendingWarnAt` is a Warn at typed while the column had no cap to store it on;
-// the first cap set afterwards takes it.
+// the first cap set afterwards takes it. A column with caps has its own, or none.
 export function withLimit(
   set: SpendLimitSet,
   key: LimitKey,
@@ -44,7 +56,7 @@ export function withLimit(
   pendingWarnAt?: number,
 ): SpendLimitSet {
   if (usd === undefined) return Object.fromEntries(Object.entries(set).filter((entry) => entry[0] !== key))
-  const warnAt = columnWarnAt(set) ?? pendingWarnAt
+  const warnAt = LIMIT_FIELDS.some((field) => set[field.key]) ? columnWarnAt(set) : pendingWarnAt
   return { ...set, [key]: warnAt === undefined ? { usd } : { usd, warnAt } }
 }
 
