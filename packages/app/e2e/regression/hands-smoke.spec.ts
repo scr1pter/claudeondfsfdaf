@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { openSettings, settingsRows } from "../utils/app"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -11,7 +12,7 @@ const directory = "C:/Vector/ComputerSmoke"
 const sessionID = "ses_computer_smoke"
 const project = { id: "project-computer-smoke", worktree: directory, vcs: "git", name: "Computer smoke" }
 
-async function openSettings(page: Page, script?: FakeComputerScript) {
+async function openFixture(page: Page, script?: FakeComputerScript) {
   const server = {
     directory,
     project,
@@ -44,10 +45,7 @@ async function openSettings(page: Page, script?: FakeComputerScript) {
   }, directory)
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, "Computer fixture")
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await expect(settings).toBeVisible()
-  return settings
+  return openSettings(page)
 }
 
 const granted: Computer.PermissionsView = {
@@ -71,7 +69,7 @@ const granted: Computer.PermissionsView = {
 
 test("the development computer fixture reaches Settings and accepts scripted state", async ({ page }) => {
   // Set up and granted, with main's live phase still off: the pill follows the phase main publishes next.
-  const settings = await openSettings(page, {
+  const settings = await openFixture(page, {
     prefs: { enabled: true, consentedAt: 1 },
     state: { phase: "off" },
     permissions: granted,
@@ -107,7 +105,7 @@ test("the development computer fixture reaches Settings and accepts scripted sta
 })
 
 test("an unsupported desktop keeps its Settings status visible", async ({ page }) => {
-  const settings = await openSettings(page, { supported: false })
+  const settings = await openFixture(page, { supported: false })
   await settings.getByRole("tab", { name: Hands.NAME, exact: true }).click()
   await expect(settings.locator("[data-computer-status]").getByRole("status")).toHaveText("Not available on Linux yet")
   // No controls without a computer to control.
@@ -119,8 +117,9 @@ test("an unsupported desktop keeps its Settings status visible", async ({ page }
 test("ordinary web sessions have no computer surface and an older engine has no capabilities route", async ({
   page,
 }) => {
-  const settings = await openSettings(page)
-  await expect(settings.getByRole("tab", { name: Hands.NAME, exact: true })).toHaveCount(0)
+  const settings = await openFixture(page)
+  await expect(settingsRows(settings)).not.toHaveCount(0)
+  await expect(settingsRows(settings, Hands.NAME).filter({ visible: true })).toHaveCount(0)
   expect(await page.evaluate(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)).toBe(false)
   expect(await page.evaluate(async () => (await fetch("/experimental/capabilities")).status)).toBe(404)
 })

@@ -176,7 +176,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       newDraft(
         draft: Omit<DraftTab, "type" | "draftID">,
         prompt?: string,
-        options?: { send?: boolean; replace?: boolean },
+        options?: { send?: boolean; replace?: boolean; mention?: "computer" },
       ) {
         const draftID = uuid()
         void startTransition(() => {
@@ -187,7 +187,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           )
           navigate(
             prompt
-              ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}`
+              ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}${options?.mention ? `&mention=${options.mention}` : ""}`
               : draftHref(draftID),
             { replace: options?.replace },
           )

@@ -9,7 +9,6 @@ import {
   createMemo,
   createSignal,
   createUniqueId,
-  For,
   Match,
   on,
   onCleanup,
@@ -30,6 +29,7 @@ import {
 import { remoteProblem, useRemote } from "@/components/settings-v2/use-remote"
 import type { RemotePlatform, RemoteStatus } from "@/context/platform"
 import { useFrameContext } from "../../frame/frame-context"
+import { Keyed } from "../../sidebar/tree/keyed"
 import {
   SettingsCard,
   SettingsCardRow,
@@ -92,6 +92,11 @@ function Sections(props: Shared) {
   const ctx = useFrameContext()
   const pairing = usePairing(props)
   const full = () => props.status.phones.length >= props.status.limit
+  const blocked = () => {
+    if (!props.status.enabled) return ctx.t("vxs.settings.remote.pair.off")
+    return full() ? ctx.t("vxs.settings.remote.pair.limit", { count: props.status.limit }) : undefined
+  }
+  const why = createUniqueId()
   const failed = () => {
     const current = props.status.pairing
     return current.state === "failed" ? current.message : undefined
@@ -145,15 +150,20 @@ function Sections(props: Shared) {
         <SettingsRow title={ctx.t("vxs.settings.remote.pair")} description={ctx.t("vxs.settings.remote.pair.text")}>
           <VxsButton
             ref={(element: HTMLButtonElement) => (pair = element)}
-            disabled={!props.status.enabled || full()}
+            disabled={Boolean(blocked())}
+            aria-describedby={blocked() ? why : undefined}
             aria-disabled={props.remote.busy() || undefined}
             onClick={() => void pairing.start()}
           >
             {ctx.t("vxs.settings.remote.pair")}
           </VxsButton>
         </SettingsRow>
-        <Show when={full()}>
-          <SettingsNote>{ctx.t("vxs.settings.remote.pair.limit", { count: props.status.limit })}</SettingsNote>
+        <Show when={blocked()}>
+          {(reason) => (
+            <div id={why}>
+              <SettingsNote>{reason()}</SettingsNote>
+            </div>
+          )}
         </Show>
         <Show when={!pairing.open() && failed()}>
           {(message) => (
@@ -210,33 +220,35 @@ function Phones(props: Shared) {
   }
   return (
     <SettingsCard label={ctx.t("vxs.settings.remote.phones")}>
-      <For each={props.status.phones}>
+      <Keyed each={props.status.phones} by={(phone) => phone.device}>
         {(phone) => (
           <SettingsCardRow
             glyph="device-phone"
-            title={phone.name}
+            title={phone().name}
             description={ctx.t("vxs.settings.remote.phones.line", {
-              state: state(phone),
-              date: pairedSince(phone.pairedAt),
+              state: state(phone()),
+              date: pairedSince(phone().pairedAt),
             })}
           >
             <VxsButton
               kind="ghost"
               size={24}
-              aria-label={ctx.t("vxs.settings.remote.phones.remove.named", { phone: phone.name })}
+              aria-label={ctx.t("vxs.settings.remote.phones.remove.named", { phone: phone().name })}
               aria-disabled={props.remote.busy() || undefined}
-              onClick={() =>
+              onClick={(event: MouseEvent) => {
+                // The next phone moves under the pointer: a double click must not remove it too.
+                if (event.detail > 1) return
                 void props.remote.act(
-                  () => props.bridge.unpair(phone.device),
-                  ctx.t("vxs.settings.remote.phones.removed", { phone: phone.name }),
+                  () => props.bridge.unpair(phone().device),
+                  ctx.t("vxs.settings.remote.phones.removed", { phone: phone().name }),
                 )
-              }
+              }}
             >
               {ctx.t("vxs.settings.remote.phones.remove")}
             </VxsButton>
           </SettingsCardRow>
         )}
-      </For>
+      </Keyed>
     </SettingsCard>
   )
 }
@@ -517,7 +529,11 @@ function PairDialog(props: Shared & { pairing: Pairing; opener: Accessor<HTMLBut
         </div>
       </VxsDialogBody>
       <VxsDialogFooter>
-        <VxsButton kind="ghost" onClick={() => void props.pairing.stop()}>
+        <VxsButton
+          kind="ghost"
+          aria-disabled={props.pairing.settling() || undefined}
+          onClick={() => void props.pairing.stop()}
+        >
           {ctx.t("vxs.settings.remote.cancel")}
         </VxsButton>
         <Show when={!underway() && !props.pairing.starting()}>
