@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { GitState } from "./git-state"
 import { Egress } from "./local-mode/egress"
+import { searchOutside } from "./util/outside-repository"
 import { WorkTree } from "./util/work-tree"
 
 /*
@@ -14,8 +15,8 @@ import { WorkTree } from "./util/work-tree"
  * git-crypt) go on working for the engine and for commands alike. What a mount cannot keep out is decided here, with
  * Vector Local on, for every git the engine starts but the unattended checkouts' (engine worktree/index.ts), which has
  * stricter rules of its own: settings read from another folder, a repository inside the repository, whose settings are
- * its own and may be a command's, and a repository made where Vector works after a command first ran there (`remember`).
- * Nothing changes with Vector Local off.
+ * its own and may be a command's, a repository made where Vector works after a command first ran there (`remember`), and
+ * a program git looks up by name in a PATH folder a command may write (`searching`). Nothing changes with Vector Local off.
  *
  * A command may still be running, so nothing here may rest on a look at the files alone: git gets what decides which
  * settings it reads as an argument or in its environment.
@@ -83,12 +84,25 @@ export function start(command: readonly string[], cwd: string, env: NodeJS.Proce
       ? making(command, cwd, env)
       : (refusal(subcommand, place?.folder, settings) ?? later(place?.at, settings))
   if (refused !== undefined) return { refused }
-  if (!place || !settings || !pins(place, settings)) return { refused, args: args(command), env }
+  const own = policy.enabled ? searching(command, cwd, env) : env
+  if (!place || !settings || !pins(place, settings)) return { refused, args: args(command), env: own }
   return {
     refused,
     args: args(command),
-    env: { ...env, GIT_COMMON_DIR: settings, ...(hooked(place.folder, settings, env) ? GitState.hooks(env) : {}) },
+    env: { ...own, GIT_COMMON_DIR: settings, ...(hooked(place.folder, settings, env) ? GitState.hooks(env) : {}) },
   }
+}
+
+// What git starts by name although no setting says so: its helpers (git-lfs, git-credential-*, git-remote-*), and the
+// programs it connects and signs with.
+const LOOKED_UP = /^(?:git|ssh|gpg)/i
+
+// `env` as git gets it: a PATH without the folders a command may write, in which git would look for the filters, helpers
+// and hooks' programs its settings name, and for ssh. The rest stay, so an installed git-lfs is found as before.
+function searching(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
+  const start = startOf(command.slice(0, subcommandAt(command)), cwd)
+  const own = searchOutside(env, cwd, LOOKED_UP, { installed: true })
+  return start === path.resolve(cwd) ? own : searchOutside(own, start, LOOKED_UP, { installed: true })
 }
 
 /**

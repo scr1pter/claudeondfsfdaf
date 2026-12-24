@@ -35,6 +35,9 @@ export function place(cwd: string, name: string) {
   return Buffer.concat([Buffer.from(`${cwd}/`), bytes])
 }
 
+/** What the commands of a plan get besides: `refused` and `unfiltered` read what git says in its own language. */
+export const LANGUAGE = { LANGUAGE: "en" }
+
 /**
  * Why staging failed although git says it did not, from what a command of the plan wrote to stderr: git leaves out a
  * name it does not store, such as `.GIT` or a link named `.gitmodules`, where `git add` stops.
@@ -43,6 +46,16 @@ export function refused(stderr: string) {
   const file = stderr.match(/^Ignoring path (.+)$/m)?.[1]
   if (file === undefined) return undefined
   return `Git does not store a file with the name ${file}, so nothing was committed. Rename the file, or add it to .gitignore, then try again.`
+}
+
+/**
+ * Why what is staged may not be committed, from the same: git did not find the program of a filter and took the file as
+ * it is, which it only refuses to do where the filter's settings say so. A shell git starts it through ends with 127.
+ */
+export function unfiltered(stderr: string) {
+  const filter = stderr.match(/^error: (?:cannot fork to run )?external filter '(.+)'(?: failed 127)?$/m)?.[1]
+  if (filter === undefined) return undefined
+  return `Git did not find the program of the filter "${filter}", so nothing was committed: the files would have gone in without it. While Vector Local is on, Vector's git takes no program from a folder a command may write, such as the project's .venv/bin or node_modules/.bin. Install the program outside the project, or commit from your own terminal.`
 }
 
 /**

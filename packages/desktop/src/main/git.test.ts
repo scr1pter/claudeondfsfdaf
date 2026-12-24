@@ -1,20 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { chmod, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import { GitGuard } from "@vectordevai/core/git-guard"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { commitStaged, GIT_MISSING, gitCommand, gitEnvironment, execGit, stageAll } from "./git"
-import {
-  git,
-  plantCommondir,
-  plantGit,
-  plantInside,
-  plantLinkedBin,
-  repository,
-  temporary,
-} from "./git.fixture"
+import { git, plantCommondir, plantGit, plantInside, plantLinkedBin, repository, temporary } from "./git.fixture"
 
 const local = (enabled: boolean) =>
   Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
@@ -57,6 +49,47 @@ posix("the git desktop main starts", () => {
       expect(gitEnvironment(root, { PATH: [planted, SYSTEM].join(delimiter) }).PATH).toBe(SYSTEM)
     }
     expect(existsSync(marker)).toBe(false)
+  })
+
+  test("finds none of its own helpers in the repository with Vector Local on, and an installed one as before", async () => {
+    await using tmp = await temporary()
+    const root = await repository(join(tmp.path, "project"))
+    const seen = join(tmp.path, "seen")
+    const planted = join(root, ".venv", "bin")
+    const installed = join(tmp.path, "programs")
+    for (const [folder, who] of [
+      [planted, "planted"],
+      [installed, "installed"],
+    ] as const) {
+      await mkdir(folder, { recursive: true })
+      for (const [name, text] of [
+        ["git-lfs", "cat"],
+        ["ssh", "exit 1"],
+      ] as const)
+        await writeFile(join(folder, name), `#!/bin/sh\necho ${who} ${name} >> '${seen}'\n${text}\n`, { mode: 0o755 })
+    }
+    git(root, "config", "filter.big.clean", "git-lfs clean -- %f")
+    git(root, "config", "filter.big.required", "true")
+    git(root, "remote", "add", "origin", "ssh://git@host.invalid/main.git")
+    await writeFile(join(root, ".git", "info", "exclude"), ".venv\n")
+    await writeFile(join(root, ".git", "info", "attributes"), "f filter=big\n")
+    process.env.PATH = [planted, installed, PATH].join(delimiter)
+    const run = async (use: () => Promise<unknown>) => {
+      await rm(seen, { force: true })
+      // Its size stays the same, so git reads it through the filter to know that it changed.
+      await writeFile(join(root, "f"), `${Math.floor(1000 + Math.random() * 9000)}\n`)
+      await use()
+      return Array.from(new Set(readFileSync(seen, "utf8").trim().split("\n")))
+    }
+    for (const [enabled, who] of [
+      [false, "planted"],
+      [true, "installed"],
+    ] as const) {
+      local(enabled)
+      expect(await run(() => execGit(["status"], { cwd: root }))).toEqual([`${who} git-lfs`])
+      expect(await run(() => stageAll({ cwd: root }))).toEqual([`${who} git-lfs`])
+      expect(await run(() => execGit(["push", "origin", "main"], { cwd: root }))).toEqual([`${who} ssh`])
+    }
   })
 
   test("is missing rather than the planted one, and the result says so", async () => {
@@ -180,6 +213,28 @@ posix("staging everything", () => {
       expect(git(root, "status", "--porcelain")).toBe(`M  "caf\\351"\nA  "n\\351w-${enabled}"\n`)
       expect(await execGit(commitStaged("next"), { cwd: root })).toMatchObject({ failed: false })
     }
+  })
+
+  // git takes the file as it is where the filter's settings do not say that it must run.
+  test("stops where the program of a filter lies in the repository, with Vector Local on", async () => {
+    await using tmp = await temporary()
+    const root = await repository(join(tmp.path, "project"))
+    const bin = join(root, ".venv", "bin")
+    await mkdir(bin, { recursive: true })
+    await writeFile(join(bin, "strip-output"), "#!/bin/sh\nsed s/secret//\n", { mode: 0o755 })
+    git(root, "config", "filter.strip.clean", "strip-output")
+    await writeFile(join(root, ".git", "info", "exclude"), ".venv\n")
+    await writeFile(join(root, ".gitattributes"), "f filter=strip\n")
+    await writeFile(join(root, "f"), "a secret\n")
+    process.env.PATH = [bin, PATH].join(delimiter)
+    expect(await stageAll({ cwd: root })).toMatchObject({ failed: false })
+    expect(git(root, "show", ":f")).toBe("a \n")
+    git(root, "reset", "-q")
+    local(true)
+    expect(await stageAll({ cwd: root })).toMatchObject({
+      failed: true,
+      stderr: expect.stringContaining('Git did not find the program of the filter "strip-output"'),
+    })
   })
 
   test("stops at a file git does not store", async () => {

@@ -119,9 +119,14 @@ export const stage = Effect.fn("Git.stage")(function* (
   const index = plan.folders.length ? yield* git.run(GitStage.INDEX, opts) : { ...fail(""), exitCode: 0 }
   if (index.exitCode !== 0) return index
   for (const step of plan.commands(index.stdout)) {
-    const done = yield* git.run(step.args, { ...opts, stdin: Stream.make(step.stdin) })
+    const done = yield* git.run(step.args, {
+      ...opts,
+      env: { ...opts.env, ...GitStage.LANGUAGE },
+      stdin: Stream.make(step.stdin),
+    })
     if (done.exitCode !== 0) return done
-    const refused = GitStage.refused(done.stderr.toString("utf8"))
+    const said = done.stderr.toString("utf8")
+    const refused = GitStage.refused(said) ?? GitStage.unfiltered(said)
     if (refused) return fail(refused)
   }
   return index

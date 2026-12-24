@@ -5,7 +5,7 @@ import { GitStage } from "@vectordevai/core/git-stage"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { OpenFolders } from "@vectordevai/core/open-folders"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
-import { outsidePath } from "@vectordevai/core/util/outside-repository"
+import { searchOutside } from "@vectordevai/core/util/outside-repository"
 import { policyNow } from "./local-policy"
 
 /*
@@ -127,8 +127,9 @@ export async function stageAll(options: Omit<GitOptions, "input">): Promise<GitR
     async (before, step) => {
       const result = await before
       if (result.failed) return result
-      const done = await execGit(step.args, { ...at, input: step.stdin })
-      const refused = done.failed ? undefined : GitStage.refused(done.stderr)
+      const env = { ...(at.env ?? untrustedChildEnvironment()), ...GitStage.LANGUAGE }
+      const done = await execGit(step.args, { ...at, env, input: step.stdin })
+      const refused = done.failed ? undefined : (GitStage.refused(done.stderr) ?? GitStage.unfiltered(done.stderr))
       return refused ? { ...done, stderr: refused, failed: true } : done
     },
     Promise.resolve({ stdout: "", stderr: "", failed: false, code: 0 }),
@@ -163,14 +164,7 @@ export function commitStaged(message: string) {
  * other program it starts is one an agent left, also while it runs.
  */
 export function outsideEnvironment(project: string | undefined, env: NodeJS.ProcessEnv) {
-  return {
-    ...env,
-    ...Object.fromEntries(
-      Object.entries(env)
-        .filter(([name]) => name.toUpperCase() === "PATH")
-        .map(([name, value]) => [name, outsidePath(value ?? "", project, GIT_NAMES)]),
-    ),
-  }
+  return searchOutside(env, project, GIT_NAMES)
 }
 
 const GIT_NAMES = process.platform === "win32" ? ["git.com", "git.exe", "git.bat", "git.cmd"] : ["git"]

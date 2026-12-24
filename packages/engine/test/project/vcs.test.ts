@@ -539,6 +539,25 @@ describe("Vcs commit", () => {
     )
 
   it.instance(
+    "commit() under Vector Local stops where it would take a file without its filter",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const test = yield* TestInstance
+        yield* git(test.directory, ["config", "filter.strip.clean", "strip-output"])
+        yield* write(path.join(test.directory, ".gitattributes"), "f filter=strip\n")
+        yield* write(path.join(test.directory, "f"), "a secret\n")
+        const before = yield* output(test.directory, ["rev-parse", "HEAD"])
+        Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+        const vcs = yield* init()
+        const refused = yield* vcs.commit({ message: "all" }).pipe(Effect.flip)
+        expect(refused.message).toStartWith('Git did not find the program of the filter "strip-output"')
+        expect(yield* output(test.directory, ["rev-parse", "HEAD"])).toBe(before)
+      }),
+    { git: true },
+  )
+
+  it.instance(
     "commit() under Vector Local takes the commit a submodule is at and runs nothing in it",
     () =>
       Effect.gen(function* () {

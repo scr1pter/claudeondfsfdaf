@@ -132,3 +132,29 @@ test.skipIf(process.platform === "win32")("a name git does not store is told fro
   const fine = await $`git update-index --add -z --stdin < ${Buffer.from("x\0")}`.cwd(tmp.path).quiet()
   expect(GitStage.refused(fine.stderr.toString())).toBeUndefined()
 })
+
+test.skipIf(process.platform === "win32")(
+  "a file staged without its filter is told from one that needed none",
+  async () => {
+    await using tmp = await tmpdir()
+    await $`git init -q ${tmp.path}`.quiet()
+    await fs.writeFile(path.join(tmp.path, ".gitattributes"), "x filter=gone\n")
+    for (const name of ["x", "y"]) await fs.writeFile(path.join(tmp.path, name), "x\n")
+    const ran = async (name: string) =>
+      (
+        await $`git update-index --add -z --stdin < ${Buffer.from(`${name}\0`)}`
+          .cwd(tmp.path)
+          .env({ ...process.env, ...GitStage.LANGUAGE })
+          .quiet()
+      ).stderr.toString()
+    expect(GitStage.unfiltered(await ran("y"))).toBeUndefined()
+    // git starts the first through a shell and the second itself.
+    for (const program of ["no-such-program --it", "no-such-program"]) {
+      await $`git config filter.gone.clean ${program}`.cwd(tmp.path).quiet()
+      expect(GitStage.unfiltered(await ran("x"))).toStartWith(`Git did not find the program of the filter "${program}"`)
+    }
+    // A filter that fails for a reason of its own is the owner's to judge, as before.
+    await $`git config filter.gone.clean "exit 3"`.cwd(tmp.path).quiet()
+    expect(GitStage.unfiltered(await ran("x"))).toBeUndefined()
+  },
+)

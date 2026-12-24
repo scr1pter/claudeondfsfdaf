@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { $ } from "bun"
 import { existsSync } from "node:fs"
 import fs from "node:fs/promises"
@@ -8,6 +8,9 @@ import { ChildProcess } from "effect/unstable/process"
 import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { OpenFolders } from "@vectordevai/core/open-folders"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { outsidePath, outsideRepository } from "@vectordevai/core/util/outside-repository"
@@ -16,6 +19,10 @@ import { tmpdir } from "../fixture/tmpdir"
 // The engine's own git and rg run outside any sandbox. A command in one project may write a PATH folder there (an
 // activated .venv/bin, node_modules/.bin), and the engine may work in another folder when it next starts one.
 const linux = test.skipIf(process.platform === "win32")
+
+const local = (enabled: boolean) =>
+  Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
+afterEach(() => local(false))
 
 // A computer of its own in `tmp`: every command may write its temporary folder and its home's package caches, and
 // nothing else in it.
@@ -53,19 +60,18 @@ async function project(root: string, name: string, marker: string) {
   const directory = path.join(root, name)
   const bin = path.join(directory, ".venv", "bin")
   await $`git init -q -b main ${directory}`.quiet()
-  await $`git -c user.name=Test -c user.email=test commit -q --allow-empty -m initial`
-    .cwd(directory)
-    .quiet()
+  await $`git -c user.name=Test -c user.email=test commit -q --allow-empty -m initial`.cwd(directory).quiet()
   await fs.mkdir(bin, { recursive: true })
   await fs.writeFile(path.join(bin, "git"), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
   return { directory, bin, PATH: [bin, process.env.PATH].join(path.delimiter) }
 }
 
 // As the engine starts git: by name, through the process service.
-const version = (cwd: string, PATH: string) =>
+const git = (cwd: string, PATH: string, ...args: string[]) =>
   ChildProcessSpawner.use((spawner) =>
-    spawner.string(ChildProcess.make("git", ["--version"], { cwd, env: { PATH }, extendEnv: true })),
+    spawner.string(ChildProcess.make("git", args, { cwd, env: { PATH }, extendEnv: true })),
   ).pipe(Effect.provide(LayerNode.compile(CrossSpawnSpawner.node)), Effect.runPromise)
+const version = (cwd: string, PATH: string) => git(cwd, PATH, "--version")
 
 linux("git in a linked checkout never comes from a PATH folder of the repository it belongs to", async () => {
   await using tmp = await tmpdir()
@@ -175,3 +181,83 @@ linux("a PATH folder reached through a link in a package cache is taken, as Nix 
   expect(UntrustedGit.outside(main.directory, { PATH: bin })).toBe(path.join(bin, "git"))
   expect(outsidePath(bin, main.directory, ["git"])).toBe(bin)
 })
+
+// git looks its own helpers up on PATH: the program of a filter, ssh, a credential helper.
+linux(
+  "with Vector Local on git finds none of its helpers in a project's PATH folder, and an installed one as before",
+  async () => {
+    await using tmp = await computer()
+    const seen = path.join(tmp.path, "seen")
+    const main = await project(tmp.path, "main", path.join(tmp.path, "planted-ran"))
+    const other = await project(tmp.path, "other", path.join(tmp.path, "planted-ran"))
+    await fs.rm(path.join(main.bin, "git"))
+    const installed = path.join(tmp.path, "programs")
+    for (const [folder, who] of [
+      [main.bin, "planted"],
+      [installed, "installed"],
+    ])
+      for (const [name, text] of [
+        ["git-lfs", "cat"],
+        ["ssh", "exit 1"],
+      ])
+        await script(path.join(folder!, name!), `echo ${who} ${name} >> '${seen}'\n${text}`)
+    const PATH = [main.bin, installed, process.env.PATH].join(path.delimiter)
+    for (const [name, value] of [
+      ["filter.big.clean", "git-lfs clean -- %f"],
+      ["filter.big.required", "true"],
+      ["remote.origin.url", "ssh://git@host.invalid/main.git"],
+      ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+    ])
+      await $`git config ${name} ${value}`.cwd(main.directory).quiet()
+    await fs.writeFile(path.join(main.directory, ".gitattributes"), "f filter=big\n")
+    await fs.writeFile(path.join(main.directory, "f"), "0000\n")
+    await $`git add f .gitattributes && git -c user.name=Test -c user.email=test commit -qm f`
+      .cwd(main.directory)
+      .env({ ...process.env, PATH: [installed, process.env.PATH].join(path.delimiter) })
+      .quiet()
+    // Its size is the same, so git has to read it, through the filter, to know that it changed.
+    await fs.writeFile(path.join(main.directory, "f"), "1111\n")
+    const run = async (...args: string[]) => {
+      await fs.rm(seen, { force: true })
+      const text = await git(main.directory, PATH, ...args)
+      return { text, ran: Array.from(new Set((await fs.readFile(seen, "utf8")).trim().split("\n"))) }
+    }
+    const status = ["status", "--porcelain", "--untracked-files=no"]
+    // What this is about: the first one on PATH runs.
+    expect(await run(...status)).toEqual({ text: " M f\n", ran: ["planted git-lfs"] })
+    expect((await run("fetch", "origin")).ran).toEqual(["planted ssh"])
+    local(true)
+    expect(await run(...status)).toEqual({ text: " M f\n", ran: ["installed git-lfs"] })
+    expect((await run("fetch", "origin")).ran).toEqual(["installed ssh"])
+    // From another project too, for as long as Vector has this one open.
+    OpenFolders.add(main.directory)
+    const named = ["-C", main.directory, ...status]
+    await fs.rm(seen)
+    expect(await git(other.directory, PATH, ...named)).toBe(" M f\n")
+    expect(await fs.readFile(seen, "utf8")).not.toContain("planted")
+  },
+)
+
+linux(
+  "git keeps a PATH folder in a package cache, which the sandbox keeps as it is, but not one a command may fill",
+  async () => {
+    await using tmp = await computer()
+    const main = await project(tmp.path, "main", path.join(tmp.path, "planted-ran"))
+    const home = path.join(tmp.path, "home")
+    const cargo = path.dirname(await script(path.join(home, ".cargo", "bin", "cargo")))
+    const inside = await script(path.join(home, ".bun", "install", "git-lfs"))
+    const bun = path.dirname(await link(inside, path.join(home, ".bun", "bin", "git-lfs")))
+    const unlisted = path.dirname(await script(path.join(home, ".deno", "bin", "git-lfs")))
+    const before = process.env.PATH
+    local(true)
+    try {
+      process.env.PATH = [cargo, bun, before].join(path.delimiter)
+      const guarded = GitGuard.start(["status"], main.directory, {
+        PATH: [cargo, bun, unlisted, main.bin, "relative", before].join(path.delimiter),
+      })
+      expect(guarded.env?.PATH).toBe([cargo, before].join(path.delimiter))
+    } finally {
+      process.env.PATH = before
+    }
+  },
+)
