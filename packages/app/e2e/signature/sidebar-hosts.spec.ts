@@ -184,6 +184,39 @@ test("its rows follow its events", async ({ page, box }) => {
   await expect(row(page, box.name, /^Sign the nightly build/)).toHaveCount(0)
 })
 
+test("an archived session is listed there while it works or waits, and its helpers leave with it", async ({
+  page,
+  box,
+}) => {
+  const shelve = (item: ReturnType<typeof session>) => ({ ...item, time: { ...item.time, archived: Date.now() } })
+  const works = shelve(session("ses_run", "Build the installer"))
+  box.sessions = [
+    nightly(),
+    works,
+    shelve(session("ses_ask", "Sign the disk image")),
+    shelve(session("ses_idle", "Idle")),
+  ]
+  box.status = { ses_run: { type: "busy" } }
+  box.permissions = [ask]
+  await open(page, [box])
+  await expect(row(page, box.name, "Build the installer, Running, Archived")).toBeVisible()
+  await expect(row(page, box.name, /^Sign the disk image, Needs you.*, Archived$/)).toBeVisible()
+  await expect(row(page, box.name, /^Idle/)).toHaveCount(0)
+  const helper = { ...session("ses_help", "Check the icons", 0), parentID: "ses_run" }
+  const tell = (status: "busy" | "idle", sessionID: string) =>
+    box.emit("session.status", { sessionID, status: { type: status } })
+  tell("busy", helper.id)
+  box.emit("session.created", { sessionID: helper.id, info: helper })
+  await expect(row(page, box.name, "Check the icons, Running")).toBeVisible()
+  tell("idle", helper.id)
+  await expect(row(page, box.name, /^Check the icons/)).toHaveCount(0)
+  tell("idle", works.id)
+  await expect(row(page, box.name, /^Build the installer/)).toHaveCount(0)
+  tell("busy", works.id)
+  await expect(row(page, box.name, "Build the installer, Running, Archived")).toBeVisible()
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+})
+
 test("what happens while a server is read is not undone by its older answers", async ({ page, box }) => {
   box.sessions = [nightly(), session("ses_ask", "Sign the disk image")]
   box.status = { ses_box: { type: "busy" }, ses_ask: { type: "busy" } }
