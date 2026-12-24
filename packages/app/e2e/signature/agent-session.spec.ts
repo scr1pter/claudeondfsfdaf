@@ -26,6 +26,7 @@ type More = {
   /** Another address than the link with the task in it. */
   path?: string
   route?: (page: Page) => Promise<unknown>
+  settings?: Record<string, unknown>
 }
 
 async function open(page: Page, options: AgentSessionOptions = {}, more: More = {}) {
@@ -40,6 +41,7 @@ async function open(page: Page, options: AgentSessionOptions = {}, more: More = 
   )
   await seedSignature(page, {
     on: more.on,
+    settings: more.settings,
     storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: more.side ?? 383 }) },
   })
   await more.route?.(page)
@@ -354,6 +356,21 @@ test("the header opens every pane, by button, menu and key", async ({ page }) =>
 
   await tool(page, "tasks").click()
   await expect(page.locator("#vector-bg-tasks")).toBeVisible()
+})
+
+test("the Panels menu shows the recorded shortcuts, and Browser has the key it has in a chat", async ({ page }) => {
+  await open(page, {}, { settings: { keybinds: { "review.toggle": "ctrl+shift+7", "panels.toggle": "none" } } })
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await tool(page, "panels").click()
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const key = (name: string) => menu.getByRole("menuitemradio", { name }).locator('[data-part="key"]')
+  await expect(key("Changes")).toHaveText(/7$/)
+  await expect(key("Browser")).toHaveText(mac ? "⌥⌘2" : "Ctrl+Shift+2")
+  await expect(menu.getByRole("menuitem").last()).toHaveText("Show side panel")
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await page.keyboard.press(mac ? "Meta+Alt+2" : "Control+Shift+2")
+  await expect(pane(page)).toHaveAttribute("data-pane", "browser")
 })
 
 test("More options opens Run details and refreshes; the ring opens the context", async ({ page }) => {
