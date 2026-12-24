@@ -2220,6 +2220,53 @@ it.effect("taking the consent back also withdraws an automatic copy that never w
   }),
 )
 
+it.effect("taking the consent back leaves a public automatic copy as it is, with nothing added later", () =>
+  Effect.gen(function* () {
+    const session = yield* setup
+    const service = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    // The person asked for this one themselves, with its future updates.
+    yield* service.publish({ ...publish(session.sessionID), remember: true })
+    const automatic = yield* setup
+    const info = yield* service.auto(automatic)
+    expect(info?.updates).toBe(true)
+    const underway = yield* setup
+    yield* service.auto(underway)
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    remote.state.updateStarted = started.resolve
+    remote.state.holdUpdate = release.promise
+    yield* edit(underway.sessionID, "Written before")
+    const sending = yield* service.flush(underway.sessionID).pipe(Effect.forkChild)
+    yield* Effect.promise(() => started.promise)
+
+    expect(yield* service.stopAutomatic()).toEqual({ agreed: false })
+    release.resolve()
+    // An update on its way when the consent is taken back does not switch the later ones on again.
+    expect((yield* Fiber.join(sending)).updates).toBe(false)
+    const shown = yield* db
+      .select()
+      .from(SessionTable)
+      .where(eq(SessionTable.id, automatic.sessionID))
+      .get()
+      .pipe(Effect.orDie)
+    expect(shown?.share_info).toMatchObject({ id: info!.id, updates: false })
+
+    yield* edit(automatic.sessionID, "Written after")
+    yield* edit(underway.sessionID, "Written after")
+    yield* edit(session.sessionID, "Asked for")
+    yield* adjust("1 second")
+    yield* until(Effect.sync(() => JSON.stringify(remote.requests).includes("Asked for")))
+    yield* service.flush(automatic.sessionID)
+    yield* service.flush(underway.sessionID)
+    expect(JSON.stringify(remote.requests)).not.toContain("Written after")
+    expect(remote.snapshots.size).toBe(3)
+    yield* service.unshare(automatic.sessionID)
+    expect(remote.snapshots.has(info!.id)).toBe(false)
+  }),
+)
+
 restarted.effect("an automatic copy withdrawn with the consent is not published at the next start", () =>
   Effect.gen(function* () {
     const session = yield* setup

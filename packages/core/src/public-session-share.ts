@@ -35,8 +35,8 @@ export interface Interface extends SessionArchive.Interface {
   /** Whether the signed-in account agreed to `auto`. */
   readonly automatic: () => Effect.Effect<PublicSession.Automatic>
   /**
-   * Takes that consent back. Copies that are public already stay until they are removed; an automatic copy that never
-   * went through is withdrawn.
+   * Takes that consent back. Copies that are public already stay until they are removed, and the automatic ones no
+   * longer follow their conversations; an automatic copy that never went through is withdrawn.
    */
   readonly stopAutomatic: () => Effect.Effect<PublicSession.Automatic, PublicSession.Error>
   readonly read: (url: string) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
@@ -185,8 +185,6 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           )
           .pipe(Effect.mapError(unavailable))
       const persist = (row: typeof PublicSessionShareTable.$inferSelect, answer: PublicSession.Info, hash: string) => {
-        // Only the person's own consent makes a share follow the conversation, never the service's answer.
-        const value = { ...answer, updates: row.updates && answer.updates }
         return db
           .transaction(
             () =>
@@ -204,6 +202,9 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
                   .get()
                   .pipe(Effect.orDie)
                 if (!current) return yield* conflict()
+                // Only the person's own consent makes a share follow the conversation, never the service's answer, and
+                // they may have taken it back while the request was under way.
+                const value = { ...answer, updates: current.updates && answer.updates }
                 const updated = yield* db
                   .update(PublicSessionShareTable)
                   .set({
@@ -700,19 +701,28 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
                       .where(eq(PublicSessionConsentTable.owner, auth.owner))
                       .run()
                       .pipe(Effect.orDie)
+                    // One whose origin is not recorded may be automatic.
+                    const automatic = and(
+                      eq(PublicSessionShareTable.owner, auth.owner),
+                      eq(PublicSessionShareTable.updates, true),
+                      or(eq(PublicSessionShareTable.automatic, true), isNull(PublicSessionShareTable.automatic)),
+                    )
+                    const kept = yield* db
+                      .update(PublicSessionShareTable)
+                      .set({ updates: false, dirty: false })
+                      .where(and(automatic, eq(PublicSessionShareTable.state, "active")))
+                      .returning()
+                      .all()
+                      .pipe(Effect.orDie)
+                    yield* Effect.forEach(kept, (row) => changed(SessionSchema.ID.make(row.session_id), info(row)), {
+                      discard: true,
+                    })
                     // An attempt the service never confirmed has shown no link: nobody would know what it publishes
-                    // later. One whose origin is not recorded may be automatic.
+                    // later.
                     return yield* db
                       .update(PublicSessionShareTable)
                       .set({ state: "deleting", automatic: true })
-                      .where(
-                        and(
-                          eq(PublicSessionShareTable.owner, auth.owner),
-                          eq(PublicSessionShareTable.state, "creating"),
-                          eq(PublicSessionShareTable.updates, true),
-                          or(eq(PublicSessionShareTable.automatic, true), isNull(PublicSessionShareTable.automatic)),
-                        ),
-                      )
+                      .where(and(automatic, eq(PublicSessionShareTable.state, "creating")))
                       .returning()
                       .all()
                       .pipe(Effect.orDie)
