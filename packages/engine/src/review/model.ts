@@ -23,6 +23,7 @@ import { labName } from "@vectordevai/core/model-lab"
 import { labOfModel } from "@vectordevai/core/review/second-lab"
 import { ReviewAuthor } from "./author"
 import { ReviewRoutes } from "./route"
+import { ZdrLog } from "@/zdr/log"
 
 export interface ResolvedModel {
   providerID: ProviderV2.ID
@@ -158,6 +159,7 @@ const configured = Effect.fn("ReviewModel.configured")(function* (input: Resolve
   const early = route ? ReviewRoutes.modelRefusal(ref, route) : undefined
   if (early) return yield* refused(early)
   const model = yield* provider.getModel(ref.providerID, ref.modelID).pipe(
+    Effect.tapError(ZdrLog.notOffered(provider)),
     Effect.catch((error) =>
       Effect.gen(function* () {
         // Zero data retention or Vector Local keeps the model off: say why, rather than asking for a key.

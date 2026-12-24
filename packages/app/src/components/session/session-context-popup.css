@@ -1,0 +1,32 @@
+/* The context pop-up's surface. What is inside it is session-context-card.css. */
+
+.vector-context-popup {
+  /* Over the editor, which covers the session at 140, and under its own menu (150), the launchers and the dialogs. */
+  z-index: 145;
+  display: flex;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(620px, var(--kb-popper-content-available-height, calc(100dvh - 32px)));
+  flex-direction: column;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--vx-line-strong);
+  border-radius: 12px;
+  background: var(--vx-surface-raised);
+  box-shadow: var(--vx-shadow-float);
+  outline: none;
+  animation: vector-context-popup-in 120ms var(--vx-ease);
+}
+
+@keyframes vector-context-popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vector-context-popup {
+    animation: none;
+  }
+}

@@ -1,0 +1,44 @@
+export * as PermissionMode from "./permission-mode"
+
+import { Schema } from "effect"
+
+/**
+ * The mode of the message box a conversation runs in, as the engine keeps it in the session's metadata. "manual" asks
+ * before every change to a file and every command; "full" is Full access. A session with no mark, its own or one above
+ * it, never had a person at a message box: its rules alone decide, as they always did.
+ */
+export const KEY = "vector.mode"
+
+export const Mode = Schema.Literals(["manual", "full"])
+export type Mode = typeof Mode.Type
+
+/** `by` is the SHA-256 of the key of the window that set Manual: only that window can loosen it. */
+const Mark = Schema.Struct({ mode: Mode, by: Schema.String })
+export type Mark = typeof Mark.Type
+
+/** A mark nobody can read is Manual, and nobody's to loosen. */
+export const LOCKED: Mark = { mode: "manual", by: "" }
+
+const decode = Schema.decodeUnknownOption(Mark)
+
+export type Node = {
+  readonly metadata?: Readonly<Record<string, unknown>> | null
+  readonly internal?: string | null
+}
+
+export function read(node: Node | undefined): Mark | undefined {
+  const value = node?.metadata?.[KEY]
+  if (value === undefined) return undefined
+  const mark = decode(value)
+  return mark._tag === "Some" ? mark.value : LOCKED
+}
+
+/** Whether the sessions above this one no longer matter: it has its own mark, or it is one of Vector's own runs. */
+export function decides(node: Node) {
+  return read(node) !== undefined || (node.internal ?? undefined) !== undefined
+}
+
+/** The mode of a session, from itself and the sessions above it, nearest first. */
+export function of(lineage: readonly Node[]) {
+  return read(lineage.find(decides))
+}

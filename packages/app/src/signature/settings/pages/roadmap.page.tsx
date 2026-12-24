@@ -234,5 +234,9 @@ function RoadmapPage() {
 export default defineSettingsPage({
   ...settingsEntry("roadmap"),
   component: RoadmapPage,
-  search: [{ section: "vxs.settings.roadmap.ballot", keywords: ["vote", "ballot", "nominate", "features"] }],
+  search: [
+    { section: "vxs.settings.roadmap.ballot", keywords: ["vote", "features"] },
+    { section: "vxs.settings.roadmap.results", keywords: ["votes", "winner"] },
+    { section: "vxs.settings.roadmap.nominate", keywords: ["idea", "suggest", "request"] },
+  ],
 })

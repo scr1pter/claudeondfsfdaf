@@ -7,6 +7,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   pickOption,
   restartEngine,
@@ -38,6 +39,7 @@ const panelOf = (page: Page) => page.getByRole("region", { name: "Terminal", exa
 async function startSession(page: Page, model: ModelServer) {
   await model.queue({ text: "Ready." })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Get ready")
   await waitForReply(page, "Ready.")
 }
@@ -88,7 +90,8 @@ test("the terminal panel runs what the user types, and its tabs open, rename and
     .getByRole("tab", { name: /Terminal 2/ })
     .getByText("Terminal 2")
     .dblclick()
-  const input = panel.locator('[data-slot="tabs-trigger-wrapper"] input[type="text"]')
+  // The name's field covers the tab, beside the wrapper that holds the tab's button.
+  const input = panel.locator('input[type="text"]')
   await expect(input).toBeFocused()
   await input.fill("Logs")
   await input.press("Enter")

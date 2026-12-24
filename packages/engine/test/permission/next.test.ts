@@ -718,6 +718,32 @@ it.instance(
 )
 
 it.instance(
+  "ask - a denied site does not name the sites the person allowed",
+  () =>
+    Effect.gen(function* () {
+      const err = yield* fail(
+        ask({
+          sessionID: SessionID.make("session_test"),
+          permission: "browser_interact",
+          patterns: ["https://blocked.test"],
+          metadata: {},
+          always: [],
+          ruleset: [
+            { permission: "browser_interact", pattern: "https://imported.test", action: "allow" },
+            { permission: "browser_*", pattern: "https://*.imported.test", action: "allow" },
+            { permission: "*", pattern: "*imported.test*", action: "allow" },
+            { permission: "browser_interact", pattern: "https://blocked.test", action: "deny" },
+          ],
+        }),
+      )
+      expect((err as PermissionV1.DeniedError).message).toBe(
+        'A permission rule denies browser_interact "https://blocked.test". Do not retry it.',
+      )
+    }),
+  { git: true },
+)
+
+it.instance(
   "ask - stays pending when action is ask",
   () =>
     Effect.gen(function* () {

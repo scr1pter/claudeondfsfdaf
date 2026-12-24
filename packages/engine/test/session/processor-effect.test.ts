@@ -2318,6 +2318,41 @@ it.live("session admission refusal stops before the provider without a retryable
   ),
 )
 
+it.live("session admission that is not decided yet is asked again, and sends nothing before that", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { session } = yield* boot()
+        yield* llm.push(reply().text("admitted").usage({ input: 10, output: 1 }).stop())
+        const chat = yield* session.create({})
+        const turn = yield* admissionTurn(dir, chat.id)
+        const waiting = yield* Deferred.make<void>()
+        const decided = yield* Deferred.make<void>()
+        const order: string[] = []
+        const fiber = yield* turn.run.pipe(
+          Effect.provideService(SessionAdmission.Current, {
+            sessionID: chat.id,
+            admit: () => {
+              order.push("admit")
+              if (order.length === 1)
+                return Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(decided)))
+              return { settle: () => order.push("settle") }
+            },
+          }),
+          Effect.forkChild,
+        )
+        yield* Deferred.await(waiting)
+        expect(yield* llm.calls).toBe(0)
+        yield* Deferred.succeed(decided, undefined)
+        expect(yield* Fiber.join(fiber)).toBe("continue")
+        expect(order).toEqual(["admit", "admit", "settle"])
+        expect(yield* llm.calls).toBe(1)
+        expect(turn.handle.message.error).toBeUndefined()
+      }),
+    { trusted: true, config: (url) => providerCfg(url) },
+  ),
+)
+
 it.live("session admission settles a failed attempt before retry and disables hidden SDK retries", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>

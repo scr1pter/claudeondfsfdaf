@@ -64,6 +64,14 @@ const hostile = [
     name: "a style behind another attribute's quotes",
     text: `START\n\n<div title='style=' color:red style="columns:1px 9999;height:1px" x=''>${"a ".repeat(20_000)}</div>`,
   },
+  {
+    name: "code behind a link's name that goes over its fence",
+    text: `START\n\n[a\n\`\`\`\nx]: b\nq [${"``` ".repeat(24)}`,
+  },
+  {
+    name: "a short table with many columns",
+    text: `START\n\n${"|a".repeat(130)}|\n${"|-".repeat(130)}|\n${"a\n".repeat(1_480)}`,
+  },
   { name: "a fence with a line separator behind it", text: `START [a\n\`\`\`\u2028${"``` ".repeat(24)}` },
   { name: "nested items on one line", text: `START\n\n${"+\t".repeat(31_500)}` },
   {

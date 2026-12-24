@@ -44,6 +44,7 @@ import { Effect, Context, Layer, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrLog } from "@/zdr/log"
 import * as Option from "effect/Option"
 import { AbsolutePath, type DeepMutable } from "@vectordevai/core/schema"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -1129,7 +1130,9 @@ const layer = Layer.effect(
               contextTokens: Token.estimate(`${PROMPT_GENERATE}\n${input.description}`),
             })
           : named
-        const resolved = yield* provider.getModel(model.providerID, model.modelID)
+        const resolved = yield* provider
+          .getModel(model.providerID, model.modelID)
+          .pipe(Effect.tapError(ZdrLog.notOffered(provider)))
         const language = yield* provider.getLanguage(resolved)
         // The OpenTelemetry tracer package loads only when the experimental exporter is configured.
         const tracer = yield* Effect.gen(function* () {

@@ -358,7 +358,7 @@ export function SignaturePanelStrip(props: {
             active={props.active}
             session={props.session}
             onPick={props.onPick}
-            onToggle={() => handFocus(props.onTogglePanel, AFTER_CLOSE)}
+            onToggle={() => handFocus(props.onTogglePanel, AFTER_CLOSE, true)}
           />
         </Show>
         <span data-vxs-part="panel-close">

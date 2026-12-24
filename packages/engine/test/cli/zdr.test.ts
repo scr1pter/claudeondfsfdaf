@@ -4,7 +4,8 @@ import path from "node:path"
 import { Effect } from "effect"
 import { parse } from "jsonc-parser"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
-import { HELD, NEEDS_TERMINAL, NOT_COVERED } from "../../src/cli/cmd/zdr"
+import type { LocalMode } from "@vectordevai/schema/local-mode"
+import { HELD, NEEDS_TERMINAL, NOT_COVERED, NOT_LOGGED } from "../../src/cli/cmd/zdr"
 import { AGENT_REFUSAL } from "../../src/zdr/state"
 import { cliIt } from "../lib/cli-process"
 import { testProviderConfig } from "../lib/test-provider"
@@ -178,6 +179,70 @@ describe("vector zdr", () => {
         const after = yield* vector.spawn(["zdr", "status", "--json"])
         vector.expectExit(after, 0)
         expect(JSON.parse(after.stdout)).toMatchObject({ policy: { enabled: true }, held: [] })
+      }),
+    60_000,
+  )
+
+  cliIt.live(
+    "vector zdr log lists what it sent and refused, and says what the log can't",
+    ({ vector, home, llm }) =>
+      Effect.gen(function* () {
+        const base = testProviderConfig(llm.url)
+        const acme = {
+          name: "Acme",
+          npm: "@ai-sdk/openai-compatible",
+          env: [],
+          models: { coder: { name: "Coder", limit: { context: 100_000, output: 10_000 } } },
+          options: { apiKey: "test-key", baseURL: "https://models.invalid/v1" },
+        }
+        const env = {
+          VECTOR_CONFIG_CONTENT: JSON.stringify({ ...base, provider: { ...base.provider, acme } }),
+        }
+        // Nothing is listed while it is off.
+        yield* llm.text("ok", { usage: { input: 1, output: 1 } })
+        vector.expectExit(yield* vector.run("hello", { env }), 0)
+        const off = yield* vector.spawn(["zdr", "log", "--json"])
+        vector.expectExit(off, 0)
+        expect(JSON.parse(off.stdout)).toEqual([])
+
+        vector.expectExit(yield* vector.spawn(["zdr", "on"]), 0)
+        yield* llm.text("ok", { usage: { input: 1, output: 1 } })
+        vector.expectExit(yield* vector.run("hello", { env }), 0)
+        const refused = yield* vector.run("hello", { env, model: "acme/coder" })
+        expect(refused.exitCode).not.toBe(0)
+        expect(refused.stderr).toContain(
+          "Vector has no record that your agreement with Acme covers zero data retention",
+        )
+
+        const log = yield* vector.spawn(["zdr", "log", "--json"])
+        vector.expectExit(log, 0)
+        const events = JSON.parse(log.stdout) as LocalMode.Event[]
+        expect(events).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              origin: new URL(llm.url).origin,
+              decision: "allow",
+              agent: expect.any(String),
+              settings: ["zdr"],
+              zdr: expect.objectContaining({ decision: "allow", rule: "this-computer" }),
+            }),
+          ]),
+        )
+        expect(events.find((event) => event.decision === "block")).toMatchObject({
+          origin: "https://models.invalid",
+          provider: "Acme",
+          zdr: { rule: "refused", refusal: "unattested-provider" },
+        })
+        const text = yield* vector.spawn(["zdr", "log", "--blocked"])
+        vector.expectExit(text, 0)
+        expect(text.stderr).toMatch(/https:\/\/models\.invalid .*Acme · \S+ · Vector has no record/)
+        expect(text.stderr).toContain("Vector has no record that your agreement with Acme covers zero data retention")
+        expect(text.stderr).not.toContain(new URL(llm.url).origin)
+        expect(text.stderr).toContain(NOT_LOGGED)
+        // Vector Local was never on, so its log has none of these.
+        const local = yield* vector.spawn(["local", "log", "--json"])
+        vector.expectExit(local, 0)
+        expect(JSON.parse(local.stdout)).toEqual([])
       }),
     60_000,
   )

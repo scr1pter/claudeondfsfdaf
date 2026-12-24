@@ -1,8 +1,9 @@
-import { expect, mock, beforeEach } from "bun:test"
+import { afterAll, expect, mock, beforeEach } from "bun:test"
 import { EventEmitter } from "events"
 import { createServer } from "net"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Deferred, Effect, Exit, Fiber, Layer, Option } from "effect"
+import { restoreMcpSdk } from "../fixture/mcp-sdk"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
 import type { MCP as MCPNS } from "../../src/mcp/index"
 
@@ -112,6 +113,8 @@ void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({
   ...realAuth,
   UnauthorizedError: MockUnauthorizedError,
 }))
+
+afterAll(restoreMcpSdk)
 
 beforeEach(() => {
   openShouldFail = false

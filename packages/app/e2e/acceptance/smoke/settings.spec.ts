@@ -1,5 +1,5 @@
 import { settingsAt, settingsRows, signature } from "../../utils/app"
-import { engineRequests, expect, openProject, openSettings, test } from "../helpers"
+import { engineRequests, expect, openProject, openSettings, settingsTitle, test } from "../helpers"
 
 // Signed out (the run has no Vector account), the engine refuses the Agents tab's Playbooks listing with a 400, "Sign in
 // to Vector to see your Playbooks.", which the browser logs as a failed resource and the tab shows as an alert.
@@ -28,13 +28,16 @@ test("every Settings tab opens and shows its content", async ({ page }) => {
     const place = opened.locator('[data-vxs-settings="content"]')
     const panel = (await place.count()) ? place : opened.getByRole("tabpanel", { name })
     await expect(panel).toBeVisible()
-    if (await place.count()) await expect(panel.getByRole("heading", { level: 1, name, exact: true })).toBeVisible()
+    if (await place.count())
+      await expect(panel.getByRole("heading", { level: 1, name: settingsTitle(name), exact: true })).toBeVisible()
     // Settled first, so a failure the engine's answers bring is on screen for the checks below.
     await engine.settled()
     await expect(panel.getByText(/^Loading\b/), `${name} is still loading`).toHaveCount(0)
     const content = panel.getByRole("heading").or(panel.getByText(/\w/)).filter({ visible: true })
     await expect(content.first(), `${name} shows nothing`).toBeVisible()
-    await expect(panel, `${name} shows only its name`).not.toHaveText(name)
+    await expect(panel, `${name} shows only its name`).not.toHaveText(
+      (await place.count()) ? settingsTitle(name) : name,
+    )
     const alerts = panel.getByRole("alert").filter({ hasNotText: signedOutPlaybooks })
     await expect(alerts, `${name} shows an alert`).toHaveCount(0)
     // Failure wording, not a bare "Failed", which the Agents tab lists among run states.

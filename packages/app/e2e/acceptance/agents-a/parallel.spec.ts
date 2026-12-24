@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { openLauncher } from "../../utils/app"
 import {
+  chosen,
   expect,
   messagesOf,
   newProject,
@@ -48,22 +50,18 @@ test("in the browser, New workspace explains that isolated and coordinated agent
   expect(before).toHaveLength(1)
 
   // One agent.
-  await page.getByRole("button", { name: "New workspace", exact: true }).click()
-  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  await expect(launcher).toBeVisible()
-  await expect(launcher.getByRole("button", { name: "One agent", exact: true })).toHaveAttribute("aria-pressed", "true")
+  const launcher = await openLauncher(page)
+  await expect(chosen(launcher, "One agent")).toBeVisible()
   await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Rewrite the lexer in its own worktree.")
   await launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
   await expect(launcher.getByRole("alert")).toHaveText(DESKTOP_ONLY)
 
   // A coordinated run.
-  await launcher.getByRole("button", { name: "Coordinated run", exact: true }).click()
+  const coordinated = { name: "Coordinated run", exact: true }
+  await launcher.getByRole("button", coordinated).or(launcher.getByRole("radio", coordinated)).click()
   const swarm = page.getByRole("dialog", { name: "Coordinate agents" })
   await expect(swarm).toBeVisible()
-  await expect(swarm.getByRole("button", { name: "Coordinated run", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  )
+  await expect(chosen(swarm, "Coordinated run")).toBeVisible()
   await swarm.getByRole("textbox", { name: "Agent instructions" }).fill("Split the parser rewrite across agents.")
   await swarm.getByRole("button", { name: "Start coordinated run", exact: true }).click()
   await expect(swarm.getByRole("alert")).toHaveText(DESKTOP_ONLY)

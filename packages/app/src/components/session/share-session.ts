@@ -217,17 +217,19 @@ export function createShareSession(props: { sessionID: string }) {
   return { state, setState, refresh, publish, unshare, previewText, computer, copy, signIn }
 }
 
+// The SDK throws the engine's error body wrapped in an Error, as its `cause.body`.
 function shareCode(error: unknown): unknown {
   if (typeof error !== "object" || error === null) return
   if ("code" in error) return error.code
+  if ("cause" in error) return shareCode(error.cause)
+  if ("body" in error) return shareCode(error.body)
   if ("data" in error) return shareCode(error.data)
   if ("error" in error) return shareCode(error.error)
 }
 
 function shareError(error: unknown): string {
+  if (shareCode(error) === "SIGN_IN_REQUIRED") return "Sign in to your Vector account, then review and publish again."
   if (typeof error === "object" && error !== null) {
-    if ("code" in error && error.code === "SIGN_IN_REQUIRED")
-      return "Sign in to your Vector account, then review and publish again."
     if ("message" in error && typeof error.message === "string") return error.message
     if ("data" in error) return shareError(error.data)
     if ("error" in error) return shareError(error.error)

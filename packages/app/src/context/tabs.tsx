@@ -142,6 +142,9 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         const next = { type: "session" as const, ...tab }
         const existing = store.find((item) => tabKey(item) === tabKey(next))
         if (existing) return existing
+        // The open chat asks for its tab again whenever that is gone. Once its server is deleted the effect above takes
+        // the tab away each time, so without this the two would go on for ever and the window would stop answering.
+        if (!server.list.some((conn) => ServerConnection.key(conn) === next.server)) return next
         void startTransition(() => {
           setStore(
             produce((tabs) => {
