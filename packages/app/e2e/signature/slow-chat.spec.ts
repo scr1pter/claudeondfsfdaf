@@ -2,7 +2,8 @@
 // with its title and its message box, and its messages come in when they arrive. No other page waits for them.
 // Run: bunx playwright test e2e/signature/slow-chat.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario, minutes, projects, WARN_TITLE } from "../tools/signature-scenarios/base"
+import { installScenario, minutes, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
+import { planMessages } from "../tools/signature-scenarios/plan"
 import scenario from "../tools/signature-scenarios/sidebar"
 import { seedSignature } from "./flag"
 
@@ -68,6 +69,10 @@ function asking(sessionID: string) {
     { info: answer, parts: [{ id: "prt_answer", sessionID, messageID: answer.id, type: "text", text: ASKED }] },
   ]
 }
+
+/** A finished plan that waits for its answer, as the plan's own scenario has it. */
+const waitingPlan = (sessionID: string): unknown[] =>
+  JSON.parse(JSON.stringify(planMessages({ state: "ready" })).replaceAll(WARN_ID, sessionID))
 
 /**
  * Opens the Warn session. The messages of `held` wait for `answer`; while `fails` is on they are refused instead.
@@ -228,6 +233,74 @@ test("a read that is refused at once is said too, coming from a session that sti
   await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
 })
 
+test("a chat that could not be read comes by itself once the connection is back", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  read.fails = true
+  read.answer.resolve()
+  await row(page, target.id).click()
+  await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+  const engine = { away: true, refused: 0 }
+  await page.route(/\/global\/health(?:\?|$)/, (route) => {
+    if (!engine.away) return route.fallback()
+    engine.refused++
+    return route.abort("connectionrefused")
+  })
+  // The app looks every ten seconds, and counts a server as away once its two retries are refused as well.
+  await expect.poll(() => engine.refused, { timeout: 25_000 }).toBeGreaterThan(2)
+  await page.waitForTimeout(300)
+  await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+  read.fails = false
+  engine.away = false
+  await expect(question(page, LAST)).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText(FAILED)).toHaveCount(0)
+})
+
+for (const [what, status, json, words] of [
+  [
+    "its engine's words",
+    500,
+    { name: "UnknownError", data: { message: "The file is damaged." } },
+    "The file is damaged.",
+  ],
+  [
+    "a wrong setting",
+    400,
+    {
+      name: "ConfigInvalidError",
+      data: { path: "/work/vector.json", issues: [{ message: "Expected a number", path: ["steps"] }] },
+    },
+    "Expected a number",
+  ],
+  ["no such session", 404, { _tag: "SessionNotFoundError", sessionID: TARGETS[0]!.id, message: "Gone" }, undefined],
+] as const)
+  test(`a session that failed with ${what} and is well again shows its chat, not the error of before`, async ({
+    page,
+  }) => {
+    const target = TARGETS[0]!
+    const { read } = await open(page, target.id)
+    const engine = { ill: true }
+    await page.route(new RegExp(`/session/${target.id}(?:/message)?(?:\\?|$)`), (route) =>
+      engine.ill && route.request().resourceType() !== "document"
+        ? route.fulfill({ status, headers: { "access-control-allow-origin": "*" }, json })
+        : route.fallback(),
+    )
+    read.answer.resolve()
+    await row(page, target.id).click()
+    const wrong = words
+      ? page.getByRole("textbox", { name: "Error Details" })
+      : page.getByText("This session cannot be found")
+    await expect(wrong).toBeVisible()
+    if (words) await expect(wrong).toHaveValue(new RegExp(words))
+    await row(page, READY.id).click()
+    await expect(title(page)).toContainText(READY.title)
+    engine.ill = false
+    await back(page).click()
+    await expect(title(page)).toContainText(target.title)
+    await expect(question(page, LAST)).toBeVisible()
+    await expect(wrong).toHaveCount(0)
+  })
+
 test("one message that comes by itself is not taken for the conversation", async ({ page }) => {
   const target = TARGETS[0]!
   const items = questions(target.id)
@@ -338,7 +411,6 @@ test.describe("a message sent before the chat arrived", () => {
       left: "delete the old logs",
     },
     { what: "a command that becomes words", text: "!ls -la", keys: ["Escape"], left: "ls -la" },
-    { what: "words for Plan mode", text: "Sent early", keys: ["Shift+Tab"], left: "Sent early" },
   ])
     test(`is not sent as something else: ${change.what}`, async ({ page }) => {
       const { read, sent, others } = await open(page, target.id, asking(target.id))
@@ -355,6 +427,50 @@ test.describe("a message sent before the chat arrived", () => {
       expect([...sent, ...others]).toEqual([])
       await expect(box(page)).toHaveText(change.left)
     })
+
+  test("does not go out with Full access that was given after Send", async ({ page }) => {
+    const { read, sent } = await open(page, target.id, asking(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Sent early")
+    await page.keyboard.press("Enter")
+    await page.getByRole("button", { name: "Mode: Manual", exact: true }).click()
+    await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("Sent early")
+  })
+
+  test("goes out in Plan mode when that was chosen after Send: it allows less", async ({ page }) => {
+    const { read, sent } = await open(page, target.id, asking(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Sent early")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Shift+Tab")
+    await expect(page.getByRole("button", { name: "Mode: Plan", exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect.poll(() => sent.map((message) => message.agent)).toEqual(["plan"])
+  })
+
+  test("an answer to a plan that waits goes out in Plan mode, which comes with the chat", async ({ page }) => {
+    const { read, sent } = await open(page, target.id, waitingPlan(target.id))
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Yes, but keep the old names")
+    await page.keyboard.press("Enter")
+    read.answer.resolve()
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toMatchObject({ agent: "plan" })
+    expect(sent[0]!.parts[0]!.text).toContain("Yes, but keep the old names")
+    await expect(page.getByText("Your message was not sent", { exact: true })).toHaveCount(0)
+  })
 
   test("a command goes out as a command", async ({ page }) => {
     const { read, sent, others } = await open(page, target.id, asking(target.id))

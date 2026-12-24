@@ -37,9 +37,13 @@ const ofPage = (url: string) => new URL(url).searchParams.has("directory")
 /**
  * A new session. With `late` its engine reloads its settings while the first message makes the session, so the page
  * reads zero data retention for the first time then: that read is answered after the session was made. With `late` or
- * `hold` the session's messages wait for the test; with `hold` the session itself does too. `refuse` fails the message.
+ * `hold` the session's messages wait for the test; with `hold` the session itself does too. `refuse` fails the message,
+ * `unread` every read of the session's messages.
  */
-async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean }) {
+async function open(
+  page: Page,
+  input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean; unread?: boolean },
+) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
   const read = { started: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
@@ -94,6 +98,12 @@ async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boo
     // The session's page is being made: only now may the late read end, and the messages come after it.
     read.answer.resolve()
     if (input.late || input.hold) await messages.promise
+    if (input.unread)
+      return route.fulfill({
+        status: 500,
+        headers: cors,
+        json: { name: "UnknownError", data: { message: "The engine is still writing." } },
+      })
     await route.fallback().catch(() => undefined)
   })
   const refused = Promise.withResolvers<void>()
@@ -216,6 +226,18 @@ for (const on of [true, false]) {
     await expect.poll(() => box(page).innerText()).toBe(`${TEXT}\nThen name the file`)
   })
 }
+
+test("a new session whose messages cannot be read yet keeps the first message on screen", async ({ page }) => {
+  await open(page, { on: true, unread: true })
+  const read = page.waitForResponse((response) => /\/session\/ses_new\/message\?/.test(response.url()))
+  await send(page)
+  await read
+  await expectSession(page)
+  await page.waitForTimeout(500)
+  await expectSession(page)
+  await expect(page.getByRole("textbox", { name: "Error Details" })).toHaveCount(0)
+  await expect(box(page)).toBeEditable()
+})
 
 test("a half-written message outlives turning the design off, and on again at the next start", async ({ page }) => {
   await open(page, { on: true })

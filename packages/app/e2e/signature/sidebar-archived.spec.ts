@@ -524,6 +524,25 @@ for (const by of ["key", "pointer"] as const)
     await expect(page.locator('[data-component="prompt-input"]')).toHaveText("next")
   })
 
+/** Leaves the open session with the focus nowhere, and expects nothing to bring it into the next one's message box. */
+async function leaveWithoutFocus(page: Page, open: string) {
+  // For half a second after a menu or a dialog the frame looks after the keyboard (frame-root.tsx).
+  await page.waitForTimeout(700)
+  await page.evaluate(
+    (to) => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      history.pushState({}, "", to)
+      dispatchEvent(new PopStateEvent("popstate"))
+    },
+    open.replace(WARN_ID, "ses_installer"),
+  )
+  await expect(page).toHaveURL(new RegExp("ses_installer$"))
+  const box = page.locator('[data-component="prompt-input"]')
+  await expect(box).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(box).not.toBeFocused()
+}
+
 test("Delete that is answered with no takes no focus later, when the session is left", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)
@@ -534,22 +553,23 @@ test("Delete that is answered with no takes no focus later, when the session is 
   await page.keyboard.press("Escape")
   await expect(page.getByRole("alertdialog")).toHaveCount(0)
   await expect(more).toBeFocused()
-  // For half a second after a dialog the frame looks after the keyboard (frame-root.tsx).
-  await page.waitForTimeout(700)
-  // Left without a click, so that nothing has the focus.
-  await page.evaluate(
-    (to) => {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      history.pushState({}, "", to)
-      dispatchEvent(new PopStateEvent("popstate"))
-    },
-    server.setup.paths.session.replace(WARN_ID, "ses_installer"),
+  await leaveWithoutFocus(page, server.setup.paths.session)
+})
+
+test("an Archive the engine refused takes no focus later, when the session is left", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  await page.route(new RegExp(`/session/${WARN_ID}(?:\\?|$)`), (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} })
+      : route.fallback(),
   )
-  await expect(page).toHaveURL(new RegExp("ses_installer$"))
-  const box = page.locator('[data-component="prompt-input"]')
-  await expect(box).toBeVisible()
-  await page.waitForTimeout(500)
-  await expect(box).not.toBeFocused()
+  await page.getByRole("button", { name: "More options" }).click()
+  const refused = page.waitForResponse((response) => response.request().method() === "PATCH")
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  await refused
+  await expect(page).toHaveURL(new RegExp(`${WARN_ID}$`))
+  await leaveWithoutFocus(page, server.setup.paths.session)
 })
 
 test("the open session keeps its chat, its approval and Stop while it is archived and works on", async ({ page }) => {

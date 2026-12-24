@@ -23,13 +23,18 @@ export function createTimelineModel(input: {
   let refreshTimer: number | undefined
 
   // The first reads that failed, by session. An open page is told here, because a read of its own would empty it.
-  const [failures, setFailures] = createSignal<Readonly<Record<string, { error: unknown } | undefined>>>({})
+  // One counts for its own visit only: the next visit asks again, and shows nothing old until it knows.
+  const visit = createMemo(() => ({ id: input.sessionID() }), undefined, { equals: (a, b) => a?.id === b?.id })
+  const [failures, setFailures] = createSignal<Readonly<Record<string, { error: unknown; visit: object } | undefined>>>(
+    {},
+  )
   const read = (id: string) => {
+    const own = untrack(visit)
     setFailures((current) => ({ ...current, [id]: undefined }))
     return sync()
       .session.sync(id)
       .catch((error: unknown) => {
-        setFailures((current) => ({ ...current, [id]: { error } }))
+        setFailures((current) => ({ ...current, [id]: { error, visit: own } }))
       })
   }
 
@@ -74,16 +79,16 @@ export function createTimelineModel(input: {
     { id: undefined, done: false },
     { equals: (a, b) => a.id === b.id && a.done === b.done },
   )
-  const failure = () => {
-    const id = input.sessionID()
-    return id ? failures()[id] : undefined
-  }
   /** The messages did not come, and may when they are asked for again. */
-  const failed = () => (ready().done ? undefined : failure())
-  /** The session itself cannot be shown, whatever else came: the engine says why, or nothing is known of it. */
+  const failed = () => {
+    const id = input.sessionID()
+    const found = id && !ready().done ? failures()[id] : undefined
+    return found?.visit === visit() ? found : undefined
+  }
+  /** The session itself cannot be shown: the engine says why, or nothing is known of it. */
   const broken = () => {
     const id = input.sessionID()
-    const found = failure()
+    const found = failed()
     if (!id || !found) return undefined
     return isEngineError(found.error) || serverSync().session.data.info[id] === undefined ? found : undefined
   }

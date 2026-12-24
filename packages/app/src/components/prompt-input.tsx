@@ -2426,8 +2426,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   createEffect(() => {
     const own = early()
     if (!own) return
-    // Not the agent and the model: those are what the chat brings.
-    if (prompt.current() === own.words && chips.shell() === own.shell && chips.access() === own.access) return
+    // Not the agent and the model: those are what the chat brings. It can bring Plan mode too, with a plan that waits
+    // for its answer, so only a mode that allows more than the one at Send counts.
+    const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
+    if (prompt.current() === own.words && chips.shell() === own.shell && allows <= 0) return
     setEarly(undefined)
     showToast({
       title: language.t("vxs.chatPlace.unsent"),

@@ -210,6 +210,12 @@ test("only an answer with the engine's own words is an error of the engine", () 
   const damaged = { name: "UnknownError", data: { message: "The session file is damaged." } }
   expect(isEngineError(damaged)).toBe(true)
   expect(isEngineError(new Error("damaged", { cause: { body: damaged, status: 500 } }))).toBe(true)
+  // A settings file with a wrong value is told by its issues, a refusal by its tag. Neither has words of its own.
+  const settings = { name: "ConfigInvalidError", data: { path: "/vector.json", issues: [] } }
+  expect(isEngineError(new Error("settings", { cause: { body: settings, status: 400 } }))).toBe(true)
+  const refused = { _tag: "ForbiddenError", message: "Not yours" }
+  expect(isEngineError(new Error("refused", { cause: { body: refused, status: 403 } }))).toBe(true)
+  expect(isEngineError(new Error("busy", { cause: { body: refused, status: 503 } }))).toBe(false)
   expect(isEngineError(new Error("{}", { cause: { body: {}, status: 500 } }))).toBe(false)
   expect(isEngineError(new Error("Bad Gateway", { cause: { body: "<html>", status: 502 } }))).toBe(false)
   expect(isEngineError(new TypeError("Failed to fetch"))).toBe(false)
