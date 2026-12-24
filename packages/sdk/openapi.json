@@ -57306,6 +57306,9 @@
               "maxRounds": {
                 "type": "integer",
                 "exclusiveMinimum": 0
+              },
+              "model": {
+                "type": "string"
               }
             },
             "required": ["agent", "maxRounds"],

@@ -176,6 +176,7 @@ html[data-shell="signature"]
   [data-nav="key"]
   :is([data-slot="head"], [data-slot="row"], [data-slot="more"], [data-slot="action"])[data-active] {
   background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-menu-active-shadow);
   color: var(--vxs-text);
   transition-duration: var(--vxs-dur-hover-in);
 }

@@ -8029,6 +8029,7 @@ export type WorkflowPlanAgentStage = {
   verify?: {
     agent: string
     maxRounds: number
+    model?: string
   }
 }
 
