@@ -1595,18 +1595,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return true
   }
 
-  const [cloudAsked, setCloudAsked] = createSignal(false)
+  // By draft: this box stays while the conversation changes, and one that asks holds up no other.
+  const [cloudAsked, setCloudAsked] = createSignal<readonly ReturnType<typeof prompt.capture>[]>([])
   /** Runs `open` once zero data retention allows the cloud computer, if this is still the conversation it was asked in. */
   const whenCloudOpen = async (open: () => void) => {
-    if (cloudAsked()) return
-    setCloudAsked(true)
     const target = prompt.capture()
+    if (cloudAsked().includes(target)) return
+    setCloudAsked((asked) => [...asked, target])
     const here = () => !computerDisposed && prompt.capture() === target
     const again = () => {
       if (here()) void whenCloudOpen(open)
     }
     const shut = (await cloudShut(again)) || (await cloudInLocal(serverSDK(), again))
-    setCloudAsked(false)
+    setCloudAsked((asked) => asked.filter((item) => item !== target))
     if (!shut && here()) open()
   }
 
@@ -1708,7 +1709,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const sessionID = props.controls.session.id
     if (!sessionID || !cloudSession(sessionID) || !planRead() || !prompt.ready()) return
     // Another conversation's check, or a /cloud, is still running in this composer: this one comes after it.
-    if (cloudOpening() || cloudAsked()) return
+    if (cloudOpening() || cloudAsked().length > 0) return
     untrack(async () => {
       setCloudOpening(true)
       const target = prompt.capture()

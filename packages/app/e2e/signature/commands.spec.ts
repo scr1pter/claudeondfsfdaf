@@ -724,6 +724,34 @@ test("/cloud fills the job box, and the draft goes only once the job has started
   expect(sends).toEqual([])
 })
 
+test("/cloud in another chat does not wait for the first chat's check", async ({ page }) => {
+  const read = Promise.withResolvers<void>()
+  await open(page, { cloud: {}, zeroDataRetention: () => read.promise.then(() => RETENTION_OFF) })
+  const first = new URL(page.url()).pathname
+  const go = (path: string) =>
+    page.evaluate((path) => {
+      history.pushState({}, "", path)
+      dispatchEvent(new PopStateEvent("popstate"))
+    }, path)
+  // Both chats have been open, so the message box stays the same one from here on.
+  await editor(page).fill("the first chat")
+  await go(first.replace(/[^/]+$/, "ses_packaging"))
+  await expect(editor(page)).toHaveText("")
+  await go(first)
+  await expect(editor(page)).toHaveText("the first chat")
+  await editor(page).fill("/cloud run the slow tests")
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("Checking zero data retention…")).toBeVisible()
+  await go(first.replace(/[^/]+$/, "ses_packaging"))
+  await expect(editor(page)).toHaveText("")
+  await editor(page).fill("/cloud write the docs")
+  await page.keyboard.press("Enter")
+  read.resolve()
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" })).toHaveValue(
+    "write the docs",
+  )
+})
+
 test("zero data retention keeps /cloud closed, empty or with words, unless the web is allowed", async ({ page }) => {
   const status = { enabled: true, web: false, attested: [], forced: false, locked: false, held: [], problems: [] }
   const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
