@@ -93,8 +93,18 @@ beforeAll(async () => {
   ComputerCard = (await import("./computer-card")).ComputerCard
 })
 
+// The browser paints when the test says so: at once, unless it holds the frame back.
+const frames = { held: false, waiting: [] as (() => void)[] }
+
 beforeEach(() => {
   vi.useFakeTimers()
+  frames.held = false
+  frames.waiting = []
+  spyOn(globalThis, "requestAnimationFrame").mockImplementation((paint) => {
+    if (!frames.held) paint(0)
+    if (frames.held) frames.waiting.push(() => paint(0))
+    return 1
+  })
   contexts.replies = []
   contexts.aborts = []
   contexts.toasts = []
@@ -251,6 +261,20 @@ describe("Hands Tasks card", () => {
     click(view.button("Allow"))
     expect(contexts.replies).toEqual([{ requestID: "per_a", reply: "once" }])
     expect(view.button("Always allow")).toBeUndefined()
+  })
+
+  test("a busy page that shows the ask late starts Allow's wait only then", () => {
+    contexts.permission[1](ROOT, [appAsk("per_a")])
+    const view = mount()
+    frames.held = true
+    view.push(asking("per_a"))
+    vi.advanceTimersByTime(5_000)
+    expect(view.button("Allow")!.disabled).toBe(true)
+    frames.waiting.forEach((paint) => paint())
+    vi.advanceTimersByTime(699)
+    expect(view.button("Allow")!.disabled).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(view.button("Allow")!.disabled).toBe(false)
   })
 
   test("each request is answered once while its reply is pending", async () => {
