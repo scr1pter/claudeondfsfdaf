@@ -247,6 +247,41 @@ describe("Instruction.resolve", () => {
       }).pipe(Effect.provide(layer))
     }),
   )
+
+  it.live("a read that may send nothing takes the text a prompt was already sent, or none", () =>
+    provideTmpdirInstance((dir) => {
+      const requests: string[] = []
+      const client = HttpClient.make((request) =>
+        Effect.sync(() => {
+          requests.push(request.url)
+          return HttpClientResponse.fromWeb(request, new Response("Remote rules"))
+        }),
+      )
+      const layer = AppNodeBuilder.build(LayerNode.group([Instruction.node, Brain.node]), [
+        [
+          Config.node,
+          Layer.succeed(
+            Config.Service,
+            TestConfig.make({ get: () => Effect.succeed({ instructions: ["https://1.1.1.1/rules"] }) }),
+          ),
+        ],
+        [Global.node, Global.layerWith({ home: dir, config: dir })],
+        [RuntimeFlags.node, RuntimeFlags.layer({})],
+        [httpClient, Layer.succeed(HttpClient.HttpClient, client)],
+      ])
+
+      return Effect.gen(function* () {
+        const instruction = yield* Instruction.Service
+        expect(yield* instruction.system({ cached: true })).toEqual([])
+        expect(requests).toEqual([])
+        yield* instruction.system()
+        expect(yield* instruction.system({ cached: true })).toEqual([
+          "Instructions from: https://1.1.1.1/rules\nRemote rules",
+        ])
+        expect(requests).toEqual(["https://1.1.1.1/rules"])
+      }).pipe(Effect.provide(layer))
+    }),
+  )
 })
 
 describe("Instruction.system", () => {

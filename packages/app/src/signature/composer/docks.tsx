@@ -242,9 +242,7 @@ export function SignatureChildNotice(props: {
         <VxsButton
           kind="secondary"
           size={24}
-          title={
-            name() ? language.t("vxs.child.talk", { name: name() ?? "" }) : language.t("vxs.composer.child.talk")
-          }
+          title={name() ? language.t("vxs.child.talk", { name: name() ?? "" }) : language.t("vxs.composer.child.talk")}
           onClick={props.onTalk}
         >
           {language.t("session.child.talk")}
@@ -254,9 +252,7 @@ export function SignatureChildNotice(props: {
         <VxsButton
           kind="ghost"
           size={24}
-          title={
-            main() ? language.t("vxs.child.back", { name: main() ?? "" }) : language.t("vxs.composer.child.back")
-          }
+          title={main() ? language.t("vxs.child.back", { name: main() ?? "" }) : language.t("vxs.composer.child.back")}
           onClick={props.onBack}
         >
           {language.t("session.child.backToParent")}

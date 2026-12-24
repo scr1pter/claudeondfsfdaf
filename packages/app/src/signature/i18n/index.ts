@@ -21,6 +21,7 @@ import { agents } from "./agents"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
+import { modelsMore } from "./models-more"
 import { settings } from "./settings"
 import { settingsPermissions } from "./settings-permissions"
 import { settingsZdr } from "./settings-zdr"
@@ -31,6 +32,7 @@ import { settingsGithub } from "./settings-github"
 import { settingsHands } from "./settings-hands"
 import { settingsLocal } from "./settings-local"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { gettingHelp } from "./getting-help"
 import { workflows } from "./workflows"
 import { settingsUsage } from "./settings-usage"
 import { settingsSubagents } from "./settings-subagents"
@@ -63,6 +65,8 @@ export const signature = {
   ...conversation,
   ...panels,
   ...tree,
+  ...walkthrough,
+  ...cloud,
   ...sessionDialogs,
   ...connections,
   ...plan,
@@ -70,11 +74,10 @@ export const signature = {
   ...agentSession,
   ...agents,
   ...commands,
-  ...cloud,
   ...automations,
   ...editor,
-  ...walkthrough,
   ...models,
+  ...modelsMore,
   ...settings,
   ...settingsPermissions,
   ...settingsZdr,
@@ -83,6 +86,7 @@ export const signature = {
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...gettingHelp,
   ...codium,
   ...workflows,
   ...settingsUsage,

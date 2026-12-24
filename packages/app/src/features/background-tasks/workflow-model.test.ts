@@ -121,6 +121,27 @@ describe("the plan", () => {
       "Up to 100 agents · 8 at once · 4,000 steps · 60 steps per agent · 120 minutes · 2,000,000 tokens · $5.00 for this run · shares the $25.00 subagent ceiling",
     )
   })
+
+  test("the ceilings line of a plan on Codium alone names no tokens or dollars", () => {
+    const on = (model: string, checker?: string) => ({
+      ...plan,
+      usd: 5,
+      tokens: 2_000_000,
+      stages: plan.stages.map((stage) => ({
+        ...stage,
+        model,
+        verify: { agent: "judge", maxRounds: 2, ...(checker ? { model: checker } : {}) },
+      })),
+    })
+    const line = (value: unknown) => ceilingsLine(readPlan(value)!, { usd: 25 })
+    const short = "Up to 100 agents · 8 at once · 4,000 steps · 60 steps per agent · 120 minutes"
+    const full = `${short} · 2,000,000 tokens · $5.00 for this run · shares the $25.00 subagent ceiling`
+    expect(line(on("vector-plan/one"))).toBe(short)
+    expect(line(on("lab/one"))).toBe(full)
+    // A checker on another account is held to them.
+    expect(line(on("vector-plan/one", "lab/one"))).toBe(full)
+    expect(line(on("vector-plan/one", "vector-plan/two"))).toBe(short)
+  })
 })
 
 describe("the workflow ask", () => {

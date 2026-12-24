@@ -752,6 +752,14 @@ export type ParallelWorkspaceRecord = {
   provider: string
   model: string
   sourcePath: string
+  /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
+  openedPath?: string
+  /** The branch checked out when the workspace was made. Its pull request goes into it. */
+  sourceBranch?: string
+  /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
+  targetBranch?: string
+  /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
+  skipsCommitCheck?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -1119,13 +1127,20 @@ export type ElectronAPI = {
     /** The external CLI's model from its next turn; undefined goes back to the CLI's default. */
     setRuntimeModel: (id: string, model?: string) => Promise<ParallelWorkspaceRecord>
     stop: (id: string) => Promise<ParallelWorkspaceRecord>
-    merge: (id: string, force?: boolean, commit?: { message: string }) => Promise<ParallelWorkspaceRecord>
+    /** `expected` is what was on screen: the desktop refuses when the work or the checked out branch is another now. */
+    merge: (
+      id: string,
+      force?: boolean,
+      commit?: { message: string },
+      expected?: { diff?: string; branch?: string },
+    ) => Promise<ParallelWorkspaceRecord>
     mainDiff: (sourcePath: string) => Promise<string>
-    pullRequest: (id: string) => Promise<ParallelWorkspaceRecord>
+    pullRequest: (id: string, expected?: { diff?: string; branch?: string }) => Promise<ParallelWorkspaceRecord>
     mergeSelection: (
       id: string,
       selection: ParallelWorkspaceMergeSelection,
       force?: boolean,
+      expected?: { diff?: string; branch?: string },
     ) => Promise<ParallelWorkspaceRecord>
     discard: (id: string) => Promise<ParallelWorkspaceRecord>
     remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
@@ -1168,8 +1183,14 @@ export type ElectronAPI = {
     create: (input: CreateSwarmRunInput) => Promise<SwarmRunRecord>
     resume: (id: string) => Promise<SwarmRunRecord>
     stop: (id: string) => Promise<SwarmRunRecord>
-    merge: (id: string, force?: boolean) => Promise<SwarmRunRecord>
-    mergeSelection: (id: string, selection: ParallelWorkspaceMergeSelection, force?: boolean) => Promise<SwarmRunRecord>
+    /** `expected.branch` is the branch that was on screen: with it, the first press goes there, and only there. */
+    merge: (id: string, force?: boolean, expected?: { branch?: string }) => Promise<SwarmRunRecord>
+    mergeSelection: (
+      id: string,
+      selection: ParallelWorkspaceMergeSelection,
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => Promise<SwarmRunRecord>
     discard: (id: string) => Promise<SwarmRunRecord>
   }
   backgroundTasks: {

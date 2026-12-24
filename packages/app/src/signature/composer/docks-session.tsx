@@ -202,7 +202,7 @@ export function SignatureAsk(props: {
 
 /**
  * Whether an ask that comes up may take the focus to `button`, its first one. Not from someone with a draft in a field,
- * inside a dialog or a menu, or answering another ask, and not while that button is out of sight, as it is beside the
+ * inside a dialog, a menu or the Help drawer, or answering another ask, and not while that button is out of sight, as it is beside the
  * Codespace: there an Enter would answer what nobody sees. A button that answers does not take it from an empty message
  * box either, where the next message may be about to start.
  */
@@ -213,7 +213,11 @@ export function focusFree(button: Element | null | undefined) {
   // While the app starts, its splash screen lies over everything.
   if (!button?.contains(top) && !top?.closest("#vector-launch")) return false
   const active = document.activeElement
-  if (active?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-ask]'))
+  if (
+    active?.closest(
+      '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-help], [data-vxs-ask]',
+    )
+  )
     return false
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return false
   if (!(active instanceof HTMLElement) || !active.isContentEditable) return true
