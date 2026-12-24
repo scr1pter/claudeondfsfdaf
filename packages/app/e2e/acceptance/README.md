@@ -11,6 +11,7 @@ From `packages/app`:
 ```sh
 bun run test:acceptance                                   # every spec
 bun run test:acceptance smoke/prompt.spec.ts             # one spec
+VECTOR_E2E_DESIGN=new bun run test:acceptance            # in the new design (e2e/utils/test.ts)
 ```
 
 On the Vector agents' shared machine every bun workload goes through the serial lock, from `packages/app`:

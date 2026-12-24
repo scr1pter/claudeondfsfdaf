@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test"
+import { test, expect } from "../utils/test"
 import { expectSessionTitle } from "../utils/waits"
 import { fixture } from "../performance/timeline/session-timeline-stress.fixture"
 import {
