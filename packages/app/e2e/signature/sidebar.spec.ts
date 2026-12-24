@@ -374,11 +374,20 @@ test("a row that needs you keeps Review in its place beside the hover actions", 
   const row = page.locator('[data-vxs-part="live"] [data-vxs-key="ses_p8"]')
   const review = row.getByRole("button", { name: "Review Fix Codium P8 CI" })
   expect((await row.boundingBox())!.height).toBe(44)
-  const rest = (await review.boundingBox())!
   await row.hover()
-  const more = (await row.locator("[aria-haspopup]").boundingBox())!
-  expect(await review.boundingBox()).toEqual(rest)
-  expect(more.x + more.width).toBeLessThanOrEqual(rest.x)
+  const more = row.locator("[aria-haspopup]")
+  // The board's font, and one whose "Review" is wider, as other computers have.
+  for (const spacing of ["0px", "0.5px"]) {
+    await page.addStyleTag({
+      content: `html [data-component="vxs-live-review"] [data-slot="pill"] { letter-spacing: ${spacing} !important }`,
+    })
+    await page.mouse.move(800, 400)
+    const rest = (await review.boundingBox())!
+    await row.hover()
+    expect(await review.boundingBox()).toEqual(rest)
+    const box = (await more.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(rest.x)
+  }
   await review.click()
   await expect(page).toHaveURL(/ses_p8/)
 })
