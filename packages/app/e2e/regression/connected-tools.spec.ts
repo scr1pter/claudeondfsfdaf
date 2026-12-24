@@ -637,7 +637,9 @@ async function closeWhileAsking(page: Page, design: "old" | "new") {
   hold = true
   await saveCap(tools, design)
   await entered
-  await page.keyboard.press("Escape")
+  if (design === "old") await page.keyboard.press("Escape")
+  // Escape would keep the new design's page, for the words in its field.
+  if (design === "new") await tools.getByRole("button", { name: /^Close/ }).click()
   await expect(tools).toHaveCount(0)
   const response = page.waitForResponse(
     (response) =>
