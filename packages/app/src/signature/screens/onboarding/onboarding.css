@@ -64,7 +64,7 @@ html[data-shell="signature"] [data-component="vxs-first-run-row"] span {
 }
 
 /* Sidebar: the account row while nobody is signed in. */
-html[data-shell="signature"] [data-component="vxs-account-chip"][data-first-run] [data-slot="ring"] {
+html[data-shell="signature"] [data-component="vxs-account-chip"][data-signed-out] [data-slot="ring"] {
   flex: none;
   display: grid;
   place-items: center;
@@ -76,7 +76,7 @@ html[data-shell="signature"] [data-component="vxs-account-chip"][data-first-run]
   color: var(--vxs-running);
 }
 
-html[data-shell="signature"] [data-component="vxs-account-chip"][data-first-run] [data-slot="text"] {
+html[data-shell="signature"] [data-component="vxs-account-chip"][data-signed-out] [data-slot="text"] {
   font: 400 12px/16px var(--vxs-font-ui);
   color: rgba(255, 255, 255, 0.6);
 }
@@ -303,12 +303,13 @@ html[data-shell="signature"] [data-onboarding] [data-slot="field"] input::placeh
   opacity: 1;
 }
 
-html[data-shell="signature"] [data-onboarding] [data-slot="field"] input[aria-invalid] {
-  border-color: var(--vxs-failed);
-}
-
 html[data-shell="signature"] [data-onboarding] [data-slot="field"] input:focus {
   border-color: rgba(182, 159, 247, 0.45);
+}
+
+/* After the focus: the field that is asked for has it, and stays red. */
+html[data-shell="signature"] [data-onboarding] [data-slot="field"] input[aria-invalid] {
+  border-color: var(--vxs-failed);
 }
 
 html[data-shell="signature"] [data-onboarding] [data-slot="field"] input[data-code] {
@@ -703,6 +704,7 @@ html[data-shell="signature"] [data-onboarding="clone"] [data-slot="device"] {
 }
 
 html[data-shell="signature"] [data-onboarding="clone"] [data-slot="device"] h3 {
+  margin: 0;
   font: 600 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
