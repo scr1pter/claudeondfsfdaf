@@ -25,6 +25,8 @@ export function FindBar(props: { onClose: () => void }) {
   let bar: HTMLDivElement | undefined
   let input: HTMLInputElement | undefined
   let current: Range | undefined
+  // The row of the last match shown: that match is gone once its row leaves the page or is drawn anew.
+  let row = -1
   let pace: ReturnType<typeof setTimeout> | undefined
   let looked = false
 
@@ -62,10 +64,11 @@ export function FindBar(props: { onClose: () => void }) {
   const show = (range: Range | undefined) => {
     if (!range) return
     current = range
+    row = rowOf(range)
     center(range)
     paint()
   }
-  const step = (by: 1 | -1) => {
+  const step = (by: 1 | -1, held = false) => {
     // The last scroll may have changed the rows: a match in a row that has left the page is nowhere.
     if (pace) {
       clearTimeout(pace)
@@ -74,12 +77,21 @@ export function FindBar(props: { onClose: () => void }) {
     }
     if (!hits().length) return
     const at = sameRange(hits(), current)
-    show(hits()[(at < 0 ? (by > 0 ? 0 : hits().length - 1) : at + by + hits().length) % hits().length])
+    const next =
+      at >= 0
+        ? hits()[at + by]
+        : by > 0
+          ? hits().find((range) => rowOf(range) > row)
+          : hits().findLast((range) => row < 0 || rowOf(range) < row)
+    // Past the last match the search begins again at the other end. A held key waits there instead: the rows beyond may
+    // only not be drawn yet, and the other end of what is drawn lies behind the reader.
+    if (next || !held) show(next ?? hits().at(by > 0 ? 0 : -1))
   }
   const type = (value: string) => {
     const had = hits().length > 0 || !query().trim()
     setQuery(value)
     current = undefined
+    row = -1
     search()
     if (!value.trim()) return
     if (!hits().length) {
@@ -93,6 +105,7 @@ export function FindBar(props: { onClose: () => void }) {
     const box = near!.getBoundingClientRect()
     if (box.bottom > top + 32 && box.bottom < innerHeight) {
       current = near
+      row = rowOf(near!)
       return paint()
     }
     show(near)
@@ -178,7 +191,7 @@ export function FindBar(props: { onClose: () => void }) {
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.isComposing) return
           event.preventDefault()
-          step(event.shiftKey ? -1 : 1)
+          step(event.shiftKey ? -1 : 1, event.repeat)
         }}
       />
       <button
@@ -213,6 +226,9 @@ export function FindBar(props: { onClose: () => void }) {
     </div>
   )
 }
+
+const rowOf = (range: Range) =>
+  Number(range.startContainer.parentElement?.closest<HTMLElement>("[data-index]")?.dataset.index ?? -1)
 
 /**
  * Brings the match itself into the middle of the transcript, and of every box in between that scrolls, such as a long

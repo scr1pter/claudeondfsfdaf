@@ -162,6 +162,8 @@ export function createReviewBlocksV2(props: {
                 tabIndex={options.pinned ? -1 : undefined}
                 aria-disabled={!!props.actions()?.blocked || working()}
                 aria-label={[`${label()}, ${range(block())}`, props.actions()?.blocked].filter(Boolean).join(". ")}
+                // One press, one block: held down, the key would go on with the block that takes this one's place.
+                onKeyDown={(event) => event.repeat && event.preventDefault()}
                 onClick={() => undo(block())}
               >
                 <Icon name="arrow-undo-down" size="small" />

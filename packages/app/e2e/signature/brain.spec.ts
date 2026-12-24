@@ -5,22 +5,26 @@ import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { VaultPlatform } from "../../src/context/platform"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/brain"
+import { FREE } from "../tools/signature-scenarios/models"
 import { settingsSample } from "../tools/signature-scenarios/settings"
+import { openSettings } from "../utils/app"
 import { seedSignature } from "./flag"
 
-type Input = NonNullable<Parameters<typeof scenario>[0]> & { tab?: string }
+type Input = NonNullable<Parameters<typeof scenario>[0]> & { tab?: string; provider?: object; on?: boolean }
 
 async function open(page: Page, input: Input = {}) {
   const sample = settingsSample("more")
-  const { tab, ...options } = input
+  const { tab, provider, on = true, ...options } = input
   const setup = scenario({ settings: "memory", board: "more", ...sample.scenarioOptions, ...options })
+  if (provider) setup.mock.provider = provider
   await page.setViewportSize({ width: 1520, height: 900 })
   // The sample's ages are counted from its own clock.
   await page.clock.setFixedTime(new Date(NOW))
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { on: true, storage: { ...setup.storage, ...sample.storage } })
+  await seedSignature(page, { on, storage: { ...setup.storage, ...sample.storage } })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  if (!on) return
   await page.locator("[data-vxs-sidebar]").waitFor()
   await page.keyboard.press("F9")
   await expect(brain(page)).toBeVisible()
@@ -606,6 +610,24 @@ test("the first look at a repository is previewed, and only Send asks the model"
   await helper.getByRole("button", { name: "Send these documents to the model" }).click()
   await expect(helper).toContainText("Finished.")
   expect(sent).toHaveLength(1)
+})
+
+test("documents: a free model that may train on prompts says so where a model is chosen", async ({ page }) => {
+  await open(page, { tab: "Documents", provider: { all: [FREE], connected: [FREE.id], default: {} } })
+  const helper = brain(page).locator('[data-helper="bootstrap"]')
+  await helper.getByRole("button", { name: "Prepare preview" }).click()
+  await helper.getByRole("button", { name: /^Model, / }).click()
+  const row = (name: string) => page.getByRole("menuitemradio", { name })
+  await expect(row("Free model 1")).toContainText("May train on your prompts")
+  await expect(row("Free model 2")).not.toContainText("May train on your prompts")
+})
+
+test("flag off: a free model that may train on prompts says so where a model is chosen", async ({ page }) => {
+  await open(page, { on: false, provider: { all: [FREE], connected: [FREE.id], default: {} } })
+  const settings = await openSettings(page, "Memory")
+  const row = (name: string) => settings.getByLabel("Bootstrap model").locator("option").filter({ hasText: name })
+  await expect(row("Free model 1")).toContainText("May train on your prompts")
+  await expect(row("Free model 2")).not.toContainText("May train on your prompts")
 })
 
 test("backup: restoring asks first, over a fake vault", async ({ page }) => {

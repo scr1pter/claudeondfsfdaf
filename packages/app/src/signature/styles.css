@@ -4,6 +4,7 @@
  * html[data-shell="signature"], so with the flag off nothing here matches.
  */
 @import "./frame/frame.css";
+@import "./frame/window-cover.css";
 @import "./sidebar/sidebar.css";
 @import "./sidebar/tree/tree.css";
 @import "./header/header.css";
@@ -44,6 +45,7 @@
 @import "./screens/release-notes/release-notes.css";
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
+@import "./screens/browser/inspect/inspect.css";
 @import "./screens/tasks/tasks.css";
 @import "./screens/browser/import-signins.css";
 @import "./screens/workflows/review/review.css";

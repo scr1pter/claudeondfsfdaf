@@ -994,7 +994,8 @@ export function useHostedStart(
       }
       input.onStarted?.(input.prompt.length > (mode() === "now" ? LIMITS.prompt : LIMITS.jobPrompt))
       await computer.refresh()
-      input.close()
+      // Closed since: another dialog may be open by now.
+      if (!closed) input.close()
     } finally {
       setBusy(false)
     }
@@ -1168,19 +1169,22 @@ export function useHostedJobs(computer: HostedComputer) {
     const answer = await computer.request({ kind: "jobs" })
     return answer.ok ? { jobs: decodeJobs(answer.body) } : { error: hostedErrorText(answer) }
   })
-  const [busy, setBusy] = createSignal<string>()
-  const [problem, setProblem] = createSignal<{ job: string; text: string }>()
+  const [running, setRunning] = createSignal<readonly string[]>([])
+  const [problems, setProblems] = createSignal<readonly { job: string; text: string }[]>([])
   const [recordings, setRecordings] = createSignal<Record<string, { n: number; url: string }[]>>({})
 
+  /** One action at a time for each job, and none waits for another job's. */
+  const busy = (id: string) => running().includes(id)
   const act = async (job: HostedJob, run: () => Promise<string | undefined>) => {
-    if (busy()) return
-    setBusy(job.id)
-    setProblem(undefined)
+    if (busy(job.id)) return
+    // While another job's action is on its way, what was refused meanwhile stays.
+    setProblems((all) => (running().length > 0 ? all.filter((item) => item.job !== job.id) : []))
+    setRunning((all) => [...all, job.id])
     try {
       const failure = await run().catch(() => hostedErrorText(undefined))
-      if (failure) setProblem({ job: job.id, text: failure })
+      if (failure) setProblems((all) => [...all, { job: job.id, text: failure }])
     } finally {
-      setBusy(undefined)
+      setRunning((all) => all.filter((id) => id !== job.id))
     }
   }
   const approve = (job: HostedJob) =>
@@ -1213,19 +1217,19 @@ export function useHostedJobs(computer: HostedComputer) {
       return undefined
     })
 
-  return { jobs, busy, problem, recordings, approve, cancel, recording, returnHere }
+  return { jobs, busy, problems, recordings, approve, cancel, recording, returnHere }
 }
 
 /** The queue and its reports: the pass or fail Vector reports per criterion, the recording, and Approve. */
 export function DialogHostedJobs(props: { computer: HostedComputer }) {
   const platform = props.computer.platform
-  const { jobs, busy, problem, recordings, approve, cancel, recording, returnHere } = useHostedJobs(props.computer)
+  const { jobs, busy, problems, recordings, approve, cancel, recording, returnHere } = useHostedJobs(props.computer)
 
   return (
     <Dialog title="Done by Morning" description="Jobs your cloud computer runs while you are away, and their reports." class="hosted-dialog">
       <div class="hosted-form" data-component="hosted-jobs">
         <Show when={held(jobs)?.jobs ? queueLine(held(jobs)!.jobs) : held(jobs)?.error}>{(line) => <p class="hosted-muted">{line()}</p>}</Show>
-        <Show when={problem()}>{(shown) => <p class="hosted-error">{shown().text}</p>}</Show>
+        <For each={problems()}>{(shown) => <p class="hosted-error">{shown.text}</p>}</For>
         <Show when={!jobs.loading} fallback={<p class="hosted-muted">Loading…</p>}>
           <Show when={(held(jobs)?.jobs?.jobs.length ?? 0) > 0} fallback={<p class="hosted-muted">No jobs yet.</p>}>
             <ul class="hosted-jobs">
@@ -1267,23 +1271,23 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
                     </Show>
                     <div class="hosted-actions hosted-actions--start">
                       <Show when={props.computer.sessionID()}>
-                        <ButtonV2 variant="ghost" disabled={busy() === job.id || held(props.computer.linked)?.some((item) => item.id === job.id)}
+                        <ButtonV2 variant="ghost" disabled={busy(job.id) || held(props.computer.linked)?.some((item) => item.id === job.id)}
                           onClick={() => void returnHere(job)}>
                           {held(props.computer.linked)?.some((item) => item.id === job.id) ? "Report connected here" : "Return report here"}
                         </ButtonV2>
                       </Show>
                       <Show when={job.report?.pullRequest}>
-                        <ButtonV2 variant="contrast" disabled={busy() === job.id} onClick={() => void approve(job)}>
+                        <ButtonV2 variant="contrast" disabled={busy(job.id)} onClick={() => void approve(job)}>
                           {job.approvedAt ? "Open the pull request" : "Approve: open the pull request"}
                         </ButtonV2>
                       </Show>
                       <Show when={job.recording && job.recording.until > Date.now()}>
-                        <ButtonV2 variant="ghost" disabled={busy() === job.id} onClick={() => void recording(job)}>
+                        <ButtonV2 variant="ghost" disabled={busy(job.id)} onClick={() => void recording(job)}>
                           Recording
                         </ButtonV2>
                       </Show>
                       <Show when={job.state === "queued" || job.state === "running"}>
-                        <ButtonV2 variant="ghost" disabled={busy() === job.id} onClick={() => void cancel(job)}>
+                        <ButtonV2 variant="ghost" disabled={busy(job.id)} onClick={() => void cancel(job)}>
                           Cancel
                         </ButtonV2>
                       </Show>

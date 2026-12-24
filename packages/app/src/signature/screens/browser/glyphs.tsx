@@ -1,7 +1,7 @@
 // The Browser boards' own drawings, shared by its views. The icon set draws these on another grid.
 import type { JSX } from "solid-js"
 
-const Line = (props: { size?: number; width?: number; children: JSX.Element }) => (
+export const Line = (props: { size?: number; width?: number; children: JSX.Element }) => (
   <svg
     width={props.size ?? 16}
     height={props.size ?? 16}

@@ -47,6 +47,7 @@ import { settingsRemote } from "./settings-remote"
 import { settingsServers } from "./settings-servers"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
+import { browserInspect } from "./browser-inspect"
 import { context } from "./context"
 import { startup } from "./startup"
 import { settingsAbout } from "./settings-about"
@@ -105,6 +106,7 @@ export const signature = {
   ...palette,
   ...newSession,
   ...artifacts,
+  ...browserInspect,
   ...context,
   ...settingsHands,
   ...settingsLocal,

@@ -212,12 +212,23 @@ function DraftPage() {
 
 function ResolvedDraftRoute(props: { draft: DraftTab }) {
   const global = useGlobal()
+  const language = useLanguage()
   const conn = createMemo(() => global.servers.list().find((item) => ServerConnection.key(item) === props.draft.server))
+  // A server under WSL that is starting is not in the list. Without this the page would take the server in use for it.
+  const listed = createMemo(() => !!conn())
   const directory = () => props.draft.directory
   const serverKey = () => props.draft.server
 
   return (
-    <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
+    <Show
+      when={listed() && `${props.draft.server}\0${props.draft.directory}`}
+      keyed
+      fallback={
+        <div class="flex h-full items-center justify-center p-6 text-center text-14-regular text-text-weak">
+          {language.t("vxs.frame.draft.serverAway")}
+        </div>
+      }
+    >
       <RouteStage>
         <ServerSDKProvider server={conn}>
           <ServerSyncProvider server={conn}>

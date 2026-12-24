@@ -6,6 +6,7 @@ import { ServerConnection, useServer } from "./server"
 import { createEffect, getOwner, onCleanup, startTransition } from "solid-js"
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
 import { usePlatform } from "./platform"
+import { useWslServers } from "@/wsl/context"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
@@ -49,6 +50,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
   init: () => {
     const server = useServer()
     const platform = usePlatform()
+    const wsl = useWslServers()
     const fallback = server.key
     const [store, setStore, _, ready] = persisted(
       {
@@ -96,10 +98,16 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     createEffect(() => {
       if (!ready() || !recentReady()) return
       const servers = new Set(server.list.map(ServerConnection.key))
-      const next = store.filter((tab) => servers.has(tab.server))
+      // A server under WSL is in the list only while it runs. Its tabs and drafts wait for it while it starts, and until
+      // the desktop has said which ones there are.
+      const away = (key: ServerConnection.Key) =>
+        key.startsWith("wsl:") &&
+        !!platform.wslServers &&
+        (wsl.data?.servers.some((item) => item.config.id === key) ?? true)
+      const next = store.filter((tab) => servers.has(tab.server) || away(tab.server))
       if (next.length !== store.length) {
         for (const tab of store) {
-          if (!servers.has(tab.server)) memory.remove(tabKey(tab))
+          if (!next.includes(tab)) memory.remove(tabKey(tab))
         }
         setStore(() => next)
       }
