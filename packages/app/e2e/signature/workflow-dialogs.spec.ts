@@ -547,6 +547,35 @@ test("race: a press between choosing a model and seeing it chosen never uses the
   expect(JSON.stringify(requests.at(-1)!.body)).not.toContain("claude-haiku-5-5")
 })
 
+test("race: a second Enter on a model, while its list closes, still chooses it", async ({ page }) => {
+  await open(page)
+  await openRace(page)
+  const held = await holdList(page)
+  await find(page, "First lane", "Claude Sonnet 5.5")
+  await page.keyboard.press("Enter")
+  await expect(held.list).toBeAttached()
+  await page.keyboard.press("Enter")
+  await settle(page)
+  await held.letGo()
+  await expect(lane(page, "First lane")).toHaveAccessibleName("First lane: Claude Sonnet 5.5")
+  await expect(models(page)).toHaveCount(0)
+  await expect(lane(page, "First lane")).toBeFocused()
+})
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true })
+  test("race: a tap beside an open model list goes where it was meant to go", async ({ page }) => {
+    await open(page)
+    await openRace(page)
+    await lane(page, "First lane").tap()
+    await expect(search(page)).toBeFocused()
+    await race(page).getByLabel("Request").tap()
+    await expect(models(page)).toHaveCount(0)
+    await settle(page)
+    await expect(race(page).getByLabel("Request")).toBeFocused()
+  })
+})
+
 test("race: with a model list open, one click on Preview or Run is enough", async ({ page }) => {
   const requests = await open(page)
   await openRace(page)

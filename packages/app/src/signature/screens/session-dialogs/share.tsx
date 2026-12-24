@@ -117,8 +117,7 @@ export function ShareDialog(props: { sessionID: string }) {
     setTranscript(false)
     setPublished(false)
     // A look at the session that is still under way may have seen the link, so its answer is not to come last.
-    const asking = share.state.loading
-    void share.unshare().then(() => asking && share.refresh())
+    void share.unshare().then(() => !share.state.info && share.state.loading && share.refresh())
   }
 
   return (

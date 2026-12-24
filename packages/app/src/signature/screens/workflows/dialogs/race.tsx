@@ -170,6 +170,14 @@ function Lane(props: {
   const modelName = useModelName()
   const id = createUniqueId()
   const shown = () => (props.value ? modelName.name(props.value) : language.t("vxs.workflows.race.choose"))
+  /**
+   * A list that leaves with the focus in it leaves it to the dialog, and the lane takes it from there. Not sooner: a
+   * second Enter would open the list again before it has told its pick. Not from a field the person has gone to.
+   */
+  const back = () => {
+    if (props.host?.querySelector("[data-vxs-picker][data-closed]")) return void requestAnimationFrame(back)
+    if (document.activeElement?.matches("body, [data-vxs-session-dialog]")) document.getElementById(id)?.focus()
+  }
   return (
     <div data-part="lane">
       <span data-part="label">{props.label}</span>
@@ -194,8 +202,7 @@ function Lane(props: {
           "data-component": "vxs-dialog-select",
           "data-empty": props.value ? undefined : "",
         }}
-        // At once: a list that goes with the focus in it leaves it to the dialog.
-        onOpenChange={(open) => !open && document.getElementById(id)?.focus()}
+        onOpenChange={(open) => !open && requestAnimationFrame(back)}
       >
         <VxsIcon name="generic-provider" size={14} />
         <span>{shown()}</span>

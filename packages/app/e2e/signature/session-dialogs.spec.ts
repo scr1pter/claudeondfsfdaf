@@ -240,7 +240,9 @@ test("share: a removed copy stays gone, also when the answer it ended at has gro
   await expect(link).toHaveCount(0)
 })
 
-test("share: a link removed while its transcript is still being read stays gone", async ({ page }) => {
+test("share: a refused removal says so, and a link removed while the transcript is being read stays gone", async ({
+  page,
+}) => {
   await open(page)
   await pick(page, "Share publicly…")
   const share = dialog(page, "share")
@@ -252,17 +254,41 @@ test("share: a link removed while its transcript is still being read stays gone"
   const link = share.locator("[data-public-share-url]")
   await expect(link).toHaveValue(SHARE_URL)
 
-  const slow = Promise.withResolvers<void>()
-  const seen = page.waitForResponse((response) => /\/session\/ses_warn(?:\?|$)/.test(response.url()))
+  const previews: (() => void)[] = []
   await page.route(/\/share\/preview(?:\?|$)/, async (route) => {
-    await slow.promise
+    await new Promise<void>((resolve) => previews.push(resolve))
     return route.fallback()
   })
-  await share.getByRole("button", { name: "Show included transcript" }).click()
-  await seen
-  await share.getByRole("button", { name: "Remove public copy" }).click()
+  /** Opens the transcript. Its look at the session has seen the link; the content is still to come. */
+  const read = async () => {
+    const seen = page.waitForResponse((response) => /\/session\/ses_warn(?:\?|$)/.test(response.url()))
+    await share.getByRole("button", { name: "Show included transcript" }).click()
+    await seen
+  }
+  const removals: (() => void)[] = []
+  await page.route(/\/session\/ses_warn\/share(?:\?|$)/, async (route) => {
+    const refused = !removals.length
+    await new Promise<void>((resolve) => removals.push(resolve))
+    if (!refused) return route.fallback()
+    return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: { message: "No." } })
+  })
+  const remove = share.getByRole("button", { name: "Remove public copy" })
+  await read()
+  await remove.click()
+  await expect.poll(() => removals.length).toBe(1)
+  removals[0]!()
+  await expect(share.getByText(/Your public link is retained so you can retry\.$/)).toBeVisible()
+  await expect(link).toHaveValue(SHARE_URL)
+  previews.forEach((answer) => answer())
+
+  await expect(remove).toBeEnabled()
+  await remove.click()
+  await expect.poll(() => removals.length).toBe(2)
+  await read()
+  removals[1]!()
   await expect(link).toHaveCount(0)
-  slow.resolve()
+  await expect.poll(() => previews.length).toBe(3)
+  previews.forEach((answer) => answer())
   await expect(create).toBeEnabled()
   await expect(link).toHaveCount(0)
 })
