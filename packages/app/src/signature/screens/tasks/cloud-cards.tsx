@@ -227,8 +227,10 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                       disabled={actions.stopping(id)}
                       onBlur={() => armed() && !actions.stopping(id) && actions.setConfirming(undefined)}
                       onKeyDown={onePress}
-                      onClick={() => {
+                      onClick={(event: MouseEvent) => {
                         if (!armed()) return actions.setConfirming(id)
+                        // The second click of a double click is no answer: nobody has read the question yet.
+                        if (event.detail > 1) return
                         void actions.stop(session())
                       }}
                     >

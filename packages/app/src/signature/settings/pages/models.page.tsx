@@ -32,6 +32,7 @@ import {
   type Role,
 } from "@/features/local/local-model"
 import { useLocalStatus, type LocalStatusReader } from "@/features/local/use-local"
+import { useReach } from "@/features/local/use-reach"
 import { popularProviders, useProviders } from "@/hooks/use-providers"
 import {
   brandProviderName,
@@ -508,29 +509,6 @@ function useFacts() {
       isCodingModel(item)
         ? undefined
         : ctx.t(embeds(item) ? "vxs.settings.models.local.cannotChat" : "vxs.settings.models.local.cannotCode"),
-  }
-}
-
-/**
- * Whether a model server answered, asked once a visit: the engine reads its model list, as when it was added, and sends
- * no prompt. The page knows a server only by its origin, so a server behind a path or one that wants headers may not
- * answer this and still work: only a server that was found is told, never that one was not.
- */
-function useReach(reader: LocalStatusReader) {
-  const asked = new WeakMap<object, Map<string, Promise<boolean>>>()
-  return (origin: string) => {
-    const client = reader.client()
-    if (!client || reader.guest()) return
-    const known = asked.get(client) ?? new Map<string, Promise<boolean>>()
-    asked.set(client, known)
-    const answer =
-      known.get(origin) ??
-      client.local
-        .probe({ url: origin }, { throwOnError: false })
-        .then((result) => !!result.data?.server)
-        .catch(() => false)
-    known.set(origin, answer)
-    return answer
   }
 }
 

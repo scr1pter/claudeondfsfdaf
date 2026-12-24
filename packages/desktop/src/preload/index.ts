@@ -3,6 +3,7 @@ import type { ElectronAPI, WslServersEvent } from "./types"
 import { vercelPreloadApi } from "./cloud-vercel"
 import { returnedBrainPreloadApi } from "./github-agents-returned"
 import type { UpdaterState } from "@vectordevai/app/updater"
+import { APP_NAMES } from "../shared/app-names"
 
 const updaterCallbacks = new Set<(state: UpdaterState) => void>()
 let updaterState: UpdaterState | undefined
@@ -198,6 +199,7 @@ const api: ElectronAPI = {
     read: (projectPath) => ipcRenderer.invoke("failure-memory-read", projectPath),
     clear: (projectPath) => ipcRenderer.invoke("failure-memory-clear", projectPath),
   },
+  appName: APP_NAMES[import.meta.env.VECTOR_CHANNEL],
   consumeInitialDeepLinks: () => ipcRenderer.invoke("consume-initial-deep-links"),
   deepLinksHandled: (urls) => ipcRenderer.send("deep-links-handled", urls),
   getDefaultServerUrl: () => ipcRenderer.invoke("get-default-server-url"),

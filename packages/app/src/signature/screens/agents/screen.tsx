@@ -31,8 +31,8 @@ import {
 import { hostedErrorText } from "@/features/cloud/hosted/hosted-model"
 import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
+import { createLeave } from "../../places/leave"
 import { DashboardGlyph } from "../../sidebar/glyphs"
-import { historyBack, lastPathWhere } from "../../sidebar/top/history"
 import { PlusGlyph } from "../../sidebar/tree/glyphs"
 import { openAgentSession } from "./agent-session-mount"
 import { AgentMenu, canRemove, RemoveDialog } from "./actions"
@@ -104,10 +104,7 @@ export function AgentsScreen(props: { held: Held }) {
   })
 
   // After an agent's page, one step back would open that page again: go to where the dashboard was opened from.
-  const close = () => {
-    const from = lastPathWhere((path) => !AGENT_PAGE.test(path))
-    return from && from === lastPathWhere(() => true) ? historyBack(ctx.trigger) : ctx.navigate(from ?? "/")
-  }
+  const close = createLeave(ctx, "agent-dashboard", (path) => AGENT_PAGE.test(path)).run
   // The launcher belongs to the task the dashboard was opened from: the dashboard closes first, as on the board.
   const launch = () => {
     const from = ctx.pathname()
@@ -186,19 +183,18 @@ export function AgentsScreen(props: { held: Held }) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (document.querySelector(OVER)) return
-      event.preventDefault()
-      // The review sheet and the runs drawer are over the dashboard: Escape leaves a field in them, then closes them.
+      // The review sheet and the runs drawer are over the dashboard: Escape leaves a field in them, then closes them. The
+      // dashboard itself is closed by the rule of all places (places/escape.ts).
       const over = ctx.bridge.workspaces.reviewing()
         ? ctx.bridge.workspaces.closeReview
         : ctx.bridge.runs.showing()
           ? ctx.bridge.runs.hide
           : undefined
-      if (over) {
-        const field = event.target instanceof HTMLElement && event.target.matches("input, textarea, select")
-        if (field) return (event.target as HTMLElement).blur()
-        return over()
-      }
-      close()
+      if (!over) return
+      event.preventDefault()
+      const field = event.target instanceof HTMLElement && event.target.matches("input, textarea, select")
+      if (field) return (event.target as HTMLElement).blur()
+      over()
     }
     window.addEventListener("keydown", onKeyDown)
     onCleanup(() => {

@@ -8,7 +8,7 @@ import { useServerHealth } from "@/utils/server-health"
 import { createServerSdkContext } from "./server-sdk"
 import { createServerSyncContext } from "./server-sync"
 import { getOwner } from "solid-js/web"
-import { QueryClient } from "@tanstack/solid-query"
+import { createQueryClient } from "@/utils/query-client"
 import type { ServerScope } from "@/utils/server-scope"
 import type { Project } from "@vectordevai/sdk/v2"
 
@@ -113,15 +113,7 @@ function createServerCtx(
   projects: ReturnType<typeof createServerProjects>,
   listed: () => ServerConnection.Any | undefined,
 ) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchOnReconnect: false,
-        refetchOnMount: false,
-        refetchOnWindowFocus: false,
-      },
-    },
-  })
+  const queryClient = createQueryClient()
   const sdk = createServerSdkContext(conn, scope, listed)
   const sync = createServerSyncContext(sdk)
 

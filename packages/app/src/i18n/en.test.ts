@@ -75,6 +75,7 @@ const featureNames = [
   "computer.blocked.remote",
   "computer.blocked.user",
   "computer.blocked.company",
+  "computer.blocked.unknown",
 ] as const satisfies readonly (keyof typeof dict)[]
 
 const parameterless = [
@@ -169,6 +170,7 @@ describe("computer English copy", () => {
       ["computer.ask.reason.account", "This changes an account or accepts terms."],
       ["computer.ask.reason.settings", "This changes a setting."],
       ["computer.ask.reason.disruptive", "This quits an app or logs you out."],
+      ["computer.ask.reason.unclear", "Vector can't tell what this does. It may send or submit something."],
       ["computer.ask.reason.sensitiveDomain", "Watch this step closely."],
       [
         "computer.ask.reason.flaggedScreen",

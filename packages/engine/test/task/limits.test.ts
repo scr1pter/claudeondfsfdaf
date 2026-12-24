@@ -782,6 +782,99 @@ describe("TaskLimits seed and status", () => {
     }),
   )
 
+  it.effect("status names no dollars while everything the request launched runs on Codium", () =>
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      yield* db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+        .run()
+        .pipe(Effect.orDie)
+      const service = yield* TaskLimits.Service
+      type Child = {
+        on?: "vector-plan" | "lab"
+        codium?: boolean
+        under?: Child[]
+        workspace?: boolean
+        other?: boolean
+      }
+      const codium: Child = { on: "vector-plan" }
+      const own: Child = { on: "lab" }
+      const run = (plan: boolean | undefined, under: Child[]): Child => ({ on: "vector-plan", codium: plan, under })
+      const cases: { name: string; children: Child[]; spend: boolean; cost?: number }[] = [
+        { name: "nothing", children: [], spend: true },
+        { name: "codium", children: [codium, codium], spend: false },
+        { name: "own", children: [own], spend: true },
+        { name: "mixed", children: [codium, own], spend: true },
+        // A nested agent is in no list, but it spends.
+        { name: "nested", children: [{ ...codium, under: [own] }], spend: true },
+        { name: "nested_codium", children: [{ ...codium, under: [codium] }], spend: false },
+        { name: "unknown", children: [codium, {}], spend: true },
+        { name: "run", children: [run(true, [codium])], spend: false },
+        // A later stage, not started yet, is on another account.
+        { name: "run_mixed", children: [run(false, [codium])], spend: true },
+        // Launched before a run's record said it.
+        { name: "run_old", children: [run(undefined, [codium])], spend: true },
+        { name: "run_agent", children: [run(true, [codium, own])], spend: true },
+        // Another request's agents spend under its own ceiling.
+        { name: "other_request", children: [codium, { ...own, other: true }], spend: false },
+        // The next question launched nothing yet: it goes by the conversation so far.
+        { name: "next_codium", children: [{ ...codium, other: true }], spend: false },
+        {
+          name: "next_mixed",
+          children: [
+            { ...codium, other: true },
+            { ...own, other: true },
+          ],
+          spend: true,
+        },
+        { name: "next_run", children: [{ ...run(false, [{ ...codium, other: true }]), other: true }], spend: true },
+        { name: "workspace", children: [codium, { workspace: true, under: [own] }], spend: true },
+        // Paid in dollars already.
+        { name: "paid", children: [codium], spend: true, cost: 0.2 },
+      ]
+      for (const item of cases) {
+        const request = `msg_${item.name}`
+        const conversation = id(`only_${item.name}`)
+        const add = (child: Child, parent: SessionID | undefined, name: string): Effect.Effect<void> =>
+          Effect.gen(function* () {
+            yield* db
+              .insert(SessionTable)
+              .values({
+                id: id(name),
+                parent_id: child.workspace ? undefined : parent,
+                project_id: Project.ID.global,
+                slug: name,
+                directory: "/project",
+                title: name,
+                version: "test",
+                cost: parent ? (item.cost ?? 0) : 0,
+                metadata: child.workspace
+                  ? { vector: { kind: "parallel-agent", parentSessionId: conversation } }
+                  : {
+                      subagent: {
+                        requestID: child.other ? "msg_other" : request,
+                        ...(child.on ? { model: { providerID: child.on, modelID: "model" } } : {}),
+                        ...(child.under && "codium" in child
+                          ? { workflow: { role: "run", progress: { codium: child.codium } } }
+                          : {}),
+                      },
+                    },
+              })
+              .run()
+              .pipe(Effect.orDie)
+            for (const [index, next] of (child.under ?? []).entries()) yield* add(next, id(name), `${name}_${index}`)
+          })
+        yield* add({}, undefined, `only_${item.name}`)
+        for (const [index, child] of item.children.entries())
+          yield* add(child, conversation, `only_${item.name}_${index}`)
+        const status = yield* service.status(conversation, request, limits())
+        expect({ name: item.name, spend: status.spend !== undefined }).toEqual({ name: item.name, spend: item.spend })
+        expect(status.perRequest).toBe(32)
+      }
+    }),
+  )
+
   it.effect("status counts running and waiting children and the request's launches and spend", () =>
     Effect.gen(function* () {
       const service = yield* TaskLimits.Service

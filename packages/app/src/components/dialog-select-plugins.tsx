@@ -2,6 +2,7 @@ import { Component, For, Show, createMemo, createSignal } from "solid-js"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { Switch } from "@vectordevai/ui/switch"
 import { useLanguage } from "@/context/language"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { PLUGIN_CATEGORIES, PluginLogo } from "./plugins/catalog"
 import { pluginServerName, usePlugins } from "./plugins/use-plugins"
 
@@ -130,7 +131,8 @@ export const DialogSelectPlugins: Component = () => {
                                   type="button"
                                   class="text-11-regular text-text-weaker transition-colors hover:text-[#e6787d] disabled:opacity-50"
                                   disabled={plugins.remove.isPending}
-                                  onClick={() => {
+                                  onKeyDown={oneKey}
+                                  onClick={oneClick(() => {
                                     if (!confirmingRemove()) {
                                       setConfirmingRemove(true)
                                       return
@@ -138,7 +140,7 @@ export const DialogSelectPlugins: Component = () => {
                                     plugins.remove.mutate(pluginServerName(plugin), {
                                       onSuccess: () => setConfirmingRemove(false),
                                     })
-                                  }}
+                                  })}
                                 >
                                   {confirmingRemove() ? "Remove integration?" : "Remove"}
                                 </button>

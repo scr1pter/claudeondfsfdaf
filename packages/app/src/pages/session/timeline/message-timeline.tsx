@@ -22,6 +22,7 @@ import { useNavigate } from "@solidjs/router"
 import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualItem } from "@tanstack/solid-virtual"
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
+import { BrowserGroup } from "@/signature/screens/browser/browser-group"
 import {
   ContextToolGroup,
   copyPartID,
@@ -872,6 +873,48 @@ export function MessageTimeline(props: {
           onReview={props.onReviewChanges}
           onSizeChange={onSizeChange}
           {...fileOpen(row().group.key, settings.general.editToolPartsExpanded())}
+        />
+      )
+    }
+
+    // Signature: the browser's calls in a row, as one row with its pictures.
+    if (type === "browser") {
+      const parts = createMemo(
+        () => {
+          const group = row().group
+          if (group.type !== "browser") return emptyTools
+          return group.refs
+            .map((ref) => getMsgPart(ref.messageID, ref.partID))
+            .filter((part): part is ToolPart => part?.type === "tool")
+        },
+        emptyTools,
+        { equals: (a, b) => a.length === b.length && a.every((part, index) => part === b[index]) },
+      )
+      return (
+        <BrowserGroup
+          parts={parts()}
+          userMessageID={row().userMessageID}
+          busy={
+            workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
+          }
+          open={toolOpen[row().group.key] === true}
+          onOpenChange={(value) => setToolOpen(row().group.key, value)}
+          onOpenCall={(id) => setToolOpen(id, true)}
+          onSizeChange={onSizeChange}
+          call={(part) => (
+            <Show when={messageByID().get(part.messageID)}>
+              {(message) => (
+                <MessagePart
+                  part={part}
+                  message={message()}
+                  toolOpen={toolOpen[part.id]}
+                  onToolOpenChange={(open) => setToolOpen(part.id, open)}
+                  deferToolContent
+                  onContentRendered={onSizeChange}
+                />
+              )}
+            </Show>
+          )}
         />
       )
     }
