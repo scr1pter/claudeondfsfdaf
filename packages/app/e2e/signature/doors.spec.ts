@@ -408,7 +408,7 @@ test("flag on: Escape answers the update question over a full-screen page and st
 test("flag on: the Agent and Editor switch says what the session on screen shows", async ({ page }) => {
   await open(page, {})
   const mode = page.locator('[data-vxs-part="mode-switch"]')
-  const editor = page.locator("[data-vector-codespace]")
+  const editor = page.locator("[data-vxs-code-editor]")
   await page
     .locator("[data-vxs-sidebar]")
     .getByRole("button", { name: /^Recheck keyboard focus/ })
@@ -419,7 +419,6 @@ test("flag on: the Agent and Editor switch says what the session on screen shows
   await expect(editor).toBeVisible()
   await expect(mode).toHaveAttribute("data-mode", "editor")
 
-  // The Editor covers the sidebar, so the way to another session is the browser's Back.
   await page.goBack()
   await expect(page).not.toHaveURL(/ses_recheck/)
   await expect(editor).toHaveCount(0)
@@ -429,7 +428,7 @@ test("flag on: the Agent and Editor switch says what the session on screen shows
   await page.goForward()
   await expect(editor).toBeVisible()
   await expect(mode).toHaveAttribute("data-mode", "editor")
-  await editor.getByRole("button", { name: "Back to Vector Agent" }).click()
+  await page.getByRole("button", { name: "Back to Vector Agent" }).click()
   await expect(editor).toHaveCount(0)
   await expect(mode).toHaveAttribute("data-mode", "agent")
 })
