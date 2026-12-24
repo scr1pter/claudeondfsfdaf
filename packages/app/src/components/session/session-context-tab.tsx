@@ -12,9 +12,9 @@ import { same } from "@/utils/same"
 import { createOutcomes } from "@/features/economics/economics-repository"
 import { lastAssistantModel, sessionReading, spendKind } from "@/features/economics/format-spend"
 import { categorizeTask } from "@/features/economics/task-categorizer"
-import { getSessionContext } from "./session-context-metrics"
 import { rankModelsForCategory } from "./session-model-economics"
 import { createSessionContextFormatter } from "./session-context-format"
+import { useSessionContext } from "./use-session-context"
 import { formatSessionCost, legacyCodium, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { createDelegatedSpend } from "@/components/session-delegated-spend"
 
@@ -54,7 +54,8 @@ export function SessionContextTab() {
       minimumFractionDigits: value > 0 && value < 0.01 ? 4 : 2,
       maximumFractionDigits: value > 0 && value < 0.01 ? 4 : 2,
     }).format(value)
-  const ctx = createMemo(() => getSessionContext(messages(), [...providers.all().values()]))
+  // The ring reads the same one, so the two agree.
+  const ctx = useSessionContext().reading
   const delegated = createDelegatedSpend(info, undefined, messages)
   const children = () => [
     ...delegated().sessions,
@@ -188,7 +189,7 @@ export function SessionContextTab() {
 
   const breakdown = createMemo(() => {
     // Raw Codium context stays local to percentage calculation; its token quantities never enter titles.
-    const contextTokens = tokens() ?? ctx()?.message.tokens
+    const contextTokens = tokens() ?? ctx()?.message?.tokens
     const values = [
       { label: "Input", value: contextTokens?.input ?? 0, color: "#72e2a5" },
       { label: "Output", value: contextTokens?.output ?? 0, color: "#ffb49d" },

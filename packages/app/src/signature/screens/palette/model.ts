@@ -6,8 +6,8 @@ import { paletteGlyph, slashCatalogue, slashKeyboardOnly, type IconName } from "
 import { hasWord, matchSlash, type SlashRow } from "../../commands/slash-model"
 import type { PaletteArtifact } from "../../data/artifacts"
 import type { VxsKey } from "../../i18n"
-import type { SettingsPageDefinition } from "../../registry/settings-pages"
-import { settingsCatalogue, settingsRest, type SettingsRow } from "../../settings/search-index"
+import { searchWords, type SettingsPageDefinition } from "../../registry/settings-pages"
+import { settingsCatalogue, settingsRest, settingsRow, type SettingsRow } from "../../settings/search-index"
 import type { RowState } from "../../sidebar/tree/model"
 
 /** What the empty palette offers, in the board's order. */
@@ -169,13 +169,15 @@ export function findSettings(
   t: (key: VxsKey) => string,
 ): SettingRow[] {
   const text = query.trim().toLowerCase()
-  if (!text) return []
+  const words = searchWords(text)
+  if (!words.length) return []
   const root = t("vxs.settings.title")
   const found = ranked(rows, (row) => {
     const label = t(row.label)
     if (starts(label, text)) return 0
     if (label.toLowerCase().includes(text)) return 1
-    return hasWord(settingsCatalogue.find((entry) => entry.id === row.id)?.keywords, text) ? 2 : undefined
+    const about = `${label} ${settingsCatalogue.find((entry) => entry.id === row.id)?.keywords ?? ""}`
+    return words.every((word) => hasWord(about, word)) ? 2 : undefined
   }).map(
     (row): SettingRow => ({
       kind: "setting",
@@ -186,10 +188,9 @@ export function findSettings(
       rest: settingsRest(row.id),
     }),
   )
-  const words = text.split(/\s+/)
   const sections = pages.flatMap((page) => {
-    const row = rows.find((item) => item.id === page.id)
-    if (!row) return []
+    // A page inside another one (Vectorscope, Playbooks) has no row of its own.
+    if (!rows.some((item) => item.id === settingsRow(page.id, rows))) return []
     return (
       page.search
         // A section named as its page is that page, which may be listed already.

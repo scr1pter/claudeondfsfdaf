@@ -1,5 +1,6 @@
 import path from "node:path"
 import { createHash } from "node:crypto"
+import { Hands } from "@vectordevai/schema/hands"
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -70,7 +71,7 @@ const REASONS: Record<
 export function classify(step: Step, inspect: Computer.InspectResult, ctx: Context = {}): Result | undefined {
   if (step.kind === "wait")
     return inspect.scope === "app-menu" && inspect.menuPath.length === 0 ? undefined : caution(ctx, inspect)
-  if (ComputerApps.isNever(inspect.category)) return refuse("blocked", "This app cannot be operated with computer use.")
+  if (ComputerApps.isNever(inspect.category)) return refuse("blocked", `${Hands.NAME} cannot use this app.`)
   if (inspect.elevated) return refuse("elevated", "Use handoff for this administrator window.")
   if (ComputerCredential.field(inspect.element) || (step.kind === "type" && ComputerCredential.secret(step.text)))
     return refuse("secure_field", "Use handoff so the user can enter credentials or payment details.")
@@ -85,13 +86,13 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
   )
     return refuse("blocked", "The menu action needs complete observed menu facts.")
   if (menuPath && ComputerKeys.forbiddenMenu(menuPath, menuShortcut, menuLayout))
-    return refuse("blocked", "This menu route is not permitted for computer use.")
+    return refuse("blocked", `${Hands.NAME} may not use this menu.`)
   if (menuPath && step.kind === "type") return refuse("blocked", "Menu items cannot receive typed text.")
   if (
     ctx.documentProtected ||
     [inspect.document, ctx.resolvedDocument].some((file) => file && protectedDocument(file, ctx))
   )
-    return refuse("blocked", "Computer use cannot edit Vector's instructions, memory, permissions or configuration.")
+    return refuse("blocked", `${Hands.NAME} cannot edit Vector's instructions, memory, permissions or configuration.`)
   const key = step.kind === "key" ? ComputerKeys.resolve(step.combo, ctx.layout) : undefined
   const menuKey = menuShortcut ? ComputerKeys.resolve(menuShortcut, menuLayout) : undefined
   const menuEdits = menuShortcut !== undefined && ComputerKeys.menuTypesText(menuShortcut, menuLayout)
@@ -176,7 +177,7 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
       "Use an approved app directly; command text cannot be typed into an address or launcher field.",
     )
   if (step.kind === "key" && !ComputerKeys.allowedCombo(step.combo, ctx.focusedMenuShortcuts, ctx.layout))
-    return refuse("blocked", "This key combination is not permitted for computer use.")
+    return refuse("blocked", `${Hands.NAME} may not press this key combination.`)
   const launch =
     step.kind === "open" ||
     ((inspect.category === "files" || launcher(inspect, ctx)) &&

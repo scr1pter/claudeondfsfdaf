@@ -53,6 +53,8 @@ export interface ImageAttachmentPart {
   dataUrl: string
   /** The file's size, which decides whether the composer suggests remembering it instead of sending it. */
   bytes?: number
+  /** The picture of an element picked in Preview: it goes out after the element's text, to a model that reads images. */
+  shot?: { mime: string; dataUrl: string }
   /**
    * Whether Vector keeps this document in memory: "keep" also sends it, "instead" sends its outline and cards in its
    * place, "send" is the user's "Send anyway". Unset until the user chooses, except for office files.
@@ -75,6 +77,8 @@ export type FileContextItem = {
   commentID?: string
   commentOrigin?: "review" | "file"
   preview?: string
+  /** The changed lines the user asks to have written again; the comment is then only their label. */
+  diff?: string
   /** A comment on a step of the plan, not on a file: `path` is then only its label ("Plan · Step 3"). */
   plan?: PlanStepRef
 }
@@ -145,7 +149,7 @@ function clonePrompt(prompt: Prompt): Prompt {
   return prompt.map(clonePart)
 }
 
-function contextItemKey(item: ContextItem) {
+export function contextItemKey(item: ContextItem) {
   if (item.type !== "file") return item.type
   const start = item.selection?.startLine
   const end = item.selection?.endLine
@@ -157,7 +161,7 @@ function contextItemKey(item: ContextItem) {
 
   const comment = item.comment?.trim()
   if (!comment) return key
-  const digest = checksum(comment) ?? comment
+  const digest = checksum(comment + (item.diff ?? "")) ?? comment
   return `${key}:c=${digest.slice(0, 8)}`
 }
 

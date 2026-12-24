@@ -1,5 +1,6 @@
 // Settings › Permissions: the folder's Allow always answers, which last until Vector quits and can be removed here, and
 // each tool's rule, read-only. The calls, the rules and most words are today's page's (settings-v2/permissions.tsx).
+import { Hands } from "@vectordevai/schema/hands"
 import type { PermissionRule, VectorClient } from "@vectordevai/sdk/v2/client"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createMemo, createResource, createSignal, For, Match, Show, Switch } from "solid-js"
@@ -225,11 +226,21 @@ function keepFocus(list: HTMLElement | undefined, index: number) {
   next?.focus({ preventScroll: true })
 }
 
+/** The tools the page names. A row stands there for each one the engine has. */
+const TOOLS = [
+  "read, edit, glob, grep, list, bash, task, skill, lsp",
+  "todo write, web fetch, web search",
+  "external directory, doom loop",
+  `${Hands.NAME} app access, sensitive actions`,
+  "prompt files, agent marker, learned skill",
+  "publish, supabase, environment variables, hosting settings, inspect database",
+]
+
 export default defineSettingsPage({
   ...settingsEntry("permissions"),
   component: PermissionsPage,
   search: [
     { section: "vxs.settings.permissions.approved", keywords: ["allow", "always", "approvals", "remove", "forget"] },
-    { section: "vxs.settings.permissions.tools", keywords: ["tool", "rules", "ask", "allow", "deny", "exceptions"] },
+    { section: "vxs.settings.permissions.tools", keywords: ["rules", "ask", "allow", "deny", "exceptions", ...TOOLS] },
   ],
 })

@@ -19,7 +19,14 @@ import {
   type HostedSession,
 } from "@/features/cloud/hosted/hosted-model"
 import { hoursUsedLine, paneContent, runAge, settled } from "@/features/cloud/hosted/hosted-pane-model"
-import { keepKeyboard, onePress, typeset, useHostedToasts, useNow } from "@/features/cloud/hosted/signature-hosted-bar"
+import {
+  keepKeyboard,
+  onePress,
+  typeset,
+  useHostedToasts,
+  useNow,
+  waits,
+} from "@/features/cloud/hosted/signature-hosted-bar"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { openSignatureOverlays } from "@/signature/frame/overlays"
 import { LiveOrbit } from "@/signature/header/live-popover"
@@ -47,7 +54,10 @@ function Pane(props: { pane: HostedPanePlatform }) {
   const layout = useSessionLayout()
   const now = useNow()
   const computer = useHostedComputer(() => layout.params.id)
-  const actions = useHostedActions(computer, async () => ({ ok: true }))
+  const runs = () => [computer.run()].filter((run) => run !== undefined)
+  const actions = useHostedActions(computer, () => true, runs)
+  const held = () => actions.held(computer.run() ?? "")
+  const asking = () => actions.asking(computer.run() ?? "")
   useHostedToasts(actions, true)
 
   // Without a plan that shows the cloud computer nothing reads its status, so the pane asks once why: signed out,
@@ -104,9 +114,14 @@ function Pane(props: { pane: HostedPanePlatform }) {
   })
   const size = createMemo(() => fitFrame(area().width, area().height))
 
+  // A view that can type is asked for only when zero data retention allows it, and gives way to watching when it no
+  // longer does.
   const mode = createMemo(() => {
-    if (can()?.control) return "control" as const
-    return can()?.watch ? ("view" as const) : undefined
+    // A pane that comes back has not read the run yet, which says nothing about it.
+    if (!session() && !gone() && !barred()) return "asking" as const
+    if (!can()?.control) return can()?.watch ? ("view" as const) : undefined
+    if (asking()) return "asking" as const
+    return held() ? ("view" as const) : ("control" as const)
   })
   const runView = useRunView({
     pane: props.pane,
@@ -132,7 +147,9 @@ function Pane(props: { pane: HostedPanePlatform }) {
   const native = useNativeFrame({
     frame: () => frame,
     id: computer.run,
-    wanted: () => content().kind === "screen" && !dialog.active && openSignatureOverlays().length === 0,
+    // A view that can type, kept from before the pane was hidden, waits until control is known to be allowed still.
+    wanted: () =>
+      content().kind === "screen" && !(control() && asking()) && !dialog.active && openSignatureOverlays().length === 0,
     place: props.pane.place,
   })
 
@@ -150,7 +167,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
     return control() ? "vxs.cloud.screen.control" : "vxs.cloud.screen.working"
   }
   // A person without a mouse goes to the screen like to any control, and Enter hands it the keyboard.
-  const typing = () => control() && !message()
+  const typing = () => control() && !held() && !message()
   const retry = async () => {
     const read = Promise.all([computer.refresh(), answer() ? refetch() : undefined])
     runView.retry()
@@ -158,7 +175,6 @@ function Pane(props: { pane: HostedPanePlatform }) {
     await read
     keepKeyboard(screen)
   }
-  const waiting = () => (actions.busy() ? { "aria-disabled": true, "data-disabled": "" } : {})
 
   return (
     <div ref={root} data-vxs-cloud="pane">
@@ -184,7 +200,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                   title={language.t("vxs.cloud.files.tip")}
                   onKeyDown={onePress}
                   onClick={() => void actions.files(run().id)}
-                  {...waiting()}
+                  {...waits(actions.busy(run().id))}
                 >
                   {language.t("vxs.cloud.files")}
                 </VxsButton>
@@ -195,7 +211,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
       </div>
       <Show when={can()?.stop ? session() : undefined}>
         {(run) => {
-          const detail = () => (control() ? language.t("vxs.cloud.waits") : run().title)
+          const detail = () => (control() ? (held() ?? language.t("vxs.cloud.waits")) : run().title)
           return (
             <div role="status" data-slot="bar" data-control={control() ? "" : undefined}>
               <span aria-hidden="true" data-slot="mark">
@@ -237,10 +253,12 @@ function Pane(props: { pane: HostedPanePlatform }) {
                   size={22}
                   kind={control() || run().handoff ? "primary" : "secondary"}
                   data-slot="hand"
-                  title={language.t(control() ? "vxs.cloud.release.tip" : "vxs.cloud.takeover.tip")}
+                  title={
+                    control() ? language.t("vxs.cloud.release.tip") : (held() ?? language.t("vxs.cloud.takeover.tip"))
+                  }
                   onClick={() => void (control() ? actions.release(run()) : actions.takeover(run()))}
                   onKeyDown={onePress}
-                  {...waiting()}
+                  {...waits(actions.busy(run().id))}
                 >
                   {language.t(control() ? "vxs.cloud.release" : "vxs.cloud.takeover")}
                 </VxsButton>
@@ -252,7 +270,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
                 title={language.t("vxs.cloud.stop.run")}
                 onClick={() => void actions.stop(run()).then(() => keepKeyboard(screen))}
                 onKeyDown={onePress}
-                {...waiting()}
+                {...waits(actions.stopping(run().id))}
               >
                 <span aria-hidden="true" />
               </button>

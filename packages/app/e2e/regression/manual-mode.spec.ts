@@ -1,0 +1,123 @@
+// The message box tells the engine its mode (Manual, Full access) before anything it sends, in both designs. The engine
+// is a mock here; acceptance/smoke/manual.spec.ts does the same against the real one, with the questions it asks.
+// Run: bunx playwright test e2e/regression/manual-mode.spec.ts
+import { expect, test, type Page } from "@playwright/test"
+import { seedSignature } from "../signature/flag"
+import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
+import composer from "../tools/signature-scenarios/composer"
+
+type Options = {
+  on: boolean
+  capabilities?: Record<string, unknown>
+  globalConfig?: Record<string, unknown>
+  /** Answers the mode call itself instead of the mock. */
+  refuse?: () => boolean
+}
+
+/** What reached the engine, in order: `mode manual`, `prompt Hello`. */
+async function open(page: Page, options: Options) {
+  const setup = composer({})
+  const seen: string[] = []
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(
+    page,
+    {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        capabilities: options.capabilities,
+        globalConfig: options.globalConfig ?? setup.mock.globalConfig,
+      },
+    },
+    test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+  )
+  await page.route(new RegExp(`/session/${WARN_ID}/(mode|prompt_async)(?:\\?|$)`), (route) => {
+    const body = route.request().postDataJSON()
+    if (body.mode) seen.push(`mode ${body.mode}`)
+    if (!body.mode) seen.push(`prompt ${body.parts[0].text}`)
+    if (!body.mode || !options.refuse?.()) return route.fallback()
+    return route.fulfill({
+      status: 403,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ message: "no" }),
+    })
+  })
+  await seedSignature(page, { on: options.on, storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  return seen
+}
+
+const editor = (page: Page) => page.locator('[data-component="prompt-input"]')
+const chip = (page: Page) => page.locator('[data-action="prompt-mode"]').filter({ visible: true })
+
+async function send(page: Page, text: string) {
+  await editor(page).click()
+  await page.keyboard.type(text)
+  await page.keyboard.press("Enter")
+}
+
+/** The rows of the Mode menu: radio rows in the new design, buttons in today's. */
+async function rows(page: Page, on: boolean) {
+  await chip(page).click()
+  return on
+    ? page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio")
+    : page.getByRole("group", { name: "Mode" }).getByRole("button")
+}
+
+for (const on of [true, false])
+  test.describe(on ? "the message box in the new design" : "the message box with the switch off", () => {
+    test("tells the engine its mode before the message, and each change after it", async ({ page }) => {
+      const seen = await open(page, { on, capabilities: { permissionMode: true } })
+      const options = await rows(page, on)
+      await expect(options.first()).toContainText("Ask before editing files or running commands")
+      await page.keyboard.press("Escape")
+      await send(page, "One")
+      await expect.poll(() => seen).toEqual(["mode manual", "prompt One"])
+      await (await rows(page, on)).last().click()
+      await expect(chip(page)).toContainText("Full access")
+      await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full"])
+      await send(page, "Two")
+      await expect.poll(() => seen).toEqual(["mode manual", "prompt One", "mode full", "prompt Two"])
+    })
+
+    test("keeps the words when the engine does not take the mode", async ({ page }) => {
+      const refuse = { mode: true }
+      const seen = await open(page, { on, capabilities: { permissionMode: true }, refuse: () => refuse.mode })
+      await send(page, "One")
+      await expect(page.getByText("Vector could not change the mode")).toBeVisible()
+      await expect(editor(page)).toHaveText("One")
+      expect(seen).toEqual(["mode manual"])
+      refuse.mode = false
+      await editor(page).click()
+      await page.keyboard.press("Enter")
+      await expect.poll(() => seen).toEqual(["mode manual", "mode manual", "prompt One"])
+      await expect(editor(page)).toHaveText("")
+    })
+
+    test("promises no question where the engine knows no modes, and still sends", async ({ page }) => {
+      const seen = await open(page, { on })
+      const options = await rows(page, on)
+      await expect(options.first()).toContainText("Ask only where your permission settings say so")
+      await page.keyboard.press("Escape")
+      await send(page, "One")
+      await expect.poll(() => seen).toEqual(["prompt One"])
+    })
+
+    test("says Full access where the person's own settings allow everything", async ({ page }) => {
+      const seen = await open(page, {
+        on,
+        capabilities: { permissionMode: true },
+        globalConfig: { permission: { "*": "allow" } },
+      })
+      await expect(chip(page)).toContainText("Full access")
+      const options = await rows(page, on)
+      await expect(options.first()).toContainText("Your settings file allows everything without asking")
+      await expect(options.first()).toBeDisabled()
+      await page.keyboard.press("Escape")
+      await send(page, "One")
+      await expect.poll(() => seen).toEqual(["prompt One"])
+    })
+  })

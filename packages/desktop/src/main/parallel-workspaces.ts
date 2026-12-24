@@ -745,6 +745,8 @@ async function refreshRunningWorkspace(id: string) {
 // finish: "error", and without this the workspace was recorded as "complete
 // with no file changes" — a green result for a run that never did anything,
 // on exactly the unattended path the feature exists to protect.
+// A turn that left no assistant message at all never started, which is a failure
+// too: the engine stopped before it could record one.
 // Both message shapes are accepted: v2 is flat, the legacy route wraps in `info`.
 type EngineTurnMessage = {
   type?: string
@@ -758,23 +760,30 @@ async function engineTurnFailure(
   engine: ParallelWorkspaceEngine,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const last = await lastEngineAssistant(sessionId, engine, signal)
-  if (!last) return undefined
-  if (last.finish !== "error" && !last.error) return undefined
-  if (typeof last.error === "string") return last.error
-  return last.error?.data?.message ?? last.error?.message ?? "The agent's turn ended with an error."
+  const messages = await engineMessages(sessionId, engine, signal)
+  if (!messages) return undefined
+  const last = lastAssistant(messages)
+  if (!last) return "The agent stopped before it answered. Check that its model is still available, then run it again."
+  if (last.finish !== "error" && last.error === undefined) return undefined
+  // The engine cannot always say why, and the caller takes an empty reason for a turn that did not fail.
+  const reason = typeof last.error === "string" ? last.error : last.error?.data?.message || last.error?.message
+  return reason || "The agent's turn ended with an error."
 }
 
-async function lastEngineAssistant(sessionId: string, engine: ParallelWorkspaceEngine, signal: AbortSignal) {
+// The session's latest messages, newest first, or undefined when they cannot be read.
+async function engineMessages(sessionId: string, engine: ParallelWorkspaceEngine, signal: AbortSignal) {
   const raw = await engineRequest<{ data?: EngineTurnMessage[] } | undefined>(
     engine,
-    `/api/session/${encodeURIComponent(sessionId)}/message?limit=20`,
+    `/api/session/${encodeURIComponent(sessionId)}/message?limit=20&order=desc`,
     { signal },
   ).catch(() => undefined)
-  return (raw?.data ?? [])
+  return raw?.data
+}
+
+function lastAssistant(messages: EngineTurnMessage[]) {
+  return messages
     .map((item) => (item.info?.role === "assistant" ? item.info : item.type === "assistant" ? item : undefined))
-    .filter(Boolean)
-    .at(-1)
+    .find(Boolean)
 }
 
 async function waitForEngineSessionIdle(
@@ -2870,7 +2879,7 @@ async function measureDrain(active: ActiveParallelRun, engine: ParallelWorkspace
   active.spend.counted = snapshot
   active.spend.draining = false
   if (snapshot.state !== "stopped") return
-  if (answered(await lastEngineAssistant(sessionId, engine, active.controller.signal))) return
+  if (answered(lastAssistant((await engineMessages(sessionId, engine, active.controller.signal)) ?? []))) return
   throw new Error(`Stopped by spend guard: ${snapshot.message ?? "the run reached its spend limit."}`)
 }
 
@@ -3455,11 +3464,16 @@ async function stillFromMerge(record: ParallelWorkspaceRecord, files: string[]) 
   const git = Boolean(await gitRoot(record.sourcePath))
   const uncommitted = git ? await changedPaths(record.sourcePath, "HEAD").catch(() => undefined) : undefined
   if (git && !uncommitted) return []
-  const open = new Set(uncommitted ? [...uncommitted.tracked, ...uncommitted.untracked] : files)
+  const open = new Set(
+    uncommitted
+      ? [...uncommitted.tracked, ...uncommitted.untracked]
+      : files.map((file) => file.split(SEPARATOR).join("/")),
+  )
   const same = await Promise.all(
     files.map(
       async (file) =>
-        open.has(file) &&
+        // Git names files with "/", also on Windows.
+        open.has(file.split(SEPARATOR).join("/")) &&
         (await entryHash(await inside(record.sourcePath, file))) ===
           (await entryHash(await inside(record.isolatedPath, file))),
     ),
@@ -3556,6 +3570,8 @@ async function mergeGitWorktree(
   if (check && !check.clean) throw new MergeConflict(`Merge conflict detected.\n${check.detail}`)
   // Every path the patch writes, both sides of a rename included.
   const patched = pending ? paths.tracked : []
+  // Git looks for links in its index only, and would write through one made since.
+  await requireNoLinks(record, [...patched, ...untracked])
   await recordMergeStarted(record, checkpointPath, [...new Set([...patched, ...untracked])], patched)
   if (pending) {
     const applied = await runGit(["apply", "--3way", "-"], record.sourcePath, {
@@ -3949,7 +3965,7 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
       ? `Not merged, because git ignores them or they were not in the review: ${names(kept)}. They are kept in ${join(dirname(checkpointPath), "left-behind")}.`
       : "",
     lost.length
-      ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. Removing this agent from the list deletes it.`
+      ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. ${record.swarmRole === "coordinator" ? "Delete that folder yourself when you no longer need them" : "Removing this agent from the list deletes it"}.`
       : "",
   ]
     .filter(Boolean)
@@ -4380,11 +4396,17 @@ async function mergeSelectedGitChanges(
     if (!sourceCheck.clean) throw new Error(`Selected changes conflict with the repository.\n${sourceCheck.detail}`)
   }
 
-  const approved = new Set([
-    ...(selection.files ?? []),
-    ...parseUnifiedDiff(selectedPatch).flatMap((file) => [file.path, ...renamedFrom(file.headers)]),
-  ])
-  const patched = paths.tracked.filter((file) => approved.has(file))
+  const written = new Set(
+    parseUnifiedDiff(selectedPatch).flatMap((file) => [
+      unquoted(file.path).replace(/^b\//, ""),
+      ...renamedFrom(file.headers),
+    ]),
+  )
+  const patched = paths.tracked.filter((file) => written.has(file))
+  // Every file the patch writes needs its copy in the checkpoint and the look at links.
+  if (patched.length !== written.size)
+    throw new Error("Vector cannot merge a part here, because of a file name it cannot read. Merge everything instead.")
+  await requireNoLinks(record, [...patched, ...selectedUntracked])
   await recordMergeStarted(record, checkpointPath, [...new Set([...patched, ...selectedUntracked])], patched)
   if (selectedPatch.trim()) {
     const applied = await runGit(["apply", "--3way", "-"], record.sourcePath, {
@@ -4424,7 +4446,20 @@ async function mergeSelectedGitChanges(
 }
 
 function renamedFrom(headers: string[]) {
-  return headers.filter((line) => line.startsWith("rename from ")).map((line) => line.slice("rename from ".length))
+  return headers
+    .filter((line) => line.startsWith("rename from "))
+    .map((line) => unquoted(line.slice("rename from ".length)))
+}
+
+// Git puts a name with a quote, a backslash or a control character in quotes in a patch, written as in C.
+function unquoted(name: string) {
+  if (!name.startsWith('"')) return name
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r" }
+  return name
+    .slice(1, -1)
+    .replace(/\\([0-7]{3}|.)/g, (_, code: string) =>
+      code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : (escapes[code] ?? code),
+    )
 }
 
 async function mergeSelectedCopyChanges(

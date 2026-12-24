@@ -1,12 +1,14 @@
 // Settings > Account, "Organization": which organization's providers, permissions and integrations this server uses.
-// The board draws no such part, so it shows only to an account that belongs to an organization; everyone else sees
-// the board's page as drawn. Without it, someone whose organization is active would have no way back to their own.
+// A browser has no Account page; there it stands under Providers & keys. The boards draw no such part, so it shows only
+// to an account that belongs to an organization; everyone else sees the page as drawn. Without it, someone whose
+// organization is active would have no way back to their own.
 import { useQueryClient } from "@tanstack/solid-query"
 import { createMemo, createResource, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsNote, SettingsRow, SettingsSection, SettingsSelect } from "../parts"
+import { keepFocusWhile } from "./give-focus-back"
 
 type Org = { orgID: string; orgName: string; accountID: string; active: boolean }
 
@@ -33,6 +35,8 @@ function Choice(props: { sdk: ReturnType<ReturnType<typeof useServerSDK>> }) {
   const ctx = useFrameContext()
   const queryClient = useQueryClient()
   const [failed, setFailed] = createSignal(false)
+  const [switching, setSwitching] = createSignal(false)
+  keepFocusWhile(switching)
   // With a first value and read as `latest`: an unresolved read would blank the whole page. A later read that fails
   // keeps the list: it says so only to someone who already saw one.
   const [found, { refetch }] = createResource(
@@ -50,18 +54,20 @@ function Choice(props: { sdk: ReturnType<ReturnType<typeof useServerSDK>> }) {
 
   const select = async (orgID: string) => {
     setFailed(false)
+    setSwitching(true)
     const org = orgs().find((item) => item.orgID === orgID)
     const switched = await props.sdk.client.experimental.console
       .switchOrg({ orgID: org?.orgID ?? null, ...(org ? { accountID: org.accountID } : {}) })
       .then((result) => result.data === true)
       .catch(() => false)
     if (!switched) setFailed(true)
-    // Read again either way: what is active is the server's answer.
-    void refetch()
     if (switched)
       void queryClient
         .invalidateQueries({ predicate: (query) => query.queryKey[0] === props.sdk.scope })
         .catch(() => undefined)
+    // Read again either way: what is active is the server's answer.
+    await refetch()
+    setSwitching(false)
   }
 
   return (
@@ -75,6 +81,7 @@ function Choice(props: { sdk: ReturnType<ReturnType<typeof useServerSDK>> }) {
             <SettingsSelect
               {...row}
               value={active()}
+              disabled={switching()}
               options={[
                 { value: "", label: ctx.t("vxs.settings.account.organization.personal") },
                 ...orgs().map((org) => ({ value: org.orgID, label: org.orgName })),

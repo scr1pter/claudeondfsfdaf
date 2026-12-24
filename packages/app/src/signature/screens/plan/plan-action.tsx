@@ -5,7 +5,8 @@ import type { ComponentProps, JSX } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
-import { useServer } from "@/context/server"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 
 /** Keeps its place in the tab order while it is off or busy, so the focus stays where it was. */
@@ -41,12 +42,14 @@ export function Action(props: {
 export function usePlanLimits() {
   const language = useLanguage()
   const global = useGlobal()
-  const server = useServer()
+  const server = useServerSDK()
   const sync = useSync()
   const local = useLocal()
   return {
     offline: () =>
-      global.servers.health[server.key]?.healthy === false ? language.t("vxs.plan.footer.offline") : undefined,
+      global.servers.health[ServerConnection.key(server().server)]?.healthy === false
+        ? language.t("vxs.plan.footer.offline")
+        : undefined,
     noModel: () =>
       sync().data.provider_loaded && !local.model.current() ? language.t("vxs.plan.footer.noModel") : undefined,
   }

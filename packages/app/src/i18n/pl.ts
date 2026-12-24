@@ -291,6 +291,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector otworzył stronę logowania w przeglądarce. Po zatwierdzeniu przeglądarka przejdzie na stronę, która się nie wczyta, ponieważ silnik Vectora działa na innym komputerze. Skopiuj pełny adres tej strony z paska adresu i wklej go tutaj.",
   "mcp.signIn.field": "Adres strony, która się nie wczytała",
+  "mcp.signIn.noBrowser":
+    "Vector nie mógł otworzyć przeglądarki. Otwórz ten link na tym komputerze, aby się zalogować: {{url}}",
+  "mcp.signIn.open": "Otwórz stronę logowania",
   "mcp.signIn.openAgain": "Otwórz ponownie stronę logowania",
   "mcp.signIn.finish": "Dokończ logowanie",
   "mcp.signIn.problem.invalid": "To nie jest adres internetowy. Wklej pełny adres z paska adresu przeglądarki.",
@@ -404,6 +407,9 @@ export const dict = {
     "Żądania uprawnień są zatwierdzane automatycznie. Zmiany kont Vector Cloud, wrażliwe działania w przeglądarce, sterowanie komputerem i powtarzane wywołania narzędzi nadal wymagają zgody.",
   "toast.permissions.autoaccept.off.title": "Zatrzymano automatyczne akceptowanie uprawnień",
   "toast.permissions.autoaccept.off.description": "Żądania uprawnień będą wymagały zatwierdzenia",
+  "toast.permissions.mode.failed.title": "Vector nie mógł zmienić trybu",
+  "toast.permissions.mode.refused.description":
+    "Ta rozmowa została ustawiona na Manual w innym oknie lub na innym komputerze. Zmień tryb tam albo rozpocznij nową rozmowę.",
   "toast.model.none.title": "Nie wybrano modelu",
   "toast.model.none.description": "Połącz dostawcę, aby podsumować tę sesję",
   "toast.file.loadFailed.title": "Nie udało się załadować pliku",
@@ -733,7 +739,7 @@ export const dict = {
   "settings.permissions.section.tools": "Narzędzia",
   "settings.permissions.toast.updateFailed.title": "Nie udało się zaktualizować uprawnień",
   "settings.permissions.page.description":
-    "Reguła każdego narzędzia dla agenta {{agent}} w tym folderze, z Twoich ustawień i domyślnych wartości Vectora. Aby zmienić regułę, edytuj permission w pliku ustawień.",
+    "Reguła każdego narzędzia dla agenta {{agent}} w tym folderze, z Twoich ustawień i domyślnych wartości Vectora. Aby zmienić regułę, edytuj permission w pliku ustawień. W trybie Manual Vector pyta też przed każdą zmianą i każdym poleceniem, na które nie zezwala Twój własny plik ustawień.",
   "settings.permissions.approved.title": "Zawsze dozwolone",
   "settings.permissions.approved.description":
     "To, na co odpowiedziałeś Zezwalaj zawsze w tym folderze. Pozostaje dozwolone do zamknięcia Vectora. Usuń pozycję, aby znów pytał.",

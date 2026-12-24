@@ -67,8 +67,11 @@ export function resultFact(fact: ReviewFact, decoded: DecodedRun | undefined): R
   }
 }
 
-/** The reviews oldest first, each told whether it re-checked what an earlier one had found. */
-export function sessionReviews(facts: readonly ReviewFact[]): SessionReview[] {
+/**
+ * The reviews oldest first, each told whether it re-checked what an earlier one had found. After a review that may have
+ * found something nobody could read (`unread`: when each started), no later one can speak for all of them.
+ */
+export function sessionReviews(facts: readonly ReviewFact[], unread: readonly number[] = []): SessionReview[] {
   const ordered = facts.toSorted((a, b) => a.startedAt - b.startedAt)
   return ordered.map((fact, index) => ({
     runID: fact.runID,
@@ -77,7 +80,11 @@ export function sessionReviews(facts: readonly ReviewFact[]): SessionReview[] {
     findings: fact.findings,
     agents: fact.agents,
     working: fact.working,
-    recheck: fact.state === "done" && fact.findings === 0 && rechecked(ordered.slice(0, index), fact),
+    recheck:
+      fact.state === "done" &&
+      fact.findings === 0 &&
+      !unread.some((startedAt) => startedAt < fact.startedAt) &&
+      rechecked(ordered.slice(0, index), fact),
   }))
 }
 

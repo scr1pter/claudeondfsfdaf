@@ -158,6 +158,7 @@ export function bannerView(state: Computer.ComputerState, skin?: Computer.Appear
       reduceMotion: state.reduceMotion,
     }
   const ask = state.phase === "asking" || state.phase === "handoff" || state.phase === "paused" ? state.ask : undefined
+  const buttons = ask ? ASK_BUTTONS[ask.kind](ask.requestID) : controls(state)
   return {
     type: "banner",
     // Signature draws a wait on two lines, as a question, because its reason is what the person looks for.
@@ -165,14 +166,14 @@ export function bannerView(state: Computer.ComputerState, skin?: Computer.Appear
     line: statusLine(state, ask),
     key: keyHint(state),
     waiting: state.queue.length ? ComputerMainCopy.queued({ count: state.queue.length }) : "",
+    // Only beside Resume itself: another button may stand in its place, such as the mouse and keyboard check.
     ...(skin === "signature" &&
-    !ask &&
-    state.phase === "paused" &&
-    (state.pause === "input" || state.pause === "button")
+    (state.pause === "input" || state.pause === "button") &&
+    buttons.some((button) => button.action === "resume")
       ? { hint: ComputerMainCopy.resumeWhenDone() }
       : {}),
     // Stop is in every active phase and is never bound to a request, armed or click-only (INV-R1).
-    buttons: [...(ask ? ASK_BUTTONS[ask.kind](ask.requestID) : controls(state)), STOP],
+    buttons: [...buttons, STOP],
     reduceMotion: state.reduceMotion,
   }
 }
@@ -235,15 +236,24 @@ function textWidth(text: string) {
   return [...text].reduce((total, char) => total + charWidth(char), 0)
 }
 
+// Everyday signs, a Mac's keys, Greek, Cyrillic, Hebrew, Devanagari, Thai, Vietnamese, Chinese, Japanese and Korean.
+const EVERYDAY =
+  /[\u00a1-\u00bf\u0370-\u03ff\u0400-\u045f\u05d0-\u05ea\u0900-\u097f\u0e00-\u0e59\u1e00-\u1eff\u2010-\u2027‹›€←-↓⇧⌃⌘⌥\u3001-\u301f\u3041-\u31ff\u3400-\u9fff\uac00-\ud7a3\uff00-\uffef]/
+
 /** At least as wide as the character is at 12 px in the system fonts of macOS and Windows. */
 function charWidth(char: string) {
   if (/[ .,:;'!|()\-fijlrt]/.test(char)) return 5
   if (/[aceksvxyz“”‘’]/.test(char)) return 6.8
   if (/[bdghnopqu0-9]/.test(char)) return 7.6
-  if (/[mwMW@%&]/.test(char)) return 12
+  if (/[mwMW@%&ÆæŒœŴŵ]/.test(char)) return 12
   if (/[BCEFJKLPRSTVXYZ]/.test(char)) return 8.6
-  if (/[\u0021-\u024f]/.test(char)) return 10
-  return char.codePointAt(0)! > 0xffff ? 18 : 14
+  if (/[\u0021-\u007eÀ-ıĴ-ſ]/.test(char)) return 10
+  if (EVERYDAY.test(char)) return 14
+  if (/[\u0620-\u06ff]|\p{Extended_Pictographic}/u.test(char)) return 18
+  // One Arabic sign is a whole sentence, and one cuneiform sign can be a whole word.
+  if (/[\ufdfd\u{12000}-\u{1254f}]/u.test(char)) return 150
+  // Any other character may be as wide as the widest there are, such as the three-em dash.
+  return 36
 }
 
 /** A script for `webContents.executeJavaScript` that hands `message` to the page as a same-window message. */
@@ -467,7 +477,8 @@ const SIGNATURE_BANNER_STYLE = [
   `[data-tone="paused"] .text { flex: 0 1 auto; }`,
   `[data-tone="paused"] .line, [data-tone="end"] .line { flex: 0 1 auto; font: 500 13px/18px ${FONT}; color: #ecebef; }`,
   `[data-tone="paused"] .buttons { margin-left: auto; }`,
-  `[data-tone="ask"] .text { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; }`,
+  // Where a question is still taller than its window, `safe` keeps its start and cuts its end.
+  `[data-tone="ask"] .text { align-self: stretch; flex-direction: column; align-items: stretch; justify-content: safe center; gap: 0; }`,
   `[data-tone="ask"] .title { line-height: 16px; }`,
   `[data-tone="ask"] .line { flex: none; line-height: 15px; }`,
   // A question is never cut: it wraps, main makes the window as tall as it needs (bannerHeight), and everything beside

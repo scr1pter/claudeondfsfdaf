@@ -9,6 +9,7 @@
 namespace vector::computer {
 enum class WindowsUiaPhase : uint8_t;
 enum class WindowsUiaExpiry : uint8_t;
+enum class WindowsUiaCall : uint8_t;
 enum class InputGuardianPhase : uint8_t;
 enum class OverlayDriverMode { stop, launch_electron };
 struct OverlayDriverOptions {
@@ -100,14 +101,13 @@ inline constexpr std::array<std::wstring_view, 181> overlay_driver_stages{
 static_assert(overlay_driver_stages.size() == static_cast<size_t>(OverlayDriverStage::guardian_observe_reply_negative_up_no_callback) + 1);
 // HRESULTs are reported only as one of these buckets, never as a value.
 inline constexpr std::array<std::wstring_view, 5> overlay_driver_hresult_classes{L"access_denied", L"rpc", L"not_found", L"timeout", L"other"};
-// Closed facts of a failed Stop UIA lookup, sampled in observe_stop's catch before cleanup: which lookup
-// (the first observation or the refresh before DOWN), which call (root or hit), whether the actor was
+// Closed facts of a failed Stop UIA lookup, sampled by sample_stop before cleanup: which lookup (the first
+// observation or the refresh before DOWN), which call (WindowsUiaCall, in its order), whether the actor was
 // still healthy, which side first saw a ticket expire, and the root element HRESULT as one of
 // overlay_driver_hresult_classes, or unobserved.
 enum class OverlayDriverLookup : uint8_t { first, refresh };
 inline constexpr std::array<std::wstring_view, 2> overlay_driver_lookups{L"first", L"refresh"};
-enum class OverlayDriverUiaCall : uint8_t { root, hit };
-inline constexpr std::array<std::wstring_view, 2> overlay_driver_uia_calls{L"root", L"hit"};
+inline constexpr std::array<std::wstring_view, 7> overlay_driver_uia_calls{L"root", L"hit", L"security", L"name", L"belongs", L"equal", L"parent"};
 inline constexpr std::array<std::wstring_view, 2> overlay_driver_uia_actors{L"healthy", L"retired"};
 enum class OverlayDriverUiaRootAttempt : uint8_t { initial, replacement, second_replacement, third_replacement };
 inline constexpr std::array<std::wstring_view, 4> overlay_driver_uia_root_attempts{L"initial", L"replacement", L"second-replacement", L"third-replacement"};
@@ -115,11 +115,12 @@ inline constexpr std::array<std::wstring_view, 4> overlay_driver_uia_root_attemp
 inline constexpr std::array<std::wstring_view, 2> overlay_driver_uia_root_waits{L"exited", L"running"};
 struct OverlayDriverUiaFailure {
   OverlayDriverLookup lookup{};
-  OverlayDriverUiaCall call{};
+  WindowsUiaCall call{};
   bool available = false;
   WindowsUiaExpiry expiry{};
   std::optional<int32_t> status;
-  // The first root may adopt a replacement before throwing. Other calls have no attempt label and no wait.
+  // The first observation may adopt a replacement before throwing, and each replacement starts again at the root,
+  // so these say which root the failed call followed. A refresh has no attempt label and no wait.
   std::optional<OverlayDriverUiaRootAttempt> root_attempt{};
   std::optional<bool> root_exited{};
 };
@@ -131,6 +132,10 @@ struct OverlayDriverResult {
   std::wstring stage, cause;
   // Emitted only beside stage and cause, and only when every fact is in range and coherent.
   std::optional<OverlayDriverUiaFailure> uia;
+  // Emitted only beside a pass that had to repeat its first observation: the attempt that answered.
+  // A pass at the first attempt adds nothing. Of the failures, only a failed lookup of the first observation names
+  // its attempt, in uia.
+  std::optional<OverlayDriverUiaRootAttempt> root_attempt{};
   int exit_code() const noexcept;
   JsonObject wire() const;
 };

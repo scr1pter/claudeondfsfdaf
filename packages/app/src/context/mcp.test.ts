@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test"
 import {
   createVectorClient,
+  type Event,
   type McpLocalConfig,
   type McpRemoteConfig,
   type McpStatus,
 } from "@vectordevai/sdk/v2/client"
-import { addMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
+import { addMcp, authenticateMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
 import type { useMcpAdd, useMcpToggle } from "./mcp"
 
 // The real hooks run under a real QueryClient, and their add, toggle and sign-in go through the real addMcp, toggleMcp,
@@ -20,15 +21,25 @@ const browserStore = "solid-js/store/dist/store.js"
 const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
+type ToastAction = { label: string; onClick: () => void }
 const adds: unknown[] = []
-const toasts: { variant?: string; title?: string; description?: string }[] = []
+const toasts: {
+  variant?: string
+  title?: string
+  description?: string
+  persistent?: boolean
+  actions?: ToastAction[]
+}[] = []
+const dismissed: number[] = []
+const listeners = new Set<(event: Event) => void>()
 const answer: { add: Record<string, McpStatus> } = { add: {} }
 const requests: string[] = []
 const callbacks: unknown[] = []
 const opened: string[] = []
 const asked: { name: string; url: string; state: string }[] = []
 const started = { authorizationUrl: "https://auth.example.com/authorize?state=s1", oauthState: "s1" }
-const contexts: { server: object; statuses: Record<string, McpStatus>; pasted?: string } = {
+// `unopened` is what the engine reports when it cannot open the sign-in page in a browser.
+const contexts: { server: object; statuses: Record<string, McpStatus>; pasted?: string; unopened?: Event[] } = {
   server: {},
   statuses: {},
 }
@@ -49,7 +60,10 @@ const engine = createVectorClient({
         callbacks.push(await request.json())
         return Response.json({ status: "connected" })
       }
-      if (route === "POST /mcp/x/auth/authenticate") return Response.json({ status: "connected" })
+      if (route === "POST /mcp/x/auth/authenticate") {
+        contexts.unopened?.forEach((event) => listeners.forEach((heard) => heard(event)))
+        return Response.json({ status: "connected" })
+      }
       throw new Error(`Unexpected request: ${route}`)
     },
     { preconnect() {} },
@@ -68,14 +82,21 @@ beforeAll(async () => {
         // As server-sync wires it, with no MCP view open: nothing to refetch, and the status query reads nothing.
         add: (name: string, config: McpLocalConfig | McpRemoteConfig, secrets?: Record<string, string>) =>
           addMcp({ mcp: engine.mcp, name, config, secrets, refresh: async () => undefined, status: () => undefined }),
-        toggle: (name: string) =>
+        toggle: (name: string, showSignInLink: (url: string) => void) =>
           toggleMcp({
             status: contexts.statuses[name].status,
             connect: async () => undefined,
             disconnect: async () => undefined,
-            authenticate: async () => {
-              await engine.mcp.auth.authenticate({ name })
-            },
+            authenticate: () =>
+              authenticateMcp({
+                mcp: engine.mcp,
+                name,
+                listen: (heard) => {
+                  listeners.add(heard)
+                  return () => listeners.delete(heard)
+                },
+                show: showSignInLink,
+              }),
             refresh: async () => undefined,
           }),
         signIn: (
@@ -95,10 +116,13 @@ beforeAll(async () => {
       return contexts.pasted
     },
   }))
-  mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
-  mock.module("@/utils/toast", () => ({
-    showToast: (options: { variant?: string; title?: string; description?: string }) => toasts.push(options),
+  mock.module("@/context/language", () => ({
+    useLanguage: () => ({ t: (key: string, params?: object) => (params ? `${key} ${JSON.stringify(params)}` : key) }),
   }))
+  mock.module("@/utils/toast", () => ({
+    showToast: (options: (typeof toasts)[number]) => toasts.push(options),
+  }))
+  mock.module("@vectordevai/ui/toast", () => ({ toaster: { dismiss: (id: number) => dismissed.push(id) } }))
   query = await import("@tanstack/solid-query")
   useAdd = (await import("./mcp")).useMcpAdd
   useToggle = (await import("./mcp")).useMcpToggle
@@ -179,6 +203,9 @@ describe("useMcpToggle", () => {
     contexts.server = { current: server }
     contexts.statuses = { x: { status: "needs_auth" } }
     contexts.pasted = pasted
+    contexts.unopened = undefined
+    toasts.length = 0
+    dismissed.length = 0
   }
 
   test("signs in to a server on an engine on another computer from this computer", async () => {
@@ -214,6 +241,36 @@ describe("useMcpToggle", () => {
       expect(requests).toEqual(["POST /mcp/x/auth/authenticate"])
       expect(opened).toEqual([])
       expect(asked).toEqual([])
+      expect(toasts).toEqual([])
+    } finally {
+      view.dispose()
+    }
+  })
+
+  test("shows the sign-in link while an engine on this computer that cannot open a browser waits", async () => {
+    reset(LOCAL)
+    const url = "https://auth.example.com/authorize?state=s2"
+    contexts.unopened = ["other", "x"].map((mcpName) => ({
+      id: `evt_${mcpName}`,
+      type: "mcp.browser.open.failed",
+      properties: { mcpName, url: mcpName === "x" ? url : "https://other.example.com/authorize" },
+    }))
+    const view = mount()
+    try {
+      await view.toggle.mutateAsync("x")
+      expect(toasts).toMatchObject([
+        {
+          title: 'mcp.signIn.title {"name":"x"}',
+          description: `mcp.signIn.noBrowser ${JSON.stringify({ url })}`,
+          persistent: true,
+          actions: [{ label: "mcp.signIn.open" }],
+        },
+      ])
+      toasts[0].actions?.[0].onClick()
+      expect(opened).toEqual([url])
+      // The link is of no use once the sign-in ended, and nothing listens for another.
+      expect(dismissed).toEqual([1])
+      expect(listeners.size).toBe(0)
     } finally {
       view.dispose()
     }

@@ -10,13 +10,16 @@ import { useLanguage } from "@/context/language"
 import { giveFocusBack } from "./give-focus-back"
 import "./stop-work.css"
 
+/** `description` for what is not a changed setting, instead of the sentence about one. */
+type Question = StopWorkQuestion & { description?: string }
+
 /**
  * `ask` opens the question; put `dialog()` once in the page. Questions wait for each other: what is running is read
  * first, so a second change can ask before the first one is answered.
  */
 export function useStopWorkQuestion() {
   const language = useLanguage()
-  const [questions, setQuestions] = createSignal<StopWorkQuestion[]>([])
+  const [questions, setQuestions] = createSignal<Question[]>([])
   let from: Element | null = null
   const next = () => {
     setQuestions((all) => all.slice(1))
@@ -31,7 +34,7 @@ export function useStopWorkQuestion() {
   let left = false
   onCleanup(() => (left = true))
   return {
-    ask: (question: StopWorkQuestion) => {
+    ask: (question: Question) => {
       if (!left) {
         if (!questions().length) from = document.activeElement
         setQuestions((all) => [...all, question])
@@ -52,7 +55,10 @@ export function useStopWorkQuestion() {
               if (!open) next()
             }}
           >
-            <VxsDialogHeader title={current.title} description={stopWorkDescription(current.work)} />
+            <VxsDialogHeader
+              title={current.title}
+              description={current.description ?? stopWorkDescription(current.work)}
+            />
             <VxsDialogFooter>
               <VxsButton kind="ghost" data-vxs-safe onClick={once(next)}>
                 {language.t("vxs.settings.playbooks.cancel")}

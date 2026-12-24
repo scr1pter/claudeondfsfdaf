@@ -301,6 +301,8 @@ function harness(options: {
   zeroDataRetention?: boolean
   // How the turn's last assistant message finished, "stop" unless set.
   finish?: string
+  // The error on the turn's last assistant message, as the engine recorded it.
+  assistantError?: { message: string } | string
 }) {
   const clock = { at: options.at }
   const persisted = { value: JSON.parse(JSON.stringify(options.records ?? [])) as unknown }
@@ -436,7 +438,7 @@ function harness(options: {
         return undefined
       }
       const failed = options.failing?.includes(sessionDirectory.get(sessionId) ?? "")
-      const error = failed ? { message: `boom in ${sessionDirectory.get(sessionId)}` } : undefined
+      const error = failed ? { message: `boom in ${sessionDirectory.get(sessionId)}` } : options.assistantError
       contextPolls += 1
       if (contextPolls <= (options.staleAssistantPolls ?? 0)) {
         return { data: [{ id: "msg_0000", type: "assistant", finish: "stop" }] }
@@ -907,6 +909,23 @@ describe("engine message shapes", () => {
     expect(harnessed.record()?.error).toContain("boom in /repos/alpha")
   })
 
+  // A failed step is a failure whether or not the engine could say why.
+  test("a failed turn without a reason fails the run instead of completing it", async () => {
+    for (const turn of [
+      { finish: "error", assistantError: { message: "" } },
+      { finish: "error", assistantError: "" },
+      { finish: "error" },
+      { legacyShape: true, assistantError: { message: "" } },
+    ]) {
+      const harnessed = harness({ at: new Date(2026, 7, 19, 9, 0, 0, 0), records: [scheduledRecord({})], ...turn })
+      await harnessed.runtime.tick()
+      expect(harnessed.record()).toMatchObject({
+        status: "failed",
+        results: [{ status: "failed", error: "The scheduled agent failed." }],
+      })
+    }
+  })
+
   test("does not mistake an older assistant turn for the scheduled response", async () => {
     const harnessed = harness({
       at: new Date(2026, 7, 19, 9, 0, 0, 0),
@@ -931,6 +950,24 @@ describe("engine message shapes", () => {
 
     expect(harnessed.record()?.status).toBe("completed")
     expect(harnessed.contextPolls()).toBe(2)
+  })
+
+  test("a turn that ended without an answer fails the run instead of holding it for hours", async () => {
+    const at = new Date(2026, 7, 19, 9, 0, 0, 0)
+    const harnessed = harness({
+      at,
+      records: [scheduledRecord({ recurrence: { kind: "daily", time: "09:00" } })],
+      incompleteAssistantPolls: Number.POSITIVE_INFINITY,
+    })
+
+    await harnessed.runtime.tick()
+
+    expect(harnessed.record()).toMatchObject({
+      status: "scheduled",
+      results: [{ status: "failed", error: expect.stringContaining("stopped before it answered") }],
+    })
+    expect(harnessed.clock.at.getTime() - at.getTime()).toBeLessThan(60_000)
+    expect(harnessed.runtime.workState().inFlightRuns).toBe(0)
   })
 
   // The legacy envelope is still accepted so a future route change cannot

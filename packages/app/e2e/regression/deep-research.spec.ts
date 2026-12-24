@@ -301,10 +301,12 @@ async function pickChip(page: Page, chip: "Depth" | "Sources", choice: RegExp) {
     .getByRole("group", { name: "Deep research options" })
     .getByRole("button", { name: new RegExp(`^${chip}`) })
     .click()
+  // The Mode menu, with its row Deep research, can still be closing: the choice is looked for in the chip's own menu.
+  const menu = page.getByRole("menu", { name: chip === "Depth" ? "Research depth" : "Where Vector looks", exact: true })
   await page
     .getByRole("group", { name: chip, exact: true })
     .getByRole("button", { name: choice })
-    .or(page.getByRole("menuitemradio", { name: choice }))
+    .or(menu.getByRole("menuitemradio", { name: choice }))
     .click()
 }
 
