@@ -15,21 +15,11 @@ import {
 } from "./notifications-model"
 import "./settings-v2.css"
 
-// Settings → Notifications (WP A38). Desktop notifications and sounds for everyone; phone alerts for an account
-// whose Codium plan includes them while vectordev.ai lists them. The phone turns its alerts on in the phone app; which
-// events this computer sends, and when it stays quiet, are chosen here once this computer can send them (A41).
-export const SettingsNotificationsV2: Component = () => {
+// The sound each alert plays, shared with the Signature page. "None" turns that alert's sound off and keeps the
+// sound it had, as the stored preference always has.
+export function useSoundChoices() {
   const settings = useSettings()
-  const platform = usePlatform()
   const language = useLanguage()
-  const [codiumPlan, { refetch }] = createResource(
-    () => (platform.vectorAccount?.codium ? true : false),
-    () => platform.vectorAccount?.codium?.().catch(() => undefined),
-  )
-  onCleanup(onCodiumChange(() => void refetch()))
-  const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))
-  const quiet = () => settings.notifications.quietHours()
-  // "None" turns that alert's sound off and keeps the sound it had, as the stored preference always has.
   const sounds = () => [
     { value: "none", label: language.t("sound.option.none") },
     ...SOUND_OPTIONS.map((sound) => ({ value: sound.id, label: language.t(sound.label) })),
@@ -60,6 +50,31 @@ export const SettingsNotificationsV2: Component = () => {
       setSound: settings.sounds.setErrors,
     },
   ]
+  const choose = (category: (typeof categories)[number], id: string) => {
+    category.setEnabled(id !== "none")
+    if (id !== "none") category.setSound(id)
+    previewSound(id === "none" ? undefined : id)
+  }
+  return { sounds, categories, choose }
+}
+
+// Settings → Notifications (WP A38). Desktop notifications and sounds for everyone; phone alerts for an account
+// whose Codium plan includes them while vectordev.ai lists them. The phone turns its alerts on in the phone app; which
+// events this computer sends, and when it stays quiet, are chosen here once this computer can send them (A41).
+export const SettingsNotificationsV2: Component = () => {
+  const settings = useSettings()
+  const platform = usePlatform()
+  const language = useLanguage()
+  const [codiumPlan, { refetch }] = createResource(
+    () => (platform.vectorAccount?.codium ? true : false),
+    () => platform.vectorAccount?.codium?.().catch(() => undefined),
+  )
+  onCleanup(onCodiumChange(() => void refetch()))
+  const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))
+  // Without the other end's time: from and until the same time is no range.
+  const timesBut = (other: string) => times.filter((time) => time.value !== other)
+  const quiet = () => settings.notifications.quietHours()
+  const { sounds, categories, choose } = useSoundChoices()
 
   return (
     <div class="settings-v2-content-root">
@@ -113,11 +128,7 @@ export const SettingsNotificationsV2: Component = () => {
                     description={category.description}
                     options={sounds()}
                     value={category.enabled() ? category.sound() : "none"}
-                    onChange={(id) => {
-                      category.setEnabled(id !== "none")
-                      if (id !== "none") category.setSound(id)
-                      previewSound(id === "none" ? undefined : id)
-                    }}
+                    onChange={(id) => choose(category, id)}
                   />
                 )}
               </For>
@@ -147,13 +158,13 @@ export const SettingsNotificationsV2: Component = () => {
                     <>
                       <SelectRow
                         title="From"
-                        options={times}
+                        options={timesBut(hours().end)}
                         value={hours().start}
                         onChange={(start) => settings.notifications.setQuietHours({ ...hours(), start })}
                       />
                       <SelectRow
                         title="Until"
-                        options={times}
+                        options={timesBut(hours().start)}
                         value={hours().end}
                         onChange={(end) => settings.notifications.setQuietHours({ ...hours(), end })}
                       />

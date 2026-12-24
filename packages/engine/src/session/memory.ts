@@ -12,6 +12,7 @@ import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { LocalCommand } from "@vectordevai/core/local-mode/command"
 import { attachedMemory, links, type Asking } from "./instruction"
+import { MessageV2 } from "./message-v2"
 import { SessionTaskSize } from "./task-size"
 
 // What the session runtime and the memory tool read from a conversation to use and to grow Vector's memory: the user's
@@ -62,12 +63,13 @@ export const SKILL = "vector.memory.skill"
 /**
  * A client's part metadata without the keys only the engine writes. Recall, document knowledge, personal ids and learned
  * skill loads record what a request was given; a client's copy of them would skip recall for its request, or pass off
- * ids it was never shown as delivered (and so as verified citations).
+ * ids it was never shown as delivered (and so as verified citations). With the mark of a question asked again, a new
+ * question would not be listed when a public copy is made.
  */
 export function admitted(metadata: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(metadata).filter(
-      ([key]) => key !== RECALL && key !== KNOWLEDGE && key !== PERSONAL && key !== SKILL,
+      ([key]) => key !== RECALL && key !== KNOWLEDGE && key !== PERSONAL && key !== SKILL && key !== MessageV2.REPLAY,
     ),
   )
 }
@@ -349,6 +351,8 @@ const LOCAL_TOOLS = new Set([
   "lsp",
   "plan_enter",
   "plan_exit",
+  "plan_write",
+  "plan_step",
   "invalid",
   "StructuredOutput",
 ])

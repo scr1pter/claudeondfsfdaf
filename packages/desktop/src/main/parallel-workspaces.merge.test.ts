@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
+import { parseUnifiedDiff } from "./unified-diff"
 
 let userDataPath = ""
 const store = new Map<string, Map<string, unknown>>()
@@ -54,6 +55,7 @@ const {
   refreshParallelWorkspace,
   rollBackUnfinishedMerge,
   runGit,
+  removeParallelWorkspaceRecord,
 } = await import("./parallel-workspaces")
 
 async function commitAll(path: string) {
@@ -266,6 +268,72 @@ describe("merging a workspace Vector closed part-way through", () => {
     expect(await Bun.file(join(created.isolatedPath, "app.txt")).text()).toBe("one\nTWO-agent\nthree\n")
   })
 
+  // The review shows record.diff and approves hunks by the ids in it; the merge works them out again from Git.
+  for (const [name, before, after] of [
+    ["ends in a blank line", "one\ntwo\n\n", "one\nTWO\n\n"],
+    ["ends in several blank lines", "one\ntwo\n\n\n\n", "one\nTWO\n\n\n\n"],
+    ["ends in a line with trailing spaces", "one\ntwo\n", "one\nTWO  \n"],
+    ["has Windows line endings", "one\r\ntwo\r\n\r\n", "one\r\nTWO\r\n\r\n"],
+    ["has no newline at the end", "one\ntwo", "one\nTWO"],
+  ])
+    test(`a hunk approved in the review merges when the file ${name}`, async () => {
+      await writeFile(join(sourcePath, "app.txt"), before!)
+      await commitAll(sourcePath)
+      await runGit(["config", "core.autocrlf", "false"], sourcePath)
+      const created = await workspace(sourcePath)
+      await writeFile(join(created.isolatedPath, "app.txt"), after!)
+      const reviewed = await refreshParallelWorkspace(created.id)
+      const hunkIds = parseUnifiedDiff(reviewed.diff).flatMap((file) => file.hunks.map((hunk) => hunk.id))
+      const merged = await mergeParallelWorkspaceSelection(created.id, { hunkIds })
+
+      expect(hunkIds).toHaveLength(1)
+      expect(merged.error).toBeUndefined()
+      expect(merged.mergeState).toBe("merged")
+      expect(await Bun.file(join(sourcePath, "app.txt")).text()).toBe(after!)
+    })
+
+  test("a changed binary file and a new file with a space in its name merge when they are approved", async () => {
+    await writeFile(join(sourcePath, "art.bin"), new Uint8Array([0, 1, 2]))
+    await writeFile(join(sourcePath, "a.txt"), "a\n")
+    await commitAll(sourcePath)
+    const created = await workspace(sourcePath)
+    await writeFile(join(created.isolatedPath, "art.bin"), new Uint8Array([0, 9, 9, 9]))
+    await writeFile(join(created.isolatedPath, "my notes.md"), "new\n")
+    await writeFile(join(created.isolatedPath, "later.md"), "later\n")
+    const reviewed = await refreshParallelWorkspace(created.id)
+    expect(reviewed.changedFiles.toSorted()).toEqual(["art.bin", "later.md", "my notes.md"])
+    expect(reviewed.diff).toContain("+++ b/my notes.md")
+    const merged = await mergeParallelWorkspaceSelection(created.id, { files: ["art.bin", "my notes.md"] })
+
+    expect(merged.error).toBeUndefined()
+    expect(merged.finalSummary).toBe("1 changed file remains in isolated review.")
+    expect(new Uint8Array(await Bun.file(join(sourcePath, "art.bin")).arrayBuffer())).toEqual(
+      new Uint8Array([0, 9, 9, 9]),
+    )
+    expect(await Bun.file(join(sourcePath, "my notes.md")).text()).toBe("new\n")
+    expect(await Bun.file(join(sourcePath, "later.md")).exists()).toBe(false)
+  })
+
+  test.skipIf(process.platform === "win32")("names with a quote or a line break are listed as they are and merge", async () => {
+    await writeFile(join(sourcePath, "a.txt"), "a\n")
+    await writeFile(join(sourcePath, 'b"c.txt'), "b\n")
+    await commitAll(sourcePath)
+    const created = await workspace(sourcePath)
+    const names = ['b"c.txt', 'new"one.md', "x\nl.md"]
+    for (const name of names) await writeFile(join(created.isolatedPath, name), "agent\n")
+    const reviewed = await refreshParallelWorkspace(created.id)
+    expect(reviewed.changedFiles.toSorted()).toEqual(names)
+    // Its block would read as one of another file, "x".
+    expect(parseUnifiedDiff(reviewed.diff).map((file) => file.path)).not.toContain("x")
+    const part = await mergeParallelWorkspaceSelection(created.id, { files: ['new"one.md'] })
+    expect(part.error).toBeUndefined()
+    const merged = await mergeParallelWorkspace(created.id)
+
+    expect(merged.error).toBeUndefined()
+    expect(merged.mergeState).toBe("merged")
+    for (const name of names) expect(await Bun.file(join(sourcePath, name)).text()).toBe("agent\n")
+  })
+
   test("two copies merging into one folder at once cannot both pass the conflict check", async () => {
     await writeFile(join(sourcePath, "shared.txt"), "base\n")
     const first = await workspace(sourcePath, "First")
@@ -325,6 +393,38 @@ describe("merging a workspace Vector closed part-way through", () => {
     expect(finished.finalSummary).toContain("Merged 1 changed file into the repository.")
     expect(await stat(dirname(created.isolatedPath)).catch(() => undefined)).toBeUndefined()
     expect(await Bun.file(join(sourcePath, "a.txt")).text()).toBe("after\n")
+  })
+
+  test("a merged agent's folder that git cannot look through stays, and the record says where", async () => {
+    await writeFile(join(sourcePath, "a.txt"), "before\n")
+    await writeFile(join(sourcePath, ".gitignore"), "*.local\n")
+    await commitAll(sourcePath)
+    const created = await workspace(sourcePath)
+    await writeFile(join(created.isolatedPath, "a.txt"), "after\n")
+    // Vector closes as the merge starts removing the folder.
+    let snapshot: unknown
+    onWrite = (name, value) => {
+      const record = (value as ParallelWorkspaceRecord[]).find((item) => item.id === created.id)
+      if (!snapshot && name === "parallel-workspaces-state" && record?.cleanupPending) snapshot = structuredClone(value)
+    }
+    await mergeParallelWorkspace(created.id)
+    onWrite = () => {}
+    store.get("parallel-workspaces-state")!.set("records", snapshot)
+    await mkdir(created.isolatedPath, { recursive: true })
+    await writeFile(join(created.isolatedPath, "conf.local"), "by hand\n")
+    await writeFile(join(created.isolatedPath, ".git"), "gitdir: nowhere\n")
+
+    listParallelWorkspaces()
+    const deadline = Date.now() + 5_000
+    while (getParallelWorkspace(created.id)?.cleanupPending && Date.now() < deadline) await Bun.sleep(20)
+    const finished = getParallelWorkspace(created.id)!
+    expect(finished.mergeState).toBe("merged")
+    expect(finished.finalSummary).toContain(created.isolatedPath)
+    expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
+    // Remove cannot look through it either, so it only leaves the list.
+    await expect(removeParallelWorkspaceRecord(created.id)).rejects.toThrow("nothing was deleted")
+    await removeParallelWorkspaceRecord(created.id)
+    expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
   })
 })
 

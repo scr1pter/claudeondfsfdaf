@@ -47,12 +47,13 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
+    // The folder's terminals, those that outlived a reload included.
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
-      return yield* effect.pipe(
-        Effect.provide(
-          locations.get(Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })),
-        ),
-      )
+      const ref = Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })
+      return yield* Effect.gen(function* () {
+        const terminals = PtyHold.over(locations, ref, yield* Pty.Service)
+        return yield* effect.pipe(Effect.provideService(Pty.Service, terminals))
+      }).pipe(Effect.provide(locations.get(ref)))
     })
 
     const shells = Effect.fn("PtyHttpApi.shells")(function* () {
@@ -127,6 +128,28 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
       )
     })
 
+    const failure = Effect.fn("PtyHttpApi.failure")(function* (ctx: { params: { ptyID: PtyID } }) {
+      yield* get(ctx)
+      return yield* pty(Pty.Service.use((service) => service.failure(ctx.params.ptyID))).pipe(
+        Effect.catchTag(
+          "Pty.NotFoundError",
+          (error) =>
+            new ApiError.PtyNotFoundError({
+              ptyID: error.ptyID,
+              message: `PTY session not found: ${error.ptyID}`,
+            }),
+        ),
+        Effect.catchTag(
+          "Pty.NoFailureError",
+          (error) =>
+            new ApiError.PtyNotFoundError({
+              ptyID: error.ptyID,
+              message: `PTY session has no failed command: ${error.ptyID}`,
+            }),
+        ),
+      )
+    })
+
     const remove = Effect.fn("PtyHttpApi.remove")(function* (ctx: { params: { ptyID: PtyID } }) {
       yield* get(ctx)
       yield* pty(Pty.Service.use((service) => service.remove(ctx.params.ptyID))).pipe(
@@ -157,6 +180,7 @@ export const ptyHandlers = HttpApiBuilder.group(InstanceHttpApi, "pty", (handler
       .handle("get", get)
       .handle("update", update)
       .handle("remove", remove)
+      .handle("failure", failure)
       .handle("connectToken", connectToken)
   }),
 ).pipe(Layer.provide(locationServiceMapLayer))
@@ -171,12 +195,13 @@ export const ptyConnectHandlers = HttpApiBuilder.group(PtyConnectApi, "pty-conne
     )
     yield* Effect.addFinalizer(() => Effect.sync(unregister))
 
+    // The folder's terminals, those that outlived a reload included.
     const pty = Effect.fnUntraced(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
-      return yield* effect.pipe(
-        Effect.provide(
-          locations.get(Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })),
-        ),
-      )
+      const ref = Location.Ref.make({ directory: AbsolutePath.make((yield* InstanceState.context).directory) })
+      return yield* Effect.gen(function* () {
+        const terminals = PtyHold.over(locations, ref, yield* Pty.Service)
+        return yield* effect.pipe(Effect.provideService(Pty.Service, terminals))
+      }).pipe(Effect.provide(locations.get(ref)))
     })
 
     return handlers.handleRaw(

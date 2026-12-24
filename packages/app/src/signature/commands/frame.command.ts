@@ -1,6 +1,7 @@
 // Frame commands (U07): the sidebar toggle, new session, previous and next session and project, Agent | Editor and
 // Live (⌘⇧E and ⌘⇧L go to the redesign, B12 and D14), and the dev toggle for the flag.
 import { createSignal } from "solid-js"
+import { handFocus, SIDEBAR_TOGGLE } from "../frame/hand-focus"
 import { defineCommand } from "../registry/commands"
 
 const general = "vxs.frame.group.general" as const
@@ -40,7 +41,7 @@ export default [
     group: navigation,
     keybind: "mod+b",
     override: true,
-    run: (ctx) => ctx.sidebar.toggle(),
+    run: (ctx) => handFocus(ctx.sidebar.toggle, SIDEBAR_TOGGLE),
   }),
   defineCommand({
     id: "session.new",

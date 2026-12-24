@@ -5,10 +5,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import scenario, { installScenario, projects } from "../tools/signature-scenarios/base"
+import newSession from "../tools/signature-scenarios/new-session"
 import { cloudHost } from "../tools/signature-states/More"
 import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
+const SERVER = "http://127.0.0.1:4096"
 const PLACES = ["settings", "vectorscope", "agent-dashboard", "connections", "automations", "search"]
 const OVERLAYS = [
   "launcher",
@@ -23,9 +25,15 @@ const OVERLAYS = [
 async function open(
   page: Page,
   fixtures: DoorFixtures,
-  input: { on?: boolean; storage?: Record<string, string>; settings?: Record<string, unknown>; path?: "home" } = {},
+  input: {
+    on?: boolean
+    storage?: Record<string, string>
+    settings?: Record<string, unknown>
+    path?: string
+    setup?: ReturnType<typeof scenario>
+  } = {},
 ) {
-  const setup = scenario()
+  const setup = input.setup ?? scenario()
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await installDoorFixtures(page, fixtures)
@@ -34,7 +42,7 @@ async function open(
     settings: input.settings,
     storage: { ...setup.storage, ...input.storage },
   })
-  await page.goto(setup.paths[input.path ?? "session"])
+  await page.goto(input.path ?? setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   return setup
 }
@@ -84,7 +92,7 @@ test("flag on: Settings opens the place once the page is there", async ({ page }
 })
 
 test("flag on: Settings opens today's dialog while the page is not built", async ({ page }) => {
-  await open(page, { places: PLACES, settings: ["usage"] })
+  await open(page, { places: PLACES, settings: ["usage"], unbuilt: ["general"] })
   await page.keyboard.press(`${await mod(page)}+Comma`)
   await expect(page.getByRole("dialog")).toBeVisible()
   await expect(page).not.toHaveURL(/\/place\//)
@@ -93,19 +101,20 @@ test("flag on: Settings opens today's dialog while the page is not built", async
 test("flag on: Host settings, Pair a phone and Connected tools open the page they name", async ({ page }) => {
   await open(
     page,
-    { places: PLACES, settings: ["general", "servers", "remote", "subagents"] },
+    { places: PLACES, settings: ["general", "servers", "remote"] },
     {
       storage: {
-        // The board's three hosts, and the connected workspace switched on: both come from the dev sample.
+        // The board's three hosts, the connected workspace and the desktop app's Remote page: all from the dev sample.
         "vector.signature.sample.v1": JSON.stringify({
           more: { connected: true },
           tree: { hosts: [cloudHost, { name: "build-box", kind: "server", offline: true }] },
+          settings: { pages: { remote: true } },
         }),
       },
     },
   )
   await more(page, "Connected tools")
-  await expect(page).toHaveURL(/\/place\/settings\/subagents$/)
+  await expect(page).toHaveURL(/\/place\/connections$/)
 
   const host = page.locator('[data-vxs-part="tree-host-head"]').first()
   await host.locator('[data-component="vxs-tree-host"]').click()
@@ -150,7 +159,7 @@ test("flag on: the overlays' openers reach the registered overlays", async ({ pa
 })
 
 test("flag on, nothing registered: the openers still open today's surfaces", async ({ page }) => {
-  await open(page, {})
+  await open(page, { unbuilt: ["general"] })
   await help(page, "Send feedback")
   await expect(page.getByRole("dialog")).toBeVisible()
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
@@ -186,62 +195,293 @@ test("flag on: a place opened over a draft keeps acting on the draft's repositor
   expect(decodeURIComponent(sent)).toBe(directory)
 })
 
+const newSessionIn = (page: Page) => page.locator('[data-vxs-part="new-dock"] [data-chip="project"]')
+
+test("flag on: New session on a place starts in the repository of the work it covers", async ({ page }) => {
+  // This scenario's engine answers for the folder it is asked about, so the chip names the draft's own repository.
+  await open(page, {}, { setup: newSession() })
+  // A session of the third repository in the list, so that the first cannot stand in for it.
+  await page.goto(`/server/${base64Encode(SERVER)}/session/ses_hands_0`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page.locator("[data-vector-session-header]")).toContainText("Port the hover cards")
+  await verb(page, "Artifacts").click()
+  await expect(page).toHaveURL(/\/place\/artifacts/)
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-hands")
+
+  // The draft is the work under the place now, and the shortcut asks the same question.
+  await footer(page, "Settings").click()
+  await expect(page).toHaveURL(/\/place\/settings/)
+  await page.keyboard.press(`${await mod(page)}+KeyT`)
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-hands")
+})
+
+test("flag on: New session still answers after a session was chosen in the sidebar", async ({ page }) => {
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+  await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
+  await expect(page.locator("[data-vector-session-header]")).toContainText("Fix Codium P8 CI")
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-codium")
+})
+
+/** The old layout's addresses, by folder: notifications and today's links still use them, so they are clicked in the page. */
+const follow = (page: Page, href: string) =>
+  page.evaluate((href) => {
+    const link = document.createElement("a")
+    link.href = href
+    document.getElementById("root")!.append(link)
+    link.click()
+    link.remove()
+  }, href)
+const oldSession = (id: string, repository: string) =>
+  `/${base64Encode(projects.find((project) => project.name === repository)!.directory)}/session/${id}`
+
+for (const on of [true, false]) {
+  const flag = `flag ${on ? "on" : "off"}`
+
+  test(`${flag}: after another session was opened, New session writes into a new one`, async ({ page }) => {
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (/\/prompt_async(\?|$)/.test(request.url())) sent.push(new URL(request.url()).pathname)
+    })
+    await open(page, {}, { on, setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+    await installLaunched(page, projects.find((project) => project.name === "vector-codium")!.directory)
+    const key = `${await mod(page)}+KeyT`
+    await page.keyboard.press(key)
+    await expect(page).toHaveURL(/draftId=/)
+    if (on) await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
+    if (!on) await follow(page, oldSession("ses_p8", "vector-codium"))
+    await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+    await page.keyboard.press(key)
+    await expect(page).toHaveURL(/draftId=/)
+    await page.locator('[data-component="prompt-input"]').click()
+    await page.keyboard.type("Port the last test")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent).toEqual(["/session/ses_launched/prompt_async"])
+  })
+
+  test(`${flag}: an old address of a session opens it, and New session still answers`, async ({ page }) => {
+    await open(page, {}, { on, setup: newSession(), path: oldSession("ses_p8", "vector-codium") })
+    await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+    await page.keyboard.press(`${await mod(page)}+KeyT`)
+    await expect(page).toHaveURL(/draftId=/)
+  })
+}
+
+test("flag on: the old addresses redirect without the old layout, and Back leaves them out", async ({ page }) => {
+  await page.addInitScript(() => {
+    const built: string[] = []
+    Object.assign(window, { built })
+    // Solid makes an element by copying its template, also when it never reaches the page.
+    const copy = Node.prototype.cloneNode
+    const take = Document.prototype.importNode
+    const look = (node: Node) => {
+      if (node instanceof Element && node.querySelector('[data-component="sidebar-nav-desktop"]'))
+        built.push(location.pathname)
+    }
+    Node.prototype.cloneNode = function (deep) {
+      look(this)
+      return copy.call(this, deep)
+    }
+    Document.prototype.importNode = function <T extends Node>(node: T, deep?: boolean | ImportNodeOptions) {
+      look(node)
+      return Reflect.apply(take, this, [node, deep])
+    }
+  })
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+  await follow(page, oldSession("ses_p8", "vector-codium"))
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+  await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
+  const first = page.url()
+  await follow(page, oldSession("", "vector-hands").replace(/\/session\/$/, ""))
+  await expect(page).not.toHaveURL(first)
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+  expect(await page.evaluate(() => Reflect.get(window, "built"))).toEqual([])
+  await page.goBack()
+  await expect(page).toHaveURL(first)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/session\/ses_p8$/)
+})
+
+test("today's Shortcuts keeps what an old address put on it, also after the new design was tried", async ({ page }) => {
+  await open(page, {}, { on: false, setup: newSession(), path: oldSession("ses_p8", "vector-codium") })
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+  const catalog = () =>
+    page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
+  await expect.poll(catalog).toContain("Toggle sidebar")
+  await seedSignature(page, { on: true })
+  await page.reload()
+  await expect.poll(catalog).toContain("Agent or Editor")
+  await seedSignature(page, { on: false })
+  await page.reload()
+  const settings = page.locator(".settings-v2-workspace")
+  await expect(async () => {
+    await page.keyboard.press("Meta+Comma")
+    await expect(settings).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
+})
+
+test("flag on: the app's own Back passes over the old addresses", async ({ page }) => {
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+  await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveText("Port it")
+  const back = page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Back" })
+  await back.click()
+  await expect(page).toHaveURL(/\/session\/ses_warn$/)
+  await expect(page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Forward" })).toBeEnabled()
+})
+
+test("flag on: an address that names no folder says so and goes to the start", async ({ page }) => {
+  await open(page, {}, { setup: newSession() })
+  await follow(page, "/abcde/session/ses_p8")
+  await expect(page.getByText("Invalid directory in URL.")).toBeVisible()
+  await expect(page).toHaveURL(/\/new-session\?draftId=/)
+})
+
+test("flag on: New session knows the session's repository while its server does not answer", async ({ page }) => {
+  await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
+  await page.route(/127\.0\.0\.1:4096\/session\/ses_p8(\?|$)/, (route) => route.abort())
+  await page.getByRole("button", { name: /^Fix Codium P8 CI, Needs you/ }).click()
+  await expect(page).toHaveURL(/ses_p8/)
+  await footer(page, "Settings").click()
+  await expect(page).toHaveURL(/\/place\/settings/)
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-codium")
+})
+
+test("flag on: New session on a place opened by its address starts in the repository used last", async ({ page }) => {
+  const setup = newSession()
+  const directory = projects.find((project) => project.name === "vector-hands")!.directory
+  const server = { ...JSON.parse(setup.storage!["vector.global.dat:server"]!), lastProject: { local: directory } }
+  await open(
+    page,
+    {},
+    { path: "/place/settings", setup, storage: { "vector.global.dat:server": JSON.stringify(server) } },
+  )
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vector-hands")
+})
+
+test("flag on: New session on a place with no repository at all goes to the first run", async ({ page }) => {
+  await open(page, {}, { storage: { "vector.global.dat:server": JSON.stringify({ projects: {}, lastProject: {} }) } })
+  await page.goto("/place/settings")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await verb(page, "New session").click()
+  await expect(page).not.toHaveURL(/\/place\//)
+  await expect(page.getByRole("region", { name: "New session" })).toBeVisible()
+})
+
+/** The desktop's agent workspaces: what was asked for, and the records it made. */
+const installWorkspaces = (page: Page) =>
+  page.addInitScript(() => {
+    const created: Record<string, unknown>[] = []
+    const find = async (id: string) => created.find((record) => record.id === id)
+    Object.assign(window, {
+      created,
+      api: {
+        parallelWorkspaces: {
+          list: async (scope?: { parentSessionId?: string }) =>
+            created.filter((record) => record.parentSessionId === scope?.parentSessionId),
+          create: async (input: Record<string, unknown>) => {
+            const now = new Date().toISOString()
+            const record = {
+              ...input,
+              id: `ws${created.length}`,
+              isolatedPath: `/tmp/isolated${created.length}`,
+              status: "running",
+              mergeState: "none",
+              changedFiles: [],
+              changedFilesCount: 0,
+              activity: [],
+              lastAction: "",
+              createdAt: now,
+              updatedAt: now,
+            }
+            created.push(record)
+            return record
+          },
+          run: find,
+          refresh: find,
+        },
+      },
+    })
+  })
+
+/** The engine starts the session that a draft is sent into, and knows it from then on. */
+const installLaunched = (page: Page, directory: string) =>
+  page.route(/\/session(\/ses_launched)?(\?.*)?$/, (route) => {
+    const request = route.request()
+    const known = new URL(request.url()).pathname.endsWith("/ses_launched")
+    if (request.resourceType() === "document" || (known ? request.method() !== "GET" : request.method() !== "POST"))
+      return route.fallback()
+    return route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: {
+        id: "ses_launched",
+        title: "New",
+        directory,
+        projectID: "p",
+        version: "1",
+        time: { created: 1, updated: 1 },
+      },
+    })
+  })
+
+const launch = async (page: Page) => {
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
+  )
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Launch/ })
+    .last()
+    .click()
+}
+
+test("flag on: New session on a place starts beside the session that the draft under it became", async ({ page }) => {
+  await installWorkspaces(page)
+  const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
+  const setup = newSession()
+  // Home is a new session in the repository used last; this one is not the first of the list.
+  const server = { ...JSON.parse(setup.storage!["vector.global.dat:server"]!), lastProject: { local: directory } }
+  await open(
+    page,
+    { places: ["vectorscope"] },
+    { path: "/", setup, storage: { "vector.global.dat:server": JSON.stringify(server) } },
+  )
+  await installLaunched(page, directory)
+  await expect(page).toHaveURL(/draftId=/)
+  await verb(page, "Vectorscope").click()
+  await launch(page)
+  await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
+  await expect(door(page, "place:vectorscope")).toBeVisible()
+  await verb(page, "New session").click()
+  await expect(page).toHaveURL(/draftId=/)
+  await expect(newSessionIn(page)).toHaveText("vectordev.ai")
+})
+
 for (const deleted of [false, true])
   test(`flag on: agents launched from a place over a draft stay with the session it becomes${deleted ? ", until it is deleted" : ""}`, async ({
     page,
   }) => {
-    // The desktop's agent workspaces: what was asked for, and the records it made.
-    await page.addInitScript(() => {
-      const created: Record<string, unknown>[] = []
-      const find = async (id: string) => created.find((record) => record.id === id)
-      Object.assign(window, {
-        created,
-        api: {
-          parallelWorkspaces: {
-            list: async (scope?: { parentSessionId?: string }) =>
-              created.filter((record) => record.parentSessionId === scope?.parentSessionId),
-            create: async (input: Record<string, unknown>) => {
-              const now = new Date().toISOString()
-              const record = {
-                ...input,
-                id: `ws${created.length}`,
-                isolatedPath: `/tmp/isolated${created.length}`,
-                status: "running",
-                mergeState: "none",
-                changedFiles: [],
-                changedFilesCount: 0,
-                activity: [],
-                lastAction: "",
-                createdAt: now,
-                updatedAt: now,
-              }
-              created.push(record)
-              return record
-            },
-            run: find,
-            refresh: find,
-          },
-        },
-      })
-    })
+    await installWorkspaces(page)
     await open(page, { places: ["vectorscope"] })
     const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
-    await page.route(/\/session(\?.*)?$/, (route) => {
-      if (route.request().method() !== "POST") return route.fallback()
-      return route.fulfill({
-        json: {
-          id: "ses_launched",
-          title: "New",
-          directory,
-          projectID: "p",
-          version: "1",
-          time: { created: 1, updated: 1 },
-        },
-      })
-    })
+    await installLaunched(page, directory)
     await page.goto(`/${base64Encode(directory)}/session`)
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
     await expect(page).toHaveURL(/draftId=/)
+    const draft = new URL(page.url()).searchParams.get("draftId")!
     await verb(page, "Vectorscope").click()
     await expect(door(page, "place:vectorscope")).toBeVisible()
     const made = () =>
@@ -252,14 +492,7 @@ for (const deleted of [false, true])
         ]),
       )
     for (const count of [1, 2]) {
-      await page.evaluate(() =>
-        window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
-      )
-      await page
-        .getByRole("dialog")
-        .getByRole("button", { name: /^Launch/ })
-        .last()
-        .click()
+      await launch(page)
       await expect.poll(made).toEqual(Array.from({ length: count }, () => [directory, "ses_launched"]))
       await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
       await expect(door(page, "place:vectorscope")).toBeVisible()
@@ -270,6 +503,9 @@ for (const deleted of [false, true])
       await expect(page).toHaveURL(/\/session\/ses_launched/)
       await page.goForward()
       await expect(door(page, "place:vectorscope")).toBeVisible()
+      // The sidebar's own Back too.
+      await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
+      await expect(page).toHaveURL(/\/session\/ses_launched/)
       return
     }
     await page.evaluate(() =>
@@ -277,10 +513,10 @@ for (const deleted of [false, true])
         new CustomEvent("vector:session-tabs-removed", { detail: { directory: "", sessionIDs: ["ses_launched"] } }),
       ),
     )
-    // Its session is gone, so Back leads Home, as for any draft that is no longer there.
+    // Its session is gone, so Back leads Home, as for any draft that is no longer there, and Home is a new session.
     await page.goBack()
-    await expect(page).not.toHaveURL(/draftId=|place\/vectorscope/)
-    await expect(page).not.toHaveURL(/ses_launched/)
+    await expect(page).toHaveURL((url) => ![null, draft].includes(url.searchParams.get("draftId")))
+    await expect(page).not.toHaveURL(/ses_launched|place\/vectorscope/)
   })
 
 test("flag on: the /mcp command reaches the same place as the More menu", async ({ page }) => {
@@ -299,7 +535,7 @@ type ShowToast = (options: { title: string; actions?: { label: string; onClick: 
 test("flag on: a toast of either kind shows once, in the redesign's one region, and its buttons work", async ({
   page,
 }) => {
-  await open(page, { toast: true }, { path: "home" })
+  await open(page, { toast: true }, { path: "/place/artifacts" })
   const region = page.locator('[data-vxs="toast-region"]')
   await expect(region).toHaveCount(1)
   await expect(page.locator('[data-component="toast-v2-region"]')).toHaveCount(0)
@@ -335,16 +571,28 @@ test("flag on: a toast of either kind shows once, in the redesign's one region, 
   await expect(today).toHaveCount(0)
 })
 
+// The model is connected and the repository open, but no answer has come yet: the card counts both as done.
+test("flag on: More counts the first steps as the card does", async ({ page }) => {
+  await open(page, {}, { storage: { "vector.onboarding.v1": JSON.stringify({ tour: true }) } })
+  await verb(page, "More").click()
+  const row = page.getByRole("menuitem", { name: /^Getting started/ })
+  await expect(row).toContainText("2/3")
+  await expect(row).toHaveAttribute("title", "Getting started · 2 of 3 first steps done")
+  await row.click()
+  await expect(page.locator('[data-vxs-dialog="getting-started"]')).toContainText("2 of 3 first steps.")
+})
+
 for (const on of [true, false])
-  test(`flag ${on ? "on" : "off"}: a first launch ${on ? "leaves today's checklist closed" : "opens the checklist"}`, async ({
+  test(`flag ${on ? "on" : "off"}: a first launch opens ${on ? "the redesign's" : "today's"} Getting started alone`, async ({
     page,
   }) => {
-    await open(page, {}, { on, path: "home", storage: { "vector.onboarding.v1": "{}" } })
-    const checklist = page.getByRole("button", { name: "Close getting started" })
-    if (!on) return expect(checklist).toBeVisible()
-    // It opens 600 ms after the start.
+    await open(page, {}, { on, path: "/", storage: { "vector.onboarding.v1": "{}" } })
+    const checklist = page.getByRole("button", { name: "Close getting started", exact: true })
+    const dialog = page.locator('[data-vxs-dialog="getting-started"]')
+    await expect(on ? dialog : checklist).toBeVisible()
+    // Both would come 600 ms after the start.
     await page.waitForTimeout(1_500)
-    await expect(checklist).toHaveCount(0)
+    await expect(on ? checklist : dialog).toHaveCount(0)
   })
 
 test("flag on: a shortcut the person recorded replaces the default one", async ({ page }) => {
@@ -401,7 +649,7 @@ test("flag on: a pane's command opens it, runs onCommand, and from the palette h
   await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
   const run = async () => {
     await page.keyboard.press(`${await mod(page)}+KeyK`)
-    await page.getByRole("dialog").getByRole("textbox").fill("Toggle More")
+    await page.getByRole("dialog").getByRole("combobox").fill("Toggle More")
     await page.getByRole("dialog").getByText("Toggle More").first().click()
   }
   await run()
@@ -428,4 +676,32 @@ test("flag on: Escape answers the update question over a full-screen page and st
   await page.keyboard.press("Escape")
   await expect(question).toHaveCount(0)
   await expect(page).toHaveURL(/\/cloud$/)
+})
+
+test("flag on: the Agent and Editor switch says what the session on screen shows", async ({ page }) => {
+  await open(page, {})
+  const mode = page.locator('[data-vxs-part="mode-switch"]')
+  const editor = page.locator("[data-vxs-code-editor]")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Recheck keyboard focus/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  await mode.getByRole("button", { name: "Editor" }).click()
+  await expect(editor).toBeVisible()
+  await expect(mode).toHaveAttribute("data-mode", "editor")
+
+  await page.goBack()
+  await expect(page).not.toHaveURL(/ses_recheck/)
+  await expect(editor).toHaveCount(0)
+  await expect(mode).toHaveAttribute("data-mode", "agent")
+
+  // In the session it was opened in, the Editor is still open.
+  await page.goForward()
+  await expect(editor).toBeVisible()
+  await expect(mode).toHaveAttribute("data-mode", "editor")
+  await page.getByRole("button", { name: "Back to Vector Agent" }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(mode).toHaveAttribute("data-mode", "agent")
 })

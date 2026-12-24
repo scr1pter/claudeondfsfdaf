@@ -1,12 +1,13 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { type Accessor, createEffect, createMemo, onCleanup, onMount } from "solid-js"
+import { type Accessor, createEffect, createMemo, onCleanup, onMount, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { dict as en } from "@/i18n/en"
 import { readSignatureMirror } from "@/signature/flag"
+import { openDoor } from "@/signature/frame/doors"
 import { Persist, persisted } from "@/utils/persist"
 
 const IS_MAC = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
@@ -126,6 +127,8 @@ export interface CommandOption {
   suggested?: boolean
   disabled?: boolean
   hidden?: boolean
+  /** Only the Signature shell has it: with the shell off, the saved catalog leaves it out. */
+  shell?: boolean
   onSelect?: (source?: "palette" | "keybind" | "slash") => void
   onHighlight?: () => (() => void) | void
 }
@@ -139,6 +142,7 @@ export type CommandCatalogItem = {
   keybind?: KeybindConfig
   slash?: string
   hidden?: boolean
+  shell?: boolean
 }
 
 export type CommandRegistration = {
@@ -149,6 +153,44 @@ export type CommandRegistration = {
 export function upsertCommandRegistration(registrations: CommandRegistration[], entry: CommandRegistration) {
   if (entry.key === undefined) return [entry, ...registrations]
   return [entry, ...registrations.filter((x) => x.key !== entry.key)]
+}
+
+/**
+ * The registrations that count: the newest of each key, newest first. One that was replaced stays in the store under
+ * the newer one, so a page that only passes through gives the lasting one its commands back when it goes.
+ */
+export function activeCommandRegistrations(registrations: readonly CommandRegistration[]) {
+  return registrations.reduceRight<CommandRegistration[]>(upsertCommandRegistration, [])
+}
+
+type CommandCatalog = Record<string, CommandCatalogItem>
+
+/**
+ * What the catalog keeps of the registered commands, for Settings to list those of a page that is not open. A shell
+ * command under the id of one of today's leaves today's entry as it is, so it is still there with the shell off.
+ */
+export function catalogEntries(options: readonly CommandOption[], saved: Readonly<CommandCatalog>): CommandCatalog {
+  return Object.fromEntries(
+    options.flatMap((option) => {
+      const id = actionId(option.id)
+      if (!option.title) return []
+      if (option.shell && saved[id] && !saved[id].shell) return []
+      return [
+        [
+          id,
+          {
+            title: option.title,
+            description: option.description,
+            category: option.category,
+            keybind: option.keybind,
+            slash: option.slash,
+            hidden: option.hidden,
+            shell: option.shell,
+          },
+        ],
+      ]
+    }),
+  )
 }
 
 export function parseKeybind(config: string): Keybind[] {
@@ -354,7 +396,6 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     })
     const warnedDuplicates = new Set<string>()
 
-    type CommandCatalog = Record<string, CommandCatalogItem>
     const [catalog, setCatalog, _, catalogReady] = persisted(
       Persist.global("command.catalog.v1"),
       createStore<CommandCatalog>({}),
@@ -371,7 +412,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       const seen = new Set<string>()
       const all: CommandOption[] = []
 
-      for (const reg of store.registrations) {
+      for (const reg of activeCommandRegistrations(store.registrations)) {
         for (const opt of reg.options()) {
           if (seen.has(opt.id)) {
             if (import.meta.env.DEV && !warnedDuplicates.has(opt.id)) {
@@ -391,23 +432,15 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     createEffect(() => {
       if (!catalogReady()) return
 
-      setCatalog(
-        registered().reduce((acc, opt) => {
-          const id = actionId(opt.id)
-          if (opt.title)
-            acc[id] = {
-              title: opt.title,
-              description: opt.description,
-              category: opt.category,
-              keybind: opt.keybind,
-              slash: opt.slash,
-            }
-          return acc
-        }, {} as CommandCatalog),
-      )
+      const all = registered()
+      setCatalog(untrack(() => catalogEntries(all, catalog)))
     })
 
-    const catalogOptions = createMemo(() => Object.entries(catalog).map(([id, meta]) => ({ id, ...meta })))
+    const catalogOptions = createMemo(() =>
+      Object.entries(catalog)
+        .filter(([, meta]) => settings.shell.signature() || !meta.shell)
+        .map(([id, meta]) => ({ id, ...meta })),
+    )
 
     const options = createMemo(() => {
       const resolved = registered().map((opt) => ({
@@ -454,7 +487,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
     }
 
     const showPalette = () => {
-      run("file.open", "palette")
+      openDoor("palette", {}, () => run("file.open", "palette"))
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -484,7 +517,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
         key: id,
         options,
       }
-      setStore("registrations", (arr) => upsertCommandRegistration(arr, entry))
+      setStore("registrations", (arr) => [entry, ...arr])
       onCleanup(() => {
         setStore("registrations", (arr) => arr.filter((x) => x !== entry))
       })

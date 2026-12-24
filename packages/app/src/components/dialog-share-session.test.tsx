@@ -4,6 +4,7 @@ import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import { Hands } from "@vectordevai/schema/hands"
 import { PublicSession } from "@vectordevai/schema/public-session"
+import { createVectorClient } from "@vectordevai/sdk/v2/client"
 import type { JSX } from "solid-js"
 import { dict } from "../i18n/en"
 import type { DialogShareSession } from "./dialog-share-session"
@@ -64,6 +65,9 @@ beforeAll(async () => {
     },
   }))
   mock.module("@/features/local/off-in-local", () => ({ OffInLocal: () => null }))
+  // Today's dialog; the new design draws its own (signature/screens/session-dialogs).
+  mock.module("@/signature/flag", () => ({ useSignature: () => () => false }))
+  mock.module("@/signature/screens/session-dialogs/share", () => ({ ShareDialog: () => null }))
   Share = (await import("./dialog-share-session")).DialogShareSession
 })
 
@@ -116,8 +120,20 @@ const info: PublicSession.Info = {
   updates: false,
 }
 
+type Refusal = { _tag: "PublicSessionError"; code: string; message: string }
+// An engine refusal as the dialog meets it: the real SDK client reads the 400 and throws what it makes of it.
+const refuse = (refusal: Refusal) =>
+  createVectorClient({ baseUrl: "http://127.0.0.1:9", fetch: async () => Response.json(refusal, { status: 400 }) })
+    .session.sharePreview({ sessionID: "session" }, { throwOnError: true })
+    .then((): never => {
+      throw new Error("The SDK reported a refusal as an answer.")
+    })
+
 // The fake engine answers each preview only when the test releases it, so request order and overlap are explicit.
-function fakeClient(answer: (includeScreenshots: boolean) => PublicSession.Archive | Promise<PublicSession.Archive>) {
+function fakeClient(
+  answer: (includeScreenshots: boolean) => PublicSession.Archive | Promise<PublicSession.Archive>,
+  unpublished?: Refusal,
+) {
   const previews: { input: { sessionID: string; includeScreenshots?: string }; release: () => void }[] = []
   const shares: { sessionID: string; publicSessionPublish: Record<string, unknown> }[] = []
   return {
@@ -137,7 +153,7 @@ function fakeClient(answer: (includeScreenshots: boolean) => PublicSession.Archi
       get: async () => ({ data: { id: "session" } }),
       async share(input: { sessionID: string; publicSessionPublish: Record<string, unknown> }) {
         shares.push(input)
-        return { data: info }
+        return unpublished ? refuse(unpublished) : { data: info }
       },
       unshare: async () => {
         client.unshares++
@@ -150,8 +166,9 @@ function fakeClient(answer: (includeScreenshots: boolean) => PublicSession.Archi
 function mount(
   answer = (includeScreenshots: boolean): PublicSession.Archive | Promise<PublicSession.Archive> =>
     archive(includeScreenshots ? png : undefined),
+  unpublished?: Refusal,
 ) {
-  client = fakeClient(answer)
+  client = fakeClient(answer, unpublished)
   const host = document.createElement("div")
   document.body.append(host)
   cleanups.push(web.render(() => solid.createComponent(Share, { sessionID: "session" }), host))
@@ -309,13 +326,12 @@ describe("share dialog screenshot opt-in", () => {
   })
 
   test("an opted-in review the engine refuses as too large asks to untick instead of showing an error", async () => {
-    // The engine's error body, as the generated client throws it.
-    const refusal = {
+    const refusal: Refusal = {
       _tag: "PublicSessionError",
       code: "TOO_LARGE",
       message: "This conversation is too large to share. Export a local JSON file instead.",
     }
-    const view = mount((includeScreenshots) => (includeScreenshots ? Promise.reject(refusal) : archive()))
+    const view = mount((includeScreenshots) => (includeScreenshots ? refuse(refusal) : archive()))
     await answer(view)
     view.screenshots()!.click()
     await answer(view)
@@ -333,7 +349,7 @@ describe("share dialog screenshot opt-in", () => {
   })
 
   test("when the text alone is over the limit, an opted-in refusal keeps the engine's message, not the untick advice", async () => {
-    const refusal = {
+    const refusal: Refusal = {
       _tag: "PublicSessionError",
       code: "TOO_LARGE",
       message: "This conversation is too large to share. Export a local JSON file instead.",
@@ -347,7 +363,7 @@ describe("share dialog screenshot opt-in", () => {
     // The current engine refuses the opted-in review and the dialog shows its message. An engine without that check
     // returns the review over the limit; publication then fails with the same message, as it would without screenshots.
     for (const [opted, refused] of [
-      [() => Promise.reject(refusal), true],
+      [() => refuse(refusal), true],
       [() => oversized(png), false],
     ] as const) {
       const view = mount((includeScreenshots) => (includeScreenshots ? opted() : oversized()))
@@ -358,6 +374,27 @@ describe("share dialog screenshot opt-in", () => {
       expect(alert).not.toContain("larger than 4 MB")
       expect(alert).toBe(refused ? refusal.message : "")
       expect(view.reviewed().disabled).toBe(refused)
+    }
+  })
+
+  test("a publication refused for want of a sign-in says to sign in, and any other refusal keeps the engine's words", async () => {
+    for (const [refusal, shown] of [
+      [
+        { _tag: "PublicSessionError", code: "SIGN_IN_REQUIRED", message: "No Vector account token was found." },
+        "Sign in to your Vector account, then review and publish again.",
+      ],
+      [
+        { _tag: "PublicSessionError", code: "CONFLICT", message: "The conversation changed. Review it again." },
+        "The conversation changed. Review it again.",
+      ],
+    ] as const) {
+      const view = mount(undefined, refusal)
+      await answer(view)
+      view.reviewed().click()
+      view.button("Publish public copy").click()
+      await until(() => !!view.host.querySelector('[role="alert"]'))
+      expect(view.host.querySelector('[role="alert"]')?.textContent).toBe(shown)
+      expect(view.host.querySelector("[data-public-share-url]")).toBeNull()
     }
   })
 

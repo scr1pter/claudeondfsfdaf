@@ -309,6 +309,31 @@ const scenarios: Scenario[] = [
       "status",
     ),
   http.protected
+    .post("/global/config/forget", "global.config.forget")
+    .global()
+    .seeded(() =>
+      Effect.promise(() =>
+        Bun.write(
+          path.join(exerciseConfigDirectory, "vector.jsonc"),
+          JSON.stringify({ permission: { browser_external: { "*": "ask", "https://exercise.test": "ask" } } }, null, 2),
+        ),
+      ),
+    )
+    .at(() => ({
+      path: "/global/config/forget",
+      body: { permission: { browser_external: { "https://exercise.test": "ask" } } },
+    }))
+    .jsonEffect(
+      200,
+      (body) =>
+        Effect.gen(function* () {
+          check(body === true, "global config forget should say that the config changed")
+          const text = yield* Effect.promise(() => Bun.file(path.join(exerciseConfigDirectory, "vector.jsonc")).text())
+          check(!text.includes("exercise.test"), "global config forget should take the rule out of the config file")
+        }),
+      "status",
+    ),
+  http.protected
     .post("/global/dispose", "global.dispose")
     .global()
     .mutating()
@@ -828,6 +853,10 @@ const scenarios: Scenario[] = [
     .at((ctx) => ({ path: route("/pty/{ptyID}", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .json(404, object, "status"),
   http.protected
+    .get("/pty/{ptyID}/failure", "pty.failure")
+    .at((ctx) => ({ path: route("/pty/{ptyID}/failure", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
+    .status(404),
+  http.protected
     .get("/pty/{ptyID}/connect", "pty.connect")
     .at((ctx) => ({ path: route("/pty/{ptyID}/connect", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .status(404, undefined, "none"),
@@ -928,6 +957,12 @@ const scenarios: Scenario[] = [
     .post("/local/startup/release", "local.startup.release")
     .at((ctx) => ({ path: "/local/startup/release", headers: ctx.headers() }))
     .json(200, (body) => check(body === false, "a Vector that started without the first run's hold holds nothing")),
+  http.protected
+    .get("/local/requirement", "local.requirement")
+    .at((ctx) => ({ path: "/local/requirement?model=nobody%2Fnone", headers: ctx.headers() }))
+    .json(400, (body) => {
+      object(body)
+    }),
   http.protected.get("/local/recommend", "local.recommend").json(200, (body) => {
     object(body)
     check(typeof body.label === "string", "model suggestions should carry their dated label")
@@ -1641,6 +1676,10 @@ const scenarios: Scenario[] = [
       (body as { backgroundShells?: unknown }).backgroundShells === true,
       "capabilities should report that task lists, stop and wait reach background commands",
     )
+    check(
+      (body as { permissionMode?: unknown }).permissionMode === true,
+      "capabilities should report to the owner that a conversation's mode can be set",
+    )
   }),
   http.protected
     .post("/experimental/session/{sessionID}/background", "experimental.session.background")
@@ -2179,6 +2218,13 @@ const scenarios: Scenario[] = [
     .at((ctx) => ({ path: route("/api/pty/{ptyID}", { ptyID: "pty_httpapi_missing" }), headers: ctx.headers() }))
     .json(404, object, "status"),
   http.protected
+    .get("/api/pty/{ptyID}/failure", "v2.pty.failure")
+    .at((ctx) => ({
+      path: route("/api/pty/{ptyID}/failure", { ptyID: "pty_httpapi_missing" }),
+      headers: ctx.headers(),
+    }))
+    .json(404, object, "status"),
+  http.protected
     .post("/api/pty/{ptyID}/connect-token", "v2.pty.connectToken")
     .at((ctx) => ({
       path: route("/api/pty/{ptyID}/connect-token", { ptyID: "pty_httpapi_missing" }),
@@ -2673,6 +2719,19 @@ const scenarios: Scenario[] = [
       check(stable(body) === stable(ctx.state.todos), "todos should match seeded state")
     }),
   http.protected
+    .get("/session/{sessionID}/context", "session.context")
+    .seeded((ctx) => ctx.session({ title: "Context session" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/context", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.state === "empty" && body.tokens === 0, "a session no model answered has nothing to break down")
+      array(body.groups)
+      check(body.groups.length === 0, "an empty context has no groups")
+    }),
+  http.protected
     .get("/session/{sessionID}/diff", "session.diff")
     .seeded((ctx) => ctx.session({ title: "Diff session" }))
     .at((ctx) => ({ path: route("/session/{sessionID}/diff", { sessionID: ctx.state.id }), headers: ctx.headers() }))
@@ -2817,6 +2876,21 @@ const scenarios: Scenario[] = [
     }))
     .json(200, (body) => {
       check(body === true, "missing session abort should remain a no-op success")
+    }),
+  http.protected
+    .post("/session/{sessionID}/mode", "session.mode")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "Mode session" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/mode", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { mode: "manual", key: "k".repeat(64) },
+    }))
+    .json(200, (body, ctx) => {
+      object(body)
+      check(body.id === ctx.state.id, "the mode route should answer with the session")
+      check(stable(body.metadata).includes("manual"), "the session should carry its mode")
+      check(!stable(body).includes("k".repeat(64)), "the session must not carry the window's key")
     }),
   http.protected
     .post("/session/{sessionID}/init", "session.init")

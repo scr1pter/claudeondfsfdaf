@@ -68,7 +68,12 @@ import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
 import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
-import { TimelineDiffSummaryRow } from "./diff-summary-row"
+import { CodiumTurnError } from "@/signature/screens/codium/turn-error"
+import { EditedFilesCard, TimelineDiffSummaryRow } from "./diff-summary-row"
+import { editedFiles, mergeEditedFiles } from "./edited-files"
+import { TimelineReviewRow } from "./review-row"
+import { createSessionReviews } from "@/features/vectorscope/session-reviews"
+import { repositoryPath } from "@/pages/session/helpers"
 import { TurnErrorCard } from "./turn-error-card"
 import { handsLive } from "@/signature/screens/commands/hands-live"
 import { useComputerState } from "@/features/computer/use-computer-state"
@@ -76,7 +81,9 @@ import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
+import { EditedFileArtifact } from "@/signature/screens/artifacts/from-chat"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
+import { PlanMessage, PlanStopped } from "@/signature/screens/plan/plan-rows"
 import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
@@ -195,6 +202,8 @@ export function MessageTimeline(props: {
   shouldAnchorBottom: () => boolean
   centered: boolean
   setContentRef: (el: HTMLDivElement) => void
+  /** The session has messages before the ones that are loaded. */
+  older: boolean
   userMessages: UserMessage[]
   anchor: (id: string) => string
   setRevealMessage?: (fn: (id: string) => void) => void
@@ -261,6 +270,10 @@ export function MessageTimeline(props: {
   const parentTitle = createMemo(() => sessionTitle(parent()?.title) ?? language.t("command.session.new"))
   const getMsgParts = (msgId: string) => sync().data.part[msgId] ?? emptyParts
   const getMsgPart = (messageID: string, partID: string) => getMsgParts(messageID).find((part) => part.id === partID)
+  /** Signature: a subagent's session begins with who started it, once its beginning is loaded. */
+  const startedBy = createMemo(() =>
+    vxs() && !props.older && parent() ? language.t("vxs.child.startedBy", { title: parentTitle() }) : undefined,
+  )
   const childTaskDescription = createMemo(() => {
     const id = sessionID()
     if (!id) return
@@ -280,14 +293,32 @@ export function MessageTimeline(props: {
     settings.general.newLayoutDesigns() ? !!sessionID() : !!(titleValue() || parentID()),
   )
   // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature draws a
-  // 32 px row with no gap (SESSION 8.2), so the row, the scroll margin and the sticky stop change together.
-  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT : 64) : 0)
+  // 32 px row, and its list starts 7 px higher (signature.css), so the row, the scroll margin and the sticky stop
+  // change together.
+  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT - 7 : 64) : 0)
+  // The room under the last row: 28 px on the boards.
+  const endSpace = () => (vxs() ? 28 : 64)
+  // The session opened with older messages still to load. It stays true once they are there, or could not be read, so a
+  // short conversation never moves (signature.css, data-vxs-older).
+  const startedShort = createMemo<boolean>((before) => before || props.older, false)
+  const reviews = createSessionReviews({
+    sessionID,
+    enabled: vxs,
+    changed: createMemo(() => `${sessionStatus().type}:${props.userMessages.length}`),
+  })
+  // Changes lists its files from the repository's root, which is above the session's folder when that is a part of it.
+  const pathOf = (file: string) => {
+    const root = sync().data.path.worktree
+    const inside = root && root !== "/" ? repositoryPath(root, file) : file
+    return inside === file ? repositoryPath(sdk().directory, file) : inside
+  }
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
     parts: getMsgParts,
     status: sessionStatus,
     showReasoningSummaries: settings.general.showReasoningSummaries,
+    signature: () => (vxs() ? { reviews: reviews(), path: pathOf } : undefined),
   })
   const activeMessageID = projection.activeMessageID
   const assistantMessagesByParent = projection.assistantMessagesByParent
@@ -405,7 +436,9 @@ export function MessageTimeline(props: {
       return headerOffset()
     },
     overscan: 50,
-    paddingEnd: 64,
+    get paddingEnd() {
+      return endSpace()
+    },
     rangeExtractor: (range) => {
       const id = activeMessageID()
       const active = id ? (messageLastRowIndex().get(id) ?? -1) : -1
@@ -693,6 +726,20 @@ export function MessageTimeline(props: {
     )
   }
 
+  const undoTurn = (userMessageID: string) => {
+    if (!props.actions?.revert) return
+    return () => {
+      const id = sessionID()
+      if (!id) return
+      return props.actions?.revert?.({ sessionID: id, messageID: userMessageID })
+    }
+  }
+  /** Which files of an edited-files card show their change, kept with the other tool rows' open state. */
+  const fileOpen = (key: string, open: boolean) => ({
+    open: (file: string) => toolOpen[`${key}:${file}`] ?? open,
+    onOpenChange: (file: string, value: boolean) => setToolOpen(`${key}:${file}`, value),
+  })
+
   const renderAssistantPartGroup = (row: Accessor<TimelineRowMap["AssistantPart"]>, onSizeChange?: () => void) => {
     // This runs inside the insert effect of the row's JSX, so a tracked read of the row would remount the whole group
     // (a run card losing its DOM as its run grows) whenever the row object changes. The row key carries the group
@@ -774,6 +821,30 @@ export function MessageTimeline(props: {
               )}
             </Show>
           }
+        />
+      )
+    }
+
+    // Signature: finished edits in a row, as one card of files where they happened.
+    if (type === "edits") {
+      const parts = createMemo(() => {
+        const group = row().group
+        if (group.type !== "edits") return emptyTools
+        return group.refs
+          .map((ref) => getMsgPart(ref.messageID, ref.partID))
+          .filter((part): part is ToolPart => part?.type === "tool")
+      })
+      const files = createMemo(() => mergeEditedFiles(parts().flatMap((part) => editedFiles(part, pathOf))))
+      return (
+        <EditedFilesCard
+          files={files()}
+          partIDs={parts().map((part) => part.id)}
+          extra={(file) => <EditedFileArtifact parts={parts()} file={file} path={pathOf} />}
+          onUndo={undoTurn(row().userMessageID)}
+          working={workingTurn(row().userMessageID)}
+          onReview={props.onReviewChanges}
+          onSizeChange={onSizeChange}
+          {...fileOpen(row().group.key, settings.general.editToolPartsExpanded())}
         />
       )
     }
@@ -937,12 +1008,14 @@ export function MessageTimeline(props: {
               {(message) => (
                 <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
                   <div data-slot="session-turn-message-content" aria-live="off">
-                    <Message
-                      message={message()}
-                      parts={getMsgParts(userMessageRow().userMessageID)}
-                      actions={props.actions}
-                      useV2Actions={settings.general.newLayoutDesigns()}
-                    />
+                    <PlanMessage sessionID={message().sessionID} parts={getMsgParts(userMessageRow().userMessageID)}>
+                      <Message
+                        message={message()}
+                        parts={getMsgParts(userMessageRow().userMessageID)}
+                        actions={props.actions}
+                        useV2Actions={settings.general.newLayoutDesigns()}
+                      />
+                    </PlanMessage>
                   </div>
                 </div>
               )}
@@ -956,11 +1029,16 @@ export function MessageTimeline(props: {
           <TimelineRowFrame row={turnDividerRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <div data-slot="session-turn-compaction">
-                <MessageDivider
-                  label={language.t(
-                    turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
-                  )}
-                />
+                <PlanStopped
+                  sessionID={turnDividerRow().label === "interrupted" ? sessionID() : undefined}
+                  messageID={turnDividerRow().userMessageID}
+                >
+                  <MessageDivider
+                    label={language.t(
+                      turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
+                    )}
+                  />
+                </PlanStopped>
               </div>
             </div>
           </TimelineRowFrame>
@@ -971,14 +1049,8 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={assistantPartRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <div
-                data-slot="session-turn-assistant-content"
-                // Signature: what the computer does now, and its pictures, stay readable while the turn works.
-                aria-hidden={
-                  workingTurn(assistantPartRow().userMessageID) &&
-                  !(vxs() && assistantPartRow().group.type === "computer")
-                }
-              >
+              {/* Never aria-hidden while the turn runs: its rows hold controls, such as a subagent's Move to background. */}
+              <div data-slot="session-turn-assistant-content">
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
             </div>
@@ -1024,17 +1096,21 @@ export function MessageTimeline(props: {
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <TimelineDiffSummaryRow
                 diffs={diffSummaryRow().diffs}
-                onUndo={
-                  props.actions?.revert
-                    ? () => {
-                        const id = sessionID()
-                        if (!id) return
-                        return props.actions?.revert?.({ sessionID: id, messageID: diffSummaryRow().userMessageID })
-                      }
-                    : undefined
-                }
+                onUndo={undoTurn(diffSummaryRow().userMessageID)}
                 onReview={props.onReviewChanges}
+                onSizeChange={onSizeChange}
+                {...fileOpen(TimelineRow.key(diffSummaryRow()), false)}
               />
+            </div>
+          </TimelineRowFrame>
+        )
+      }
+      case "Review": {
+        const reviewRow = row as Accessor<TimelineRowByTag<"Review">>
+        return (
+          <TimelineRowFrame row={reviewRow}>
+            <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
+              <TimelineReviewRow review={reviewRow()} />
             </div>
           </TimelineRowFrame>
         )
@@ -1071,7 +1147,11 @@ export function MessageTimeline(props: {
                       </Show>
                     }
                   >
-                    {(action) => <CodiumError text={errorRow().text} action={action()} />}
+                    {(action) => (
+                      <Show when={vxs()} fallback={<CodiumError text={errorRow().text} action={action()} />}>
+                        <CodiumTurnError text={errorRow().text} action={action()} />
+                      </Show>
+                    )}
                   </Show>
                 }
               >
@@ -1105,7 +1185,9 @@ export function MessageTimeline(props: {
     const row = createMemo(() => timelineRowByKey().get(props.rowKey) ?? initialRow)
     const asyncFile = () => {
       const value = row()
-      if (value._tag !== "AssistantPart" || value.group.type !== "part") return false
+      if (value._tag !== "AssistantPart") return false
+      if (value.group.type === "edits") return true
+      if (value.group.type !== "part") return false
       const part = getMsgPart(value.group.ref.messageID, value.group.ref.partID)
       return part?.type === "tool" && ["edit", "write", "apply_patch"].includes(part.tool)
     }
@@ -1148,6 +1230,14 @@ export function MessageTimeline(props: {
           data-index={item().index}
           style={{ "min-height": ready() ? undefined : `${initialItem.size}px` }}
         >
+          {/* Part of the first row, so the list measures it. */}
+          <Show when={item().index === 0 && startedBy()}>
+            <div data-vxs-started-by>
+              <div role="note" data-component="vxs-note">
+                <span>{startedBy()}</span>
+              </div>
+            </div>
+          </Show>
           <TimelineRowView
             row={row()}
             onSizeChange={() => {
@@ -1166,6 +1256,7 @@ export function MessageTimeline(props: {
       <div
         class="relative w-full h-full min-w-0"
         data-vxs-transcript={vxs() ? "" : undefined}
+        data-vxs-older={vxs() && startedShort() ? "" : undefined}
         style={vxs() ? { "--vxs-column": vxsColumn, "--vector-chat-width-px": vxsColumn } : undefined}
       >
         <div
@@ -1405,6 +1496,9 @@ export function MessageTimeline(props: {
                                   <DropdownMenu.Item onSelect={() => actions.rename(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
+                                  <DropdownMenu.Item onSelect={() => void actions.archive(id)}>
+                                    <DropdownMenu.ItemLabel>{language.t("common.archive")}</DropdownMenu.ItemLabel>
+                                  </DropdownMenu.Item>
                                   <DropdownMenu.Item onSelect={() => actions.remove(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
@@ -1435,6 +1529,9 @@ export function MessageTimeline(props: {
                                 <MenuV2.Item onSelect={() => void actions.share(id)}>Share publicly…</MenuV2.Item>
                                 <MenuV2.Item onSelect={() => actions.rename(id)}>
                                   {language.t("common.rename")}
+                                </MenuV2.Item>
+                                <MenuV2.Item onSelect={() => void actions.archive(id)}>
+                                  {language.t("common.archive")}
                                 </MenuV2.Item>
                                 <MenuV2.Item onSelect={() => actions.remove(id)}>
                                   {language.t("common.delete")}...
@@ -1467,8 +1564,11 @@ export function MessageTimeline(props: {
               <div
                 data-timeline-row="bottom-spacer"
                 aria-hidden="true"
-                class="h-[64px] absolute top-0 left-0 w-full"
-                style={{ transform: `translateY(${virtualizer.getTotalSize() - 64}px)` }}
+                class="absolute top-0 left-0 w-full"
+                style={{
+                  height: `${endSpace()}px`,
+                  transform: `translateY(${virtualizer.getTotalSize() - endSpace()}px)`,
+                }}
               />
             </Show>
           </div>

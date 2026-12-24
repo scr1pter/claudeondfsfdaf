@@ -300,6 +300,20 @@ test("a second press that drags is not a double-click", async ({ page }) => {
   await expectColumns(page, 281)
 })
 
+test("the list keeps its scroll place through the rail and back", async ({ page }) => {
+  await open(page)
+  await page.setViewportSize({ width: 1360, height: 560 })
+  const list = page.locator('[data-vxs-part="sidebar-scroller"]')
+  await list.evaluate((node) => node.scrollTo(0, 90))
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBe(90)
+  await grab(page)
+  await pull(page, 100)
+  await expectColumns(page, 52)
+  await pull(page, 383)
+  await page.mouse.up()
+  await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBe(90)
+})
+
 test("flag off: no handle", async ({ page }) => {
   await open(page, { on: false })
   await expect(page.locator("[data-vector-mode-switch]").first()).toBeAttached()

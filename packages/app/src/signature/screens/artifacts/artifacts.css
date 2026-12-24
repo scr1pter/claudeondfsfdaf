@@ -29,7 +29,10 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] :is(button, input, pr
   outline-offset: 2px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] :is([data-part="list"], [data-part="rows"]) button:focus-visible {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  :is([data-part="list"], [data-part="rows"])
+  button:focus-visible {
   outline-offset: -2px;
 }
 
@@ -297,7 +300,10 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="actions"]
   transition: opacity 120ms;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="row"]:is(:hover, :focus-within) [data-part="actions"] {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="row"]:is(:hover, :focus-within)
+  [data-part="actions"] {
   opacity: 1;
 }
 
@@ -309,11 +315,17 @@ html[data-shell="signature"]
 }
 
 /* The title stops short of the buttons that took the time's place. */
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="row"][data-actions="1"]:is(:hover, :focus-within) [data-part="open"] {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="row"][data-actions="1"]:is(:hover, :focus-within)
+  [data-part="open"] {
   padding-right: 36px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="row"][data-actions="2"]:is(:hover, :focus-within) [data-part="open"] {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="row"][data-actions="2"]:is(:hover, :focus-within)
+  [data-part="open"] {
   padding-right: 62px;
 }
 
@@ -403,7 +415,10 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="preview-h
 }
 
 /* With no Back button the title starts where the toolbar's controls do. */
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="preview-head"] > [data-part="words"]:first-child {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="preview-head"]
+  > [data-part="words"]:first-child {
   padding-left: 6px;
 }
 
@@ -428,7 +443,9 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="preview-h
   width: 28px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] :is([data-part="back"], [data-part="pager"] button, [data-part="open-out"]):hover {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  :is([data-part="back"], [data-part="pager"] button, [data-part="open-out"]):hover {
   background: var(--vxs-row-hover);
 }
 
@@ -486,7 +503,15 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"] {
   outline: none;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"]):is([data-body="image"], [data-body="loading"]) {
+/* A report brings its own margins (features/research/signature.css). */
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"][data-body="report"] {
+  padding: 0;
+  user-select: text;
+}
+
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"]):is([data-body="image"], [data-body="loading"]) {
   padding: 16px;
   background: var(--vxs-viewport);
 }
@@ -505,13 +530,19 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="picture"]
   height: auto;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"]) [data-part="picture"] {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"])
+  [data-part="picture"] {
   overflow: hidden;
   border-radius: 8px;
 }
 
 /* Over the picture, so the picture keeps its own size. */
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"]) [data-part="picture"]::after {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"])
+  [data-part="picture"]::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -520,7 +551,10 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"]:is
   pointer-events: none;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"][data-kind="diagram"] [data-part="picture"] {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="body"][data-kind="diagram"]
+  [data-part="picture"] {
   margin: 24px auto;
 }
 
@@ -533,7 +567,10 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="frame"] {
   border-radius: 8px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"]) [data-part="frame"] {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="body"]:is([data-kind="page"], [data-kind="screenshot"])
+  [data-part="frame"] {
   border: 1px solid var(--vxs-hairline-strong);
 }
 
@@ -572,8 +609,8 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="source"] 
   margin-top: 12px;
 }
 
-/* Documents and reports: today's Markdown in the board's sizes. */
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article {
+/* Documents: today's Markdown in the board's sizes. */
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] {
   box-sizing: border-box;
   max-width: 560px;
   margin: 0 auto;
@@ -581,130 +618,71 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] article {
   user-select: text;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] {
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] [data-component="markdown"] {
   font: 400 13px/20px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] :is(p, ul, ol) {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="document"]
+  [data-component="markdown"]
+  :is(p, ul, ol) {
   margin: 8px 0 0;
   font-size: 13px;
   line-height: 20px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] :is(ul, ol) {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="document"]
+  [data-component="markdown"]
+  :is(ul, ol) {
   padding-left: 20px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] li {
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] [data-component="markdown"] li {
   margin: 0;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] li + li {
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] [data-component="markdown"] li + li {
   margin-top: 6px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article[data-part="report"] [data-component="markdown"] :is(ul, ol) {
-  margin-top: 10px;
-  padding-left: 18px;
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article[data-part="report"] [data-component="markdown"] li + li {
-  margin-top: 4px;
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] table {
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] [data-component="markdown"] table {
   font-size: 12px;
   line-height: 16px;
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] h1 {
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] [data-component="markdown"] h1 {
   margin: 20px 0 0;
   font: 600 20px/28px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] h2 {
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="document"] [data-component="markdown"] h2 {
   margin: 20px 0 0;
   font: 600 15px/22px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] :is(h3, h4, h5, h6) {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="document"]
+  [data-component="markdown"]
+  :is(h3, h4, h5, h6) {
   margin: 16px 0 0;
   font: 600 13px/20px var(--vxs-font-ui);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article [data-component="markdown"] > [data-markdown-block]:first-child > :first-child {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="document"]
+  [data-component="markdown"]
+  > [data-markdown-block]:first-child
+  > :first-child {
   margin-top: 0;
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] article[data-part="report"] {
-  margin: 24px auto;
-  padding: 12px 14px;
-  border: 1px solid var(--vxs-hairline);
-  border-radius: 10px;
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="tags"] {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="label"] {
-  font: 500 11px/14px var(--vxs-font-ui);
-  color: var(--vxs-text-3);
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] :is([data-part="preview-tag"], [data-part="tags"] [data-part="tag"]) {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  height: 18px;
-  padding: 0 7px;
-  border: 1px solid var(--vxs-hairline);
-  border-radius: 9px;
-  font: 400 11px/14px var(--vxs-font-ui);
-  color: var(--vxs-text-3);
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="tags"] [data-part="preview-tag"] {
-  height: 14px;
-  padding: 0 5px;
-  border-color: rgba(107, 166, 221, 0.45);
-  border-radius: 7px;
-  font: 500 10px/14px var(--vxs-font-ui);
-  color: var(--vxs-research-text);
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="report"] > h1 {
-  margin: 10px 0 0;
-  font: 600 16px/24px var(--vxs-font-ui);
-  color: var(--vxs-text);
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="report"] > [data-part="line"] {
-  margin: 2px 0 10px;
-  font-size: 12px;
-  line-height: 16px;
-}
-
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="citation"] {
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  height: 18px;
-  padding: 0 5px;
-  border: 1px solid var(--vxs-hairline);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.04);
-  font: 400 11px/14px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
-  color: var(--vxs-text-2);
-  text-decoration: none;
-  vertical-align: 1px;
 }
 
 html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="toast"] {
@@ -767,6 +745,23 @@ html[data-shell="signature"] [data-vxs-part="chat-artifact"]:is(:hover, :focus-w
   opacity: 1;
 }
 
+/* On the Edited-files card it takes the place of the file's icon. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="chat-artifact"][data-in-card] {
+  position: absolute;
+  top: calc(50% - 12px);
+  left: 7px;
+  width: 24px;
+  height: 24px;
+}
+
+html[data-shell="signature"] [data-slot="vxs-edited-row"]:hover > [data-in-card] > button {
+  opacity: 1;
+}
+
 html[data-shell="signature"] [data-vxs-part="chat-artifact"] > button:hover {
   color: var(--vxs-text);
 }
@@ -777,6 +772,22 @@ html[data-shell="signature"] [data-vxs-part="chat-artifact"] > button:focus-visi
 }
 
 /* Full screen: the list on the left, the preview on the right. */
+html[data-shell="signature"] [data-vxs-part="artifacts-place"] {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="artifacts-place"][data-closing] {
+  visibility: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-part="artifacts-place-body"] {
+  flex: 1;
+  min-height: 0;
+}
+
 html[data-shell="signature"] [data-vxs-screen="artifacts"][data-place] {
   height: 100%;
 }
@@ -810,8 +821,18 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="project"]
 }
 
 /* Pressed. */
-html[data-shell="signature"] [data-vxs-screen="artifacts"] :is([data-part="group"], [data-part="type"], [data-part="back"], [data-part="pager"] button, [data-part="open-out"]):active:not(:disabled),
-html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="row"]:not([data-selected]):has([data-part="open"]:active) {
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  :is(
+    [data-part="group"],
+    [data-part="type"],
+    [data-part="back"],
+    [data-part="pager"] button,
+    [data-part="open-out"]
+  ):active:not(:disabled),
+html[data-shell="signature"]
+  [data-vxs-screen="artifacts"]
+  [data-part="row"]:not([data-selected]):has([data-part="open"]:active) {
   background: var(--vxs-row-pressed);
 }
 

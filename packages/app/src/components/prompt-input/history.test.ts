@@ -96,6 +96,14 @@ describe("prompt-input history", () => {
     expect(up.entry.comments).toEqual([comment("c1")])
   })
 
+  test("a request to redo lines is told apart by its diff and keeps it", () => {
+    const redo = { ...comment("redo"), diff: "@@ -1,1 +1,1 @@\n-a\n+b" }
+    const entries = prependHistoryEntry([], text("again"), [redo])
+    expect(normalizePromptHistoryEntry(entries[0]).comments).toEqual([redo])
+    expect(prependHistoryEntry(entries, text("again"), [redo])).toBe(entries)
+    expect(prependHistoryEntry(entries, text("again"), [{ ...redo, diff: "@@ -1,1 +1,1 @@\n-a\n+c" }])).toHaveLength(2)
+  })
+
   test("normalizePromptHistoryEntry supports legacy prompt arrays", () => {
     const entry = normalizePromptHistoryEntry(text("legacy"))
     expect(entry.prompt[0]?.type === "text" ? entry.prompt[0].content : "").toBe("legacy")

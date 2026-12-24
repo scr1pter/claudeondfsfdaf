@@ -1,17 +1,21 @@
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import {
   expect,
   harness,
   lastUserText,
+  type ModelServer,
   newSession,
   openProject,
+  pickMode,
   openSettings,
+  restartEngine,
   sendPrompt,
+  setSwitch,
+  settingsRow,
   test,
   waitForReply,
-  type ModelServer,
 } from "../helpers"
 import {
   CHANGED,
@@ -22,8 +26,6 @@ import {
   reviewerReply,
   reviewProject,
   rootSession,
-  setSwitch,
-  settingsRow,
   trustWhenAsked,
 } from "./support"
 
@@ -34,16 +36,24 @@ import {
 // panel; its "Local reviews" button reviews the open conversation's checkout. Reviews run as hidden sessions whose
 // reviewer the scripted model answers with one StructuredOutput call.
 //
-// Harness limit: the acceptance container runs the engine as root, and the engine's read-only Git verifier refuses a
-// root process (core/src/read-only-git.ts makeCommands: "this host has no supported unprivileged Git verifier"). Local
-// reviews then end as "Review failed" (config-error), review memory answers 400 "could not be verified", and the
-// after-task review never starts, so those tests fail in this container; they are kept as the checks for an ordinary
-// user account. The after-task review also refuses a model with no price (engine session/code-review.ts), and the
-// scripted model has none.
+// Run this file as an ordinary user. The engine's private Git verifier refuses a root process (core/src/read-only-git.ts
+// makeCommands), so for root a local review ends as "Review failed" (config-error), review memory answers 400 and the
+// after-task review never starts. Where the shell is root's, as in a cloud container, ../as-user.sh runs it as one.
 
+/** Turns VectorScope on and picks its model: only the owner's global config may, not the engine's own environment. */
 async function enableVectorscope() {
-  await patchGlobalConfig({ experimental: { vectorscope: true } })
+  await patchGlobalConfig({
+    experimental: { vectorscope: true },
+    agent: { vectorscope: { model: "scripted/test-model" } },
+  })
 }
+
+// An after-task review spends without asking, so the engine starts none on a model whose price it cannot read, and the
+// scripted model has none by default (engine/src/session/code-review.ts). $1 per million tokens, in and out.
+const priceModel = () =>
+  restartEngine({ config: { provider: { scripted: { models: { "test-model": { cost: { input: 1, output: 1 } } } } } } })
+
+test.afterAll(() => restartEngine())
 
 /** Opens the project, starts a conversation (local reviews belong to one) and opens Local reviews. */
 async function openLocalReviews(page: Page, model: ModelServer, project: string) {
@@ -173,11 +183,15 @@ test.describe("local reviews", () => {
 })
 
 test("code review after each task reviews a finished task's changes", async ({ page, model }) => {
+  await priceModel()
   await enableVectorscope()
   const project = await reviewProject("vs-after-task")
+  const list = path.join(project, "src/list.ts")
   const ask = "Change last() in src/list.ts to compute the index first"
   await model.queue(
-    { match: ask, tools: [{ name: "write", input: { filePath: path.join(project, "src/list.ts"), content: CHANGED } }] },
+    // The engine changes no file the conversation has not read.
+    { match: ask, tools: [{ name: "read", input: { filePath: list } }] },
+    { match: ask, tools: [{ name: "write", input: { filePath: list, content: CHANGED } }] },
     { match: ask, text: "Changed last()." },
     reviewerReply({
       summary: "The new index is one past the end.",
@@ -208,8 +222,10 @@ test("code review after each task reviews a finished task's changes", async ({ p
     if (request.method() === "POST" && /\/prompt_async/.test(request.url())) bodies.push(request.postDataJSON())
   })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Changed last().")
+  expect(await readFile(list, "utf8")).toBe(CHANGED)
   expect(bodies.map((body) => body.codeReview)).toEqual([true])
 
   // The review starts once the task is idle, and reads the change the task made.
@@ -229,11 +245,14 @@ test("code review after each task reviews a finished task's changes", async ({ p
 })
 
 test("with code review after each task off, a finished task is not reviewed", async ({ page, model }) => {
+  await priceModel()
   await enableVectorscope()
   const project = await reviewProject("vs-after-task-off")
+  const list = path.join(project, "src/list.ts")
   const ask = "Change last() in src/list.ts to compute the index first"
   await model.queue(
-    { match: ask, tools: [{ name: "write", input: { filePath: path.join(project, "src/list.ts"), content: CHANGED } }] },
+    { match: ask, tools: [{ name: "read", input: { filePath: list } }] },
+    { match: ask, tools: [{ name: "write", input: { filePath: list, content: CHANGED } }] },
     { match: ask, text: "Changed last() unreviewed." },
     reviewerReply({ summary: "Must not run.", files: ["src/list.ts"], findings: [] }),
   )
@@ -248,8 +267,10 @@ test("with code review after each task off, a finished task is not reviewed", as
     if (request.method() === "POST" && /\/prompt_async/.test(request.url())) bodies.push(request.postDataJSON())
   })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Changed last() unreviewed.")
+  expect(await readFile(list, "utf8")).toBe(CHANGED)
   // The prompt went without the after-task review request.
   expect(bodies).toHaveLength(1)
   expect(bodies[0]).not.toHaveProperty("codeReview")
@@ -267,7 +288,7 @@ test("review memory: allow review use, add an entry, then erase it", async ({ pa
   const memory = panel.getByRole("region", { name: "Repository review memory" })
   await expect(memory).toBeVisible()
   await memory.getByRole("button", { name: "Refresh current memory" }).click()
-  await expect(memory.getByText("Use in supported reviews is off. Stored entries are not included in reviews yet.")).toBeVisible()
+  await expect(memory.getByText("Use in supported reviews is off.", { exact: true })).toBeVisible()
 
   const confirm = async () => {
     const preview = memory.getByRole("region", { name: "Exact memory change preview" })
@@ -280,7 +301,7 @@ test("review memory: allow review use, add an entry, then erase it", async ({ pa
   await memory.getByRole("button", { name: "Preview allowing review use" }).click()
   await confirm()
   await expect(
-    memory.getByText("Use of approved entries in supported reviews is allowed. Stored entries are not included in reviews yet."),
+    memory.getByText("Use of approved entries in supported reviews is allowed.", { exact: true }),
   ).toBeVisible()
 
   await memory.getByLabel("Memory entry type").selectOption("preference")
@@ -294,7 +315,9 @@ test("review memory: allow review use, add an entry, then erase it", async ({ pa
 
   // The engine holds the entry for this repository.
   const inspect = async () => {
-    const response = await fetch(`${harness().engine}/experimental/review-memory?directory=${encodeURIComponent(project)}`)
+    const response = await fetch(
+      `${harness().engine}/experimental/review-memory?directory=${encodeURIComponent(project)}`,
+    )
     expect(response.ok, `GET review memory: ${response.status}`).toBe(true)
     return JSON.stringify(await response.json())
   }

@@ -10,6 +10,7 @@ import { ProviderTransform } from "@/provider/transform"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "@/mcp"
 import { Permission } from "@/permission"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { scopeOf, PINNED_SESSION_PREFIX } from "@vectordevai/core/review/prompt"
 import { holdsBack } from "@vectordevai/core/review/permission"
@@ -46,6 +47,9 @@ import { PrivateAccess } from "@/tool/private-access"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Global } from "@vectordevai/core/global"
 import { PromptSource } from "./prompt-source"
+import { PlanGuard } from "./plan-guard"
+import { PlanShell } from "./plan-shell"
+import { Manual } from "./manual"
 import { UnattendedShell } from "./unattended-shell"
 import path from "path"
 
@@ -107,6 +111,11 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   effort?: TaskSize.Effort
   // The effort this request's own size gives, which the task tool passes down under Thorough (5.E.1).
   passdown?: TaskSize.Effort
+  // Set while the session plans, or for a helper it started: only tools that read are offered, and every call is
+  // checked again before it runs.
+  planning?: PlanGuard.Kind
+  // The plan tool this step is offered.
+  plan?: string
 }) {
   const tools: Record<string, AITool> = {}
   const run = yield* EffectBridge.make()
@@ -188,6 +197,19 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     if (unattended) return yield* Effect.die(new Error(`${touched} ${UnattendedShell.GIT_FILES} It was not changed.`))
   })
 
+  // What asks in Manual (session/manual.ts): a change to a file, a command, and any tool from outside Vector, which can
+  // do either. Planning has its own rules.
+  const acting = new Set(Manual.ACTS)
+  const manual = () =>
+    input.planning
+      ? Effect.succeed(false)
+      : Manual.mode(sessions, input.session).pipe(Effect.map((mode) => mode === "manual"))
+  const ruled = (request: Pick<PermissionV1.Request, "permission" | "patterns">) => {
+    const ruleset = Permission.merge(input.agent.permission, input.session.permission ?? [])
+    if (input.planning || !acting.has(request.permission)) return Effect.succeed(ruleset)
+    return Manual.rules({ sessions, config, session: input.session, agent: input.agent.name, request, ruleset })
+  }
+
   const subagentTitle = SubagentLifecycle.read(input.session)?.title
   const first = input.messages.find((message) => message.info.role === "user")
   const reviewScope = first?.parts
@@ -225,6 +247,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ...(input.delegation ? { delegation: input.delegation } : {}),
       ...(input.effort ? { effort: input.effort } : {}),
       ...(input.passdown ? { passdown: input.passdown } : {}),
+      ...(input.planning ? { [PlanShell.EXTRA]: true } : {}),
       // Names this subagent to a session whose edit its write makes stale (FileState.verify).
       ...(subagentTitle ? { subagentTitle } : {}),
     },
@@ -285,12 +308,22 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             ).action === "deny",
         ),
       ),
+    manual,
+    denyRules: (permission, pattern) =>
+      Effect.succeed(
+        Permission.merge(input.agent.permission, input.session.permission ?? []).filter(
+          (rule) =>
+            rule.action === "deny" &&
+            Wildcard.match(permission, rule.permission) &&
+            Wildcard.match(pattern, rule.pattern),
+        ),
+      ),
     ask: (req) =>
       Effect.gen(function* () {
         const request = {
           sessionID: input.session.id,
           tool: { messageID: input.processor.message.id, callID: options.toolCallId },
-          ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
+          ruleset: yield* ruled(req),
         }
         if (req.permission === "edit" && !req.metadata?.command) {
           const instance = yield* InstanceState.context
@@ -361,7 +394,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     providerID: input.model.providerID,
     agent: input.agent,
     ...(restricted ? { review: true } : {}),
+    ...(input.plan ? { plan: input.plan } : {}),
   })) {
+    // A project's own tool can do anything, whatever its name says.
+    if (input.planning && (!PlanGuard.allows(input.planning, item.id) || ToolRegistry.isPluginToolDef(item))) continue
     const { schema, description } = definition(input.model, item)
     tools[item.id] = tool({
       description,
@@ -400,6 +436,15 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 { args },
               )
             yield* access.output(args).pipe(Effect.orDie)
+            // After the hooks above, which may change what the call does.
+            const refused = input.planning
+              ? yield* PlanGuard.refusal({ kind: input.planning, tool: item.id, args, sessions, instance })
+              : undefined
+            if (refused) throw new Error(refused)
+            if (ToolRegistry.isPluginToolDef(item)) {
+              acting.add(item.id)
+              if (yield* manual()) yield* ctx.ask({ permission: item.id, metadata: {}, patterns: ["*"], always: ["*"] })
+            }
             const result = yield* item.execute(args, ctx).pipe(
               // The owner approved these changes, so they are not held at the next start.
               Effect.tap(() => PromptTrust.accept(prompted.get(options.toolCallId) ?? [])),
@@ -437,6 +482,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   // reaches Deep research. What they return would be private text the outbound check does not see, and a resource's
   // address is the model's to write, so a hostile page could choose what is sent to an MCP server.
   if (Agent.researchTools(input.agent.name)) return tools
+  // Vector cannot know what an MCP tool changes, so planning is offered none, and none of their resources.
+  if (input.planning) return tools
 
   // The MCP servers a run on GitHub Actions withholds whole (INV-S13): none of their tools is offered, and none of their
   // resources is listed or read. The resource tools ask again when they run, since a server can connect later.
@@ -723,7 +770,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   }
 
   const cloud = yield* catalog.cloudTools()
+  const readers = catalog.readers ? yield* catalog.readers() : new Set<string>()
   for (const [key, item] of Object.entries(mcpTools)) {
+    if (!readers.has(key)) acting.add(key)
     // A computer-use server's tools, and any id the registry withholds, are never offered on GitHub Actions (INV-S13).
     if (ToolRegistry.actionsWithheldMcpTool(key, withheldServers)) continue
     const execute = item.execute

@@ -1,6 +1,6 @@
 // A repository row's hover actions and its menu (FRAME 3.7, 3.10; More 246-249 and 396-403): New session, then "More"
-// with New session, Edit repository, Trust this repository (only while Vector ignores the repository's own settings),
-// Clear notifications and Close repository. The actions are the ones Home's repository cards run (pages/home.tsx).
+// with New session, New workspace (the agent launcher), Edit repository, Trust this repository (only while Vector ignores
+// the repository's own settings), Clear notifications and Close repository. The actions are the ones Home's repository cards run (pages/home.tsx).
 import {
   VxsMenu,
   VxsMenuContent,
@@ -8,7 +8,8 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createResource, createSignal, Show } from "solid-js"
+import { useLocation } from "@solidjs/router"
+import { createEffect, createMemo, createResource, createRoot, createSignal, Show } from "solid-js"
 import { useProjectTrustDialog } from "@/components/project-trust-prompt"
 import { useGlobal } from "@/context/global"
 import { useLayout, type LocalProject } from "@/context/layout"
@@ -29,6 +30,7 @@ export function ProjectActions(props: {
   onOpenChange: (open: boolean) => void
 }) {
   const ctx = useFrameContext()
+  const location = useLocation()
   const layout = useLayout()
   const server = useServer()
   const global = useGlobal()
@@ -45,8 +47,40 @@ export function ProjectActions(props: {
     const projects = global.ensureServerCtx(conn).projects
     projects.open(props.project.worktree)
     projects.touch(props.project.worktree)
-    tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
+    return tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
   }
+
+  // The launcher works in the repository of the open session or draft. From another repository's row a draft is opened
+  // there first, and the launcher waits for that draft, so an agent never starts in the wrong repository; going anywhere
+  // else ends the wait. The row takes these actions away when the pointer leaves it, so the wait has a root of its own.
+  const newWorkspace = () => {
+    const wanted = props.project.worktree
+    if (ctx.bridge.repository() === wanted && ctx.bridge.sessionDirectory() === wanted)
+      return ctx.bridge.open.launcher()
+    const from = location.pathname + location.search
+    const draftID = newSession()
+    if (!draftID) return
+    createRoot((dispose) =>
+      createEffect(() => {
+        const at = location.pathname + location.search
+        if (at === from) return
+        dispose()
+        // After this update: the layout closes an open launcher while the page changes.
+        if (new URLSearchParams(location.search).get("draftId") === draftID)
+          setTimeout(() => ctx.bridge.open.launcher())
+      }),
+    )
+  }
+
+  // The repository's own server, whichever one the address names.
+  const marks = () => {
+    const conn = server.current
+    return conn && notification.ensureServerState(ServerConnection.key(conn)).project
+  }
+  const unseen = () =>
+    [props.project.worktree, ...(props.project.sandboxes ?? [])].filter(
+      (directory) => (marks()?.unseenCount(directory) ?? 0) > 0,
+    )
 
   // The trust status is read when the menu opens, so a closed menu costs nothing.
   const target = createMemo(() => {
@@ -101,6 +135,9 @@ export function ProjectActions(props: {
           data-vxs-sidebar-menu="project"
         >
           <VxsMenuItem onSelect={newSession}>{ctx.t("vxs.tree.project.session")}</VxsMenuItem>
+          <VxsMenuItem aria-haspopup="dialog" onSelect={newWorkspace}>
+            {ctx.t("vxs.tree.add.workspace")}
+          </VxsMenuItem>
           <VxsMenuItem aria-haspopup="dialog" onSelect={() => setEditing(true)}>
             {ctx.t("vxs.tree.project.edit")}
           </VxsMenuItem>
@@ -124,11 +161,8 @@ export function ProjectActions(props: {
             )}
           </Show>
           <VxsMenuItem
-            onSelect={() =>
-              [props.project.worktree, ...(props.project.sandboxes ?? [])]
-                .filter((directory) => notification.project.unseenCount(directory) > 0)
-                .forEach((directory) => notification.project.markViewed(directory))
-            }
+            disabled={!unseen().length}
+            onSelect={() => unseen().forEach((directory) => marks()?.markViewed(directory))}
           >
             {ctx.t("vxs.tree.project.clear")}
           </VxsMenuItem>

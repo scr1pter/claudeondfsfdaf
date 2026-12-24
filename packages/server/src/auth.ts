@@ -1,12 +1,13 @@
 export * as ServerAuth from "./auth"
 
+import { FSUtil } from "@vectordevai/core/fs-util"
 import { legacyName } from "@vectordevai/core/flag/legacy"
 import { SessionV2 } from "@vectordevai/core/session"
 import { WorkspaceV2 } from "@vectordevai/core/workspace"
 import type { Principal } from "@vectordevai/protocol/middleware/authorization"
 import { Config as EffectConfig, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { HttpRouter, HttpServerRequest } from "effect/unstable/http"
-import { realpathSync, statSync } from "node:fs"
+import { statSync } from "node:fs"
 import { isIP } from "node:net"
 
 export type Credentials = {
@@ -130,11 +131,13 @@ function directoryClaims(input: Option.Option<string>) {
   )
 }
 
+// A session's directory is spelled by FSUtil.resolve, and the two are compared as text. On Windows realpathSync alone
+// would keep short names (RUNNER~1) and letter case as they were given, and the guest could open nothing.
 function canonicalDirectories(input: Readonly<Record<string, string>> | undefined) {
   return new Map(
     Object.entries(input ?? {}).flatMap(([workspaceID, directory]) => {
       try {
-        const canonical = realpathSync(directory)
+        const canonical = FSUtil.resolve(directory)
         if (!statSync(canonical).isDirectory()) return []
         return [[workspaceID, canonical] as const]
       } catch {
@@ -186,6 +189,8 @@ export function isOwnerOnlyRoute(method: string, route: string) {
   // command can run its template's shell snippets, so both are as powerful as a terminal. init runs the
   // init command, which the owner's config can replace with a template of its own.
   if (/\/session\/[^/]+\/(?:shell|command|init)(?:\/|$)/.test(route)) return true
+  // Whether a conversation asks before edits and commands is the owner's choice, made at the message box.
+  if (/\/session\/[^/]+\/mode(?:\/|$)/.test(route)) return true
   // Approving a permission request is how a session crosses the workspace boundary (an outside
   // directory, a guarded file), so only the owner may answer one, even for a guest's own session.
   if (/\/permission\/[^/]+\/reply(?:\/|$)/.test(route) || /\/session\/[^/]+\/permissions\//.test(route)) return true

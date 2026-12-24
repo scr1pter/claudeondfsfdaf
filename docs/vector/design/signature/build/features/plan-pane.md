@@ -43,7 +43,7 @@ Three gaps:
 | Board state | Appears when | Shows |
 | --- | --- | --- |
 | `empty` | no plan, or the last was discarded | "No plan yet" / "Choose Plan in the mode menu, or type /plan, and Vector writes the steps here before it changes anything." / button "Plan the next message", which sets the chip to Plan and focuses the composer |
-| `drafting` | newest plan request has no saved plan and the session is working | chip "Drafting"; finished steps, then two skeleton steps (all skeletons until U44.9); footer "Vector is writing the plan. Nothing changes until you approve." |
+| `drafting` | newest plan request has no saved plan and the session is working | chip "Drafting"; finished steps, then two skeleton steps; footer "Vector is writing the plan. Nothing changes until you approve." |
 | `ready` | a saved plan is newer than any approval | chip "Ready for you"; meta "5 steps · touches 4 files · Codium Auto · Plan mode"; footer "Run in" + mode chip, "Keep planning", "Edit", "Approve and run" |
 | `ready`, comments waiting | composer holds plan comments | "Keep planning" reads "Send 1 comment" or "Send N comments", tooltip "Vector revises the plan with your comments"; the step shows its count |
 | `edit=true` | Edit pressed (ready only) | drag handles, "+ Add step", "+ file", remove; footer "Drag to reorder. Vector reads your edits before it starts.", "Cancel", "Save plan" |
@@ -200,12 +200,12 @@ export function usePlanActions(plan: ReturnType<typeof usePlan>): {
 
 **Opening by itself.** `ctx.openPanel("plan")` when drafting starts, by the rule in [shared.md](shared.md) 3. Opening a session whose plan is ready sets the chip to Plan, as the board draws.
 
-**Streaming.** Until U44.9, drafting shows skeletons and then the whole plan. U44.9 adds steps one by one: for `plan_write` only, `processor.ts` parses partial input with `partial-json` (already an engine dependency) and updates the pending part at most every 300 ms.
+**Streaming.** For `plan_write` in a planning turn only, `processor.ts` gives the partial input to a reader of half-written JSON (`core/src/session/plan-draft.ts`). Each time a title, a goal or a step is finished, everything finished so far goes out as one line in a `message.part.delta` with the field `draft`. Nothing of it is stored, so it cannot be approved or sent. The pane draws the newest line and two grey steps after it. A provider that sends no partial input shows the two grey steps until the plan is there.
 
 ## 5. Safety
 
 - The plan agent still cannot edit; `plan_write` writes only its one file. Check the real path is inside `.vector/plans` and refuse symlinks.
-- Approve never widens access quietly: "Run in" starts at Manual, both buttons say when it is Full access, and Full access uses today's switch and its rules. Today Manual still allows edits and most commands; `walkthrough.md` section 9 asks the owner about that.
+- Approve never widens access quietly: "Run in" starts at Manual, both buttons say when it is Full access, and Full access uses today's switch and its rules. Manual asks before every edit and command since 24 December (`status/manual.md`); the run of an approved plan asks as the approval's mode says, its helpers too.
 - Approval applies to one `version`. If a newer one exists, send nothing and show the new plan.
 - Model text is drawn as plain text, never HTML. A step's path opens only inside the project.
 - The engine enforces the guest rule: `edit`, `approve` and `discard` from a non-owner are refused (`RequestOwner.owner`).

@@ -7,16 +7,20 @@ import type { FitAddon, Ghostty, Terminal as Term } from "ghostty-web"
 import ghosttyWasmURL from "ghostty-web/ghostty-vt.wasm?url&no-inline"
 import { type ComponentProps, createEffect, createMemo, onCleanup, onMount, splitProps } from "solid-js"
 import { SerializeAddon } from "@/addons/serialize"
-import { matchKeybind, parseKeybind } from "@/context/command"
+import { matchKeybind, parseKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
 import { terminalFontFamily, useSettings } from "@/context/settings"
 import type { LocalPTY } from "@/context/terminal"
+import { SEND_FAILURE_ID } from "@/features/terminal-failure/terminal-failure-model"
+import { useSignature } from "@/signature/flag"
+import { terminalLook } from "@/signature/screens/session-tools/terminal-look"
 import { disposeIfDisposable, getHoveredLinkText, setOptionIfSupported } from "@/utils/runtime-adapters"
 import { terminalWriter } from "@/utils/terminal-writer"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
+import { pastedText } from "./terminal-paste"
 
 const TOGGLE_TERMINAL_ID = "terminal.toggle"
 const DEFAULT_TOGGLE_TERMINAL_KEYBIND = "ctrl+`"
@@ -72,6 +76,20 @@ const debugTerminal = (...values: unknown[]) => {
   console.debug("[terminal]", ...values)
 }
 
+/** The renderer makes a row exactly as tall as its letters; this gives them room above and below. */
+const setRowHeight = (term: Term, height: number) => {
+  const renderer = term.renderer
+  if (!renderer) return
+  const measure = Reflect.get(renderer, "measureFont")
+  if (typeof measure !== "function") return
+  Reflect.set(renderer, "measureFont", () => {
+    const natural: ReturnType<typeof renderer.getMetrics> = Reflect.apply(measure, renderer, [])
+    const space = Math.max(0, height - natural.height)
+    return { ...natural, height: natural.height + space, baseline: natural.baseline + Math.floor(space / 2) }
+  })
+  renderer.remeasureFont()
+}
+
 const useTerminalUiBindings = (input: {
   container: HTMLDivElement
   term: Term
@@ -97,7 +115,7 @@ const useTerminalUiBindings = (input: {
 
     event.preventDefault()
     event.stopPropagation()
-    input.term.paste(text)
+    input.term.paste(pastedText(text))
   }
 
   const handleTextareaFocus = () => {
@@ -164,6 +182,7 @@ export const Terminal = (props: TerminalProps) => {
   const settings = useSettings()
   const theme = useTheme()
   const language = useLanguage()
+  const command = useCommand()
   // Terminal captures its connection for the PTY lifetime, so callers must key it per server/session.
   const connection = useServerSDK()().server
   const directory = sdk().directory
@@ -284,7 +303,8 @@ export const Terminal = (props: TerminalProps) => {
     }
   }
 
-  const terminalColors = createMemo(getTerminalColors)
+  const signature = useSignature()
+  const terminalColors = createMemo(() => (signature() ? terminalLook.colors : getTerminalColors()))
 
   const scheduleFit = () => {
     if (disposed) return
@@ -389,7 +409,7 @@ export const Terminal = (props: TerminalProps) => {
         cursorStyle: "bar",
         cols: restoreSize?.cols,
         rows: restoreSize?.rows,
-        fontSize: 14,
+        fontSize: signature() ? terminalLook.fontSize : 14,
         fontFamily: terminalFontFamily(settings.appearance.terminalFont()),
         allowTransparency: false,
         convertEol: false,
@@ -421,8 +441,10 @@ export const Terminal = (props: TerminalProps) => {
         // allow for toggle terminal keybinds in parent
         const config = settings.keybinds.get(TOGGLE_TERMINAL_ID) ?? DEFAULT_TOGGLE_TERMINAL_KEYBIND
         const keybinds = parseKeybind(config)
+        // and, while there is a failed command to send, for that one
+        const send = command.options.find((option) => option.id === SEND_FAILURE_ID && !option.disabled)?.keybind
 
-        return matchKeybind(keybinds, event)
+        return matchKeybind(keybinds, event) || matchKeybind(parseKeybind(send ?? "none"), event)
       })
 
       const fit = new mod.FitAddon()
@@ -433,7 +455,12 @@ export const Terminal = (props: TerminalProps) => {
       fitAddon = fit
       serializeAddon = serializer
 
+      // The library takes the focus by itself when it opens, now and once more a moment later.
+      const focus = t.focus
+      if (local.autoFocus === false) t.focus = () => {}
       t.open(container)
+      t.focus = focus
+      if (signature()) setRowHeight(t, terminalLook.rowHeight)
       useTerminalUiBindings({
         container,
         term: t,
@@ -730,6 +757,7 @@ export const Terminal = (props: TerminalProps) => {
     <div
       ref={container}
       data-component="terminal"
+      data-read-only={local.readOnly ? "" : undefined}
       data-prevent-autofocus
       tabIndex={-1}
       style={{ "background-color": terminalColors().background }}

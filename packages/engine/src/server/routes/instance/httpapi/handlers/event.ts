@@ -20,15 +20,20 @@ import { RequestOwner } from "@vectordevai/server/request-owner"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 
 type Presence = EventV2.Data<typeof ServerEvent.ClientJoined>
+type Peer = { presence: Presence; owner: boolean; profile?: string }
+
+// One random mark per app profile, which all its windows send. It stays here: no client is told another's, and
+// ../server.ts keeps it out of traces, because who knows it could stay unseen.
+export const PROFILE_HEADER = "x-vector-profile"
 
 // Who is connected to each directory's event stream, keyed by directory. Lives
 // for the process so a newcomer can be told about peers that arrived earlier.
-const rosters = new Map<string, Map<string, Presence>>()
+const rosters = new Map<string, Map<string, Peer>>()
 
 function roster(directory: string) {
   const existing = rosters.get(directory)
   if (existing) return existing
-  const created = new Map<string, Presence>()
+  const created = new Map<string, Peer>()
   rosters.set(directory, created)
   return created
 }
@@ -59,10 +64,11 @@ function onHangup(request: HttpServerRequest.HttpServerRequest, callback: () => 
   }
 }
 
-function isOwnJoin(event: EventV2.Payload, clientID: string) {
-  if (event.type !== ServerEvent.ClientJoined.type) return false
+function presenceClient(event: EventV2.Payload) {
+  if (event.type !== ServerEvent.ClientJoined.type && event.type !== ServerEvent.ClientLeft.type) return
   const data: unknown = event.data
-  return typeof data === "object" && data !== null && "clientID" in data && data.clientID === clientID
+  if (typeof data !== "object" || data === null || !("clientID" in data)) return
+  return typeof data.clientID === "string" ? data.clientID : undefined
 }
 
 export function eventResponse(events: EventV2.Interface, request: HttpServerRequest.HttpServerRequest, self: Presence) {
@@ -82,7 +88,24 @@ export function eventResponse(events: EventV2.Interface, request: HttpServerRequ
     // Listener registration is eager, so events published after this point cannot
     // be lost while the HTTP body fiber is starting or emitting server.connected.
     const queue = yield* Queue.unbounded<EventV2.Payload>()
-    const unsubscribe = yield* events.listen((event) => Effect.sync(() => Queue.offerUnsafe(queue, event)))
+    const profile = request.headers[PROFILE_HEADER]
+    // This connection and the same person's other windows: never announced to them. The name alone does not make two
+    // clients one person, as everyone on a server without passwords has the same; nor does the mark, which a guest
+    // could have learned.
+    const own = new Set([self.clientID])
+    const isOwn = (clientID: string) => {
+      const peer = roster(instance.directory).get(clientID)
+      if (profile && peer?.profile === profile && peer.owner === owner && peer.presence.username === self.username)
+        own.add(clientID)
+      return own.has(clientID)
+    }
+    const unsubscribe = yield* events.listen((event) =>
+      Effect.sync(() => {
+        const clientID = presenceClient(event)
+        if (!clientID || !isOwn(clientID)) return Queue.offerUnsafe(queue, event)
+        if (event.type === ServerEvent.ClientLeft.type) own.delete(clientID)
+      }),
+    )
     yield* Effect.addFinalizer(() => unsubscribe)
 
     // Presence is per directory (every workspace of it): snapshot the peers that
@@ -91,7 +114,9 @@ export function eventResponse(events: EventV2.Interface, request: HttpServerRequ
     // request context is gone.
     const location = { directory: AbsolutePath.make(instance.directory) }
     const peers = [...roster(instance.directory).values()]
-    roster(instance.directory).set(self.clientID, self)
+      .map((peer) => peer.presence)
+      .filter((peer) => !isOwn(peer.clientID))
+    roster(instance.directory).set(self.clientID, { presence: self, owner, profile })
     yield* events.publish(ServerEvent.ClientJoined, self, { location })
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
@@ -104,9 +129,7 @@ export function eventResponse(events: EventV2.Interface, request: HttpServerRequ
       Stream.filter(
         (event) =>
           event.location?.directory === instance.directory &&
-          (event.location.workspaceID === undefined || event.location.workspaceID === workspaceID) &&
-          // We already know we are here; the roster snapshot below covers everyone else.
-          !isOwnJoin(event, self.clientID),
+          (event.location.workspaceID === undefined || event.location.workspaceID === workspaceID),
       ),
       Stream.filterEffect((event) =>
         SessionAudienceHttp.envelope(event, owner).pipe(Effect.provideService(SessionAudience.Service, audience)),
@@ -162,7 +185,7 @@ export function eventResponse(events: EventV2.Interface, request: HttpServerRequ
       {
         contentType: "text/event-stream",
         headers: {
-          "Cache-Control": "no-cache, no-transform",
+          "Cache-Control": "no-store, no-transform",
           "X-Accel-Buffering": "no",
           "X-Content-Type-Options": "nosniff",
         },

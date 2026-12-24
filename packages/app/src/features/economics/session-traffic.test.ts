@@ -84,6 +84,7 @@ function directoryState() {
     path: { state: "", config: "", worktree: directory, directory, home: "/home" },
     session: [],
     sessionTotal: 0,
+    sessionCount: 0,
     session_status: {},
     session_working(id: string) {
       return this.session_status[id]?.type !== "idle"
@@ -141,6 +142,7 @@ function createApp(engine: ReturnType<typeof createEngine>) {
     client: (dir) => client(dir),
     working: (sessionID) => session.data.session_working(sessionID),
     cached: (sessionID) => session.get(sessionID),
+    deleted: (sessionID) => session.deleted(sessionID),
     save: async (sample) => {
       saved.push(sample)
     },

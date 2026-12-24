@@ -7,10 +7,15 @@ import { Dialog } from "@vectordevai/ui/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { showToast } from "@/utils/toast"
+import { readSignatureMirror } from "@/signature/flag"
+import { HandsCheck } from "@/signature/screens/commands/hands-setup"
 import { createInputCheck, type InputCheckState } from "./input-check-controller"
 
 /** What the person does next, by themselves: the check neither sends the message nor resumes the run. */
-export type InputCheckNext = "send" | "resume"
+export type InputCheckNext = "send" | "resume" | "write"
+
+// Someone who only picked Hands goes on writing: nothing was sent yet, so there is nothing to do again.
+const NEXT = { send: "computer.inputCheck.sendAgain", resume: "computer.inputCheck.resume", write: undefined } as const
 
 /** Opens only "move the mouse, tap Shift", over a draft or a paused run that stays as it is. */
 export function showComputerInputCheck(
@@ -30,13 +35,12 @@ function ComputerInputCheck(props: { computer: Computer.ComputerPlatform; next: 
     onChange: setStore,
     onReady() {
       dialog.close()
-      showToast({
-        title: t("computer.inputCheck.done"),
-        description: t(props.next === "send" ? "computer.inputCheck.sendAgain" : "computer.inputCheck.resume"),
-      })
+      const next = NEXT[props.next]
+      showToast({ title: t("computer.inputCheck.done"), description: next && t(next) })
     },
   })
   onCleanup(check.dispose)
+  if (readSignatureMirror()) return <HandsCheck state={store} retry={check.retry} />
   return (
     <div data-component="computer-input-check" class="contents">
       <Dialog title={t("computer.action.checkInput")} fit>

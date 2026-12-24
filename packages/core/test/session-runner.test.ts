@@ -19,6 +19,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { EventTable } from "@vectordevai/core/event/sql"
+import { Integration } from "@vectordevai/core/integration"
 import { Project } from "@vectordevai/core/project"
 import { ProjectTable } from "@vectordevai/core/project/sql"
 import { QuestionV2 } from "@vectordevai/core/question"
@@ -29,6 +30,9 @@ import { Snapshot } from "@vectordevai/core/snapshot"
 import { ContextSnapshotDecodeError } from "@vectordevai/core/session/error"
 import { SessionEvent } from "@vectordevai/core/session/event"
 import { SessionInput } from "@vectordevai/core/session/input"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
+import { SessionV1 } from "@vectordevai/core/v1/session"
 import { SessionMessage } from "@vectordevai/core/session/message"
 import { Prompt } from "@vectordevai/core/session/prompt"
 import { SessionProjector } from "@vectordevai/core/session/projector"
@@ -48,6 +52,8 @@ import { Tool } from "@vectordevai/core/tool/tool"
 import {
   SessionContextEpochTable,
   SessionInputTable,
+  MessageTable,
+  PartTable,
   SessionMessageTable,
   SessionTable,
 } from "@vectordevai/core/session/sql"
@@ -157,7 +163,7 @@ const echo = Layer.effectDiscard(
   ),
 )
 const echoNode = makeLocationNode({ name: "test/session-runner-tools", layer: echo, deps: [ToolRegistry.node] })
-let modelResolveHook = Effect.void
+let modelResolveHook: Effect.Effect<void, SessionRunnerModel.Error> = Effect.void
 let currentModel = model
 const models = SessionRunnerModel.layerWith((session) =>
   modelResolveHook.pipe(Effect.as(session.model?.id === "replacement" ? replacementModel : currentModel)),
@@ -965,6 +971,70 @@ describe("SessionRunnerLLM", () => {
     }),
   )
 
+  // Only the engine's own loop holds a planning turn to reading, so this runner must not start one.
+  it.effect("runs nothing for a session that is planning, and leaves its input waiting", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const { db } = yield* Database.Service
+      const session = yield* SessionV2.Service
+      const set = (values: Partial<typeof SessionTable.$inferInsert>) =>
+        db.update(SessionTable).set(values).where(eq(SessionTable.id, sessionID)).run().pipe(Effect.orDie)
+      const held = { permission: "plan_mode", pattern: "*", action: "deny" } as const
+      const cases = [
+        { metadata: { plan: { state: "drafting" } } },
+        { metadata: { plan: { state: "ready" } } },
+        { metadata: null, permission: [held] },
+      ]
+      for (const [index, values] of cases.entries()) {
+        yield* set(values)
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: `Go ${index}` }) })
+        yield* session.resume(sessionID)
+        expect([values, requests.length]).toEqual([values, 0])
+        expect(yield* PlanHold.refusal(db, sessionID)).toContain("Nothing was sent.")
+      }
+      expect(yield* SessionInput.hasPending(db, sessionID, "steer")).toBe(true)
+
+      // Its plan discarded, but what the person wrote last still went to the plan agent.
+      const wrote = (id: string, agent: string, created: number) =>
+        Effect.gen(function* () {
+          yield* db
+            .insert(MessageTable)
+            .values({
+              id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              time_created: created,
+              data: { role: "user", agent, time: { created }, model: { providerID: "p", modelID: "m" } } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+          yield* db
+            .insert(PartTable)
+            .values({
+              id: SessionV1.PartID.make(`prt_${id}`),
+              message_id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              data: {
+                type: "text",
+                text: "Go",
+                ...(agent === "plan" ? { metadata: { [SessionPlan.KEY]: { op: "request" } } } : {}),
+              } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+        })
+      yield* set({ metadata: null, permission: null })
+      yield* wrote("msg_1", "plan", 1)
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(0)
+      expect(yield* PlanHold.refusal(db, sessionID)).toContain("This conversation is still in Plan mode.")
+
+      yield* wrote("msg_2", "build", 2)
+      expect(yield* PlanHold.refusal(db, sessionID)).toBeUndefined()
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+    }),
+  )
+
   it.effect("persists catalog-priced normalized usage for a completed V2 turn", () =>
     Effect.gen(function* () {
       yield* setup
@@ -1681,6 +1751,64 @@ describe("SessionRunnerLLM", () => {
       yield* session.resume(sessionID)
       expect(requests.map((request) => request.model)).toEqual([model])
       expect(requests.map((request) => request.system.map((part) => part.text))).toEqual([["Initial context"]])
+    }),
+  )
+
+  // Nobody awaits a woken drain: the desktop reads the idle session, and took a turn with nothing in it for a finished
+  // one.
+  it.effect("records why a model could not run, and answers the next prompt once it can", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const wanted = { providerID: ProviderV2.ID.make("fake"), modelID: ModelV2.ID.make("retired-model") }
+      modelResolveHook = Effect.fail(new SessionRunnerModel.ModelUnavailableError(wanted))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+
+      const exit = yield* session.resume(sessionID).pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      expect(requests).toHaveLength(0)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "First" },
+        {
+          type: "assistant",
+          model: { providerID: "fake", id: "retired-model" },
+          content: [],
+          finish: "error",
+          error: { type: "unknown", message: "Model unavailable: fake/retired-model" },
+        },
+      ])
+
+      modelResolveHook = Effect.void
+      response = []
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Second" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect(requests[0]?.messages.map((message) => message.role)).toEqual(["user", "user"])
+    }),
+  )
+
+  it.effect("records a sign-in that could not be renewed with a reason to act on", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.switchModel({
+        sessionID,
+        model: { providerID: ProviderV2.ID.make("fake"), id: ModelV2.ID.make("fake-model") },
+      })
+      modelResolveHook = Effect.fail(new Integration.AuthorizationError({ cause: new Error("Request failed: 401") }))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+
+      const exit = yield* session.resume(sessionID).pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Integration.AuthorizationError)
+      expect(requests).toHaveLength(0)
+      expect((yield* session.context(sessionID)).at(-1)).toMatchObject({
+        type: "assistant",
+        content: [],
+        finish: "error",
+        error: { type: "unknown", message: expect.stringContaining("sign in again") },
+      })
     }),
   )
 

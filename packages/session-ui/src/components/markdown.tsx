@@ -6,7 +6,6 @@ import {
   type Accessor,
   type ComponentProps,
   createEffect,
-  createMemo,
   createResource,
   createSignal,
   createUniqueId,
@@ -19,7 +18,9 @@ import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { bundledLanguages } from "shiki"
-import { canReusePendingBlock, project, type Block, type Projection } from "./markdown-stream"
+import { awaitsColours, keepColours, lateColours, limitColours } from "./markdown-colours"
+import { createGate } from "./markdown-gate"
+import { keptBlocks, type Block, type Projection } from "./markdown-stream"
 import {
   disposeStreamingCode,
   highlightStreamingCode,
@@ -66,10 +67,16 @@ function fallback(markdown: string) {
   return escape(markdown).replace(/\r\n?/g, "\n").replace(/\n/g, "<br>")
 }
 
+/** Text that is not read as Markdown keeps its lines and its spaces. */
+function plain(text: string) {
+  return `<div data-slot="markdown-plain" style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(text)}</div>`
+}
+
 async function code(text: string, language: string | undefined, key: string, complete = false) {
   const name = language && language in bundledLanguages ? language : "text"
   try {
     const result = await highlightStreamingCode(key, text, name, complete)
+    if (complete) keepColours(text, name, result.stable)
     return { language: name, generation: result.generation, stable: result.stable, unstable: result.unstable }
   } catch (error) {
     if (
@@ -98,6 +105,7 @@ const copyButtonState = new WeakMap<HTMLElement, CopyButtonState>()
 const urlPattern = /^https?:\/\/[^\s<>()`"']+$/
 
 function codeUrl(text: string) {
+  if (text.length > 4_000) return
   const href = text.trim().replace(/[),.;!?]+$/, "")
   if (!urlPattern.test(href)) return
   try {
@@ -373,16 +381,16 @@ export function Markdown(
   const owner = createUniqueId()
   const activeCodeKeys = new Set<string>()
   const completedCode = new Map<string, Extract<RenderedBlock, { mode: "code" }>>()
-  const projection = createMemo((previous: Projection | undefined) =>
-    project(previous, local.text, local.streaming ?? false),
+  const projection = createGate(
+    () => local.text,
+    () => local.streaming ?? false,
   )
+  // Drawn before all its colours were there: it is drawn again when they come.
+  const [waits, setWaits] = createSignal(false)
   const [html] = createResource(
     () => {
-      return {
-        text: local.text,
-        key: local.cacheKey,
-        projection: projection(),
-      }
+      const projected = projection()
+      return { text: projected.text, key: local.cacheKey, projection: projected, late: waits() ? lateColours() : 0 }
     },
     async (src) => {
       if (isServer)
@@ -422,6 +430,15 @@ export function Markdown(
             return rendered
           }
 
+          if (block.mode === "plain")
+            return {
+              key: blockKey,
+              mode: block.mode,
+              raw: block.raw,
+              hash: String(block.raw.length),
+              html: plain(block.src),
+            }
+
           if (key) {
             const cached = getCachedMarkdown(key)
             if (cached?.raw === block.raw) {
@@ -431,9 +448,13 @@ export function Markdown(
           }
 
           const hash = checksum(block.raw)
-          const safe = sanitizeMarkdown(await Promise.resolve(marked.parse(block.src)))
-          if (key && hash) touchCachedMarkdown(key, { raw: block.raw, hash, html: safe })
-          return { key: blockKey, mode: block.mode, raw: block.raw, hash: hash ?? "", html: safe }
+          const parsed = awaitsColours(await Promise.resolve(marked.parse(block.src)))
+          const safe = sanitizeMarkdown(limitColours(parsed.html))
+          if (parsed.waits) setWaits(true)
+          if (key && hash && !parsed.waits) touchCachedMarkdown(key, { raw: block.raw, hash, html: safe })
+          // Another hash, so that the page takes the same text again when its colours come.
+          const drawn = parsed.waits ? `${hash}:waits` : (hash ?? "")
+          return { key: blockKey, mode: block.mode, raw: block.raw, hash: drawn, html: safe }
         }),
       )
         .then((blocks) => ({ text: src.text, blocks }) satisfies RenderResult)
@@ -454,7 +475,7 @@ export function Markdown(
         )
     },
     {
-      initialValue: initialResult(local.text, local.cacheKey, projection(), owner),
+      initialValue: initialResult(projection().text, local.cacheKey, projection(), owner),
     },
   )
 
@@ -529,12 +550,20 @@ function pendingBlocks(
   if (!result) return []
   if (!projection || result.text === projection.text) return result.blocks
   const initial = result.blocks.length === 1 && result.blocks[0]?.key === "initial"
+  const stays = initial ? undefined : keptBlocks(result, projection)
+  if (stays?.all) return result.blocks
   return projection.blocks.map((block, index) => {
-    const current = initial ? undefined : result.blocks[index]
-    if (current && canReusePendingBlock(current, block)) return current
+    const current = stays?.kept[index]
+    if (current) return current
     const key = markdownBlockKey(owner, cacheKey, index, block.mode)
     if (block.mode !== "code")
-      return { key, mode: block.mode, raw: block.raw, hash: String(block.raw.length), html: fallback(block.src) }
+      return {
+        key,
+        mode: block.mode,
+        raw: block.raw,
+        hash: String(block.raw.length),
+        html: block.mode === "plain" ? plain(block.src) : fallback(block.src),
+      }
     return {
       key,
       mode: block.mode,
@@ -630,7 +659,14 @@ function updateCodeBlock(
     const prior = reset ? [] : previous!.unstable
     const prefix = prior.findIndex((token, index) => !sameToken(token, tail[index]))
     const keep = stableCount + (prefix < 0 ? Math.min(prior.length, tail.length) : prefix)
-    while (code.children.length > keep) code.lastElementChild?.remove()
+    // In one go: one at a time counts them all again each time.
+    const extra = code.children[keep]
+    if (extra) {
+      const range = document.createRange()
+      range.setStartBefore(extra)
+      range.setEndAfter(code.lastChild ?? extra)
+      range.deleteContents()
+    }
     tail
       .slice(keep - stableCount)
       .map(createTokenSpan)

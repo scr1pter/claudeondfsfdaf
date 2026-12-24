@@ -11,7 +11,9 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { For, Show, type JSX } from "solid-js"
+import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
+import { settingsShown } from "../../settings/facts"
 import { CloudGlyph, DiamondGlyph } from "../glyphs"
 import { LaptopGlyph, RunningMark, ServerGlyph } from "../tree/glyphs"
 import type { Tree, TreeHost } from "../tree/use-tree"
@@ -33,13 +35,15 @@ export function HostsMenu(props: {
 }) {
   const ctx = useFrameContext()
   const dialog = useDialog()
-  const words = (host: TreeHost) =>
-    [
+  const words = (host: TreeHost) => {
+    if (host.note) return `${host.name}, ${host.note}`
+    return [
       host.name,
       ctx.t(host.online ? "vxs.tree.hosts.ready" : "vxs.tree.hosts.offline"),
       ...(host.running ? [ctx.t("vxs.tree.hosts.running", { count: host.running })] : []),
       ...(host.needs ? [ctx.t("vxs.tree.hosts.needs", { count: host.needs })] : []),
     ].join(", ")
+  }
 
   return (
     <VxsMenu
@@ -86,7 +90,11 @@ export function HostsMenu(props: {
               >
                 <span data-vxs-part="menu-host">
                   <span data-slot="name">{host.name}</span>
-                  <span aria-hidden="true" data-vxs-part="tree-dot" data-offline={host.online ? undefined : ""} />
+                  <span
+                    aria-hidden="true"
+                    data-vxs-part="tree-dot"
+                    data-offline={host.online && !host.idle ? undefined : ""}
+                  />
                   <Show when={!host.online}>
                     <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
                   </Show>
@@ -99,16 +107,25 @@ export function HostsMenu(props: {
             {ctx.t("vxs.tree.hosts.all")}
           </VxsMenuRadioItem>
         </VxsMenuRadioGroup>
-        <VxsMenuItem inset aria-haspopup="dialog" onSelect={() => ctx.bridge.open.settings("remote")}>
-          {ctx.t("vxs.tree.hosts.pair")}
-        </VxsMenuItem>
+        {/* Only where Settings has its Remote page: the desktop, on an account that may use it. */}
+        <Show when={settingsShown("remote")}>
+          <VxsMenuItem
+            inset
+            aria-haspopup="dialog"
+            onSelect={() => openDoor("settings", { rest: "remote" }, ctx.bridge.open.settings)}
+          >
+            {ctx.t("vxs.tree.hosts.pair")}
+          </VxsMenuItem>
+        </Show>
         <VxsMenuItem
           inset
           aria-haspopup="dialog"
-          onSelect={async () => {
-            const { DialogSelectServer } = await import("@/components/dialog-select-server")
-            dialog.show(() => <DialogSelectServer />)
-          }}
+          onSelect={() =>
+            openDoor("settings", { rest: "servers" }, async () => {
+              const { DialogSelectServer } = await import("@/components/dialog-select-server")
+              dialog.show(() => <DialogSelectServer />)
+            })
+          }
         >
           {ctx.t("vxs.tree.hosts.add")}
         </VxsMenuItem>

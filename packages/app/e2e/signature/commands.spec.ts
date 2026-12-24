@@ -4,19 +4,23 @@
 import { expect, test, type Page } from "@playwright/test"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import type { ComputerTestWindow } from "../utils/fake-computer"
+import { pushInputSetup, type ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
-import { installScenario } from "../tools/signature-scenarios/base"
-import { seedSignature } from "./flag"
+import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import { seedSignature, SETTINGS_KEY } from "./flag"
 
 type Options = NonNullable<Parameters<typeof scenario>[0]>
 
-async function open(page: Page, options: Options = {}, seed: { on?: boolean } = {}) {
-  const setup = scenario(options)
+async function open(
+  page: Page,
+  options: Options = {},
+  seed: { on?: boolean; change?: (setup: Scenario) => Scenario } = {},
+) {
+  const setup = seed.change?.(scenario(options)) ?? scenario(options)
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { ...seed, storage: setup.storage })
+  await seedSignature(page, { on: seed.on, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -170,6 +174,211 @@ test("/computer: off, the pill and the words stay, setup opens and nothing is se
   await expect(pill(page)).toHaveCount(1)
   await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes and add a line`)
   expect(sends).toEqual([])
+})
+
+const WINDOWS: Options["hands"] = {
+  ...READY,
+  state: { backend: "local-windows" },
+  status: { available: false, reason: "permissions" },
+  inputSetup: { state: "needs-calibration", mouse: false, keyboard: false },
+  permissions: {
+    ...(READY!.permissions as Computer.PermissionsView),
+    rows: [],
+    windows: {
+      captureBlocked: false,
+      elevated: false,
+      inputSetup: { state: "needs-calibration", mouse: false, keyboard: false },
+    },
+  },
+}
+/** The desktop's status says ready: only its permission view knows that another app has the Stop shortcut. */
+const TAKEN: Options["hands"] = {
+  ...READY,
+  permissions: { ...(READY!.permissions as Computer.PermissionsView), stopShortcut: "taken" },
+}
+/** The "@" list looks for files too; none are found. */
+const noFiles = (page: Page) =>
+  page.route(/\/find\/file/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: "[]",
+    }),
+  )
+/** The three ways to Hands from the box: the row or its words behind "/", and the "@" row. */
+const WAYS = [
+  { name: "the / row", text: "/computeragent", words: "", row: '[role="option"]:has-text("/computeragent")' },
+  { name: "/computeragent with words", text: "/computeragent open Notes", words: " open Notes", row: "" },
+  { name: "the @ row", text: `@${Hands.MENTION}`, words: "", row: '[data-computer-row="feature"]' },
+]
+
+for (const way of WAYS) {
+  test(`${way.name}: a lost mouse and keyboard check opens that check alone`, async ({ page }) => {
+    await open(page, { hands: WINDOWS, engineHands: ENGINE_READY })
+    await noFiles(page)
+    const sends = watchSends(page)
+    await type(page, way.text)
+    if (way.row) await page.locator(way.row).click()
+    if (!way.row) await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog")).toContainText("Move your mouse, then tap Shift.")
+    await expect(editor(page)).toHaveText(`@${Hands.MENTION}${way.words}`)
+    expect(sends).toEqual([])
+  })
+
+  test(`${way.name}: a taken Stop shortcut opens its setting alone`, async ({ page }) => {
+    await open(page, { hands: TAKEN, engineHands: ENGINE_READY })
+    await noFiles(page)
+    const sends = watchSends(page)
+    await type(page, way.text)
+    if (way.row) await page.locator(way.row).click()
+    if (!way.row) await page.keyboard.press("Enter")
+    const settings = page.locator('[data-vxs-settings="content"]')
+    await expect(settings.getByRole("heading", { level: 1, name: Hands.NAME, exact: true })).toBeVisible()
+    await expect(
+      settings.getByText("Another app may be using the Stop shortcut. Choose another.").first(),
+    ).toBeVisible()
+    // The setting alone: none of the setup's questions.
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(settings).toHaveCount(0)
+    await expect(editor(page)).toHaveText(`@${Hands.MENTION}${way.words}`)
+    expect(sends).toEqual([])
+  })
+}
+
+/** Every permission check waits; the returned function answers the oldest one that does. */
+async function holdPermissions(page: Page) {
+  await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)
+  await page.evaluate(() => {
+    const control = (window as ComputerTestWindow).__vectorE2E!.computerControl!
+    const answer = control.permissions
+    const held: (() => void)[] = []
+    Object.assign(window, { __heldPermissions: held })
+    control.permissions = () => new Promise((resolve) => held.push(() => resolve(answer())))
+  })
+  const waiting = () =>
+    page.evaluate(() => (window as unknown as { __heldPermissions: unknown[] }).__heldPermissions.length)
+  return {
+    waiting,
+    answer: () =>
+      page.evaluate(() => (window as unknown as { __heldPermissions: (() => void)[] }).__heldPermissions.shift()!()),
+  }
+}
+
+for (const typed of ["/computeragent", "/computeragent open Notes"])
+  test(`${typed}: someone new gets the whole setup at once, before any permission check`, async ({ page }) => {
+    await open(page, { hands: {}, engineHands: ENGINE_READY })
+    const sends = watchSends(page)
+    const permissions = await holdPermissions(page)
+    await type(page, typed)
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Not now" })).toBeVisible({ timeout: 3_000 })
+    // The one read is the setup's own, once it is open.
+    expect(await permissions.waiting()).toBeLessThanOrEqual(1)
+    expect(sends).toEqual([])
+  })
+
+test("a slow answer to a pick opens nothing over what was opened meanwhile", async ({ page }) => {
+  await open(page, { hands: TAKEN, engineHands: ENGINE_READY, cloud: {} })
+  await noFiles(page)
+  const permissions = await holdPermissions(page)
+  const pick = async (count: number) => {
+    await type(page, `@${Hands.MENTION}`)
+    await page.locator('[data-computer-row="feature"]').click()
+    await expect(pill(page)).toHaveCount(count)
+    await expect.poll(permissions.waiting).toBe(1)
+  }
+  const settings = page.locator('[data-vxs-settings="content"]')
+  // Another page of Settings.
+  await pick(1)
+  await page.keyboard.press("Meta+Comma")
+  await expect(settings).toHaveAttribute("data-page", "general")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(settings).toHaveAttribute("data-page", "general")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+
+  // The search palette, with words in it.
+  await pick(2)
+  await page.keyboard.press("Meta+k")
+  const palette = page.getByRole("dialog", { name: "Search" })
+  await expect(palette.getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("slow tests")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(palette.getByRole("combobox")).toHaveValue("slow tests")
+  await expect(settings).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(palette).toHaveCount(0)
+
+  // A dialog, with words in it.
+  await pick(3)
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  const job = page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" })
+  await job.fill("run the slow tests")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(job).toHaveValue("run the slow tests")
+  await expect(settings).toHaveCount(0)
+})
+
+test("of two picks only the newest opens anything", async ({ page }) => {
+  await open(page, { hands: TAKEN, engineHands: ENGINE_READY })
+  await noFiles(page)
+  const permissions = await holdPermissions(page)
+  for (const count of [1, 2]) {
+    await type(page, `@${Hands.MENTION}`)
+    await page.locator('[data-computer-row="feature"]').click()
+    await expect(pill(page)).toHaveCount(count)
+    await expect.poll(permissions.waiting).toBe(count)
+  }
+  const settings = page.locator('[data-vxs-settings="content"]')
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(settings).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await permissions.answer()
+  await expect(settings.getByRole("heading", { level: 1, name: Hands.NAME, exact: true })).toBeVisible()
+})
+
+test("a passed mouse and keyboard check says to send again only after a send", async ({ page }) => {
+  await open(page, { hands: WINDOWS, engineHands: ENGINE_READY })
+  const done = page.locator('[data-component="toast-v2"]', { hasText: "Your mouse and keyboard work." })
+  const pass = async () => {
+    await expect(page.getByRole("dialog")).toContainText("Move your mouse, then tap Shift.")
+    await pushInputSetup(page, { state: "ready", mouse: true, keyboard: true })
+    await expect(done).toBeVisible()
+  }
+  await type(page, "/computeragent")
+  await expect(row(page, "computeragent")).toBeVisible()
+  await page.keyboard.press("Enter")
+  await pass()
+  await expect(done).not.toContainText("Send your message again.")
+  await done.getByRole("button", { name: "Dismiss" }).click()
+  await expect(done).toHaveCount(0)
+
+  await pushInputSetup(page, { state: "needs-calibration", mouse: false, keyboard: false })
+  await editor(page).press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await type(page, "/computeragent open Notes")
+  await page.keyboard.press("Enter")
+  await pass()
+  await expect(done).toContainText("Send your message again.")
+})
+
+test("with the switch off, the @ row opens today's whole setup, whatever is missing", async ({ page }) => {
+  await open(page, { hands: WINDOWS, engineHands: ENGINE_READY }, { on: false })
+  await noFiles(page)
+  await type(page, `@${Hands.MENTION}`)
+  await page.locator('[data-computer-row="feature"]').click()
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Not now", exact: true })).toBeVisible()
+  await expect(page.locator('[data-component="computer-input-check"]')).toHaveCount(0)
 })
 
 test("/computer with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
@@ -424,6 +633,10 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
     await editor(page).press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
   }
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toHaveCount(3)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
   answer.web = true
   await page.reload()
@@ -431,6 +644,206 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
   await type(page, "/cloud")
   await page.keyboard.press("Enter")
   await expect(page.getByRole("dialog")).toBeVisible()
+})
+
+test("with the switch off, zero data retention keeps the cloud computer's button closed too", async ({ page }) => {
+  const status = { enabled: true, web: false, attested: [], forced: false, locked: false, held: [], problems: [] }
+  const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
+  const answer = { web: false }
+  await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) }, { on: false })
+  await page.locator('[data-action="prompt-hosted"]').click()
+  await expect(page.getByText(/so nothing goes to your cloud computer/)).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  answer.web = true
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator('[data-action="prompt-hosted"]').click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
+const RETENTION_OFF = {
+  ...{ enabled: false, web: false, attested: [], forced: false, locked: false, held: [], problems: [] },
+  ...{ unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] },
+}
+
+for (const on of [true, false]) {
+  const design = on ? "in the new design" : "with the switch off"
+  const ask = async (page: Page) => {
+    if (!on) return page.locator('[data-action="prompt-hosted"]').click()
+    await type(page, "/cloud")
+    await page.keyboard.press("Enter")
+  }
+  const start = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+
+  test(`${design}, the cloud computer waits until zero data retention is read`, async ({ page }) => {
+    const read = Promise.withResolvers<void>()
+    await open(page, { cloud: {}, zeroDataRetention: () => read.promise.then(() => RETENTION_OFF) }, { on })
+    await ask(page)
+    await expect(page.getByText("Checking zero data retention…")).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    read.resolve()
+    await expect(start(page)).toBeVisible()
+    await expect(page.getByText("Checking zero data retention…")).toHaveCount(0)
+  })
+
+  test(`${design}, a zero data retention that cannot be read keeps the cloud computer closed`, async ({ page }) => {
+    const engine = { fails: true }
+    await open(page, { cloud: {}, zeroDataRetention: () => (engine.fails ? undefined : RETENTION_OFF) }, { on })
+    await ask(page)
+    await expect(page.getByText(/could not read zero data retention/)).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    engine.fails = false
+    await page.getByRole("button", { name: "Try again" }).click()
+    await expect(start(page)).toBeVisible()
+  })
+
+  test(`${design}, Start sends nothing once zero data retention cannot be read`, async ({ page }) => {
+    const engine = { fails: false, reloaded: false }
+    await open(
+      page,
+      { cloud: {}, zeroDataRetention: () => (engine.fails ? undefined : RETENTION_OFF) },
+      {
+        on,
+        change: (setup) => ({
+          ...setup,
+          mock: {
+            ...setup.mock,
+            eventRetry: 200,
+            events: () => (engine.reloaded ? [{ payload: { type: "global.disposed", properties: {} } }] : []),
+          },
+        }),
+      },
+    )
+    await ask(page)
+    await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+    const failed = page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
+    engine.fails = true
+    engine.reloaded = true
+    await failed
+    await start(page).click()
+    await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
+    expect((await hostedCalls(page)).filter((call) => call.kind === "start")).toEqual([])
+    engine.reloaded = false
+    engine.fails = false
+    await page.getByRole("button", { name: "Try again" }).last().click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect((await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)).toEqual([
+      "run the slow tests",
+    ])
+  })
+}
+
+// With the switch off, today's dialog cannot start a job any more once the message box is gone.
+for (const enabled of [false, true])
+  test(`a question in the message box's place leaves Start its answer: retention ${enabled ? "on" : "off"}`, async ({
+    page,
+  }) => {
+    const engine = { fails: false, enabled: false, asked: false }
+    await open(
+      page,
+      {
+        cloud: {},
+        zeroDataRetention: () => (engine.fails ? undefined : { ...RETENTION_OFF, enabled: engine.enabled }),
+      },
+      {
+        change: (setup) => {
+          const question = {
+            id: "que_place",
+            sessionID: setup.sessionID,
+            questions: [
+              { header: "Order", question: "Which one first?", options: [{ label: "The first", description: "" }] },
+            ],
+          }
+          return {
+            ...setup,
+            mock: {
+              ...setup.mock,
+              eventRetry: 200,
+              questions: () => (engine.asked ? [question] : []),
+              events: () =>
+                engine.asked
+                  ? [{ directory: setup.directory, payload: { type: "question.asked", properties: question } }]
+                  : [],
+            },
+          }
+        },
+      },
+    )
+    await type(page, "/cloud")
+    await page.keyboard.press("Enter")
+    await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+    engine.asked = true
+    await expect(page.locator('[data-slot="question-text"]')).toHaveText("Which one first?")
+    await expect(editor(page)).toHaveCount(0)
+    const start = page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+    const sent = async () =>
+      (await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)
+    engine.fails = true
+    await start.click()
+    await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
+    expect(await sent()).toEqual([])
+    engine.fails = false
+    engine.enabled = enabled
+    await start.click()
+    if (enabled) {
+      await expect(page.getByText(/Zero data retention is on and the web is off/)).toBeVisible()
+      await expect(page.getByRole("dialog")).toBeVisible()
+      expect(await sent()).toEqual([])
+      return
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await sent()).toEqual(["run the slow tests"])
+  })
+
+test("a question that comes while Start asks about zero data retention does not cost the answer", async ({ page }) => {
+  const engine: { step: "open" | "reload" | "asked"; held?: Promise<void> } = { step: "open" }
+  await open(
+    page,
+    { cloud: {}, zeroDataRetention: async () => (await engine.held, RETENTION_OFF) },
+    {
+      change: (setup) => {
+        const question = {
+          id: "que_place",
+          sessionID: setup.sessionID,
+          questions: [
+            { header: "Order", question: "Which one first?", options: [{ label: "The first", description: "" }] },
+          ],
+        }
+        return {
+          ...setup,
+          mock: {
+            ...setup.mock,
+            eventRetry: 200,
+            questions: () => (engine.step === "asked" ? [question] : []),
+            events: () => {
+              if (engine.step === "reload") return [{ payload: { type: "global.disposed", properties: {} } }]
+              if (engine.step === "asked")
+                return [{ directory: setup.directory, payload: { type: "question.asked", properties: question } }]
+              return []
+            },
+          },
+        }
+      },
+    },
+  )
+  await type(page, "/cloud")
+  await page.keyboard.press("Enter")
+  await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+  const read = Promise.withResolvers<void>()
+  engine.held = read.promise
+  const asked = page.waitForRequest(/\/zdr(?:\?|$)/)
+  engine.step = "reload"
+  await asked
+  engine.step = "asked"
+  await page.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click()
+  await expect(page.getByText("Checking zero data retention…").first()).toBeVisible()
+  await expect(editor(page)).toHaveCount(0)
+  read.resolve()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(page.getByText(/could not read zero data retention/)).toHaveCount(0)
+  expect((await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)).toEqual([
+    "run the slow tests",
+  ])
 })
 
 test("a draft longer than a cloud job can hold stays after Start", async ({ page }) => {
@@ -521,17 +934,27 @@ test("⌥↑ and ⌥↓ are text keys in a message with text, and go to another 
   expect(await taken()).toEqual([true])
 })
 
-test("Settings › Shortcuts sees a clash by the key pressed, and a free one works at once", async ({ page }) => {
+test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a free one works at once", async ({
+  page,
+}) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
   await open(page)
-  const settings = page.locator(".settings-v2-workspace")
-  await expect(async () => {
-    await page.keyboard.press("Meta+Comma")
-    await expect(settings).toBeVisible({ timeout: 1_000 })
-  }).toPass()
-  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
-  const record = page.locator('[data-keybind-id="sidebar.toggle"]')
-  const before = await record.innerText()
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  await expect(sidebar).toBeVisible()
+  const session = page.url()
+  await page.keyboard.press("Meta+Comma")
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await settings
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Keyboard shortcuts", exact: true })
+    .click()
+  await expect(page).toHaveURL(/\/place\/settings\/shortcuts$/)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  const record = settings.locator('[data-keybind-id="sidebar.toggle"]')
+  const conflict = settings.getByRole("alert")
+  const saved = (id: string) =>
+    page.evaluate(([key, id]) => JSON.parse(localStorage.getItem(key!) ?? "{}").keybinds?.[id!], [SETTINGS_KEY, id])
+  await expect(record).toHaveText("⌘B")
   await record.click()
   // Option makes this key a "™"; Browser holds it as the 2.
   await page.evaluate(() =>
@@ -539,26 +962,56 @@ test("Settings › Shortcuts sees a clash by the key pressed, and a free one wor
       new KeyboardEvent("keydown", { key: "™", code: "Digit2", metaKey: true, altKey: true, bubbles: true }),
     ),
   )
-  await expect(page.getByText("Shortcut already in use")).toBeVisible()
-  await expect(page.getByText(/is already assigned to .*Browser/)).toBeVisible()
+  await expect(conflict).toContainText("Shortcut already in use")
+  await expect(conflict).toContainText("⌥⌘2 is already assigned to Browser.")
+  await expect(record).toHaveText("Press keys")
+  expect(await saved("sidebar.toggle")).toBeUndefined()
+  // Refused, it still records. Shift makes this key a "&"; it is shown as the 7.
   await page.keyboard.press("Control+Shift+Digit7")
-  await expect(record).not.toHaveText(before)
-  await expect(record).toContainText("7")
-  await expect(record).not.toContainText("&")
+  await expect(record).toHaveText("⌃⇧7")
+  await expect(conflict).toHaveCount(0)
+  await expect.poll(() => saved("sidebar.toggle")).toBe("ctrl+shift+7,ctrl+shift+&")
 
   // The same key for another command is a clash with the one just saved.
-  await page.locator('[data-keybind-id="terminal.toggle"]').click()
+  const terminal = settings.locator('[data-keybind-id="terminal.toggle"]')
+  const before = await terminal.innerText()
+  await terminal.click()
   await page.keyboard.press("Control+Shift+Digit7")
-  await expect(page.getByText(/is already assigned to Toggle sidebar/)).toBeVisible()
-  await page.locator('[data-keybind-id="terminal.toggle"]').click()
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(conflict).toContainText("⌃⇧7 is already assigned to Toggle sidebar.")
+  await terminal.click()
+  await expect(conflict).toHaveCount(0)
+  await expect(terminal).toHaveText(before)
+  expect(await saved("terminal.toggle")).toBeUndefined()
+
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click()
   await expect(settings).toHaveCount(0)
-  await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
-  // Shortcuts wait while Settings is still closing.
+  await expect(page).toHaveURL(session)
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press("Control+Shift+Digit7")
+  await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible()
+  await expect(sidebar).toHaveCount(0)
+})
+
+test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page }) => {
+  await open(page)
+  const catalog = () =>
+    page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
+  await expect.poll(catalog).toContain("Agent or Editor")
+  await seedSignature(page, { on: false })
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const settings = page.locator(".settings-v2-workspace")
   await expect(async () => {
-    await page.keyboard.press("Control+Shift+Digit7")
-    await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible({ timeout: 1_000 })
+    await page.keyboard.press("Meta+Comma")
+    await expect(settings).toBeVisible({ timeout: 1_000 })
   }).toPass()
+  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Toggle sidebar", { exact: true })).toHaveCount(0)
+  await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
+  await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
+  // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.
+  await expect(page.locator('[data-keybind-id="tab.new"]')).toHaveCount(1)
 })
 
 test("with the switch off, a typed command is sent as it was", async ({ page }) => {

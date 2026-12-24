@@ -60,7 +60,7 @@ test("plan buttons ask today's billing window for today's requests", async ({ pa
   await expect(button(page, "Change plan")).toHaveAttribute("aria-expanded", "false")
 
   await button(page, "View usage").click()
-  await expect(page).toHaveURL(/\/place\/settings\/usage/)
+  await expect(page.getByRole("heading", { level: 1, name: "Usage & streak" })).toBeVisible()
 })
 
 test("a scheduled change offers Keep my plan, and a paused plan its card or its payment", async ({ page }) => {
@@ -112,7 +112,9 @@ test("a confirmation given earlier still needs the email typed before anything i
   await open(page, { email: EMAIL })
   await page.evaluate(() => (window as unknown as { accountBridge: { confirm: () => void } }).accountBridge.confirm())
   await expect(button(page, "Delete my account")).toBeDisabled()
-  await view(page).getByRole("textbox", { name: `Type ${EMAIL} to confirm` }).fill("someone@example.com")
+  await view(page)
+    .getByRole("textbox", { name: `Type ${EMAIL} to confirm` })
+    .fill("someone@example.com")
   await expect(button(page, "Delete my account")).toBeDisabled()
   await view(page).getByRole("textbox").fill(EMAIL)
   await expect(button(page, "Delete my account")).toBeEnabled()
@@ -199,3 +201,22 @@ for (const sidebar of [228, 460]) {
     expect(clipped).toEqual([])
   })
 }
+
+test("a plain browser says where the account is instead of checking for ever", async ({ page }) => {
+  await open(page, { browser: true })
+  await expect(view(page).getByRole("status")).toHaveText("Your Vector account is in the desktop app.")
+  await expect(view(page).getByRole("button", { name: "Sign in to Vector" })).toHaveCount(0)
+})
+
+test("signing out, in and cancelling by keyboard leave the focus on the button that took its place", async ({
+  page,
+}) => {
+  await open(page)
+  await button(page, "Sign out").focus()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Sign in to Vector")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Cancel sign-in")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Sign in to Vector")).toBeFocused()
+})

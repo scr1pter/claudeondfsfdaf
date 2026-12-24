@@ -41,12 +41,16 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
+import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureHeader } from "@/signature/header"
+import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
+import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
 import { TasksPane } from "@/signature/screens/tasks"
 import { GitOffer } from "@/signature/panels/git-offer"
+import { SessionContextPopup } from "@/components/session/session-context-popup"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -88,7 +92,7 @@ import {
   shouldShowFileTree,
   typingTerminal,
 } from "@/pages/session/helpers"
-import { checkCommitMessage, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
+import { checkCommitMessage, commitTarget, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -96,6 +100,8 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import "@/pages/session/session-registrations"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
+import { BrowserStage } from "@/signature/screens/browser/browser-stage"
+import { askCopies, browserRuns, chatInCard, onCopyAsks, surface } from "@/signature/screens/browser/control-store"
 import { BackgroundTasksPane } from "@/features/background-tasks/background-tasks-pane"
 import { BrowserActivity } from "@/features/browser-agent/browser-activity"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -103,9 +109,11 @@ import { BackgroundTasksProvider } from "@/features/background-tasks/use-backgro
 import { SessionReviewEmptyChangesV2 } from "@vectordevai/session-ui/v2/session-review-empty-changes-v2"
 import { SessionReviewEmptyNoGitV2 } from "@vectordevai/session-ui/v2/session-review-empty-no-git-v2"
 import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
+import { createReviewBlockActions } from "@/pages/session/v2/review-blocks"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
+import { messageAtCursor } from "@/pages/session/message-cursor"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { SessionTaskCommands, useSessionCommands } from "@/pages/session/use-session-commands"
 import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
@@ -184,11 +192,17 @@ function SessionRouteErrorBoundary(
   props: ParentProps<{ sessionID?: string; serverKey?: ServerConnection.Key; padded?: boolean }>,
 ) {
   const settings = useSettings()
+  const signature = useSignature()
   return (
     <ErrorBoundary
-      fallback={(error) =>
-        settings.general.newLayoutDesigns() ? (
+      fallback={(error, reset) => {
+        // One route shows every session of a server: another session starts afresh, not on this one's error.
+        createEffect(on(() => props.sessionID, reset, { defer: true }))
+        return settings.general.newLayoutDesigns() ? (
           <SessionRouteFrame padded={props.padded}>
+            <Show when={signature()}>
+              <SignatureHeader kind="place" />
+            </Show>
             <SessionPanelFrame newLayout raised={!!props.sessionID}>
               <SessionErrorFallback error={error} sessionID={props.sessionID} serverKey={props.serverKey} />
             </SessionPanelFrame>
@@ -196,7 +210,7 @@ function SessionRouteErrorBoundary(
         ) : (
           <ErrorPage error={error} />
         )
-      }
+      }}
     >
       {props.children}
     </ErrorBoundary>
@@ -207,16 +221,26 @@ function SessionErrorFallback(props: { error: unknown; sessionID?: string; serve
   const language = useLanguage()
   const server = useServer()
   const tabs = useTabs()
+  const conn = createMemo(() =>
+    server.list.find((item) => ServerConnection.key(item) === (props.serverKey ?? server.key)),
+  )
   const displayServer = createMemo(() => {
-    const key = props.serverKey ?? server.key
-    const conn = server.list.find((item) => ServerConnection.key(item) === key)
-    return conn ? serverName(conn) : key
+    const found = conn()
+    return found ? serverName(found) : (props.serverKey ?? server.key)
   })
+  const signature = useSignature()
+  const navigate = useNavigate()
   const closeTab = () => {
     if (!props.sessionID) return
-    tabs.removeSessionTab({ server: props.serverKey ?? server.key, sessionId: props.sessionID })
+    const key = props.serverKey ?? server.key
+    // A link to a session that was never found has no tab, so there is none to go on to.
+    if (!tabs.store.some((tab) => tab.type === "session" && tab.server === key && tab.sessionId === props.sessionID))
+      return navigate("/")
+    tabs.removeSessionTab({ server: key, sessionId: props.sessionID })
   }
   if (isCurrentSessionNotFoundError(props.error, props.sessionID)) {
+    if (signature())
+      return <SessionNotFound server={conn() ?? displayServer()} sessionID={props.sessionID} onClose={closeTab} />
     return (
       <div class="flex-1 min-h-0 overflow-hidden">
         <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-4">
@@ -307,7 +331,9 @@ function TargetSessionPage() {
   const serverSDK = useServerSDK()
   return (
     <Show when={`${serverSDK().scope}\0${sdk().directory}`} keyed>
-      <SessionPage />
+      <RouteStage>
+        <SessionPage />
+      </RouteStage>
     </Show>
   )
 }
@@ -376,7 +402,9 @@ function SessionPanelFrame(props: ParentProps<{ newLayout: boolean; raised?: boo
   )
 }
 
-function CommitToMainDialog(props: {
+function CommitDialog(props: {
+  /** "Commit to <branch>", as on the button that opens it. */
+  label: string
   defaultMessage: string
   onConfirm: (message: string) => void
   check: (message: string) => Promise<CommitCheck>
@@ -406,7 +434,7 @@ function CommitToMainDialog(props: {
   }
 
   return (
-    <Dialog title="Commit to main">
+    <Dialog title={props.label}>
       <div class="flex flex-col gap-4 min-w-96">
         <TextField
           label="Commit message"
@@ -444,7 +472,7 @@ function CommitToMainDialog(props: {
             Cancel
           </Button>
           <Button disabled={!valid()} onClick={() => void submit()}>
-            {checking() ? "Checking…" : (warning()?.button ?? "Commit to main")}
+            {checking() ? "Checking…" : (warning()?.button ?? props.label)}
           </Button>
         </div>
       </div>
@@ -580,9 +608,14 @@ export default function Page() {
     open: desktopReviewOpen,
     pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
   })
-  const openingWidth = () =>
-    signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined
+  const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
+  // How wide that column is drawn: what the separator between it and the panel says it is.
+  const [chatWidth, setChatWidth] = createSignal<number>()
+  createResizeObserver(
+    () => (signature() && desktopReviewOpen() ? conversationColumn : undefined),
+    () => setChatWidth(conversationColumn?.offsetWidth),
+  )
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
@@ -604,11 +637,36 @@ export default function Page() {
   // Signature (B19): the terminal sits at the bottom of the conversation column, so the side panel keeps the
   // stage's full height beside it (SessionTools view=terminal). The editor takes the whole stage and collapses that
   // column, so there the terminal stays under the split row, as today.
-  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen())
+  // In the Browser's full view that column floats over the page, so the terminal goes under the page too.
+  const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen() && !browserRuns(sessionKey()))
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
+  // The widest a resize makes the conversation column.
+  const chatMax = () =>
+    typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)
+  // The default width means "never dragged" (openingWidth), so a resize stops one pixel past it.
+  const resizeChat = (width: number) => layout.session.resize(width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen: a narrow window makes
+  // that less than what is stored, and until the first resize the panel decides it.
+  const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
+    const stored = layout.session.width()
+    const current = openingWidth() === undefined ? Math.min(stored, shown || stored) : shown || stored
+    const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
+    if (width === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    size.touch()
+    resizeChat(Math.min(chatMax(), Math.max(280, width)))
+  }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
+    tabindex: "0",
+    "aria-valuemin": 280,
+    "aria-valuemax": chatMax(),
+    "aria-valuenow": Math.min(chatMax(), chatWidth() ?? layout.session.width()),
+    onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
     "aria-label": language.t("vxs.panels.resize"),
@@ -633,6 +691,8 @@ export default function Page() {
   }
 
   const openReviewPanel = () => {
+    // The chat card is a copy of the app without a side panel: the window it floats in opens Changes.
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review" })
     if (!view().reviewPanel.opened()) view().reviewPanel.open()
   }
 
@@ -680,7 +740,23 @@ export default function Page() {
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
   const timeline = createTimelineModel({ sessionID: () => params.id, revertMessageID })
   const historyLoading = timeline.history.loading
-  const historyMore = timeline.history.more
+  // The visit whose older messages could not be read. Nothing asks for them again until the connection returns, the
+  // person scrolls, or the session is opened again: whatever waits for them would ask without end.
+  const [historyFailed, setHistoryFailed] = createSignal<string>()
+  const retryHistory = () => {
+    if (!historyFailed()) return
+    setHistoryFailed(undefined)
+    onHistoryScroll()
+  }
+  const historyMore = () => historyFailed() !== sessionOwnership.key() && timeline.history.more()
+  createEffect(
+    on(
+      () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
+      (healthy, before) => {
+        if (healthy && before === false) retryHistory()
+      },
+    ),
+  )
   const lastUserMessage = timeline.lastUserMessage
   const messages = timeline.messages
   const messagesReady = timeline.ready
@@ -812,6 +888,8 @@ export default function Page() {
     return {
       queryKey: [...vcsKey(), mode] as const,
       enabled,
+      // A change put back from a notice while another page is open marks this out of date, to be read on return.
+      refetchOnMount: true,
       queryFn: mode
         ? () =>
             sdk()
@@ -838,7 +916,9 @@ export default function Page() {
     return true
   }
 
-  // "Commit to main": only for the git working-tree view, with actual changes.
+  // The commit goes to the branch that is checked out, which its button, dialog and notice name.
+  const target = () => commitTarget(sync().data.vcs?.branch)
+  // Only for the git working-tree view, with actual changes.
   const canCommit = () => reviewCount() > 0 && sync().project?.vcs === "git" && vcsMode() === "git"
 
   const commitDefaultMessage = () => {
@@ -867,7 +947,7 @@ export default function Page() {
       const sha = data.sha ? data.sha.slice(0, 7) : undefined
       showToast({
         variant: "success",
-        title: "Committed to main",
+        title: `Committed${target()}`,
         description: sha
           ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
           : "Changes committed to the current branch.",
@@ -885,7 +965,8 @@ export default function Page() {
   const openCommitDialog = () => {
     if (!canCommit() || commitMutation.isPending) return
     dialog.show(() => (
-      <CommitToMainDialog
+      <CommitDialog
+        label={`Commit${target()}`}
         defaultMessage={commitDefaultMessage()}
         onConfirm={(message) => commitMutation.mutate(message)}
         check={(message) => checkCommitMessage(message, (input) => sdk().client.memory.posting.check(input))}
@@ -903,13 +984,13 @@ export default function Page() {
         disabled={commitMutation.isPending}
         onClick={openCommitDialog}
       >
-        {commitMutation.isPending ? "Committing…" : "Commit to main"}
+        <span class="max-w-56 truncate">{commitMutation.isPending ? "Committing…" : `Commit${target()}`}</span>
       </Button>
     )
   }
 
   const newSessionWorktree = createMemo(() => {
-    if (store.newSessionWorktree === "create") return "create"
+    if (store.newSessionWorktree !== "main") return store.newSessionWorktree
     const project = sync().project
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -922,36 +1003,7 @@ export default function Page() {
 
   const anchor = (id: string) => `message-${id}`
 
-  const cursor = () => {
-    const root = scroller
-    if (!root) return store.messageId
-
-    const box = root.getBoundingClientRect()
-    const line = box.top + 100
-    const list = [...root.querySelectorAll<HTMLElement>("[data-message-id]")]
-      .map((el) => {
-        const id = el.dataset.messageId
-        if (!id) return
-
-        const rect = el.getBoundingClientRect()
-        return { id, top: rect.top, bottom: rect.bottom }
-      })
-      .filter((item): item is { id: string; top: number; bottom: number } => !!item)
-
-    const shown = list.filter((item) => item.bottom > box.top && item.top < box.bottom)
-    const hit = shown.find((item) => item.top <= line && item.bottom >= line)
-    if (hit) return hit.id
-
-    const near = [...shown].sort((a, b) => {
-      const da = Math.abs(a.top - line)
-      const db = Math.abs(b.top - line)
-      if (da !== db) return da - db
-      return a.top - b.top
-    })[0]
-    if (near) return near.id
-
-    return list.filter((item) => item.top <= line).at(-1)?.id ?? list[0]?.id ?? store.messageId
-  }
+  const cursor = () => (scroller ? messageAtCursor(scroller) : undefined) ?? store.messageId
 
   function navigateMessageByOffset(offset: number) {
     const msgs = visibleUserMessages()
@@ -1031,6 +1083,8 @@ export default function Page() {
     const nested = el?.closest("[data-scrollable]")
     if (nested && nested !== root) return
 
+    // Once per gesture, not for each of its events.
+    if (!hasScrollGesture()) retryHistory()
     setUi("scrollGesture", Date.now())
   }
 
@@ -1415,7 +1469,11 @@ export default function Page() {
       if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
-    return <SessionReviewEmptyChangesV2 />
+    return (
+      <PlanChanges sessionID={params.id}>
+        <SessionReviewEmptyChangesV2 />
+      </PlanChanges>
+    )
   }
 
   const reviewContent = (input: {
@@ -1451,6 +1509,15 @@ export default function Page() {
     </Show>
   )
 
+  const reviewBlocks = createReviewBlockActions({
+    source: () => store.changes,
+    sessionID: () => params.id,
+    messageID: () => lastUserMessage()?.id,
+    composer: () => !isChildSession(),
+    focusComposer: focusInput,
+    refresh: () => queryClient.invalidateQueries({ queryKey: vcsKey() }),
+  })
+
   const reviewV2State = createReviewPanelV2State()
   // Session tabs share this route instance; the list's filter, expanded rows, scroll
   // and last-read file belong to the session they were set in.
@@ -1474,7 +1541,8 @@ export default function Page() {
       return reviewFooterV2()
     },
     diffs: reviewDiffs,
-    diffsReady: reviewReady,
+    // A list still being read again may not have the file that "Open diff" was pressed on.
+    diffsReady: () => reviewReady() && !(signature() && vcsQuery.isFetching),
     get activeFile() {
       return tree.activeDiff
     },
@@ -1486,6 +1554,9 @@ export default function Page() {
     },
     onDiffStyleChange: layout.review.setDiffStyle,
     state: reviewV2State,
+    get blocks() {
+      return reviewBlocks()
+    },
     onLineComment: (comment: SessionReviewLineComment) => addCommentToContext({ ...comment, origin: "review" }),
     onLineCommentUpdate: updateCommentInContext,
     onLineCommentDelete: removeCommentFromContext,
@@ -1584,6 +1655,26 @@ export default function Page() {
     root.scrollTo({ top, behavior: "auto" })
     return true
   }
+
+  /** Review and "Open diff" on a turn's Edited card: the list of changes, or the file whose button was pressed. */
+  const reviewFromChat = (path?: string) => {
+    if (!signature()) return openReviewPanel()
+    if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    openReviewPanel()
+    tabs().setActive("review")
+    if (path) return focusReviewDiff(path)
+    setTree({ activeDiff: undefined, pendingDiff: undefined })
+  }
+  // The chat card has no side panel: the window it floats in opens the file.
+  createEffect(() => {
+    const key = sessionKey()
+    if (!signature() || surface()) return
+    onCleanup(
+      onCopyAsks(key, (act) => {
+        if (act.do === "pane" && act.pane === "review" && browserRuns(key)) reviewFromChat(act.file)
+      }),
+    )
+  })
 
   const focusReviewDiff = (path: string) => {
     openReviewPanel()
@@ -1796,17 +1887,16 @@ export default function Page() {
   let historyContinuationFrame: number | undefined
   const loadOlder = async () => {
     const owner = sessionOwnership.capture()
-    if (historyLoading() || historyRequests.has(owner.key)) return
+    if (historyFailed() === owner.key || historyLoading() || historyRequests.has(owner.key)) return
     historyRequests.add(owner.key)
     const before = timeline.messages().length
-    try {
-      await timeline.history.loadOlder({
+    await timeline.history
+      .loadOlder({
         before: () => owner.run(captureHistoryAnchor),
         after: (done) => owner.run(() => restoreHistoryAnchor(done)),
       })
-    } finally {
-      historyRequests.delete(owner.key)
-    }
+      .catch(() => setHistoryFailed(owner.key))
+      .finally(() => historyRequests.delete(owner.key))
     if (!owner.current() || timeline.messages().length <= before) return
     if (!autoScroll.userScrolled() || !scroller || scroller.scrollTop >= 200 || !historyMore()) return
     if (historyContinuationFrame !== undefined) cancelAnimationFrame(historyContinuationFrame)
@@ -1816,6 +1906,10 @@ export default function Page() {
     })
   }
   const onHistoryScroll = () => {
+    // The scrollbar marks no gesture: leaving the top is what lets coming back to it ask again. With a message link in
+    // the address the page scrolls by itself, which is not the person asking.
+    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash)
+      setHistoryFailed(undefined)
     if (
       historyRequests.has(sessionOwnership.key()) ||
       historyLoading() ||
@@ -2070,7 +2164,14 @@ export default function Page() {
 
   const revert = (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
-    return revertMutation.mutateAsync(input)
+    const focused = document.activeElement !== document.body
+    return revertMutation.mutateAsync(input).finally(() => {
+      if (!signature() || !focused) return
+      // The button goes with the turn it took back; the keyboard follows the message into the box.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) inputRef?.focus()
+      })
+    })
   }
 
   const restore = (id: string) => {
@@ -2110,14 +2211,23 @@ export default function Page() {
     },
   )
 
+  // The read's own "loading" ends a moment before its failure is noted, which is time enough to ask once more.
+  const [linkLoading, setLinkLoading] = createSignal(false)
   const { clearMessageHash, scrollToMessage } = useSessionHashScroll({
     sessionKey,
     sessionID: () => params.id,
     messagesReady,
     visibleUserMessages,
     historyMore,
-    historyLoading,
-    loadMore: (sessionID) => sync().session.history.loadMore(sessionID),
+    historyLoading: () => linkLoading() || historyLoading(),
+    loadMore: async (sessionID) => {
+      const owner = sessionOwnership.capture()
+      setLinkLoading(true)
+      await sync()
+        .session.history.loadMore(sessionID)
+        .catch(() => setHistoryFailed(owner.key))
+        .finally(() => setLinkLoading(false))
+    },
     currentMessageId: () => store.messageId,
     pendingMessage: () => ui.pendingMessage,
     setPendingMessage: (value) => setUi("pendingMessage", value),
@@ -2217,11 +2327,15 @@ export default function Page() {
         promptInput={
           <PromptInput
             controls={inputController()}
+            compact={chatInCard(sessionKey())}
             ref={(el) => {
               inputRef = el
             }}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
+            onNewSessionWorktreeMade={(directory, from) => {
+              if (from.directory === sdk().directory) setStore("newSessionWorktree", directory)
+            }}
             onSubmit={() => {
               comments.clear()
               resumeScroll()
@@ -2285,7 +2399,13 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
-    return <SessionErrorFallback error={error} sessionID={params.id} />
+    return (
+      <SessionErrorFallback
+        error={error}
+        sessionID={params.id}
+        serverKey={params.serverKey ? requireServerKey(params.serverKey) : undefined}
+      />
+    )
   }
 
   const sessionPanelContent = () => (
@@ -2315,12 +2435,7 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={(path) => {
-                    openReviewPanel()
-                    // The panel may be open on another pane.
-                    tabs().setActive("review")
-                    if (path) focusReviewDiff(path)
-                  }}
+                  onReviewChanges={reviewFromChat}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}
@@ -2343,6 +2458,7 @@ export default function Page() {
                     if (root) scheduleScrollState(root)
                   }}
                   userMessages={visibleUserMessages()}
+                  older={timeline.history.more()}
                   setHistoryAnchor={(handlers) => {
                     captureHistoryAnchor = handlers.capture
                     restoreHistoryAnchor = handlers.restore
@@ -2423,11 +2539,11 @@ export default function Page() {
                       : (conversationColumn?.offsetWidth ?? layout.session.width())
                   }
                   min={280}
-                  max={typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)}
+                  max={chatMax()}
                   onResize={(width) => {
                     size.touch()
-                    // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
-                    layout.session.resize(signature() && width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
+                    if (signature()) return resizeChat(width)
+                    layout.session.resize(width)
                   }}
                 />
               </div>
@@ -2448,11 +2564,12 @@ export default function Page() {
             size={size}
           />
 
-          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
-          <BrowserActivity
-            sessionID={params.id}
-            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
-          />
+          <Show when={signature()} fallback={<BackgroundTasksPane />}>
+            <TasksPane />
+          </Show>
+          <BrowserStage />
+          <SessionContextPopup />
+          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 
         <Show when={!terminalInColumn()}>

@@ -3,21 +3,20 @@
 // page (components/settings-v2); this file only draws them. `WorkflowSections` is for the Agents page to reuse.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { VxsDialog, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import type { Config } from "@vectordevai/sdk/v2/client"
-import { createResource, createSignal, createUniqueId, For, Show } from "solid-js"
-import { stopWorkDescription, nothingRunning, type RunningWork } from "@/components/settings-v2/subagent-switches"
+import { createUniqueId, For, Show, Suspense } from "solid-js"
+import { nothingRunning } from "@/components/settings-v2/subagent-switches"
 import { usePlaybooks } from "@/components/settings-v2/use-playbooks"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import { MODE_OPTIONS, useWorkflowForm } from "@/components/settings-v2/use-workflow-form"
 import { CEILING_FIELDS } from "@/components/settings-v2/workflow-settings-model"
 import { useLanguage } from "@/context/language"
-import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
-import { createConnectClient } from "@/features/connect/client"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsNote, SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
-import { useSettingsRepository } from "../page-data"
+import { keepFocusWhile } from "./give-focus-back"
+import { ConnectedToolsLink } from "./link-row"
+import { useStopWorkQuestion } from "./stop-work"
 import "./playbooks.css"
 
 export default function PlaybooksPage() {
@@ -33,65 +32,42 @@ export default function PlaybooksPage() {
 export function WorkflowSections() {
   const language = useLanguage()
   const serverSync = useServerSync()
-  const work = useRunningWork()
-  const [ask, setAsk] = createSignal<{ title: string; work: RunningWork; apply: () => void }>()
+  const work = useRunningWork({ settled: true })
+  const question = useStopWorkQuestion()
   // Saving reloads the engine, so it asks first while something is working, as today's page does.
   const confirm = (title: string, apply: () => void) => {
     void work.currentWork().then((current) => {
       if (nothingRunning(current)) return apply()
-      setAsk({ title, work: current, apply })
+      question.ask({ title, work: current, confirm: language.t("vxs.settings.playbooks.confirm"), onConfirm: apply })
     })
   }
   const owned = () => work.capabilities().subagentLimits && work.owner() === true
+  const unsupported = () => serverSync().capabilitiesRead() && !work.capabilities().subagentLimits
   return (
     <div data-vxs-playbooks="">
-      <Show
-        when={owned() && serverSync().globalConfig()}
-        fallback={
-          <SettingsNote live>
-            {serverSync().globalConfigFailed()
-              ? language.t("vxs.settings.playbooks.unreadable")
-              : work.owner() === false
-                ? language.t("vxs.settings.playbooks.owner")
-                : language.t("vxs.settings.playbooks.loading")}
-          </SettingsNote>
-        }
-      >
-        {(config) => <Workflows config={config()} confirm={confirm} save={work.saveConfig} />}
-      </Show>
+      {/* Reading the owner check suspends while it runs; without this the whole page would be blank. */}
+      <Suspense fallback={<SettingsNote live>{language.t("vxs.settings.playbooks.loading")}</SettingsNote>}>
+        <Show
+          when={owned() && serverSync().globalConfig()}
+          fallback={
+            <SettingsNote live>
+              {serverSync().globalConfigFailed()
+                ? language.t("vxs.settings.playbooks.unreadable")
+                : unsupported()
+                  ? language.t("vxs.settings.playbooks.unsupported")
+                  : work.owner() === false
+                    ? language.t("vxs.settings.playbooks.owner")
+                    : language.t("vxs.settings.playbooks.loading")}
+            </SettingsNote>
+          }
+        >
+          {(config) => <Workflows config={config()} confirm={confirm} save={work.saveConfig} />}
+        </Show>
+      </Suspense>
       <Show when={work.capabilities().connections}>
         <ConnectedToolsLink />
       </Show>
-      <Show when={ask()}>
-        {(question) => (
-          <VxsDialog
-            open
-            alert
-            width={440}
-            class="vxs-stop-work"
-            onOpenChange={(open: boolean) => {
-              if (!open) setAsk(undefined)
-            }}
-          >
-            <VxsDialogHeader title={question().title} description={stopWorkDescription(question().work)} />
-            <VxsDialogFooter>
-              <VxsButton kind="ghost" data-vxs-safe onClick={() => setAsk(undefined)}>
-                {language.t("vxs.settings.playbooks.cancel")}
-              </VxsButton>
-              <VxsButton
-                kind="primary"
-                onClick={() => {
-                  const apply = question().apply
-                  setAsk(undefined)
-                  apply()
-                }}
-              >
-                {language.t("vxs.settings.playbooks.confirm")}
-              </VxsButton>
-            </VxsDialogFooter>
-          </VxsDialog>
-        )}
-      </Show>
+      {question.dialog()}
     </div>
   )
 }
@@ -104,6 +80,9 @@ function Workflows(props: {
   const language = useLanguage()
   const id = createUniqueId()
   const form = useWorkflowForm(props)
+  keepFocusWhile(form.saving)
+  // They have no default to go back to, so a reset leaves them.
+  const keeps = () => form.settings().ceilings.usd !== undefined || form.settings().ceilings.tokens !== undefined
   return (
     <SettingsSection
       title="vxs.settings.playbooks.workflows"
@@ -128,6 +107,7 @@ function Workflows(props: {
               value={form.settings().mode}
               options={MODE_OPTIONS}
               menuWidth={260}
+              disabled={form.saving()}
               onChange={form.pickMode}
             />
           )}
@@ -157,8 +137,19 @@ function Workflows(props: {
             {form.error()}
           </p>
         </Show>
+        <Show when={keeps()}>
+          <p id={`${id}-keeps`} data-part="line">
+            {language.t("vxs.settings.playbooks.reset.keeps")}
+          </p>
+        </Show>
         <div data-part="buttons">
-          <VxsButton kind="ghost" size={24} disabled={form.saving()} onClick={form.reset}>
+          <VxsButton
+            kind="ghost"
+            size={24}
+            disabled={form.saving()}
+            aria-describedby={keeps() ? `${id}-keeps` : undefined}
+            onClick={form.reset}
+          >
             {language.t("vxs.settings.playbooks.reset")}
           </VxsButton>
           <VxsButton size={24} disabled={form.saving()} onClick={form.save}>
@@ -266,59 +257,5 @@ function Playbooks() {
         </Show>
       </Show>
     </div>
-  )
-}
-
-/** Connected tools has its own place; the page keeps one row that says how many there are and opens it. */
-function ConnectedToolsLink() {
-  const ctx = useFrameContext()
-  const sdk = useServerSDK()
-  const repository = useSettingsRepository()
-  const [members] = createResource(repository, (directory) =>
-    createConnectClient(sdk().ensureDirSdkContext(directory).client)
-      .list(undefined, AbortSignal.timeout(30_000))
-      .catch(() => undefined),
-  )
-  const counts = () => {
-    const list = members.state === "ready" ? members() : undefined
-    if (!list) return undefined
-    return ctx.t("vxs.settings.playbooks.tools.counts", {
-      project: repository()?.split(/[\\/]/).filter(Boolean).at(-1) ?? "",
-      count: list.length,
-      local: list.filter((member) => member.place === "local").length,
-    })
-  }
-  return (
-    <SettingsSection title="vxs.settings.playbooks.tools" description={ctx.t("vxs.settings.playbooks.tools.text")}>
-      <div data-part="tools">
-        <span data-part="glyph" aria-hidden="true">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.75"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <circle cx="6" cy="12" r="2.5" />
-            <circle cx="18" cy="6" r="2.5" />
-            <circle cx="18" cy="18" r="2.5" />
-            <path d="M8.3 11l7.4-3.8M8.3 13l7.4 3.8" />
-          </svg>
-        </span>
-        <div data-part="words">
-          <div data-part="name">{ctx.t("vxs.settings.playbooks.tools")}</div>
-          <Show when={counts()}>
-            <div data-part="meta">{counts()}</div>
-          </Show>
-        </div>
-        <VxsButton kind="ghost" onClick={() => ctx.openPlace("connections")}>
-          {ctx.t("vxs.settings.playbooks.tools.open")}
-          <VxsIcon name="chevron-right" size={12} />
-        </VxsButton>
-      </div>
-    </SettingsSection>
   )
 }

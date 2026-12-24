@@ -13,6 +13,10 @@ import { SessionShare } from "@/share/session"
 import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
+import { V2Transcript } from "@/session/v2-transcript"
+import { NotFoundError } from "@/storage/storage"
+import { PlanMessage } from "@/session/plan-message"
+import { PlanSummary } from "@/session/plan-summary"
 import { SessionPrompt } from "@/session/prompt"
 import { Image } from "@/image/image"
 import { SessionRevert } from "@/session/revert"
@@ -20,6 +24,7 @@ import { SessionRunState } from "@/session/run-state"
 import { SessionStatus } from "@/session/status"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { SessionSummary } from "@/session/summary"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { Todo } from "@/session/todo"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { ModelV2 } from "@vectordevai/core/model"
@@ -53,6 +58,7 @@ import {
   InitPayload,
   ListQuery,
   MessagesQuery,
+  ModePayload,
   PermissionResponsePayload,
   PromptPayload,
   RevertPayload,
@@ -66,6 +72,8 @@ import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization
 import { ForbiddenError } from "@vectordevai/protocol/errors"
 import { isHelperName } from "@vectordevai/core/session/helper"
 import { RequestOwner } from "@vectordevai/server/request-owner"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
+import { Manual } from "@/session/manual"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { allowsSessionID, allowsSessionLocation } from "./session-access"
@@ -91,6 +99,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const permissionSvc = yield* Permission.Service
     const statusSvc = yield* SessionStatus.Service
     const todoSvc = yield* Todo.Service
+    const breakdown = yield* SessionContextBreakdown.Service
     const summary = yield* SessionSummary.Service
     const events = yield* EventV2Bridge.Service
     const provider = yield* Provider.Service
@@ -176,6 +185,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* todoSvc.get(ctx.params.sessionID)
     })
 
+    const context = Effect.fn("SessionHttpApi.context")(function* (ctx: { params: { sessionID: SessionID } }) {
+      const info = yield* breakdown.get(yield* requireSession(ctx.params.sessionID))
+      return (yield* RequestOwner.owner) ? info : SessionContextBreakdown.forGuest(info)
+    })
+
     const diff = Effect.fn("SessionHttpApi.diff")(function* (ctx: {
       params: { sessionID: SessionID }
       query: typeof DiffQuery.Type
@@ -197,14 +211,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           catch: () => new HttpApiError.BadRequest({}),
         })
       }
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       if (ctx.query.limit === undefined || ctx.query.limit === 0) {
-        return yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+        const classic = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+        return yield* V2Transcript.all(info, classic)
       }
 
       const page = yield* SessionError.mapStorageNotFound(
-        MessageV2.page({
-          sessionID: ctx.params.sessionID,
+        V2Transcript.page({
+          session: info,
           limit: ctx.query.limit,
           before: ctx.query.before,
         }),
@@ -229,9 +244,15 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const message = Effect.fn("SessionHttpApi.message")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       return yield* SessionError.mapStorageNotFound(
-        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }),
+        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }).pipe(
+          Effect.catchIf(NotFoundError.isInstance, (error) =>
+            V2Transcript.get(info, ctx.params.messageID).pipe(
+              Effect.flatMap((found) => (found ? Effect.succeed(found) : Effect.fail(error))),
+            ),
+          ),
+        ),
       )
     })
 
@@ -252,8 +273,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       if (marked === "invalid")
         return yield* new InvalidRequestError({ message: UnattendedShell.INVALID, field: "metadata" })
       if (ctx.payload?.parentID) yield* SessionAudienceHttp.admit(ctx.payload.parentID, owner)
+      // Only the message box sets the mode, through its own route: a session made with one could loosen its parent's.
+      const { [PermissionMode.KEY]: _, ...metadata } = ctx.payload?.metadata ?? {}
       const created = yield* shareSvc
-        .create(ctx.payload, owner ? "owner" : "guest")
+        .create(ctx.payload?.metadata ? { ...ctx.payload, metadata } : ctx.payload, owner ? "owner" : "guest")
         .pipe(
           Effect.catchDefect((error) =>
             error instanceof SessionAudience.Denied
@@ -359,6 +382,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // A fork copies the history, a guest's messages included, so it keeps the source's guest mark (FreeModelGuests).
       if (yield* guests.marked(ctx.params.sessionID)) yield* guests.mark(forked.id)
       yield* SessionAudienceHttp.admit(forked.id, yield* RequestOwner.owner)
+      yield* breakdown.copy({ from: ctx.params.sessionID, to: forked.id })
       return forked
     })
 
@@ -379,6 +403,21 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const abort = Effect.fn("SessionHttpApi.abort")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* promptSvc.cancel(ctx.params.sessionID)
       return true
+    })
+
+    const mode = Effect.fn("SessionHttpApi.mode")(function* (ctx: {
+      params: { sessionID: SessionID }
+      payload: typeof ModePayload.Type
+    }) {
+      yield* requireSession(ctx.params.sessionID)
+      if (!(yield* RequestOwner.owner))
+        return yield* new ForbiddenError({ message: "Only the server owner can set a conversation's mode." })
+      return yield* Manual.set({ db: database.db, events, sessions: session }, ctx.params.sessionID, ctx.payload).pipe(
+        Effect.catchTags({
+          NotFoundError: (error) => Effect.fail(notFound(error.message)),
+          "Manual.RefusedError": (error) => Effect.fail(new ForbiddenError({ message: error.message })),
+        }),
+      )
     })
 
     const init = Effect.fn("SessionHttpApi.init")(function* (ctx: {
@@ -405,8 +444,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       // A share link stores the conversation on Vector's servers, so none is made while zero data retention is on or
       // for a conversation that has sent under it.
-      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata))
+      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata)) {
+        PublicSessionShare.refusedShare(info.id)
         return yield* new InvalidRequestError({ message: ZdrCopy.SHARE, kind: "SharingUnavailable" })
+      }
       if (!ShareNext.enabled((yield* config.get()).share)) {
         return yield* new InvalidRequestError({ message: ShareNext.disabledReason(), kind: "SharingUnavailable" })
       }
@@ -416,8 +457,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     // Sending a share's updates stores the conversation on Vector's servers too.
     const shareFlush = Effect.fn("SessionHttpApi.shareFlush")(function* (ctx: { params: { sessionID: SessionID } }) {
       const info = yield* session.get(ctx.params.sessionID).pipe(Effect.option)
-      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata)))
+      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata))) {
+        PublicSessionShare.refusedShare(ctx.params.sessionID)
         return yield* new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
+      }
       return yield* publicSharing.flush(ctx.params.sessionID)
     })
 
@@ -473,13 +516,14 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     // The owner's files are theirs to attach from anywhere. A guest's go through the workspace boundary and read
-    // permission, which only the owner can approve, and a guest's budget can only tighten the owner's run limits. A
+    // permission, which only the owner can approve, and a guest's budget can only tighten the owner's run limits. Only
+    // the owner changes or approves a plan. A
     // guest never accepted the free-model training notice, so the owner's acceptance does not carry a guest's prompt to
     // a model that may train. Where research searches is the owner's choice too.
     const promptOptions = Effect.gen(function* () {
       const screenedRecallOwner = yield* RequestOwner.authenticated
       return (yield* RequestOwner.owner)
-        ? { userFile: () => true, screenedRecallOwner }
+        ? { userFile: () => true, planOwner: true, screenedRecallOwner }
         : { tightenBudget: true, refuseTrainingFreeModels: true, dropResearchOptions: true, screenedRecallOwner }
     })
 
@@ -709,12 +753,29 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return true
     })
 
+    const storedParts = Effect.fnUntraced(function* (messageID: MessageID) {
+      const rows = yield* database.db
+        .select()
+        .from(PartTable)
+        .where(eq(PartTable.message_id, messageID))
+        .all()
+        .pipe(Effect.orDie)
+      return rows.map(
+        (row) => ({ ...row.data, id: row.id, sessionID: row.session_id, messageID: row.message_id }) as SessionV1.Part,
+      )
+    })
+
     const deleteMessage = Effect.fn("SessionHttpApi.deleteMessage")(function* (ctx: {
       params: { sessionID: SessionID; messageID: MessageID }
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
+      const planned = yield* storedParts(ctx.params.messageID).pipe(
+        Effect.map((parts) => parts.some(PlanMessage.bears)),
+      )
+      if (planned && !(yield* RequestOwner.owner)) return yield* new HttpApiError.BadRequest({})
       yield* session.removeMessage(ctx.params)
+      if (planned) yield* PlanSummary.sync(session, ctx.params.sessionID)
       return true
     })
 
@@ -724,7 +785,12 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* requireSession(ctx.params.sessionID)
       // A run writes its parts whole again as it goes, so one removed meanwhile would come back or lose its result.
       yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
+      const planned = yield* storedParts(ctx.params.messageID).pipe(
+        Effect.map((parts) => parts.some(PlanMessage.bears)),
+      )
+      if (planned && !(yield* RequestOwner.owner)) return yield* new HttpApiError.BadRequest({})
       yield* session.removePart(ctx.params)
+      if (planned) yield* PlanSummary.sync(session, ctx.params.sessionID)
       return true
     })
 
@@ -756,6 +822,9 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const stored =
         row && ({ ...row.data, id: row.id, sessionID: row.session_id, messageID: row.message_id } as SessionV1.Part)
       if (!isDeepStrictEqual(stepUsage(stored), stepUsage(payload))) return yield* new HttpApiError.BadRequest({})
+      // A plan, its approval and its progress change only through a prompt, which checks who sends it.
+      if (!PlanMessage.editable({ stored, payload, message: yield* storedParts(ctx.params.messageID) }))
+        return yield* new HttpApiError.BadRequest({})
       return yield* session.updatePart(payload)
     })
 
@@ -765,6 +834,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("get", get)
       .handle("children", children)
       .handle("todo", todo)
+      .handle("context", context)
       .handle("diff", diff)
       .handle("messages", messages)
       .handle("message", message)
@@ -773,12 +843,14 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("update", update)
       .handleRaw("fork", forkRaw)
       .handle("abort", abort)
+      .handle("mode", mode)
       .handle("init", init)
       .handle("share", share)
       .handle("sharePreview", (ctx) =>
         publicSharing.review({
           sessionID: ctx.params.sessionID,
           includeScreenshots: ctx.query.includeScreenshots === "true",
+          untilMessageID: ctx.query.untilMessageID,
         }),
       )
       .handle("shareFlush", shareFlush)

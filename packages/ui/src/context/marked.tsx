@@ -1,8 +1,10 @@
-import { marked, type MarkedExtension, type Tokens } from "marked"
+import { marked } from "marked"
 import markedShiki from "marked-shiki"
 import katex from "katex"
 import { bundledLanguages, type BundledLanguage } from "shiki"
 import { createSimpleContext } from "./helper"
+import { colourCode } from "./marked-code"
+import { katexExtension } from "./marked-math"
 import { getSharedHighlighter, registerCustomTheme, ThemeRegistrationResolved } from "@pierre/diffs"
 
 export const VectorTheme = {
@@ -423,56 +425,6 @@ function renderMathInText(text: string): string {
   return result
 }
 
-const inlineMathRegex = /^\\\(((?:\\.|[^\\\n])*?)\\\)/
-const blockMathRegex = /^\$\$\n([\s\S]+?)\n\$\$(?:\n|$)/
-
-const katexExtension: MarkedExtension = {
-  extensions: [
-    {
-      name: "inlineKatex",
-      level: "inline",
-      start(src) {
-        const index = src.indexOf("\\(")
-        if (index === -1) return
-        return index
-      },
-      tokenizer(src) {
-        const match = src.match(inlineMathRegex)
-        if (!match) return
-        return {
-          type: "inlineKatex",
-          raw: match[0],
-          text: match[1].trim(),
-          displayMode: false,
-        }
-      },
-      renderer: renderKatexToken,
-    },
-    {
-      name: "blockKatex",
-      level: "block",
-      tokenizer(src) {
-        const match = src.match(blockMathRegex)
-        if (!match) return
-        return {
-          type: "blockKatex",
-          raw: match[0],
-          text: match[1].trim(),
-          displayMode: true,
-        }
-      },
-      renderer: renderKatexToken,
-    },
-  ],
-}
-
-function renderKatexToken(token: Tokens.Generic) {
-  return katex.renderToString(typeof token.text === "string" ? token.text : "", {
-    displayMode: token.displayMode === true,
-    throwOnError: false,
-  })
-}
-
 function renderMathExpressions(html: string): string {
   // Split on code/pre/kbd tags to avoid processing their contents
   const codeBlockPattern = /(<(?:pre|code|kbd)[^>]*>[\s\S]*?<\/(?:pre|code|kbd)>)/gi
@@ -517,11 +469,9 @@ async function highlightCodeBlocks(html: string): Promise<string> {
       await highlighter.loadLanguage(language as BundledLanguage)
     }
 
-    const highlighted = highlighter.codeToHtml(code, {
-      lang: language,
-      theme: "Vector",
-      tabindex: false,
-    })
+    const highlighted = await colourCode(code, language, (lang, part = code) =>
+      highlighter.codeToHtml(part, { lang, theme: "Vector", tabindex: false }),
+    )
     result = result.replace(fullMatch, () => highlighted)
   }
 
@@ -537,8 +487,11 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
       {
         renderer: {
           link({ href, title, text }) {
-            const titleAttr = title ? ` title="${title}"` : ""
-            return `<a href="${href}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
+            // Without this an address or a title could end its attribute and add others.
+            const plain = (value: string) =>
+              value.replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+            const titleAttr = title ? ` title="${plain(title)}"` : ""
+            return `<a href="${plain(href)}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
           },
         },
       },
@@ -556,11 +509,9 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
           if (!highlighter.getLoadedLanguages().includes(lang)) {
             await highlighter.loadLanguage(lang as BundledLanguage)
           }
-          return highlighter.codeToHtml(code, {
-            lang: lang || "text",
-            theme: "Vector",
-            tabindex: false,
-          })
+          return colourCode(code, lang || "text", (name, part = code) =>
+            highlighter.codeToHtml(part, { lang: name, theme: "Vector", tabindex: false }),
+          )
         },
       }),
     )

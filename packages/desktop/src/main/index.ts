@@ -14,6 +14,7 @@ import contextMenu from "electron-context-menu"
 
 import type { ServerReadyData } from "../preload/types"
 import { checkAppExists, resolveAppPath } from "./apps"
+import { clearOldAppCache } from "./app-cache"
 import { CHANNEL } from "./constants"
 import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
@@ -40,6 +41,7 @@ import {
   setBackgroundColor,
   setDockIcon,
   restoreMainWindows,
+  watchSystemLook,
 } from "./windows"
 import { createWslServersController } from "./wsl/servers"
 import { registerWslIpcHandlers } from "./wsl/ipc"
@@ -61,11 +63,14 @@ import {
   watchFirstRun,
 } from "./local-mode"
 import type { WaitingAuthority } from "./local-certificates"
-import { readDesktopLocal } from "./local-policy"
+import { readDesktopLocal, readDesktopZdr } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
 import { setActivityTargets } from "./browser-agent"
+import { forgetSignIns, watchOrigins } from "./browser-data"
+import { SPLIT_CACHE } from "./cookie-import/own-pages"
+import { getBrowserWatchers } from "./browser-window"
 import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
 import { loggedAddress } from "./security-redaction"
@@ -282,8 +287,8 @@ const main = Effect.gen(function* () {
   if (!app.isPackaged) {
     app.commandLine.appendSwitch("password-store", "basic")
   }
-  const features = app.commandLine.getSwitchValue("enable-features")
-  app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
+  const features = [jsCallStackFeature, SPLIT_CACHE, app.commandLine.getSwitchValue("enable-features")]
+  app.commandLine.appendSwitch("enable-features", features.filter(Boolean).join(","))
   if (!app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", "9222")
 
   if (!app.requestSingleInstanceLock()) {
@@ -414,6 +419,7 @@ const main = Effect.gen(function* () {
   const serverReady = Deferred.makeUnsafe<ServerReadyData, unknown>()
 
   yield* Effect.promise(() => app.whenReady())
+  void clearOldAppCache(session.defaultSession, getStore(), (message, error) => logger.error(message, error))
   // Before any window or partition loads anything: one Vector Local dispatcher on every Chromium session.
   const chromium = installChromiumLocal({
     app,
@@ -435,7 +441,12 @@ const main = Effect.gen(function* () {
     ),
   )
   // The agent browser's activity reaches every main window, so the app shows it with Preview closed too.
-  setActivityTargets(getMainWindows)
+  setActivityTargets(getBrowserWatchers)
+  watchOrigins()
+  // Before any page of the agent browser loads: with "Remember sign-ins" off, what the last run left is cleared.
+  yield* Effect.promise(() =>
+    forgetSignIns().catch((error) => logger.error("could not clear the browser's sign-ins", error)),
+  )
   const browserBridge = yield* Effect.promise(() => startBrowserBridge())
   process.env.VECTOR_BROWSER_BRIDGE_URL = browserBridge.url
   process.env.VECTOR_BROWSER_BRIDGE_TOKEN = browserBridge.token
@@ -469,6 +480,7 @@ const main = Effect.gen(function* () {
   app.setAsDefaultProtocolClient("vector")
   registerRendererProtocol()
   setDockIcon()
+  watchSystemLook()
   const updater = setupAutoUpdater({ stop: stopSidecars, relaunch })
   const usageSharing = () => getStore(USAGE_STORE).get("enabled") !== false
   registerIpcHandlers({
@@ -624,6 +636,7 @@ const main = Effect.gen(function* () {
     const local = connectDesktopLocal({
       engine: { url, password },
       own: () => readDesktopLocal(app.getPath("userData")),
+      zdr: () => readDesktopZdr(app.getPath("userData")),
       changed: () => {
         chromium.apply()
         void wslServers.applyLocalPolicy().catch((error) => logger.error("could not stop WSL for Vector Local", error))

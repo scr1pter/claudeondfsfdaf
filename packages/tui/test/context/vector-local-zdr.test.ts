@@ -16,6 +16,7 @@ const status = (patch: Partial<ZdrStatus> = {}): ZdrStatus => ({
   unreadable: [],
   legacy: [],
   review: { privacy: "zdr", attested: [] },
+  log: { directory: "/home/me/.local/share/vector/log/network", retain_days: 30 },
   models: [
     { providerID: "anthropic", modelID: "claude", name: "Claude", status: "ready" },
     {
@@ -52,6 +53,11 @@ describe("zero data retention in the terminal UI", () => {
       "Not sent: zero data retention is on, and free models may keep or train on what they are sent. Nothing left this computer. Pick a model marked Ready.",
     )
     expect(zdrRefusal(rows[1]!)).toStartWith("Not sent: zero data retention is on, and Vector has no record")
+  })
+
+  test("a newer engine's refusal this app has no words for still says that nothing was sent", () => {
+    const refusal = JSON.parse('"a-code-from-tomorrow"')
+    expect(zdrRefusal({ refusal })).toStartWith("Not sent: zero data retention is on, and Vector can't confirm")
   })
 
   test("a prompt refused under zero data retention is told apart from any other failure", () => {

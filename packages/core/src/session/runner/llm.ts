@@ -35,6 +35,7 @@ import { SessionHistory } from "../history"
 import { SessionMessage } from "../message"
 import { TaskSize } from "../../task-size"
 import { SessionInput } from "../input"
+import { PlanHold } from "../plan-hold"
 import { SessionSchema } from "../schema"
 import { SessionStore } from "../store"
 import { SessionMessageTable } from "../sql"
@@ -280,7 +281,20 @@ const layer = Layer.effect(
       }
       const system =
         initialized ?? (yield* SessionContextEpoch.prepare(db, events, loadSystemContext(agent), session.id))
-      const model = yield* models.resolve(session)
+      const model = yield* models.resolve(session).pipe(
+        // Nobody awaits a woken drain, so the session itself says why its prompt got no answer. Without this step a
+        // caller that reads the session once it is idle takes the turn for a finished one.
+        Effect.tapError((error) => {
+          const wanted =
+            session.model ?? ("modelID" in error ? { id: error.modelID, providerID: error.providerID } : undefined)
+          if (!wanted) return Effect.void
+          return createLLMEventPublisher(events, {
+            sessionID: session.id,
+            agent: agent.id,
+            model: wanted,
+          }).failAssistant(error.message)
+        }),
+      )
       const entries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
       const context = entries.map((entry) => entry.message)
       const isLastStep = agent.info?.steps !== undefined && currentStep >= agent.info.steps
@@ -567,6 +581,8 @@ const layer = Layer.effect(
             // Every provider turn starts here, including the ones re-armed by pending steer or queued input, so a
             // stopped run (or a stopped root, for a subagent) never starts another.
             if (yield* guard.stopped(input.sessionID)) return
+            // A planning conversation only reads, which nothing here holds a turn to. What waits stays waiting.
+            if (yield* PlanHold.refusal(db, input.sessionID)) return
             const result = yield* runTurn(input.sessionID, promotion, step)
             needsContinuation = result.needsContinuation
             step = result.step + 1

@@ -8,7 +8,7 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionArchive } from "@vectordevai/core/share/archive"
 import { AbsolutePath } from "@vectordevai/core/schema"
-import { DateTime, Deferred, Effect, Exit, Layer, Schema } from "effect"
+import { DateTime, Deferred, Effect, Exit, Layer, Logger, Schema } from "effect"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, type SessionID } from "../../src/session/schema"
@@ -51,6 +51,20 @@ const awaitDeferred = <T>(deferred: Deferred.Deferred<T>, message: string) =>
   )
 
 const remove = (id: SessionID) => SessionNs.use.remove(id)
+
+describe("the engine's log", () => {
+  it.instance("names a new session by its id, never by its title or metadata", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const lines: string[] = []
+      const info = yield* session
+        .create({ title: "Secret merger with Acme", metadata: { note: "Secret note" } })
+        .pipe(Effect.provide(Logger.layer([Logger.make((entry) => void lines.push(JSON.stringify(entry.message)))])))
+      expect(lines.some((line) => line.includes(info.id))).toBe(true)
+      expect(lines.filter((line) => line.includes("Secret"))).toEqual([])
+    }),
+  )
+})
 
 describe("session.created event", () => {
   it.instance("should emit session.created event when session is created", () =>
@@ -335,6 +349,47 @@ describe("forked sessions", () => {
       // The copy keeps its tokens so the forked session still shows how much context it carries.
       const copied = (yield* session.messages({ sessionID: fork.id }))[0]?.info
       expect(copied).toMatchObject({ role: "assistant", cost: 0, forked: true, tokens: { input: 100, output: 20 } })
+      yield* session.remove(fork.id)
+      yield* session.remove(info.id)
+    }),
+  )
+
+  it.instance("a question the engine asked again names the copy of the one it repeats", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const info = yield* session.create({ title: "fork replay" })
+      const ask = Effect.fnUntraced(function* (metadata?: Record<string, unknown>) {
+        const message = yield* session.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          sessionID: info.id,
+          agent: "build",
+          model: { providerID: ProviderV2.ID.make("lmstudio"), modelID: ModelV2.ID.make("test") },
+          time: { created: Date.now() },
+        })
+        yield* session.updatePart({
+          id: PartID.ascending(),
+          messageID: message.id,
+          sessionID: info.id,
+          type: "text",
+          text: "Long question",
+          metadata,
+        })
+        return message.id
+      })
+      const first = yield* ask()
+      yield* ask({ kept: true, [MessageV2.REPLAY]: first })
+      yield* ask({ [MessageV2.REPLAY]: "msg_gone" })
+
+      const fork = yield* session.fork({ sessionID: info.id })
+
+      const copy = yield* session.messages({ sessionID: fork.id })
+      expect(copy[0]!.info.id).not.toBe(first)
+      expect(copy.map((message) => message.parts.map((part) => part.type === "text" && part.metadata))).toEqual([
+        [undefined],
+        [{ kept: true, [MessageV2.REPLAY]: copy[0]!.info.id }],
+        [{ [MessageV2.REPLAY]: "msg_gone" }],
+      ])
       yield* session.remove(fork.id)
       yield* session.remove(info.id)
     }),

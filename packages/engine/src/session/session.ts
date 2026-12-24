@@ -60,6 +60,10 @@ import { TaskPlace } from "@/task/place"
 import { TaskJobs } from "@/task/jobs"
 import { InstanceRef } from "@/effect/instance-ref"
 import { SessionCleanup } from "./cleanup"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
+import { SessionMode } from "@vectordevai/core/session/mode"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
+import { PlanSummary } from "./plan-summary"
 import { ReviewLifecycle } from "@/review/lifecycle"
 import { ZdrState } from "@/zdr/state"
 import { Billing } from "@vectordevai/schema/billing"
@@ -736,7 +740,8 @@ const layer: Layer.Layer<
         title: input.title ?? (input.parentID ? childTitlePrefix : parentTitlePrefix) + new Date().toISOString(),
         agent: input.agent,
         model: input.model,
-        metadata: input.metadata,
+        // The plan's summary is worked out from the session's own messages, never handed to it.
+        metadata: PlanSummary.without(input.metadata),
         permission: input.permission ? [...input.permission] : undefined,
         cost: 0,
         tokens: EmptyTokens,
@@ -745,7 +750,8 @@ const layer: Layer.Layer<
           updated: Date.now(),
         },
       }
-      yield* Effect.logInfo("created", result)
+      // Never the title or metadata: they carry the person's words, and the log outlives a deleted session.
+      yield* Effect.logInfo("created", { sessionID: id, parentID: input.parentID, projectID: ctx.project.id })
 
       yield* events
         .publish(
@@ -1047,7 +1053,9 @@ const layer: Layer.Layer<
       const ctx = yield* InstanceState.context
       const original = yield* get(input.sessionID)
       const title = getForkedTitle(original.title)
-      const metadata = structuredClone(original.metadata)
+      const mark = yield* SessionMode.stored(db, original.id)
+      // A copy of a helper has no conversation above it to follow, so the copy carries the mode in force itself.
+      const metadata = structuredClone(mark ? { ...original.metadata, [PermissionMode.KEY]: mark } : original.metadata)
       // A copy of a subagent fork is no fork: it does not inherit its parent's conversation (5.E.3).
       const subagent = metadata?.subagent
       if (subagent && typeof subagent === "object" && !Array.isArray(subagent) && "fork" in subagent)
@@ -1059,6 +1067,8 @@ const layer: Layer.Layer<
         workspaceID: original.workspaceID,
         title,
         metadata,
+        // A copy of a planning conversation's helper stays held to reading, as the helper is (PlanHold.RULE).
+        ...(PlanHold.held(original.permission) ? { permission: [PlanHold.RULE] } : {}),
       })
       yield* SessionAccounting.invalidate(db, session.id)
       const msgs = yield* messages({ sessionID: input.sessionID })
@@ -1098,9 +1108,13 @@ const layer: Layer.Layer<
           if (p.type === "compaction" && p.tail_start_id) {
             p.tail_start_id = idMap.get(p.tail_start_id)
           }
+          const repeats = p.type === "text" ? p.metadata?.[MessageV2.REPLAY] : undefined
+          if (p.type === "text" && typeof repeats === "string" && idMap.has(repeats))
+            p.metadata = { ...p.metadata, [MessageV2.REPLAY]: idMap.get(repeats) }
           yield* updatePart(p)
         }
       }
+      yield* PlanSummary.sync({ get, messages, setMetadata }, session.id)
       return yield* get(session.id)
     })
 

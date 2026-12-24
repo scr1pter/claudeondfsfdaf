@@ -82,8 +82,11 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"] {
   display: grid;
   place-items: center;
   width: 24px;
-  padding: 0;
   color: var(--vxs-icon);
+}
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-chip] {
+  padding: 0;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][aria-expanded="true"] {
   color: var(--vxs-text);
@@ -94,8 +97,8 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"] {
 }
 
 /* Nothing chosen yet: "Choose a project" and "Choose a model" ask in the accent colour. */
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"][data-missing],
-html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][data-missing] {
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"][data-chip][data-missing],
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][data-chip][data-missing] {
   color: var(--vxs-accent-text);
 }
 
@@ -129,6 +132,8 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][aria
   opacity: 1;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="label"] {
+  /* The narrowest the name gets, a short one included (MODEL_MIN in chip-fit.ts counts the same). */
+  min-width: 72px;
   max-width: 200px;
   text-overflow: clip;
   white-space: nowrap;
@@ -196,7 +201,7 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data
   font-variant-numeric: tabular-nums;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="track"] {
-  stroke: var(--vxs-hairline-strong);
+  stroke: var(--vxs-track);
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="arc"] {
   stroke: var(--vxs-accent);
@@ -298,7 +303,7 @@ html[data-shell="signature"] [data-vxs-chips="project-head"] [data-slot="path"] 
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="projects"] {
   display: flex;
   flex-direction: column;
-  max-height: 420px;
+  max-height: min(420px, var(--kb-popper-content-available-height, 420px));
   padding: 6px;
 }
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="search"] {
@@ -357,6 +362,11 @@ html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="action"] {
   flex: none;
   height: 28px;
   color: var(--vxs-text-row);
+}
+/* The row the arrow keys or the search chose, which Enter takes: filled as in the header's branch list. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-component="vxs-picker-row"][data-active] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
 }
 /* Keyboard focus is the inset ring every Signature row has (`data-focus-ring="inset"` on the buttons). */
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"]:hover,

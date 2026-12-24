@@ -2,27 +2,36 @@
 // here runs in a terminal tab of its own; one that already ran is not ours to stop, so its row opens it instead.
 import { createEffect, createMemo, createResource, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
+import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { useServerSDK } from "@/context/server-sdk"
 import { useTerminal } from "@/context/terminal"
 import { probePreviewUrl } from "@/pages/session/preview-panel"
+import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import type { PanelContext } from "../../registry/context"
 import { beginningServer, setBeginningServer, setStartedServer, startedServer } from "./control-store"
-import { devServers, packageManager, type DevServer } from "./dev-servers"
+import { devServers, elsewhereOf, packageManager, type DevServer } from "./dev-servers"
 
 const POLL_MS = 1_000
 const SLOW_MS = 60_000
+/** A server elsewhere that ends sooner than this did not start. */
+const SETTLE_MS = 3_000
 
 export function createDevServers(input: {
   ctx: PanelContext
   /** The rows are on screen, so their dots must be right. */
   watch(): boolean
-  open(url: string): void
+  /** `keys`: the user asked for it just now, so the page may have the keyboard. */
+  open(url: string, keys: boolean): void
   /** The page may open here by itself once its server answers. */
   ready(): boolean
 }) {
   const sdk = useSDK()
+  const serverSDK = useServerSDK()
   const terminal = useTerminal()
+  const language = useLanguage()
   const [state, setState] = createStore({
     up: {} as Record<string, boolean>,
   })
@@ -31,18 +40,41 @@ export function createDevServers(input: {
     async () => {
       const client = sdk().client
       const [manifest, files] = await Promise.all([
-        client.file.read({ path: "package.json" }).then((result) => result.data, () => undefined),
-        client.file.list({ path: "" }).then((result) => result.data ?? [], () => []),
+        client.file.read({ path: "package.json" }).then(
+          (result) => result.data,
+          () => undefined,
+        ),
+        client.file.list({ path: "" }).then(
+          (result) => result.data ?? [],
+          () => [],
+        ),
       ])
-      const text = manifest?.type === "text" ? manifest.content : ""
-      return { servers: devServers(text), manager: packageManager(text, files.map((file) => file.name)) }
+      // An answer of another shape means "no servers found": an error in here would take the whole app down.
+      const text = manifest?.type === "text" && typeof manifest.content === "string" ? manifest.content : ""
+      const names = Array.isArray(files) ? files.flatMap((file) => (file?.name ? [file.name] : [])) : []
+      return { servers: devServers(text), manager: packageManager(text, names) }
     },
   )
-  const list = createMemo(() => project.latest?.servers ?? [])
-  const key = (server: DevServer) => `${sdk().directory}\n${server.script}`
+  const place = createMemo(() => elsewhereOf(serverSDK().server))
+  const elsewhere = () => place()?.name
+  const list = createMemo(() => held(project)?.servers ?? [])
+  const key = (server: DevServer) => `${place()?.key ?? ""}${sdk().directory}\n${server.script}`
   const address = (server: DevServer) => `localhost:${server.port}`
 
-  const check = () =>
+  // Nothing here can reach a server elsewhere, so its terminal is asked for: one that ended while nobody looked is gone.
+  const checkThere = () =>
+    list().forEach((server) => {
+      const id = key(server)
+      const tab = startedServer(id)
+      if (!tab) return
+      void sdk()
+        .client.pty.get({ ptyID: tab }, { throwOnError: false })
+        .then((result) => {
+          if (result.response?.status === 404 && startedServer(id) === tab) setStartedServer(id, undefined)
+        })
+        .catch(() => undefined)
+    })
+  const checkHere = () =>
     list().forEach((server) => {
       void probePreviewUrl(`http://${address(server)}`).then((up) => {
         const id = key(server)
@@ -51,7 +83,7 @@ export function createDevServers(input: {
         if (!begun) return
         if (up) {
           setBeginningServer(id, undefined)
-          if (begun.open && input.ready()) input.open(`http://${address(server)}`)
+          if (begun.open && input.ready()) input.open(`http://${address(server)}`, false)
           return
         }
         if (Date.now() - begun.at < SLOW_MS) return
@@ -62,6 +94,7 @@ export function createDevServers(input: {
         })
       })
     })
+  const check = () => (elsewhere() ? checkThere() : checkHere())
   createEffect(() => {
     if (list().length === 0) return
     if (!input.watch() && !list().some((server) => beginningServer(key(server)))) return
@@ -80,7 +113,7 @@ export function createDevServers(input: {
     const tab = await terminal.run(
       {
         title: server.name,
-        command: project.latest?.manager ?? "npm",
+        command: held(project)?.manager ?? "npm",
         args: ["run", server.script],
         cwd: sdk().directory,
       },
@@ -92,7 +125,15 @@ export function createDevServers(input: {
         if (failed) notStarted(server)
       },
     )
-    if (tab) return setStartedServer(id, tab)
+    if (tab) {
+      setStartedServer(id, tab)
+      if (!elsewhere()) return
+      const begun = beginningServer(id)
+      setTimeout(() => {
+        if (begun && beginningServer(id) === begun) setBeginningServer(id, undefined)
+      }, SETTLE_MS)
+      return
+    }
     setBeginningServer(id, undefined)
     notStarted(server)
   }
@@ -105,21 +146,43 @@ export function createDevServers(input: {
           name: server.name,
           port: `:${server.port}`,
           address: address(server),
-          status: () => (beginningServer(id) ? "starting" : state.up[id] ? "running" : "stopped"),
+          elsewhere,
+          status: () => {
+            if (beginningServer(id)) return "starting"
+            return (elsewhere() ? startedServer(id) : state.up[id]) ? "running" : "stopped"
+          },
           /** Started from here, so it can be stopped from here. */
           ours: () => !!startedServer(id),
           start: (open: boolean) => void start(server, open),
           stop: () => {
             const tab = startedServer(id)
             if (!tab) return
-            setStartedServer(id, undefined)
-            setBeginningServer(id, undefined)
-            void terminal.close(tab).then(check)
+            const forget = () => {
+              setStartedServer(id, undefined)
+              setBeginningServer(id, undefined)
+              void terminal.close(tab).then(check)
+            }
+            const failed = () =>
+              showVxsToast({
+                title: language.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
+                variant: "pill",
+                duration: 4000,
+              })
+            // Forgotten only once it is closed: a Stop that failed keeps its button.
+            void sdk()
+              .client.pty.remove({ ptyID: tab }, { throwOnError: false })
+              .then((result) => {
+                // Gone already (the engine restarted, say) is as good as closed.
+                if (result.response?.ok || result.response?.status === 404) return forget()
+                failed()
+              })
+              .catch(() => failed())
           },
-          open: () => input.open(`http://${address(server)}`),
+          open: () => input.open(`http://${address(server)}`, true),
         }
       }),
     ),
+    elsewhere,
     loading: () => project.loading,
   }
 }

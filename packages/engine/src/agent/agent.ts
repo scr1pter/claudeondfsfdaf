@@ -44,6 +44,7 @@ import { Effect, Context, Layer, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrLog } from "@/zdr/log"
 import * as Option from "effect/Option"
 import { AbsolutePath, type DeepMutable } from "@vectordevai/core/schema"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -187,6 +188,21 @@ const READONLY_VERIFICATION_BASH = {
   "pytest*": "ask",
   "cargo test*": "ask",
   "go test*": "ask",
+} as const
+// Flags that make an allowed command write a chosen file, run another program, or read any file without the
+// read tool's asks (`git diff --no-index .env README.md`). They come after every other rule, so no ask or
+// allow can reopen them.
+export const READONLY_BASH_DENIES = {
+  "git difftool*": "deny",
+  "*--output*": "deny",
+  "*--no-index*": "deny",
+  "*--ext-diff*": "deny",
+  "*--extcmd*": "deny",
+  "*--basetemp*": "deny",
+  "*--junit*": "deny",
+  "*outfile*": "deny",
+  "* -o*": "deny",
+  "go test*profile*": "deny",
 } as const
 const VERIFICATION_COMMANDS = Object.entries(READONLY_VERIFICATION_BASH)
   .filter((entry) => entry[1] !== "deny")
@@ -375,21 +391,6 @@ const layer = Layer.effect(
 
         const user = Permission.fromConfig(cfg.permission ?? {})
         const readonlyVerificationBash = READONLY_VERIFICATION_BASH
-        // Flags that make an allowed command write a chosen file, run another program, or read any file without the
-        // read tool's asks (`git diff --no-index .env README.md`). They come after every other rule, so no ask or
-        // allow can reopen them.
-        const readonlyBashDenies = {
-          "git difftool*": "deny",
-          "*--output*": "deny",
-          "*--no-index*": "deny",
-          "*--ext-diff*": "deny",
-          "*--extcmd*": "deny",
-          "*--basetemp*": "deny",
-          "*--junit*": "deny",
-          "*outfile*": "deny",
-          "* -o*": "deny",
-          "go test*profile*": "deny",
-        } as const
         // explore, review, judge and security may search, read, use their web tool, run the verification commands and
         // be asked about external reads. User and repository rules can only narrow that: a deny applies anywhere, an
         // ask or allow only within what the specialist already has. Otherwise a blanket allow after the user's rules
@@ -418,7 +419,7 @@ const layer = Layer.effect(
               external_directory: readonlyExternalDirectory,
             }),
             rules.flatMap((rule) => narrow(rule, tools, verificationCommands)),
-            Permission.fromConfig({ bash: readonlyBashDenies }),
+            Permission.fromConfig({ bash: READONLY_BASH_DENIES }),
           )
         }
         // The research agents follow the same pattern (RC1): user and repository rules only narrow within the agent's
@@ -1129,7 +1130,9 @@ const layer = Layer.effect(
               contextTokens: Token.estimate(`${PROMPT_GENERATE}\n${input.description}`),
             })
           : named
-        const resolved = yield* provider.getModel(model.providerID, model.modelID)
+        const resolved = yield* provider
+          .getModel(model.providerID, model.modelID)
+          .pipe(Effect.tapError(ZdrLog.notOffered(provider)))
         const language = yield* provider.getLanguage(resolved)
         // The OpenTelemetry tracer package loads only when the experimental exporter is configured.
         const tracer = yield* Effect.gen(function* () {

@@ -7,7 +7,9 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
+  pickOption,
   restartEngine,
   sendPrompt,
   test,
@@ -37,15 +39,14 @@ const panelOf = (page: Page) => page.getByRole("region", { name: "Terminal", exa
 async function startSession(page: Page, model: ModelServer) {
   await model.queue({ text: "Ready." })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Get ready")
   await waitForReply(page, "Ready.")
 }
 
 /** A tab's wrapper, which holds the tab and its close button. */
 function tabWrapper(panel: Locator, name: string | RegExp) {
-  return panel
-    .locator('[data-slot="tabs-trigger-wrapper"]')
-    .filter({ has: panel.page().getByRole("tab", { name }) })
+  return panel.locator('[data-slot="tabs-trigger-wrapper"]').filter({ has: panel.page().getByRole("tab", { name }) })
 }
 
 // Each test's terminals end with it, passed or not.
@@ -85,8 +86,12 @@ test("the terminal panel runs what the user types, and its tabs open, rename and
   const second = (await ptys(project)).find((item) => item.id !== first.id)!
 
   // Double-click its name to rename it; Enter saves it on the engine.
-  await panel.getByRole("tab", { name: /Terminal 2/ }).getByText("Terminal 2").dblclick()
-  const input = panel.locator('[data-slot="tabs-trigger-wrapper"] input[type="text"]')
+  await panel
+    .getByRole("tab", { name: /Terminal 2/ })
+    .getByText("Terminal 2")
+    .dblclick()
+  // The name's field covers the tab, beside the wrapper that holds the tab's button.
+  const input = panel.locator('input[type="text"]')
   await expect(input).toBeFocused()
   await input.fill("Logs")
   await input.press("Enter")
@@ -139,7 +144,11 @@ test("the agent's terminal joins the panel as its tab, and the agent types, wait
   expect((await ptys(project)).map((item) => item.id)).toEqual([terminal.id])
 
   await model.queue(
-    { tools: [{ name: "terminal", input: { action: "type", id: terminal.id, text: "echo agent-$((40+2))", enter: true } }] },
+    {
+      tools: [
+        { name: "terminal", input: { action: "type", id: terminal.id, text: "echo agent-$((40+2))", enter: true } },
+      ],
+    },
     { tools: [{ name: "terminal", input: { action: "wait", id: terminal.id, pattern: "agent-42", timeout: 15000 } }] },
     { tools: [{ name: "terminal", input: { action: "rename", id: terminal.id, title: "Renamed by agent" } }] },
     { text: "Typed, waited and renamed." },
@@ -198,17 +207,14 @@ test.describe("the terminal shell setting", () => {
     projects.push(project)
     // The engine offers dash, once by name.
     const shells = await engineJSON<{ name: string }[]>("/pty/shells", project)
-    expect(shells.filter((shell) => shell.name === "dash"), JSON.stringify(shells)).toHaveLength(1)
+    expect(
+      shells.filter((shell) => shell.name === "dash"),
+      JSON.stringify(shells),
+    ).toHaveLength(1)
     await openProject(page, project)
     await startSession(page, model)
     const settings = await openSettings(page, "General")
-    const row = settings
-      .locator(".settings-v2-row-modern")
-      .filter({ has: page.locator(".settings-v2-row-title", { hasText: /^Terminal Shell$/ }) })
-    await row.getByRole("button").click()
-    await expect(page.getByRole("listbox"), "the Terminal Shell list opens").toBeVisible()
-    await page.getByRole("option", { name: "dash", exact: true }).click()
-    await expect(row.getByRole("button")).toContainText("dash")
+    await pickOption(settings, "Terminal Shell", "dash")
     await expect.poll(async () => (await engineJSON<{ shell?: string }>("/config", project)).shell).toBe("dash")
     await page.keyboard.press("Escape")
     await expect(settings).toBeHidden()

@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import { signature } from "../i18n"
 import type { VxsKey } from "../registry/common"
-import { defineSettingsPage } from "../registry/settings-pages"
+import { defineSettingsPage, type SettingsSearchEntry } from "../registry/settings-pages"
 import {
   filterSettingsRows,
   parseSettingsRest,
@@ -16,9 +16,9 @@ import {
 } from "./search-index"
 
 const t = (key: VxsKey) => signature[key]
-const page = (id: Parameters<typeof settingsEntry>[0], search: { section: VxsKey; keywords: string[] }[] = []) =>
+const page = (id: Parameters<typeof settingsEntry>[0], search: SettingsSearchEntry[] = []) =>
   defineSettingsPage({ ...settingsEntry(id), component: () => null, search })
-const every = settingsRows([], { shown: () => true, unbuilt: true })
+const every = settingsRows([], () => true)
 const ids = (query: string, pages: Parameters<typeof filterSettingsRows>[1] = []) =>
   filterSettingsRows(every, pages, query, t).flatMap((group) => group.pages.map((row) => row.id))
 
@@ -49,28 +49,64 @@ describe("settings catalogue", () => {
       ],
       [
         "Agents & environment",
-        ["GitHub", "Agents", "Vector Hands", "Providers & keys", "Default models", "Environment & servers"],
+        [
+          "GitHub",
+          "Agents",
+          "Vector Hands",
+          "Providers & keys",
+          "Zero data retention",
+          "Default models",
+          "Environment & servers",
+        ],
       ],
       [
         "Workspace",
-        ["Repository trust", "Keyboard shortcuts", "Notifications", "Accessibility", "Appearance", "Browser"],
+        [
+          "Repository trust",
+          "Permissions",
+          "Keyboard shortcuts",
+          "Notifications",
+          "Accessibility",
+          "Appearance",
+          "Browser",
+        ],
       ],
       ["More", ["Updates & about"]],
     ])
   })
 
-  test("a page nobody has built has no row outside development, and a hidden page never has one", () => {
-    const pages = [page("general"), page("account"), page("playbooks")]
-    const shown = (id: string) => id !== "account"
-    expect(settingsRows(pages, { shown, unbuilt: false }).map((row) => row.id)).toEqual(["general"])
-    expect(settingsRows(pages, { shown, unbuilt: true }).map((row) => row.id)).not.toContain("account")
+  test("a page nobody has built has a row when asked for, and a page that sits in another one has none", () => {
+    expect(settingsRows([page("general"), page("playbooks")]).map((row) => row.id)).toEqual(["general"])
+    expect(settingsRows([page("general")], (id) => id === "trust").map((row) => row.id)).toEqual(["general", "trust"])
+  })
+
+  test("a page that sits in another one has its own row until that one is built, and is the one selected", () => {
+    const only = [page("playbooks", [{ section: "vxs.settings.search", keywords: ["zebra"] }])]
+    const rows = settingsRows(
+      only,
+      (id) => id === "subagents",
+      () => false,
+    )
+    expect(rows.map((row) => row.id)).toEqual(["subagents", "playbooks"])
+    expect(settingsRow("playbooks", rows)).toBe("playbooks")
+    expect(filterSettingsRows(rows, only, "zebra", t).flatMap((group) => group.pages.map((row) => row.id))).toEqual([
+      "playbooks",
+    ])
   })
 })
 
 describe("settings search", () => {
   test("matches a label, a group and a keyword, in any case", () => {
     expect(ids("  KEYBOARD ")).toEqual(["shortcuts"])
-    expect(ids("workspace")).toEqual(["trust", "shortcuts", "notifications", "accessibility", "appearance", "browser"])
+    expect(ids("workspace")).toEqual([
+      "trust",
+      "permissions",
+      "shortcuts",
+      "notifications",
+      "accessibility",
+      "appearance",
+      "browser",
+    ])
     expect(ids("heatmap")).toEqual(["usage"])
     expect(ids("nothing has these words")).toEqual([])
   })
@@ -79,6 +115,8 @@ describe("settings search", () => {
     const section = "vxs.settings.search" as const
     expect(ids("zebra", [page("about", [{ section, keywords: ["zebra"] }])])).toEqual(["about"])
     expect(ids("zebra", [page("playbooks", [{ section, keywords: ["zebra"] }])])).toEqual(["subagents"])
+    const row = "vxs.settings.general.routing" as const
+    expect(ids("automatic", [page("about", [{ section, row, keywords: [] }])])).toEqual(["about"])
   })
 })
 

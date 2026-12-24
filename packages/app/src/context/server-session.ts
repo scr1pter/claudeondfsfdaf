@@ -194,6 +194,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     }
     delete cache.part[messageID]
   }
+  // Sessions the engine deleted, or is deleting for this client. A turn still running then goes on to its end, so events
+  // for the session arrive after it is gone; reading it again because of one only gets a 404.
+  const deleted = new Set<string>()
   const seen = new Set<string>()
   const infoSeen = new Set<string>()
   const infoRevisions = new Map<string, object>()
@@ -773,10 +776,31 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     walk(data.info[sessionID]?.parentID)
   }
 
+  // The V2 engine runs the agents the desktop launches. It announces the steps it records, not the messages they change,
+  // so an open conversation is read again: once for the events that arrive while a read is under way, and with room for
+  // the messages added since the last one.
+  const rereads = new Set<string>()
+  const reread = (sessionID: string) => {
+    if (rereads.has(sessionID)) return
+    if (data.message[sessionID] === undefined && !inflight.has(sessionID)) return
+    rereads.add(sessionID)
+    void (inflight.get(sessionID) ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        rereads.delete(sessionID)
+        if (data.message[sessionID] === undefined) return
+        return runInflight(inflight, sessionID, () =>
+          loadMessages(sessionID, (meta.limit[sessionID] ?? initialMessagePageSize) + 20),
+        )
+      })
+      .catch(() => {})
+  }
+
   const apply = (event: { type: string; properties?: unknown }) => {
     const eventID = eventSessionID(event)
+    const gone = eventID !== undefined && deleted.has(eventID)
     // A helper may already have been running when we reconnected, so learn its parent before refreshing ancestors.
-    if (eventID && spendEvent(event))
+    if (eventID && !gone && spendEvent(event))
       void resolve(eventID)
         .then(() => refreshAncestors(eventID))
         .catch(() => {})
@@ -784,6 +808,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       touch(eventID)
       if (
         !data.info[eventID] &&
+        !gone &&
         event.type !== "session.created" &&
         event.type !== "session.updated" &&
         event.type !== "session.deleted"
@@ -791,17 +816,23 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         void resolve(eventID).catch(() => {})
     }
     switch (event.type) {
-      case "session.created":
-        remember((event.properties as { info: Session }).info)
+      case "session.created": {
+        const info = (event.properties as { info: Session }).info
+        deleted.delete(info.id)
+        remember(info)
         return
+      }
       case "session.updated": {
         const info = (event.properties as { info: Session }).info
         remember(info)
-        if (info.time.archived) evict([info.id])
+        // An archived session keeps updating: a rename, a message, each agent step. What it holds stays for as long as it
+        // is open, works or waits for an answer.
+        if (info.time.archived && !protectedSessions().has(info.id)) evict([info.id])
         return
       }
       case "session.deleted": {
         const sessionID = (event.properties as { info: Session }).info.id
+        deleted.add(sessionID)
         infoSeen.delete(sessionID)
         infoRevisions.delete(sessionID)
         setData(
@@ -830,6 +861,14 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       // when no title follows. Re-read that one session; a directory re-bootstrap reloads the whole model catalog.
       case "session.next.ancillary.usage": {
         if (eventID && data.info[eventID]) void resolve(eventID, { force: true }).catch(() => {})
+        return
+      }
+      case "session.next.prompted":
+      case "session.next.tool.called":
+      case "session.next.step.ended":
+      case "session.next.step.failed":
+      case "session.next.compaction.ended": {
+        if (eventID) reread(eventID)
         return
       }
       case "message.updated": {
@@ -1214,6 +1253,13 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       },
     },
     removeComputerScreenshots,
+    /** Whether the engine deleted this session, or is deleting it for this client: an event for it is no reason to read it. */
+    deleted: (sessionID: string) => deleted.has(sessionID),
+    /** Set before asking the engine to delete a session, and taken back when it refuses. */
+    markDeleted(sessionID: string, value = true) {
+      if (value) deleted.add(sessionID)
+      if (!value) deleted.delete(sessionID)
+    },
     evict(sessionID: string) {
       if (protectedSessions().has(sessionID)) return
       seen.delete(sessionID)

@@ -1,7 +1,11 @@
-import { Component, For, Show } from "solid-js"
+import { Component, createMemo, For, Show } from "solid-js"
 import { Icon } from "@vectordevai/ui/icon"
 import { Tooltip } from "@vectordevai/ui/tooltip"
 import type { ImageAttachmentPart } from "@/context/prompt"
+import { PreviewChips } from "@/features/preview-inspect/preview-chips"
+import { isPreviewAttachment } from "@/features/preview-inspect/preview-inspect-model"
+import { TerminalFailureChips } from "@/features/terminal-failure/terminal-failure-chips"
+import { isFailureAttachment } from "@/features/terminal-failure/terminal-failure-model"
 
 type PromptImageAttachmentsProps = {
   attachments: ImageAttachmentPart[]
@@ -18,6 +22,24 @@ const removeClass =
 const nameClass = "absolute bottom-0 left-0 right-0 px-1 py-0.5 bg-black/50 rounded-b-md"
 
 export const PromptImageAttachments: Component<PromptImageAttachmentsProps> = (props) => {
+  const files = createMemo(() =>
+    props.attachments.filter((attachment) => !isFailureAttachment(attachment) && !isPreviewAttachment(attachment)),
+  )
+  return (
+    <>
+      <TerminalFailureChips attachments={props.attachments} onRemove={props.onRemove} />
+      <PreviewChips attachments={props.attachments} onRemove={props.onRemove} />
+      <FileTiles
+        attachments={files()}
+        onOpen={props.onOpen}
+        onRemove={props.onRemove}
+        removeLabel={props.removeLabel}
+      />
+    </>
+  )
+}
+
+const FileTiles: Component<PromptImageAttachmentsProps> = (props) => {
   return (
     <Show when={props.attachments.length > 0}>
       <div class="flex flex-wrap gap-2 px-3 pt-3">

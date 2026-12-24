@@ -3,14 +3,16 @@
 // by their own files: top/index.tsx (chrome row, verbs, Live), tree/index.tsx (Pinned, host groups), footer/index.tsx
 // (account row), rail.tsx (the collapsed rail), resize-handle.tsx (the edge). They all read one `useTree()`: a session is in
 // Live or in the tree, and previous and next session follow the same order in every mode, also while nothing is drawn.
-import { Match, onCleanup, Show, Switch } from "solid-js"
+import { Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { useCloudHost } from "../data/cloud-host"
 import { useShellSidebar } from "../frame/stores"
 import { SidebarFooter } from "./footer"
 import { SidebarRail } from "./rail"
 import { SidebarResizeHandle } from "./resize-handle"
 import { SidebarTop } from "./top"
 import { SidebarTree } from "./tree"
+import { useCatchUp } from "./tree/catch-up"
 import { followFocus } from "./tree/focus"
 import { provideTreeOrder } from "./tree/order"
 import { useTree, type Tree } from "./tree/use-tree"
@@ -18,7 +20,9 @@ import { useTree, type Tree } from "./tree/use-tree"
 export function SignatureSidebar() {
   const sidebar = useShellSidebar()
   const language = useLanguage()
-  const tree = useTree()
+  useCatchUp()
+  // Read once and for as long as the sidebar is there, in every mode: the rail and back would start from nothing.
+  const tree = useTree({ cloud: useCloudHost(), archived: () => sidebar.mode() === "expanded" })
   provideTreeOrder(tree)
 
   // One element that stays, with the handle always in place inside it: a node the DOM moves loses its pointer
@@ -46,12 +50,37 @@ export function SignatureSidebar() {
 /** Where rows can slip from under the pointer: Live's rows and the list. */
 const ROWS = '[data-vxs-part="live"] ul, [data-vxs-part="sidebar-scroller"]'
 
+/** Where the list was scrolled: the rail and hidden unmount it, and it comes back to the same place. */
+let scrolled = 0
+
 function Expanded(props: { tree: Tree }) {
   const sidebar = useShellSidebar()
   const language = useLanguage()
   const { hold } = props.tree.strip
   let nav: HTMLElement | undefined
   const follow = followFocus(() => nav, props.tree)
+
+  onMount(() => {
+    const list = nav?.querySelector<HTMLElement>('[data-vxs-part="sidebar-scroller"]')
+    if (!list) return
+    const remember = () => (scrolled = list.scrollTop)
+    // Some rows arrive a moment after the mount. Anchoring would shift the restored place by their height.
+    list.style.overflowAnchor = "none"
+    const anchor = setTimeout(() => list.style.removeProperty("overflow-anchor"), 1000)
+    // Tried again while the list is still too short to hold the place, for half a second at most.
+    const place = scrolled
+    let tries = 30
+    let frame = requestAnimationFrame(function restore() {
+      list.scrollTop = place
+      if (list.scrollTop < place && --tries > 0) return void (frame = requestAnimationFrame(restore))
+      list.addEventListener("scroll", remember, { passive: true })
+    })
+    onCleanup(() => {
+      clearTimeout(anchor)
+      cancelAnimationFrame(frame)
+      list.removeEventListener("scroll", remember)
+    })
+  })
 
   const release = () => hold({ pressed: false })
   window.addEventListener("pointerup", release, true)

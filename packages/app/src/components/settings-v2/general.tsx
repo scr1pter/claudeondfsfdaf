@@ -38,23 +38,30 @@ const TerminalCard: Component = () => {
   )
 }
 
-// Its own component so only the Accessibility page asks the desktop for this setting. Off by default (windows.ts).
-const PinchZoomRow: Component = () => {
-  const language = useLanguage()
+// The desktop's pinch-to-zoom choice, shared with the Signature page. Off by default (windows.ts).
+export function createPinchZoom() {
   const platform = usePlatform()
   const [enabled, { mutate }] = createResource(
     () => Promise.resolve(platform.getPinchZoomEnabled?.() ?? false).catch(() => false),
     { initialValue: false },
   )
+  const set = (checked: boolean) => {
+    mutate(checked)
+    void Promise.resolve(platform.setPinchZoomEnabled?.(checked)).catch(() => mutate(!checked))
+  }
+  return { enabled: () => enabled.latest, set }
+}
+
+// Its own component so only the Accessibility page asks the desktop for this setting.
+const PinchZoomRow: Component = () => {
+  const language = useLanguage()
+  const zoom = createPinchZoom()
   return (
     <ToggleRow
       title={language.t("settings.general.row.pinchZoom.title")}
       description={language.t("settings.general.row.pinchZoom.description")}
-      checked={enabled.latest}
-      onChange={(checked) => {
-        mutate(checked)
-        void Promise.resolve(platform.setPinchZoomEnabled?.(checked)).catch(() => mutate(!checked))
-      }}
+      checked={zoom.enabled()}
+      onChange={zoom.set}
     />
   )
 }
@@ -135,6 +142,11 @@ export const SettingsGeneralV2: Component<{
 
   const resetLocalPreferences = () => {
     settings.resetAll()
+    // Kept outside the settings store, as the app reads it before that loads; off is its default.
+    if (!setTelemetryEnabled(false)) {
+      announce("Could not save the diagnostics preference on this device.")
+      return
+    }
     announce("Vector preferences restored.")
   }
 
@@ -285,6 +297,16 @@ export const SettingsGeneralV2: Component<{
           </Show>
         </Card>
         <TerminalCard />
+        <Card icon="server" title="Session header" description="What the bar above a session shows.">
+          <div data-action="settings-show-status">
+            <ToggleRow
+              title={language.t("settings.general.row.showStatus.title")}
+              description={language.t("settings.general.row.showStatus.description")}
+              checked={settings.general.showStatus()}
+              onChange={settings.general.setShowStatus}
+            />
+          </div>
+        </Card>
         <Show when={platform.platform === "desktop" && platform.getBackgroundMode && platform.setBackgroundMode}>
           <BackgroundModeCard announce={announce} />
         </Show>

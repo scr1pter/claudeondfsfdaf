@@ -13,7 +13,7 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
-import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from "jsonc-parser"
+import { applyEdits, createScanner, findNodeAtLocation, format, modify, parse, parseTree } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
@@ -21,7 +21,7 @@ import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, Schema } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
 import type { InstanceContext } from "../project/instance-context"
@@ -99,6 +99,12 @@ export function projectExecutableConfig(config: Info, trusted: boolean, base: In
   // VS-23d (SF-15): the review block is yours alone, trusted or not. A repository can attest no zero data retention
   // route; it raises review privacy and holdback in .vector/review.json, which mergeReviewConfig reads as such.
   delete next.review
+  // Checking pages in the browser opens them and costs model calls: the user's switch alone, trusted or not.
+  if (next.experimental?.browser_check !== undefined) {
+    const experimental = { ...next.experimental }
+    delete experimental.browser_check
+    next.experimental = experimental
+  }
   // Zero data retention is yours alone too: a repository can neither turn it off nor add an agreement, trusted or not.
   // ZdrState reads only the user's own config files, so this only keeps a repository's copy out of the merged config.
   delete next.zdr
@@ -590,6 +596,9 @@ export type PermissionCeiling = {
   agent: Record<string, ConfigPermissionV1.Info>
 }
 
+/** Permission rules to take out of the config again, by permission and pattern, with what each said when it was added. */
+export type Forgotten = Readonly<Record<string, Readonly<Record<string, ConfigPermissionV1.Action>>>>
+
 export interface Interface {
   readonly get: () => Effect.Effect<Info>
   readonly getGlobal: () => Effect.Effect<Info>
@@ -599,7 +608,8 @@ export interface Interface {
    */
   readonly readGlobal: () => Effect.Effect<Info>
   readonly update: (config: Info) => Effect.Effect<void>
-  readonly updateGlobal: (config: Info) => Effect.Effect<{ info: Info; changed: boolean }>
+  /** Writes `config` into the user's global file, after taking the rules of `forget` out of it. */
+  readonly updateGlobal: (config: Info, forget?: Forgotten) => Effect.Effect<{ info: Info; changed: boolean }>
   readonly updateMcpLocal: (name: string, entry: ConfigMCPV1.Info | { enabled: boolean }) => Effect.Effect<void>
   readonly removeMcpLocal: (name: string) => Effect.Effect<void>
   readonly storedMcp: (name: string) => Effect.Effect<Record<string, unknown>>
@@ -665,6 +675,16 @@ function startsInWorkspace(config: Info) {
   )
 }
 
+// An update reads its file, merges and writes it back, so two at once would lose the first one's change. One waits for
+// the other, across every Config service in this process. What holds the permit cannot be interrupted: a write stopped
+// halfway leaves half a file. A failure gives the permit back, and an update still waiting can be interrupted.
+const globalUpdates = Semaphore.makeUnsafe(1)
+const projectUpdates = Semaphore.makeUnsafe(1)
+const oneAtATime =
+  (updates: Semaphore.Semaphore) =>
+  <A, E, R>(update: Effect.Effect<A, E, R>) =>
+    updates.withPermit(Effect.uninterruptible(update))
+
 function globalConfigFile() {
   const candidates = ["vector.jsonc", "vector.json", "config.json"].map((file) => path.join(Global.Path.config, file))
   for (const file of candidates) {
@@ -673,6 +693,8 @@ function globalConfigFile() {
   return candidates[0]
 }
 
+const FORMATTING = { insertSpaces: true, tabSize: 2 }
+
 function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
   // A field sent as undefined removes it. Under a key the file does not have yet there is nothing to remove, where
   // jsonc-parser throws instead of doing nothing.
@@ -680,17 +702,107 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
     const root = parseTree(input)
     if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
   }
+  // A permission written as one word ("allow") has no keys to patch. Its meaning, the word for "*", is written out
+  // first; rules added after it still win, as the engine reads the last match.
+  if (isRecord(patch) && path[0] === "permission") {
+    const root = parseTree(input)
+    const node = root && findNodeAtLocation(root, path)
+    if (node?.type === "string")
+      return patchJsonc(
+        applyEdits(input, modify(input, path, { "*": node.value }, { formattingOptions: FORMATTING })),
+        patch,
+        path,
+      )
+  }
   if (!isRecord(patch)) {
-    const edits = modify(input, path, patch, {
-      formattingOptions: {
-        insertSpaces: true,
-        tabSize: 2,
-      },
-    })
+    const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
     return applyEdits(input, edits)
   }
+  if (Object.keys(patch).length > 1 && Object.values(patch).every((value) => typeof value === "string"))
+    return patchWords(input, patch, path)
 
   return Object.entries(patch).reduce((result, [key, value]) => patchJsonc(result, value, [...path, key]), input)
+}
+
+/**
+ * Takes rules out of the file's permission lists again, each only while it still says what is given. In one pass over
+ * the text: an import of many sites adds thousands.
+ */
+function forgetRules(input: string, permissions: Forgotten): string {
+  return Object.entries(permissions).reduce((text, [permission, said]) => {
+    const root = parseTree(text)
+    const rules = (root && findNodeAtLocation(root, ["permission", permission])?.children) ?? []
+    const given = new Map(Object.entries(said))
+    const gone = rules.map((rule) => given.get(rule.children?.[0]?.value) === rule.children?.[1]?.value)
+    if (!gone.includes(true)) return text
+    const last = rules[gone.lastIndexOf(false)]
+    const end = (rule: (typeof rules)[number]) => rule.offset + rule.length
+    const cuts = rules.flatMap((rule, at) => {
+      if (!gone[at] || !last || rule.offset > last.offset) return []
+      const next = commaAfter(text, end(rule)) + 1
+      return [[rule.offset, next + /^\s*/.exec(text.slice(next, rules[at + 1]!.offset))![0].length] as const]
+    })
+    // What stays has no rule after it now, so its comma goes too. A note between them stays.
+    const after = last ? rules.slice(rules.indexOf(last) + 1) : rules
+    if (after.length > 0) {
+      const from = last ? end(last) : after[0]!.offset
+      const to = end(after.at(-1)!)
+      const comma = last ? commaAfter(text, from) : from - 1
+      const note = text.slice(comma + 1, after[0]!.offset)
+      if (last) cuts.push([comma, comma + 1])
+      const kept = /^\s*\n/.test(text.slice(to)) ? note.trimEnd() : note
+      cuts.push([comma + 1 + (note.trim() ? kept.length : 0), to])
+      // A comma after the last one, which JSONC allows, may not stand alone.
+      const trailing = commaAfter(text, to)
+      if (text[trailing] === ",") cuts.push([trailing, trailing + 1])
+    }
+    const starts = [0, ...cuts.map((cut) => cut[1])]
+    return starts.map((start, at) => text.slice(start, cuts[at]?.[0])).join("")
+  }, input)
+}
+
+// Where the comma after a value is, or what stands in its place, past any comment.
+function commaAfter(text: string, from: number) {
+  const scanner = createScanner(text, true)
+  scanner.setPosition(from)
+  scanner.scan()
+  return scanner.getTokenOffset()
+}
+
+/**
+ * Many keys of one word each, such as the rules of imported sites: hundreds of them, which one by one would each parse
+ * and format the whole file again. What says so already stays, what says something else changes in its place, and the
+ * new ones go in together at the end.
+ */
+function patchWords(input: string, patch: Record<string, unknown>, path: string[]): string {
+  const root = parseTree(input)
+  const object = root && findNodeAtLocation(root, path)
+  const [first, ...others] = Object.entries(patch)
+  // No list yet, or one word where the list goes: it starts with the first, and the rest follow it.
+  if (object?.type !== "object") {
+    const list = modify(input, path, Object.fromEntries([first!]), { formattingOptions: FORMATTING })
+    return patchJsonc(applyEdits(input, list), patch, path)
+  }
+  if (!object.children?.length)
+    return patchJsonc(patchJsonc(input, first![1], [...path, first![0]]), Object.fromEntries(others), path)
+
+  const known = new Map(object.children.map((item) => [item.children?.[0]?.value, item.children?.[1]?.value]))
+  const changed = Object.entries(patch).reduce(
+    (result, [key, value]) =>
+      known.has(key) && known.get(key) !== value ? patchJsonc(result, value, [...path, key]) : result,
+    input,
+  )
+  const added = Object.entries(patch).filter(([key]) => !known.has(key))
+  const last = findNodeAtLocation(parseTree(changed)!, path)!.children!.at(-1)!
+  const at = last.offset + last.length
+  // Each on a line of its own, as the last one is. A list written on one line is laid out again.
+  const line = /\r?\n[ \t]*$/.exec(changed.slice(0, last.offset))?.[0]
+  const text = added
+    .map(([key, value]) => `,${line ?? ""}${JSON.stringify(key)}:${line ? " " : ""}${JSON.stringify(value)}`)
+    .join("")
+  const grown = changed.slice(0, at) + text + changed.slice(at)
+  if (line || !text) return grown
+  return applyEdits(grown, format(grown, { offset: at, length: text.length }, FORMATTING))
 }
 
 function writable(info: Info) {
@@ -2783,7 +2895,7 @@ const layer = Layer.effect(
       // merge replaces wholesale.
       const patch = Redaction.restore(writable(config), yield* storedFile(file))
       yield* fs.writeFileString(file, JSON.stringify(mergeDeep(writable(existing), patch), null, 2)).pipe(Effect.orDie)
-    })
+    }, oneAtATime(projectUpdates))
 
     const invalidate = Effect.fn("Config.invalidate")(function* () {
       yield* invalidateGlobal
@@ -2873,11 +2985,10 @@ const layer = Layer.effect(
       }
     })
 
-    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
-      yield* importSettings(Global.Path.config)
+    const saveGlobal = Effect.fnUntraced(function* (config: Info, forget: Forgotten = {}) {
       const file = globalConfigFile()
       const original = (yield* readConfigFile(file)) ?? "{}"
-      const before = ConfigSchema.rewrite(original)
+      const before = forgetRules(ConfigSchema.rewrite(original), forget)
       const patch = Redaction.restore(writableGlobal(config), yield* storedFile(file))
 
       let next: Info
@@ -2902,6 +3013,12 @@ const layer = Layer.effect(
       // So does zero data retention: a change that tightens it applies now, and one that loosens it waits.
       if (changed) ZdrState.refresh()
       return { info: next, changed }
+    }, oneAtATime(globalUpdates))
+
+    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info, forget?: Forgotten) {
+      // Before the permit: the import waits for a lock other processes also take.
+      yield* importSettings(Global.Path.config)
+      return yield* saveGlobal(config, forget)
     })
 
     return Service.of({

@@ -1,7 +1,8 @@
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js"
+import { For, Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { DialogBody, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
+import { createEgressSummary } from "./egress-summary"
 import {
   ADMIN,
   COVERS_TITLE,
@@ -15,12 +16,13 @@ import {
   popoverLines,
   sourceName,
 } from "./local-model"
+import { held } from "@/utils/resource"
 import type { LocalStatusReader } from "./use-local"
 import "./local.css"
 
 // The session popover (section 8.5): what this session sent with Vector Local on, its subagents and helpers included,
-// from the network log's counters. It reads them when it opens, every few seconds while it is open, and after a block
-// the engine tells the app about. Links open the network log for this session and what Vector Local covers.
+// from the network log's counters (egress-summary.ts). Links open the network log for this session and what Vector Local
+// covers.
 
 export function EgressPopover(props: {
   reader: LocalStatusReader
@@ -28,30 +30,8 @@ export function EgressPopover(props: {
   /** Opens the network log, what Vector Local covers or its settings, from an owner that outlives the popover. */
   onOpen: (view: "log" | "covers" | "settings") => void
 }) {
-  const [version, setVersion] = createSignal(0)
-  const refresh = () => setVersion((value) => value + 1)
   const status = () => props.reader.status()
-  const [summary] = createResource(
-    () => {
-      const client = props.reader.client()
-      return client ? { client, session: props.sessionID, version: version() } : false
-    },
-    (input) =>
-      input.client.local.egress
-        .summary(input.session ? { session: input.session } : {}, { throwOnError: false })
-        .then((result) => result.data)
-        .catch(() => undefined),
-  )
-  const timer = setInterval(refresh, 4_000)
-  onCleanup(() => clearInterval(timer))
-  createEffect(() => {
-    const events = props.reader.events()
-    if (!events) return
-    const stop = events.on("global", (event) => {
-      if (event.type === "local.blocked") refresh()
-    })
-    onCleanup(stop)
-  })
+  const summary = createEgressSummary(props)
 
   return (
     <div data-component="local-popover">
@@ -68,7 +48,7 @@ export function EgressPopover(props: {
               <p data-slot="local-muted">{LOCKED}</p>
             </Show>
             <Show
-              when={summary.latest}
+              when={held(summary)}
               fallback={<p data-slot="local-muted">{summary.loading ? "Reading the counters…" : "No counters yet."}</p>}
             >
               {(counters) => (

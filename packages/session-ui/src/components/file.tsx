@@ -542,6 +542,55 @@ function preserve(viewer: Viewer) {
   }
 }
 
+/** Drawing takes an open comment editor out of the page until its annotation is put back, a frame or two later. The
+ * viewer has the keyboard meanwhile, since a key typed on the page itself goes to the message box, and the editor gets it
+ * back once it shows, unless something else has taken it. The view follows a line that the change moved out of it: `below`
+ * says where the line ends now, from the top of the file, or nothing for a line that is folded away. Returns what to do
+ * right after drawing. */
+function keepFocus(viewer: Viewer, below: (line: number, side: DiffSelectionSide) => number | undefined) {
+  const held = document.activeElement
+  if (!(held instanceof HTMLElement) || !viewer.container.contains(held)) return () => {}
+  const root = scrollParent(viewer.wrapper)
+  const annotation = held.closest('[slot^="annotation-"]')
+  const place = annotation?.slot.match(/^annotation-(additions|deletions)-(\d+)$/)
+  const top = (element: Element) => element.getBoundingClientRect().top - (root?.getBoundingClientRect().top ?? 0)
+  const wanted = annotation ? top(annotation) : undefined
+  // Ends when the editor has its place, or as soon as the person scrolls: then the view is theirs.
+  const watch = new AbortController()
+  for (const type of ["wheel", "touchmove", "pointerdown"])
+    root?.addEventListener(type, () => watch.abort(), { passive: true, signal: watch.signal })
+  const follow = () => {
+    if (!root || !place || wanted === undefined || watch.signal.aborted) return
+    const end = below(Number(place[2]), place[1] === "deletions" ? "deletions" : "additions")
+    if (end !== undefined) root.scrollTop += top(viewer.container) + end - wanted
+  }
+  const start = top(held)
+  /** How much of the editor may be cut off by the view's edges, in pixels, before this is false. */
+  const inView = (cut: number) =>
+    !root || (top(held) >= -cut && top(held) + held.offsetHeight <= root.clientHeight + cut)
+  const seen = inView(held.offsetHeight - 1)
+  // The editor can be back above or below the view, or half out of it. Its place is final once the drawing has settled.
+  const look = (frames: number) => {
+    if (frames > 0) return void requestAnimationFrame(() => look(frames - 1))
+    if (root && !watch.signal.aborted && document.activeElement === held && seen && !inView(0))
+      root.scrollTop += top(held) - start
+    watch.abort()
+  }
+  const giveBack = (frames: number) => {
+    if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
+    if (document.activeElement !== viewer.wrapper) return watch.abort()
+    if (held.isConnected) held.focus({ preventScroll: true })
+    if (document.activeElement === held) return look(15)
+    if (frames === 0) return watch.abort()
+    if (frames === 45 || frames === 25) follow()
+    requestAnimationFrame(() => giveBack(frames - 1))
+  }
+  return () => {
+    if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
+    requestAnimationFrame(() => giveBack(60))
+  }
+}
+
 function scrollParent(el: HTMLElement): HTMLElement | undefined {
   let parent = el.parentElement
   while (parent) {
@@ -1097,10 +1146,6 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
     const virtualizer = virtuals.get()
     const beforeContents = typeof local.before?.contents === "string" ? local.before.contents : ""
     const afterContents = typeof local.after?.contents === "string" ? local.after.contents : ""
-    const done = preserve(viewer)
-
-    onCleanup(done)
-
     const cacheKey = (contents: string) => {
       if (!large()) return sampledChecksum(contents, contents.length)
       return sampledChecksum(contents)
@@ -1130,6 +1175,20 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
         instanceWorkerPool !== workerPool ||
         (virtualizer !== undefined && (instanceVirtualHunkSeparators !== opts.hunkSeparators || targetChanged)))
     const forceRender = !reset && instance !== undefined && !areOptionsEqual(instance.options, opts)
+    // The same diff with the same options is on screen already. Drawing it again would take its annotations out of the
+    // page for a moment, and a comment being typed would lose the keyboard.
+    if (instance !== undefined && !reset && !forceRender && !targetChanged) return
+
+    const done = preserve(viewer)
+    onCleanup(done)
+    const giveBack = keepFocus(viewer, (line, side) => {
+      const drawn = instance
+      if (!(drawn instanceof VirtualizedFileDiff)) return
+      const [above, at, after] = [line - 1, line, line + 1].map((item) => drawn.getLinePosition(item, side))
+      // Lines folded away have their bar's place, and a bar stands for two lines at least. Line 0 answers as line 1.
+      if (!at || at.top === after?.top || (line > 1 && at.top === above?.top)) return
+      return at.top + at.height
+    })
 
     renderViewer({
       viewer,
@@ -1145,11 +1204,11 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
         instanceVirtualizer = virtualizer
         instanceWorkerPool = workerPool
         instanceVirtualHunkSeparators = virtualizer ? opts.hunkSeparators : undefined
+      },
+      draw: (value) => {
         instanceFileDiff = local.fileDiff
         instanceBefore = before
         instanceAfter = after
-      },
-      draw: (value) => {
         if (local.fileDiff) {
           value.render({
             fileDiff: local.fileDiff,
@@ -1172,6 +1231,7 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
       },
       onReady: () => notify(done),
     })
+    giveBack()
   })
 
   useAnnotationRerender<DiffLineAnnotation<T>>({

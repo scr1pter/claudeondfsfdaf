@@ -1,10 +1,14 @@
-import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
+import { useDialog } from "@vectordevai/ui/context/dialog"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { NewSessionDesignView } from "@/components/session"
 import { useSignature } from "@/signature/flag"
 import { SignatureNewSessionPage } from "@/signature/session/new-session-page"
 import { PromptInput } from "@/components/prompt-input"
+import { getCursorPosition, setCursorPosition } from "@/components/prompt-input/editor-dom"
+import { promptLength } from "@/components/prompt-input/history"
 import {
   PromptProjectAddButton,
   PromptProjectSelector,
@@ -16,16 +20,25 @@ import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
+import type { NewSessionWorktreeMade } from "@/components/prompt-input/submit"
+import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
+import { localDirectory } from "@/pages/session/helpers"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { NEW_SESSION_CONTENT_WIDTH } from "@/pages/session/new-session-layout"
 import { PromptWorkspaceSelector } from "@/components/prompt-workspace-selector"
 import { ProjectTrustPrompt } from "@/components/project-trust-prompt"
+import { DialogDeleteWorkspace, DialogResetWorkspace, useWorkspaceActions } from "@/components/workspace-actions"
 import { composerTakes, handoffPrompt, onComposerPrompt, type ComposerPrompt } from "@/utils/composer-handoff"
 
 const showWorkspaceBar = import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
+
+// The draft this page was last built for, and its server and folder.
+const shown = { draft: undefined as string | undefined, place: "" }
+// Where the caret stood when the message box was left: picking a repository builds the page, and its box, again.
+const caret = { draft: undefined as string | undefined, at: 0 }
 
 /**
  * The `/new-session` draft page. Unlike `session.tsx`, this only renders the prompt
@@ -42,7 +55,14 @@ export default function NewSessionPage() {
   const route = useSessionKey()
   const signature = useSignature()
   const tabs = useTabs()
-  const [searchParams, setSearchParams] = useSearchParams<{ draftId?: string; prompt?: string; send?: string }>()
+  const dialog = useDialog()
+  const workspaceActions = useWorkspaceActions()
+  const [searchParams, setSearchParams] = useSearchParams<{
+    draftId?: string
+    prompt?: string
+    send?: string
+    mention?: string
+  }>()
   // The prompt to send once models load, when one arrives with send (a Fix
   // this deploy handoff, for example). `true` sends what the composer holds: a
   // message that waited for its project to be chosen (Signature).
@@ -50,12 +70,26 @@ export default function NewSessionPage() {
 
   useComposerCommands()
 
+  const place = `${tabs.store.find((tab) => tab.type === "draft" && tab.draftID === searchParams.draftId)?.server}\0${sdk().directory}`
+  const again = !!searchParams.draftId && shown.draft === searchParams.draftId && shown.place !== place
+  onMount(() => Object.assign(shown, { draft: searchParams.draftId, place }))
+
   let inputRef: HTMLDivElement | undefined
+  makeEventListener(document, "focusout", (event) => {
+    if (inputRef && event.target === inputRef)
+      Object.assign(caret, { draft: searchParams.draftId, at: getCursorPosition(inputRef) })
+  })
 
   const inputController = createPromptInputController({
     sessionKey: route.sessionKey,
     sessionID: () => route.params.id,
     queryOptions: serverSync().queryOptions,
+    // Only for a draft that was on screen and is built again for another repository: the page before it would stay, and
+    // take keys, until the new one's agents are read. A first page waits as ever; without the wait it can stay empty.
+    now: () => signature() && again,
+    onAgents: (agents) => {
+      if (signature()) serverSync().child(sdk().directory)[1]("agent", agents)
+    },
   })
   const projectControls = createPromptProjectControls()
   const projectController = createPromptProjectController({
@@ -63,27 +97,44 @@ export default function NewSessionPage() {
     onDone: () => inputRef?.focus(),
   })
 
-  // A draft can say where it starts, such as "create" for a new workspace of its repository (Signature).
-  const [store, setStore] = createStore<{ worktree?: string }>({
-    worktree: signature()
-      ? tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === searchParams.draftId)
-          ?.worktree
-      : undefined,
-  })
+  // Where each draft starts: two drafts of one repository share this page. A draft can also bring its own answer, such
+  // as "create" for a new workspace of its repository, or the worktree a failed first send left behind.
+  const [store, setStore] = createStore<{ worktree: Record<string, string | undefined> }>({ worktree: {} })
+  const draftTab = (draftID: string | undefined) =>
+    tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+  const chosenWorktree = () => store.worktree[searchParams.draftId ?? ""] ?? draftTab(searchParams.draftId)?.worktree
+  // The draft keeps the choice too: it is there again after another page or a restart. The page's own copy answers
+  // until the tab has it.
+  const chooseWorktree = (value: string | undefined, draftID = searchParams.draftId) => {
+    setStore("worktree", draftID ?? "", value)
+    if (draftID) tabs.updateDraft(draftID, { worktree: value })
+  }
 
+  const projectRoot = createMemo(() => localDirectory(sync().project, sdk().directory))
   const newSessionWorktree = createMemo(() => {
-    if (store.worktree) return store.worktree
-    const project = sync().project
-    if (project && sdk().directory !== project.worktree) return sdk().directory
+    const chosen = chosenWorktree()
+    if (chosen) return chosen
+    if (sdk().directory !== projectRoot()) return sdk().directory
     return "main"
   })
-  const projectRoot = createMemo(() => sync().project?.worktree ?? sdk().directory)
   const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
   const selectedBranch = createMemo(() => {
     const worktree = newSessionWorktree()
     if (worktree === "main" || worktree === "create") return localBranch()
     return serverSync().child(worktree)[0].vcs?.branch ?? localBranch()
   })
+
+  const deleteWorkspace = async (workspace: string) => {
+    const root = projectRoot()
+    if (!(await workspaceActions.remove(root, workspace))) return
+    // Every draft keeps its own choice, so each that was to start in the workspace starts in the repository again.
+    if (chosenWorktree() === workspace) chooseWorktree(undefined)
+    tabs.store
+      .filter((tab): tab is DraftTab => tab.type === "draft" && tab.worktree === workspace)
+      .forEach((tab) => chooseWorktree(undefined, tab.draftID))
+    // The draft itself was opened in the workspace that is gone.
+    if (sdk().directory === workspace) projectControls().select(root)
+  }
 
   const takePrompt = (request: ComposerPrompt) => {
     prompt.set(handoffPrompt(request), request.text.length)
@@ -95,8 +146,14 @@ export default function NewSessionPage() {
     untrack(() => {
       const text = searchParams.prompt
       if (!text) return
-      takePrompt({ text, send: searchParams.send === "1" })
-      setSearchParams({ ...searchParams, prompt: undefined, send: undefined })
+      const send = searchParams.send === "1"
+      // A Hands pill only ever goes into a draft that waits to be sent: an address never starts computer use.
+      takePrompt({
+        text,
+        send,
+        mention: signature() && !send && searchParams.mention === "computer" ? "computer" : undefined,
+      })
+      setSearchParams({ ...searchParams, prompt: undefined, send: undefined, mention: undefined })
     })
   })
 
@@ -112,6 +169,21 @@ export default function NewSessionPage() {
 
   createEffect(() => {
     if (!prompt.ready()) return
+    // Another repository builds the page again: the keyboard goes on in the message box, where it was in the words.
+    if (signature())
+      queueMicrotask(() => {
+        if (!inputRef?.isConnected || document.activeElement !== document.body) return
+        const words = prompt.current()
+        const at = caret.draft === searchParams.draftId ? caret.at : undefined
+        const place = () => {
+          if (inputRef?.isConnected && document.activeElement === inputRef && prompt.current() === words)
+            setCursorPosition(inputRef, at ?? prompt.cursor() ?? promptLength(words))
+        }
+        inputRef.focus()
+        place()
+        // The composer sets the caret itself a frame after it is focused, to where the last key left it.
+        requestAnimationFrame(place)
+      })
     requestAnimationFrame(() => inputRef?.focus())
   })
   const ready = Promise.resolve()
@@ -121,10 +193,18 @@ export default function NewSessionPage() {
   )
 
   const changeWorktree = (value: string) =>
-    setStore(
-      "worktree",
-      value === "main" && sync().project?.worktree !== sdk().directory ? sync().project?.worktree : value,
-    )
+    chooseWorktree(value === "main" && projectRoot() !== sdk().directory ? projectRoot() : value)
+
+  // Not for a draft that was moved meanwhile: its next message belongs in the repository it is in now.
+  const worktreeMade: NewSessionWorktreeMade = (directory, from) => {
+    if (!from.draft) return chooseWorktree(directory)
+    const place = { server: from.draft.server, directory: from.directory }
+    const tab = draftTab(from.draft.id)
+    // A choice made while the send was under way is newer than what came of it.
+    if (!sameRepository(tab, place) || (store.worktree[from.draft.id] ?? tab?.worktree) !== "create") return
+    setStore("worktree", from.draft.id, directory)
+    tabs.updateDraft(from.draft.id, { worktree: directory }, place)
+  }
 
   // Today's composer block. The Signature screen (seam 8) shares all of the state above and builds its own chips.
   const composer = () => (
@@ -144,7 +224,8 @@ export default function NewSessionPage() {
             inputRef = el
           }}
           newSessionWorktree={newSessionWorktree()}
-          onNewSessionWorktreeReset={() => setStore("worktree", undefined)}
+          onNewSessionWorktreeReset={(draftID) => chooseWorktree(undefined, draftID)}
+          onNewSessionWorktreeMade={worktreeMade}
           onSubmit={() => comments.clear()}
           autoSubmit={autoSubmit()}
           onAutoSubmit={() => setAutoSubmit(undefined)}
@@ -173,6 +254,22 @@ export default function NewSessionPage() {
                 workspaces={sync().project?.sandboxes ?? []}
                 branch={selectedBranch()}
                 onChange={changeWorktree}
+                onReset={(workspace) =>
+                  dialog.show(() => (
+                    <DialogResetWorkspace
+                      directory={workspace}
+                      onReset={() => void workspaceActions.reset(projectRoot(), workspace)}
+                    />
+                  ))
+                }
+                onDelete={(workspace) =>
+                  dialog.show(() => (
+                    <DialogDeleteWorkspace
+                      directory={workspace}
+                      onDelete={() => void deleteWorkspace(workspace)}
+                    />
+                  ))
+                }
                 onDone={() => inputRef?.focus()}
               />
             </Show>
@@ -208,12 +305,9 @@ export default function NewSessionPage() {
           known={projectControls().available}
           ready={!!(prompt.ready() || promptReady())}
           worktree={newSessionWorktree()}
-          onWorktree={(value) => {
-            // What the draft asked for is answered: choosing another repository later does not bring it back.
-            if (searchParams.draftId) tabs.updateDraft(searchParams.draftId, { worktree: undefined })
-            if (value) return changeWorktree(value)
-            setStore("worktree", undefined)
-          }}
+          onWorktree={(value) => (value ? changeWorktree(value) : chooseWorktree(undefined))}
+          onWorktreeUsed={(draftID) => chooseWorktree(undefined, draftID)}
+          onWorktreeMade={worktreeMade}
           root={projectRoot()}
           branch={selectedBranch()}
           ref={(el) => {

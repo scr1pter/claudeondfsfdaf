@@ -4,19 +4,21 @@ import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, type Session } from "electron"
+import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, type Session, type WebContents } from "electron"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { loggedAddress } from "./security-redaction"
 import { getStore, removeStoreFile } from "./store"
-import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_IDS_KEY } from "./store-keys"
+import { ALONGSIDE_KEY, PINCH_ZOOM_ENABLED_KEY, WINDOW_DESIGN_KEY, WINDOW_IDS_KEY } from "./store-keys"
 import { readAlongside, reopenedBounds, type AlongsideStore } from "./alongside"
 import { createUnresponsiveSampler } from "./unresponsive"
+import { createWindowMaterials, readDesign } from "./window-material"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
+import { SURFACE_PREFERENCES, surfacePage, type Surface } from "./app-surface"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -51,9 +53,13 @@ let relaunchHandler = () => {
   app.relaunch()
   app.exit(0)
 }
+/** Main windows on Windows: the only ones made with a title bar overlay. */
+const overlaid = new WeakSet<BrowserWindow>()
 const titlebarThemes = new WeakMap<BrowserWindow, Partial<TitlebarTheme>>()
 const pinchZoomEnabled = new WeakMap<BrowserWindow, boolean>()
 const windowIDs = new WeakMap<BrowserWindow, string>()
+// The app's second copies (app-surface.ts), by web contents. They are Vector's own pages, but no main window.
+const surfaces = new Set<number>()
 const permissionSessions = new WeakSet<Session>()
 const registry = createWindowRegistry<BrowserWindow>({
   read: () => getStore().get(WINDOW_IDS_KEY),
@@ -63,7 +69,21 @@ const registry = createWindowRegistry<BrowserWindow>({
     removeStoreFile(windowDataFile(id))
   },
 })
+const materials = createWindowMaterials({
+  system: () => ({
+    reducedTransparency: nativeTheme.prefersReducedTransparency,
+    highContrast: nativeTheme.shouldUseHighContrastColors,
+    // Windows alone has forced colours; elsewhere Electron does not say.
+    forcedColors: process.platform === "win32" ? nativeTheme.inForcedColorsMode : false,
+  }),
+  dark: (win) => ((win && titlebarThemes.get(win)?.mode) ?? tone()) === "dark",
+  background: () => backgroundColor ?? defaultBackgroundColor(),
+  updateTitlebar: (win) => updateTitlebar(win),
+  read: () => getStore().get(WINDOW_DESIGN_KEY),
+  write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
+})
 const titlebarHeight = 40
+const signatureTitlebarHeight = 44
 const maxZoomLevel = 10
 const minZoomLevel = 0.2
 
@@ -71,7 +91,11 @@ export function setRelaunchHandler(handler: () => void) {
   relaunchHandler = handler
 }
 
+const leaving = { now: false }
+export const isAppQuitting = () => leaving.now
+
 export function setAppQuitting(quitting = true) {
+  leaving.now = quitting
   registry.setQuitting(quitting)
 }
 
@@ -79,7 +103,19 @@ export function setBackgroundColor(color: string) {
   backgroundColor = color
   BrowserWindow.getAllWindows()
     .filter((win) => !isComputerOverlay(win))
-    .forEach((win) => win.setBackgroundColor(color))
+    .forEach((win) => win.setBackgroundColor(materials.background(win) ?? color))
+}
+
+/** What a main window's own page says of its design; anyone else, and anything unreadable, is ignored. */
+export function setWindowDesign(contents: WebContents, value: unknown) {
+  const design = readDesign(value)
+  const win = getMainWindows().find((item) => item.webContents.id === contents.id)
+  if (design && win) materials.set(win, design)
+}
+
+/** The system says when its look changes; a window that gets focus asks again, since not every change is said. */
+export function watchSystemLook() {
+  nativeTheme.on("updated", materials.refreshAll)
 }
 
 export function getBackgroundColor(): string | undefined {
@@ -103,8 +139,14 @@ function defaultBackgroundColor() {
   return vectorModernBackground[tone()]
 }
 
-function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1) {
+function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1, signature = false) {
   const mode = theme.mode ?? tone()
+  if (signature)
+    return {
+      color: "#00000000",
+      symbolColor: mode === "dark" ? "#ECEBEF" : "#1C1B21",
+      height: Math.max(signatureTitlebarHeight, Math.round(signatureTitlebarHeight * zoom)),
+    }
   return {
     color: "#00000000",
     symbolColor: mode === "dark" ? "white" : "black",
@@ -115,11 +157,13 @@ function overlay(theme: Partial<TitlebarTheme> = {}, zoom = 1) {
 export function setTitlebar(win: BrowserWindow, theme: Partial<TitlebarTheme> = {}) {
   titlebarThemes.set(win, theme)
   updateTitlebar(win)
+  materials.refresh(win)
 }
 
 export function updateTitlebar(win: BrowserWindow) {
-  if (process.platform !== "win32") return
-  win.setTitleBarOverlay(overlay(titlebarThemes.get(win), win.webContents.getZoomFactor()))
+  // Windows throws for a window made without an overlay, as the browser's own window is.
+  if (process.platform !== "win32" || !overlaid.has(win)) return
+  win.setTitleBarOverlay(overlay(titlebarThemes.get(win), win.webContents.getZoomFactor(), materials.signature(win)))
 }
 
 export function setPinchZoomEnabled(enabled: boolean) {
@@ -150,7 +194,8 @@ export function getWindowID(win: BrowserWindow) {
 
 export function getLastFocusedWindow() {
   const focused = BrowserWindow.getFocusedWindow()
-  if (focused && !isComputerOverlay(focused)) return focused
+  // The browser's own window takes no menu command and no vector:// link: the main window behind it does.
+  if (focused && !isComputerOverlay(focused) && !surfaces.has(focused.webContents.id)) return focused
   const win = registry.lastFocused()
   if (!win || win.isDestroyed()) return null
   return win
@@ -209,7 +254,9 @@ export function createMainWindow(id: string = randomUUID()) {
   )
   const bounds = before ?? state
   const mode = tone()
+  const look = materials.opening()
   const win = new BrowserWindow({
+    ...look.options,
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
@@ -218,18 +265,12 @@ export function createMainWindow(id: string = randomUUID()) {
     autoHideMenuBar: true,
     title: "Vector",
     icon: iconPath(),
-    backgroundColor: backgroundColor ?? defaultBackgroundColor(),
-    ...(process.platform === "darwin"
-      ? {
-          titleBarStyle: "hidden" as const,
-          trafficLightPosition: { x: 12, y: 14 },
-        }
-      : {}),
+    ...(process.platform === "darwin" ? { titleBarStyle: "hidden" as const } : {}),
     ...(process.platform === "win32"
       ? {
           frame: false,
           titleBarStyle: "hidden" as const,
-          titleBarOverlay: overlay({ mode }),
+          titleBarOverlay: overlay({ mode }, 1, look.design.signature),
         }
       : {}),
     webPreferences: {
@@ -240,14 +281,10 @@ export function createMainWindow(id: string = randomUUID()) {
     },
   })
 
+  if (process.platform === "win32") overlaid.add(win)
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
-  win.webContents.on("will-navigate", (event, url) => {
-    if (isTrustedRendererUrl(url)) return
-    event.preventDefault()
-    writeLog("window", "blocked renderer navigation", { url: loggedAddress(url) }, "warn")
-  })
+  keepOnRenderer(win.webContents)
 
   win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
     const { responseHeaders = {} } = details
@@ -263,6 +300,8 @@ export function createMainWindow(id: string = randomUUID()) {
     alongsideStore.write(id, undefined)
   }
   registerWindow(win, id)
+  // Before the timer below: a page that is still silent when the window shows by itself must not leave it see-through.
+  materials.follow(win, look)
   wireZoom(win)
 
   const showWindow = () => {
@@ -283,6 +322,47 @@ export function createMainWindow(id: string = randomUUID()) {
   return win
 }
 
+/** A window of its own for one task's browser. It is not a main window: it is never restored and keeps Vector open for nothing. */
+export function createBrowserWindow(route: string) {
+  const win = new BrowserWindow({
+    width: 1100,
+    height: 800,
+    minWidth: 420,
+    minHeight: 320,
+    show: false,
+    autoHideMenuBar: true,
+    title: "Vector",
+    icon: iconPath(),
+    backgroundColor: backgroundColor ?? defaultBackgroundColor(),
+    webPreferences: SURFACE_PREFERENCES,
+  })
+  wireWindowRecovery(win, "browser")
+  wireZoom(win)
+  win.once("ready-to-show", () => win.show())
+  // It closes after the main window it was opened from, so it can be the last one.
+  win.once("closed", () => lastWindow(win))
+  loadSurface(win.webContents, "browser", route)
+  return win
+}
+
+/** Loads a second copy of the app that shows one part of one session, guarded as a main window's page is. */
+export function loadSurface(contents: WebContents, surface: Surface, route: string) {
+  const id = contents.id
+  surfaces.add(id)
+  contents.once("destroyed", () => surfaces.delete(id))
+  keepOnRenderer(contents)
+  void contents.loadURL(rendererPage(surfacePage(surface, route)))
+}
+
+function keepOnRenderer(contents: WebContents) {
+  contents.setWindowOpenHandler(() => ({ action: "deny" }))
+  contents.on("will-navigate", (event, url) => {
+    if (isTrustedRendererUrl(url)) return
+    event.preventDefault()
+    writeLog("window", "blocked renderer navigation", { url: loggedAddress(url) }, "warn")
+  })
+}
+
 function registerWindow(win: BrowserWindow, id: string) {
   windowIDs.set(win, id)
   registry.register(id, win)
@@ -290,19 +370,23 @@ function registerWindow(win: BrowserWindow, id: string) {
   win.on("focus", () => registry.focused(id))
   // Windows never emits before-quit on OS shutdown/logoff, but each window
   // gets session-end before it closes; flag the quit so ids stay persisted.
-  win.on("session-end", () => registry.setQuitting())
+  win.on("session-end", () => setAppQuitting())
   win.on("close", () => {
     writeLog("window", "main window closing", { id })
   })
   win.on("closed", () => {
     writeLog("window", "main window closed", { id })
     registry.closed(id)
-    // Electron sends window-all-closed only once no window at all is left. A hidden helper window (the research
-    // browsers' host, a cloud browser check) must not keep Vector open behind the user's back, so the last main window
-    // closing with only hidden windows left counts as every window closed.
-    const other = BrowserWindow.getAllWindows().filter((item) => item !== win && !item.isDestroyed())
-    if (shouldEmitWindowAllClosed(registry.count(), other)) app.emit("window-all-closed")
+    lastWindow(win)
   })
+}
+
+// Electron sends window-all-closed only once no window at all is left. A hidden helper window (the research browsers'
+// host, a cloud browser check) must not keep Vector open behind the user's back, so the last window the user sees
+// closing with only hidden windows left counts as every window closed.
+function lastWindow(win: BrowserWindow) {
+  const other = BrowserWindow.getAllWindows().filter((item) => item !== win && !item.isDestroyed())
+  if (shouldEmitWindowAllClosed(registry.count(), other)) app.emit("window-all-closed")
 }
 
 function windowStateFile(id: string) {
@@ -356,14 +440,13 @@ export function registerRendererProtocol() {
 }
 
 function loadWindow(win: BrowserWindow, html: string) {
-  const devUrl = process.env.ELECTRON_RENDERER_URL
-  if (devUrl) {
-    const url = new URL(html, devUrl)
-    void win.loadURL(url.toString())
-    return
-  }
+  void win.loadURL(rendererPage(html))
+}
 
-  void win.loadURL(`${rendererProtocol}://${rendererHost}/${html}`)
+function rendererPage(html: string) {
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  if (devUrl) return new URL(html, devUrl).toString()
+  return `${rendererProtocol}://${rendererHost}/${html}`
 }
 
 function wireWindowRecovery(win: BrowserWindow, name: string) {
@@ -509,7 +592,7 @@ function allowRendererPermissions(win: BrowserWindow) {
 }
 
 function isMainWebContents(id: number) {
-  return getMainWindows().some((win) => win.webContents.id === id)
+  return surfaces.has(id) || getMainWindows().some((win) => win.webContents.id === id)
 }
 
 export function isTrustedRendererUrl(value?: string) {

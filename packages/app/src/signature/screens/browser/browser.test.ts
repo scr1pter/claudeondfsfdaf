@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test"
 import type { Message, Part, ToolPart, ToolState } from "@vectordevai/sdk/v2"
 import type { BrowserAgentTab } from "@/features/browser-agent/types"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
-import { devServers, packageManager, portOf } from "./dev-servers"
+import { devServers, elsewhereOf, packageManager, portOf } from "./dev-servers"
 import { browserSteps, currentTurn, shortAddress, stepTime, typingNow, type BrowserTurn } from "./steps"
 
 const START = 1_000_000
@@ -37,7 +37,11 @@ const done = (
 const running = (id: string, input: Record<string, unknown>) =>
   tool(id, { status: "running", input, time: { start: START } })
 const turn = (...tools: ToolPart[]): BrowserTurn => ({ start: START, tools })
-const LOOKED = done("look", { action: "observe" }, { output: 'Controls (click takes the ref):\nref_4 button "Max"\nref_7 searchbox (search) "Search docs"' })
+const LOOKED = done(
+  "look",
+  { action: "observe" },
+  { output: 'Controls (click takes the ref):\nref_4 button "Max"\nref_7 searchbox (search) "Search docs"' },
+)
 
 describe("who is using the browser", () => {
   const facts = { hasPage: true, working: false, onBrowser: false, asking: false, takenOver: false, handedOff: false }
@@ -69,7 +73,13 @@ describe("who is using the browser", () => {
 })
 
 describe("tabs and the address", () => {
-  const tab = (id: string, url: string, active = false): BrowserAgentTab => ({ id, url, title: "", active, loading: false })
+  const tab = (id: string, url: string, active = false): BrowserAgentTab => ({
+    id,
+    url,
+    title: "",
+    active,
+    loading: false,
+  })
   const page = { title: "Docs", loading: false }
 
   test("the title carries the host, and a page with no title is its host", () => {
@@ -78,7 +88,9 @@ describe("tabs and the address", () => {
   })
 
   test("a tab with no page is not a page", () => {
-    expect(pages([tab("a", ""), tab("b", "about:blank"), tab("c", "http://localhost:1/")]).map((item) => item.id)).toEqual(["c"])
+    expect(
+      pages([tab("a", ""), tab("b", "about:blank"), tab("c", "http://localhost:1/")]).map((item) => item.id),
+    ).toEqual(["c"])
   })
 
   test("a page event moves the front tab on, or brings the tab that has its address to the front", () => {
@@ -96,6 +108,25 @@ describe("tabs and the address", () => {
     expect(switched[1]?.title).toBe("Docs")
   })
 
+  test("a page event that names its tab is that tab's, also one the panel does not know yet", () => {
+    const tabs = [tab("a", "http://localhost:1/", true), tab("b", "http://localhost:1/")]
+    expect(applyPage(tabs, { id: "b", url: "http://localhost:1/", ...page }).map((item) => item.active)).toEqual([
+      false,
+      true,
+    ])
+    const opened = applyPage(tabs, { id: "c", url: "", ...page })
+    expect(opened.map((item) => [item.id, item.url, item.active])).toEqual([
+      ["a", "http://localhost:1/", false],
+      ["b", "http://localhost:1/", false],
+      ["c", "", true],
+    ])
+    // The address the user entered stays while its page has none yet.
+    const entered = applyPage([], { url: "http://localhost:1/", ...page })
+    const named = applyPage(entered, { id: "a", url: "", ...page })
+    expect(named.map((item) => [item.id, item.url])).toEqual([["a", "http://localhost:1/"]])
+    expect(applyPage(named, { id: "a", url: "", ...page })[0]!.url).toBe("http://localhost:1/")
+  })
+
   test("the address splits into host and path, and only this computer is local", () => {
     expect(addressParts("https://vectordev.ai/docs/browser?q=1")).toEqual({
       host: "vectordev.ai",
@@ -103,14 +134,25 @@ describe("tabs and the address", () => {
       secure: true,
       local: false,
     })
-    expect(addressParts("http://localhost:4321/")).toEqual({ host: "localhost:4321", path: "", secure: false, local: true })
+    expect(addressParts("http://localhost:4321/")).toEqual({
+      host: "localhost:4321",
+      path: "",
+      secure: false,
+      local: true,
+    })
     expect(addressParts("http://localhost.evil.test/").local).toBe(false)
   })
 })
 
 describe("steps", () => {
   test("a click and a field read by the name Vector saw, not by its handle", () => {
-    const steps = browserSteps(turn(LOOKED, done("c", { action: "click", ref: "ref_4" }), done("t", { action: "type", ref: "ref_7", text: "x" })))
+    const steps = browserSteps(
+      turn(
+        LOOKED,
+        done("c", { action: "click", ref: "ref_4" }),
+        done("t", { action: "type", ref: "ref_7", text: "x" }),
+      ),
+    )
     expect(steps.map((step) => step.target)).toEqual(["", "“Max”", "“Search docs”"])
   })
 
@@ -120,7 +162,12 @@ describe("steps", () => {
         done("a", { action: "open_url", url: "http://localhost:4321/" }, { url: "http://localhost:4321/" }),
         done("b", { action: "click", selector: "#pay" }, { title: "Not done" }),
         done("e", { action: "screenshot" }, { title: "No screenshot" }),
-        tool("c", { status: "error", input: { action: "click" }, error: "aborted", time: { start: START, end: START } }),
+        tool("c", {
+          status: "error",
+          input: { action: "click" },
+          error: "aborted",
+          time: { start: START, end: START },
+        }),
         running("d", { action: "open_tab", url: "https://vectordev.ai/" }),
       ),
       "call_d",
@@ -165,7 +212,13 @@ describe("the turn", () => {
     agent: "build",
     model: { providerID: "p", modelID: "m" },
   })
-  const says = (id: string, text: string): Part => ({ id: `${id}_t`, sessionID: "ses", messageID: id, type: "text", text })
+  const says = (id: string, text: string): Part => ({
+    id: `${id}_t`,
+    sessionID: "ses",
+    messageID: id,
+    type: "text",
+    text,
+  })
   const parts: Record<string, Part[]> = {
     u1: [says("u1", "First")],
     c1: [done("old", { action: "screenshot" })],
@@ -209,7 +262,9 @@ describe("dev servers", () => {
       { name: "vector-web", script: "dev", port: 4321 },
     ])
     expect(
-      devServers('{"name":"x","scripts":{"dev":"vite","dev:docs":"vitepress dev --port 5180","start":"vite"}}').map((item) => item.name),
+      devServers('{"name":"x","scripts":{"dev":"vite","dev:docs":"vitepress dev --port 5180","start":"vite"}}').map(
+        (item) => item.name,
+      ),
     ).toEqual(["dev", "dev:docs"])
     expect(devServers("")).toEqual([])
     expect(devServers("not json")).toEqual([])
@@ -221,4 +276,14 @@ describe("dev servers", () => {
     // Never a word from the file that is not a package manager.
     expect(packageManager('{"packageManager":"rm@1"}', [])).toBe("npm")
   })
+})
+
+test("a server elsewhere is told apart from the same folder here, and this computer's own are here", () => {
+  const http = { url: "https://studio.test:4096" }
+  expect(elsewhereOf({ type: "http", http })?.name).toBe("studio.test:4096")
+  expect(elsewhereOf({ type: "http", http })?.key).not.toBe(
+    elsewhereOf({ type: "http", http: { url: "https://other.test:4096" } })?.key,
+  )
+  expect(elsewhereOf({ type: "http", http: { url: "http://localhost:4096" } })).toBeUndefined()
+  expect(elsewhereOf({ type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } })).toBeUndefined()
 })

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { LAUNCH_TEXT, startLaunchScreen, type LaunchApi, type LaunchWindow } from "./launch-host"
 import { LAUNCH_TIMINGS } from "./launch-state"
+import { SIGNATURE_MIRROR_KEY } from "@/signature/flag"
 
 const markup = readFileSync(new URL("./launch-screen.html", import.meta.url), "utf8")
 const win = window as unknown as LaunchWindow
@@ -88,6 +89,20 @@ describe("launch host", () => {
     expect(html.style.getPropertyValue("--vector-launch-nav")).toBe("460px")
   })
 
+  test("the Signature shell's look: only when its switch was saved as on, and gone with the launch screen", () => {
+    for (const saved of [undefined, "0", "true"]) {
+      if (saved) localStorage.setItem(SIGNATURE_MIRROR_KEY, saved)
+      start().dispose()
+      expect(html.hasAttribute("data-vector-launch-look")).toBe(false)
+    }
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    allReady(start())
+    expect(html.getAttribute("data-vector-launch-look")).toBe("signature")
+    clock.advance(LAUNCH_TIMINGS.EXIT_MS + LAUNCH_TIMINGS.REMOVE_SLACK_MS)
+    expect(overlay()).toBeNull()
+    expect(html.hasAttribute("data-vector-launch-look")).toBe(false)
+  })
+
   test("reveals on the web once everything is ready, stops taking input, then removes itself", () => {
     const done = mock(() => {})
     window.addEventListener("vector:launch-done", done)
@@ -156,8 +171,10 @@ describe("launch host", () => {
     expect(document.activeElement).toBe(reload)
     expect(restart.hidden).toBe(true)
 
+    expect(node.hasAttribute("data-left")).toBe(false)
     allReady(api)
     expect(api.phase()).toBe("revealing")
+    expect(node.getAttribute("data-left")).toBe("failed")
     clock.advance(1_000)
     expect(overlay()).toBeNull()
   })

@@ -1,5 +1,5 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
-import type { AsyncStorage, SyncStorage } from "@solid-primitives/storage"
+import type { AsyncStorage, PersistenceSyncAPI, SyncStorage } from "@solid-primitives/storage"
 import type { Accessor } from "solid-js"
 import type { DesktopMenuAction } from "../desktop-menu"
 import type { ServerConnection } from "./server"
@@ -81,6 +81,15 @@ export type RemotePlatform = {
   /** Whether a phone started a session's turn or the review that raised this ask. */
   isPhoneTurn(sessionIDs: string[], review?: RemoteReviewAsk): Promise<boolean>
   onChange(callback: (status: RemoteStatus) => void): () => void
+}
+
+/** What the desktop window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+
+export type WindowMaterialPlatform = {
+  /** Says what the page wants. The answer comes through `onChange`, and again whenever the window changes by itself. */
+  set(design: { signature: boolean; translucent: boolean }): Promise<void>
+  onChange(callback: (material: WindowMaterial) => void): () => void
 }
 
 export type EverywherePreferencesPlatform = {
@@ -216,6 +225,8 @@ export type HostedPlatform = {
   >
   /** Opens the session's live view in its own sandboxed window: watch, or control during a take-over. */
   liveView(input: { id: string; mode: "view" | "control" }): Promise<HostedActionResultLike>
+  /** Closes that window if it can type on the computer. Whether one was closed. Older desktops have none. */
+  endControl?(id: string): Promise<boolean>
   /** The live screen beside the chat; a shell without it opens the window. */
   pane?: HostedPanePlatform
   /**
@@ -285,6 +296,12 @@ type PlatformBase = {
   /** Stable platform window identity for window-scoped persistence */
   windowID?: string
 
+  /** This copy of the app shows one part of a session: the browser in its own window, or the chat over the page. */
+  surface?: "browser" | "chat"
+
+  /** Keeps a saved store the same in the main window and in a second copy of the app (desktop only). */
+  syncStore?: (storage: string | undefined, key: string) => PersistenceSyncAPI | undefined
+
   /** Application-global desktop updater */
   updater?: UpdaterPlatform
 
@@ -347,6 +364,9 @@ type PlatformBase = {
 
   /** Parse markdown to HTML using native parser (desktop only, returns unprocessed code blocks) */
   parseMarkdown?(markdown: string): Promise<string>
+
+  /** The system's own material behind the sidebar (desktop only; the main window). */
+  windowMaterial?: WindowMaterialPlatform
 
   /** Webview zoom level (desktop only) */
   webviewZoom?: Accessor<number>

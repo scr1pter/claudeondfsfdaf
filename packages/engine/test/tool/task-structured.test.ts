@@ -756,58 +756,60 @@ const isTitle = (body: Record<string, unknown>) =>
   JSON.stringify(body).includes("Generate a title for this conversation")
 
 describe("task output_schema in the run loop", () => {
-  loop.instance(
-    "the child's own StructuredOutput retry counts, and the parent reads checked JSON",
-    () =>
-      Effect.gen(function* () {
-        const { directory } = yield* TestInstance
-        const llm = yield* TestLLMServer
-        const fs = yield* FSUtil.Service
-        const file = path.join(directory, "vector.json")
-        yield* fs.writeWithDirs(file, JSON.stringify(loopConfig(llm.url)))
-        const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(directory, [file]))
-        yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
-        const prompt = yield* SessionPrompt.Service
-        const sessions = yield* Session.Service
-        const chat = yield* sessions.create({ title: "Routes" })
-        yield* llm.pushMatch(
-          (hit) => !isChild(hit) && !isTitle(hit.body),
-          reply().tool("task", {
-            description: "List routes",
-            prompt: BRIEF,
-            subagent_type: "general",
-            background: false,
-            output_schema: SCHEMA,
-          }),
-          reply().text("Listed the routes.").stop(),
-        )
-        yield* llm.pushMatch(
-          isChild,
-          reply().tool("StructuredOutput", { routes: "/health" }),
-          reply().tool("StructuredOutput", { routes: ["/health"] }),
-        )
-        yield* prompt.prompt({
-          sessionID: chat.id,
-          agent: "build",
-          model: mini,
-          parts: [{ type: "text", text: "list the HTTP routes the server registers" }],
-        })
-        const [child] = yield* sessions.children(chat.id)
-        const childHits = (yield* llm.hits).filter(isChild)
-        expect(childHits).toHaveLength(2)
-        // The child was offered the tool, and its invalid call was answered with the problem.
-        expect(JSON.stringify(childHits[0]!.body.tools)).toContain("StructuredOutput")
-        expect(JSON.stringify(childHits[1]!.body.messages)).toContain("Invalid structured output")
-        expect(SubagentLifecycle.read(child!)?.structured).toMatchObject({ attempts: 2, valid: true })
-        const parent = yield* sessions.messages({ sessionID: chat.id })
-        const call = parent
-          .flatMap((message) => message.parts)
-          .find((part) => part.type === "tool" && part.tool === "task")
-        expect(call?.type === "tool" && call.state.status === "completed" ? call.state.output : "").toContain(
-          '<task_result format="json">\n{"routes":["/health"]}\n</task_result>',
-        )
-      }),
-    { git: true },
-    90_000,
-  )
+  // The review agent is read-only: its own rules deny every tool they do not list, StructuredOutput among them.
+  for (const agent of ["general", "review"])
+    loop.instance(
+      `a ${agent} child's own StructuredOutput retry counts, and the parent reads checked JSON`,
+      () =>
+        Effect.gen(function* () {
+          const { directory } = yield* TestInstance
+          const llm = yield* TestLLMServer
+          const fs = yield* FSUtil.Service
+          const file = path.join(directory, "vector.json")
+          yield* fs.writeWithDirs(file, JSON.stringify(loopConfig(llm.url)))
+          const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(directory, [file]))
+          yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
+          const prompt = yield* SessionPrompt.Service
+          const sessions = yield* Session.Service
+          const chat = yield* sessions.create({ title: "Routes" })
+          yield* llm.pushMatch(
+            (hit) => !isChild(hit) && !isTitle(hit.body),
+            reply().tool("task", {
+              description: "List routes",
+              prompt: BRIEF,
+              subagent_type: agent,
+              background: false,
+              output_schema: SCHEMA,
+            }),
+            reply().text("Listed the routes.").stop(),
+          )
+          yield* llm.pushMatch(
+            isChild,
+            reply().tool("StructuredOutput", { routes: "/health" }),
+            reply().tool("StructuredOutput", { routes: ["/health"] }),
+          )
+          yield* prompt.prompt({
+            sessionID: chat.id,
+            agent: "build",
+            model: mini,
+            parts: [{ type: "text", text: "list the HTTP routes the server registers" }],
+          })
+          const [child] = yield* sessions.children(chat.id)
+          const childHits = (yield* llm.hits).filter(isChild)
+          expect(childHits).toHaveLength(2)
+          // The child was offered the tool, and its invalid call was answered with the problem.
+          expect(JSON.stringify(childHits[0]!.body.tools)).toContain("StructuredOutput")
+          expect(JSON.stringify(childHits[1]!.body.messages)).toContain("Invalid structured output")
+          expect(SubagentLifecycle.read(child!)?.structured).toMatchObject({ attempts: 2, valid: true })
+          const parent = yield* sessions.messages({ sessionID: chat.id })
+          const call = parent
+            .flatMap((message) => message.parts)
+            .find((part) => part.type === "tool" && part.tool === "task")
+          expect(call?.type === "tool" && call.state.status === "completed" ? call.state.output : "").toContain(
+            '<task_result format="json">\n{"routes":["/health"]}\n</task_result>',
+          )
+        }),
+      { git: true },
+      90_000,
+    )
 })

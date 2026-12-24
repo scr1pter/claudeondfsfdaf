@@ -1,7 +1,8 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
-import { test as base, expect, type Locator, type Page, type Request } from "@playwright/test"
+import { settingsAt, signature } from "../utils/app"
+import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
 import { lastUserText, type Hit, type Reply } from "./model-server"
 
@@ -295,36 +296,79 @@ export function newProject(name: string) {
   return createProject(harness().root, name)
 }
 
+// The new design has no Home of its own: "/" is an empty session with the choice of a repository.
+const newHome = (page: Page) => page.locator("[data-vxs-new-session]")
+
 export async function openHome(page: Page) {
   await page.goto("/")
-  await expect(page.locator("[data-vector-home]")).toBeVisible()
+  await expect(page.locator("[data-vector-home]").or(newHome(page))).toBeVisible()
 }
 
-/** Opens a project the way a user does: Home, Add repository, type its `~/` path, pick it. */
-export async function openProject(page: Page, directory = harness().project) {
+/**
+ * Opens a repository the way a user does: Home, Add repository (or Open a folder…), type its `~/` path, pick it. With
+ * `settle: false` it does not wait for the engine to have read the repository, as a user in a hurry does not either.
+ */
+export async function openProject(page: Page, directory = harness().project, input = { settle: true }) {
   await openHome(page)
-  await page.getByRole("button", { name: "Add repository" }).click()
+  const engine = engineRequests(page)
+  // The first-run card of the new design offers the folder too.
+  await page
+    .getByRole("button", { name: "Add repository" })
+    .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }).first())
+    .click()
   const dialog = page.getByRole("dialog", { name: "Open repository" })
   const relative = path.relative(path.join(harness().root, "home"), directory)
   await dialog.getByPlaceholder("Search folders").fill(`~/${relative}`)
   // A folder row reads as its parent path, then its name, then a slash: "~/projects/ acceptance /".
   const row = new RegExp(`^~/${escape(path.dirname(relative))}/\\s*${escape(path.basename(relative))}\\s*/$`)
   await dialog.getByRole("button", { name: row }).click()
-  await expect(page.getByRole("heading", { name: "Give Vector one concrete outcome." })).toBeVisible()
+  await expect(
+    page
+      .getByRole("heading", { name: "Give Vector one concrete outcome." })
+      .or(newHome(page).getByRole("button", { name: `Repository: ${path.basename(relative)}`, exact: true })),
+  ).toBeVisible()
+  // The new design has the message box on this same page, and sends once the repository's agents and models are read.
+  if (input.settle && (await newHome(page).isVisible())) await engine.settled()
 }
 
 /** From an opened project's Home, a new session's empty composer. */
 export async function newSession(page: Page) {
-  await page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" }).click()
+  const button = page.getByRole("region", { name: "Recent sessions" }).getByRole("button", { name: "New session" })
+  // Either shows a moment after Settings closes.
+  await expect(newHome(page).or(button).first()).toBeVisible()
+  if (!(await newHome(page).isVisible())) await button.click()
   await expect(composer(page)).toBeVisible()
 }
 
 export function composer(page: Page) {
-  return page.getByRole("textbox", { name: /^Ask anything/ })
+  return page.getByRole("textbox", { name: /^(Ask anything|Message Vector)/ })
+}
+
+/** The composer as a shell. Its name says so in the old design; in the new one its hint does, and the name stays. */
+export function terminal(page: Page) {
+  return page
+    .getByRole("textbox", { name: /^Run a terminal command/ })
+    .or(composer(page).and(page.locator('[aria-placeholder^="Run a terminal command"]')))
 }
 
 export function transcript(page: Page) {
   return page.getByRole("region", { name: "scrollable content" })
+}
+
+/**
+ * Picks a mode from the message box's Mode menu and waits until its button names it. A new conversation starts in
+ * Manual, where Vector asks before every edit and command; a spec whose agent works by itself picks Full access.
+ */
+export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access") {
+  const trigger = page.locator('[data-action="prompt-mode"]').filter({ visible: true })
+  await trigger.click()
+  // Buttons in today's menu, radio rows in the new design's.
+  await page
+    .getByRole("group", { name: "Mode" })
+    .getByRole("button", { name: new RegExp(`^${mode}`) })
+    .or(page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }))
+    .click()
+  await expect(trigger).toHaveText(mode)
 }
 
 /** Types into the composer and sends with Enter, then waits for the message to show in the transcript. */
@@ -351,9 +395,17 @@ export async function waitForReply(page: Page, text: string | RegExp) {
   await waitForIdle(page)
 }
 
+/** The closed row of a tool call that failed: the old design says "Failed", the new one what went wrong. */
+export async function failedTool(within: Locator, tool: string, error: string) {
+  return within.getByRole("button", { name: `${tool} ${(await signature(within.page())) ? error : "Failed"}` })
+}
+
 /** Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. */
 export async function waitForIdle(page: Page) {
-  await expect(page.locator("[data-vector-session-status]").first()).toHaveAttribute("data-status", "ready")
+  await expect(page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()).toHaveAttribute(
+    "data-status",
+    "ready",
+  )
 }
 
 /**
@@ -361,7 +413,7 @@ export async function waitForIdle(page: Page) {
  * for the project's folder until it restarts, so a spec that answers it works in a project of its own (`newProject`).
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
-  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+  const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
   await expect(dock).toBeVisible()
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
   await dock.getByRole("button", { name: label, exact: true }).click()
@@ -400,15 +452,121 @@ export function engineRequests(page: Page) {
   }
 }
 
-/** Opens Settings from the page's Settings button, then `tab` when given; returns the Settings dialog. */
+// The pages of the new design's Settings whose title is not their name in the list.
+const TITLES: Record<string, string> = {
+  Accessibility: "Readable by default",
+  Agents: "Subagents and subagent specialists",
+  "Default models": "Models",
+  Notifications: "Alerts",
+  "Providers & keys": "Providers",
+}
+
+/** The title over a page of the new design's Settings, by the page's name in the list. */
+export function settingsTitle(name: string) {
+  return TITLES[name] ?? name
+}
+
+/** Opens Settings from the page's Settings button, then `tab` when given; returns Settings (utils/app.ts). */
 export async function openSettings(page: Page, tab?: string): Promise<Locator> {
   await page.getByRole("button", { name: "Settings", exact: true }).first().click()
-  const settings = page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })
+  await settingsAt(page, tab)
+  const dialog = page.getByRole("dialog").filter({ has: page.getByLabel("Settings categories") })
+  const place = page.locator('[data-vxs-settings="root"]')
+  // The new design still opens today's dialog for a page it does not have yet.
+  const today = await page.locator(".settings-v2-workspace").isVisible()
+  const settings = today ? dialog : place
   await expect(settings).toBeVisible()
   if (!tab) return settings
-  await settings.getByRole("tab", { name: tab, exact: true }).click()
-  await expect(settings.getByRole("tabpanel", { name: tab })).toBeVisible()
+  await expect(
+    today
+      ? dialog.getByRole("tabpanel", { name: tab })
+      : place.getByRole("heading", { level: 1, name: settingsTitle(tab), exact: true }),
+  ).toBeVisible()
   return settings
+}
+
+/** Closes Settings with Escape. */
+export async function escapeSettings(page: Page) {
+  await page.keyboard.press("Escape")
+  await expect(page.locator('.settings-v2-workspace, [data-vxs-settings="root"]')).toHaveCount(0)
+}
+
+/** The open page of Settings, by its name: a tab's panel in the old design, what is beside the list in the new one. */
+export function settingsPanel(settings: Locator, name: string) {
+  const title = settings.page().getByRole("heading", { level: 1, name: settingsTitle(name), exact: true })
+  return settings
+    .getByRole("tabpanel", { name, exact: true })
+    .or(settings.locator('[data-vxs-settings="content"]').filter({ has: title }))
+}
+
+/** A Settings row by its exact title. */
+export function settingsRow(scope: Locator, title: string) {
+  const name = { hasText: new RegExp(`^${escape(title)}$`) }
+  return scope
+    .locator(".settings-v2-row-modern")
+    .filter({ has: scope.page().locator(".settings-v2-row-title", name) })
+    .or(
+      scope
+        .locator('[data-vxs-settings="row"]')
+        .filter({ has: scope.page().locator('[data-part="text"] > [data-part="title"]', name) }),
+    )
+}
+
+/** A Settings switch row's switch, by the row's title. */
+export function settingsSwitch(scope: Locator, title: string) {
+  return settingsRow(scope, title).getByRole("switch")
+}
+
+/** Turns a Settings switch row on or off the way a user clicks its switch, and checks it moved. */
+export async function setSwitch(scope: Locator, title: string, on: boolean) {
+  const row = settingsRow(scope, title)
+  await expect(row).toBeVisible()
+  const input = row.getByRole("switch")
+  if ((await input.isChecked()) !== on) {
+    await row.locator('[data-slot="switch-control"], [data-component="vxs-switch"] [data-slot="control"]').click()
+  }
+  if (on) await expect(input).toBeChecked()
+  else await expect(input).not.toBeChecked()
+}
+
+/** Clicks a switch of Settings, found by its own name, where a user does, on its track, and checks it moved. */
+export async function flip(settings: Locator, name: string, on: boolean) {
+  const input = settings.getByRole("switch", { name, exact: true })
+  await settings
+    .locator('[data-component="switch"], [data-component="vxs-switch"]')
+    .filter({ has: settings.page().getByRole("switch", { name, exact: true }) })
+    .locator('[data-slot="switch-control"], [data-slot="control"]')
+    .click()
+  if (on) await expect(input).toBeChecked()
+  else await expect(input).not.toBeChecked()
+}
+
+/** Picks an option in a Settings select row: opens its list, clicks the option, checks the row shows it. */
+export async function pickOption(scope: Locator, title: string, option: string) {
+  const row = settingsRow(scope, title)
+  await row.getByRole("button").click()
+  const list = scope.page()
+  const item = list
+    .getByRole("option", { name: option, exact: true })
+    // In the new design a choice's name can end with a note, such as where a shell is.
+    .or(list.getByRole("menuitemradio").filter({ has: list.getByText(option, { exact: true }) }))
+  await expect(item, `the "${title}" list shows "${option}"`).toBeVisible()
+  await item.click()
+  await expect(row.getByRole("button")).toContainText(option)
+}
+
+/** The value a Settings select row shows. */
+export function selectValue(scope: Locator, title: string) {
+  return settingsRow(scope, title).locator(
+    '[data-slot="select-v2-value"], [data-vxs-settings="select"] [data-part="value"]',
+  )
+}
+
+/** A choice of the agent launcher that is taken: a pressed button in the old design, a picked radio in the new one. */
+export function chosen(launcher: Locator, name: string | RegExp) {
+  return launcher
+    .getByRole("button", { name, pressed: true, exact: true })
+    .or(launcher.getByRole("radio", { name, checked: true, exact: true }))
 }
 
 function escape(value: string) {

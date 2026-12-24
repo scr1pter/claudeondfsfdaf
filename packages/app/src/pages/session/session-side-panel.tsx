@@ -1,4 +1,5 @@
-import { OPEN_PREVIEW } from "@/features/browser-agent/activity"
+import { useLocation } from "@solidjs/router"
+import { OPEN_PREVIEW, previewAddress } from "@/features/browser-agent/activity"
 import {
   For,
   Match,
@@ -16,7 +17,7 @@ import {
   untrack,
   type JSX,
 } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createStore, produce, reconcile } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import { agentColor, ATTRIBUTION_TTL_MS, resolveAgentColor } from "@/components/editor-attribution"
 import {
@@ -32,7 +33,9 @@ import {
   type AgentFollow,
   type ExternalActivityEntry,
   type FollowSource,
+  type FollowTarget,
 } from "@/pages/session/agent-follow"
+import { createFileSaver } from "@/pages/session/file-saver"
 import {
   MonacoCodeEditor,
   type InlineCompleteInput,
@@ -86,6 +89,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { IconButton } from "@vectordevai/ui/icon-button"
 import { Icon } from "@vectordevai/ui/icon"
 import { TooltipKeybind } from "@vectordevai/ui/tooltip"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { ResizeHandle } from "@vectordevai/ui/resize-handle"
 import { Mark } from "@vectordevai/ui/logo"
 import { DragDropProvider, DragDropSensors, DragOverlay, SortableProvider, closestCenter } from "@thisbeyond/solid-dnd"
@@ -94,6 +98,7 @@ import type { Message, Part, SnapshotFileDiff, VcsFileDiff } from "@vectordevai/
 import { Message as SessionMessage } from "@vectordevai/session-ui/message-part"
 import { ResearchSourcesTab } from "@/features/research/sources-tab"
 import { OPEN_SOURCES, researched, type OpenSources } from "@/features/research/research-model"
+import { escapeInPreview } from "@/features/preview-inspect/preview-inspect-model"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 
@@ -123,6 +128,7 @@ import {
   registerSessionPanels,
   shouldShowFileTree,
   type Sizing,
+  repositoryPath,
 } from "@/pages/session/helpers"
 import { setSessionHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -135,10 +141,18 @@ import {
   type EngineeringTimelineEvent,
 } from "@/utils/engineering-timeline"
 import { showToast } from "@/utils/toast"
+import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
+import { ESCAPE_FIRST } from "@/signature/frame/covers"
+import { AFTER_CLOSE, handFocus } from "@/signature/frame/hand-focus"
+import { registerEditorFiles } from "@/signature/screens/palette/session-files"
+import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
+import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
+import { openInBrowser } from "@/signature/screens/browser/open-link"
+import { usePlatform } from "@/context/platform"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
@@ -854,6 +868,8 @@ function splitPatchLines(value: string) {
   return normalized.split("\n")
 }
 
+/** How long after the last key or click in the code the user counts as writing there. */
+const WRITING_PAUSE_MS = 3_000
 const CODESPACE_CODE_PROBLEM_EXTENSIONS = new Set([
   "css",
   "html",
@@ -1889,7 +1905,6 @@ export function CodespaceWorkbench(props: {
   const [openFiles, setOpenFiles] = createSignal<string[]>([])
   const [drafts, setDrafts] = createStore<Record<string, string>>({})
   const [draftBases, setDraftBases] = createStore<Record<string, string>>({})
-  const [externalConflicts, setExternalConflicts] = createStore<Record<string, boolean>>({})
   const [inlineEditOpen, setInlineEditOpen] = createSignal(false)
   const [inlineEditInput, setInlineEditInput] = createSignal("")
   const [inlineEditRunning, setInlineEditRunning] = createSignal(false)
@@ -1930,6 +1945,8 @@ export function CodespaceWorkbench(props: {
     if (!path) return ""
     return drafts[path] ?? contents()
   })
+  /** An image, or text in another encoding: shown as it was read, and never saved. */
+  const notText = () => state()?.content !== undefined && state()?.content?.type !== "text"
   const dirty = createMemo(() => {
     const path = selectedPath()
     if (!path) return false
@@ -1956,6 +1973,7 @@ export function CodespaceWorkbench(props: {
   })
   const activeVariant = createMemo(() => local.model.variant.current())
   const activeAgentName = createMemo(() => local.agent.current()?.name ?? "build")
+  const signature = useSignature()
   const editorSessionID = createMemo(() => props.sessionId?.())
   const editorSessionStatus = createMemo(() => {
     const id = editorSessionID()
@@ -2098,6 +2116,9 @@ export function CodespaceWorkbench(props: {
     void file.load(path)
   }
 
+  // The search palette opens a picked file here instead of closing the editor for a file tab.
+  onCleanup(registerEditorFiles(openFile))
+
   // Live agent edits. The follow store (agent-follow.ts) reads the raw server
   // events: it opens the file an agent's running edit tool names, marks where
   // the change will land, and attributes the changed lines once file.edited
@@ -2121,8 +2142,38 @@ export function CodespaceWorkbench(props: {
   follow.setBuffer((path) => drafts[path])
   onCleanup(() => follow.setBuffer(undefined))
 
+  // Sessions share the checkout, so the store hears of other chats' edits as well. Signature goes only where this
+  // chat's session and its helpers are; an external agent is this editor's own.
+  const isOwnAgent = (sessionID: string) => {
+    if (!signature() || props.externalAgent) return true
+    const id = editorSessionID()
+    return id !== undefined && sessionLineage(sessionID, (child) => sync().session.get(child)?.parentID).includes(id)
+  }
+  /** Where this chat's agents are, when the last edit anywhere was another chat's. */
+  const ownCursor = createMemo(() =>
+    follow
+      .cursors()
+      .filter((cursor) => !cursor.scope && isOwnAgent(cursor.agentId))
+      .toSorted((a, b) => b.token - a.token)
+      .at(0),
+  )
+  const agentTarget = createMemo<FollowTarget | undefined>((last) => {
+    const target = follow.target()
+    if (!target || isOwnAgent(target.sessionID ?? target.agentId)) return target
+    if (last) return last
+    const cursor = ownCursor()
+    return (
+      cursor && { ...cursor, line: cursor.pending?.start ?? cursor.line, endLine: cursor.pending?.end ?? cursor.line }
+    )
+  })
+  const followedAgent = createMemo<ReturnType<typeof follow.following>>(() => {
+    const agent = follow.following()
+    if (!agent || isOwnAgent(agent.agentId)) return agent
+    const cursor = ownCursor()
+    return cursor && { ...cursor, name: cursor.agentName }
+  })
   const followingAgent = createMemo(() => {
-    const last = follow.following()
+    const last = followedAgent()
     if (last) return last
     if (props.externalAgent) return { name: props.externalAgent.label, color: agentColor(props.externalAgent.label) }
     const name = activeAgentName()
@@ -2143,27 +2194,70 @@ export function CodespaceWorkbench(props: {
   // The editor goes where the agent is. This also runs on mount, so opening
   // the Codespace mid-edit lands on the file being edited. It never takes the
   // editor during the user's own save, or while they watch a workspace's copy.
-  createEffect(
-    on(follow.target, (target) => {
-      if (!target || !followAgent() || saving() || followedWorkspace()) return
-      if (Date.now() - target.token >= ATTRIBUTION_TTL_MS) {
-        // An agent still editing, or waiting for approval, is followed however
-        // long ago its call started: re-issue its target so the editor reveals it.
-        const live = follow
-          .cursorsFor(target.path)
-          .some((cursor) => cursor.agentId === target.agentId && cursor.state !== "landed")
-        if (live) follow.refreshTarget()
-        return
-      }
-      if (selectedPath() === target.path && activeView() === "editor") return
-      openFile(target.path)
-    }),
-  )
+  // While they write in the code it waits: the rest of the word would go into
+  // the agent's file.
+  const [waitingPath, setWaitingPath] = createSignal<string>()
+  let lastTouch = 0
+  for (const type of ["keydown", "mousedown", "focusin"] as const)
+    makeEventListener(
+      document,
+      type,
+      (event) => {
+        if (!(event.target instanceof Element && event.target.closest(".monaco-editor"))) return
+        lastTouch = Date.now()
+      },
+      { capture: true },
+    )
+  // Edit with Vector gives the focus back to the code, and the user looks at what it wrote.
+  createEffect(on(inlineEditOpen, () => (lastTouch = Date.now()), { defer: true }))
+  const writing = () => {
+    if (saving() || inlineEditOpen()) return true
+    const place = document.activeElement
+    // The button that goes to the agent's file is not leaving the code.
+    if (place?.closest('[data-vxs-part="editor-following"]')) return true
+    const pause = Date.now() - lastTouch
+    // The focus is on its way from one part of the editor to another.
+    if (!place?.closest(".monaco-editor")) return pause < 500 && (!place || place === document.body)
+    const path = selectedPath()
+    return (
+      place.closest(".monaco-editor")?.hasAttribute("data-composing") ||
+      pause < WRITING_PAUSE_MS ||
+      (path !== undefined && drafts[path] !== undefined && drafts[path] !== draftBases[path])
+    )
+  }
+  const goToAgent = (target: FollowTarget | undefined) => {
+    setWaitingPath(undefined)
+    if (!target || !followAgent() || followedWorkspace()) return
+    if (Date.now() - target.token >= ATTRIBUTION_TTL_MS) {
+      // An agent still editing, or waiting for approval, is followed however
+      // long ago its call started: re-issue its target so the editor reveals it.
+      const live = follow
+        .cursorsFor(target.path)
+        .some((cursor) => cursor.agentId === target.agentId && cursor.state !== "landed")
+      if (live) follow.refreshTarget()
+      return
+    }
+    if (selectedPath() === target.path && activeView() === "editor") return
+    if (writing()) return void setWaitingPath(target.path)
+    openFile(target.path)
+  }
+  createEffect(on(agentTarget, goToAgent))
+  createEffect(() => {
+    if (!waitingPath()) return
+    const timer = setInterval(() => {
+      const path = waitingPath()
+      // Where the agent was last, however long ago: the header has said that the editor goes there.
+      if (path && !writing()) openFile(path)
+    }, 250)
+    onCleanup(() => clearInterval(timer))
+  })
+  // The user went somewhere themselves, or stopped following.
+  createEffect(on([selectedPath, followedWorkspace, followAgent], () => setWaitingPath(undefined), { defer: true }))
 
   // Reveal, cursors and typing only apply to the file on screen; a reveal for
   // a tab the user has since switched away from must not scroll the new one.
   const editorReveal = createMemo(() => {
-    const target = follow.target()
+    const target = agentTarget()
     if (!target || target.path !== selectedPath()) return
     return { line: target.line, endLine: target.endLine, token: target.token }
   })
@@ -2327,115 +2421,96 @@ export function CodespaceWorkbench(props: {
     ))
   }
 
+  // Signature: the user closed the last tab, so no changed file opens in its place.
+  let emptied = false
+  createEffect(on(editorSessionID, () => (emptied = false), { defer: true }))
   const closeFile = (path: string) => {
     const remaining = openFiles().filter((item) => item !== path)
     setOpenFiles(remaining)
+    void saver.save(path)
     if (selectedPath() !== path) return
     const next = remaining.at(-1)
+    emptied = signature() && !next
     setSelectedPath(next)
     if (next) void file.load(next)
   }
 
-  createEffect(
-    on(
-      () => [selectedPath(), contents(), Boolean(state()?.loaded)] as const,
-      ([path, nextContent, loaded]) => {
-        if (!path || !loaded) return
-        const currentDraft = drafts[path]
-        const previousBase = draftBases[path]
-        if (currentDraft === undefined || previousBase === undefined || currentDraft === previousBase) {
-          setDrafts(path, nextContent)
-          setDraftBases(path, nextContent)
-          setExternalConflicts(path, false)
-          return
-        }
-        if (nextContent === previousBase || externalConflicts[path]) return
-        setExternalConflicts(path, true)
-        showToast({
-          title: "Workspace file changed",
-          description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
-        })
+  const diskFile = (path: string) => () => {
+    const client = sdk().client
+    const scope = sdk().scope
+    const directory = sdk().directory
+    return {
+      key: `${scope}\n${directory}\n${path}`,
+      read: async () => {
+        const result = await client.file.read({ directory, path })
+        if (result.data?.type !== "text") throw new Error(`${fileBasename(path)} is not a text file.`)
+        return result.data.content
       },
-    ),
-  )
-
-  const updateDraft = (path: string, nextContent: string) => {
-    if (externalConflicts[path]) {
-      setDraftBases(path, file.get(path)?.content?.content ?? "")
-      setExternalConflicts(path, false)
+      write: async (content: string) => {
+        await client.file.write({ directory, path, content })
+      },
+      saved: () => {
+        notifyWorkspaceFileSaved({ directory, path })
+        if (sdk().directory !== directory) return
+        return Promise.all([file.load(path, { force: true }), file.tree.refresh("")])
+      },
     }
-    setDrafts(path, nextContent)
   }
-
-  createEffect(() => {
-    if (selectedPath()) return
-    const first = props.modified()[0]
-    if (!first) return
-    openFile(first)
-  })
-
-  const saveDraft = async (options?: {
-    path?: string
-    content?: string
-    base?: string
-    loaded?: boolean
-    silent?: boolean
-  }) => {
-    const path = options?.path ?? selectedPath()
-    if (!path) return
-    const nextContent = options?.content ?? draft()
-    const baseContent = options?.base ?? contents()
-    if (nextContent === baseContent) {
-      if (!options?.silent) showToast({ title: "Already saved", description: "There are no local edits to apply." })
-      return
-    }
-
-    setSaving(true)
-    try {
-      await sdk().client.file.write({ directory: sdk().directory, path, content: nextContent })
-      notifyWorkspaceFileSaved({ directory: sdk().directory, path })
-      if (selectedPath() === path) await file.load(path, { force: true })
-      await file.tree.refresh("")
-      setDrafts(path, nextContent)
-      setDraftBases(path, nextContent)
-      setExternalConflicts(path, false)
-      if (!options?.silent)
-        showToast({ title: "Saved to workspace", description: `${path} was updated from Codespace.` })
-    } catch (error) {
+  const saver = createFileSaver({
+    delay: 650,
+    changed: (path, state) => {
+      setDrafts(path, state.draft!)
+      setDraftBases(path, state.base)
+    },
+    outdated: (path) => void file.load(path, { force: true }),
+    conflicted: (path, useDisk) =>
+      showToast({
+        title: "Workspace file changed",
+        // The way back to the other text, also after the next save: long enough to read and decide.
+        duration: 30_000,
+        actions: [{ label: "Use the other version", onClick: useDisk }],
+        description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
+      }),
+    failed: (path, error) =>
       showToast({
         variant: "error",
         title: "Could not save edit",
-        description:
-          error instanceof Error && error.message ? error.message : "Vector could not apply this file patch.",
-      })
-    } finally {
-      setSaving(false)
-    }
+        description: `${fileBasename(path)}: ${error instanceof Error && error.message ? error.message : "Vector could not write this file."}`,
+      }),
+    busy: setSaving,
+  })
+  const typed = (path: string, next: string) => {
+    // Text also comes without a key, by dictation or from a picker.
+    lastTouch = Date.now()
+    saver.typed(path, next)
   }
-
-  let autosaveTimer: ReturnType<typeof setTimeout> | undefined
+  createEffect(() => {
+    for (const path of openFiles()) {
+      const read = file.get(path)
+      if (read?.loaded && read.content?.type === "text") saver.shown(path, read.content.content, diskFile(path))
+    }
+  })
+  // The file may have changed while its tab was in the back.
+  createEffect(on(selectedPath, (path) => path && void saver.check(path)))
   createEffect(
     on(
-      () =>
-        [
-          selectedPath(),
-          draft(),
-          contents(),
-          Boolean(state()?.loaded),
-          Boolean(externalConflicts[selectedPath() ?? ""]),
-        ] as const,
-      ([path, nextContent, baseContent, loaded, hasExternalConflict]) => {
-        if (!path || !loaded || hasExternalConflict || nextContent === baseContent) return
-        if (autosaveTimer) clearTimeout(autosaveTimer)
-        autosaveTimer = setTimeout(() => {
-          void saveDraft({ path, content: nextContent, base: baseContent, loaded, silent: true })
-        }, 650)
+      () => sdk().directory,
+      () => {
+        void saver.close()
+        setDrafts(reconcile({}))
+        setDraftBases(reconcile({}))
       },
       { defer: true },
     ),
   )
-  onCleanup(() => {
-    if (autosaveTimer) clearTimeout(autosaveTimer)
+  onCleanup(() => void saver.close())
+  onCleanup(serverSDK().event.listen((event) => event.details.type === "server.connected" && void saver.retry()))
+
+  createEffect(() => {
+    if (selectedPath() || emptied) return
+    const first = props.modified()[0]
+    if (!first) return
+    openFile(first)
   })
 
   // Models often wrap output in ``` fences even when told not to; strip them.
@@ -2589,6 +2664,10 @@ export function CodespaceWorkbench(props: {
     const path = selectedPath()
     const trimmed = instruction.trim()
     if (!path || !trimmed || inlineEditRunning()) return
+    if (notText()) {
+      showToast({ title: "Not a text file", description: `${fileBasename(path)} can be looked at here, not edited.` })
+      return
+    }
     if (!selectedModelPayload()) {
       showToast({
         variant: "error",
@@ -2627,8 +2706,13 @@ export function CodespaceWorkbench(props: {
         showToast({ title: "No changes", description: "Vector did not change the file." })
         return
       }
-      updateDraft(path, next)
-      await saveDraft({ path, content: next, silent: true })
+      if ((drafts[path] ?? file.get(path)?.content?.content) !== current)
+        throw new Error(`${fileBasename(path)} changed while Vector was editing it. Nothing was replaced; try again.`)
+      if (!saver.has(path))
+        throw new Error(`The editor closed before Vector had edited ${fileBasename(path)}. Nothing was replaced.`)
+      saver.typed(path, next)
+      // Not saved: the draft has the edit, and what went wrong has been said.
+      if (!(await saver.save(path))) return
       showToast({ title: "Applied", description: `Vector edited ${fileBasename(path)}.` })
       setInlineEditOpen(false)
       setInlineEditInput("")
@@ -2644,36 +2728,14 @@ export function CodespaceWorkbench(props: {
     }
   }
 
-  const readWorkspaceText = (path: string) =>
-    sdk()
-      .client.file.read({ directory: sdk().directory, path })
-      .then((result) => (result.data?.type === "text" ? result.data.content : undefined))
-      .catch(() => undefined)
-
   const refreshWorkspaceFiles = async (paths: string[]) => {
     const files = [...new Set(paths)]
     await file.tree.refresh("").catch(() => undefined)
-    await Promise.all(
-      files.map(async (path) => {
-        const content = await readWorkspaceText(path)
-        await file.load(path, { force: true }).catch(() => undefined)
-        if (content !== undefined) {
-          setDrafts(path, content)
-          setDraftBases(path, content)
-          setExternalConflicts(path, false)
-        }
-      }),
-    )
+    await Promise.all(files.map((path) => Promise.all([file.load(path, { force: true }), saver.check(path)])))
     return files
   }
 
-  const workspacePath = (input: string) => {
-    const root = sdk().directory.replace(/\\/g, "/").replace(/\/+$/, "")
-    const normalized = input.replace(/\\/g, "/")
-    if (normalized === root) return ""
-    if (normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1)
-    return input
-  }
+  const workspacePath = (input: string) => repositoryPath(sdk().directory, input)
 
   const workspaceAbsolutePath = (input: string) => {
     if (/^(?:[A-Za-z]:[\\/]|\/)/.test(input)) return input
@@ -2732,21 +2794,33 @@ export function CodespaceWorkbench(props: {
       if (result.data?.type !== "text") throw new Error(`Vector cannot open ${workspacePath(path)} as text.`)
       return result.data.content
     },
-    writeFile: async (path, content) => {
-      await sdk().client.file.write({
-        directory: sdk().directory,
-        path: workspacePath(path),
-        content,
-      })
-    },
+    stopped: (message) => showToast({ title: "Nothing was changed", description: message }),
+    // Only an unsaved draft is written before the language server is asked: it reads the disk.
+    syncFile: (path) => saver.sync(path === undefined ? undefined : workspacePath(path)),
+    unsaved: (path) => saver.unsaved(workspacePath(path), diskFile(workspacePath(path))),
+    writeFile: (path, content) => saver.put(workspacePath(path), content, diskFile(workspacePath(path))),
     filesChanged: async (paths) => {
       await refreshWorkspaceFiles(paths.map(workspacePath))
     },
   }
 
-  const [outlineSymbols] = createResource(selectedPath, (path) => languageService.symbols(path).catch(() => []))
+  // Read by `latest`, never by calling it: that waits, and with no boundary near, the whole session is taken out of the
+  // page meanwhile, and the keyboard focus with it.
+  const [outlineSymbols] = createResource(selectedPath, (path) => languageService.symbols(path).catch(() => []), {
+    initialValue: [],
+  })
 
   let agentTimelineRef: HTMLDivElement | undefined
+  // A message is drawn at its full height only after the scroll below, so for a moment after the pane opens its end is
+  // kept in view as it grows. The user's first touch ends that.
+  let opening = false
+  let openingTimer: ReturnType<typeof setTimeout> | undefined
+  const settled = () => (opening = false)
+  onCleanup(() => clearTimeout(openingTimer))
+  const agentMessages = new ResizeObserver(() => {
+    if (opening && agentTimelineRef) agentTimelineRef.scrollTop = agentTimelineRef.scrollHeight
+  })
+  onCleanup(() => agentMessages.disconnect())
   createEffect(() => {
     const messages = editorMessages()
     const last = messages.at(-1)
@@ -2759,6 +2833,153 @@ export function CodespaceWorkbench(props: {
       element.scrollTop = element.scrollHeight
     })
   })
+
+  // Signature draws the same state with its own parts (signature/screens/session-tools). An installed agent's editor
+  // has a chat of its own and keeps the look below.
+  if (signature() && !props.externalAgent) {
+    const view: CodeEditorView = {
+      get directory() {
+        return sdk().directory
+      },
+      get sessionID() {
+        return editorSessionID()
+      },
+      get path() {
+        return selectedPath()
+      },
+      get openFiles() {
+        return openFiles()
+      },
+      get loaded() {
+        return Boolean(state()?.loaded)
+      },
+      get error() {
+        return state()?.error
+      },
+      get draft() {
+        return draft()
+      },
+      get readOnly() {
+        return notText()
+      },
+      get patch() {
+        return props.diffs().find((item) => item.file === selectedPath())?.patch
+      },
+      unsaved: (path) => drafts[path] !== undefined && drafts[path] !== draftBases[path],
+      open: openFile,
+      close: closeFile,
+      update: typed,
+      absolute: workspaceAbsolutePath,
+      get kinds() {
+        return props.kinds()
+      },
+      tree: {
+        state: file.tree.state,
+        children: file.tree.children,
+        expand: file.tree.expand,
+        collapse: file.tree.collapse,
+        refresh: () => void file.tree.refresh(""),
+      },
+      search: (text, limit) =>
+        sdk()
+          // The server searches by pattern; what the user typed is plain text.
+          .client.find.text({ directory: sdk().directory, pattern: text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), limit })
+          .then((result) =>
+            (result.data ?? []).map((hit) => ({
+              path: workspacePath(hit.path.text),
+              line: hit.line_number,
+              text: hit.lines.text,
+            })),
+          ),
+      get problems() {
+        return problems()
+      },
+      ignoreProblem: (problem) => setIgnoredProblems(new Set([...ignoredProblems(), problemKey(problem)])),
+      follow,
+      get reveal() {
+        return editorReveal()
+      },
+      get followAgent() {
+        return followAgent()
+      },
+      setFollowAgent: settings.editor.setFollowAgent,
+      get following() {
+        return followedAgent()
+      },
+      get waiting() {
+        const path = waitingPath()
+        return path ? { path, go: () => openFile(path) } : undefined
+      },
+      get running() {
+        return agentRunning()
+      },
+      get vectorTab() {
+        return settings.editor.aiAutocomplete()
+      },
+      setVectorTab: settings.editor.setAiAutocomplete,
+      get workspaces() {
+        return editorWorkspaces().map((workspace) => {
+          const files = [
+            ...workspace.changedFiles.filter((path) => !workspaceTouches[workspace.id]?.includes(path)),
+            ...(workspaceTouches[workspace.id] ?? []),
+          ].map(normalizedWorkspacePath)
+          const latest = files.at(-1)
+          return {
+            id: workspace.id,
+            name: workspace.name,
+            color: workspaceColor(workspace.id),
+            file: latest,
+            files,
+            running: workspaceIsRunning(workspace.status),
+            status: workspaceStatusLabel(workspace.status),
+            tip: `${workspace.taskPrompt}\n${workspace.lastAction} · ${workspaceStatusLabel(workspace.status)}\n${workspace.gitBranch ?? workspace.isolatedPath}`,
+            watched: followedWorkspace() === workspace.id,
+            watch: () => {
+              if (!latest) return
+              if (isForeignWorkspace(workspace)) return watchWorkspace(workspace, latest)
+              openFile(latest)
+            },
+          }
+        })
+      },
+      get workspaceError() {
+        return liveWorkspaceError()
+      },
+      get copy() {
+        const copy = workspaceView()
+        return copy ? { ...copy, text: workspaceTexts[copy.key], reveal: workspaceReveal() } : undefined
+      },
+      stopWatching: stopWatchingWorkspace,
+      complete: aiComplete,
+      languageService,
+      inline: {
+        get open() {
+          return inlineEditOpen()
+        },
+        get text() {
+          return inlineEditInput()
+        },
+        get running() {
+          return inlineEditRunning()
+        },
+        get selection() {
+          return inlineEditSelection()
+        },
+        show: (selection) => {
+          setInlineEditSelection(selection)
+          setInlineEditOpen(true)
+        },
+        type: setInlineEditInput,
+        run: () => void runInlineEdit(inlineEditInput()),
+        hide: () => {
+          setInlineEditOpen(false)
+          setInlineEditSelection(undefined)
+        },
+      },
+      back: () => props.onClose(),
+    }
+    return <SignatureCodeEditor view={view} />
+  }
 
   return (
     <Portal mount={props.portalMount}>
@@ -2940,11 +3161,11 @@ export function CodespaceWorkbench(props: {
               <div class="max-h-[34%] min-h-[112px] shrink-0 border-t border-[#292929] bg-[#121212]">
                 <div class="flex h-8 items-center justify-between px-3 text-[10px] font-semibold uppercase text-[#969696]">
                   <span>Outline</span>
-                  <span class="font-normal text-[#555]">{outlineSymbols()?.length ?? 0}</span>
+                  <span class="font-normal text-[#555]">{outlineSymbols.latest?.length ?? 0}</span>
                 </div>
                 <div class="max-h-[calc(100%-32px)] overflow-y-auto px-2 pb-2">
                   <For
-                    each={outlineSymbols() ?? []}
+                    each={outlineSymbols.latest ?? []}
                     fallback={
                       <div class="px-2 py-2 text-[10px] leading-4 text-[#606060]">
                         {selectedPath() ? "No symbols reported for this file." : "Open a file to see its outline."}
@@ -3254,11 +3475,12 @@ export function CodespaceWorkbench(props: {
                               <MonacoCodeEditor
                                 path={workspaceAbsolutePath(path())}
                                 value={draft()}
+                                readOnly={notText()}
                                 attributions={follow.attributionsFor(path())}
                                 reveal={editorReveal()}
                                 cursors={follow.cursorsFor(path())}
                                 typing={followAgent() ? follow.typingFor(path()) : undefined}
-                                onChange={(next) => updateDraft(path(), next)}
+                                onChange={(next) => typed(path(), next)}
                                 inlineComplete={props.externalAgent ? undefined : aiComplete}
                                 languageService={languageService}
                                 onInlineEdit={
@@ -3301,7 +3523,15 @@ export function CodespaceWorkbench(props: {
                                 </header>
 
                                 <div
-                                  ref={(element) => (agentTimelineRef = element)}
+                                  ref={(element) => {
+                                    agentTimelineRef = element
+                                    opening = true
+                                    clearTimeout(openingTimer)
+                                    openingTimer = setTimeout(settled, 3_000)
+                                  }}
+                                  onPointerDown={settled}
+                                  onWheel={settled}
+                                  onKeyDown={settled}
                                   class="vector-editor-agent-timeline flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
                                 >
                                   <Show when={editorMessages().length === 0}>
@@ -3313,6 +3543,7 @@ export function CodespaceWorkbench(props: {
                                   <For each={editorMessages()}>
                                     {(message) => (
                                       <div
+                                        ref={(element) => agentMessages.observe(element)}
                                         class="min-w-0"
                                         classList={{
                                           "rounded-[9px] border border-[#303030] bg-[#1b1b1b] px-3 py-2.5":
@@ -3908,6 +4139,8 @@ export function SessionSidePanel(props: {
   })
 
   const isDesktop = createMediaQuery("(min-width: 768px)")
+  const platform = usePlatform()
+  const location = useLocation()
   const shown = settings.visibility.fileTree
 
   const reviewOpen = createMemo(() => isDesktop() && view().reviewPanel.opened())
@@ -4410,6 +4643,13 @@ export function SessionSidePanel(props: {
   // Root session → the turn last toasted; undefined when it was not known.
   const followToasts = new Map<string, string | undefined>()
   const sessionParent = (sessionID: string) => sync().session.get(sessionID)?.parentID
+  // Signature takes the offer to watch away once the editor is open.
+  let followToast: number | undefined
+  createEffect(() => {
+    if (!signature() || !codespaceOpen() || followToast === undefined) return
+    toaster.dismiss(followToast)
+    followToast = undefined
+  })
   // A toast whose turn was not known stands until the session goes idle.
   createEffect(() => {
     const page = params.id
@@ -4441,7 +4681,7 @@ export function SessionSidePanel(props: {
           return
         }
         followToasts.set(root, turn)
-        showToast({
+        followToast = showToast({
           title: `${target.agentName} is editing ${fileBasename(target.path)}`,
           description: target.path,
           actions: [{ label: "Watch", onClick: vectorspaceTab }],
@@ -4459,7 +4699,12 @@ export function SessionSidePanel(props: {
     announceWorkspaceMode("agent")
   }
   // "Show" on the browser indicator: Preview on this session's own browser.
-  const onOpenPreview = () => openPreviewTab()
+  // One that names a page opens it there.
+  const onOpenPreview = (event: Event) => {
+    const url = previewAddress(event)
+    if (url) return openAddress(url)
+    openPreviewTab()
+  }
   globalThis.window?.addEventListener(OPEN_PREVIEW, onOpenPreview)
   onCleanup(() => globalThis.window?.removeEventListener(OPEN_PREVIEW, onOpenPreview))
 
@@ -4489,13 +4734,21 @@ export function SessionSidePanel(props: {
   globalThis.window?.addEventListener(OPEN_SOURCES, onOpenSources)
   onCleanup(() => globalThis.window?.removeEventListener(OPEN_SOURCES, onOpenSources))
   // "Open in browser" from a source: Preview on the desktop, the system browser elsewhere.
-  const openInBrowser = (url: string) => {
+  const openAddress = (url: string) => {
     if (!globalThis.window?.api?.runBrowserAgent) {
       const openLink = globalThis.window?.api?.openLink
       if (openLink) openLink(url)
       else globalThis.window?.open(url, "_blank", "noopener,noreferrer")
       return
     }
+    // As a link in the chat: Vector's own page is not replaced, and the browser may stand in a window of its own.
+    if (signature())
+      return openInBrowser(
+        { openPanel: () => isDesktop() && (openPreviewTab(), true), pathname: () => location.pathname },
+        params.id ?? sessionKey(),
+        url,
+        () => platform.openLink(url),
+      )
     setPreviewRequest({ contextId: params.id ?? sessionKey(), url })
     openPreviewTab()
   }
@@ -4519,19 +4772,31 @@ export function SessionSidePanel(props: {
 
   const handleKeydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !open() || event.defaultPrevented) return
-    // The last one is a drag of the Signature sidebar's edge, which Esc puts back.
-    if (
-      document.querySelector(
-        '[data-dialog-layer], [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-vxs-part="sidebar-resize"][data-dragging]',
-      )
-    )
-      return
+    const layers = document.querySelectorAll(ESCAPE_FIRST)
+    // Signature: the code keeps its own Esc (a selection, carets, its lists), and Monaco leaves a hidden list in it.
+    const inCode = (node: EventTarget | null) => node instanceof Element && node.closest(".monaco-editor") !== null
+    if (signature() && inCode(event.target)) return
+    if ([...layers].some((layer) => !signature() || !inCode(layer))) return
     // This capture listener runs before everything else's Esc. Leave it to the
     // surfaces that close on their own: the diff find bar (portalled to the body),
-    // the Background tasks pane, and a field in the panel (the Changes filter clears
-    // first; once it is empty, Esc there leaves the field and the next one closes).
+    // the Background tasks pane, Preview's picking and its list of page errors, and a
+    // field in the panel (the Changes filter clears first; once it is empty, Esc there
+    // leaves the field and the next one closes).
     const target = event.target
-    if (target instanceof Element && target.closest('[data-component="file-search"], #vector-bg-tasks')) return
+    // Signature: Esc ends a drag of the sidebar's edge, belongs to its Tasks pane, and to the terminal and the
+    // message box, which it draws beside the editor.
+    if (signature() && document.querySelector('[data-vxs-part="sidebar-resize"][data-dragging]')) return
+    if (signature() && target instanceof Element) {
+      if (target.closest("#vector-bg-tasks")) return
+      if (target.closest("#terminal-panel")) return
+      if (activeTab() === "codespace" && target.closest("[data-vector-session-conversation]")) return
+    }
+    if (
+      target instanceof Element &&
+      target.closest('[data-component="file-search"], .vector-bg-tasks, [data-vxs-screen="plan"][data-editing]')
+    )
+      return
+    if (escapeInPreview(target)) return
     if (
       target instanceof HTMLElement &&
       target.closest("#review-panel") &&
@@ -4543,6 +4808,7 @@ export function SessionSidePanel(props: {
     const reader = document.querySelector('#review-panel [data-component="session-review-v2"][data-view="file"]')
     if (reader && (target === document.body || (target instanceof Node && reader.contains(target)))) return
     event.preventDefault()
+    if (signature()) return handFocus(closePanel, AFTER_CLOSE)
     closePanel()
   }
 
@@ -4591,7 +4857,14 @@ export function SessionSidePanel(props: {
     if (tab === "review") setKeptReview(sessionKey(), false)
     tabs().close(tab)
   }
-  createEffect(() => setPanelFacts({ review: props.canReview(), research: hasResearch() }))
+  createEffect(() =>
+    setPanelFacts({
+      review: props.canReview(),
+      research: hasResearch(),
+      changes: props.hasReview() ? props.reviewCount() : undefined,
+    }),
+  )
+  onCleanup(() => setPanelFacts("changes", undefined))
 
   // The content of today's panes, drawn once here and handed out two ways: inside today's tab contents, and as the
   // slots the pane files in signature/panels render under the flag.
@@ -4599,16 +4872,20 @@ export function SessionSidePanel(props: {
     review: () => <Show when={reviewOpen() && activeTab() === "review"}>{props.reviewPanel()}</Show>,
     codespace: () => (
       <Show when={reviewOpen() && activeTab() === "codespace"}>
-        <CodespaceWorkbench
-          modified={diffFiles}
-          kinds={kinds}
-          empty={() => empty(language.t("session.files.empty"))}
-          diffs={diffs}
-          focusReviewDiff={props.focusReviewDiff}
-          sessionId={() => params.id}
-          onClose={closePanel}
-          follow={agentFollow}
-        />
+        {/* The editor's own queries are pending for a moment when it opens. Without a boundary here the whole session
+            leaves the page meanwhile, and the message box loses the focus. */}
+        <Suspense>
+          <CodespaceWorkbench
+            modified={diffFiles}
+            kinds={kinds}
+            empty={() => empty(language.t("session.files.empty"))}
+            diffs={diffs}
+            focusReviewDiff={props.focusReviewDiff}
+            sessionId={() => params.id}
+            onClose={closePanel}
+            follow={agentFollow}
+          />
+        </Suspense>
       </Show>
     ),
     preview: () => (
@@ -4617,6 +4894,7 @@ export function SessionSidePanel(props: {
           sessionKey={sessionKey()}
           contextId={params.id ?? sessionKey()}
           directory={sdk().directory}
+          composer
           onClose={() => {
             tabs().close("preview")
             view().reviewPanel.close()
@@ -4634,7 +4912,7 @@ export function SessionSidePanel(props: {
               </div>
             }
           >
-            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openInBrowser} />
+            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openAddress} />
           </Suspense>
         )}
       </Show>
@@ -4712,9 +4990,7 @@ export function SessionSidePanel(props: {
         data-vector-review-panel
         data-vxs-panel={signature() ? panelStripKind(stripPanes()) : undefined}
         // Signature names the panel after its open pane, as the boards do ("Changes"); a file tab keeps today's name.
-        aria-label={language.t(
-          (signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles",
-        )}
+        aria-label={language.t((signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles")}
         aria-hidden={!open()}
         inert={!open()}
         class="relative min-w-0 h-full flex shrink-0 overflow-hidden bg-background-base"
@@ -4762,7 +5038,6 @@ export function SessionSidePanel(props: {
                         panes={stripPanes()}
                         files={stripFiles()}
                         active={activeTab()}
-                        count={props.hasReview() ? props.reviewCount() : undefined}
                         session={session}
                         filePath={file.pathFromTab}
                         onPick={handleTabChange}

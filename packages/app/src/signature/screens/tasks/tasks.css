@@ -122,7 +122,8 @@ html[data-shell="signature"] [data-vxs-tasks][data-floating][data-settled] {
   html[data-shell="signature"] [data-vxs-tasks]:is([data-docked], [data-floating], [data-expanded]) {
     position: fixed;
     inset: auto 0 0;
-    z-index: 30;
+    /* Over the sidebar and its resize handle (50), under the sidebar's menus (55). */
+    z-index: 52;
     width: 100%;
     max-width: none;
     height: min(72vh, 640px);
@@ -333,7 +334,7 @@ html[data-shell="signature"] .vxs-tasks-card {
   scroll-margin-block: 8px;
 }
 html[data-shell="signature"] .vxs-tasks-card:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--vxs-focus);
+  box-shadow: inset 0 0 0 var(--vxs-focus-width) var(--vxs-focus);
 }
 html[data-shell="signature"] .vxs-tasks-card[data-finished] {
   padding: 10px 12px;
@@ -372,7 +373,9 @@ html[data-shell="signature"] .vxs-tasks-card:is([data-finished], [data-interrupt
   padding: 4px;
 }
 /* Links inside a 16 px line and the 22 px command buttons keep their look and take presses from 24 px. */
-html[data-shell="signature"] [data-vxs-tasks] :is(.vxs-tasks-card-toggle, .vxs-tasks-computer-jobs, [data-part="attention"]),
+html[data-shell="signature"]
+  [data-vxs-tasks]
+  :is(.vxs-tasks-card-toggle, .vxs-tasks-computer-jobs, [data-part="attention"]),
 html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-command button {
   position: relative;
 }
@@ -534,7 +537,8 @@ html[data-shell="signature"] .vxs-tasks-question > div {
   gap: 6px;
   margin-top: 8px;
 }
-html[data-shell="signature"] .vxs-tasks-question [data-component="vxs-button"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] .vxs-tasks-question [data-component="vxs-button"][data-component] {
   max-width: 100%;
   height: auto;
   min-height: 24px;

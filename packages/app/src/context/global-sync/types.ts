@@ -35,6 +35,8 @@ export type ProjectMeta = {
 
 export type State = {
   status: "loading" | "partial" | "complete"
+  /** The folder's own config was read, or could not be. */
+  config_read?: boolean
   agent: Agent[]
   command: Command[]
   reference: ReferenceInfo[]
@@ -49,6 +51,11 @@ export type State = {
   path: Path
   session: Session[]
   sessionTotal: number
+  /**
+   * The root sessions that are not archived. `sessionTotal` misses some archived in another window and counts others
+   * out again at each update; today's sidebar keeps that number, the new one reads this.
+   */
+  sessionCount: number
   session_status: {
     [sessionID: string]: SessionStatus
   }

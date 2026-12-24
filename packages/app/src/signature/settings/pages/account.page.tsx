@@ -9,15 +9,21 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import { billingProgress, offerAction, offerPrice, planUnknown } from "@/components/codium-billing"
 import { createCodiumBilling, type CodiumBilling } from "@/components/codium-purchase"
-import { accountIdentity, codiumSummary, deletionStep, FOUNDING_LOCK, sameEmail } from "@/components/settings-v2/account-model"
+import {
+  accountIdentity,
+  codiumSummary,
+  deletionStep,
+  FOUNDING_LOCK,
+  sameEmail,
+} from "@/components/settings-v2/account-model"
 import { usePlatform } from "@/context/platform"
 import { reportCheckNote, reportStatusLabel, shortCommit, type ReportStatuses } from "@/support-reports"
 import { accountChip, codiumChanged, newestRead, onCodiumChange, type VectorAccountStatus } from "@/vector-account"
 import { useFrameContext } from "../../frame/frame-context"
-import { placeHref } from "../../registry/places"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { signatureSample } from "../../data/sample"
 import { SettingsPage, SettingsSection } from "../parts"
+import { Organization } from "./organization"
 import { settingsEntry } from "../search-index"
 import "./account.page.css"
 
@@ -78,7 +84,9 @@ function Plans(props: { id: string; status?: ModelPlanStatus.Status; billing: Co
     planUnknown(props.status) ? undefined : offerAction(offer, props.status?.plan)
   const label = (offer: ModelPlanStatus.Offer, current: string) => {
     const scheduled = props.status?.plan?.scheduled
-    return scheduled?.id === offer.id ? ctx.t("vxs.settings.account.plans.starts", { date: day(scheduled.at) }) : current
+    return scheduled?.id === offer.id
+      ? ctx.t("vxs.settings.account.plans.starts", { date: day(scheduled.at) })
+      : current
   }
 
   return (
@@ -206,9 +214,7 @@ function AccountPage() {
   // A later read of the plan that fails leaves an open list where it was, saying why it offers nothing.
   const listOpen = createMemo<boolean>(
     (open) =>
-      plansOpen() &&
-      Boolean(platform.vectorAccount?.offers) &&
-      (sellsPlans() || (open && summary().kind === "error")),
+      plansOpen() && Boolean(platform.vectorAccount?.offers) && (sellsPlans() || (open && summary().kind === "error")),
     false,
   )
 
@@ -267,6 +273,7 @@ function AccountPage() {
     void refreshCodium()
   })
 
+  let profile: HTMLElement | undefined
   const act = async (action: "start" | "cancel" | "logout") => {
     const vectorAccount = platform.vectorAccount
     if (!vectorAccount || busy()) return
@@ -275,6 +282,9 @@ function AccountPage() {
       .then(setAccount)
       .catch(() => setAccount((value) => ({ ...value, error: ctx.t("vxs.settings.account.error.action") })))
       .finally(() => setBusy(false))
+    // The button that was pressed is gone or was held: the one in its place takes the focus, unless the person has moved on.
+    if (document.activeElement === document.body || profile?.contains(document.activeElement))
+      profile?.querySelector("button")?.focus()
   }
 
   // The desktop's own account token never deletes the account: it is stored on this machine and carries the email to
@@ -353,7 +363,7 @@ function AccountPage() {
   return (
     <SettingsPage title={ctx.t("vxs.settings.page.account")} subtitle={ctx.t("vxs.settings.account.subtitle")}>
       <div data-vxs-account="page" data-component="settings-account">
-        <section data-part="profile" aria-label={ctx.t("vxs.settings.account.profile")}>
+        <section ref={profile} data-part="profile" aria-label={ctx.t("vxs.settings.account.profile")}>
           <Show when={account().authenticated} fallback={<span data-part="avatar" data-empty aria-hidden="true" />}>
             <Show
               when={chip().photo}
@@ -370,18 +380,23 @@ function AccountPage() {
             <Show
               when={account().authenticated}
               fallback={
-                <Show when={loaded()} fallback={<p role="status">{ctx.t("vxs.settings.account.checking")}</p>}>
-                  <Show
-                    when={deletion().deleted}
-                    fallback={
-                      <>
-                        <h2>{ctx.t("vxs.settings.account.signedOut")}</h2>
-                        <p>{ctx.t("vxs.settings.account.signedOut.text")}</p>
-                      </>
-                    }
-                  >
-                    <h2>{ctx.t("vxs.settings.account.deleted")}</h2>
-                    <p role="status">{ctx.t("vxs.settings.account.deleted.text")}</p>
+                <Show
+                  when={platform.vectorAccount}
+                  fallback={<p role="status">{ctx.t("vxs.settings.account.desktop")}</p>}
+                >
+                  <Show when={loaded()} fallback={<p role="status">{ctx.t("vxs.settings.account.checking")}</p>}>
+                    <Show
+                      when={deletion().deleted}
+                      fallback={
+                        <>
+                          <h2>{ctx.t("vxs.settings.account.signedOut")}</h2>
+                          <p>{ctx.t("vxs.settings.account.signedOut.text")}</p>
+                        </>
+                      }
+                    >
+                      <h2>{ctx.t("vxs.settings.account.deleted")}</h2>
+                      <p role="status">{ctx.t("vxs.settings.account.deleted.text")}</p>
+                    </Show>
                   </Show>
                 </Show>
               }
@@ -532,7 +547,11 @@ function AccountPage() {
                                 date: day(scheduled().at),
                               })}
                             </p>
-                            <VxsButton size={24} disabled={billing.busy()} onClick={() => void billing.run({ kind: "keep" })}>
+                            <VxsButton
+                              size={24}
+                              disabled={billing.busy()}
+                              onClick={() => void billing.run({ kind: "keep" })}
+                            >
                               {ctx.t("vxs.settings.account.keep")}
                             </VxsButton>
                           </div>
@@ -590,7 +609,7 @@ function AccountPage() {
               </Switch>
 
               <div data-part="actions">
-                <VxsButton onClick={() => ctx.navigate(placeHref("settings", "usage"))}>
+                <VxsButton onClick={() => ctx.bridge.open.settings("usage")}>
                   <svg
                     width="12"
                     height="12"
@@ -734,10 +753,7 @@ function AccountPage() {
         </Show>
 
         <Show when={account().authenticated}>
-          <SettingsSection
-            title="vxs.settings.account.delete"
-            description={ctx.t("vxs.settings.account.delete.text")}
-          >
+          <SettingsSection title="vxs.settings.account.delete" description={ctx.t("vxs.settings.account.delete.text")}>
             <div data-part="delete" data-component="settings-account-delete">
               <VxsButton
                 ref={(element: HTMLButtonElement) => (opener = element)}
@@ -801,9 +817,7 @@ function AccountPage() {
                           onClick={() => void deleteAccount()}
                         >
                           {ctx.t(
-                            deletion().busy
-                              ? "vxs.settings.account.delete.busy"
-                              : "vxs.settings.account.delete.now",
+                            deletion().busy ? "vxs.settings.account.delete.busy" : "vxs.settings.account.delete.now",
                           )}
                         </VxsButton>
                         <Keep disabled={deletion().busy} />
@@ -815,6 +829,7 @@ function AccountPage() {
             </div>
           </SettingsSection>
         </Show>
+        <Organization />
       </div>
     </SettingsPage>
   )
@@ -827,5 +842,6 @@ export default defineSettingsPage({
     { section: "vxs.settings.account.codium", keywords: ["plan", "billing", "invoices", "subscription", "usage"] },
     { section: "vxs.settings.account.reports", keywords: ["bug", "report"] },
     { section: "vxs.settings.account.delete", keywords: ["delete", "remove"] },
+    { section: "vxs.settings.account.organization", keywords: ["settings from", "company"] },
   ],
 })

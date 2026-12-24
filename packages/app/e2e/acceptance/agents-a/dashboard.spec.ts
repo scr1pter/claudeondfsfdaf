@@ -1,12 +1,24 @@
+import type { Page } from "@playwright/test"
+import { openSidebarEntry } from "../../utils/app"
 import { expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
 import { engineJSON, rootSession, token, type SessionInfo } from "./support"
 
-// Feature 29: the Agent Dashboard (sidebar, Repository tools). It shows the desktop's Parallel workspace records and
-// team conversations, which only the desktop shell keeps (window.api.parallelWorkspaces, window.api.agentTeams). The
-// first test drives the web app as it ships: no desktop, so no agents. The second gives the page a stand-in for that
-// desktop bridge, whose records point at real sessions of the real engine, to drive the dashboard's own grouping,
-// conflict, search and open behaviour; the desktop's real records are covered by its own tests (see parallel.spec.ts).
-// The dashboard sits in a task's sidebar (Repository tools), so each test opens a task first.
+// Feature 29: the Agent Dashboard (sidebar, Repository tools; the More menu in the new design). It shows the desktop's
+// Parallel workspace records and team conversations, which only the desktop shell keeps (window.api.parallelWorkspaces,
+// window.api.agentTeams). The first test drives the web app as it ships: no desktop, so no agents. The second gives the
+// page a stand-in for that desktop bridge, whose records point at real sessions of the real engine, to drive the
+// dashboard's own grouping, conflict, search and open behaviour; the desktop's real records are covered by its own
+// tests (see parallel.spec.ts).
+// The dashboard sits in a task's sidebar, so each test opens a task first.
+
+/** Opens the Agent Dashboard from the sidebar: a button in the old design, a row of the More menu in the new one. */
+async function openDashboard(page: Page) {
+  const entry = { name: "Agent Dashboard", exact: true }
+  await openSidebarEntry(page, page.getByRole("button", entry).or(page.getByRole("menuitem", entry)))
+  const dashboard = page.getByRole("dialog", { name: "Agent Dashboard" })
+  await expect(dashboard).toBeVisible()
+  return dashboard
+}
 
 test("in the browser the Agent Dashboard opens empty and closes", async ({ page, model }) => {
   const ask = token("task")
@@ -15,9 +27,7 @@ test("in the browser the Agent Dashboard opens empty and closes", async ({ page,
   await newSession(page)
   await sendPrompt(page, `${ask}: open a task`)
   await waitForReply(page, "The task is open.")
-  await page.getByRole("button", { name: "Agent Dashboard", exact: true }).click()
-  const dashboard = page.getByRole("dialog", { name: "Agent Dashboard" })
-  await expect(dashboard).toBeVisible()
+  const dashboard = await openDashboard(page)
   await expect(dashboard.getByRole("heading", { name: "Agent Dashboard", level: 1 })).toBeVisible()
   await expect(dashboard).toContainText("No agents yet")
   await expect(dashboard).toContainText("Start an isolated workspace and its live status will appear here.")
@@ -25,8 +35,7 @@ test("in the browser the Agent Dashboard opens empty and closes", async ({ page,
   await dashboard.getByRole("button", { name: "Close Agent Dashboard", exact: true }).click()
   await expect(dashboard).toBeHidden()
   // Escape closes it too.
-  await page.getByRole("button", { name: "Agent Dashboard", exact: true }).click()
-  await expect(dashboard).toBeVisible()
+  await openDashboard(page)
   await page.keyboard.press("Escape")
   await expect(dashboard).toBeHidden()
 })
@@ -170,9 +179,7 @@ test("with a desktop's workspace records the dashboard groups agents, flags a sh
   // Reopened, the task's page has the stand-in, and the app loads the task's workspace records from it.
   await page.reload()
   await expect(page).toHaveURL(new RegExp(`/session/${root}`))
-  await page.getByRole("button", { name: "Agent Dashboard", exact: true }).click()
-  const dashboard = page.getByRole("dialog", { name: "Agent Dashboard" })
-  await expect(dashboard).toBeVisible()
+  const dashboard = await openDashboard(page)
   await expect(dashboard).toContainText("3 agents")
 
   // Grouped by where each stands.

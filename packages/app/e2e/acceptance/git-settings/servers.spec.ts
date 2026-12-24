@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { expect, harness, openHome, openSettings, test } from "../helpers"
+import { expect, harness, openHome, openSettings, settingsPanel, test } from "../helpers"
 import { startSecondEngine, stopSecondEngine, type SecondEngine } from "./support"
 
 // Feature 79: Settings > Environment & servers. Add server checks the address answers before it lists it; a row's menu
@@ -7,6 +7,14 @@ import { startSecondEngine, stopSecondEngine, type SecondEngine } from "./suppor
 // in this browser's storage, and the default is the server the app connects to when it loads. The second server is a
 // real `vector serve` of the spec's own on another loopback port. WSL servers exist only in the Windows desktop app,
 // so the web build offers Add server alone.
+
+// The browser reports each check of the address nothing answers on, which the spec types on purpose.
+test.use({
+  allowedErrors: {
+    "nothing answers on port 9":
+      /^console error: Failed to load resource: net::\w+ \(http:\/\/127\.0\.0\.1:9\/global\/health\)$/,
+  },
+})
 
 const engine = { second: undefined as SecondEngine | undefined }
 
@@ -23,7 +31,7 @@ function second() {
 }
 
 async function serversPanel(page: Page) {
-  return (await openSettings(page, "Environment & servers")).getByRole("tabpanel", { name: "Environment & servers" })
+  return settingsPanel(await openSettings(page, "Environment & servers"), "Environment & servers")
 }
 
 function serverRow(panel: Locator, name: string) {
@@ -72,8 +80,11 @@ test("Add server checks the address, then Edit renames it, Set as default makes 
   await expect(add).toBeVisible()
   await add.getByRole("textbox", { name: "Server address" }).fill("http://127.0.0.1:9")
   await add.getByRole("button", { name: "Add server" }).click()
-  await expect(add.getByText("Could not connect to server")).toBeVisible()
-  await expect(panel.locator(".settings-v2-servers-row")).toHaveCount(rowsBefore)
+  // The form writes it beside the address and says it once more for a screen reader.
+  await expect(add.locator(".vx-server-form__status-text")).toHaveText("Could not connect to server")
+  await expect(add.getByRole("status")).toHaveText("Could not connect to server")
+  // Settings is inert under the form, so its rows are counted by class, not through its role.
+  await expect(page.locator(".settings-v2-servers-row")).toHaveCount(rowsBefore)
 
   // The second engine's address and a name: it is checked, then listed with the version it reports.
   await add.getByRole("textbox", { name: "Server address" }).fill(url)

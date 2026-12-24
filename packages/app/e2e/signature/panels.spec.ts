@@ -104,11 +104,11 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
       .locator('[data-vxs-panels-menu] [role="menuitemradio"] [data-part="glyph"]')
       .evaluateAll((nodes) => nodes.map((node) => node.innerHTML))
   const drawn = await glyphs()
-  expect(drawn).toHaveLength(3)
+  expect(drawn).toHaveLength(5)
   await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
   await expect(strip(page)).toHaveAttribute("data-kind", "panes")
   // The strip's chip draws that glyph too.
-  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[2])
+  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[4])
 
   const add = strip(page).getByRole("button", { name: "Open a panel" })
   await add.focus()
@@ -120,7 +120,7 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   await expect(menu).toHaveAttribute("data-vxs-panel-surface", "")
   expect(await glyphs()).toEqual(drawn)
   const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
-  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Hide side panel/])
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Plan/, /^Artifacts/, /^Context/, /^Hide side panel/])
   await expect(rows.first()).toBeFocused()
   await page.keyboard.press("End")
   await expect(rows.last()).toBeFocused()
@@ -273,4 +273,59 @@ test("flag off: today's tab strip and terminal placement are unchanged", async (
   await expect(handle).not.toHaveAttribute("role")
   await expect(handle).not.toHaveAttribute("data-vxs-part")
   await expect(handle).not.toHaveAttribute("title")
+})
+
+test("flag on: the chat column's handle works by keyboard", async ({ page }) => {
+  await open(page)
+  await page.locator('[data-vxs-tool="changes"]').click()
+  const handle = page.getByRole("separator", { name: "Resize the chat column" })
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
+  await handle.focus()
+  await expect(handle).toHaveAttribute("aria-valuenow", "600")
+  await page.keyboard.press("ArrowLeft")
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(584)
+  await page.keyboard.press("ArrowRight")
+  // 600 is stored for "never resized", so a step that ends there goes one pixel past it.
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(601)
+  await page.keyboard.press("Home")
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(280)
+  await expect(handle).toBeFocused()
+})
+
+test("flag on: in a wide window the keys step from the width on screen, also across 600", async ({ page }) => {
+  await open(page)
+  await page.setViewportSize({ width: 1728, height: 900 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  const handle = page.getByRole("separator", { name: "Resize the chat column" })
+  const chat = (expected: number) =>
+    expect
+      .poll(async () => [
+        await width(page, "[data-vector-session-conversation]"),
+        Number(await handle.getAttribute("aria-valuenow")),
+      ])
+      .toEqual([expected, expected])
+  // The panel opens as wide as its board, and the chat has the rest.
+  await chat(808)
+  await handle.focus()
+  await page.keyboard.press("ArrowRight")
+  await chat(824)
+  await page.keyboard.press("ArrowLeft")
+  await chat(808)
+  for (const step of Array.from({ length: 12 }, (_, index) => index + 1)) {
+    await page.keyboard.press("ArrowLeft")
+    await chat(808 - step * 16)
+  }
+  await page.keyboard.press("ArrowLeft")
+  await chat(601)
+  await page.keyboard.press("ArrowLeft")
+  await chat(585)
+  await page.keyboard.press("ArrowRight")
+  await chat(601)
+  await page.keyboard.press("ArrowRight")
+  await chat(617)
+  // A narrower window takes from the chat what is on screen, not what is stored.
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await expect
+    .poll(async () => Number(await handle.getAttribute("aria-valuenow")))
+    .toBe(await width(page, "[data-vector-session-conversation]"))
 })

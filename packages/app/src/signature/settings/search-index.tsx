@@ -2,7 +2,8 @@
 // the navigation, the search palette and the tests read the same list. A page file (settings/pages/<id>.page.tsx)
 // spreads its entry into defineSettingsPage, so a label or an order is written here once.
 import type { Glyph, VxsKey } from "../registry/common"
-import { searchSettings, type SettingsPageDefinition } from "../registry/settings-pages"
+import { settingsShown } from "./facts"
+import { searchSettings, searchWords, type SettingsPageDefinition } from "../registry/settings-pages"
 
 const personal = "vxs.settings.group.personal" as const
 const agents = "vxs.settings.group.agents" as const
@@ -71,7 +72,7 @@ export const settingsCatalogue = [
     order: 140,
     glyph: "sliders",
     keywords:
-      "steer queue follow-up stop crash diagnostics usage counts cache restore defaults judge routing verified terminal shell privacy second opinion",
+      "steer queue follow-up stop crash diagnostics usage counts restore defaults judge routing verified terminal shell privacy second opinion",
   },
   {
     id: "memory",
@@ -112,7 +113,7 @@ export const settingsCatalogue = [
     group: agents,
     order: 200,
     glyph: "settings-github",
-    keywords: "github actions vector mentions schedules repository bindings",
+    keywords: "github actions workflow vector mentions schedules repository bindings",
   },
   {
     id: "subagents",
@@ -138,7 +139,7 @@ export const settingsCatalogue = [
     group: agents,
     order: 220,
     glyph: "hands",
-    keywords: "hands computer use desktop control screen recording screenshots mouse allowed blocked apps",
+    keywords: "hands computer use my computer desktop control screen recording screenshots mouse allowed blocked apps",
   },
   {
     id: "providers",
@@ -147,6 +148,15 @@ export const settingsCatalogue = [
     order: 230,
     glyph: "providers",
     keywords: "provider api key connect custom base url credentials",
+  },
+  {
+    id: "zdr",
+    label: "vxs.settings.page.zdr",
+    group: agents,
+    order: 235,
+    glyph: "shield",
+    keywords:
+      "use zero data retention for everything let the agent use the web zdr retention agreements addendum attestation providers",
   },
   {
     id: "models",
@@ -163,7 +173,7 @@ export const settingsCatalogue = [
     group: agents,
     order: 245,
     glyph: "vectorscope",
-    keywords: "vectorscope code review model",
+    keywords: "vectorscope reviews code review model",
     within: "models",
   },
   {
@@ -181,6 +191,14 @@ export const settingsCatalogue = [
     order: 300,
     glyph: "circle-check",
     keywords: "trust repository permissions security project settings vector.json",
+  },
+  {
+    id: "permissions",
+    label: "vxs.settings.page.permissions",
+    group: workspace,
+    order: 305,
+    glyph: "shield",
+    keywords: "allow always approvals tool permissions ask deny",
   },
   {
     id: "shortcuts",
@@ -240,7 +258,14 @@ const byId = new Map(catalogue.map((entry) => [entry.id, entry]))
 /** What a page file spreads into defineSettingsPage: `defineSettingsPage({ ...settingsEntry("general"), ... })`. */
 export function settingsEntry(id: SettingsPageId) {
   const entry = byId.get(id)!
-  return { id: entry.id, label: entry.label, group: entry.group, order: entry.order, glyph: entry.glyph }
+  return {
+    id: entry.id,
+    label: entry.label,
+    group: entry.group,
+    order: entry.order,
+    glyph: entry.glyph,
+    visible: () => settingsShown(entry.id),
+  }
 }
 
 /** Names other surfaces use for a page: today's `computer` tab, and the ids on the boards. */
@@ -268,8 +293,9 @@ export function settingsRest(page: string, section?: VxsKey) {
   return section ? `${page}/${section}` : page
 }
 
-/** The row that is selected while `page` is open. */
-export const settingsRow = (page: string) => byId.get(page)?.within ?? page
+/** The row that is selected while `page` is open: its own, or the one of the page it sits in. */
+export const settingsRow = (page: string, rows: readonly { id: string }[] = []) =>
+  rows.some((row) => row.id === page) ? page : (byId.get(page)?.within ?? page)
 
 /**
  * Whether the navigation is the 40 px icon rail on a stage this wide. The boards disagree at 977 px: General and
@@ -281,20 +307,22 @@ export const settingsRail = (page: string, stage: number) => stage >= 600 && sta
 export type SettingsRow = Pick<SettingsPageDefinition, "id" | "label" | "group" | "order" | "glyph">
 
 /**
- * The navigation's rows: the catalogue's, plus any registered page the catalogue does not list. `unbuilt` says whether a
- * row with no page file may show (development builds, where the page units are still being built).
+ * The navigation's rows: the pages given, with the catalogue's label, group and order. `unbuilt` says whether a row of the
+ * catalogue with no page file shows; it opens today's dialog. A page that sits in another one (Playbooks in Agents) has
+ * no row, but until that other page is there (`there`) it has its own, or nothing would lead to it.
  */
 export function settingsRows(
   pages: readonly SettingsPageDefinition[],
-  options: { shown: (id: string) => boolean; unbuilt: boolean },
+  unbuilt: (id: string) => boolean = () => false,
+  there: (id: string) => boolean = () => true,
 ): SettingsRow[] {
   const built = new Set(pages.map((page) => page.id))
   return [
-    ...catalogue.filter((entry) => !entry.within && (options.unbuilt || built.has(entry.id))),
+    ...catalogue.filter((entry) =>
+      entry.within ? built.has(entry.id) && !there(entry.within) : built.has(entry.id) || unbuilt(entry.id),
+    ),
     ...pages.filter((page) => !byId.has(page.id)),
-  ]
-    .filter((row) => options.shown(row.id))
-    .sort((a, b) => a.order - b.order)
+  ].sort((a, b) => a.order - b.order)
 }
 
 /**
@@ -308,11 +336,13 @@ export function filterSettingsRows(
   t: (key: VxsKey) => string,
 ): { group: VxsKey; pages: SettingsRow[] }[] {
   const text = query.trim().toLowerCase()
-  const hits = new Set(searchSettings(pages, text, t).map((hit) => settingsRow(hit.page)))
+  const asked = searchWords(text)
+  const hits = new Set(searchSettings(pages, text, t).map((hit) => settingsRow(hit.page, rows)))
   const groups = new Map<VxsKey, SettingsRow[]>()
   for (const row of rows) {
     const words = `${t(row.label)} ${t(row.group)} ${byId.get(row.id)?.keywords ?? ""}`.toLowerCase()
-    if (text && !words.includes(text) && !hits.has(row.id)) continue
+    const named = asked.length > 0 && asked.every((word) => searchWords(words).some((item) => item.startsWith(word)))
+    if (text && !words.includes(text) && !named && !hits.has(row.id)) continue
     groups.set(row.group, [...(groups.get(row.group) ?? []), row])
   }
   return [...groups].map(([group, pages]) => ({ group, pages }))

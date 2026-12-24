@@ -44,12 +44,28 @@ const states: BoardStates = {
       report: {
         scenarioOptions: { phase: "report" },
         actions: [
+          // The board's strip has the run's Sources beside Artifacts.
+          { do: "click", selector: '[data-vxs-tool="panels"]' },
+          { do: "click", selector: '[data-vxs-panels-menu] [role="menuitemradio"]:has-text("Sources")' },
+          { do: "wait", selector: '[data-vxs-research="sources"] [data-slot="entry"]' },
           { do: "click", selector: '[data-vxs-research="report-card"] button:has-text("Open")' },
-          { do: "wait", selector: '[data-vxs-research="article"]' },
+          { do: "wait", selector: '[data-vxs-screen="artifacts"] [data-vxs-research="article"]' },
+          // Off the button in the chat, where the click left the pointer.
+          { do: "hover", selector: '[data-vxs-part="panel-strip-rest"]' },
         ],
       },
     },
   },
 }
+
+/** Wanted differences for the button check (signature-controls.ts, U57). */
+export const controls = [
+  {
+    problem: "dead" as const,
+    role: "button",
+    name: "Open the report",
+    reason: "It brings the report to the front of the Sources pane; while the report is already open nothing moves.",
+  },
+]
 
 export default states

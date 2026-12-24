@@ -108,10 +108,13 @@ function serve(
           if (state.down || state.broken === directory)
             return json(route, { name: "UnknownError", data: { message: "The server is busy" } }, 500)
           const open = url.searchParams.get("archived") === "false" && !options.old
+          // "Show more" reads the list page by page, each from where the last one ended.
+          const cursor = Number(url.searchParams.get("cursor") ?? Infinity)
           return json(
             route,
             rows
               .filter((row) => row.directory === directory && !(open && row.time.archived))
+              .filter((row) => row.time.updated < cursor)
               .sort((a, b) => b.time.updated - a.time.updated)
               .slice(0, Number(url.searchParams.get("limit") ?? 100)),
           )
@@ -373,12 +376,9 @@ test("Show more reaches every one of 250 sessions and gives no number it does no
   // The app has read the newest only: more than that is all it knows.
   await expect(more(page)).toHaveText("Show more")
   await more(page).getByRole("button").click()
-  await expect.poll(async () => (await listed(page)).length).toBeGreaterThan(100)
-  const held = (await listed(page)).length
-  await expect(more(page)).toHaveText(`Show ${250 - held} more`)
-  await more(page).getByRole("button").click()
   await expect.poll(() => listed(page)).toHaveLength(250)
   await expect(row(page, "ses_x_old_248")).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "Show more", exact: true })).toHaveCount(0)
 })
 
 for (const old of [false, true])

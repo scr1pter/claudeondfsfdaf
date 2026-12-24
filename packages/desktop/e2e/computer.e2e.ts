@@ -1,4 +1,3 @@
-import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test"
 import { createServer, type ServerResponse } from "node:http"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -6,7 +5,13 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Hands } from "@vectordevai/schema/hands"
+import { SETTINGS_KEY, SIGNATURE_MIRROR_KEY, signatureStorage } from "../../app/e2e/signature/flag"
+import { openSettings } from "../../app/e2e/utils/app"
+import { _electron, expect, test, type Design, type ElectronApplication, type Page } from "../../app/e2e/utils/test"
 import type { ElectronAPI } from "../src/preload/types"
+
+// VECTOR_E2E_DESIGN=new or =old picks the app's design, as in the app's own specs (packages/app/e2e/utils/test.ts).
+// Without it the app opens in the design it ships with. Every step finds its control in both.
 
 type FixtureWindow = Window & { api: ElectronAPI }
 type ModelRequest = {
@@ -19,27 +24,27 @@ const directory = fileURLToPath(new URL("../", import.meta.url))
 const marker = "VECTOR_HANDS_E2E_VIRTUAL_BANK"
 const dock = '[data-component="dock-prompt"][data-kind="permission"]'
 
-test("Linux reports its actual unsupported Hands platform in the dev Electron", async () => {
+test("Linux reports its actual unsupported Hands platform in the dev Electron", async ({ design }) => {
   test.skip(process.platform !== "linux", "This assertion concerns the actual Linux product platform.")
-  await desktop(async ({ page, model }) => {
+  await desktop(design, async ({ page, model }) => {
     const status = await page.evaluate(() => (window as FixtureWindow).api.computer.status())
     expect(status.available).toBe(false)
     expect(status.reason).toBe("unsupported_os")
-    await page.getByRole("button", { name: "Settings", exact: true }).click()
-    const settings = page.locator(".settings-v2-workspace")
+    const settings = await openSettings(page, Hands.NAME)
     await expect(settings).toBeVisible()
-    await settings.getByRole("tab", { name: Hands.NAME, exact: true }).click()
     await expect(settings).toContainText("Linux")
     expect(model.computerCalls).toBe(0)
   })
 })
 
-test("Hands onboarding, app approval, sensitive approval and UI Stop use the real dev app and engine", async () => {
+test("Hands onboarding, app approval, sensitive approval and UI Stop use the real dev app and engine", async ({
+  design,
+}) => {
   test.skip(
     process.platform !== "darwin" && process.platform !== "win32",
     "The product does not support Hands on Linux; the preceding test asserts that actual state.",
   )
-  await desktop(async ({ page, model, json, newSession, closeMainWithOverlays }) => {
+  await desktop(design, async ({ page, model, json, newSession, closeMainWithOverlays }) => {
     const status = await page.evaluate(() => (window as FixtureWindow).api.computer.status())
     // An identified product prerequisite can skip this virtual UI lane. A missing build, unknown
     // helper failure, broken onboarding or failed assertion must remain a failure.
@@ -86,7 +91,7 @@ test("Hands onboarding, app approval, sensitive approval and UI Stop use the rea
     await composer.press("Enter")
     const appAsk = page.locator(dock)
     await expect(
-      appAsk.getByRole("heading", { name: `Allow ${Hands.NAME} to use Northwind Bank?`, exact: true }),
+      appAsk.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Northwind Bank”?`, exact: true }),
     ).toBeVisible()
     await expect(appAsk.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
     await appAsk.getByRole("button", { name: "Allow", exact: true }).click()
@@ -156,7 +161,7 @@ test("Hands onboarding, app approval, sensitive approval and UI Stop use the rea
     await secondComposer.pressSequentially(` ${marker}: inspect the isolated virtual bank for the window-close check.`)
     await secondComposer.press("Enter")
     await expect(
-      page.locator(dock).getByRole("heading", { name: `Allow ${Hands.NAME} to use Northwind Bank?`, exact: true }),
+      page.locator(dock).getByRole("heading", { name: `Allow ${Hands.NAME} to use “Northwind Bank”?`, exact: true }),
     ).toBeVisible()
     await closeMainWithOverlays()
   })
@@ -164,6 +169,7 @@ test("Hands onboarding, app approval, sensitive approval and UI Stop use the rea
 
 /** Every path, helper, model request, profile and engine belongs to this isolated virtual fixture. */
 async function desktop(
+  design: Design | undefined,
   run: (fixture: {
     page: Page
     model: ReturnType<typeof fakeModel>
@@ -307,22 +313,49 @@ async function desktop(
       if (!response.ok) throw new Error("The isolated engine rejected a fixed e2e request.")
       return response.json()
     }
+    const seed = design && signatureStorage({ on: design === "new" })
+    // Before any script of every load, so the page has its design's look from the first paint.
+    if (seed)
+      await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), {
+        key: SIGNATURE_MIRROR_KEY,
+        value: seed[SIGNATURE_MIRROR_KEY],
+      })
     const newSession = async () => {
       const session = (await json("/session", { title: "Isolated Hands virtual desktop" })) as { id?: unknown }
       if (typeof session.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(session.id))
         throw new Error("The isolated engine did not create its session.")
       const route = `/${Buffer.from(project).toString("base64url")}/session/${session.id}`
       await page.evaluate(
-        async ({ route }) => {
-          const id = await (window as FixtureWindow).api.getWindowID()
+        async ({ route, settingsKey, settings }) => {
+          const api = (window as FixtureWindow).api
+          const id = await api.getWindowID()
           localStorage.setItem(`vector.desktop.window.${id}.last-active-url`, route)
-          localStorage.setItem("settings.v3", JSON.stringify({ general: { newLayoutDesigns: true } }))
-          localStorage.setItem("vector.onboarding.v1", JSON.stringify({ tour: true, dismissed: true }))
+          // "tour-signature" is the new design's quick tour, which opens over the first finished reply.
+          localStorage.setItem(
+            "vector.onboarding.v1",
+            JSON.stringify({ tour: true, "tour-signature": true, dismissed: true }),
+          )
+          // The desktop app keeps its settings in main's default.dat and never reads them from localStorage. Only the
+          // app knows that file's folder on every OS, so its own store writes it and the reload below reads it.
+          if (settings) await api.storeSet("default.dat", settingsKey, settings)
         },
-        { route },
+        { route, settingsKey: SETTINGS_KEY, settings: seed?.[SETTINGS_KEY] },
       )
       await page.reload()
       await expect(page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()).toBeVisible()
+      if (!design) return
+      // The page before the reload could still have saved its own settings over these: the run must not go on in the
+      // other design.
+      await expect
+        .poll(() =>
+          page.evaluate(async (key) => {
+            const saved = JSON.parse((await (window as FixtureWindow).api.storeGet("default.dat", key)) ?? "{}") as {
+              shell?: { signature?: boolean }
+            }
+            return { saved: saved.shell?.signature, shown: document.querySelector("[data-vxs-sidebar]") !== null }
+          }, SETTINGS_KEY),
+        )
+        .toEqual({ saved: design === "new", shown: design === "new" })
     }
     await newSession()
     const closeMainWithOverlays = async () => {

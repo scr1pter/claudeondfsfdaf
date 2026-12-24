@@ -1,0 +1,144 @@
+/* The actions on a changed block (session-review-blocks-v2.tsx), slotted into pierre's rows, in the colours the
+   Changes panel sets (session-review-v2.css). */
+
+/* Pierre's slots are padded for comments. A block's row has no height of its own. */
+[data-annotation-slot]:has(> [data-review-block]) {
+  padding: 0;
+}
+
+/* Sized by the row, never the other way round: the buttons must not widen the code. */
+[data-review-block] {
+  container-type: inline-size;
+}
+
+[data-component="review-block-actions"] {
+  position: absolute;
+  z-index: 1;
+  /* The annotation is under the block's first row and has no height; the lift takes the group over that row. */
+  top: calc(-21px - var(--review-block-lift, 0px));
+  right: 6px;
+  display: flex;
+  /* Room for the focus ring, which the app draws outside a button. */
+  gap: 3px;
+  height: 22px;
+  border: 1px solid rgba(182, 159, 247, 0.28);
+  border-radius: 6px;
+  background: var(--vcx-raised);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-component="review-block-actions"]:is([data-shown], :focus-within:has(:focus-visible)) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-slot="review-block-pin"] {
+  position: sticky;
+  z-index: 7;
+  top: 0;
+  height: 0;
+}
+
+[data-slot="review-block-pin"] [data-component="review-block-actions"] {
+  top: 0;
+  right: 7px;
+}
+
+:is([data-component="review-block-actions"], [data-component="review-selection-actions"]) button[data-action] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px 0 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--vcx-text-1);
+  font: 500 11.5px/20px var(--vcx-font);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not([aria-disabled="true"]) {
+    background: rgba(182, 159, 247, 0.14);
+  }
+
+  /* Inside the group, past the panel's own ring. */
+  &[type="button"]:focus-visible {
+    outline: 2px solid var(--vcx-focus);
+    outline-offset: -1px;
+  }
+
+  [data-component="icon"] {
+    color: var(--vcx-violet-icon);
+  }
+
+  &[aria-disabled="true"],
+  &[aria-disabled="true"] [data-component="icon"] {
+    color: var(--vcx-text-3);
+    cursor: default;
+  }
+}
+
+[data-component="review-selection-actions"] {
+  display: flex;
+  padding: 10px 10px 0 24px;
+
+  button[data-action] {
+    height: 24px;
+    border: 1px solid rgba(182, 159, 247, 0.28);
+    border-radius: 6px;
+    background: var(--vcx-raised);
+  }
+}
+
+/* The panel at its narrowest: the words matter more than the icons. */
+@container (max-width: 220px) {
+  [data-component="review-block-actions"] button[data-action] {
+    padding: 0 6px;
+
+    [data-component="icon"] {
+      display: none;
+    }
+  }
+
+  [data-component="review-selection-actions"] {
+    padding: 8px 6px 0;
+
+    [data-component="icon"] {
+      display: none;
+    }
+  }
+}
+
+[data-slot="review-block-note"] {
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--vcx-border);
+  color: var(--vcx-text-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* Nothing hovers on a touch screen, so the actions stand in a row of their own there. */
+@media (hover: none) {
+  [data-component="review-block-actions"]:not([data-pinned]) {
+    position: static;
+    width: fit-content;
+    height: 30px;
+    margin: 4px 6px 4px auto;
+    box-shadow: none;
+    opacity: 1;
+    pointer-events: auto;
+
+    button[data-action] {
+      height: 28px;
+      padding: 0 10px 0 8px;
+    }
+  }
+
+  [data-component="review-block-actions"][data-pinned] {
+    display: none;
+  }
+}

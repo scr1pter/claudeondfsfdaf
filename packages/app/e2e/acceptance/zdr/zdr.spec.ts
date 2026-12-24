@@ -12,6 +12,7 @@ import {
   openSettings,
   restartEngine,
   sendPrompt,
+  settingsPanel,
   test,
   waitForIdle,
   waitForReply,
@@ -90,7 +91,7 @@ test("turning zero data retention on in Settings, after adding an agreement", as
   await openProject(page)
   await newSession(page)
   const settings = await openSettings(page, "Zero data retention")
-  const pane = settings.getByRole("tabpanel", { name: "Zero data retention" })
+  const pane = settingsPanel(settings, "Zero data retention")
   const on = pane.getByRole("switch", { name: SWITCH })
   await expect(on).not.toBeChecked()
   await expect(
@@ -331,7 +332,7 @@ test("a hand edit that turns zero data retention off waits until the owner confi
   await openProject(page)
   await newSession(page)
   const settings = await openSettings(page, "Zero data retention")
-  const pane = settings.getByRole("tabpanel", { name: "Zero data retention" })
+  const pane = settingsPanel(settings, "Zero data retention")
   const on = pane.getByRole("switch", { name: SWITCH })
   await expect(on).toBeChecked()
 

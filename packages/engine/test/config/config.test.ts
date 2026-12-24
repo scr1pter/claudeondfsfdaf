@@ -534,6 +534,24 @@ it.effect("updates global config and omits empty shell key in json", () =>
   ),
 )
 
+it.effect("adds a permission rule to a config that has permission as one word, keeping what the word meant", () =>
+  withGlobalConfig({ config: { permission: "allow" }, name: "vector.jsonc" }, ({ dir }) =>
+    Effect.gen(function* () {
+      yield* Config.use.updateGlobal({ permission: { browser: "deny" } })
+      const file = path.join(dir, "vector.jsonc")
+      const written = ConfigParse.schema(
+        ConfigV1.Info,
+        ConfigParse.jsonc(yield* FSUtil.use.readFileString(file), file),
+        file,
+      )
+      expect(Object.entries(written.permission as Record<string, unknown>)).toEqual([
+        ["*", "allow"],
+        ["browser", "deny"],
+      ])
+    }),
+  ),
+)
+
 it.effect("updates global config and omits empty shell key in jsonc", () =>
   withGlobalConfig({ config: { shell: "bash", model: "test/model" }, name: "vector.jsonc" }, ({ dir }) =>
     Effect.gen(function* () {
@@ -564,6 +582,159 @@ it.effect("updates global jsonc config with an unset field under a key the file 
       expect(writtenConfig).not.toContain("server_version")
       expect(parsed.model).toBe("test/model")
     }),
+  ),
+)
+
+it.effect("adds many rules to a jsonc config at once, in order, and keeps the comments and what is there", () =>
+  withGlobalConfig({ config: {}, name: "vector.jsonc" }, ({ dir }) =>
+    Effect.gen(function* () {
+      const file = path.join(dir, "vector.jsonc")
+      const write = (text: string) => FSUtil.use.writeFileString(file, text)
+      const read = FSUtil.use.readFileString(file)
+      const rules = { "https://a.test": "ask", "https://b.test": "ask", "https://c.test": "ask" } as const
+      yield* write(`{
+  "$schema": "https://vectordev.ai/config.json",
+  // Mine.
+  "permission": {
+    "browser_external": {
+      "*": "allow",
+      "https://b.test": "allow", // By hand.
+      "https://c.test": "ask" // The last one.
+    },
+    "browser_interact": "allow"
+  }
+}
+`)
+      yield* Config.use.updateGlobal({
+        permission: {
+          browser_external: { ...rules, "https://d.test": "deny" },
+          browser_interact: rules,
+        },
+      })
+      expect(yield* read).toBe(`{
+  "$schema": "https://vectordev.ai/config.json",
+  // Mine.
+  "permission": {
+    "browser_external": {
+      "*": "allow",
+      "https://b.test": "ask", // By hand.
+      "https://c.test": "ask",
+      "https://a.test": "ask",
+      "https://d.test": "deny" // The last one.
+    },
+    "browser_interact": {
+      "*": "allow",
+      "https://a.test": "ask",
+      "https://b.test": "ask",
+      "https://c.test": "ask"
+    }
+  }
+}
+`)
+      const before = yield* read
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(yield* read).toBe(before)
+
+      yield* write(`{ "model": "test/model" }`)
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(ConfigParse.jsonc(yield* read, file)).toMatchObject({
+        model: "test/model",
+        permission: { browser_external: rules },
+      })
+
+      yield* write(`{
+  "permission": {
+    "browser_external": {} // Nothing yet.
+  }
+}`)
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(yield* read).toContain(`{
+  "permission": {
+    "browser_external": {
+      "https://a.test": "ask",
+      "https://b.test": "ask",
+      "https://c.test": "ask"
+    } // Nothing yet.
+  }`)
+
+      // One word for all permissions stays in force for the others.
+      yield* write(`{ "permission": "allow" }`)
+      yield* Config.use.updateGlobal({ permission: { browser_external: rules } })
+      expect(ConfigParse.jsonc(yield* read, file)).toMatchObject({
+        permission: { "*": "allow", browser_external: rules },
+      })
+    }),
+  ),
+)
+
+it.effect("takes rules out of the config again, each only while it still says what was added", () =>
+  withGlobalConfig({ config: {}, name: "vector.jsonc" }, ({ dir }) =>
+    Effect.gen(function* () {
+      const file = path.join(dir, "vector.jsonc")
+      const write = (text: string) => FSUtil.use.writeFileString(file, text)
+      const read = FSUtil.use.readFileString(file)
+      const added = { "https://a.test": "ask", "https://b.test": "ask", "https://c.test": "deny" } as const
+      const forget = (rules: Record<string, "ask" | "allow" | "deny">) =>
+        Config.use.updateGlobal({}, { browser_external: rules, browser_interact: rules })
+      yield* write(`{
+  "$schema": "https://vectordev.ai/config.json",
+  "permission": {
+    "browser_external": {
+      "https://a.test": "ask", // About a.
+      "*": "allow",
+      "https://b.test": "allow", // By hand since.
+      "https://c.test": "deny"
+    },
+    "browser_interact": { "https://a.test": "ask", "*": "ask", "https://b.test": "ask", "https://c.test": "deny" }
+  }
+}
+`)
+      expect((yield* forget(added)).changed).toBe(true)
+      expect(yield* read).toBe(`{
+  "$schema": "https://vectordev.ai/config.json",
+  "permission": {
+    "browser_external": {
+      // About a.
+      "*": "allow",
+      "https://b.test": "allow" // By hand since.
+    },
+    "browser_interact": { "*": "ask" }
+  }
+}
+`)
+      expect((yield* forget(added)).changed).toBe(false)
+
+      // Many of them, all of a list, and a list that is one word.
+      yield* write(
+        `{ "$schema": "https://vectordev.ai/config.json", "permission": { "browser_external": { "https://a.test": "ask", "https://b.test": "ask" } } }`,
+      )
+      yield* forget(added)
+      expect(ConfigParse.jsonc(yield* read, file)).toHaveProperty("permission", { browser_external: {} })
+      yield* write(`{ "$schema": "https://vectordev.ai/config.json", "permission": { "browser_external": "ask" } }`)
+      expect((yield* forget(added)).changed).toBe(false)
+      const many = Object.fromEntries(Array.from({ length: 6_000 }, (_, at) => [`https://s${at}.test`, "ask" as const]))
+      yield* Config.use.updateGlobal({ permission: { browser_external: { "*": "ask", ...many } } })
+      const began = Date.now()
+      yield* forget(many)
+      expect(Date.now() - began).toBeLessThan(2_000)
+      expect(ConfigParse.jsonc(yield* read, file)).toHaveProperty("permission", { browser_external: { "*": "ask" } })
+    }),
+  ),
+)
+
+it.effect("takes rules out of a plain json config again", () =>
+  withGlobalConfig(
+    {
+      config: { permission: { browser_external: { "*": "ask", "https://a.test": "ask", "https://b.test": "deny" } } },
+      name: "vector.json",
+    },
+    ({ dir }) =>
+      Effect.gen(function* () {
+        const rules = { "https://a.test": "ask", "https://b.test": "ask" } as const
+        expect((yield* Config.use.updateGlobal({}, { browser_external: rules })).changed).toBe(true)
+        const text = yield* FSUtil.use.readFileString(path.join(dir, "vector.json"))
+        expect(JSON.parse(text).permission).toEqual({ browser_external: { "*": "ask", "https://b.test": "deny" } })
+      }),
   ),
 )
 
@@ -1372,6 +1543,16 @@ it.instance("ignores an untrusted repository's run limits and keeps it from swit
         expect(config.budget).toEqual({ run: { usd: 2, steps: 50 }, loop: { enabled: true } })
         expect(config.experimental?.continue_loop_on_deny).toBe(false)
       }),
+  ),
+)
+
+it.instance("keeps any repository from turning the browser check on or off", () =>
+  withGlobalConfig({ config: { experimental: { browser_check: true } } }, () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      yield* writeConfigEffect(test.directory, { experimental: { browser_check: false } })
+      expect((yield* Config.use.get()).experimental?.browser_check).toBe(true)
+    }),
   ),
 )
 
@@ -3674,6 +3855,19 @@ it.instance("Vector config files do not import unrelated files", () =>
     const config = yield* Config.use.get()
     expect(config.model).toBe("vector/model")
     expect(config.username).not.toBe("legacy-user")
+  }),
+)
+
+// Root reads every file, and Windows has no mode bits to take away.
+const unreadable = process.platform === "win32" || process.getuid?.() === 0 ? it.instance.skip : it.instance
+unreadable("a project whose vector.json cannot be read does not open without its permission rules", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    yield* writeConfigEffect(test.directory, { permission: { bash: "deny" } }, "vector.json")
+    yield* trustWorkspaceEffect(test.directory)
+    yield* Effect.promise(() => fs.chmod(path.join(test.directory, "vector.json"), 0o000))
+    const exit = yield* Config.use.get().pipe(Effect.exit)
+    expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "opened").toContain("PermissionDenied")
   }),
 )
 

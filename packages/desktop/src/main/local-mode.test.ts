@@ -213,11 +213,7 @@ describe("Chromium under Vector Local", () => {
       filter,
       policy: on,
     })
-    expect([...made.made.keys()]).toEqual(["persist:vector-browser", "vector-browser-temporary", "electron-updater"])
-    // The profile used while sign-ins are not remembered loses them too.
-    expect(made.made.get("vector-browser-temporary")!.preloads).toEqual(
-      made.made.get("persist:vector-browser")!.preloads,
-    )
+    expect([...made.made.keys()]).toEqual(["persist:vector-browser", "electron-updater"])
     const agent = made.made.get("persist:vector-browser")!
     expect(agent.preloads).toEqual([
       {
@@ -1081,6 +1077,49 @@ describe("the app and its engine", () => {
     // Both read it on, so there is nothing to tell the person; only DNS prefetching waits for a restart.
     expect(desktopLocalStatus()).toMatchObject({ enabled: true, restartNeeded: true })
     expect(desktopLocalStatus().mismatch).toBeUndefined()
+    connection.stop()
+  })
+
+  test("lists its own requests as soon as zero data retention is turned on, and stops when it is off", async () => {
+    Egress.configure(LocalPolicy.OFF)
+    Egress.configureZdr({ enabled: false, web: false })
+    const zdr = { current: { enabled: false, web: false } }
+    const events = { push: undefined as ((type: string) => void) | undefined }
+    const stream = (signal: AbortSignal) =>
+      (async function* () {
+        const queue: string[] = []
+        const wake = { resolve: undefined as (() => void) | undefined }
+        events.push = (type) => {
+          queue.push(type)
+          wake.resolve?.()
+        }
+        while (!signal.aborted) {
+          if (queue.length === 0) await new Promise<void>((resolve) => (wake.resolve = resolve))
+          const type = queue.shift()
+          if (type) yield { payload: { type } }
+        }
+      })()
+    const connection = connectDesktopLocal({
+      engine,
+      log: () => undefined,
+      zdr: () => zdr.current,
+      fetch: (input, init) => serving(LocalPolicy.OFF)(input, init),
+      events: stream,
+      interval: 600_000,
+    })
+    await connection.compared
+    while (!events.push) await settle()
+    expect(Egress.recording()).toBe(false)
+    // Settings turns it on: the engine writes the user's config and reloads its instances.
+    zdr.current = { enabled: true, web: true }
+    events.push("global.disposed")
+    while (!Egress.recording()) await settle()
+    expect(Egress.zdr()).toEqual({ enabled: true, web: true })
+    // It decides nothing for Vector Local, which stays off.
+    expect(Egress.policy().enabled).toBe(false)
+    zdr.current = { enabled: false, web: false }
+    events.push("global.disposed")
+    while (Egress.recording()) await settle()
     connection.stop()
   })
 

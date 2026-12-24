@@ -129,7 +129,7 @@ export interface Interface {
   ) => Effect.Effect<PublicSession.Info, PublicSession.Error>
   readonly sharePreview: (
     sessionID: SessionSchema.ID,
-    options?: { includeScreenshots?: boolean },
+    options?: { includeScreenshots?: boolean; untilMessageID?: string },
   ) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
   readonly shareFlush: (sessionID: SessionSchema.ID) => Effect.Effect<PublicSession.Info, PublicSession.Error>
   readonly unshare: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>

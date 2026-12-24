@@ -7,15 +7,30 @@ import {
   createSessionTabs,
   focusTerminalById,
   getTabReorderIndex,
+  localDirectory,
   shouldFocusTerminalOnKeyDown,
   shouldShowFileTree,
   userTyping,
+  repositoryPath,
 } from "./helpers"
 
 describe("shouldShowFileTree", () => {
   test("does not reserve space for a disabled file tree", () => {
     expect(shouldShowFileTree({ visible: false, opened: true })).toBe(false)
     expect(shouldShowFileTree({ visible: true, opened: true })).toBe(true)
+  })
+})
+
+describe("localDirectory", () => {
+  test("a project's session runs in its worktree, also from one of its workspaces", () => {
+    expect(localDirectory({ id: "project", worktree: "/repo" }, "/repo")).toBe("/repo")
+    expect(localDirectory({ id: "project", worktree: "/repo" }, "/workspaces/one")).toBe("/repo")
+  })
+
+  test("a folder without Git runs its own, whatever folder the shared project names", () => {
+    expect(localDirectory({ id: "global", worktree: "/" }, "/notes")).toBe("/notes")
+    expect(localDirectory({ id: "global", worktree: "/other" }, "/notes")).toBe("/notes")
+    expect(localDirectory(undefined, "/notes")).toBe("/notes")
   })
 })
 
@@ -93,6 +108,19 @@ describe("focusTerminalById", () => {
     expect(focused).toBe(true)
     expect(document.activeElement).toBe(terminal)
     expect(pointerDown).toBe(true)
+  })
+
+  test("leaves the focus in a tab's name field while the user renames it", () => {
+    document.body.innerHTML = `<div id="terminal-panel"><input type="text" /><div id="terminal-wrapper-three"><div data-component="terminal"><textarea></textarea></div></div></div>`
+    const field = document.querySelector("input")!
+    field.focus()
+
+    expect(focusTerminalById("three")).toBe(false)
+    expect(document.activeElement).toBe(field)
+
+    field.blur()
+    expect(focusTerminalById("three")).toBe(true)
+    expect(document.activeElement?.tagName).toBe("TEXTAREA")
   })
 })
 
@@ -238,5 +266,23 @@ describe("userTyping", () => {
       area.remove()
       button.remove()
     }
+  })
+})
+
+describe("repositoryPath", () => {
+  test("finds a file on Windows whatever the case of the drive letter", () => {
+    expect(repositoryPath("C:\\repo", "c:\\repo\\src\\a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("c:/repo/", "C:/repo/src/a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("C:/repo", "D:/repo/src/a.ts")).toBe("D:/repo/src/a.ts")
+    expect(repositoryPath("C:\\Repo", "c:\\repo\\src\\a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("C:\\repo", "src\\a.ts")).toBe("src/a.ts")
+  })
+
+  test("keeps paths outside the repository, and relative ones, as they are", () => {
+    expect(repositoryPath("/repo", "/repo/a.ts")).toBe("a.ts")
+    expect(repositoryPath("/repo", "/repo")).toBe("")
+    expect(repositoryPath("/repo", "/repository/a.ts")).toBe("/repository/a.ts")
+    expect(repositoryPath("/repo", "src/a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("/repo", "/repo/a\\b.ts")).toBe("a\\b.ts")
   })
 })

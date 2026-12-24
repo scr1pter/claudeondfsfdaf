@@ -13,6 +13,7 @@ import type { ProgressStep } from "@/features/onboarding/onboarding"
 import type { PullRequests } from "@/features/pull-requests/pull-requests"
 import type { AgentTeam, ParallelWorkspaceRecord, SwarmRunRecord, TeamTopology } from "@/pages/layout-new"
 import type { CollaborationShape } from "@/pages/layout-collaboration"
+import type { RunModel } from "@/signature/screens/workflows/runs/model"
 import type { WorkspaceMode } from "@/utils/workspace-mode"
 
 /** One value a screen reads and writes; NewLayout keeps it. */
@@ -20,6 +21,9 @@ export type Field<T> = { get: Accessor<T>; set(value: T): void }
 
 /** The parts of a diff to merge: hunk ids, and whole files. */
 export type MergeSelection = { hunkIds: string[]; files: string[] }
+
+/** What was on screen: the desktop refuses when the work, or the branch a merge goes into, is another now. */
+export type Expected = { diff?: string; branch?: string }
 
 /**
  * What a person can do with an isolated agent workspace, by its id. Every call reports its own failure (a toast, or
@@ -34,15 +38,21 @@ export type WorkspaceActions = {
   /** The workspace the review sheet shows. */
   selected: Accessor<ParallelWorkspaceRecord | undefined>
   select(id: string): void
-  refresh(id: string): Promise<void>
+  /** Reads the workspace again with its diff, which the desktop computes only then. False when that failed. */
+  refresh(id: string): Promise<boolean>
   stop(id: string): Promise<void>
   /** Merges into the main working tree; with a message it commits there too. */
-  merge(id: string, commitMessage?: string): Promise<void>
-  mergeSelection(id: string, selection: MergeSelection): Promise<void>
+  merge(id: string, commitMessage?: string, expected?: Expected): Promise<void>
+  mergeSelection(id: string, selection: MergeSelection, expected?: Expected): Promise<void>
   discard(id: string): Promise<void>
-  /** Takes a finished workspace off the list. */
+  /** The review sheet that `open.review` shows is on screen. Closing it leaves the page under it as it is. */
+  reviewing: Accessor<boolean>
+  closeReview(): void
+  /** Takes a finished workspace off the list and deletes its copy. */
   remove(id: string): Promise<void>
-  pullRequest(id: string): Promise<void>
+  pullRequest(id: string, expected?: Pick<Expected, "diff">): Promise<void>
+  /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
+  branch(id: string): Promise<string | undefined>
   /** The main working tree's own diff, to set beside the agent's. Reads only. */
   mainDiff(id: string): Promise<string>
   /** The unsent message to an agent that runs on the person's own tools. */
@@ -58,6 +68,9 @@ export type WorkspaceActions = {
 
 /** The same for coordinated runs. */
 export type RunActions = {
+  /** The drawer that `open.coordinatedRuns` shows is on screen, and closing it. */
+  showing: Accessor<boolean>
+  hide(): void
   selected: Accessor<SwarmRunRecord | undefined>
   select(id: string): void
   stopping(id: string): boolean
@@ -66,6 +79,8 @@ export type RunActions = {
   merge(id: string): Promise<void>
   mergeSelection(id: string, selection: MergeSelection): Promise<void>
   discard(id: string): Promise<void>
+  /** As `workspaces.branch`: where the run's merge goes. */
+  branch(id: string): Promise<string | undefined>
 }
 
 /** The agent launcher's form. `error` and `busy` are the workspaces' own. */
@@ -94,6 +109,10 @@ export type LauncherForm = {
   compareRuntimes: Accessor<AgentRuntime[]>
   /** Coordinated runs. */
   strategy: Field<"economy" | "balanced" | "quality">
+  /** The run uses the chosen model alone. Otherwise Vector plans and routes over `runModels` too. */
+  onlyModel: Field<boolean>
+  /** The other connected models a run may use beside the chosen one. */
+  runModels: Accessor<RunModel[]>
   maxAgents: Field<number>
   concurrency: Field<number>
   /** Working alone, in one shared copy, or in the main working tree. */
@@ -139,12 +158,19 @@ export type ShellBridge = {
   conversations: { list: Accessor<TeamConversation[]>; refresh(): Promise<void> }
   /** What today's Pull Requests panel is given: running a review, reading changes, applying a fix, asking the agent. */
   review: Omit<ComponentProps<typeof PullRequests>, "open" | "onClose" | "projectPath">
-  /** The repository the open session or draft belongs to; undefined when none is open. */
+  /** The repository the open session or draft belongs to; undefined when none is open, or while it is not known. */
   repository: Accessor<string | undefined>
+  /** Whether a session, a draft or an agent workspace is open, or covered by the place on screen. */
+  taskOpen: Accessor<boolean>
   /** The repository the person worked in last, whatever is open now. */
   lastRepository: Accessor<string | undefined>
   /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
   sessionDirectory: Accessor<string | undefined>
+  /**
+   * `loading` or `failed` while the task is an agent workspace whose folder is not known: `sessionDirectory` is
+   * undefined then, and the repository must not stand in for it.
+   */
+  sessionDirectoryState: Accessor<"known" | "loading" | "failed">
   gettingStarted: { steps: Accessor<ProgressStep[]>; done: Accessor<number>; dismiss(): void }
   /** The openers. Each goes through its door (doors.ts): the new place or overlay when there is one, else today's. */
   open: {
@@ -199,13 +225,16 @@ const empty: ShellBridge = {
     busy: () => false,
     selected: () => undefined,
     select: noop,
-    refresh: idle,
+    refresh: async () => false,
     stop: idle,
     merge: idle,
     mergeSelection: idle,
     discard: idle,
+    reviewing: () => false,
+    closeReview: noop,
     remove: idle,
     pullRequest: idle,
+    branch: async () => undefined,
     mainDiff: async () => "",
     draft: () => "",
     setDraft: noop,
@@ -215,9 +244,12 @@ const empty: ShellBridge = {
     setModel: idle,
   },
   runs: {
+    showing: () => false,
+    hide: noop,
     selected: () => undefined,
     select: noop,
     stopping: () => false,
+    branch: async () => undefined,
     stop: idle,
     resume: idle,
     merge: idle,
@@ -240,6 +272,8 @@ const empty: ShellBridge = {
     compare: field(false),
     compareRuntimes: () => [],
     strategy: field<"economy" | "balanced" | "quality">("balanced"),
+    onlyModel: field(false),
+    runModels: () => [],
     maxAgents: field(8),
     concurrency: field(4),
     sharing: field<TeamTopology>("isolated"),
@@ -258,8 +292,10 @@ const empty: ShellBridge = {
   conversations: { list: () => [], refresh: idle },
   review: { onReview: async () => undefined },
   repository: () => undefined,
+  taskOpen: () => false,
   lastRepository: () => undefined,
   sessionDirectory: () => undefined,
+  sessionDirectoryState: () => "known",
   gettingStarted: { steps: () => [], done: () => 0, dismiss: noop },
   open: {
     home: noop,

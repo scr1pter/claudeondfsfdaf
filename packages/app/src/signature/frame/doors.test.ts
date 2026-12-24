@@ -99,12 +99,11 @@ test("today's name for a Settings page opens the new page that took it over", ()
   expect([hasDoor("settings", "computer"), hasDoor("settings", "usage")]).toEqual([true, false])
 })
 
-test("every tab of today's Settings leads to a new page once it is built, and to itself until then", () => {
+test("every tab of today's Settings leads to a new page", () => {
   const tabs = settingsGroups.flatMap((group) => group.items.map((item) => item.value))
   const built = doors({ places: ["settings"], pages: settingsCatalogue.map((page) => page.id) })
   for (const tab of tabs) openDoor("settings", { rest: tab }, built.today(tab))
-  // The redesign's Settings has no page yet for these two (U56).
-  expect(built.calls.filter((call) => call.startsWith("today"))).toEqual(["today zdr", "today permissions"])
+  expect(built.calls.filter((call) => call.startsWith("today"))).toEqual([])
   expect(tabs.map((tab) => settingsTab(tab))).toEqual(tabs)
   // And a new page's name opens a tab today's dialog has.
   for (const page of settingsCatalogue.filter((page) => page.id !== "playbooks"))

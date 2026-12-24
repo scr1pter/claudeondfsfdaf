@@ -2,10 +2,13 @@
 // which of the two windows shows it. Fakes only (e2e/tools/signature-scenarios/cloud.ts): the native view is a still
 // picture drawn where the pane reports its bounds, and no computer starts.
 // Run: bunx playwright test e2e/signature/cloud-computer.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, {
+  CLOUD_ID,
   CLOUD_TITLE,
+  links,
   LINKS_KEY,
   OTHER_RUN,
   RUN,
@@ -15,14 +18,30 @@ import scenario, {
 } from "../tools/signature-scenarios/cloud"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
+import { answerRetention, BOX, BOX_CHAT, openBox, type Retention } from "./retention"
 
-async function open(page: Page, options: CloudOptions = {}, seed: { on?: boolean; width?: number } = {}) {
-  const setup = scenario(options)
+type Seed = {
+  on?: boolean
+  width?: number
+  retention?: Retention
+  events?: object[]
+  storage?: Record<string, string>
+  questions?: () => object[]
+}
+
+async function open(page: Page, options: CloudOptions = {}, seed: Seed = {}) {
+  const inner = scenario(options)
+  // Each of the test's events is sent once: the fake stream ends after every answer, and the page connects again.
+  const events = () => [...(inner.mock.events?.() ?? []), ...(seed.events?.splice(0) ?? [])]
+  const engine = seed.retention ? { events, eventRetry: 200, capabilities: { zeroDataRetention: true } } : {}
+  const asked = seed.questions ? { questions: seed.questions } : {}
+  const setup = { ...inner, mock: { ...inner.mock, ...engine, ...asked } }
   await page.setViewportSize({ width: seed.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   // The links follow the server the app was built for.
-  await seedSignature(page, { on: seed.on ?? true, storage: setup.storage })
+  await seedSignature(page, { on: seed.on ?? true, storage: { ...setup.storage, ...seed.storage } })
+  if (seed.retention) await answerRetention(page, seed.retention)
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -249,8 +268,11 @@ test("a lost view is tried three more times, then the person decides", async ({ 
 
 test("the view hides under a menu and a dialog, and only while they are there", async ({ page }) => {
   await open(page)
+  // Tall enough for the menu of panes to end above the screen.
+  await page.setViewportSize({ width: 1520, height: 1100 })
   await watch(page)
-  // A menu that does not reach the screen leaves it.
+  // A menu that does not reach the screen leaves it. A tall window centres the screen well below the menu's last row.
+  await page.setViewportSize({ width: 1520, height: 1100 })
   await page.locator('#review-panel [data-vxs-part="panel-add"] button').click()
   const menu = page.locator("[data-vxs-panels-menu]")
   await expect(menu).toBeVisible()
@@ -286,7 +308,7 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ })
   const surfaces = [
     { says: "Report a bug", open: () => menu("Help", "Send feedback"), close: "Cancel" },
-    { says: "Vector Help", open: () => menu("Help", "Diagnostics"), close: "Close help" },
+    { says: "Help", open: () => menu("Help", "Diagnostics"), close: "Close help" },
     {
       says: "New isolated agent",
       // The composer's own way to the launcher. Nothing in the page is pressed or focused for it.
@@ -303,12 +325,19 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
   for (const surface of surfaces) {
     await surface.open()
-    // What a press in the middle of the screen would reach is the surface's.
+    const shown = page
+      .getByRole("dialog", { name: surface.says })
+      .or(page.getByRole("complementary", { name: surface.says }))
+    await expect(shown).toBeVisible()
+    // What a press in the middle of the screen would reach is the surface's, or the shade's behind a dialog.
     await expect
       .poll(() =>
-        page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
+        shown.evaluate((element, { x, y }) => {
+          const top = document.elementFromPoint(x, y)
+          return element.contains(top) || !!top?.closest('[data-vxs="scrim"]')
+        }, middle),
       )
-      .toContain(surface.says)
+      .toBe(true)
     await expect(view(page), surface.says).toHaveCount(0)
     await page.getByRole("button", { name: surface.close, exact: true }).click()
     await expect(view(page), `${surface.says}, closed`).toHaveCount(1)
@@ -387,7 +416,7 @@ test("a job started from this chat can open beside it", async ({ page }) => {
   await open(page, { runs: [] })
   await expect(bar(page)).toHaveCount(0)
   await page.locator('[data-chip="host"]').click()
-  await page.getByRole("menuitem", { name: "Move to Cloud computer…" }).click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
   await page.getByRole("dialog").getByRole("textbox").first().fill("Run the packaging dry run")
   await page
     .getByRole("dialog")
@@ -411,6 +440,43 @@ test("a second window on the chat comes up with the pane, and hiding it there le
   await button(second, "Watch").click()
   await expect(view(second)).toHaveCount(0)
   await expect(view(page)).toHaveCount(1)
+})
+
+test("signing out takes the bar at once with the pane closed too", async ({ page }) => {
+  await open(page)
+  await expect(button(page, "Watch")).toBeVisible()
+  await page.evaluate(() => {
+    const cloud = (window as unknown as CloudWindow).__cloud
+    cloud.refuse.status = { code: "SIGN_IN", message: "Sign in to Vector to use your cloud computer." }
+    cloud.signed(false)
+  })
+  // The next read of the status is up to 15 seconds away.
+  await expect(bar(page)).toHaveCount(0, { timeout: 3_000 })
+})
+
+async function hold(page: Page, target: Locator) {
+  await target.focus()
+  await page.keyboard.down("Enter")
+  for (const _ of Array.from({ length: 8 })) {
+    await page.waitForTimeout(60)
+    await page.keyboard.down("Enter")
+  }
+  await page.keyboard.up("Enter")
+}
+
+test("Files held down asks once, in the bar and in the pane", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  await hold(page, button(page, "Files"))
+  expect(await calls(page, "files")).toHaveLength(1)
+  await hold(page, pane(page).getByRole("button", { name: "Files" }))
+  expect(await calls(page, "files")).toHaveLength(2)
+})
+
+test("Watch held down opens one window where the screen has its own", async ({ page }) => {
+  await open(page, { pane: false })
+  await hold(page, button(page, "Watch"))
+  expect(await calls(page, "window")).toHaveLength(1)
 })
 
 test("signing out, and turning Vector Local on, close a live screen and leave nothing to press", async ({ page }) => {
@@ -524,4 +590,400 @@ test("with the redesign off, today's bar and window are as they were", async ({ 
   await today.getByRole("button", { name: "Stop now" }).click()
   await expect(today).toHaveCount(0)
   expect(await calls(page, "pane")).toEqual([])
+})
+
+// Zero data retention: what a person types on the cloud computer leaves this one, so it can be watched and not driven.
+const ONLY_WATCH = "Zero data retention is on, so you can only watch."
+const UNREAD = "Vector could not read zero data retention, so you can only watch."
+/** The engine reloads its settings, as it does when another window changes them. */
+const RELOADED = {
+  directory: projects[0]!.directory,
+  payload: { type: "server.instance.disposed", properties: { directory: projects[0]!.directory } },
+}
+const modes = async (page: Page) => (await calls(page, "pane")).map((call) => call.mode)
+
+test("under zero data retention the computer can be watched, stopped and emptied, but not taken over", async ({
+  page,
+}) => {
+  await open(page, {}, { retention: () => ({ enabled: true, web: false }) })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  await watch(page)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(pane(page).getByRole("button", { name: "Take over" })).toHaveAttribute("title", ONLY_WATCH)
+  await pane(page).getByRole("button", { name: "Take over" }).click()
+  await expect(toast(page)).toContainText(ONLY_WATCH)
+  await button(page, "Files").click()
+  await expect.poll(() => calls(page, "files")).toHaveLength(1)
+  expect(await calls(page, "takeover")).toEqual([])
+  expect(await modes(page)).toEqual(["view"])
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+})
+
+test("with the web allowed under zero data retention, control works", async ({ page }) => {
+  await open(page, {}, { retention: () => ({ enabled: true, web: true }) })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+})
+
+test("zero data retention switched on in control leaves the screen to watch, and Give back", async ({ page }) => {
+  const retention = { enabled: false, web: false }
+  const events: object[] = []
+  await open(page, {}, { events, retention: () => retention })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  const area = pane(page).locator('[data-slot="screen"]')
+  await expect(area).toHaveAttribute("tabindex", "0")
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  await expect(pane(page).getByRole("status").first()).toContainText(ONLY_WATCH)
+  await expect(button(page, "Watch")).toHaveAttribute("aria-pressed", "true")
+  await expect(area).toHaveAttribute("tabindex", "-1")
+  await button(page, "Give back").click()
+  await expect(button(page, "Take over")).toBeVisible()
+  expect(await calls(page, "release")).toHaveLength(1)
+  expect(await modes(page)).toEqual(["control", "view"])
+})
+
+test("settings read again without a change leave the person in control", async ({ page }) => {
+  const read = { count: 0 }
+  const events: object[] = []
+  await open(
+    page,
+    {},
+    {
+      events,
+      retention: () => {
+        read.count++
+        return { enabled: false, web: false }
+      },
+    },
+  )
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  const before = read.count
+  events.push(RELOADED)
+  await expect.poll(() => read.count).toBeGreaterThan(before)
+  await page.waitForTimeout(500)
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect(await modes(page)).toEqual(["control"])
+})
+
+test("one read that fails ends nobody's control, and is asked again", async ({ page }) => {
+  const engine = { fails: false, reads: 0 }
+  const events: object[] = []
+  const retention = () => {
+    engine.reads++
+    return engine.fails ? undefined : { enabled: false, web: false }
+  }
+  await open(page, {}, { events, retention })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  engine.fails = true
+  events.push(RELOADED)
+  await page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
+  // Every part of the page that reads it has had its refusal, and nothing tells them that the engine is well again.
+  await page.waitForTimeout(1_000)
+  engine.fails = false
+  const reads = engine.reads
+  await page.waitForTimeout(6_000)
+  expect(engine.reads).toBeGreaterThan(reads)
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect(await modes(page)).toEqual(["control"])
+})
+
+test("after a read that failed, Take over in the bar gives control in the open pane too", async ({ page }) => {
+  const engine = { fails: false }
+  const events: object[] = []
+  await open(page, {}, { events, retention: () => (engine.fails ? undefined : { enabled: false, web: false }) })
+  await watch(page)
+  engine.fails = true
+  events.push(RELOADED)
+  await expect(pane(page).getByRole("button", { name: "Take over" })).toHaveAttribute("title", UNREAD)
+  engine.fails = false
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  await expect(pane(page)).not.toContainText(UNREAD)
+})
+
+test("a view that can type, kept while the pane was hidden, waits for the answer", async ({ page }) => {
+  const engine: { answer?: Promise<{ enabled: boolean; web: boolean }> } = {}
+  await open(page, {}, { retention: () => engine.answer ?? { enabled: false, web: false } })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(view(page)).toHaveCount(0)
+  const held = Promise.withResolvers<{ enabled: boolean; web: boolean }>()
+  engine.answer = held.promise
+  await page.locator('#review-panel [role="tab"]').filter({ hasText: "Cloud computer" }).click()
+  await expect(pane(page)).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(view(page)).toHaveCount(0)
+  held.resolve({ enabled: true, web: false })
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+})
+
+test("a chat that began under zero data retention keeps its run to watch", async ({ page }) => {
+  const metadata = { [CLOUD_ID]: { [ZDR_STICKY_METADATA]: true } }
+  await open(page, { metadata }, { retention: () => ({ enabled: false, web: false }) })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("a run already in control asks for a view that can type only once zero data retention is known", async ({
+  page,
+}) => {
+  const engine = Promise.withResolvers<{ enabled: boolean; web: boolean }>()
+  await open(page, { runs: [{ id: RUN, state: "takeover" }] }, { retention: () => engine.promise })
+  await button(page, "Open control").click()
+  await expect(pane(page)).toContainText("Connecting…")
+  await page.waitForTimeout(500)
+  expect(await modes(page)).toEqual([])
+  engine.resolve({ enabled: true, web: false })
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await modes(page)).toEqual(["view"])
+})
+
+test("a zero data retention that cannot be read counts as on, until it can", async ({ page }) => {
+  const engine = { fails: true }
+  await open(page, {}, { retention: () => (engine.fails ? undefined : { enabled: false, web: false }) })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD)
+  expect(await calls(page, "takeover")).toEqual([])
+  engine.fails = false
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect(await calls(page, "takeover")).toHaveLength(1)
+})
+
+test("the card in the Tasks pane keeps to zero data retention too", async ({ page }) => {
+  const retention = { enabled: true, web: false }
+  const events: object[] = []
+  const layout = { open: true, floating: false, expanded: false }
+  const storage = { "vector.backgroundTasks.pane.v2": JSON.stringify(layout) }
+  await open(page, {}, { events, storage, retention: () => retention })
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  const windows = async () => (await calls(page, "window")).map((call) => call.mode)
+  await card.getByRole("button", { name: "Take over" }).click()
+  await expect(card).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+  retention.enabled = false
+  events.push(RELOADED)
+  await expect(async () => {
+    await card.getByRole("button", { name: "Take over" }).click({ timeout: 1_000 })
+    expect(await windows()).toEqual(["control"])
+  }).toPass()
+  await expect(card.getByRole("button", { name: "Open control" })).toBeVisible()
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect(card).toContainText(ONLY_WATCH)
+  // The window that could type is closed, and its reason said.
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  await expect(toast(page)).toContainText(ONLY_WATCH)
+  await card.getByRole("button", { name: "Watch" }).click()
+  await expect.poll(windows).toEqual(["control", "view"])
+})
+
+test("a window with control closes under zero data retention, also with a question in the bar's place", async ({
+  page,
+}) => {
+  const retention = { enabled: false, web: false }
+  const events: object[] = []
+  const questions: object[] = []
+  await open(page, {}, { on: false, events, questions: () => questions, retention: () => retention })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await today.getByRole("button", { name: "Take over" }).click()
+  await expect(today.getByRole("button", { name: "Open control" })).toBeVisible()
+  const options = [{ label: "Docs", description: "" }]
+  const question = { question: "Which site?", header: "Site", options }
+  const asked = { id: "que_1", sessionID: CLOUD_ID, questions: [question] }
+  questions.push(asked)
+  events.push({ directory: projects[0]!.directory, payload: { type: "question.asked", properties: asked } })
+  await expect(today).toHaveCount(0)
+  expect(await calls(page, "end-control")).toEqual([])
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  await expect(page.getByText(ONLY_WATCH)).toBeVisible()
+})
+
+test("with the redesign off, zero data retention leaves today's bar to watch too", async ({ page }) => {
+  const today = page.locator('[data-component="hosted-bar"]')
+  await open(page, {}, { on: false, retention: () => ({ enabled: true, web: false }) })
+  await today.getByRole("button", { name: "Take over" }).click()
+  await expect(today).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+  expect(await calls(page, "window")).toEqual([])
+})
+
+test("with the redesign off, a run already in control opens to watch", async ({ page }) => {
+  const today = page.locator('[data-component="hosted-bar"]')
+  await open(
+    page,
+    { runs: [{ id: RUN, state: "takeover" }] },
+    { on: false, retention: () => ({ enabled: true, web: false }) },
+  )
+  await expect(today).toContainText(ONLY_WATCH)
+  await expect(today.getByRole("button", { name: "Open control" })).toHaveCount(0)
+  await today.getByRole("button", { name: "Watch" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "view" }])
+  await expect(today.getByRole("button", { name: "Give back" })).toBeVisible()
+})
+
+const boxLinks = () => ({ [LINKS_KEY]: links([RUN], Date.now(), { server: BOX, session: BOX_CHAT.id }) })
+const OFF = { enabled: false, web: false }
+const OTHER_CHAT = "ses_packaging"
+
+for (const shown of ["its own chat", "another server's chat"])
+  test(`a run keeps to its own server's zero data retention, seen from ${shown}`, async ({ page }) => {
+    await openBox(page, scenario({ linked: [] }), {
+      at: shown === "its own chat" ? "box" : "here",
+      storage: boxLinks(),
+      box: () => ({ enabled: true, web: false }),
+    })
+    await button(page, "Take over").click()
+    await expect(bar(page)).toContainText(ONLY_WATCH)
+    expect(await calls(page, "takeover")).toEqual([])
+  })
+
+test("a run's chat on another server that could not be read is asked for until it can be", async ({ page }) => {
+  const engine = { fails: true, asked: 0 }
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    storage: boxLinks(),
+    box: () => OFF,
+    chat: (route) => {
+      engine.asked++
+      return engine.fails ? route.abort() : undefined
+    },
+  })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD)
+  // The first retry fails too, and nothing tells the page that the server is well again.
+  await expect.poll(() => engine.asked, { timeout: 15_000 }).toBeGreaterThan(3)
+  await expect(button(page, "Take over")).toHaveAttribute("title", UNREAD)
+  engine.fails = false
+  await expect(button(page, "Take over")).not.toHaveAttribute("title", UNREAD, { timeout: 10_000 })
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "takeover")).toHaveLength(1)
+})
+
+test("Take over waits for a run's chat that is still being read", async ({ page }) => {
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    storage: boxLinks(),
+    box: () => OFF,
+    chat: async (route) => {
+      await new Promise((done) => setTimeout(done, 2_500))
+      await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: BOX_CHAT })
+    },
+  })
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "takeover")).toHaveLength(1)
+  await expect(bar(page)).not.toContainText(UNREAD)
+})
+
+test("a run whose chat is gone from its server can be watched, and nothing keeps asking", async ({ page }) => {
+  const engine = { asked: 0 }
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    storage: boxLinks(),
+    box: () => OFF,
+    chat: (route) => {
+      engine.asked++
+      const json = { _tag: "SessionNotFoundError", sessionID: BOX_CHAT.id, message: "Session not found" }
+      return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, json })
+    },
+  })
+  await expect(button(page, "Take over")).toHaveAttribute("title", UNREAD, { timeout: 10_000 })
+  const asked = engine.asked
+  await page.waitForTimeout(7_000)
+  expect(engine.asked).toBe(asked)
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD)
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("a chat that turns up after its server did not have it counts like any other", async ({ page }) => {
+  const engine = { fails: false, reads: 0 }
+  const events: object[] = []
+  const say = (type: string, properties: object) =>
+    events.push({ directory: BOX_CHAT.directory, payload: { type, properties } })
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    events,
+    storage: boxLinks(),
+    box: () => {
+      engine.reads++
+      return engine.fails ? undefined : OFF
+    },
+    chat: (route) => route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, json: {} }),
+  })
+  await expect(button(page, "Take over")).toHaveAttribute("title", UNREAD, { timeout: 10_000 })
+  say("session.updated", { info: BOX_CHAT })
+  await expect(button(page, "Take over")).not.toHaveAttribute("title", UNREAD)
+  // Then one read fails, which is asked again as ever.
+  engine.fails = true
+  const failed = page.waitForEvent("requestfailed", (request) => request.url().startsWith(`${BOX}/zdr`))
+  say("server.instance.disposed", {})
+  await failed
+  await page.waitForTimeout(1_000)
+  engine.fails = false
+  const reads = engine.reads
+  await expect.poll(() => engine.reads, { timeout: 8_000 }).toBeGreaterThan(reads)
+  await page.waitForTimeout(3_000)
+  await expect(button(page, "Take over")).not.toHaveAttribute("title", UNREAD)
+})
+
+test("a run of a server that was taken out of the app is refused at once", async ({ page }) => {
+  const storage = { [LINKS_KEY]: links([RUN], Date.now(), { server: "http://127.0.0.1:4988", session: "ses_gone" }) }
+  await open(page, { linked: [] }, { storage, retention: () => OFF })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD, { timeout: 2_000 })
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("after a reload of the page, a window that can type still closes under zero data retention", async ({ page }) => {
+  const retention = { ...OFF }
+  const events: object[] = []
+  await open(page, { runs: [{ id: RUN, state: "takeover" }] }, { on: false, events, retention: () => retention })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await today.getByRole("button", { name: "Open control" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "control" }])
+  await page.reload()
+  await expect(today.getByRole("button", { name: "Open control" })).toBeVisible()
+  // The desktop's window is still there, as the fake's was before the reload.
+  await cloud(page, (fake, run) => void fake.driving.push(run), RUN)
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  await expect(page.getByText(ONLY_WATCH).first()).toBeVisible()
+})
+
+test("a run without a known chat keeps to the one its window was opened from", async ({ page }) => {
+  const retention = { ...OFF }
+  const events: object[] = []
+  const metadata = { [OTHER_CHAT]: { [ZDR_STICKY_METADATA]: true } }
+  await open(page, { linked: [], metadata }, { on: false, events, retention: () => retention })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await today.getByRole("button", { name: "Take over" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "control" }])
+  // Another chat, which began under zero data retention.
+  await page.evaluate((id) => {
+    history.pushState({}, "", location.pathname.replace(/[^/]+$/, id))
+    dispatchEvent(new PopStateEvent("popstate"))
+  }, OTHER_CHAT)
+  await expect(today).toContainText(ONLY_WATCH)
+  await page.waitForTimeout(1_000)
+  expect(await calls(page, "end-control")).toEqual([])
+  // From there its own chat still counts.
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
 })

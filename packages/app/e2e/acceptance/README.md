@@ -11,12 +11,20 @@ From `packages/app`:
 ```sh
 bun run test:acceptance                                   # every spec
 bun run test:acceptance smoke/prompt.spec.ts             # one spec
+VECTOR_E2E_DESIGN=new bun run test:acceptance            # in the new design (e2e/utils/test.ts)
 ```
 
 On the Vector agents' shared machine every bun workload goes through the serial lock, from `packages/app`:
 
 ```sh
 /home/user/.tools/vector-serial bun run test:acceptance
+```
+
+In a cloud container the shell is root's. VectorScope's Git verifier refuses a root process, so the specs that need it
+(`quality/vectorscope-local.spec.ts`) run as an ordinary user, through the lock as well:
+
+```sh
+e2e/acceptance/as-user.sh bun run test:acceptance quality/vectorscope-local.spec.ts
 ```
 
 The suite is not part of CI. A first run takes a few minutes longer while Vite optimizes every dependency into
@@ -42,6 +50,8 @@ The suite is not part of CI. A first run takes a few minutes longer while Vite o
   the model catalog is a copy of the engine's test fixture; update checks and downloads are off. The children get only
   PATH, the temporary HOME, XDG and TMPDIR folders and their own settings, never the shell's keys. A control server lets
   a spec restart the engine with other config. Teardown stops everything (see below) and removes the temporary folder.
+  On Linux that folder is made in `/var/tmp`, not `/tmp`: the shell sandbox mounts an empty `/tmp` over the real one, so
+  a HOME under it would not be the read-only HOME a user's sandboxed command sees.
 - Loopback only. The children's `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` point at a closed loopback port, with
   `NO_PROXY` for `127.0.0.1` and `localhost`, and the browser gets the same proxy: Bun's fetch, npm and bun install,
   git and curl, whatever an agent runs, and the page all fail at once on anything else (a plugin or provider download, a
@@ -139,6 +149,8 @@ Each test gets a fresh browser profile, but one engine and its folders serve the
 - Every engine start begins with the global config folder (`XDG_CONFIG_HOME`) as the run's first engine left it. A
   setting saved through Settings writes that folder, so the first test of the next spec file finds it changed and gets
   the default engine back (the runner prints a line when it restarts it). Within a spec file the setting lasts.
+- A restart clears the locks the stopped engine left in any of these folders. The next engine would wait a minute for
+  one to turn stale, and the first page load needs two of them.
 - `answerPermission(page, "always")` makes the engine allow that request in that project's folder until it restarts. A
   spec that answers it works in a project of its own (`newProject`), so no later test on the shared project goes
   without the prompt.

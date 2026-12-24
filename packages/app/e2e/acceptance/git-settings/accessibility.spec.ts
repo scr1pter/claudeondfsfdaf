@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
-import { expect, openHome, openSettings, test } from "../helpers"
-import { savedSettings, setSwitch, settingsSwitch } from "./support"
+import { expect, openHome, openSettings, setSwitch, settingsPanel, settingsSwitch, test } from "../helpers"
+import { savedSettings } from "./support"
 
 // Feature 76: Settings > Accessibility. UI scaling, high contrast, reduced motion, visible focus indicators and larger
 // click targets apply at once (context/settings.tsx writes them onto <html>, the CSS in index.css and
@@ -38,7 +38,7 @@ test("each Accessibility setting changes the page at once and is still on after 
   expect(before.slowest).toBeGreaterThan(0.05)
 
   const settings = await openSettings(page, "Accessibility")
-  const panel = settings.getByRole("tabpanel", { name: "Accessibility" })
+  const panel = settingsPanel(settings, "Accessibility")
   await expect(panel.getByRole("heading", { name: "Readable by default" })).toBeVisible()
 
   // UI scaling: the slider moves in 5% steps with the keyboard; the label and the page's root font size follow.
@@ -110,7 +110,7 @@ test("each Accessibility setting changes the page at once and is still on after 
   await expect(root(page)).toHaveAttribute("data-vector-larger-targets", "true")
   expect((await measure(page)).fontSize).toBe(17.5)
   const again = await openSettings(page, "Accessibility")
-  const reopened = again.getByRole("tabpanel", { name: "Accessibility" })
+  const reopened = settingsPanel(again, "Accessibility")
   await expect(reopened.locator(".settings-v2-range-value")).toHaveText("125%")
   await expect(settingsSwitch(reopened, "High contrast mode")).toBeChecked()
   await expect(settingsSwitch(reopened, "Reduced motion")).toBeChecked()
@@ -130,4 +130,40 @@ test("each Accessibility setting changes the page at once and is still on after 
   expect(after.textWeak).toBe(before.textWeak)
   expect(after.tall).toBe(0)
   expect(after.slowest).toBeGreaterThan(0.05)
+})
+
+test("the settings sidebar works from the keyboard, and a click in its search field stays there", async ({ page }) => {
+  await openHome(page)
+  const settings = await openSettings(page, "Accessibility")
+  const back = settings.getByRole("button", { name: "Back" })
+  const search = settings.getByRole("searchbox", { name: "Search settings" })
+  const section = (name: string) => settings.getByRole("tab", { name, exact: true })
+  const panel = settings.getByRole("tabpanel", { name: "Accessibility" })
+
+  // Tab goes from Back to the search field, the open section and its page; the arrows move between sections.
+  await panel.getByRole("slider").focus()
+  await back.focus()
+  await expect(back).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(search).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(section("Accessibility")).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await expect(section("Notifications")).toBeFocused()
+  await expect(settings.getByRole("tabpanel", { name: "Notifications" })).toBeVisible()
+  await page.keyboard.press("ArrowDown")
+  await expect(section("Accessibility")).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(panel.locator(":focus")).toHaveCount(1)
+
+  // One click from the page puts the caret in the field: what is typed next lands there, and Home moves within it.
+  await search.click()
+  await page.keyboard.type("memory")
+  await expect(search).toHaveValue("memory")
+  await expect(section("Memory")).toBeVisible()
+  await expect(section("Accessibility")).toBeHidden()
+  await page.keyboard.press("Home")
+  await page.keyboard.type("my ")
+  await expect(search).toHaveValue("my memory")
+  await expect(panel).toBeVisible()
 })

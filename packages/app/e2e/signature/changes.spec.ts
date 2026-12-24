@@ -153,3 +153,13 @@ test("flag off: Review on today's card opens Changes on its list", async ({ page
   await expect(row(page, "ai-review.ts")).toBeVisible()
   await expect(reader(page)).toHaveCount(0)
 })
+
+test("flag on: Open diff on a file of the turn opens that file", async ({ page }) => {
+  await open(page, { on: true })
+  await page
+    .getByRole("button", { name: /^Open diff for .*ai-review\.ts$/ })
+    .first()
+    .click()
+  // The reader, not the list with every file closed.
+  await expect(page.locator("[data-line]", { hasText: "const verified = ctx.verify.get(raw.id)" })).toBeVisible()
+})

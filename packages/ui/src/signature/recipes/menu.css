@@ -37,6 +37,11 @@ html[data-shell="signature"] [data-vxs="popover"] {
   font: var(--vxs-type-menu);
   text-align: left;
   outline: none;
+  /* Kobalte's room between the trigger and the window's edge: a longer menu scrolls instead of leaving the window. */
+  max-height: var(--kb-popper-content-available-height);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
   z-index: 40;
   transform-origin: var(--kb-menu-content-transform-origin, var(--kb-popover-content-transform-origin, center));
   backdrop-filter: none;
@@ -99,6 +104,7 @@ html[data-shell="signature"] [data-vxs="menu-item"][data-highlighted] {
 html[data-shell="signature"] [data-vxs="menu"][data-nav="key"] [data-vxs="menu-item"][data-highlighted],
 html[data-shell="signature"] [data-vxs="menu-item"][data-expanded] {
   background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-menu-active-shadow);
   color: var(--vxs-text);
 }
 

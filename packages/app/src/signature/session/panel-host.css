@@ -133,6 +133,24 @@ html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="count"] {
   text-align: center;
 }
 
+/* Beside other panes the count is grey (Plan, Artifacts, Research); only the strip of Changes alone has it purple. */
+html[data-shell="signature"] [data-vxs-part="panel-strip"][data-kind="panes"] [data-slot="count"] {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  color: var(--vxs-text-2);
+}
+
 /* A pane's badge (registry/panels.ts), on its chip and on its row in a Panels menu. */
 html[data-shell="signature"] [data-vxs-part="pane-badge"] {
   display: inline-flex;
@@ -152,8 +170,32 @@ html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"]
   margin-right: 8px;
 }
 
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] [data-slot="count"] {
-  color: var(--vxs-text-3);
+/* The neutral count the Plan, Artifacts and Research boards draw; the Changes board's strip keeps today's. */
+html[data-shell="signature"]
+  :is([data-vxs-part="panel-strip"][data-kind="panes"], [data-vxs-panels-menu])
+  [data-vxs-part="pane-badge"]
+  [data-slot="count"] {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font: 500 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+/* The row's own light and the pill's add up. */
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs="menu-item"][data-highlighted]
+  [data-vxs-part="pane-badge"]
+  [data-slot="count"] {
+  color: var(--vxs-text-row);
 }
 
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {
@@ -315,7 +357,12 @@ html[data-shell="signature"] [data-vxs-part="chat-resize"]::after {
   transition: background-color 120ms;
 }
 
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:focus-visible {
+  outline: none;
+}
+
 html[data-shell="signature"] [data-vxs-part="chat-resize"]:hover::after,
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:focus-visible::after,
 html[data-shell="signature"] [data-vxs-part="chat-resize"]:active::after {
   background-color: rgba(182, 159, 247, 0.6);
 }

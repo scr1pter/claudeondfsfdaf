@@ -227,6 +227,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
             <Controls
               {...props}
               desktop={desktop}
+              checkInput={computer?.checkInput}
               run={run}
               stop={stop}
               watch={props.card.phase !== "paused"}
@@ -251,6 +252,8 @@ function Controls(props: {
   card: HolderCard
   t: Translate
   desktop?: Computer.ComputerPlatform
+  /** Windows: the mouse and keyboard check a paused run needs before Resume. */
+  checkInput?: () => void
   run: (action: () => Promise<unknown>) => void
   stop: () => void
   onWatch: () => void
@@ -279,6 +282,13 @@ function Controls(props: {
         >
           {props.t("computer.action.resume")}
         </VxsButton>
+      </Show>
+      <Show when={props.card.checkInput && props.checkInput}>
+        {(check) => (
+          <VxsButton kind="primary" size={24} onClick={() => check()()}>
+            {props.t("computer.action.checkInput")}
+          </VxsButton>
+        )}
       </Show>
       <Show when={props.card.stop}>
         <VxsButton kind="accent" size={24} onClick={() => props.stop()}>

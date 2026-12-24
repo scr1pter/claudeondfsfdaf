@@ -4,7 +4,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
 import { PlatformProvider, usePlatform, type HostedPlatform, type Platform } from "@/context/platform"
-import { DialogHostedJobs, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { DialogHostedJobs, useHostedControls, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import {
   decodeJobs,
   handoffLine,
@@ -40,7 +40,12 @@ export function CloudPlatform(props: { children: JSX.Element }) {
     open: async () => ({ ok: true }),
   }
   const plan = { signedIn: true, listed: ["computer", "overnight"], entitlements: { hosted: {}, overnight: {} } }
-  const value = { ...platform, hosted, vectorAccount: { codium: () => answer(plan) } } as unknown as Platform
+  const vectorAccount = {
+    codium: () => answer(plan),
+    status: () => answer({ authenticated: true, email: "you@example.com" }),
+    onChange: () => () => undefined,
+  }
+  const value = { ...platform, hosted, vectorAccount } as unknown as Platform
   return <PlatformProvider value={value}>{props.children}</PlatformProvider>
 }
 
@@ -53,6 +58,7 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
   const t = language.t
   const dialog = useDialog()
   const hosted = () => props.computer.platform.hosted
+  const controls = useHostedControls(props.computer)
   const [busy, setBusy] = createSignal<string>()
   const [confirming, setConfirming] = createSignal<string>()
   const [notice, setNotice] = createSignal<{ id: string; text: string; error?: boolean }>()
@@ -105,12 +111,14 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
     setConfirming(undefined)
   }
   const view = (session: HostedSession, mode: "view" | "control") =>
-    act(session.id, "", () => hosted()!.liveView({ id: session.id, mode }))
+    act(session.id, "", () => controls.open(session, mode))
   const takeover = (session: HostedSession) =>
     act(session.id, t("vxs.tasks.cloud.tookOver"), async () => {
+      const held = await controls.ask(session.id)
+      if (held) return { ok: false, message: held }
       const answer = await props.computer.request({ kind: "takeover", id: session.id })
       // Control links are issued only during a take-over, so the window opens once the server agreed.
-      return answer.ok ? hosted()!.liveView({ id: session.id, mode: "control" }) : answer
+      return answer.ok ? controls.open(session, "control") : answer
     })
   const files = (session: HostedSession) =>
     act(session.id, "", async () => {
@@ -152,7 +160,7 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
       {(id, index) => (
         <Show when={props.computer.live().find((session) => session.id === id)}>
           {(session) => {
-            const controls = () => sessionControls(session())
+            const can = () => sessionControls(session())
             const link = () => signatureSample().tasks?.hosted?.links?.[id]
             const title = () => t("vxs.tasks.cloud.title", { number: session().computer })
             return (
@@ -181,6 +189,9 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                 >
                   {(line) => <p class="vxs-tasks-computer-second">{line()}</p>}
                 </Show>
+                <Show when={can().control ? controls.held(id) : undefined}>
+                  {(line) => <p class="vxs-tasks-computer-second">{line()}</p>}
+                </Show>
                 <Show when={handoffLine(session().handoff)}>
                   {(line) => (
                     <p class="vxs-tasks-computer-alert" role="alert">
@@ -190,7 +201,7 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                   )}
                 </Show>
                 <div class="vxs-tasks-computer-actions">
-                  <Show when={controls().watch}>
+                  <Show when={can().watch}>
                     <VxsButton
                       kind="ghost"
                       size={24}
@@ -200,7 +211,7 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                       {t("vxs.tasks.cloud.watch")}
                     </VxsButton>
                   </Show>
-                  <Show when={controls().takeover}>
+                  <Show when={can().takeover}>
                     <VxsButton
                       kind="primary"
                       size={24}
@@ -210,17 +221,17 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                       {t("vxs.tasks.cloud.takeOver")}
                     </VxsButton>
                   </Show>
-                  <Show when={controls().control}>
+                  <Show when={can().control}>
                     <VxsButton
                       kind="ghost"
                       size={24}
                       disabled={busy() === id}
                       onClick={() => void view(session(), "control")}
                     >
-                      {t("vxs.tasks.cloud.openControl")}
+                      {t(controls.held(id) ? "vxs.tasks.cloud.watch" : "vxs.tasks.cloud.openControl")}
                     </VxsButton>
                   </Show>
-                  <Show when={controls().release}>
+                  <Show when={can().release}>
                     <VxsButton
                       kind="primary"
                       size={24}
@@ -234,12 +245,12 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                       {t("vxs.tasks.cloud.giveBack")}
                     </VxsButton>
                   </Show>
-                  <Show when={controls().files}>
+                  <Show when={can().files}>
                     <VxsButton kind="ghost" size={24} disabled={busy() === id} onClick={() => void files(session())}>
                       {t("vxs.tasks.cloud.files")}
                     </VxsButton>
                   </Show>
-                  <Show when={controls().stop}>
+                  <Show when={can().stop}>
                     {/* One button for both presses, so the second lands on the element that has focus. */}
                     <VxsButton
                       kind={confirming() === id ? "danger" : "ghost"}

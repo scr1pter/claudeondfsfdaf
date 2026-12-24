@@ -79,13 +79,16 @@ export const make = (client: HttpClient.HttpClient) =>
  * followed, and refused before anything is sent while the server it goes to is held because its identity changed. A
  * listed server is read before its first model call (Holds.check), and a request naming a model the server passes on
  * (an Ollama cloud model, by the `model` its body sends) is refused as one, whatever the route resolved. With Vector
- * Local off a request goes as it is.
+ * Local off a request goes as it is, labelled as a model call for the log while zero data retention is on.
  */
 export const models = (client: HttpClient.HttpClient, holds: LocalProbe.Holds) =>
   HttpClient.transform(make(client), (effect, request) =>
     Effect.gen(function* () {
       const policy = Egress.policy()
-      if (!policy.enabled) return yield* effect
+      if (!policy.enabled)
+        return yield* Egress.recording()
+          ? effect.pipe(Effect.provideService(Label, LocalSources.inference(request.url)))
+          : effect
       const sent = sentModel(request)
       const names = sent === undefined ? [] : [sent]
       yield* Effect.promise(() => holds.check(request.url, policy, names))

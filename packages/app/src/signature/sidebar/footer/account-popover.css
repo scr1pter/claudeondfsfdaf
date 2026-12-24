@@ -1,6 +1,6 @@
 /* The account popover (Chat board, lines 346-369). Its surface, rows and separators are the menu recipe's. */
-/* Over the sidebar (50), as its menus are. */
-html[data-shell="signature"] [data-vxs-account-popover] {
+/* Over the sidebar (50), as its menus are. With `data-vxs`, so that it wins over the recipe's 40 in any order of files. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-account-popover] {
   z-index: 55;
 }
 
@@ -55,7 +55,7 @@ html[data-shell="signature"] [data-vxs-account-popover] [role="meter"] {
   margin-bottom: 6px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--vxs-hairline-strong);
+  background: var(--vxs-track);
 }
 
 html[data-shell="signature"] [data-vxs-account-popover] [role="meter"] > div {
@@ -105,7 +105,7 @@ html[data-shell="signature"] [data-vxs-account-popover] [data-part="days"] > spa
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--vxs-hairline-strong);
+  background: var(--vxs-track);
 }
 
 html[data-shell="signature"] [data-vxs-account-popover] [data-part="days"] > [data-active] {

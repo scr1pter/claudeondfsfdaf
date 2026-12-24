@@ -1,5 +1,7 @@
 import { checksum } from "@vectordevai/core/util/encode"
 import DOMPurify from "dompurify"
+import { looksSimple } from "./markdown-guard"
+import { networkAttributes, networkStyle, networkTags, neutralizeNetworkMarkup } from "./markdown-network"
 import { project } from "./markdown-stream"
 
 export type MarkdownCacheEntry = {
@@ -10,46 +12,6 @@ export type MarkdownCacheEntry = {
 
 const max = 200
 const cache = new Map<string, MarkdownCacheEntry>()
-const networkTags = [
-  "audio",
-  "base",
-  "embed",
-  "frame",
-  "iframe",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "object",
-  "picture",
-  "source",
-  "track",
-  "video",
-]
-const networkAttributes = new Set([
-  "action",
-  "background",
-  "data",
-  "formaction",
-  "manifest",
-  "ping",
-  "poster",
-  "src",
-  "srcdoc",
-  "srcset",
-  "xlink:href",
-])
-// KaTeX lays out math and Shiki colours code with inline styles, so styles stay. A style that could load anything
-// (url(), image-set(), src(), @import, legacy expression()) or hide such a call behind a CSS escape is removed.
-const networkStyle = /url\s*\(|image-set|image\s*\(|src\s*\(|@import|expression\s*\(|\\/i
-const networkTagPattern = new RegExp(`<\\s*\\/?\\s*(?:${networkTags.join("|")})\\b(?:[^>"']|"[^"]*"|'[^']*')*>`, "gi")
-const openingTagPattern = /<\s*([a-z][\w:-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi
-const networkAttributePattern = new RegExp(
-  `\\s+(?:${[...networkAttributes].map((name) => name.replace(":", "\\s*:\\s*")).join("|")})\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s>]+)`,
-  "gi",
-)
-const hrefAttributePattern = /\s+(?:href|xlink\s*:\s*href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
-const styleAttributePattern = /\s+style\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi
 const config = {
   USE_PROFILES: { html: true, mathMl: true },
   SANITIZE_NAMED_PROPS: true,
@@ -106,17 +68,6 @@ export function sanitizeMarkdown(html: string) {
   return DOMPurify.sanitize(neutralizeNetworkMarkup(html), config)
 }
 
-export function neutralizeNetworkMarkup(html: string) {
-  return html.replace(networkTagPattern, "").replace(openingTagPattern, (tag, name: string) => {
-    const withoutNetworkAttributes = tag
-      .replace(networkAttributePattern, "")
-      .replace(styleAttributePattern, (attribute, value: string) => (networkStyle.test(value) ? "" : attribute))
-    return name.toLowerCase() === "a"
-      ? withoutNetworkAttributes
-      : withoutNetworkAttributes.replace(hrefAttributePattern, "")
-  })
-}
-
 export function getCachedMarkdown(key: string) {
   return cache.get(key)
 }
@@ -137,6 +88,8 @@ export async function preloadMarkdown(
   cacheKey: string,
   parser: { parse(text: string): string | Promise<string> },
 ) {
+  // Anything else is tried out first, when it is opened (markdown-gate.ts).
+  if (!looksSimple(text)) return
   await Promise.all(
     project(undefined, text, false).blocks.map(async (block, index) => {
       if (block.mode === "code") return

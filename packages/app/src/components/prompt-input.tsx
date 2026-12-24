@@ -50,6 +50,7 @@ import {
   createTextFragment,
   getCursorPosition,
   isNormalizedEditor,
+  leavePill,
   parsePromptFromDOM,
   setCursorPosition,
   setRangeEdge,
@@ -60,6 +61,7 @@ import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { Hands } from "@vectordevai/schema/hands"
+import { findCovers } from "@vectordevai/session-ui/pierre/find-cover"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { supportsImageInput } from "@/utils/task-intelligence"
 import { ACCEPTED_FILE_TYPES, pickAttachmentFiles } from "./prompt-input/files"
@@ -82,6 +84,7 @@ import {
   showZdrRefusal,
   type FollowupDraft,
   type ForegroundHold,
+  type NewSessionWorktreeMade,
 } from "./prompt-input/submit"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { isLive } from "@/features/background-tasks/subagent-model"
@@ -100,7 +103,14 @@ import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
-import { createComposerMode, createEffort, createSendState, createSpeed } from "./prompt-input/chip-state"
+import { keepSettings, sameChoice, restoreSettings, type KeptSettings } from "@/signature/composer/kept-settings"
+import {
+  type ComposerMode,
+  createComposerMode,
+  createEffort,
+  createSendState,
+  createSpeed,
+} from "./prompt-input/chip-state"
 import { useSignature } from "@/signature/flag"
 import { openDoor } from "@/signature/frame/doors"
 import { sessionPermissionRequest } from "@/pages/session/composer/session-request-tree"
@@ -113,7 +123,8 @@ import {
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
-import { slashOptionID } from "@/signature/composer/popover"
+import { SignatureZdrCard, zdrNote } from "@/signature/composer/zdr"
+import { AT_ROWS, atOptionID, slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
 import {
   isVectors,
@@ -125,8 +136,9 @@ import {
   type SlashRow,
 } from "@/signature/commands/slash-model"
 import { registerComposerActions } from "@/signature/commands/composer-actions"
-import { OFF_STATE, offInLocal } from "@/features/local/local-model"
+import { OFF_STATE, lacksSize, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
+import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
@@ -155,10 +167,13 @@ import {
 import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
+import { useServerSDK } from "@/context/server-sdk"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
+import { ContextSizeNote, DialogContextSize } from "@/features/local/context-size"
 import { readyNow, refusalOf } from "@/components/settings-v2/zdr-model"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import "@/features/research/research.css"
@@ -175,6 +190,8 @@ export type PromptInputSubmission = {
   abort: (scope?: StopScope) => Promise<void> | void
   /** `alternate`: Alt+Enter flips Steer and Queue for this one message. */
   handleSubmit: (event: Event, options?: { alternate?: boolean }) => Promise<void> | void
+  /** The first message of a new session is on its way: Send is busy and takes no other. */
+  sending?: () => boolean
 }
 
 export type PromptInputControls = {
@@ -183,6 +200,8 @@ export type PromptInputControls = {
     options: string[]
     current: string
     loading: boolean
+    /** They could not be read. */
+    failed?: boolean
     visible: boolean
     select: (name: string | undefined) => void
   }
@@ -204,6 +223,8 @@ export type PromptInputControls = {
       open: () => void
     }
   }
+  /** Reads the agents and models again. */
+  reload?: () => Promise<void>
   newLayoutDesigns: boolean
 }
 
@@ -254,7 +275,8 @@ export interface PromptInputProps {
   controls: PromptInputControls
   ref?: (el: HTMLDivElement) => void
   newSessionWorktree?: string
-  onNewSessionWorktreeReset?: () => void
+  onNewSessionWorktreeReset?: (draftID: string | undefined) => void
+  onNewSessionWorktreeMade?: NewSessionWorktreeMade
   /** Whether a message sent now queues instead of steering; `alternate` is Alt+Enter, which flips the mode. */
   shouldQueue?: (alternate: boolean) => boolean
   queueWhileBlocked?: () => boolean
@@ -275,7 +297,21 @@ export interface PromptInputProps {
    * Signature, New session: what a message still needs before it can go out. Send says so and opens it instead of
    * sending. `folder` means no project is chosen yet, so there are no files to mention either.
    */
-  needs?: { tip: string; open: () => void; folder?: boolean }
+  needs?: { tip: string; open: (settings: KeptSettings) => void; folder?: boolean }
+  /**
+   * What the chips showed when this message was held for want of a repository. They are set back as soon as the
+   * composer has its models and agents, and until `onSettingsBack` nothing is sent. False: one of them cannot be had.
+   */
+  keptSettings?: KeptSettings
+  onSettingsBack?: (all: boolean) => void
+  /** The chips as they were left, once they are the person's again. */
+  onSettingsLeft?: (settings: KeptSettings) => void
+  /** Where the page is with the repository's agents and models, when it follows that itself. */
+  reading?: "loading" | "failed" | "ready"
+  /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
+  onChanged?: () => void
+  /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
+  before?: () => Promise<boolean> | undefined
   /**
    * A prompt handed to this composer to send as soon as models and agents have
    * loaded. It is sent only while the composer still holds exactly this text;
@@ -284,6 +320,12 @@ export interface PromptInputProps {
   autoSubmit?: string | true
   /** Called once when that automatic submission starts. */
   onAutoSubmit?: () => void
+}
+
+/** Waits for what a message must wait for, and for what was started meanwhile; false when one of them failed. */
+async function settled(next: () => Promise<boolean> | undefined, running = next()): Promise<boolean> {
+  if (!running) return true
+  return (await running) ? settled(next) : false
 }
 
 const EXAMPLES = [
@@ -739,11 +781,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const suggest = createMemo(() => !hasUserPrompt())
 
-  // Vector Local as the engine holds it, for the pill, the Mode menu and the image check on send.
-  const localMode = useLocalStatus()
+  // Vector Local as this chat's engine holds it, for the pill, the Mode menu and the image check on send.
+  const serverSDK = useServerSDK()
+  const localMode = useLocalStatus({ sdk: serverSDK })
+  const cloudInLocal = useCloudInLocal()
   // Zero data retention as the engine holds it, for the chip, the banner and Send. A conversation that started under it
   // stays under it (its `vector.zdr` metadata) after it is turned off.
-  const zdr = useZdrStatus({ directory: () => sdk().directory })
+  const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: serverSDK })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
@@ -766,8 +810,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
       void dialog.show(() => <DialogSettings section="zdr" />)
     })
-  const useZdrModel = (model: { providerID: string; modelID: string }) =>
+  const zdrChosen = { at: -Infinity }
+  const useZdrModel = (model: { providerID: string; modelID: string }) => {
+    zdrChosen.at = performance.now()
     props.controls.model.selection.set({ providerID: model.providerID, modelID: model.modelID })
+  }
   const zdrSend = () => {
     const status = zdr.status()
     if (!status) return undefined
@@ -783,6 +830,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
   const hosted = createMemo(() => props.controls.model.selection.hosted())
+  // A model on a model server with no context size gets no message (the quick lane aside): the note says so and leads
+  // to the field, and so does sending.
+  const lacking = (key?: { providerID: string; modelID: string }) => {
+    const selection = props.controls.model.selection
+    const model = key
+      ? selection.list().find((item) => item.provider.id === key.providerID && item.id === key.modelID)
+      : selection.current()
+    return model && selection.hosted(key) && lacksSize(model) ? model : undefined
+  }
+  const askSize = (model = lacking()) => {
+    if (!model) return
+    const client = sdk().client
+    void dialog.show(() => (
+      <DialogContextSize
+        client={client}
+        model={{ providerID: model.provider.id, modelID: model.id, name: model.name }}
+      />
+    ))
+  }
   const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
   // The speed (Normal, Quick, Fast, Deep research) is per session; see createSpeed for what is remembered.
   const speed = createSpeed({
@@ -793,6 +859,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     messages: (id) => sync().data.message?.[id] ?? [],
     shell: () => store.mode === "shell",
   })
+  // Quick answers with a hidden agent, which runs without a context size.
+  const unsized = createMemo(() => (store.mode !== "shell" && speed.value() !== "quick" ? lacking() : undefined))
   const [researchDepth, setResearchDepth] = createSignal<Depth>("auto")
   const [researchScope, setResearchScope] = createSignal<Research.Scope>("web+brain")
   const researchCap = createMemo(() =>
@@ -843,14 +911,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           time: item.commentID ? (byID.get(`${item.path}\n${item.commentID}`)?.time ?? Date.now()) : Date.now(),
           origin: item.commentOrigin,
           preview: item.preview,
+          diff: item.diff,
         } satisfies PromptHistoryComment,
       ]
     })
   }
 
   const applyHistoryComments = (items: PromptHistoryComment[]) => {
+    const noted = items.filter((item) => !item.diff)
     comments.replace(
-      items.map((item) => ({
+      noted.map((item) => ({
         id: item.id,
         file: item.path,
         selection: { ...item.selection },
@@ -864,9 +934,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         path: item.path,
         selection: selectionFromLines(item.selection),
         comment: item.comment,
-        commentID: item.id,
+        commentID: item.diff ? undefined : item.id,
         commentOrigin: item.origin,
         preview: item.preview,
+        diff: item.diff,
       })),
     )
   }
@@ -1011,11 +1082,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const handleFocus = () => {
     if (!restoreEndOnFocus) return
     restoreEndOnFocus = false
-    requestAnimationFrame(() => {
+    const restore = () => {
       if (document.activeElement !== editorRef) return
       setCursorPosition(editorRef, prompt.cursor() ?? promptLength(prompt.current()))
       queueScroll()
-    })
+    }
+    // Now, for a key pressed on the page: it moves the focus here and is written before the next frame. And in that
+    // frame, for a press with the pointer, which puts the caret where it landed after this.
+    restore()
+    requestAnimationFrame(restore)
   }
 
   const renderEditorWithCursor = (parts: Prompt) => {
@@ -1173,13 +1248,37 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
-    ? (target?: ComputerSendGate.SetupTarget) =>
+    ? (
+        target?: ComputerSendGate.SetupTarget,
+        options: Pick<NonNullable<Parameters<typeof openComputerSetup>[2]>, "active" | "next"> = {},
+      ) =>
         void openComputerSetup(dialog, computer, {
           target,
           active: () => !computerDisposed,
           onFinished: () => void mentionLookup?.refresh(),
+          ...options,
         })
     : undefined
+
+  let handsPicks = 0
+  /**
+   * After Hands was picked in the new design: opens only what is missing, while the draft stays, or runs `send`. What
+   * setup cannot fix keeps the row's sentence, and the send gate refuses with it.
+   */
+  const afterHands = (send?: () => void) => {
+    const pick = ++handsPicks
+    const target = prompt.capture()
+    const covers = findCovers()
+    // Another session may be open when the answer comes: neither setup nor the message belongs to it.
+    const here = () => !computerDisposed && prompt.capture() === target
+    // Only the newest pick opens setup, and never over what was opened since: it would replace a dialog and its words.
+    const free = () => here() && pick === handsPicks && findCovers().every((cover) => covers.includes(cover))
+    void ComputerSendGate.readiness(computer, { permissions: "consented" }).then((readiness) => {
+      if (!here()) return
+      if (!ComputerSendGate.needsSetup(readiness)) return send?.()
+      if (free()) setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
+    })
+  }
 
   const handleAtSelect = (option: AtOption | undefined) => {
     if (!option) return
@@ -1193,6 +1292,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         end: 0,
         ...(option.type === "app" ? { app: { key: option.key, name: option.name } } : {}),
       })
+      if (signature()) return afterHands()
       // A pill is a hint, never permission. When onboarding can make Hands ready, it opens and the draft stays; what it
       // cannot fix keeps the row's sentence, and the send gate refuses with it.
       void mentionLookup?.refresh().then((readiness) => {
@@ -1268,7 +1368,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (!query.trim()) return [...references, ...agents, ...feature, ...apps, ...mcpResources, ...pinned]
       // That refresh reuses this query's file search instead of searching again.
       if (fileSearch?.query !== query)
-        fileSearch = { query, paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query) }
+        fileSearch = {
+          query,
+          paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query),
+        }
       const paths = await fileSearch.paths
       const fileOptions: AtOption[] = paths
         .filter((path) => !seen.has(path))
@@ -1352,25 +1455,66 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     prompt.set(parts, promptLength(parts))
   }
 
-  /** `started` runs once the job has started or is queued; closing the box, or a refusal, never does. */
-  const openCloud = (text: string, started?: (cut: boolean) => void) => {
-    const note = slashNotes().cloud
-    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
-    // The box takes words of its own, so zero data retention is asked before it opens. The engine keeps the agent off
-    // the cloud computer by the same rule (ZdrState.webOff).
-    const retention = zdr.status()
-    if (retention && (retention.enabled || zdrSticky()) && !retention.web)
-      return void showToast({
-        title: language.t("vxs.commands.cloud.zdr"),
+  /**
+   * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
+   * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on.
+   */
+  const cloudShut = async (again: () => void, sessionID = props.controls.session.id) => {
+    const checking =
+      zdr.known() === "read"
+        ? undefined
+        : showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
+    await zdr.ensure(5_000)
+    if (checking !== undefined) toaster.dismiss(checking)
+    // Whether this conversation began under it is not known until the conversation itself is read.
+    const session = sessionID ? sync().session.get(sessionID) : undefined
+    // Asked together with the status below, so nothing can change between the two.
+    if (zdr.known() !== "read" || (sessionID && !session)) {
+      showToast({
+        title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
-        actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
+        actions: [{ label: language.t("vxs.commands.cloud.again"), onClick: again }],
       })
-    const held = zdrHeld()
-    if (held) return void showZdrRefusal(held, zdrSend())
-    dialog.show(() => (
+      return true
+    }
+    const retention = zdr.status()
+    const sticky = session?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+    if (!(retention?.enabled || sticky) || retention?.web) return false
+    showToast({
+      title: language.t("vxs.commands.cloud.zdr"),
+      variant: "error",
+      actions: [{ label: language.t("sidebar.settings"), onClick: () => void openZdrSettings() }],
+    })
+    return true
+  }
+
+  let cloudAsked = false
+  /** Runs `open` once zero data retention allows the cloud computer, if this is still the conversation it was asked in. */
+  const whenCloudOpen = async (open: () => void) => {
+    if (cloudAsked) return
+    cloudAsked = true
+    const target = prompt.capture()
+    const here = () => !computerDisposed && prompt.capture() === target
+    const again = () => {
+      if (here()) void whenCloudOpen(open)
+    }
+    const shut = (await cloudShut(again)) || (await cloudInLocal(serverSDK(), again))
+    cloudAsked = false
+    if (!shut && here()) open()
+  }
+
+  /**
+   * Opens the box that starts a cloud job. It takes words of its own, so zero data retention is asked before it opens,
+   * and again at Start. `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
+   */
+  const showCloud = (text: string, started?: (cut: boolean) => void) => {
+    const sessionID = props.controls.session.id
+    return dialog.show(() => (
       <DialogRunOnCloudComputer
         computer={cloudComputer}
         prompt={text}
+        // The box may be gone by then (a question takes its place): this is still about the conversation it was in.
+        shut={(again) => cloudShut(again, sessionID)}
         onStarted={(cut) => {
           if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
           started?.(cut)
@@ -1379,23 +1523,25 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     ))
   }
 
+  const openCloud = (text: string, started?: (cut: boolean) => void) => {
+    const note = slashNotes().cloud
+    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    void whenCloudOpen(() => {
+      const held = zdrHeld()
+      if (held) return void showZdrRefusal(held, zdrSend())
+      showCloud(text, started)
+    })
+  }
+
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
   const insertHands = (draft: Prompt, send?: () => void) => {
     const note = slashNotes().computeragent
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
     setDraft(draft)
     restoreFocus()
-    const target = prompt.capture()
     const own = prompt.current()
-    // A send checks the system's permissions too; picking the row never probes them.
-    const check = send ? ComputerSendGate.readiness(computer, { permissions: true }) : mentionLookup?.refresh()
-    void check?.then((readiness) => {
-      // Another session is open now: neither setup nor the message belongs to it.
-      if (computerDisposed || prompt.capture() !== target) return
-      if (ComputerSendGate.needsSetup(readiness)) return setupComputer?.()
-      // Edited since: that is not the message that was sent.
-      if (prompt.current() === own) send?.()
-    })
+    // Edited since: that is not the message that was sent.
+    afterHands(send && (() => prompt.current() === own && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
@@ -1446,6 +1592,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Signature: a typed "/command" does what picking its row does, and never reaches the model as plain words.
   const submitDraft = (event: Event, options?: { alternate?: boolean }) => {
     if (!signature()) return sendDraft(event, options)
+    // "Use {model}" frees Send, and the box takes the focus and the card's place: the second half of a double press or
+    // a double click on it must not send the draft.
+    if (!send.stopping() && performance.now() - zdrChosen.at < 500) return event.preventDefault()
     const sent = slashSend({
       text: delegationPromptText(),
       mode: store.mode,
@@ -1499,6 +1648,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           // From the engine's list, not the menu: the menu is built from the commands that ask this.
           return sync().data.command.some((item) => item.name === id && isVectors(item))
         },
+        rows: slashMenu,
       }),
     )
   })
@@ -1614,6 +1764,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         if (composing()) return
         reconcile(parts.filter((part) => part.type !== "image"))
       },
+    ),
+  )
+  // Each design draws an editor of its own, which starts empty: what is written goes into the new one.
+  createEffect(
+    on(
+      () => [signature(), props.controls.newLayoutDesigns],
+      () => {
+        mirror.input = false
+        setComposing(false)
+        renderEditorWithCursor(prompt.current().filter((part) => part.type !== "image"))
+      },
+      { defer: true },
     ),
   )
 
@@ -1894,9 +2056,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const effort = createEffort(props.controls.model.selection.variant)
   const [executionModeMenuOpen, setExecutionModeMenuOpen] = createSignal(false)
   // The approval modes (Manual, Plan, Full access), mapped onto Vector's real state: plan mode and auto-accept.
+  // Kept with a message from before it had a repository: for its own session only, never for the whole folder.
+  const [acceptOnce, setAcceptOnce] = createSignal<boolean>()
   const accepting = createMemo(() => {
     const id = props.controls.session.id
-    if (!id) return permission.isAutoAcceptingDirectory(sdk().directory)
+    if (!id) return acceptOnce() ?? permission.isAutoAcceptingDirectory(sdk().directory)
     return permission.isAutoAccepting(id, sdk().directory)
   })
   const access = createComposerMode({
@@ -1905,14 +2069,28 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     accepting,
     toggleAccepting: () => {
       const id = props.controls.session.id
-      if (id) return permission.toggleAutoAccept(id, sdk().directory)
-      permission.toggleAutoAcceptDirectory(sdk().directory)
+      if (id) return void permission.toggleAutoAccept(id, sdk().directory)
+      const next = !accepting()
+      setAcceptOnce(undefined)
+      if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
+        permission.toggleAutoAcceptDirectory(sdk().directory)
     },
+    asks: permission.manualAsks,
   })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
   const [modelStartNudge, setModelStartNudge] = createSignal(0)
+
+  /** False when the queue did not take the message, so its words stay. The queue says why itself; without one, this does. */
+  const enqueue = (draft: FollowupDraft) => {
+    if (props.onQueue) return props.onQueue(draft) !== false
+    showToast({
+      title: language.t("vxs.commands.queue.none.title"),
+      description: language.t("vxs.commands.queue.none"),
+    })
+    return false
+  }
 
   const submission =
     props.submission ??
@@ -1922,8 +2100,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       imageAttachments,
       commentCount,
       autoAccept: () => accepting(),
+      askInSession: () => acceptOnce() === false,
       mode: () => store.mode,
       working,
+      signature,
       editor: () => editorRef,
       queueScroll,
       promptLength,
@@ -1932,21 +2112,28 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         resetHistoryNavigation(true)
       },
       setMode: (mode) => setStore("mode", mode),
+      beforeClear: () => {
+        // A word being composed (IME) keeps the editor from being drawn again, and the sent message would stay in it.
+        if (!composing()) return
+        mirror.input = false
+        setComposing(false)
+      },
       setPopover: (popover) => setStore("popover", popover),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
+      onNewSessionWorktreeMade: props.onNewSessionWorktreeMade,
       shouldQueue: props.shouldQueue,
       queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
       onQueue: (draft) => {
         if (!plan.waiting() || !replyText(draft)) {
-          if (props.onQueue?.(draft) === false) return false
+          if (!enqueue(draft)) return false
           return tellHands()
         }
         // Someone who may not answer the plan still has their message: it waits in the queue, and when that is full it
         // goes back into this session's box, after anything typed there since.
         const target = prompt.capture()
         void plan.send(draft).then((sent) => {
-          if (sent || props.onQueue?.(draft) !== false) return
+          if (sent || enqueue(draft)) return
           const text = replyText(draft)
           const next = target.dirty() && text ? appendPromptText(target.current(), text) : undefined
           target.set(next?.prompt ?? draft.prompt, next?.cursor ?? promptLength(draft.prompt))
@@ -1981,6 +2168,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
       zdr: zdrSend,
+      unsized: (key) => {
+        const model = lacking(key)
+        if (!model) return false
+        askSize(model)
+        return true
+      },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
         return freeModelTrainingGate({
@@ -1989,16 +2182,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           ask: () =>
             new Promise<boolean>((resolve) =>
               dialog.show(
-                () => (
-                  <DialogFreeModelTraining
-                    model={model}
-                    onAccept={() => {
-                      resolve(true)
-                      dialog.close()
-                    }}
-                    onCancel={() => dialog.close()}
-                  />
-                ),
+                () => {
+                  // Also when another dialog takes its place, which closes nothing: the send must not wait for ever.
+                  onCleanup(() => resolve(false))
+                  return (
+                    <DialogFreeModelTraining
+                      model={model}
+                      onAccept={() => {
+                        resolve(true)
+                        dialog.close()
+                      }}
+                      onCancel={() => dialog.close()}
+                    />
+                  )
+                },
                 () => resolve(false),
               ),
             ),
@@ -2010,12 +2207,88 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     })
   const { abort } = submission
+  // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
+  const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
+  const waitingFirst = () => !!waiting()
+  const sending = () => waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
+  const chips = {
+    controls: () => props.controls,
+    shell: () => store.mode === "shell",
+    setShell: (shell: boolean) => setStore("mode", shell ? "shell" : "normal"),
+    access: access.value,
+    setAccess: (mode: ComposerMode) => {
+      planMode.setEnabled(mode === "plan")
+      setAcceptOnce(mode === "full")
+    },
+    speed,
+    depth: researchDepth,
+    setDepth: setResearchDepth,
+    scope: researchScope,
+    setScope: setResearchScope,
+  }
+  const composerGone = { value: false }
+  onCleanup(() => {
+    composerGone.value = true
+    if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
+  })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
+    if (props.keptSettings && !needs) return event.preventDefault()
+    if (!needs && waitingFirst()) return event.preventDefault()
+    const before = needs || send.blank() ? undefined : props.before?.()
+    if (before) {
+      event.preventDefault()
+      const own = { words: prompt.current(), shown: keepSettings(chips) }
+      setWaiting(own)
+      return settled(() => props.before?.(), before).then((done) => {
+        // The wait ended (below), or another repository is open by now: the message stays in its box.
+        if (composerGone.value || waiting() !== own) return
+        setWaiting(undefined)
+        if (!done) return
+        const missing = props.needs
+        if (missing) return missing.open(keepSettings(chips))
+        return submission.handleSubmit(event, options)
+      })
+    }
     if (!needs) return submission.handleSubmit(event, options)
     event.preventDefault()
-    if (!send.blank()) needs.open()
+    if (!send.blank()) needs.open(keepSettings(chips))
   }
+
+  // The message goes out as it was, to what the chips showed when Send was pressed. Any change ends the wait and frees
+  // Send for what is in the box now.
+  createEffect(() => {
+    const own = waiting()
+    if (!own) return
+    const now = keepSettings(chips)
+    if (prompt.current() === own.words && sameChoice(own.shown, now)) {
+      // The first model shown counts when none was known at Enter.
+      if (!own.shown.model && now.model) own.shown = now
+      return
+    }
+    untrack(() => {
+      setWaiting(undefined)
+      props.onChanged?.()
+    })
+  })
+
+  createEffect(() => {
+    const kept = props.keptSettings
+    if (!kept) return
+    // At once: a command must not stand there as a message to a model.
+    untrack(() => {
+      chips.setShell(kept.shell)
+      chips.setAccess(kept.access)
+    })
+    // Nothing more will come: the message stays and Send works again.
+    if (props.reading === "failed") return untrack(() => props.onSettingsBack?.(false))
+    if (props.reading === "loading") return
+    untrack(() => {
+      void restoreSettings(chips, kept).then((all) => {
+        if (!composerGone.value) props.onSettingsBack?.(all)
+      })
+    })
+  })
 
   // A prompt another surface handed over to send (Fix this deploy, for example)
   // goes through the same submission as pressing Enter, so it gets the user's
@@ -2023,8 +2296,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // prompt in the composer and points the user at connecting one.
   createEffect(() => {
     const text = props.autoSubmit
-    if (!text) return
-    if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
+    if (!text || props.keptSettings) return
+    // After a failure too: the send reads them again, and says why when the message has to stay.
+    const read = props.reading
+      ? props.reading !== "loading"
+      : sync().data.provider_loaded && !props.controls.model.loading && !props.controls.agents.loading
+    if (!read) return
     // Wait for the default model to be chosen, unless there is none to choose.
     const selection = props.controls.model.selection
     if (!selection.current() && selection.list().length > 0) return
@@ -2272,17 +2549,37 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     props.ref?.(el)
   }
   const showAgentControl = createMemo(() => props.controls.agents.visible && props.controls.agents.options.length > 0)
+  // The menu reports the agent in use as chosen again whenever its list is built anew, as when the providers are read.
+  // That took the focus, which closed an open model picker, and put the agent's own model over the person's.
+  const selectAgent = (value: string | undefined) => {
+    if (value === props.controls.agents.current) return
+    // Nothing is named when the person picks the agent in use again: it stays, with the model they gave it.
+    if (value !== undefined || !signature()) props.controls.agents.select(value)
+    restoreFocus()
+  }
   const agentControlState = createMemo<ComposerAgentControlState>(() => ({
     title: language.t("command.agent.cycle"),
     keybind: command.keybindParts("agent.cycle"),
     options: props.controls.agents.options,
     current: props.controls.agents.current,
     style: control(),
-    onSelect: (value) => {
-      props.controls.agents.select(value)
-      restoreFocus()
-    },
+    onSelect: selectAgent,
   }))
+  /** The row the arrows are on, for a screen reader: the editor keeps the focus. */
+  const activeOption = () => {
+    const at = atActive()
+    const slash = slashActive()
+    if (store.popover === "slash" && slash && slashFlat().some((item) => item.id === slash))
+      return slashOptionID(popoverID, slash)
+    if (
+      store.popover === "at" &&
+      at &&
+      atFlat()
+        .slice(0, AT_ROWS)
+        .some((item) => atKey(item) === at)
+    )
+      return atOptionID(popoverID, at)
+  }
   return (
     <div class="relative size-full flex flex-col gap-0" data-vxs-prompt={signature() ? "" : undefined}>
       {(promptReady(), null)}
@@ -2428,11 +2725,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     aria-autocomplete="list"
                     aria-controls={store.popover ? popoverID : undefined}
                     aria-expanded={store.popover !== null}
-                    aria-activedescendant={
-                      store.popover === "slash" && slashFlat().some((item) => item.id === slashActive())
-                        ? slashOptionID(popoverID, slashActive()!)
-                        : undefined
-                    }
+                    aria-activedescendant={activeOption()}
                     contenteditable="true"
                     autocapitalize={store.mode === "normal" ? "sentences" : "off"}
                     autocorrect={store.mode === "normal" ? "on" : "off"}
@@ -2446,6 +2739,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
                     onBlur={handleBlur}
+                    onClick={() => leavePill(editorRef)}
                     onKeyDown={handleKeyDown}
                   />
                   {/* Drawn from the attribute, as a field's placeholder is: it is a hint, not text on the page. It goes
@@ -2461,6 +2755,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 {/* An empty listbox says nothing to a screen reader, and the editor keeps the focus. */}
                 <span role="status" class="sr-only">
                   {store.popover === "slash" && slashFlat().length === 0 ? language.t("vxs.commands.none") : ""}
+                  {store.popover === "at" && atFlat().length === 0 ? language.t("vxs.composer.popover.noResults") : ""}
                 </span>
               </div>
             }
@@ -2503,7 +2798,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
             send={{
               kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
-              disabled: (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              disabled:
+                (sending() && !send.stopping()) || (!working() && send.blank()) || (!send.stopping() && !!zdrHeld()),
+              busy: sending(),
               tabIndex: store.mode === "normal" ? undefined : -1,
               tip: props.needs?.tip,
             }}
@@ -2516,8 +2813,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               missing: !props.controls.model.selection.current(),
               onConnect: needsModel() ? props.connect : undefined,
               title: modelChipTitle(),
+              note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
-              providerID: props.controls.model.selection.current()?.provider?.id,
               selection: props.controls.model.selection,
               loading: providersLoading(),
               onClose: restoreFocus,
@@ -2527,7 +2824,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
-            where={props.where ?? <SignatureWhere computer={cloudComputer} prompt={delegationPromptText} />}
+            where={
+              props.where ?? (
+                <SignatureWhere computer={cloudComputer} runOnCloud={() => openCloud(delegationPromptText())} />
+              )
+            }
           />
         </Match>
         <Match when={props.controls.newLayoutDesigns}>
@@ -2665,10 +2966,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       <MenuV2.Content>
                         <div class="w-[266px] p-1" role="group" aria-label="Mode">
                           <div class="px-2 pb-1 pt-1 text-[11px] font-medium text-v2-text-text-faint">Mode</div>
-                          {access.options.map((mode) => (
+                          {access.options().map((mode) => (
                             <button
                               type="button"
-                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                              disabled={mode.disabled}
+                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06] disabled:pointer-events-none disabled:opacity-60"
                               onClick={() => {
                                 access.set(mode.id)
                                 setComposerModeMenuOpen(false)
@@ -2862,7 +3164,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => void openZdrSettings()}
+                      reader={zdr}
+                      sessionID={props.controls.session.id}
+                      sessionTitle={sessionTitle}
+                      onSettings={() => openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -2893,7 +3198,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onStop={() => dictation?.stop()}
                   />
                 </Show>
-                <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                <HostedRunButton
+                  computer={cloudComputer}
+                  onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
+                />
                 <button
                   data-action="prompt-attach"
                   type="button"
@@ -2924,7 +3232,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={(!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                    disabled={
+                      (sending() && !send.stopping()) ||
+                      (!working() && send.blank()) ||
+                      (!send.stopping() && !!zdrHeld())
+                    }
+                    aria-busy={sending() || undefined}
                     tabIndex={store.mode === "normal" ? undefined : -1}
                     icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                     variant="primary"
@@ -3102,7 +3415,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       onStop={() => dictation?.stop()}
                     />
                   </Show>
-                  <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                  <HostedRunButton
+                    computer={cloudComputer}
+                    onRun={() => void whenCloudOpen(() => showCloud(delegationPromptText()))}
+                  />
                   <button
                     data-action="prompt-attach"
                     type="button"
@@ -3133,7 +3449,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={(!working() && send.blank()) || (!send.stopping() && !!zdrHeld())}
+                      disabled={
+                        (sending() && !send.stopping()) ||
+                        (!working() && send.blank()) ||
+                        (!send.stopping() && !!zdrHeld())
+                      }
+                      aria-busy={sending() || undefined}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                       variant="primary"
@@ -3189,10 +3510,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             size="normal"
                             options={props.controls.agents.options}
                             current={props.controls.agents.current}
-                            onSelect={(value) => {
-                              props.controls.agents.select(value)
-                              restoreFocus()
-                            }}
+                            onSelect={selectAgent}
                             class="capitalize max-w-[160px] text-text-base"
                             valueClass="truncate text-13-regular text-text-base"
                             triggerStyle={control()}
@@ -3292,7 +3610,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => void openZdrSettings()}
+                          reader={zdr}
+                          sessionID={props.controls.session.id}
+                          sessionTitle={sessionTitle}
+                          onSettings={() => openZdrSettings()}
                         />
                       </Show>
                     </Show>
@@ -3305,14 +3626,30 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       </Switch>
       <Show when={zdrHeld()}>
         {(message) => (
-          <ZdrBanner
-            message={message()}
-            ready={readyNow(zdr.status(), selectedKey())}
-            onUse={useZdrModel}
-            onSettings={() => void openZdrSettings()}
-          />
+          <Show
+            when={signature()}
+            fallback={
+              <ZdrBanner
+                message={message()}
+                ready={readyNow(zdr.status(), selectedKey())}
+                onUse={useZdrModel}
+                onSettings={() => openZdrSettings()}
+              />
+            }
+          >
+            <SignatureZdrCard
+              message={message()}
+              ready={readyNow(zdr.status(), selectedKey())}
+              onUse={(model) => {
+                useZdrModel(model)
+                restoreFocus()
+              }}
+              onSettings={() => openZdrSettings()}
+            />
+          </Show>
         )}
       </Show>
+      <Show when={unsized()}>{(model) => <ContextSizeNote model={model().name} onSet={() => askSize(model())} />}</Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (
           <div data-component="free-model-training-notice" class="px-3 pt-2 text-12-regular" role="note">
@@ -3480,6 +3817,10 @@ type ComposerModelControlState = {
 }
 
 function ComposerAgentControl(props: { state: ComposerAgentControlState }) {
+  // The same names are the same list, so an open menu stays open while the page around it loads.
+  const options = createMemo(() => props.state.options, [], {
+    equals: (a, b) => a.length === b.length && a.every((name, index) => name === b[index]),
+  })
   return (
     <div class="relative">
       <div class="pointer-events-none absolute left-2 top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center text-v2-icon-icon-muted">
@@ -3497,7 +3838,7 @@ function ComposerAgentControl(props: { state: ComposerAgentControlState }) {
       >
         <Select
           size="normal"
-          options={props.state.options}
+          options={options()}
           current={props.state.current}
           onSelect={props.state.onSelect}
           class="max-w-[175px] justify-start text-v2-text-text-faint [&_[data-component=icon]]:text-v2-icon-icon-muted"

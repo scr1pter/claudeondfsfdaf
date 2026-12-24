@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream"
 import { Config } from "@/config/config"
 import { Agent } from "@/agent/agent"
 import { LLM } from "../../src/session/llm"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { SessionCompaction } from "../../src/session/compaction"
 import { Token } from "@/util/token"
 import { Plugin } from "../../src/plugin"
@@ -1448,6 +1449,59 @@ describe("session.compaction.process", () => {
       expect(
         last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
       ).toBe(true)
+
+      // Every text names the message it repeats, for Share. The model is sent the same as without it.
+      expect(last?.parts.map((part) => part.type === "text" && part.metadata?.compaction_replay)).toEqual([
+        replay.id,
+        replay.id,
+      ])
+      if (!last) return
+      const plain = {
+        ...last,
+        parts: last.parts.map((part) => (part.type === "text" ? { ...part, metadata: undefined } : part)),
+      }
+      const model = createModel({ context: 100_000, output: 32_000 })
+      const sent = yield* MessageV2.toModelMessagesEffect([last], model)
+      expect(sent).toEqual(yield* MessageV2.toModelMessagesEffect([plain], model))
+      expect(JSON.stringify(sent)).not.toContain("compaction_replay")
+    }),
+  )
+
+  it.instance(
+    "an overflow's replayed Build message stays with a plan asked for in the meantime",
+    Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const run = Effect.fnUntraced(function* (planning: boolean) {
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "root")
+        yield* createUserMessage(session.id, "make it")
+        const msg = yield* createUserMessage(session.id, "current")
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        if (planning) {
+          const asked = yield* createUserMessage(session.id, "plan it")
+          yield* ssn.updateMessage({ ...asked, agent: "plan" })
+          yield* ssn.updatePart({
+            id: PartID.ascending(),
+            messageID: asked.id,
+            sessionID: session.id,
+            type: "text",
+            text: "",
+            metadata: { [SessionPlan.KEY]: { op: "request" } },
+          })
+        }
+        yield* SessionCompaction.use.process({
+          parentID: msg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: true,
+          overflow: true,
+        })
+        const last = (yield* ssn.messages({ sessionID: session.id })).at(-1)
+        expect(last?.parts.some((part) => part.type === "text" && part.text === "make it")).toBe(true)
+        return last?.info.agent
+      })
+      expect(yield* run(false)).toBe("build")
+      expect(yield* run(true)).toBe("plan")
     }),
   )
 
@@ -2018,18 +2072,21 @@ describe("SessionNs.getUsage", () => {
     expect(result.tokens).toMatchObject({ input: 1_000, output: 100 })
   })
 
-  test.each([0, 0.0005])("keeps the provider-reported OpenRouter cost of $%s when token counters are missing", (cost) => {
-    const result = SessionNs.getUsage({
-      model: createModel({
-        context: 100_000,
-        output: 32_000,
-        cost: { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } },
-      }),
-      usage: usage({}),
-      metadata: { openrouter: { usage: { cost } } },
-    })
-    expect(result).toMatchObject({ cost, billed: true, unpriced: true })
-  })
+  test.each([0, 0.0005])(
+    "keeps the provider-reported OpenRouter cost of $%s when token counters are missing",
+    (cost) => {
+      const result = SessionNs.getUsage({
+        model: createModel({
+          context: 100_000,
+          output: 32_000,
+          cost: { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } },
+        }),
+        usage: usage({}),
+        metadata: { openrouter: { usage: { cost } } },
+      })
+      expect(result).toMatchObject({ cost, billed: true, unpriced: true })
+    },
+  )
 
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY, "0.0005", null, undefined])(
     "falls back to catalog rates for invalid OpenRouter reported cost %s",

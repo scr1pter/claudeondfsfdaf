@@ -2,9 +2,15 @@
 // The desktop bridge is a fake (signature-scenarios/settings-github.ts); nothing here reaches GitHub. F9 opens Settings.
 // Needs a development server. Run: bunx playwright test e2e/signature/settings-github.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, { type GithubStep } from "../tools/signature-scenarios/settings-github"
+import { permissionAgents, permissionsServer, routes } from "../tools/signature-scenarios/settings-permissions"
 import { seedSignature } from "./flag"
+
+/** Where the desktop puts an agent's copy of a repository. */
+const AGENT_FOLDER =
+  "/Users/you/Library/Application Support/vector/parallel-workspace-runs/123e4567-e89b-12d3-a456-426614174000/workspace"
 
 async function open(
   page: Page,
@@ -12,27 +18,141 @@ async function open(
     settings?: "github" | "playbooks"
     step?: GithubStep
     working?: boolean
+    old?: boolean
     width?: number
     sidebar?: number
+    /** The folder of the repository picked last, when it is not the open session's. */
+    last?: string
+    /** What Settings is opened from: a session's id, a draft that makes a worktree, an agent's session, or Home. */
+    route?: string
+    /** The agent's session is then opened by a click on its row in the sidebar. */
+    clicked?: boolean
+    /** The switch. Off opens nothing: today's Settings is a dialog. */
+    on?: boolean
   } = {},
 ) {
-  const setup = scenario({ settings: input.settings ?? "github", github: input.step, working: input.working })
+  const setup = scenario({
+    settings: input.settings ?? "github",
+    github: input.step,
+    working: input.working,
+    old: input.old,
+  })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
+  if (input.route === "agent" || input.route === "agent-link") {
+    const list = setup.mock.sessions as Record<string, unknown>[]
+    list.push({
+      ...list.find((item) => item.id === "ses_hands_0"),
+      id: "ses_agent",
+      slug: "ses_agent",
+      title: "Port the hover cards apart",
+      directory: AGENT_FOLDER,
+      // What the desktop writes into an agent's session: a link without `project` and `parentSession` has only this.
+      ...(input.route === "agent-link"
+        ? {
+            metadata: {
+              vector: {
+                kind: "parallel-agent",
+                workspaceId: "ws_agent",
+                sourcePath: projects[2]!.directory,
+                parentSessionId: "ses_hands_0",
+              },
+            },
+          }
+        : {}),
+    })
+  }
+  if (input.clicked) setup.mock.agents = permissionAgents
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // The engine lists the agent's copy with the repository's worktrees; the sidebar's rows follow that list.
+  if (input.clicked) {
+    await routes(page, permissions)
+    const all = projects.map((item) => ({
+      id: item.id,
+      worktree: item.directory,
+      vcs: "git",
+      name: item.name,
+      time: { created: 1, updated: 1 },
+      sandboxes: item === projects[2] ? [AGENT_FOLDER] : [],
+    }))
+    await page.route(/\/project(?:\/current)?(?:\?|$)/, (route) => {
+      const request = route.request()
+      if (request.resourceType() !== "fetch" || request.method() !== "GET") return route.fallback()
+      const url = new URL(request.url())
+      const directory = url.searchParams.get("directory") ?? projects[0]!.directory
+      return route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: url.pathname.endsWith("/current")
+          ? (all.find((item) => item.worktree === directory || item.sandboxes.includes(directory)) ?? all[0])
+          : all,
+      })
+    })
+    await page.route(/\/session(?:\?|$)/, (route) => {
+      const request = route.request()
+      const own = new URL(request.url()).searchParams.get("directory") === AGENT_FOLDER
+      if (!own || request.resourceType() !== "fetch" || request.method() !== "GET") return route.fallback()
+      return route.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: setup.mock.sessions.filter((item) => item.id === "ses_agent"),
+      })
+    })
+  }
+  const server = JSON.parse(setup.storage!["vector.global.dat:server"]!)
   await seedSignature(page, {
-    on: true,
+    on: input.on ?? true,
     storage: {
       ...setup.storage,
+      ...(input.last
+        ? { "vector.global.dat:server": JSON.stringify({ ...server, lastProject: { local: input.last } }) }
+        : {}),
+      ...(input.route === "draft"
+        ? {
+            "vector.window.browser.dat:tabs": JSON.stringify([
+              {
+                type: "draft",
+                draftID: "worktree-draft",
+                server: "http://127.0.0.1:4096",
+                directory: projects[2]!.directory,
+                worktree: "create",
+              },
+            ]),
+          }
+        : {}),
       "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
     },
   })
-  await page.goto(setup.paths.session)
+  await page.goto(
+    !input.route
+      ? setup.paths.session
+      : input.route === "home"
+        ? "/"
+        : input.route === "draft"
+          ? "/new-session?draftId=worktree-draft"
+          : input.route === "agent"
+            ? `/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_agent?${new URLSearchParams({ project: projects[2]!.directory, parentSession: "ses_hands_0" })}`
+            : input.route === "agent-link"
+              ? `/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_agent`
+              : `/${base64Encode(projects[2]!.directory)}/session/${input.route}`,
+  )
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  if (input.on === false) return
   await page.locator("[data-vxs-sidebar]").waitFor()
+  if (input.clicked) {
+    const sidebar = page.locator("[data-vxs-sidebar]")
+    // Its row is there once the app has read the agent's folder: away to the session it works for, and back.
+    const group = sidebar.getByRole("button", { name: /^vector-hands hands/ })
+    if ((await group.getAttribute("aria-expanded")) !== "true") await group.click()
+    await sidebar.getByRole("button", { name: /^Show 5/ }).click()
+    await sidebar.getByRole("button", { name: /^Port the hover cards,/ }).click()
+    await expect(page).toHaveURL(/\/session\/ses_hands_0/)
+    await sidebar.getByRole("button", { name: /^Port the hover cards apart/ }).click()
+    await expect(page).toHaveURL(/\/session\/ses_agent$/)
+  }
   await page.keyboard.press("F9")
   await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
 }
 
+/** What Permissions asks the engine, in the one test that opens it. */
+const permissions = permissionsServer()
 const root = (page: Page) => page.locator('[data-vxs-settings="root"]')
 const button = (page: Page, name: string) => root(page).getByRole("button", { name, exact: true })
 const calls = (page: Page, name: string) =>
@@ -110,8 +230,143 @@ test("an unbound repository binds", async ({ page }) => {
   expect((await calls(page, "bind"))[0]).toMatchObject({ expectedRepositoryId: "1", authorityId: "authority" })
 })
 
+/** Every folder the desktop was asked about or changed. */
+const folders = async (page: Page) => [
+  ...(await calls(page, "status")),
+  ...(await calls(page, "bind")).map((input) => (input as { cwd: string }).cwd),
+]
+const bind = async (page: Page) => {
+  await button(page, "Bind repository").click()
+  await expect.poll(async () => (await calls(page, "bind")).length).toBe(1)
+}
+
+test("it acts on the open session's repository, not on the one picked last, and names it", async ({ page }) => {
+  // Neither the first repository in the list nor the last one.
+  await open(page, { step: "bind", route: "ses_hands_0", last: projects[1]!.directory })
+  await expect(root(page).locator('[data-part="repository"]')).toHaveText("vector")
+  await bind(page)
+  expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
+})
+
+test("a draft that makes a worktree: it acts on the draft's repository", async ({ page }) => {
+  await open(page, { step: "bind", route: "draft", last: projects[1]!.directory })
+  await bind(page)
+  expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
+})
+
+for (const [route, over] of [
+  ["agent", "an agent's session"],
+  ["agent-link", "an agent's session opened by a plain link"],
+] as const) {
+  test(`over ${over} it acts on the repository of the session it works for`, async ({ page }) => {
+    await open(page, { step: "bind", route, last: projects[1]!.directory })
+    await bind(page)
+    expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
+  })
+
+  test(`over ${over} today's Repository trust is about its repository and its own folder`, async ({ page }) => {
+    await open(page, { route, last: projects[1]!.directory })
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: "Repository trust", exact: true })
+      .click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toContainText(projects[2]!.directory)
+    await expect(dialog).toContainText(AGENT_FOLDER)
+    await expect(dialog.getByText(projects[0]!.directory, { exact: true })).toHaveCount(0)
+    await expect(dialog.getByText(projects[1]!.directory, { exact: true })).toHaveCount(0)
+  })
+
+  test(`over ${over} the launcher starts agents for the session it works for`, async ({ page }) => {
+    await open(page, { route, last: projects[1]!.directory })
+    await page.evaluate(() => {
+      const created: unknown[] = []
+      const api = (window as unknown as { api: Record<string, unknown> }).api
+      api.parallelWorkspaces = {
+        list: async () => [],
+        create: async (input: unknown) => {
+          created.push(input)
+          throw new Error("Not started in this test")
+        },
+        run: async () => undefined,
+        refresh: async () => undefined,
+      }
+      Object.assign(window, { created })
+      window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } }))
+    })
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^Launch/ })
+      .last()
+      .click()
+    const created = () => page.evaluate(() => (window as unknown as { created: unknown[] }).created)
+    await expect.poll(async () => (await created()).length).toBe(1)
+    expect((await created())[0]).toMatchObject({ sourcePath: projects[2]!.directory, parentSessionId: "ses_hands_0" })
+  })
+}
+
+test("an agent's session clicked in the sidebar: Repository trust and Permissions are about its repository and its folder", async ({
+  page,
+}) => {
+  await open(page, { route: "agent-link", last: projects[1]!.directory, clicked: true })
+  const nav = page.getByRole("navigation", { name: "Settings pages" })
+  await nav.getByRole("button", { name: "Repository trust", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText(projects[2]!.directory)
+  await expect(dialog).toContainText(AGENT_FOLDER)
+  for (const other of [projects[0]!, projects[1]!])
+    await expect(dialog.getByText(other.directory, { exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await nav.getByRole("button", { name: "Permissions", exact: true }).click()
+  await expect(root(page).locator('[data-vxs-permissions="folder"]')).toHaveText(AGENT_FOLDER)
+  expect([...new Set(permissions.listed)]).toEqual([AGENT_FOLDER])
+})
+
+test("a page that is not built opens today's dialog at its tab, and one within another selects that one's row", async ({
+  page,
+}) => {
+  await open(page)
+  const row = (name: string) =>
+    page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true })
+  await row("Repository trust").click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText(projects[0]!.directory)
+  await expect(page).toHaveURL(/\/place\/settings\/github$/)
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(root(page)).toBeVisible()
+  await expect(row("Playbooks")).toHaveCount(0)
+  await page.evaluate(() => {
+    history.pushState(null, "", "/place/settings/playbooks")
+    dispatchEvent(new PopStateEvent("popstate", { state: null }))
+  })
+  await expect(root(page).getByRole("heading", { level: 1 })).toHaveText("Subagents and subagent specialists")
+  await expect(row("Agents")).toHaveAttribute("aria-current", "page")
+})
+
+test("flag off: today's dialog over such a draft acts on the draft's repository", async ({ page }) => {
+  await open(page, { step: "bind", route: "draft", last: projects[1]!.directory, on: false })
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await page.keyboard.press(`${mac ? "Meta" : "Control"}+Comma`)
+  await page.getByRole("dialog").getByRole("tab", { name: "GitHub" }).click()
+  await expect.poll(async () => (await folders(page)).length).toBeGreaterThan(0)
+  expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
+})
+
+test("with nothing open it is about the repository used last, not the first in the list", async ({ page }) => {
+  await open(page, { step: "bind", route: "home", last: projects[1]!.directory })
+  await bind(page)
+  expect(new Set(await folders(page))).toEqual(new Set([projects[1]!.directory]))
+})
+
 test("a repository without a workflow previews it, then opens the pull request", async ({ page }) => {
   await open(page, { step: "workflow" })
+  await expect(root(page).locator('[data-section="vxs.settings.github.setup"] [data-part="repository"]')).toHaveText(
+    "vector",
+  )
   expect(await calls(page, "setup")).toHaveLength(0)
   await root(page).getByRole("textbox", { name: "Provider/model" }).fill("company/coder-large")
   await root(page).getByRole("textbox", { name: "Provider secret names, separated by commas" }).fill("COMPANY_API_KEY")
@@ -176,3 +431,25 @@ for (const sidebar of [228, 460]) {
     }
   })
 }
+
+for (const step of ["stale", "taken"] as const) {
+  test(`${step}: bindings, Unbind, runs and schedules stay`, async ({ page }) => {
+    await open(page, { step })
+    await expect(button(page, "Unbind")).toBeVisible()
+    await expect(root(page).getByText("Fix the lint error · PR #2188")).toBeVisible()
+    await expect(root(page).getByText("nightly-deps")).toBeVisible()
+  })
+}
+
+test("Connected tools opens its place, where the review settings are", async ({ page }) => {
+  await open(page, { settings: "playbooks" })
+  await button(page, "Open").click()
+  await expect(page).toHaveURL(/\/place\/connections$/)
+  await expect(page.getByRole("button", { name: /^Max rounds/ })).toBeVisible()
+})
+
+test("an older engine is said to have no workflow settings", async ({ page }) => {
+  await open(page, { settings: "playbooks", old: true })
+  await expect(root(page).getByText("This server's version has no workflow settings.")).toBeVisible()
+  await expect(root(page).getByText("Loading…", { exact: true })).toHaveCount(0)
+})

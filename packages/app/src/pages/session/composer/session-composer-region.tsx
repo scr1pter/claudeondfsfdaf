@@ -1,4 +1,4 @@
-import { Show, type JSX } from "solid-js"
+import { createMemo, Show, type JSX } from "solid-js"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -13,12 +13,15 @@ import { SessionWorkingStatus } from "@/pages/session/composer/session-working-s
 import { SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { workingLine } from "@/features/background-tasks/computer-card-model"
+import { computerAsk } from "@/features/computer/ask-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { Hands } from "@vectordevai/schema/hands"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
+import { runningToolWords } from "@/pages/session/running-tool"
 import {
   SignatureChildNotice,
   SignatureCommandDock,
@@ -26,6 +29,8 @@ import {
   SignatureWorkLine,
 } from "@/signature/composer/docks"
 import { useSignature } from "@/signature/flag"
+import { PlanDock } from "@/signature/screens/plan/plan-dock"
+import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -61,29 +66,66 @@ export function SessionComposerRegion(props: {
     const agents = backgroundTasks?.cards().flatMap((card) => card.agents) ?? []
     return agents.find((agent) => agent.status === "running")?.task?.currentStep
   }
+  // "Writing the plan", or the file a running plan is editing (U44).
+  const planLine = () => {
+    const plan = shownPlan(controller.sessionID())
+    if (plan?.view.state === "drafting") return language.t("vxs.plan.work")
+    return plan?.editing && language.t("vxs.plan.step.editing", { file: getFilename(plan.editing) })
+  }
   // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
   const researching = () =>
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
-  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", the
-  // running helper's step, or "Thinking".
+  // The tool the turn runs now, in the words of its own row ("Editing ai-review.ts"). The template reads "$" in a value
+  // as a replacement pattern, so a command's own is doubled.
+  const tool = () => {
+    const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
+    const last = messages.findLast((message) => message.role === "assistant")
+    if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
+    const words = runningToolWords(sync().data.part[last.id] ?? [])
+    return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
+  }
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", what
+  // the plan is at, the running helper's step, the running tool, or "Thinking".
+  const phrase = (running?: string) =>
+    controller.phrase() ??
+    (signature() && !computer()
+      ? researching()
+        ? language.t("vxs.research.working")
+        : (planLine() ?? step() ?? running ?? language.t("ui.sessionTurn.status.thinking"))
+      : undefined)
+  const tasks = () => (researching() ? 0 : runningTasks())
   const status = () => (
     <SessionWorkingStatus
+      silent={signature()}
       working={controller.working}
       startedAt={controller.startedAt}
       tokens={controller.tokens}
       codium={controller.codium}
-      runningTasks={() => (researching() ? 0 : runningTasks())}
+      runningTasks={tasks}
       computer={computer}
-      phrase={() =>
-        controller.phrase() ??
-        (signature() && !computer()
-          ? researching()
-            ? language.t("vxs.research.working")
-            : (step() ?? language.t("ui.sessionTurn.status.thinking"))
-          : undefined)
-      }
+      phrase={() => phrase(tool())}
     />
   )
+  // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does. Not
+  // each tool: a turn runs dozens, some for less than a second.
+  const spoken = createMemo(() => {
+    if (!signature() || !controller.working()) return ""
+    const count = tasks()
+    return [count > 0 && `${count} running task${count === 1 ? "" : "s"}`, computer(), phrase()]
+      .filter(Boolean)
+      .join(" · ")
+  })
+  // A permission ask in words: the command, or what the tool does. The patterns of other asks are keys, not words.
+  const asked = () => {
+    const request = controller.state.permissionRequest()
+    if (!request) return ""
+    if (PermissionPolicy.handsAsk(request.permission))
+      return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
+    const key = `settings.permissions.tool.${request.permission}.description`
+    const tool = language.t(key as Parameters<typeof language.t>[0])
+    const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
+    return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
+  }
   // Signature keeps the box under a permission ask and a research plan, as the boards draw it; any other question still
   // takes its place.
   const planned = () => {
@@ -115,6 +157,24 @@ export function SessionComposerRegion(props: {
           "md:max-w-200 md:mx-auto 2xl:max-w-[1000px]": controller.centered(),
         }}
       >
+        <Show when={signature()}>
+          <PlanDock
+            sessionID={controller.sessionID()}
+            hidden={
+              controller.child() || !!controller.state.questionRequest() || !!controller.state.permissionRequest()
+            }
+          />
+          <div role="status" class="sr-only">
+            {spoken()}
+          </div>
+          {/* The turn stands still until a permission ask is answered. Its dock takes the focus only from someone who
+              is not writing, so it is said as well. */}
+          <div role="alert" class="sr-only">
+            <Show when={controller.state.permissionRequest()?.id} keyed>
+              <span>{asked()}</span>
+            </Show>
+          </div>
+        </Show>
         <Show when={signature()} fallback={status()}>
           <Show when={controller.working() && !planned()}>
             <SignatureWorkLine>{status()}</SignatureWorkLine>

@@ -1,3 +1,4 @@
+import { Billing } from "@vectordevai/schema/billing"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { Hands } from "@vectordevai/schema/hands"
 import { Computer } from "@vectordevai/schema/computer"
@@ -22,12 +23,12 @@ export function computerPermissionDetails(request: {
   const target = request.metadata.target
   const fields = target && typeof target === "object" && !Array.isArray(target) ? target : undefined
   const name = computerLabel(fields && Reflect.get(fields, "appName"), 256)
-  const app = name || "this app"
+  const app = Computer.quoted(name) ?? "this app"
   const kind = request.permission === "computer_app" ? "app" : "sensitive"
-  const label = computerLabel(request.metadata.targetName, 40) || "this control"
+  const label = Computer.quoted(computerLabel(request.metadata.targetName, 40)) ?? "“this control”"
   const action = typeof request.metadata.action === "string" ? request.metadata.action : ""
   const verbs: Record<string, string> = {
-    click: `click “${label}” in ${app}`,
+    click: `click ${label} in ${app}`,
     type: `type in ${app}`,
     key: `press a key in ${app}`,
     drag: `drag in ${app}`,
@@ -47,7 +48,7 @@ export function computerPermissionDetails(request: {
       ? computerSensitiveReason(metadata, app)
       : undefined
   const canApprove =
-    Boolean(name) &&
+    Computer.quoted(name) !== undefined &&
     (appMetadata
       ? !ComputerApps.isNever(appMetadata.target.category) &&
         Computer.parseAppKey(appMetadata.target.appKey)?.platform === appMetadata.target.platform
@@ -255,7 +256,7 @@ export type WorkflowPlanStage = {
   serial: boolean
   writes: string
   asks: string[]
-  verify?: { agent: string; maxRounds: number }
+  verify?: { agent: string; maxRounds: number; model?: string }
 }
 
 export type WorkflowPlan = {
@@ -283,6 +284,7 @@ function readStage(value: unknown): WorkflowPlanStage | undefined {
   const verify = isRecord(value.verify) ? value.verify : undefined
   const verifier = verify && text(verify.agent)
   const rounds = verify && amount(verify.maxRounds)
+  const checker = verify && text(verify.model)
   return {
     id,
     title: text(value.title) ?? id,
@@ -295,7 +297,9 @@ function readStage(value: unknown): WorkflowPlanStage | undefined {
     serial: value.serial === true,
     writes: text(value.writes) ?? "",
     asks: Array.isArray(value.asks) ? value.asks.filter((ask): ask is string => typeof ask === "string") : [],
-    ...(verifier && rounds ? { verify: { agent: verifier, maxRounds: rounds } } : {}),
+    ...(verifier && rounds
+      ? { verify: { agent: verifier, maxRounds: rounds, ...(checker ? { model: checker } : {}) } }
+      : {}),
   }
 }
 
@@ -327,8 +331,12 @@ export function readWorkflowPlan(value: unknown): WorkflowPlan | undefined {
 const number = (value: number) => value.toLocaleString("en-US")
 const plural = (value: number, one: string) => `${number(value)} ${value === 1 ? one : `${one}s`}`
 
-/** The plan as lines: its title, one line per stage, and every ceiling the run is held to (G.3). */
+/**
+ * The plan as lines: its title, one line per stage, and every ceiling the run is held to (G.3). Codium's usage is a
+ * share of the month, so a plan that runs on it alone names no tokens or dollars.
+ */
 export function workflowPlanLines(plan: WorkflowPlan, delegated?: { usd?: number }) {
+  const codium = Billing.onlyCodium(plan.stages)
   return [
     safe(plan.title),
     ...plan.stages.map(
@@ -354,9 +362,9 @@ export function workflowPlanLines(plan: WorkflowPlan, delegated?: { usd?: number
       plural(plan.steps, "step"),
       `${plural(plan.perAgentSteps, "step")} per agent`,
       plural(plan.minutes, "minute"),
-      ...(plan.tokens !== undefined ? [plural(plan.tokens, "token")] : []),
-      ...(plan.usd !== undefined ? [`$${plan.usd.toFixed(2)} for this run`] : []),
-      ...(delegated?.usd !== undefined ? [`shares the $${delegated.usd.toFixed(2)} subagent ceiling`] : []),
+      ...(!codium && plan.tokens !== undefined ? [plural(plan.tokens, "token")] : []),
+      ...(!codium && plan.usd !== undefined ? [`$${plan.usd.toFixed(2)} for this run`] : []),
+      ...(!codium && delegated?.usd !== undefined ? [`shares the $${delegated.usd.toFixed(2)} subagent ceiling`] : []),
     ].join(" · "),
   ]
 }

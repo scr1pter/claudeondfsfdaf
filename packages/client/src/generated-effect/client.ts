@@ -68,6 +68,7 @@ type Endpoint3_1Input = {
   readonly previewHash?: Endpoint3_1Request["payload"]["previewHash"]
   readonly remember?: Endpoint3_1Request["payload"]["remember"]
   readonly includeScreenshots?: Endpoint3_1Request["payload"]["includeScreenshots"]
+  readonly untilMessageID?: Endpoint3_1Request["payload"]["untilMessageID"]
 }
 const Endpoint3_1 = (raw: RawClient["server.session"]) => (input: Endpoint3_1Input) =>
   raw["session.share"]({
@@ -78,6 +79,7 @@ const Endpoint3_1 = (raw: RawClient["server.session"]) => (input: Endpoint3_1Inp
       previewHash: input["previewHash"],
       remember: input["remember"],
       includeScreenshots: input["includeScreenshots"],
+      untilMessageID: input["untilMessageID"],
     },
   }).pipe(
     Effect.mapError(mapClientError),
@@ -88,11 +90,12 @@ type Endpoint3_2Request = Parameters<RawClient["server.session"]["session.shareP
 type Endpoint3_2Input = {
   readonly sessionID: Endpoint3_2Request["params"]["sessionID"]
   readonly includeScreenshots?: Endpoint3_2Request["query"]["includeScreenshots"]
+  readonly untilMessageID?: Endpoint3_2Request["query"]["untilMessageID"]
 }
 const Endpoint3_2 = (raw: RawClient["server.session"]) => (input: Endpoint3_2Input) =>
   raw["session.sharePreview"]({
     params: { sessionID: input["sessionID"] },
-    query: { includeScreenshots: input["includeScreenshots"] },
+    query: { includeScreenshots: input["includeScreenshots"], untilMessageID: input["untilMessageID"] },
   }).pipe(
     Effect.mapError(mapClientError),
     Effect.map((value) => value.data),
@@ -687,20 +690,31 @@ type Endpoint14_3Input = {
   readonly location?: Endpoint14_3Request["query"]["location"]
   readonly title?: Endpoint14_3Request["payload"]["title"]
   readonly size?: Endpoint14_3Request["payload"]["size"]
+  readonly dismissedFailure?: Endpoint14_3Request["payload"]["dismissedFailure"]
 }
 const Endpoint14_3 = (raw: RawClient["server.pty"]) => (input: Endpoint14_3Input) =>
   raw["pty.update"]({
     params: { ptyID: input["ptyID"] },
     query: { location: input["location"] },
-    payload: { title: input["title"], size: input["size"] },
+    payload: { title: input["title"], size: input["size"], dismissedFailure: input["dismissedFailure"] },
   }).pipe(Effect.mapError(mapClientError))
 
-type Endpoint14_4Request = Parameters<RawClient["server.pty"]["pty.remove"]>[0]
+type Endpoint14_4Request = Parameters<RawClient["server.pty"]["pty.failure"]>[0]
 type Endpoint14_4Input = {
   readonly ptyID: Endpoint14_4Request["params"]["ptyID"]
   readonly location?: Endpoint14_4Request["query"]["location"]
 }
 const Endpoint14_4 = (raw: RawClient["server.pty"]) => (input: Endpoint14_4Input) =>
+  raw["pty.failure"]({ params: { ptyID: input["ptyID"] }, query: { location: input["location"] } }).pipe(
+    Effect.mapError(mapClientError),
+  )
+
+type Endpoint14_5Request = Parameters<RawClient["server.pty"]["pty.remove"]>[0]
+type Endpoint14_5Input = {
+  readonly ptyID: Endpoint14_5Request["params"]["ptyID"]
+  readonly location?: Endpoint14_5Request["query"]["location"]
+}
+const Endpoint14_5 = (raw: RawClient["server.pty"]) => (input: Endpoint14_5Input) =>
   raw["pty.remove"]({ params: { ptyID: input["ptyID"] }, query: { location: input["location"] } }).pipe(
     Effect.mapError(mapClientError),
   )
@@ -710,7 +724,8 @@ const adaptGroup14 = (raw: RawClient["server.pty"]) => ({
   create: Endpoint14_1(raw),
   get: Endpoint14_2(raw),
   update: Endpoint14_3(raw),
-  remove: Endpoint14_4(raw),
+  failure: Endpoint14_4(raw),
+  remove: Endpoint14_5(raw),
 })
 
 type Endpoint15_0Request = Parameters<RawClient["server.question"]["question.request.list"]>[0]

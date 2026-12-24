@@ -39,6 +39,7 @@ import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { ComputerCommand } from "@vectordevai/core/util/computer-command"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSession } from "@/computer/session"
+import { PlanShell } from "@/session/plan-shell"
 import { Session } from "@/session/session"
 import { UnattendedShell } from "@/session/unattended-shell"
 
@@ -1119,12 +1120,14 @@ const ask = Effect.fn("ShellTool.ask")(function* (
   }
 
   const afterScreen = yield* input.afterScreen
-  if (scan.patterns.size > 0 || afterScreen) {
-    const patterns = Array.from(scan.patterns)
+  // A command with no pattern of its own (a comment, `cd` alone) asks only in Manual, where every command does.
+  const bare = scan.patterns.size === 0 && input.command.trim() !== "" && ctx.manual ? yield* ctx.manual() : false
+  if (scan.patterns.size > 0 || afterScreen || bare) {
+    const patterns = bare ? [input.command.trim()] : Array.from(scan.patterns)
     const answer = yield* ctx.ask({
       permission: ShellID.ToolID,
       patterns: afterScreen ? afterScreenPatterns(patterns, input.command) : patterns,
-      always: afterScreen ? [] : Array.from(scan.always),
+      always: afterScreen ? [] : bare ? patterns : Array.from(scan.always),
       metadata: {
         command: input.command,
         ...(afterScreen ? { reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON } : {}),
@@ -1243,6 +1246,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   workspaceRoot: string,
   ctx: Tool.Context,
   offline: Sandbox.Offline | undefined,
+  shown = command,
 ) {
   // With Vector Local's Web access None the command runs in the sandbox with no network but this computer's, whatever
   // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline), so on Windows, which has no sandbox, it is
@@ -1286,7 +1290,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
         patterns: [process.platform],
         always: [process.platform],
         metadata: {
-          command,
+          command: shown,
           platform: process.platform,
           reason: wrapped.reason ?? "Vector could not apply the shell sandbox.",
         },
@@ -1974,6 +1978,8 @@ export const ShellTool = Tool.define(
         timeout: number
         workspaceRoot: string
         unattended: boolean
+        /** The command as it is started, where that has more to it than the one asked for and shown. */
+        runs?: string
       },
       ctx: Tool.Context,
       beforeSpawn: Effect.Effect<void>,
@@ -2038,12 +2044,13 @@ export const ShellTool = Tool.define(
           yield* Effect.addFinalizer(closeSink)
           const command = yield* cmd(
             input.shell,
-            input.command,
+            input.runs ?? input.command,
             input.cwd,
             input.env,
             input.workspaceRoot,
             ctx,
             offline,
+            input.command,
           )
           // Permission and environment hooks can wait while computer activity changes. Check after those waits.
           yield* beforeSpawn
@@ -2333,12 +2340,23 @@ export const ShellTool = Tool.define(
                   jobs.value,
                 )
 
+              const env = yield* shellEnv(ctx, cwd)
+              // A planning step's command runs without the programs the repository's own settings would start.
+              const guarded = ctx.extra?.[PlanShell.EXTRA]
+                ? yield* PlanShell.hardened({
+                    command: params.command,
+                    cwd,
+                    env,
+                  })
+                : { command: params.command, env }
+              if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))
               return yield* run(
                 {
                   shell,
                   command: params.command,
+                  runs: guarded.command,
+                  env: guarded.env,
                   cwd,
-                  env: yield* shellEnv(ctx, cwd),
                   timeout,
                   // The worktree, not the working directory: a command run from
                   // a subdirectory still has to be able to write anywhere in the

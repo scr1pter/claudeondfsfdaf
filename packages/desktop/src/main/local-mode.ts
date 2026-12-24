@@ -1,10 +1,10 @@
-import { SAVED_PARTITION, TEMPORARY_PARTITION } from "./browser-profile"
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { App, CommandLine, Debugger, Session, WebContents } from "electron"
 import { Option, Schema } from "effect"
 import { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalEvent } from "@vectordevai/schema/local-event"
+import { ServerEvent } from "@vectordevai/schema/server-event"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalStartup } from "@vectordevai/core/local-mode/startup"
@@ -25,13 +25,16 @@ import { desktopLocalFolders, resolveDesktopLocal } from "./local-policy"
 //   and when they differ it uses the stricter of the two and says so; a change applies to Chromium at once where it
 //   can (WebRTC, spellcheck dictionaries, the agent browser's peer connections and WebTransport), and DNS prefetching
 //   and QUIC, which only a start sets, say a restart is needed; and it sends what its own windows and requests did to
-//   the engine's network log (POST /local/egress/report), so "What Vector sent" lists the desktop's requests too;
+//   the engine's network log (POST /local/egress/report), so "What Vector sent" lists the desktop's requests too,
+//   also while only zero data retention is on, which this process reads from its own folders as the engine does
+//   (local-policy.ts);
 // - on the first run, with no company policy and no model connected, the requests Vector makes for itself at start
 //   (the usage check-in, the update check, the dictation model's pre-warm, release notes, and in the engine the model
 //   catalog's refresh, the free models and plans catalogs and the provider policy) wait until the person has chosen
 //   how to run models, with no timeout, and go then;
 // - the services desktop main reaches (usage, updates, the help assistant) ask Vector Local before they connect.
 
+const AGENT_BROWSER = "persist:vector-browser"
 // electron-updater's own session (electronHttpExecutor.js, NET_SESSION_NAME), made with the options it makes it with.
 const UPDATER = "electron-updater"
 const UPDATER_OPTIONS = { cache: false }
@@ -210,20 +213,13 @@ export function installChromiumLocal(deps: {
   const policy = deps.policy ?? Egress.policy
   filter.prepare(deps.defaultSession, "app")
   deps.app.on("session-created", (created) => filter.prepare(created))
-  // Both profiles of the agent's browser: the saved one, and the one used while sign-ins are not remembered.
-  const agents = [SAVED_PARTITION, TEMPORARY_PARTITION].map((name) => deps.fromPartition(name))
-  agents.forEach((agent) => filter.prepare(agent, "agent-browser"))
+  const agent = deps.fromPartition(AGENT_BROWSER)
+  filter.prepare(agent, "agent-browser")
   filter.prepare(deps.fromPartition(UPDATER, UPDATER_OPTIONS), "updates")
   // The agent browser's web contents guarded while Vector Local is on, each with the function that stops its guard.
   const guarded = new Map<ChromiumContents, () => void>()
   const guard = (contents: ChromiumContents) => {
-    if (
-      !policy().enabled ||
-      !agents.some((agent) => agent === contents.session) ||
-      guarded.has(contents) ||
-      !isDebuggee(contents)
-    )
-      return
+    if (!policy().enabled || contents.session !== agent || guarded.has(contents) || !isDebuggee(contents)) return
     const stop = guardAgentContents(contents)
     if (!stop) return
     guarded.set(contents, stop)
@@ -233,7 +229,7 @@ export function installChromiumLocal(deps: {
     filter.protect(contents)
     guard(contents)
   })
-  const preloads = new Map<(typeof agents)[number], string>()
+  const preload: { id?: string } = {}
   const apply = () => {
     deps.webContents().forEach((contents) => {
       filter.protect(contents)
@@ -245,16 +241,13 @@ export function installChromiumLocal(deps: {
       guarded.forEach((stop) => stop())
       guarded.clear()
     }
+    if (!agent.registerPreloadScript) return
     const on = policy().enabled
-    agents.forEach((agent) => {
-      if (!agent.registerPreloadScript) return
-      const id = preloads.get(agent)
-      if (on && !id) preloads.set(agent, denyPeerConnections(agent as PreloadTarget, deps.directory))
-      if (on || !id) return
-      // A page loaded while Vector Local was on keeps the preload until it loads again.
-      agent.unregisterPreloadScript?.(id)
-      preloads.delete(agent)
-    })
+    if (on && !preload.id) preload.id = denyPeerConnections(agent as PreloadTarget, deps.directory)
+    if (on || !preload.id) return
+    // A page loaded while Vector Local was on keeps the preload until it loads again.
+    agent.unregisterPreloadScript?.(preload.id)
+    preload.id = undefined
   }
   apply()
   return { apply }
@@ -454,6 +447,11 @@ export function connectDesktopLocal(input: {
   readonly log: (message: string, data?: unknown) => void
   /** This process's own policy, from its folders. Without it, the policy in effect when it connected. */
   readonly own?: () => LocalMode.Policy
+  /**
+   * Zero data retention, read again from its folders with each comparison: while it is on, this process logs its own
+   * requests. Without it, what it was when it connected stays.
+   */
+  readonly zdr?: () => Egress.Zdr
   /** The engine's event stream; without it, the engine's own /global/event. */
   readonly events?: (signal: AbortSignal) => AsyncIterable<{ readonly payload: { readonly type: string } }>
   /** The policy in effect, each time it changes. */
@@ -466,7 +464,12 @@ export function connectDesktopLocal(input: {
   const fetch = input.fetch ?? globalThis.fetch
   const start = Egress.policy()
   const own = input.own ?? (() => start)
+  const readZdr = () => {
+    const next = input.zdr?.()
+    if (next && JSON.stringify(next) !== JSON.stringify(Egress.zdr())) Egress.configureZdr(next)
+  }
   const compare = async () => {
+    readZdr()
     const engine = await readEngineStatus(input.engine, fetch)
     if (!engine) return
     const mine = own()
@@ -491,6 +494,7 @@ export function connectDesktopLocal(input: {
       input.events ??
       engineEventSource({ url: input.engine.url, username: "vector", password: input.engine.password }).events,
     compare,
+    readZdr,
     signal: stopping.signal,
     retry: input.retry ?? EVENTS_RETRY,
   })
@@ -524,10 +528,12 @@ export function connectDesktopLocal(input: {
   }
 }
 
-// Compares at each local.updated event, and again after each reconnect, for what changed while the stream was down.
+// Compares at each local.updated event, reads zero data retention when the engine reloads, and compares again after each
+// reconnect, for what changed while the stream was down.
 async function watchEngineLocal(input: {
   readonly events: (signal: AbortSignal) => AsyncIterable<{ readonly payload: { readonly type: string } }>
   readonly compare: () => Promise<void>
+  readonly readZdr: () => void
   readonly signal: AbortSignal
   readonly retry: number
   readonly delay?: number
@@ -537,6 +543,8 @@ async function watchEngineLocal(input: {
     for await (const event of input.events(input.signal)) {
       heard.any = true
       if (event.payload.type === LocalEvent.Updated.type) await input.compare().catch(() => undefined)
+      // The engine reloads its instances when zero data retention changes, and says so with no event of its own.
+      if (event.payload.type === ServerEvent.Disposed.type) input.readZdr()
     }
   } catch {
     // The stream dropped: the engine restarted, or the connection did. It is opened again below.

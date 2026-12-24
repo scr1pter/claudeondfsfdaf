@@ -25,18 +25,20 @@ const mondays = { kind: "weekly", weekday: 1, time: "09:00" } as const
 // zone the first time a Date is built — which a sibling test file may already
 // have done — so this runs in a fresh process rather than hoping a late
 // process.env.TZ still takes.
-function inNewYork(script: string): unknown {
+const inNewYork = (script: string) => inZone("America/New_York", script)
+
+function inZone(zone: string, script: string): unknown {
   const result = Bun.spawnSync({
     cmd: [
       process.execPath,
       "-e",
       [
-        `const { advanceSchedule } = await import(${JSON.stringify(`${import.meta.dir}/scheduled-agents.ts`)})`,
-        `console.log(JSON.stringify((() => {${script}})()))`,
+        `const { advanceSchedule, createScheduledAgents } = await import(${JSON.stringify(`${import.meta.dir}/scheduled-agents.ts`)})`,
+        `console.log(JSON.stringify(await (async () => {${script}})()))`,
       ].join("\n"),
     ],
     cwd: import.meta.dir,
-    env: { ...process.env, TZ: "America/New_York" },
+    env: { ...process.env, TZ: zone },
   })
   if (result.exitCode !== 0) throw new Error(result.stderr.toString())
   const report = result.stdout
@@ -74,6 +76,7 @@ describe("pausedStatus — resuming", () => {
 
   test("does not disturb a run that is currently executing", () => {
     expect(pausedStatus({ status: "running", recurrence: once }, false)).toBe("running")
+    expect(pausedStatus({ status: "running", recurrence: daily }, false)).toBe("running")
   })
 
   test("a one-shot task with no recurrence behaves like an explicit once", () => {
@@ -294,8 +297,12 @@ function harness(options: {
   ledger?: SpendLedger
   sessionUsage?: (completed: boolean) => Record<string, unknown>
   promptFailure?: string
+  // What the engine says of zero data retention; without it, it does not say.
+  zeroDataRetention?: boolean
   // How the turn's last assistant message finished, "stop" unless set.
   finish?: string
+  // The error on the turn's last assistant message, as the engine recorded it.
+  assistantError?: { message: string } | string
 }) {
   const clock = { at: options.at }
   const persisted = { value: JSON.parse(JSON.stringify(options.records ?? [])) as unknown }
@@ -362,6 +369,7 @@ function harness(options: {
       },
     }),
     request: async (_engine, path, init) => {
+      if (path === "/zdr") return { enabled: options.zeroDataRetention }
       calls.push(`${init?.method ?? "GET"} ${path}`)
       if (path === "/api/session") {
         const id = `ses_new_${created.length + 1}`
@@ -430,7 +438,7 @@ function harness(options: {
         return undefined
       }
       const failed = options.failing?.includes(sessionDirectory.get(sessionId) ?? "")
-      const error = failed ? { message: `boom in ${sessionDirectory.get(sessionId)}` } : undefined
+      const error = failed ? { message: `boom in ${sessionDirectory.get(sessionId)}` } : options.assistantError
       contextPolls += 1
       if (contextPolls <= (options.staleAssistantPolls ?? 0)) {
         return { data: [{ id: "msg_0000", type: "assistant", finish: "stop" }] }
@@ -616,7 +624,129 @@ describe("running across repositories", () => {
   })
 })
 
+// The local day and hour of every run of "every day at 9:00 AM" while Vector stays open, ticking on every hour. `first`
+// runs before that; `then` runs before the tick of that hour, and `during` while a run is at work. The computer's zone
+// is changed by `process.env.TZ`.
+const openFor = (input: {
+  from: string
+  hours: number
+  record?: { runAt: string; slotOffset?: number }
+  first?: string
+  then?: Record<number, string>
+  during?: string
+}) => `
+  const recurrence = { kind: "daily", time: "09:00" }
+  const task = { prompt: "Brief me.", model: { providerID: "p", id: "m" }, directory: "/repos/alpha", recurrence }
+  const store = { value: ${JSON.stringify(input.record ? [input.record] : [])}.map((record) => (
+    { id: "task-1", status: "scheduled", createdAt: "2026-10-01T00:00:00.000Z", ...task, ...record }
+  )) }
+  const clock = { at: new Date(${JSON.stringify(input.from)}) }
+  const ran = []
+  const runtime = createScheduledAgents({
+    store: { get: () => structuredClone(store.value), set: (_, value) => { store.value = structuredClone(value) } },
+    now: () => new Date(clock.at),
+    delay: async (ms) => { clock.at = new Date(clock.at.getTime() + ms) },
+    spend: async () => ({
+      checkAllowance: async () => ({ allowed: true, state: "ok", unmeasuredRuns: 0 }),
+      recordRunCost: async () => undefined, release: () => undefined,
+    }),
+    request: async (_, path) => {
+      if (path === "/api/session") return { data: { id: "ses_1" } }
+      if (path === "/api/session/active") { ${input.during ?? ""}; return { data: {} } }
+      if (path.endsWith("/prompt")) ran.push([clock.at.getDate(), clock.at.getHours()])
+      if (path.endsWith("/context")) return { data: [{ type: "assistant", finish: "stop" }] }
+      return {}
+    },
+  })
+  runtime.start(async () => ({ url: "http://127.0.0.1:1", username: null, password: null }))
+  ${input.first ?? ""}
+  const then = { ${Object.entries(input.then ?? {})
+    .map(([hour, code]) => `${hour}: () => { ${code} }`)
+    .join(", ")} }
+  const start = clock.at.getTime()
+  for (const hour of Array(${input.hours}).keys()) {
+    clock.at = new Date(start + hour * 3_600_000)
+    then[hour]?.()
+    await runtime.tick()
+  }
+  runtime.stop()
+  return ran
+`
+const nine = (...days: number[]) => days.map((day) => [day, 9])
+
+describe("a computer that travels", () => {
+  // 9:00 AM on Dec 24 in New York: 6:00 AM in Los Angeles, 3:00 PM in Berlin.
+  const saved = { runAt: "2026-12-24T14:00:00.000Z", slotOffset: 300 }
+
+  test("a daily task saved elsewhere runs once a day, at its time here", () => {
+    const west = openFor({ from: "2026-12-24T08:00:00.000Z", hours: 72, record: saved })
+    expect(inZone("America/Los_Angeles", west)).toEqual(nine(24, 25, 26))
+    const east = openFor({ from: "2026-12-23T23:00:00.000Z", hours: 72, record: saved })
+    expect(inZone("Europe/Berlin", east)).toEqual(nine(24, 25, 26))
+  })
+
+  test("so does one saved before the offset was kept, with Vector open on the way", () => {
+    const flight = { 5: `process.env.TZ = "America/Los_Angeles"` }
+    const from = "2026-12-24T05:00:00.000Z"
+    expect(inNewYork(openFor({ from, hours: 75, record: { runAt: saved.runAt }, then: flight }))).toEqual(
+      nine(24, 25, 26),
+    )
+  })
+
+  test("a run that is at work on the way does not come a second time that day", () => {
+    const during = `process.env.TZ = "America/Los_Angeles"`
+    expect(inNewYork(openFor({ from: "2026-12-24T05:00:00.000Z", hours: 75, record: saved, during }))).toEqual(
+      nine(24, 25, 26),
+    )
+  })
+
+  // New York's clocks go back in the night to Nov 1, so what counts is the offset on the day of the run.
+  test("a clock change at home is no journey", () => {
+    const from = "2026-10-31T14:00:00.000Z"
+    const next = "2026-11-01T14:00:00.000Z"
+    const create = `runtime.create({ ...task, runAt: "${next}" })`
+    expect(inNewYork(openFor({ from, hours: 75, first: create }))).toEqual(nine(1, 2, 3))
+    const paused = `runtime.setPaused("task-1", true); runtime.setPaused("task-1", false)`
+    const old = { runAt: "2026-10-31T13:00:00.000Z", slotOffset: 240 }
+    expect(inNewYork(openFor({ from, hours: 75, record: old, first: paused }))).toEqual(nine(1, 2, 3))
+    expect(inNewYork(openFor({ from: "2026-10-31T12:00:00.000Z", hours: 75, record: old }))).toEqual(nine(31, 1, 2, 3))
+  })
+
+  test("the offset is kept for repeating tasks only", () => {
+    const harnessed = harness({ at: new Date(2026, 7, 19, 8, 0, 0, 0) })
+    const at = new Date(2026, 7, 19, 9, 0, 0, 0)
+    const input = { prompt: "Go.", model: { providerID: "p", id: "m" }, directory: "/repos/alpha" }
+    const offsets = [daily, { kind: "once", at: at.toISOString() } as const].map(
+      (recurrence) => harnessed.runtime.create({ ...input, recurrence, runAt: at.toISOString() }).slotOffset,
+    )
+    expect(offsets).toEqual([at.getTimezoneOffset(), undefined])
+  })
+})
+
 describe("a prompt the engine refuses", () => {
+  test("opens no session for a run that zero data retention would refuse", async () => {
+    const harnessed = harness({
+      at: new Date(2026, 7, 19, 9, 0, 0, 0),
+      zeroDataRetention: true,
+      records: [
+        scheduledRecord({
+          recurrence: daily,
+          targets: [{ directory: "/repos/alpha" }, { directory: "/repos/beta", sessionId: "ses_old" }],
+        }),
+      ],
+    })
+    await harnessed.runtime.tick()
+
+    expect(harnessed.created).toEqual([])
+    expect(harnessed.record()?.results?.[0]).toMatchObject({
+      status: "failed",
+      error: ReviewSessionAdmission.GLOBAL_REFUSAL,
+    })
+    expect(harnessed.record()?.results?.[0]?.sessionId).toBeUndefined()
+    // A session that is there already is asked, and the engine's own answer counts.
+    expect(harnessed.prompts).toHaveLength(1)
+  })
+
   test("shows the engine's own 403 message in the run status", async () => {
     // The engine's V2 session API answers 403 while zero data retention is on, before anything is sent. The scheduler
     // runs on its own transport here, against an engine on this computer.
@@ -779,6 +909,23 @@ describe("engine message shapes", () => {
     expect(harnessed.record()?.error).toContain("boom in /repos/alpha")
   })
 
+  // A failed step is a failure whether or not the engine could say why.
+  test("a failed turn without a reason fails the run instead of completing it", async () => {
+    for (const turn of [
+      { finish: "error", assistantError: { message: "" } },
+      { finish: "error", assistantError: "" },
+      { finish: "error" },
+      { legacyShape: true, assistantError: { message: "" } },
+    ]) {
+      const harnessed = harness({ at: new Date(2026, 7, 19, 9, 0, 0, 0), records: [scheduledRecord({})], ...turn })
+      await harnessed.runtime.tick()
+      expect(harnessed.record()).toMatchObject({
+        status: "failed",
+        results: [{ status: "failed", error: "The scheduled agent failed." }],
+      })
+    }
+  })
+
   test("does not mistake an older assistant turn for the scheduled response", async () => {
     const harnessed = harness({
       at: new Date(2026, 7, 19, 9, 0, 0, 0),
@@ -803,6 +950,24 @@ describe("engine message shapes", () => {
 
     expect(harnessed.record()?.status).toBe("completed")
     expect(harnessed.contextPolls()).toBe(2)
+  })
+
+  test("a turn that ended without an answer fails the run instead of holding it for hours", async () => {
+    const at = new Date(2026, 7, 19, 9, 0, 0, 0)
+    const harnessed = harness({
+      at,
+      records: [scheduledRecord({ recurrence: { kind: "daily", time: "09:00" } })],
+      incompleteAssistantPolls: Number.POSITIVE_INFINITY,
+    })
+
+    await harnessed.runtime.tick()
+
+    expect(harnessed.record()).toMatchObject({
+      status: "scheduled",
+      results: [{ status: "failed", error: expect.stringContaining("stopped before it answered") }],
+    })
+    expect(harnessed.clock.at.getTime() - at.getTime()).toBeLessThan(60_000)
+    expect(harnessed.runtime.workState().inFlightRuns).toBe(0)
   })
 
   // The legacy envelope is still accepted so a future route change cannot
@@ -1083,27 +1248,85 @@ describe("pause, resume and cancel", () => {
   })
 
   test("pausing and resuming an active recurring run does not skip its next occurrence", async () => {
-    let toggle = () => {}
-    let toggled = false
+    // Checked after the run: what throws inside it is taken for the run's own failure.
+    const seen: string[] = []
     const harnessed = harness({
       at: new Date(2026, 7, 19, 9, 0, 0, 0),
       records: [scheduledRecord({ recurrence: daily })],
       onActivePoll: () => {
-        if (toggled) return
-        toggled = true
-        toggle()
+        if (seen.length) return
+        seen.push(harnessed.runtime.setPaused("task-1", true).status)
+        seen.push(harnessed.runtime.setPaused("task-1", false).status)
       },
     })
-    toggle = () => {
-      expect(harnessed.runtime.setPaused("task-1", true).status).toBe("running")
-      expect(harnessed.runtime.setPaused("task-1", false).status).toBe("running")
-    }
 
     await harnessed.runtime.tick()
 
+    expect(seen).toEqual(["running", "running"])
     const next = new Date(harnessed.record()?.runAt ?? 0)
     expect(next.getDate()).toBe(20)
     expect(next.getHours()).toBe(9)
+  })
+
+  test("a run paused and resumed at work is not started again by a restart", async () => {
+    const stored = { value: undefined as ScheduledAgentRecord | undefined }
+    const harnessed = harness({
+      at: new Date(2026, 7, 19, 9, 0, 0, 0),
+      records: [scheduledRecord({ recurrence: daily })],
+      onActivePoll: () => {
+        if (stored.value) return
+        harnessed.runtime.setPaused("task-1", true)
+        harnessed.runtime.setPaused("task-1", false)
+        stored.value = harnessed.runtime.list()[0]
+      },
+    })
+    await harnessed.runtime.tick()
+
+    // Vector was closed in the middle of the run, so this is what the next start reads.
+    const restarted = harness({ at: new Date(2026, 7, 19, 9, 1, 0, 0), records: [stored.value!] })
+    await restarted.runtime.tick()
+    expect(restarted.prompts).toHaveLength(0)
+    expect(new Date(restarted.record()?.runAt ?? 0).getDate()).toBe(20)
+  })
+
+  test("Resume all reaches a paused task that is at work", async () => {
+    const seen: unknown[] = []
+    const harnessed = harness({
+      at: new Date(2026, 7, 19, 9, 0, 0, 0),
+      records: [scheduledRecord({ recurrence: daily })],
+      onActivePoll: () => {
+        if (seen.length) return
+        harnessed.runtime.setPaused("task-1", true)
+        seen.push(harnessed.runtime.workState().pausedTasks)
+        seen.push(harnessed.runtime.setAllPaused(false).map((record) => [record.status, record.paused]))
+      },
+    })
+    await harnessed.runtime.tick()
+
+    expect(seen).toEqual([1, [["running", false]]])
+    expect(harnessed.record()).toMatchObject({ status: "scheduled", paused: false })
+  })
+
+  test("Resume all does not start a one-time task whose moment has passed", async () => {
+    const at = new Date(2026, 7, 20, 2, 0, 0, 0)
+    const records = [
+      scheduledRecord({ recurrence: { kind: "once", at: at.toISOString() }, runAt: at.toISOString() }),
+      scheduledRecord({ id: "later", runAt: new Date(2026, 7, 25, 2, 0, 0, 0).toISOString() }),
+    ]
+    const harnessed = harness({ at: new Date(2026, 7, 19, 10, 0, 0, 0), records })
+    harnessed.runtime.setAllPaused(true)
+    harnessed.clock.at = new Date(2026, 7, 23, 10, 0, 0, 0)
+
+    expect(harnessed.runtime.workState().pausedTasks).toBe(1)
+    expect(harnessed.runtime.setAllPaused(false).map((record) => record.id)).toEqual(["later"])
+    await harnessed.runtime.tick()
+    expect(harnessed.prompts).toHaveLength(0)
+    expect(harnessed.record()).toMatchObject({ status: "canceled", paused: true })
+
+    // Its own button is the way to run it now.
+    harnessed.runtime.setPaused("task-1", false)
+    await harnessed.runtime.tick()
+    expect(harnessed.prompts).toHaveLength(1)
   })
 
   test("cancelling a scheduled task stops it from ever running", async () => {

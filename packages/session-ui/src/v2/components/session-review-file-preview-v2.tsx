@@ -27,6 +27,7 @@ import { reviewDiffOptions, reviewVirtualMetrics } from "../../pierre"
 import { mediaKindFromPath } from "../../pierre/media"
 import { cloneSelectedLineRange, previewSelectedLines } from "../../pierre/selection-bridge"
 import { createLineCommentControllerV2 } from "./line-comment-annotations-v2"
+import { createReviewBlocksV2, type SessionReviewBlockActions } from "./session-review-blocks-v2"
 import {
   editable,
   overlay,
@@ -56,6 +57,8 @@ export type SessionReviewFilePreviewV2Props = {
   /** Opens the file in the editor. */
   onOpenFile?: (file: string) => void
   readFile?: (path: string) => Promise<FileContent | undefined>
+  /** Undo and redo of single blocks; without it the reader offers neither. */
+  blocks?: SessionReviewBlockActions
   onLineComment?: (comment: SessionReviewLineComment) => void
   onLineCommentUpdate?: (comment: SessionReviewCommentUpdate) => void
   onLineCommentDelete?: (comment: SessionReviewCommentDelete) => void
@@ -136,8 +139,20 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
     opened: null as string | null,
   })
 
+  // Every write anywhere answers with all files again. The same patch stays the diff that is drawn, or it would start
+  // over with its folds closed once the parsed one has left the shared cache.
+  const source = createMemo(() => props.diff, undefined, {
+    equals: (before, after) =>
+      props.signature === true &&
+      typeof before.patch === "string" &&
+      before.patch === after.patch &&
+      before.file === after.file &&
+      before.status === after.status &&
+      before.additions === after.additions &&
+      before.deletions === after.deletions,
+  })
   const view = createMemo(() => {
-    const value = normalize(props.diff)
+    const value = normalize(source())
     if (props.signature) return { ...value, fileDiff: signatureFileDiff(value.fileDiff), preloaded: undefined }
     return { ...value, preloaded: "preloaded" in props.diff ? props.diff.preloaded : undefined }
   })
@@ -212,6 +227,16 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
       : undefined,
   })
 
+  const blocksUi = createReviewBlocksV2({
+    file: () => props.file,
+    view,
+    splitView: () => wide() && props.diffStyle === "split",
+    actions: () => props.blocks,
+    commenting: () => store.commenting,
+    onCommentClose: () => setStore({ commenting: null, selection: null }),
+    scroll: () => scrollRef,
+  })
+
   onCleanup(() => {
     focusToken++
     cancelAnimationFrame(scrollFrame)
@@ -240,6 +265,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
       const max = scrollRef.scrollHeight - scrollRef.clientHeight
       headerRef.toggleAttribute("data-scrolled", scrollRef.scrollTop > 0)
       headerRef.style.setProperty("--vcx-progress", `${max > 0 ? Math.min(scrollRef.scrollTop / max, 1) : 0}`)
+      blocksUi.onScroll()
     })
   }
 
@@ -315,11 +341,11 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
   const expandUnchanged = () => props.expandMode === "expand"
   const foldBar = signatureFoldBar({
     diff: () => view().fileDiff,
+    // The comment being typed counts too: folded away, it would lose the keyboard.
     commented: () =>
-      comments().map((comment) => ({
-        old: selectionSide(comment.selection) === "deletions",
-        line: Math.max(comment.selection.start, comment.selection.end),
-      })),
+      [...comments().map((comment) => comment.selection), store.commenting]
+        .filter((range) => range !== null)
+        .map((range) => ({ old: selectionSide(range) === "deletions", line: Math.max(range.start, range.end) })),
     labels: { lines: (range) => i18n.t("ui.sessionReviewV2.showLines", { range }) },
   })
   const separators = () => {
@@ -353,8 +379,12 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
         commentsUi.onLineSelectionEnd(range)
       }}
       onLineNumberSelectionEnd={commentsUi.onLineNumberSelectionEnd}
-      annotations={commentsUi.annotations()}
-      renderAnnotation={commentsUi.renderAnnotation}
+      annotations={[...blocksUi.annotations(), ...commentsUi.annotations()]}
+      renderAnnotation={(annotation: Parameters<typeof commentsUi.renderAnnotation>[0]) =>
+        blocksUi.renderAnnotation(annotation) ?? commentsUi.renderAnnotation(annotation)
+      }
+      onLineEnter={blocksUi.onLineEnter}
+      onLineLeave={blocksUi.onLineLeave}
       renderGutterUtility={lineCommentsEnabled() ? commentsUi.renderGutterUtility : undefined}
       selectedLines={store.selection}
       commentedLines={commentedLines()}
@@ -518,6 +548,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
         </MenuV2>
       </div>
       <div ref={scrollRef} data-slot="session-review-v2-diff-scroll" onScroll={onScroll}>
+        {blocksUi.pin()}
         <div data-slot="session-review-v2-diff-card">
           <Show when={width() !== undefined}>
             <Show
@@ -526,6 +557,7 @@ export function SessionReviewFilePreviewV2(props: SessionReviewFilePreviewV2Prop
             >
               {diffViewer()}
             </Show>
+            {blocksUi.note()}
           </Show>
         </div>
         <Show when={position() >= 0}>
