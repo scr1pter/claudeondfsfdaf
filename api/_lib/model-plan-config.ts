@@ -64,7 +64,11 @@ export function modelPlanReservation(model: ModelPlanModel, plan?: CodiumPlan.Pl
   if (plan !== undefined && !CodiumPlan.isPlanId(plan)) throw configurationError()
   const attemptMicro = capturedReservationMicro(model, request)
   if (attemptMicro === undefined)
-    throw new ApiError(503, "MODEL_PLAN_MODEL_UNAVAILABLE", "A reservation for this model could not be verified.")
+    throw new ApiError(
+      503,
+      "MODEL_PLAN_MODEL_UNAVAILABLE",
+      "This model is temporarily unavailable. Choose another included model.",
+    )
   const attempts = modelPlanAttempts(plan)
   return { attemptMicro, attempts, requiredMicro: attemptMicro * attempts }
 }

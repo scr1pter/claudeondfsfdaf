@@ -396,7 +396,9 @@ test("the approximate prompt cap does not discard the higher Haiku/Luna captured
 
 test("missing native facts cannot masquerade as a real hold through the explicitly nominal planning helper", () => {
   const model = { ...CODIUM_MODELS[0], id: "fixture/unverified" }
-  expect(() => modelPlanRequestCredits(model, "vector-10")).toThrow("could not be verified")
+  expect(() => modelPlanRequestCredits(model, "vector-10")).toThrow(
+    "This model is temporarily unavailable. Choose another included model.",
+  )
   expect(nominalModelPlanRequestCredits(model, "vector-10")).toBeGreaterThan(0)
   expect(verifiedGatewayModel(model)).toBe(false)
 })

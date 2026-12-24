@@ -805,7 +805,9 @@ describe("ACP service sessions", () => {
       failure: { _tag: "ACPAuthRequiredError", providerId: "vector-plan" },
     })
     if (refused._tag !== "Failure") throw new Error("Expected Codium alone to need an explicit choice")
-    expect(ACPError.toRequestError(refused.failure).message).toContain("Vector never chooses it for you")
+    const message = ACPError.toRequestError(refused.failure).message
+    expect(message).toContain("Vector never chooses it for you")
+    expect(message).toContain("to use your Codium plan")
 
     const chosen = makeService([], { providers: [codium], model: "vector-plan/zz/coder" })
     const picked = await Effect.runPromise(chosen.service.newSession({ cwd: "/workspace", mcpServers: [] }))

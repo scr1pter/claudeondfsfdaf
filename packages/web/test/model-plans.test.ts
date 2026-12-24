@@ -140,7 +140,7 @@ describe("subscription configuration", () => {
     const model = configuredPlanModels().find((model) => model.id === "google/gemini-4-argon")!
     expect(modelPlanRequestCredits(model, "vector-10")).toBe(1.239447)
     expect(modelPlanRequestCredits(model, "vector-100")).toBe(2.478894)
-    expect(model.description).toContain("Uses credits faster")
+    expect(model.description).toContain("Uses your plan faster")
   })
   test("markup is configurable and never rounds credits above the purchased allowance", () => {
     names.forEach((name) => delete process.env[name])

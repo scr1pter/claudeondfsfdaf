@@ -275,7 +275,7 @@ export async function streamModelPlanResponse(
     throw new ApiError(
       402,
       "MODEL_PLAN_CAPACITY",
-      "Your Codium credits or provider capacity are currently unavailable. Check your balance or retry later.",
+      "This model is temporarily unavailable. Retry later or choose another included model.",
     )
   if (upstream.status === 429)
     throw new ApiError(429, "MODEL_PLAN_BUSY", "This model is busy. Retry shortly or choose another included model.")

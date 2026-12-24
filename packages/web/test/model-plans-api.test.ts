@@ -1481,6 +1481,12 @@ describe("model plan HTTP inference", () => {
       expect(body).not.toContain("fixture-paid-secret")
       // The request reached the provider and is committed in full, so its answer says so and no client resends it.
       expect(JSON.parse(body).error.dispatched).toBe(true)
+      if (status === 402)
+        expect(JSON.parse(body).error).toEqual({
+          code: "MODEL_PLAN_CAPACITY",
+          message: "This model is temporarily unavailable. Retry later or choose another included model.",
+          dispatched: true,
+        })
     }
     expect(chats()).toHaveLength(3)
   })
