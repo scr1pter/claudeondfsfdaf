@@ -47,7 +47,9 @@ export type InstalledAgentHost = {
     openPullRequest(record: AgentRecord): void
     discard(record: AgentRecord): void
     merge(record: AgentRecord): void
-    busy(): boolean
+    /** Something is being done with this agent's work, so nothing else may be. */
+    busy(id: string): boolean
+    merging(id: string): boolean
   }
   /** Two clicks for what can't be undone: the first arms `key` for a few seconds, the second runs. */
   confirm(key: string, run: () => void): void

@@ -67,6 +67,8 @@ const readOnOpen = async (page: Page) => {
   await page.waitForTimeout(500)
   return (await asked(page, "refresh")).length
 }
+/** A second press counts once it is one of its own, 400 ms after the first. */
+const secondThought = (page: Page) => page.waitForTimeout(500)
 const PLACE = `/place/agent-dashboard/${boardRecord.id}`
 const session = (page: Page) => page.locator('[data-vxs-agent="session"]')
 const tool = (page: Page, name: string) => page.locator(`[data-vxs-tool="${name}"]`)
@@ -147,6 +149,7 @@ test("rewinds the edits only after a second click, with a patch the engine can a
   const before = await readOnOpen(page)
   await page.getByRole("button", { name: "Rewind", exact: true }).click()
   expect(patches).toEqual([])
+  await secondThought(page)
   await page.getByRole("button", { name: "Confirm rewind" }).click()
   await expect(page.getByText("Couldn’t rewind these edits")).toBeVisible()
   expect(patches[0]!.directory).toBe(WORKTREE)
@@ -156,6 +159,7 @@ test("rewinds the edits only after a second click, with a patch the engine can a
   expect((await asked(page, "refresh")).length).toBe(before + 1)
 
   await page.getByRole("button", { name: "Rewind", exact: true }).click()
+  await secondThought(page)
   await page.getByRole("button", { name: "Confirm rewind" }).click()
   await expect(page.getByText("Edits rewound")).toBeVisible()
   await expect.poll(async () => (await asked(page, "refresh")).length).toBe(before + 3)
@@ -173,6 +177,7 @@ test("edits that changed since the card was drawn are shown, not rewound", async
     work: { changedFiles: ["docs/mine.md"], changedFilesCount: 1, diff: "diff --git a/docs/mine.md b/docs/mine.md" },
   })
   await page.getByRole("button", { name: "Rewind", exact: true }).click()
+  await secondThought(page)
   await page.getByRole("button", { name: "Confirm rewind" }).click()
   await expect(page.getByText("The edits have changed")).toBeVisible()
   await expect(page.getByRole("region", { name: "Edited 1 file" })).toBeVisible()
@@ -245,6 +250,7 @@ for (const [name, method, act] of [
     "discard",
     async (page: Page) => {
       await pane(page).getByRole("button", { name: "Discard" }).click()
+      await secondThought(page)
       await pane(page).getByRole("button", { name: "Confirm discard" }).click()
     },
   ],
@@ -273,6 +279,7 @@ test("where the pane covers the message box, the reason for a refusal shows in t
   await readOnOpen(page)
   await setFake(page, { refuse: { discard: "The folder is locked." } })
   await pane(page).getByRole("button", { name: "Discard" }).click()
+  await secondThought(page)
   await pane(page).getByRole("button", { name: "Confirm discard" }).click()
   await expect(pane(page).getByRole("alert")).toHaveText("The folder is locked.")
   await expect(page.getByRole("alert")).toHaveCount(1)
@@ -483,6 +490,7 @@ test("a second click opens the pull request, once", async ({ page }) => {
   await open(page, {}, { view: "changes" })
   await pane(page).getByRole("button", { name: "Open PR" }).click()
   expect(await asked(page, "pullRequest")).toEqual([])
+  await secondThought(page)
   await pane(page).getByRole("button", { name: "Confirm GitHub PR" }).click()
   await expect.poll(() => asked(page, "pullRequest")).toEqual([[boardRecord.id]])
   await expect(page.getByText("Pull request ready")).toBeVisible()
@@ -813,6 +821,153 @@ test("Back to an agent's page from an agent of another task keeps the page and w
   await page.keyboard.type("typed while the lists are read again", { delay: 120 })
   await expect(box(page)).toBeFocused()
   await expect(box(page)).toHaveValue("typed while the lists are read again")
+})
+
+const foot = (page: Page, name: string) => pane(page).locator("footer").getByRole("button", { name, exact: true })
+/** The call goes out and is answered only when the test lets it. */
+const hold = (page: Page, method: string) =>
+  page.evaluate((method) => {
+    const api = (window as unknown as { api: { parallelWorkspaces: Record<string, (...args: unknown[]) => unknown> } })
+      .api.parallelWorkspaces
+    const answer = api[method]!
+    api[method] = async (...args) => {
+      await new Promise<void>((resolve) => Object.assign(window, { letGo: resolve }))
+      return answer(...args)
+    }
+  }, method)
+const letGo = (page: Page) => page.evaluate(() => (window as unknown as { letGo: () => void }).letGo())
+
+test.describe("one thing at a time with an agent's work", () => {
+  test("while it is merged it cannot be discarded, rewound or sent as a pull request", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await hold(page, "merge")
+    await foot(page, "Merge all").click()
+    await secondThought(page)
+    await foot(page, "Confirm merge").click()
+    await expect(foot(page, "Merging…")).toBeDisabled()
+    await expect(foot(page, "Discard")).toBeDisabled()
+    await expect(foot(page, "Open PR")).toBeDisabled()
+    await expect(page.getByRole("button", { name: "Rewind", exact: true })).toBeDisabled()
+    expect(await asked(page, "discard")).toEqual([])
+    await letGo(page)
+    await expect.poll(async () => (await asked(page, "merge")).length).toBe(1)
+  })
+
+  test("while a pull request is opened, nothing says that it is merged", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await hold(page, "pullRequest")
+    await foot(page, "Open PR").click()
+    await secondThought(page)
+    await foot(page, "Confirm GitHub PR").click()
+    await expect(foot(page, "Merge all")).toBeDisabled()
+    await expect(foot(page, "Discard")).toBeDisabled()
+    await expect(page.getByText("Merging…")).toHaveCount(0)
+    await letGo(page)
+    await expect(foot(page, "Merge all")).toBeEnabled()
+    await expect(foot(page, "Discard")).toBeEnabled()
+  })
+
+  test("the desktop's refusal is shown in its own words, and the buttons work again", async ({ page }) => {
+    const words = "This agent's work is being merged right now. Wait until that is done, then try again."
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await setFake(page, { refuse: { discard: words, merge: words, pullRequest: words } })
+    for (const [first, second] of [
+      ["Discard", "Confirm discard"],
+      ["Merge all", "Confirm merge"],
+      ["Open PR", "Confirm GitHub PR"],
+    ] as const) {
+      await foot(page, first).click()
+      await secondThought(page)
+      await foot(page, second).click()
+      await expect(session(page).locator('[data-slot="chat"]').getByRole("alert")).toHaveText(words)
+      await expect(foot(page, first)).toBeEnabled()
+    }
+    await expect(page.getByText("Error invoking remote method")).toHaveCount(0)
+  })
+
+  test("a double click or a held key asks, and does nothing yet", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    for (const [first, second, method] of [
+      ["Discard", "Confirm discard", "discard"],
+      ["Merge all", "Confirm merge", "merge"],
+      ["Open PR", "Confirm GitHub PR", "pullRequest"],
+    ] as const) {
+      await foot(page, first).dblclick()
+      await expect(foot(page, second)).toBeVisible()
+      // The question goes away by itself.
+      await expect(foot(page, first)).toBeVisible()
+      await foot(page, first).focus()
+      // Pressed again without a release in between, Playwright sends repeats, as a held key does.
+      for (const _ of Array.from({ length: 12 })) {
+        await page.keyboard.down("Enter")
+        await page.waitForTimeout(60)
+      }
+      await expect(foot(page, second)).toBeVisible()
+      await page.keyboard.up("Enter")
+      expect(await asked(page, method)).toEqual([])
+      await expect(foot(page, first)).toBeVisible()
+    }
+    // A press of its own is the answer, by key too.
+    await foot(page, "Discard").focus()
+    await page.keyboard.press("Enter")
+    await secondThought(page)
+    await page.keyboard.press("Enter")
+    await expect.poll(async () => (await asked(page, "discard")).length).toBe(1)
+  })
+
+  test("while the agent works again its approved parts cannot be merged", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    const approved = pane(page).getByRole("button", { name: /^Merge approved/ })
+    const approve = pane(page).getByRole("button", { name: "Accept", exact: true })
+    await approve.first().click()
+    await expect(approved).toBeEnabled()
+    await box(page).fill("Go on")
+    await box(page).press("Enter")
+    await expect(foot(page, "Discard")).toHaveCount(0)
+    await expect(approved).toBeDisabled()
+  })
+})
+
+test.describe("the main working tree in Changes", () => {
+  const mainDiff = (page: Page, kind: "slow" | "fails" | "clean") =>
+    page.evaluate((kind) => {
+      const api = (window as unknown as { api: { parallelWorkspaces: Record<string, unknown> } }).api.parallelWorkspaces
+      api.mainDiff = async () => {
+        if (kind === "slow") await new Promise<void>((resolve) => Object.assign(window, { letGo: resolve }))
+        if (kind === "fails") throw new Error("git is missing")
+        return ""
+      }
+    }, kind)
+
+  test("the page stays while git is asked, and what is typed too", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await mainDiff(page, "slow")
+    await box(page).fill("half a thought")
+    await pane(page).getByRole("button", { name: "Main", exact: true }).click()
+    await expect(pane(page).getByText("Loading main working tree…")).toBeVisible()
+    await expect(box(page)).toHaveValue("half a thought")
+    await letGo(page)
+    await expect(pane(page).getByText("Main working tree is clean.")).toBeVisible()
+    await pane(page).getByRole("button", { name: "Refresh main" }).click()
+    await expect(pane(page).getByText("Loading main working tree…")).toBeVisible()
+    await expect(box(page)).toBeVisible()
+    await letGo(page)
+  })
+
+  test("a diff that could not be read is not called clean", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await mainDiff(page, "fails")
+    await pane(page).getByRole("button", { name: "Main", exact: true }).click()
+    await expect(pane(page).getByText("Vector could not read the main working tree.")).toBeVisible()
+    await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
+  })
 })
 
 type Desktop = "lacks the calls" | "never answers" | "fails" | "counts no revisions"

@@ -136,7 +136,7 @@ export function ChangesPane(props: {
             <VxsButton
               kind="secondary"
               size={24}
-              disabled={!props.record.changedFilesCount || props.host.finish.busy()}
+              disabled={!props.record.changedFilesCount || props.host.finish.busy(props.record.id)}
               onClick={() => confirm("pr", () => props.host.finish.openPullRequest(props.record))}
             >
               {label("pr", language.t("vxs.agentSession.pr.confirm"), language.t("vxs.agentSession.pr.open"))}
@@ -145,6 +145,7 @@ export function ChangesPane(props: {
           <VxsButton
             kind="ghost"
             size={24}
+            disabled={props.host.finish.busy(props.record.id)}
             onClick={() => confirm("discard", () => props.host.finish.discard(props.record))}
           >
             {label("discard", language.t("vxs.agentSession.discard.confirm"), language.t("vxs.agentSession.discard"))}
@@ -152,10 +153,10 @@ export function ChangesPane(props: {
           <VxsButton
             kind="primary"
             size={24}
-            disabled={!props.record.changedFilesCount || props.host.finish.busy()}
+            disabled={!props.record.changedFilesCount || props.host.finish.busy(props.record.id)}
             onClick={() => confirm("merge", () => props.host.finish.merge(props.record))}
           >
-            {props.host.finish.busy()
+            {props.host.finish.merging(props.record.id)
               ? language.t("vxs.agentSession.merge.busy")
               : label("merge", language.t("vxs.agentSession.merge.confirm"), language.t("vxs.agentSession.merge"))}
           </VxsButton>

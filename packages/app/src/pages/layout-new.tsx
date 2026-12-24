@@ -72,6 +72,7 @@ import { isSettingsTab } from "@/components/settings-v2/settings-registry"
 import { useCloneFromGithub } from "@/components/dialog-clone-github"
 import { useDirectoryPicker } from "@/components/directory-picker"
 import { useGlobal } from "@/context/global"
+import { held } from "@/utils/resource"
 import { useLanguage } from "@/context/language"
 import { HelpPanel } from "@/features/help/help-panel"
 import { AgentDashboard } from "@/features/agents/agent-dashboard"
@@ -761,6 +762,14 @@ export default function NewLayout(props: ParentProps) {
     hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
   const [parallelFilter, setParallelFilter] = createSignal("")
   const [parallelBusy, setParallelBusy] = createSignal(false)
+  // What is being done with an agent's finished work, by its id: until that is done nothing else may be, a discard
+  // least of all.
+  const [agentSteps, setAgentSteps] = createSignal<Readonly<Record<string, "merge" | "pull request" | "discard">>>({})
+  const agentStep = async <T,>(id: string, step: "merge" | "pull request" | "discard", run: () => Promise<T>) => {
+    setAgentSteps((steps) => ({ ...steps, [id]: step }))
+    return run().finally(() => setAgentSteps(({ [id]: _, ...steps }) => steps))
+  }
+  const finishBusy = (id: string) => parallelBusy() || id in agentSteps()
   const [parallelError, setParallelError] = createSignal("")
   // What a reload reported, every 1.5 s while agents run. The Signature shell keeps it apart, so that a reload takes back
   // only its own message and a failed action's stays until the next action. Today's app has one message for both.
@@ -1625,25 +1634,35 @@ export default function NewLayout(props: ParentProps) {
     persistAgentTabOrder(next)
   }
 
+  // An agent's copy and its session are on this computer, whichever server is open.
+  const agentEngine = createMemo(() => {
+    const local = signature()
+      ? (server.list.find(ServerConnection.builtin) ??
+        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
+      : undefined
+    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key }
+    const context = global.ensureServerCtx(local)
+    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local) }
+  })
   const liveAgentStatus = (record: ParallelWorkspaceRecord) => {
     const sessionID = record.agentSessionId
     if (!sessionID) return record.status
-    if ((serverSync().session.data.permission[sessionID]?.length ?? 0) > 0) return "waiting for approval"
-    if ((serverSync().session.data.question[sessionID]?.length ?? 0) > 0) return "waiting for approval"
-    if (serverSync().session.data.session_working(sessionID)) return "running"
+    if ((agentEngine().sync.session.data.permission[sessionID]?.length ?? 0) > 0) return "waiting for approval"
+    if ((agentEngine().sync.session.data.question[sessionID]?.length ?? 0) > 0) return "waiting for approval"
+    if (agentEngine().sync.session.data.session_working(sessionID)) return "running"
     return record.status
   }
 
   const asking = (sessionID: string) =>
-    !!serverSync().session.data.permission[sessionID]?.length || !!serverSync().session.data.question[sessionID]?.length
+    !!agentEngine().sync.session.data.permission[sessionID]?.length || !!agentEngine().sync.session.data.question[sessionID]?.length
   /** The agent's own session and every one it started, also in the background, that is at work or waiting. */
   const liveSessions = (record: ParallelWorkspaceRecord) => {
     const root = record.agentSessionId
     if (!root) return []
-    const data = serverSync().session.data
+    const data = agentEngine().sync.session.data
     const belongs = (id: string | undefined, seen: string[] = []): boolean => {
       if (!id || seen.includes(id)) return false
-      return id === root || belongs(serverSync().session.get(id)?.parentID, [...seen, id])
+      return id === root || belongs(agentEngine().sync.session.get(id)?.parentID, [...seen, id])
     }
     return [...new Set([data.session_status, data.permission, data.question].flatMap((all) => Object.keys(all)))]
       .filter((id) => data.session_working(id) || asking(id))
@@ -1663,11 +1682,11 @@ export default function NewLayout(props: ParentProps) {
   /** What the engine itself says is at work in the agent's folder: after a reload nothing else has said so yet. */
   const readAgentSessions = async (record: ParallelWorkspaceRecord | undefined) => {
     if (!record?.agentSessionId) return
-    const session = serverSync().session
+    const session = agentEngine().sync.session
     const known = () =>
       Object.fromEntries(Object.entries(session.data.session_status).map(([id, status]) => [id, status?.type]))
     const before = known()
-    const statuses = await serverSDK()
+    const statuses = await agentEngine().sdk
       .createClient({ directory: record.isolatedPath, throwOnError: true })
       .session.status()
       .then((result) => result.data ?? {})
@@ -2093,6 +2112,12 @@ export default function NewLayout(props: ParentProps) {
   const PARALLEL_CONNECTION_MESSAGE =
     "Isolated agents activate once Vector connects to this workspace. Worktrees, agent sessions, validation, and merges run through that connection."
 
+  // The desktop's own sentence, without the name of the call it came through.
+  const desktopWords = (error: unknown) => {
+    const text = error instanceof Error && error.message ? error.message : String(error)
+    return signature() ? text.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "") : text
+  }
+
   const reportDesktopOnlyParallel = () => {
     setParallelError(PARALLEL_CONNECTION_MESSAGE)
     showToast(PARALLEL_CONNECTION_MESSAGE)
@@ -2111,10 +2136,13 @@ export default function NewLayout(props: ParentProps) {
     },
     async (key) => {
       const api = parallelApi()
-      if (!api?.mainDiff) return ""
-      return api.mainDiff(key.sourcePath).catch(() => "")
+      // Undefined says that nobody could look, which is not the same as a clean tree.
+      return api?.mainDiff?.(key.sourcePath).catch(() => undefined)
     },
   )
+
+  // Held: a read of the resource itself takes the whole page away until git has answered.
+  const mainDiff = () => held(mainWorkingTreeDiffResource)
 
   const defaultCommitMessage = createMemo(() => {
     const record = selectedParallelWorkspace()
@@ -2147,7 +2175,11 @@ export default function NewLayout(props: ParentProps) {
   const renderDiffReview = (recordAccessor: () => ParallelWorkspaceRecord) => {
     const mainEmptyFallback = (
       <div class="rounded-2xl border border-[color:var(--vx-line)] bg-[#1d1d1f] px-5 py-8 text-center text-sm text-white/45">
-        {mainWorkingTreeDiffResource.loading ? "Loading main working tree…" : "Main working tree is clean."}
+        {mainWorkingTreeDiffResource.loading
+          ? "Loading main working tree…"
+          : mainDiff() === undefined
+            ? "Vector could not read the main working tree."
+            : "Main working tree is clean."}
       </div>
     )
     return (
@@ -2167,14 +2199,22 @@ export default function NewLayout(props: ParentProps) {
         <Show when={diffViewMode() === "agent"}>
           <ParallelDiffReview
             diff={recordAccessor().diff}
-            disabled={recordAccessor().mergeState !== "none"}
-            onMergeSelection={(selection) => mergeParallelWorkspaceSelection(recordAccessor(), selection)}
+            disabled={
+              recordAccessor().mergeState !== "none" ||
+              isParallelWorkspaceRunning(recordAccessor()) ||
+              finishBusy(recordAccessor().id)
+            }
+            onMergeSelection={(selection) => {
+              const record = recordAccessor()
+              if (!signature()) return mergeParallelWorkspaceSelection(record, selection)
+              return onAgent(record.id, (fail) => mergeParallelWorkspaceSelection(record, selection, fail))
+            }}
           />
         </Show>
         <Show when={diffViewMode() === "main"}>
-          <Show when={(mainWorkingTreeDiffResource() ?? "").trim()} fallback={mainEmptyFallback}>
+          <Show when={(mainDiff() ?? "").trim()} fallback={mainEmptyFallback}>
             <ParallelDiffReview
-              diff={mainWorkingTreeDiffResource() ?? ""}
+              diff={mainDiff() ?? ""}
               readOnly
               label="Main working tree"
               onMergeSelection={() => {}}
@@ -2189,9 +2229,9 @@ export default function NewLayout(props: ParentProps) {
               label="Agent worktree"
               onMergeSelection={() => {}}
             />
-            <Show when={(mainWorkingTreeDiffResource() ?? "").trim()} fallback={mainEmptyFallback}>
+            <Show when={(mainDiff() ?? "").trim()} fallback={mainEmptyFallback}>
               <ParallelDiffReview
-                diff={mainWorkingTreeDiffResource() ?? ""}
+                diff={mainDiff() ?? ""}
                 readOnly
                 label="Main working tree"
                 onMergeSelection={() => {}}
@@ -2835,7 +2875,7 @@ export default function NewLayout(props: ParentProps) {
       workspaceID: record.id,
       runtime: record.runtime,
       agentSessionID: record.agentSessionId,
-      server: server.key,
+      server: agentEngine().key,
       scope: scopeForParallelRecord(record),
       view,
     })
@@ -2861,7 +2901,7 @@ export default function NewLayout(props: ParentProps) {
         return
       }
       server.projects.close(record.isolatedPath)
-      const resolved = await serverSync()
+      const resolved = await agentEngine().sync
         .session.lineage.resolve(record.agentSessionId!)
         .catch(() => undefined)
       if (!resolved) {
@@ -3127,14 +3167,30 @@ export default function NewLayout(props: ParentProps) {
   // native window.confirm dialogs that clashed with the app's design language.
   const [armedAction, setArmedAction] = createSignal("")
   let armedActionTimer: ReturnType<typeof setTimeout> | undefined
+  // The second press is an answer of its own: not the other half of a double click, and not a key that is held down.
+  let armedActionReady = false
+  let armedActionWait: ReturnType<typeof setTimeout> | undefined
+  let keyHeld = false
+  onMount(() => {
+    const hear = (event: Event) => (keyHeld = event instanceof KeyboardEvent && event.repeat)
+    for (const type of ["keydown", "keyup", "pointerdown"]) window.addEventListener(type, hear, true)
+    onCleanup(() => {
+      for (const type of ["keydown", "keyup", "pointerdown"]) window.removeEventListener(type, hear, true)
+    })
+  })
   const confirmTwice = (key: string, action: () => void) => {
+    if (keyHeld) return
     if (armedAction() === key) {
+      if (!armedActionReady) return
       if (armedActionTimer) clearTimeout(armedActionTimer)
       setArmedAction("")
       action()
       return
     }
     setArmedAction(key)
+    armedActionReady = false
+    clearTimeout(armedActionWait)
+    armedActionWait = setTimeout(() => (armedActionReady = true), 400)
     if (armedActionTimer) clearTimeout(armedActionTimer)
     armedActionTimer = setTimeout(() => setArmedAction(""), 3500)
   }
@@ -3207,8 +3263,8 @@ export default function NewLayout(props: ParentProps) {
     }
     startAgentAction()
     setParallelBusy(true)
-    const updated = await api.pullRequest(record.id, { diff: record.diff }).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error)
+    const updated = await agentStep(record.id, "pull request", () => api.pullRequest!(record.id, { diff: record.diff })).catch((error: unknown) => {
+      const message = desktopWords(error)
       fail(message)
       showToast({ variant: "error", title: "Pull request blocked", description: message })
       void refreshParallelWorkspace(record.id)
@@ -3247,7 +3303,7 @@ export default function NewLayout(props: ParentProps) {
       title: committing ? "Committing workspace" : "Merging workspace",
       description: "Vector is validating the isolated changes before updating main.",
     })
-    const current = await api.refresh(record.id).catch(() => record)
+    const current = await agentStep(record.id, "merge", () => api.refresh(record.id).catch(() => record))
     if (!current.changedFilesCount) {
       setParallelBusy(false)
       const message = "There are no isolated changes to merge."
@@ -3255,8 +3311,8 @@ export default function NewLayout(props: ParentProps) {
       showToast({ title: "Nothing to merge", description: message })
       return
     }
-    const merged = await api.merge(current.id, force, commit, { diff: record.diff }).catch((error: unknown) => {
-      const message = error instanceof Error && error.message ? error.message : String(error)
+    const merged = await agentStep(current.id, "merge", () => api.merge(current.id, force, commit, { diff: record.diff })).catch((error: unknown) => {
+      const message = desktopWords(error)
       fail(message)
       showToast({ variant: "error", title: committing ? "Commit blocked" : "Merge blocked", description: message })
       void refreshParallelWorkspace(current.id)
@@ -3296,6 +3352,7 @@ export default function NewLayout(props: ParentProps) {
   const mergeParallelWorkspaceSelection = async (
     record: ParallelWorkspaceRecord,
     selection: { hunkIds: string[]; files: string[] },
+    fail: (text: string) => void = setParallelError,
   ) => {
     const api = parallelApi()
     if (!api) {
@@ -3304,11 +3361,11 @@ export default function NewLayout(props: ParentProps) {
     }
     const count = selection.hunkIds.length + selection.files.length
     if (!count) return
-    const merged = await api
-      .mergeSelection(record.id, selection, false, { diff: record.diff })
-      .catch((error: unknown) => {
-        const message = error instanceof Error && error.message ? error.message : String(error)
-        setParallelError(message)
+    const merged = await agentStep(record.id, "merge", () =>
+      api.mergeSelection(record.id, selection, false, { diff: record.diff }),
+    ).catch((error: unknown) => {
+        const message = desktopWords(error)
+        fail(message)
         showToast({ variant: "error", title: "Selective merge blocked", description: message })
         void refreshParallelWorkspace(record.id)
         return undefined
@@ -3316,6 +3373,7 @@ export default function NewLayout(props: ParentProps) {
     if (!merged) return
     setParallelRecords((records) => records.map((item) => (item.id === merged.id ? merged : item)))
     if (merged.error) {
+      if (signature()) fail(merged.error)
       showToast({ variant: "error", title: "Selective merge blocked", description: merged.error })
       return
     }
@@ -3342,8 +3400,8 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     startAgentAction()
-    const discarded = await api.discard(record.id).catch((error: unknown) => {
-      fail(error instanceof Error ? error.message : String(error))
+    const discarded = await agentStep(record.id, "discard", () => api.discard(record.id)).catch((error: unknown) => {
+      fail(desktopWords(error))
       return undefined
     })
     if (!discarded) return
@@ -3359,7 +3417,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const removed = await api.remove(record.id).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = desktopWords(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Cannot remove workspace", description: message })
       return undefined
@@ -4547,7 +4605,7 @@ export default function NewLayout(props: ParentProps) {
                 <button
                   type="button"
                   class="h-9 rounded-[9px] border border-[color:var(--vx-line)] px-3 text-[11.5px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
-                  disabled={!record().changedFilesCount || parallelBusy()}
+                  disabled={!record().changedFilesCount || finishBusy(record().id)}
                   onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
                 >
                   {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
@@ -4555,7 +4613,8 @@ export default function NewLayout(props: ParentProps) {
               </Show>
               <button
                 type="button"
-                class="h-9 rounded-[9px] px-3 text-[11.5px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200"
+                class="h-9 rounded-[9px] px-3 text-[11.5px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
+                disabled={finishBusy(record().id)}
                 onClick={() => confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))}
               >
                 {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
@@ -4564,10 +4623,10 @@ export default function NewLayout(props: ParentProps) {
                 data-vector-merge-action
                 type="button"
                 class="h-9 rounded-[9px] bg-emerald-300 px-4 text-[11.5px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
-                disabled={!record().changedFilesCount || parallelBusy()}
+                disabled={!record().changedFilesCount || finishBusy(record().id)}
                 onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
               >
-                {parallelBusy() ? "Merging…" : armedAction() === `merge-${record().id}` ? "Confirm merge" : "Merge all"}
+                {agentSteps()[record().id] === "merge" ? "Merging…" : armedAction() === `merge-${record().id}` ? "Confirm merge" : "Merge all"}
               </button>
             </Show>
           </>
@@ -4645,7 +4704,8 @@ export default function NewLayout(props: ParentProps) {
       openPullRequest: (record) => void onAgent(record.id, (fail) => openWorkspacePullRequest(record, fail)),
       discard: (record) => void onAgent(record.id, (fail) => discardParallelWorkspace(record, fail)),
       merge: (record) => void onAgent(record.id, (fail) => mergeParallelWorkspace(record, false, undefined, fail)),
-      busy: parallelBusy,
+      busy: finishBusy,
+      merging: (id) => agentSteps()[id] === "merge",
     },
     confirm: confirmTwice,
     armed: (key) => armedAction() === key,
@@ -4806,7 +4866,7 @@ export default function NewLayout(props: ParentProps) {
         // and so is what the agent left working in the background.
         const own = record && isParallelWorkspaceRunning(record) ? record.agentSessionId : undefined
         const others = record ? liveSessions(record).filter((sessionID) => sessionID !== own) : []
-        const client = record && serverSDK().createClient({ directory: record.isolatedPath, throwOnError: true })
+        const client = record && agentEngine().sdk.createClient({ directory: record.isolatedPath, throwOnError: true })
         await stopParallelWorkspace(id)
         await Promise.all(
           others.map((sessionID) =>
@@ -4829,7 +4889,7 @@ export default function NewLayout(props: ParentProps) {
         const record = parallelRecords().find((item) => item.id === id)
         if (!record) return undefined
         return (
-          serverSDK()
+          agentEngine().sdk
             .createClient({ directory: record.sourcePath, throwOnError: true })
             // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
             .vcs.branches()
@@ -6257,7 +6317,7 @@ export default function NewLayout(props: ParentProps) {
                       <button
                         type="button"
                         class="h-9 rounded-[10px] border border-[color:var(--vx-line)] px-3 text-[12px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
-                        disabled={!record().changedFilesCount || parallelBusy()}
+                        disabled={!record().changedFilesCount || finishBusy(record().id)}
                         onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
                       >
                         {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
@@ -6265,7 +6325,8 @@ export default function NewLayout(props: ParentProps) {
                     </Show>
                     <button
                       type="button"
-                      class="h-9 rounded-[10px] px-3 text-[12px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200"
+                      class="h-9 rounded-[10px] px-3 text-[12px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
+                      disabled={finishBusy(record().id)}
                       onClick={() =>
                         confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))
                       }
@@ -6276,10 +6337,10 @@ export default function NewLayout(props: ParentProps) {
                       data-vector-merge-action
                       type="button"
                       class="h-9 rounded-[10px] bg-emerald-300 px-4 text-[12px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
-                      disabled={!record().changedFilesCount || parallelBusy()}
+                      disabled={!record().changedFilesCount || finishBusy(record().id)}
                       onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
                     >
-                      {parallelBusy()
+                      {agentSteps()[record().id] === "merge"
                         ? "Merging…"
                         : armedAction() === `merge-${record().id}`
                           ? "Confirm merge"
@@ -7581,7 +7642,7 @@ export default function NewLayout(props: ParentProps) {
                                   type="button"
                                   class="vx-pill bg-[color:var(--vx-purple)] px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:brightness-110 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-40"
                                   classList={{ "!bg-[color:var(--vx-purple-bright)]": armedAction() === "commit-main" }}
-                                  disabled={parallelBusy() || !effectiveCommitMessage().trim()}
+                                  disabled={finishBusy(record().id) || !effectiveCommitMessage().trim()}
                                   onClick={() =>
                                     confirmTwice(
                                       "commit-main",
@@ -7787,8 +7848,9 @@ export default function NewLayout(props: ParentProps) {
                             </button>
                             <button
                               type="button"
-                              class="rounded-[10px] border border-rose-400/30 px-4 py-2 text-sm text-rose-200/85 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-rose-400/[0.1]"
+                              class="rounded-[10px] border border-rose-400/30 px-4 py-2 text-sm text-rose-200/85 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-rose-400/[0.1] disabled:opacity-40"
                               classList={{ "bg-rose-400/[0.14]": armedAction() === "discard" }}
+                              disabled={finishBusy(record().id)}
                               onClick={() => confirmTwice("discard", () => void discardParallelWorkspace(record()))}
                             >
                               {armedAction() === "discard" ? "Discard — sure?" : "Discard"}
@@ -7799,10 +7861,10 @@ export default function NewLayout(props: ParentProps) {
                                 type="button"
                                 class="vx-pill bg-[color:var(--vx-purple)] px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:brightness-110 active:scale-[0.985]"
                                 classList={{ "!bg-[color:var(--vx-purple-bright)]": armedAction() === "merge" }}
-                                disabled={parallelBusy()}
+                                disabled={finishBusy(record().id)}
                                 onClick={() => confirmTwice("merge", () => void mergeParallelWorkspace(record()))}
                               >
-                                {parallelBusy()
+                                {agentSteps()[record().id] === "merge"
                                   ? "Merging…"
                                   : armedAction() === "merge"
                                     ? `Merge ${record().changedFilesCount} files — sure?`
