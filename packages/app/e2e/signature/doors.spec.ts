@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import scenario, { installScenario, projects } from "../tools/signature-scenarios/base"
+import { cloudHost } from "../tools/signature-states/More"
 import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
@@ -87,6 +88,35 @@ test("flag on: Settings opens today's dialog while the page is not built", async
   await page.keyboard.press(`${await mod(page)}+Comma`)
   await expect(page.getByRole("dialog")).toBeVisible()
   await expect(page).not.toHaveURL(/\/place\//)
+})
+
+test("flag on: Host settings, Pair a phone and Connected tools open the page they name", async ({ page }) => {
+  await open(
+    page,
+    { places: PLACES, settings: ["general", "servers", "remote", "subagents"] },
+    {
+      storage: {
+        // The board's three hosts, and the connected workspace switched on: both come from the dev sample.
+        "vector.signature.sample.v1": JSON.stringify({
+          more: { connected: true },
+          tree: { hosts: [cloudHost, { name: "build-box", kind: "server", offline: true }] },
+        }),
+      },
+    },
+  )
+  await more(page, "Connected tools")
+  await expect(page).toHaveURL(/\/place\/settings\/subagents$/)
+
+  const host = page.locator('[data-vxs-part="tree-host-head"]').first()
+  await host.locator('[data-component="vxs-tree-host"]').click()
+  await page.getByRole("menuitem", { name: "Pair a phone" }).click()
+  await expect(page).toHaveURL(/\/place\/settings\/remote$/)
+
+  await host.hover()
+  await host.locator('[data-component="vxs-tree-view"]').click()
+  await page.getByRole("menuitem", { name: "Host settings" }).click()
+  await expect(page).toHaveURL(/\/place\/settings\/servers$/)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 
 test("flag on: the overlays' openers reach the registered overlays", async ({ page }) => {
