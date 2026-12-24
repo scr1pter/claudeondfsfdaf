@@ -2,7 +2,7 @@
 // which of the two windows shows it. Fakes only (e2e/tools/signature-scenarios/cloud.ts): the native view is a still
 // picture drawn where the pane reports its bounds, and no computer starts.
 // Run: bunx playwright test e2e/signature/cloud-computer.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
   CLOUD_TITLE,
@@ -249,8 +249,11 @@ test("a lost view is tried three more times, then the person decides", async ({ 
 
 test("the view hides under a menu and a dialog, and only while they are there", async ({ page }) => {
   await open(page)
+  // Tall enough for the menu of panes to end above the screen.
+  await page.setViewportSize({ width: 1520, height: 1100 })
   await watch(page)
-  // A menu that does not reach the screen leaves it.
+  // A menu that does not reach the screen leaves it. A tall window centres the screen well below the menu's last row.
+  await page.setViewportSize({ width: 1520, height: 1100 })
   await page.locator('#review-panel [data-vxs-part="panel-add"] button').click()
   const menu = page.locator("[data-vxs-panels-menu]")
   await expect(menu).toBeVisible()
@@ -296,6 +299,8 @@ test("the view hides under every dialog, drawer and full screen of the app's own
           window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail }))
         }),
       close: "Close agent launcher",
+      // A dialog of the new design, in the middle of the window: the screen's middle lies under its shade.
+      dialog: true,
     },
     { says: "Vectorscope", open: () => verb.click(), close: "Close Vectorscope" },
   ]
@@ -303,12 +308,14 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
   for (const surface of surfaces) {
     await surface.open()
+    if (surface.dialog) await expect(page.getByRole("dialog", { name: surface.says })).toBeVisible()
     // What a press in the middle of the screen would reach is the surface's.
-    await expect
-      .poll(() =>
-        page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
-      )
-      .toContain(surface.says)
+    if (!surface.dialog)
+      await expect
+        .poll(() =>
+          page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
+        )
+        .toContain(surface.says)
     await expect(view(page), surface.says).toHaveCount(0)
     await page.getByRole("button", { name: surface.close, exact: true }).click()
     await expect(view(page), `${surface.says}, closed`).toHaveCount(1)
@@ -387,7 +394,7 @@ test("a job started from this chat can open beside it", async ({ page }) => {
   await open(page, { runs: [] })
   await expect(bar(page)).toHaveCount(0)
   await page.locator('[data-chip="host"]').click()
-  await page.getByRole("menuitem", { name: "Move to Cloud computer…" }).click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
   await page.getByRole("dialog").getByRole("textbox").first().fill("Run the packaging dry run")
   await page
     .getByRole("dialog")
@@ -411,6 +418,43 @@ test("a second window on the chat comes up with the pane, and hiding it there le
   await button(second, "Watch").click()
   await expect(view(second)).toHaveCount(0)
   await expect(view(page)).toHaveCount(1)
+})
+
+test("signing out takes the bar at once with the pane closed too", async ({ page }) => {
+  await open(page)
+  await expect(button(page, "Watch")).toBeVisible()
+  await page.evaluate(() => {
+    const cloud = (window as unknown as CloudWindow).__cloud
+    cloud.refuse.status = { code: "SIGN_IN", message: "Sign in to Vector to use your cloud computer." }
+    cloud.signed(false)
+  })
+  // The next read of the status is up to 15 seconds away.
+  await expect(bar(page)).toHaveCount(0, { timeout: 3_000 })
+})
+
+async function hold(page: Page, target: Locator) {
+  await target.focus()
+  await page.keyboard.down("Enter")
+  for (const _ of Array.from({ length: 8 })) {
+    await page.waitForTimeout(60)
+    await page.keyboard.down("Enter")
+  }
+  await page.keyboard.up("Enter")
+}
+
+test("Files held down asks once, in the bar and in the pane", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  await hold(page, button(page, "Files"))
+  expect(await calls(page, "files")).toHaveLength(1)
+  await hold(page, pane(page).getByRole("button", { name: "Files" }))
+  expect(await calls(page, "files")).toHaveLength(2)
+})
+
+test("Watch held down opens one window where the screen has its own", async ({ page }) => {
+  await open(page, { pane: false })
+  await hold(page, button(page, "Watch"))
+  expect(await calls(page, "window")).toHaveLength(1)
 })
 
 test("signing out, and turning Vector Local on, close a live screen and leave nothing to press", async ({ page }) => {

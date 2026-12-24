@@ -3,15 +3,27 @@
 // Run: bunx playwright test e2e/signature/session-tools.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/session-tools"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, WARN_ID } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const FEATURE = "packages/app/src/features/pull-requests"
 
-type Setup = { on?: boolean; busy?: boolean; terminals?: boolean; events?: unknown[] }
+type Setup = {
+  on?: boolean
+  busy?: boolean
+  terminals?: boolean
+  events?: unknown[]
+  shell?: (typed: string) => void
+  platform?: string
+}
 async function open(page: Page, input: Setup = {}) {
-  const setup = scenario({ status: input.busy === false ? "idle" : "busy", terminals: input.terminals })
+  const setup = scenario({
+    status: input.busy === false ? "idle" : "busy",
+    terminals: input.terminals,
+    shell: input.shell,
+    platform: input.platform,
+  })
   const events = setup.mock.events
   // Each connection of the event stream is given what has happened since the last.
   setup.mock.events = () => [...(events?.() ?? []), ...(input.events?.splice(0) ?? [])]
@@ -170,6 +182,55 @@ test("Escape in the terminal or the message box leaves the editor open", async (
   await row(page, "README.md").focus()
   await page.keyboard.press("Escape")
   await expect(editor(page)).toHaveCount(0)
+})
+
+test("the code editor keeps its own keys, and the palette still opens from it with another", async ({ page }) => {
+  await openEditor(page, { busy: false, platform: "Win32" })
+  const sent = writes(page)
+  await row(page, "README.md").click()
+  await code(page).click()
+  await page.keyboard.type("hello")
+  await page.keyboard.press("Control+BracketRight")
+  await expect.poll(() => sent.at(-1)?.content).toMatch(/^\s+hello$/)
+  await page.keyboard.press("Control+BracketLeft")
+  await expect.poll(() => sent.at(-1)?.content).toBe("hello")
+  await expect(editor(page)).toBeVisible()
+  await page.keyboard.press("Control+k")
+  const field = editor(page).getByRole("textbox", { name: "Edit with Vector" })
+  await expect(field).toBeFocused()
+  await expect(page.locator("[data-vxs-palette]")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect.poll(() => codeFocused(page)).toBe(true)
+  await page.keyboard.press("Control+p")
+  await expect(page.locator("[data-vxs-palette]")).toBeVisible()
+})
+
+test("outside a Mac, Ctrl keys pressed in a terminal go to the shell and run no command", async ({ page }) => {
+  const typed: string[] = []
+  await open(page, { busy: false, terminals: true, shell: (text) => typed.push(text), platform: "Win32" })
+  const url = page.url()
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  await expect(terminals(page)).toHaveAttribute("aria-hidden", "false")
+  await expect(terminals(page).locator('[data-component="terminal"] canvas')).toBeVisible()
+  await settled(page)
+  await terminals(page).locator("textarea").focus()
+  for (const [key, bytes] of [
+    ["p", "\x10"],
+    ["k", "\x0b"],
+    ["n", "\x0e"],
+    ["b", "\x02"],
+    ["BracketLeft", "\x1b"],
+  ]) {
+    await page.keyboard.press(`Control+${key}`)
+    await expect.poll(() => typed.join("")).toContain(bytes)
+  }
+  await expect(page.locator("[data-vxs-palette]")).toHaveCount(0)
+  await expect(page.locator("[data-vxs-sidebar]").first()).toHaveAttribute("data-mode", "expanded")
+  expect(page.url()).toBe(url)
+  // They are Vector's everywhere else.
+  await page.locator('[data-component="prompt-input"]').focus()
+  await page.keyboard.press("Control+k")
+  await expect(page.locator("[data-vxs-palette]")).toBeVisible()
 })
 
 test("a file the user comes back to is where they left it, its change marks moved with what they typed", async ({
@@ -373,6 +434,202 @@ test("what another program writes is shown, and never written over unseen", asyn
   expect(sent.map((item) => item.content)).toEqual(["agent again"])
 })
 
+test("lines another program puts in above the caret do not move what is typed next to another line", async ({
+  page,
+}) => {
+  const events: unknown[] = []
+  await openEditor(page, { busy: false, events })
+  const outside = async (content: string) => {
+    await page.evaluate(
+      (body) => fetch("http://127.0.0.1:4096/file/write", { method: "POST", body: JSON.stringify(body) }),
+      { path: "README.md", content },
+    )
+    events.push({
+      directory: "/Users/you/vector",
+      payload: { type: "file.watcher.updated", properties: { file: "README.md", event: "change" } },
+    })
+  }
+  const text = editor(page).locator(".monaco-editor .view-lines")
+  const lines = Array.from({ length: 8 }, (_, index) => `line ${index + 1}`)
+  await outside(lines.join("\n"))
+  await row(page, "README.md").click()
+  await text.getByText("line 5", { exact: true }).click()
+  await page.keyboard.press("End")
+  await expect.poll(() => codeFocused(page)).toBe(true)
+  const sent = writes(page)
+
+  // Above it, below it, and the line right under it, all at once.
+  const next = ["new 1", "new 2", ...lines.slice(0, 5), "under", ...lines.slice(5, 7), "last"]
+  await outside(next.join("\n"))
+  await expect(text).toContainText("new 1")
+  await page.keyboard.type("!")
+  await expect.poll(() => sent.at(-1)?.content).toBe(next.join("\n").replace("line 5", "line 5!"))
+
+  // At the start of a line, what comes in before it pushes it down.
+  await page.keyboard.press("Home")
+  await outside((sent.at(-1)?.content ?? "").replace("line 5!", "before\nline 5!"))
+  await expect(text).toContainText("before")
+  await page.keyboard.type("?")
+  await expect.poll(() => sent.at(-1)?.content).toContain("before\n?line 5!")
+
+  // A block that is wrapped and indented, the caret at the end of one of its lines.
+  await outside("one()\ntwo()\nthree()\nfour()")
+  await expect(text).toContainText("four()")
+  await text.getByText("three()", { exact: true }).click()
+  await page.keyboard.press("End")
+  await outside("try {\n  one()\n  two()\n  three()\n  four()\n} catch {}\n")
+  await expect(text).toContainText("catch")
+  await page.keyboard.type("!")
+  await expect.poll(() => sent.at(-1)?.content).toContain("  two()\n  three()!\n  four()")
+  // Taking the letter back leaves the other side's change.
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(() => sent.at(-1)?.content).toContain("try {\n  one()\n  two()\n  three()\n  four()")
+})
+
+test("an agent that goes to another file waits until the user has stopped writing in this one", async ({ page }) => {
+  const events: unknown[] = []
+  await openEditor(page, { events })
+  const edits = (path: string, callID: string, sessionID = WARN_ID) =>
+    events.push({
+      directory: "/Users/you/vector",
+      payload: {
+        type: "message.part.updated",
+        properties: {
+          sessionID,
+          time: Date.now(),
+          part: {
+            id: `prt_${callID}`,
+            sessionID,
+            messageID: "msg_follow_other",
+            type: "tool",
+            tool: "edit",
+            callID,
+            state: {
+              status: "running",
+              input: { filePath: `/Users/you/vector/${path}`, oldString: "a", newString: "b" },
+              time: { start: Date.now() },
+            },
+          },
+        },
+      },
+    })
+  const tab = (name: string) => files(page).getByRole("tab", { name })
+  await expect(tab("ai-review.ts")).toHaveAttribute("aria-selected", "true")
+  await row(page, "README.md").click()
+  await expect(tab("README.md")).toHaveAttribute("aria-selected", "true")
+  const sent = writes(page)
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("on")
+
+  edits(`${FEATURE}/evidence-state.ts`, "one")
+  const go = header(page).getByRole("button", { name: "Go to Vector in evidence-state.ts" })
+  await expect(go).toBeVisible()
+  await page.keyboard.type("e word")
+  await expect(tab("README.md")).toHaveAttribute("aria-selected", "true")
+  // Three seconds without a key, and the editor follows again.
+  await expect(tab("evidence-state.ts")).toHaveAttribute("aria-selected", "true", { timeout: 6_000 })
+  await expect(go).toHaveCount(0)
+  expect([...new Set(sent.map((item) => item.path))]).toEqual(["README.md"])
+  expect(sent.at(-1)?.content).toContain("one word")
+
+  // Or at once: the button, or leaving the code.
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("x")
+  edits(`${FEATURE}/pull-requests.tsx`, "two")
+  await header(page).getByRole("button", { name: "Go to Vector in pull-requests.tsx" }).click()
+  await expect(tab("pull-requests.tsx")).toHaveAttribute("aria-selected", "true")
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("y")
+  edits(`${FEATURE}/ai-review.ts`, "three")
+  await expect(header(page).getByRole("button", { name: "Go to Vector in ai-review.ts" })).toBeVisible()
+  await messageBox(page).click()
+  await expect(tab("ai-review.ts")).toHaveAttribute("aria-selected", "true", { timeout: 2_000 })
+
+  // Another chat's agent in the same checkout is not this one's.
+  edits(`${FEATURE}/pull-requests.tsx`, "four", "ses_other_chat")
+  await page.waitForTimeout(1_500)
+  await expect(tab("ai-review.ts")).toHaveAttribute("aria-selected", "true")
+  await expect(header(page).getByText("Following Vector: editing ai-review.ts")).toBeVisible()
+})
+
+test("the version on disk can be had back, and a file that cannot be saved says so once", async ({ page }) => {
+  const events: unknown[] = []
+  await openEditor(page, { busy: false, events })
+  const outside = async (content: string) => {
+    await page.evaluate(
+      (body) => fetch("http://127.0.0.1:4096/file/write", { method: "POST", body: JSON.stringify(body) }),
+      { path: "README.md", content },
+    )
+    events.push({
+      directory: "/Users/you/vector",
+      payload: { type: "file.watcher.updated", properties: { file: "README.md", event: "change" } },
+    })
+  }
+  const text = editor(page).locator(".monaco-editor .view-lines")
+  await outside("hello")
+  await row(page, "README.md").click()
+  await expect(text).toHaveText("hello")
+  await text.locator(".view-line").first().click()
+  await page.keyboard.press("End")
+  await page.keyboard.type("!")
+  await outside("agent")
+  await page.getByRole("button", { name: "Use the other version" }).first().click()
+  await expect(text).toHaveText("agent")
+  await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0)
+
+  // The letter taken back by hand comes to the same.
+  await text.locator(".view-line").first().click()
+  await page.keyboard.press("End")
+  await page.keyboard.type("?")
+  await outside("agent again")
+  await expect(text).toHaveText("agent?")
+  await expect(page.getByText("Workspace file changed").first()).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(text).toHaveText("agent again")
+
+  await page.route(/\/file\/write(\?|$)/, (route) => route.fulfill({ status: 400, body: "{}" }))
+  await page.keyboard.type("x")
+  const failed = page.getByText("Could not save edit")
+  await expect(failed).toHaveCount(1)
+  for (const key of ["ArrowLeft", "ArrowRight", "ArrowLeft"]) {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(600)
+  }
+  await expect(failed).toHaveCount(1)
+})
+
+test("a file picked in the search palette opens in the code editor", async ({ page }) => {
+  await openEditor(page, { busy: false })
+  await page.route(/\/find\/file\?/, (route) =>
+    route.fulfill({ json: ["README.md"], headers: { "access-control-allow-origin": "*" } }),
+  )
+  await page.keyboard.press("Meta+p")
+  const palette = page.locator("[data-vxs-palette]")
+  await palette.getByRole("combobox").fill("README")
+  await palette.getByRole("option", { name: /README\.md/ }).click()
+  await expect(palette).toHaveCount(0)
+  await expect(files(page).getByRole("tab", { name: "README.md" })).toHaveAttribute("aria-selected", "true")
+  await expect(editor(page)).toBeVisible()
+})
+
+test("Escape belongs to the code while the caret is in it, and closes the editor from the Explorer", async ({
+  page,
+}) => {
+  await openEditor(page, { busy: false })
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.press("Shift+Home")
+  await page.waitForTimeout(600)
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Escape")
+  await expect(editor(page)).toBeVisible()
+  await row(page, "README.md").focus()
+  await page.keyboard.press("Escape")
+  await expect(editor(page)).toHaveCount(0)
+})
+
 test("Escape while the sidebar is dragged ends the drag and leaves the editor open", async ({ page }) => {
   await openEditor(page)
   const edge = page.locator('[data-vxs-part="sidebar-resize"]')
@@ -504,6 +761,35 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await terminals(page).getByRole("button", { name: "Hide terminal" }).click()
   await expect(messageBox(page)).toBeFocused()
   await expect(terminals(page)).toHaveAttribute("aria-hidden", "true")
+})
+
+test("switching between Agent and Editor leaves the keyboard where it was, terminal open or not", async ({ page }) => {
+  const typed: string[] = []
+  await open(page, { busy: false, terminals: true, shell: (text) => typed.push(text) })
+  await page.keyboard.press("Control+Backquote")
+  await expect(terminals(page)).toBeVisible()
+  await expect(terminalTabs(page).first()).toBeVisible()
+  await settled(page)
+  // The terminal in the same column is a text field as well.
+  const box = page.locator('[data-vector-session-conversation] [data-component="prompt-input"]')
+  await box.click()
+  await page.keyboard.press("Meta+Shift+E")
+  await expect(editor(page)).toBeVisible()
+  await page.waitForTimeout(1_000)
+  await page.keyboard.type("not for the shell")
+  await expect(box).toContainText("not for the shell")
+  await page.keyboard.press("Meta+Shift+E")
+  await expect(editor(page)).toHaveCount(0)
+  await page.waitForTimeout(1_000)
+  await expect(box).toBeFocused()
+  expect(typed.join("")).not.toContain("shell")
+
+  // A terminal that had the keyboard keeps it.
+  await terminals(page).locator("canvas").first().click()
+  await settled(page)
+  await page.keyboard.press("Meta+Shift+E")
+  await expect(editor(page)).toBeVisible()
+  await expect.poll(() => terminals(page).evaluate((node) => node.contains(document.activeElement))).toBe(true)
 })
 
 test("flag off: today's editor and terminal strip are drawn as before", async ({ page }) => {

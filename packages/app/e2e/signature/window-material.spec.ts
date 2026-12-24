@@ -218,6 +218,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
     ["data-vxs-glass", "off"],
     ["data-vector-glass", "false"],
     ["data-vector-launch-tier", "lite"],
+    ["data-vector-high-contrast", "true"],
   ])
     test(`${attribute}="${value}"`, async ({ page }) => {
       await open(page)
@@ -243,7 +244,7 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
       const token = await page.evaluate(() =>
         getComputedStyle(document.documentElement).getPropertyValue("--vxs-text-3"),
       )
-      expect(token.trim()).toBe(name === "prefers-contrast" ? "#afacb6" : "#95929c")
+      expect(token.trim()).toBe(name === "prefers-contrast" ? "#d5d3da" : "#95929c")
     })
 
   test("forced colours give the sidebar an edge and the current row an outline", async ({ page }) => {

@@ -40,12 +40,13 @@ function Watch() {
     )
   const working = (id?: string) => Boolean(id && sync().data.session_working(id))
   /**
-   * The Editor, Getting started and today's sheets have no dialog's role: something lies over the session's message box
-   * then. The Editor has a message box too, and the bridge's mode can still say Editor after it was left by going back.
+   * Getting started and today's sheets have no dialog's role: something lies over the session's message box then. The
+   * Editor keeps that box beside the code but has another header, and says so on the session's page; the bridge's mode
+   * can still say Editor after it was left by going back.
    */
   const covered = () => {
     const box = document.querySelector("[data-vxs-prompt]")
-    if (!box) return true
+    if (!box || box.closest("[data-vxs-editor]")) return true
     const rect = box.getBoundingClientRect()
     const top = document
       .elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)

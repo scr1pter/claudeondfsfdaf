@@ -10,6 +10,10 @@ export const tree = {
   "vxs.tree.host.add": "New session on {{host}}",
   "vxs.tree.host.addMenu": "New on {{host}}",
   "vxs.tree.host.empty": "No sessions yet",
+  "vxs.tree.host.jobs": "Jobs running: {{count}}",
+  "vxs.tree.host.jobsStarting": "Starting a job…",
+  "vxs.tree.host.jobsOff": "Takes no jobs right now",
+  "vxs.tree.host.jobsUnreached": "Offline. Its jobs show again when it reconnects.",
   "vxs.tree.host.offlineNote": "Offline. Its sessions show again when it reconnects.",
   "vxs.tree.project.new": "New session in {{name}}",
   "vxs.tree.project.needs": "{{count}} needs you",
@@ -39,6 +43,7 @@ export const tree = {
   "vxs.tree.bucket.week": "This week",
   "vxs.tree.bucket.older": "Older",
 
+  "vxs.tree.add.workspace": "New workspace…",
   "vxs.tree.add.open": "Open a folder…",
   "vxs.tree.add.clone": "Clone from GitHub…",
   "vxs.tree.add.cloneUnavailable": "Cloning runs on this computer, so it needs the Vector desktop app.",

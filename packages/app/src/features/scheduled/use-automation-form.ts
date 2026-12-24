@@ -27,6 +27,8 @@ export function useAutomationForm(props: {
   repositories: AutomationRepository[]
   sessions: AutomationSession[]
   focusedRepository?: string
+  /** What was picked before, for a form that opens again. */
+  picked?: Record<string, { directory: string; sessionId: string }>
   /** A clock that moves on while the form stays open. Without one, "now" is when a field last changed. */
   now?: Accessor<Date>
   onCreate: (input: AutomationInput) => Promise<boolean>
@@ -46,7 +48,10 @@ export function useAutomationForm(props: {
   // happens in, which differs from the worktree when the picked session lives
   // in a sandbox. A missing key means the repository is not selected.
   const [selection, setSelection] = createSignal<Record<string, { directory: string; sessionId: string }>>(
-    props.focusedRepository ? { [props.focusedRepository]: { directory: props.focusedRepository, sessionId: "" } } : {},
+    props.picked ??
+      (props.focusedRepository
+        ? { [props.focusedRepository]: { directory: props.focusedRepository, sessionId: "" } }
+        : {}),
   )
   const [submitting, setSubmitting] = createSignal(false)
   const [github, setGithub] = createStore<{

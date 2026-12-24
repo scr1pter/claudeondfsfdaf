@@ -53,6 +53,8 @@ let relaunchHandler = () => {
   app.relaunch()
   app.exit(0)
 }
+/** Main windows on Windows: the only ones made with a title bar overlay. */
+const overlaid = new WeakSet<BrowserWindow>()
 const titlebarThemes = new WeakMap<BrowserWindow, Partial<TitlebarTheme>>()
 const pinchZoomEnabled = new WeakMap<BrowserWindow, boolean>()
 const windowIDs = new WeakMap<BrowserWindow, string>()
@@ -159,7 +161,8 @@ export function setTitlebar(win: BrowserWindow, theme: Partial<TitlebarTheme> = 
 }
 
 export function updateTitlebar(win: BrowserWindow) {
-  if (process.platform !== "win32") return
+  // Windows throws for a window made without an overlay, as the browser's own window is.
+  if (process.platform !== "win32" || !overlaid.has(win)) return
   win.setTitleBarOverlay(overlay(titlebarThemes.get(win), win.webContents.getZoomFactor(), materials.signature(win)))
 }
 
@@ -278,6 +281,7 @@ export function createMainWindow(id: string = randomUUID()) {
     },
   })
 
+  if (process.platform === "win32") overlaid.add(win)
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
   keepOnRenderer(win.webContents)

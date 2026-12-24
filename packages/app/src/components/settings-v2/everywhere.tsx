@@ -53,24 +53,28 @@ import { projectTrustRefusal } from "./project-trust-model"
 import "./settings-v2.css"
 import "./settings-remote.css"
 
-function useEverywherePreferences(builtin: Accessor<boolean>) {
+// `settled` reads keep the page and its focus while something is asked again: a suspending read blanks Settings.
+function useEverywherePreferences(builtin: Accessor<boolean>, settled?: boolean) {
   const platform = usePlatform()
   const [result, { refetch }] = createResource(
     () => builtin() && platform.everywherePreferences,
     (api) => api.read().catch(() => ({ version: 1, kind: "unavailable" }) as const),
+    // With a first value `latest` never suspends.
+    { initialValue: undefined },
   )
+  const read = () => (settled ? result.latest : result())
   createEffect(() => {
     if (!builtin() || !platform.everywherePreferences) return
     onCleanup(platform.everywherePreferences.onChange(() => void refetch()))
   })
   return {
     snapshot: () => {
-      const current = result()
+      const current = read()
       return current?.kind === "ready" ? current.snapshot : undefined
     },
-    legacy: () => !platform.everywherePreferences || result()?.kind === "unsupported",
+    legacy: () => !platform.everywherePreferences || read()?.kind === "unsupported",
     failed: () => {
-      const current = result()
+      const current = read()
       return current !== undefined && current.kind !== "ready" && current.kind !== "unsupported"
     },
     refetch,
@@ -82,12 +86,12 @@ function useEverywherePreferences(builtin: Accessor<boolean>) {
  * can also be mounted with no server at all (packages/app/e2e/fixtures/account-settings.jsx), so the server contexts
  * are read without throwing, and with none the tab stays hidden.
  */
-export function useEverywhereTab(offered: Accessor<boolean>) {
+export function useEverywhereTab(offered: Accessor<boolean>, settled?: boolean) {
   const platform = usePlatform()
   const sdk = useOptionalServerSDK()
   const serverSync = useOptionalServerSync()
   const builtin = () => platform.platform === "desktop" && sdk !== undefined && ServerConnection.builtin(sdk().server)
-  const preferences = useEverywherePreferences(builtin)
+  const preferences = useEverywherePreferences(builtin, settled)
   return () =>
     everywhereTab({
       desktop: platform.platform === "desktop",
@@ -99,7 +103,7 @@ export function useEverywhereTab(offered: Accessor<boolean>) {
 }
 
 /** Everything the page reads and does; today's page and the Signature one only draw it. */
-export function useEverywhere(props: { offered: boolean }) {
+export function useEverywhere(props: { offered: boolean; settled?: boolean }) {
   const platform = usePlatform()
   const sdk = useServerSDK()
   const serverSync = useServerSync()
@@ -111,7 +115,7 @@ export function useEverywhere(props: { offered: boolean }) {
   // Only the desktop's own engine, the same build as this app, is read here (EV-21 (a)). The connection is
   // the one ServerSync uses, which a draft's or a session's Settings can point at another server.
   const ours = () => platform.platform === "desktop" && ServerConnection.builtin(sdk().server)
-  const preferences = useEverywherePreferences(ours)
+  const preferences = useEverywherePreferences(ours, props.settled)
   const view = createMemo(() =>
     preferences.legacy()
       ? everywhereView(serverSync().globalConfig(), serverSync().globalConfigFailed())
@@ -182,6 +186,7 @@ export function useEverywhere(props: { offered: boolean }) {
         .get({}, { throwOnError: false })
         .then((result) => result.data?.policy.enabled === true)
         .catch(() => false),
+    { initialValue: undefined },
   )
   createEffect(() => {
     if (!ours()) return
@@ -210,6 +215,7 @@ export function useEverywhere(props: { offered: boolean }) {
         .policy({ throwOnError: false })
         .then((result) => result.data?.shell)
         .catch(() => undefined),
+    { initialValue: undefined },
   )
 
   // Each listed folder's trust, read as Settings → Repository trust reads it, but only for a folder open in Vector on
@@ -246,6 +252,7 @@ export function useEverywhere(props: { offered: boolean }) {
             }))
         }),
       ),
+    { initialValue: undefined },
   )
   const trustOf = (directory: string) =>
     trusts.latest?.find((item) => item.directory === directory)?.trust ?? ({ kind: "reading" } satisfies FolderTrust)
@@ -261,10 +268,15 @@ export function useEverywhere(props: { offered: boolean }) {
     })
   }
 
-  const line = () => jobsLine({ view: view(), remote: remoteStatus(), localOn: localOn() })
+  const line = () =>
+    jobsLine({ view: view(), remote: remoteStatus(), localOn: props.settled ? localOn.latest : localOn() })
   const settings = () => howJobsRun(view())
   const checks = () =>
-    checksLine({ view: view(), os: platform.platform === "desktop" ? platform.os : undefined, shell: shell() })
+    checksLine({
+      view: view(),
+      os: platform.platform === "desktop" ? platform.os : undefined,
+      shell: props.settled ? shell.latest : shell(),
+    })
   // Live events can disable the button immediately. The action also asks the Engine before creating a session.
   const running = (job: EverywhereJob) => serverSync().session.data.session_working(job.id)
   const [continuing, setContinuing] = createSignal(false)

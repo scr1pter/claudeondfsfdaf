@@ -2,16 +2,21 @@
 // from the address, /place/settings/<page>/<section>; with a section the page opens scrolled to it.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signature/recipes/route-header"
-import { useLocation } from "@solidjs/router"
-import { createEffect, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
+import { useIsRouting, useLocation } from "@solidjs/router"
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
+import { resolveRouteServer, useServer } from "@/context/server"
+import { decode64 } from "@/utils/base64"
+import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
 import { settingsPages } from "../registry/load.glob"
 import { parsePlacePath, placeHref } from "../registry/places"
+import { visibleSettingsPages } from "../registry/settings-pages"
 import { canBack, historyBack } from "../sidebar/top/history"
+import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
 import { SettingsPage } from "./parts"
-import { parseSettingsRest, settingsCatalogue, settingsRow } from "./search-index"
+import { parseSettingsRest, settingsCatalogue } from "./search-index"
 
 /** Anything open over the page takes Escape first. */
 const OVER = '[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'
@@ -35,31 +40,44 @@ export function SettingsShell(props: { rest: string }) {
   const opener = document.activeElement
   const ctx = useFrameContext()
   const location = useLocation()
+  const routing = useIsRouting()
   const hairline = createScrolledHairline()
   const target = () => parseSettingsRest(props.rest)
-  // An address with a page that does not exist, or that this build does not have yet, opens General.
-  const page = () => {
+  // An address with a page that does not exist, that this build does not have yet or that this person does not have,
+  // opens General. Zero data retention opens anyway: the page says itself why the engine does not have it.
+  // A memo: a fact that arrives later must not start the page that is already open again.
+  const page = createMemo(() => {
     const id = target().page
-    const known = import.meta.env.DEV && settingsCatalogue.some((entry) => entry.id === id)
-    return settingsPages.get(id) || known ? id : "general"
-  }
+    const def = settingsPages.get(id)
+    if (def) return id === "zdr" || visibleSettingsPages([def], ctx).length ? id : "general"
+    return import.meta.env.DEV && settingsCatalogue.some((entry) => entry.id === id) ? id : "general"
+  })
   const definition = () => settingsPages.get(page())
-  const row = () => {
-    const id = settingsRow(page())
-    return settingsPages.get(id) ?? settingsCatalogue.find((entry) => entry.id === id)
+  const row = () => definition() ?? settingsCatalogue.find((entry) => entry.id === page())
+  // A page nobody has built yet still opens in today's dialog, over this one. The boards' sample shows its empty page.
+  const pick = (id: string) => {
+    if (id === page()) return
+    if (!settingsPages.get(id) && !signatureSample().settings) return ctx.bridge.open.settings(id)
+    ctx.navigate(placeHref("settings", id))
   }
   const [content, setContent] = createSignal<HTMLElement>()
   const [closing, setClosing] = createSignal(false)
+  const server = useServer()
 
   // Close goes back past every Settings page that was opened, one step of the app's own history at a time, so Back and
   // Forward stay in step with it. Settings opened by address has nothing before it: Home. A step that goes nowhere
-  // ends at Home too, or the closed page would stay on screen.
+  // ends at Home too, or the closed page would stay on screen; one still on its way (a slow page, a busy computer) is
+  // waited for.
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
   const home = () => ctx.navigate("/")
+  const arrive = () => {
+    if (!routing()) return home()
+    stuck.timer = setTimeout(arrive, 100)
+  }
   const step = () => {
     clearTimeout(stuck.timer)
     if (!canBack()) return home()
-    stuck.timer = setTimeout(home, 500)
+    stuck.timer = setTimeout(arrive, 500)
     historyBack(ctx.trigger)
   }
   const close = () => {
@@ -69,7 +87,14 @@ export function SettingsShell(props: { rest: string }) {
   }
   onCleanup(() => {
     clearTimeout(stuck.timer)
-    if (closing()) returnFocus(opener)
+    if (!closing()) return
+    // The server of the session behind Settings may have been deleted on the Servers page. A tick later, when the
+    // address is the one that was gone back to.
+    setTimeout(() => {
+      const routed = decode64(/^\/server\/([^/]+)/.exec(location.pathname)?.[1])
+      if (routed && !resolveRouteServer(server.list, routed)) home()
+    })
+    returnFocus(opener)
   })
   createEffect(
     on(
@@ -82,6 +107,7 @@ export function SettingsShell(props: { rest: string }) {
   )
 
   onMount(() => {
+    refreshSettingsFacts()
     // Opened with nothing focused (a shortcut, a link): the page takes the focus, so Tab goes on from here.
     if (document.activeElement === document.body) content()?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
@@ -118,16 +144,22 @@ export function SettingsShell(props: { rest: string }) {
       }
       const ends: (() => void)[] = []
       onCleanup(() => ends.forEach((end) => end()))
-      // A page that still loads has no headings yet: wait for them, but not for long.
-      const observer = new MutationObserver(() => show() && observer.disconnect())
+      // A page that still loads, or waits for the desktop app's answer, has no such heading yet: look again on every
+      // change until it is there or the person moves on, so the page never jumps under someone who is using it.
+      const observer = new MutationObserver(() => show() && stop())
+      const moves = ["wheel", "touchmove", "pointerdown", "keydown"] as const
+      const stop = () => {
+        observer.disconnect()
+        moves.forEach((name) => window.removeEventListener(name, stop, true))
+      }
       const frame = requestAnimationFrame(() => {
-        if (!show()) observer.observe(scroller, { childList: true, subtree: true })
+        if (show()) return
+        observer.observe(scroller, { childList: true, subtree: true, attributeFilter: ["data-section"] })
+        moves.forEach((name) => window.addEventListener(name, stop, { capture: true, passive: true }))
       })
-      const limit = setTimeout(() => observer.disconnect(), 5000)
       ends.push(() => {
         cancelAnimationFrame(frame)
-        clearTimeout(limit)
-        observer.disconnect()
+        stop()
       })
     }),
   )
@@ -149,9 +181,9 @@ export function SettingsShell(props: { rest: string }) {
         windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       />
       <div data-vxs-settings="body">
-        <SettingsNav page={page()} onPick={(id) => id !== page() && ctx.navigate(placeHref("settings", id))} />
+        <SettingsNav page={page()} onPick={pick} />
         <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent} onScroll={hairline.onScroll}>
-          {/* A page nobody has built yet shows its title (development builds only: the navigation lists no such page). */}
+          {/* A page nobody has built yet shows its title (development builds only: elsewhere its row opens today's dialog). */}
           <Show
             when={definition()}
             keyed

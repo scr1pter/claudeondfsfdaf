@@ -1,5 +1,6 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Page, type Route } from "../utils/test"
 import { reviewRun } from "../../src/features/connect/test-fixture"
+import { openSidebarEntry } from "../utils/app"
 import { directory, rootID, setup } from "../utils/multiagent"
 
 const isolated = `${directory}/isolated-fixture`
@@ -92,7 +93,8 @@ function ask() {
 }
 
 async function openDashboard(page: Page) {
-  await page.getByRole("button", { name: "Agent Dashboard", exact: true }).click()
+  const entry = { name: "Agent Dashboard", exact: true }
+  await openSidebarEntry(page, page.getByRole("button", entry).or(page.getByRole("menuitem", entry)))
   const dashboard = page.getByRole("dialog", { name: "Agent Dashboard" })
   await expect(dashboard.getByRole("button", { name: /^Open Review the isolated parser:/ })).toBeVisible()
   return dashboard

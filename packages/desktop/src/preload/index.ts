@@ -368,11 +368,12 @@ const api: ElectronAPI = {
     repair: (id) => ipcRenderer.invoke("parallel-workspaces-repair", id),
     setRuntimeModel: (id, model) => ipcRenderer.invoke("parallel-workspaces-set-runtime-model", id, model),
     stop: (id) => ipcRenderer.invoke("parallel-workspaces-stop", id),
-    merge: (id, force, commit) => ipcRenderer.invoke("parallel-workspaces-merge", id, force, commit),
+    merge: (id, force, commit, expected) =>
+      ipcRenderer.invoke("parallel-workspaces-merge", id, force, commit, expected),
     mainDiff: (sourcePath) => ipcRenderer.invoke("parallel-workspaces-main-diff", sourcePath),
-    pullRequest: (id) => ipcRenderer.invoke("parallel-workspaces-pull-request", id),
-    mergeSelection: (id, selection, force) =>
-      ipcRenderer.invoke("parallel-workspaces-merge-selection", id, selection, force),
+    pullRequest: (id, expected) => ipcRenderer.invoke("parallel-workspaces-pull-request", id, expected),
+    mergeSelection: (id, selection, force, expected) =>
+      ipcRenderer.invoke("parallel-workspaces-merge-selection", id, selection, force, expected),
     discard: (id) => ipcRenderer.invoke("parallel-workspaces-discard", id),
     remove: (id) => ipcRenderer.invoke("parallel-workspaces-remove", id),
   },

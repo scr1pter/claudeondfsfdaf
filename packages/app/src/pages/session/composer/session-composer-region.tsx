@@ -21,6 +21,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
+import { runningToolWords } from "@/pages/session/running-tool"
 import {
   SignatureChildNotice,
   SignatureCommandDock,
@@ -28,6 +29,8 @@ import {
   SignatureWorkLine,
 } from "@/signature/composer/docks"
 import { useSignature } from "@/signature/flag"
+import { PlanDock } from "@/signature/screens/plan/plan-dock"
+import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -63,17 +66,32 @@ export function SessionComposerRegion(props: {
     const agents = backgroundTasks?.cards().flatMap((card) => card.agents) ?? []
     return agents.find((agent) => agent.status === "running")?.task?.currentStep
   }
+  // "Writing the plan", or the file a running plan is editing (U44).
+  const planLine = () => {
+    const plan = shownPlan(controller.sessionID())
+    if (plan?.view.state === "drafting") return language.t("vxs.plan.work")
+    return plan?.editing && language.t("vxs.plan.step.editing", { file: getFilename(plan.editing) })
+  }
   // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
   const researching = () =>
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
-  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", the
-  // running helper's step, or "Thinking".
-  const phrase = () =>
+  // The tool the turn runs now, in the words of its own row ("Editing ai-review.ts"). The template reads "$" in a value
+  // as a replacement pattern, so a command's own is doubled.
+  const tool = () => {
+    const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
+    const last = messages.findLast((message) => message.role === "assistant")
+    if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
+    const words = runningToolWords(sync().data.part[last.id] ?? [])
+    return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
+  }
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", what
+  // the plan is at, the running helper's step, the running tool, or "Thinking".
+  const phrase = (running?: string) =>
     controller.phrase() ??
     (signature() && !computer()
       ? researching()
         ? language.t("vxs.research.working")
-        : (step() ?? language.t("ui.sessionTurn.status.thinking"))
+        : (planLine() ?? step() ?? running ?? language.t("ui.sessionTurn.status.thinking"))
       : undefined)
   const tasks = () => (researching() ? 0 : runningTasks())
   const status = () => (
@@ -85,10 +103,11 @@ export function SessionComposerRegion(props: {
       codium={controller.codium}
       runningTasks={tasks}
       computer={computer}
-      phrase={phrase}
+      phrase={() => phrase(tool())}
     />
   )
-  // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does.
+  // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does. Not
+  // each tool: a turn runs dozens, some for less than a second.
   const spoken = createMemo(() => {
     if (!signature() || !controller.working()) return ""
     const count = tasks()
@@ -139,6 +158,12 @@ export function SessionComposerRegion(props: {
         }}
       >
         <Show when={signature()}>
+          <PlanDock
+            sessionID={controller.sessionID()}
+            hidden={
+              controller.child() || !!controller.state.questionRequest() || !!controller.state.permissionRequest()
+            }
+          />
           <div role="status" class="sr-only">
             {spoken()}
           </div>

@@ -1,0 +1,829 @@
+// The Signature model picker (U24A, the Models board): what each account sees, that every control does its job by mouse
+// and by keyboard, where the focus goes, and that today's picker is what opens with the flag off. The pictures are the
+// gate's (signature-states/Models.ts); the list's rules are model-picker/sections.test.ts.
+// Run: bunx playwright test e2e/signature/models.spec.ts (CI only).
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { installScenario, NOW } from "../tools/signature-scenarios/base"
+import models, { type ModelsOptions } from "../tools/signature-scenarios/model-picker"
+import { provider, setup } from "../utils/multiagent"
+import { SIDEBAR_KEY } from "../tools/signature-states/types"
+import { seedSignature } from "./flag"
+
+type Seed = {
+  on?: boolean
+  width?: number
+  height?: number
+  sidebar?: number
+  route?: "session" | "new-session"
+  /** The primary agents, shown in the message box as Settings can have them. */
+  agents?: unknown[]
+}
+
+async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
+  const base = models(options)
+  const scenario = seed.agents ? { ...base, mock: { ...base.mock, agents: seed.agents } } : base
+  await page.setViewportSize({ width: seed.width ?? 1520, height: seed.height ?? 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await page.clock.setFixedTime(new Date(NOW))
+  await installScenario(page, scenario, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  const sidebar = seed.sidebar && {
+    [SIDEBAR_KEY]: JSON.stringify({ ...JSON.parse(scenario.storage[SIDEBAR_KEY] ?? "{}"), width: seed.sidebar }),
+  }
+  await seedSignature(page, {
+    on: seed.on,
+    settings: seed.agents && { general: { showCustomAgents: true } },
+    storage: { ...scenario.storage, ...sidebar },
+  })
+  await page.goto(scenario.paths[seed.route ?? "session"])
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const editorOf = (page: Page) => page.locator('[data-component="prompt-input"]')
+const chipOf = (page: Page) => page.locator('[data-chip="model"]')
+const pickerOf = (page: Page) => page.getByRole("dialog", { name: "Choose model", exact: true })
+const searchOf = (picker: Locator) => picker.getByRole("textbox", { name: "Search models" })
+const headOf = (picker: Locator, id: string) => picker.locator(`[data-slot="head"][data-group="${id}"]`)
+const lines = (picker: Locator) =>
+  picker
+    .locator('[data-slot="list"] :is([data-slot="caption"], [data-slot="head"], [data-slot="row"], [data-slot="more"])')
+    .evaluateAll((all) => all.map((row) => (row.querySelector('[data-slot="name"]') ?? row).textContent!.trim()))
+/** The highlighted row, read the way a screen reader does: through the search's aria-activedescendant. */
+const active = (picker: Locator) =>
+  searchOf(picker).evaluate((input) =>
+    document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.getAttribute("data-option-key"),
+  )
+
+/** A web build has no billing window: the plans are a page of the site, answered here so no real host is asked. */
+async function expectPlans(page: Page, press: () => Promise<void>) {
+  await page
+    .context()
+    .route(ModelPlanStatus.MANAGE_URL, (route) => route.fulfill({ contentType: "text/html", body: "Plans" }))
+  const popup = page.waitForEvent("popup")
+  await press()
+  const plans = await popup
+  await plans.waitForURL(ModelPlanStatus.MANAGE_URL)
+  await plans.close()
+  await expect(pickerOf(page)).toHaveCount(0)
+}
+
+async function openPicker(page: Page) {
+  await chipOf(page).click()
+  const picker = pickerOf(page)
+  await expect(picker).toBeVisible()
+  await expect(searchOf(picker)).toBeFocused()
+  return picker
+}
+
+test("flag on: the picker lists the current model, the last used and Codium, with the plan's share left", async ({
+  page,
+}) => {
+  await open(page)
+  const picker = await openPicker(page)
+  expect(await lines(picker)).toEqual([
+    "Current",
+    "Codium Auto",
+    "Recently used",
+    "Claude Sonnet 5.5",
+    "GPT-6.1 Sol High",
+    "coder-medium",
+    "Vector Codium",
+    "Codium Auto",
+    "DeepSeek V4.1 Flash 1017",
+    "Claude Haiku 5.5",
+    "GPT-6 Luna",
+    "GPT-6.1 Sol High",
+    "Kimi K3.1 Pro",
+    "Gemini 4 Argon",
+    "Claude Sonnet 5.5",
+    "GPT-6.1 Sol Deep",
+    "Show 5 more",
+    "Claude Opus 5.5",
+    "GPT-6.1 Sol Deepest",
+    "Free models inside of Vector",
+    "Your API key",
+    "Custom provider",
+    "Vector Local",
+  ])
+  const codium = headOf(picker, "codium")
+  await expect(codium).toContainText("Codium Max · 64% left")
+  await expect(codium).toHaveAccessibleName("Vector Codium, Codium Max, 64% of this month left")
+  // Codium is a share of the month: no price and no token count anywhere in the picker.
+  await expect(picker).not.toContainText(/\$|token/i)
+  const said = await picker
+    .locator("[title], [aria-label]")
+    .evaluateAll((all) =>
+      all.flatMap((node) => [node.getAttribute("title") ?? "", node.getAttribute("aria-label") ?? ""]),
+    )
+  expect(said.filter((text) => /\$|token/i.test(text))).toEqual([])
+  expect(said.some((text) => text.split("\n").includes("200k context"))).toBe(true)
+
+  // It stands over the chip's left edge, above the box, as wide as the board draws it.
+  const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+  const chip = await chipOf(page).evaluate((el) => el.getBoundingClientRect().toJSON())
+  const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().toJSON())
+  expect(at.width).toBe(360)
+  expect(at.height).toBe(520)
+  expect(Math.abs(at.left - chip.left)).toBeLessThan(0.1)
+  expect(Math.round(box.top - at.bottom)).toBe(8)
+  // Nothing in it is drawn with the old sheets' geometricPrecision (a pixel higher than the board).
+  const rendering = await picker.evaluate(
+    (el) => [el, ...el.querySelectorAll("*")].filter((node) => getComputedStyle(node).textRendering !== "auto").length,
+  )
+  expect(rendering).toBe(0)
+})
+
+test("flag on: a click picks the model, closes the picker and hands the focus to the message box", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  await picker.locator('[data-option-key="vector-plan:claude-haiku-5-5"]').click()
+  await expect(picker).toHaveCount(0)
+  await expect(chipOf(page)).toContainText("Claude Haiku 5.5")
+  await expect(editorOf(page)).toBeFocused()
+
+  // The choice is current now, and the one before it was the last used.
+  await openPicker(page)
+  const rows = await lines(picker)
+  expect(rows.slice(0, 4)).toEqual(["Current", "Claude Haiku 5.5", "Recently used", "Codium Auto"])
+  const row = picker.locator('[data-option-key="vector-plan:claude-haiku-5-5"]')
+  await expect(row).toHaveAttribute("aria-pressed", "true")
+  await expect(row).toHaveAccessibleName(/current model$/)
+})
+
+test("flag on: the arrow keys go through sections, rows, Show more and the footer; Enter does what a click does", async ({
+  page,
+}) => {
+  await open(page)
+  const chip = chipOf(page)
+  await chip.focus()
+  await page.keyboard.press("ArrowDown")
+  const picker = pickerOf(page)
+  await expect(searchOf(picker)).toBeFocused()
+  // At rest the current model's row is the one Enter would take, and nothing is highlighted yet.
+  expect(await active(picker)).toBe("current:vector-plan:vector/codium-auto")
+  await expect(picker.locator('[data-slot="picker"]')).toHaveAttribute("data-nav", "rest")
+
+  await page.keyboard.press("ArrowUp")
+  expect(await active(picker)).toBe("action:manage-models")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).toBe("recent:vector-plan:claude-sonnet-5-5")
+  await expect(picker.locator('[data-slot="picker"]')).toHaveAttribute("data-nav", "key")
+
+  // Closing and opening a section with the keys keeps the highlight on its header.
+  for (const _ of [1, 2, 3]) await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).toBe("section:codium")
+  await page.keyboard.press("Enter")
+  await expect(headOf(picker, "codium")).toHaveAttribute("aria-expanded", "false")
+  expect(await active(picker)).toBe("section:codium")
+  await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).toBe("section:free")
+  await page.keyboard.press("Enter")
+  await expect(headOf(picker, "free")).toHaveAttribute("aria-expanded", "true")
+
+  // The highlighted row is always in view.
+  for (const _ of [1, 2, 3, 4, 5]) await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).toBe("more:free")
+  await expect(picker.locator('[data-option-key="more:free"]')).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press("Enter")
+  await expect(picker.locator('[data-option-key="more:free"]')).toHaveText("Show fewer")
+  await page.keyboard.press("ArrowUp")
+  await page.keyboard.press("Enter")
+  await expect(picker).toHaveCount(0)
+  await expect(editorOf(page)).toBeFocused()
+  await expect(chip).not.toContainText("Codium Auto")
+})
+
+test("flag on: after a press on a caption the keys still drive the picker", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const caption = picker.locator('[data-slot="caption"]').first()
+  await caption.click()
+  await expect(searchOf(picker)).not.toBeFocused()
+  const before = await active(picker)
+  await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).not.toBe(before)
+  await expect(searchOf(picker)).toBeFocused()
+  // Enter works from the search alone, so nothing is highlighted while the focus is elsewhere.
+  const list = picker.locator('[data-slot="picker"]')
+  await expect(list).toHaveAttribute("data-nav", "key")
+  await caption.click()
+  await expect(list).toHaveAttribute("data-nav", "rest")
+  await searchOf(picker).focus()
+  await expect(list).toHaveAttribute("data-nav", "key")
+  await caption.click()
+  await page.keyboard.type("luna")
+  await expect(searchOf(picker)).toHaveValue("luna")
+  await picker.locator('[data-slot="caption"]').first().click()
+  await page.keyboard.press("Backspace")
+  await expect(searchOf(picker)).toHaveValue("lun")
+  await caption.click()
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+})
+
+test("flag on: sections open and close by click, and stay as they were left", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const key = headOf(picker, "key")
+  await expect(key).toHaveAttribute("aria-expanded", "false")
+  await expect(key).toHaveAccessibleName("Your API key, 12 models")
+  await key.click()
+  await expect(key).toHaveAttribute("aria-expanded", "true")
+  // Five of the twelve, then the rest behind one button.
+  const mine = picker.locator('[data-option-key^="anthropic:"]')
+  await expect(mine).toHaveCount(5)
+  await picker.getByRole("button", { name: "Show 7 more" }).click()
+  await expect(mine).toHaveCount(12)
+  await picker.getByRole("button", { name: "Show fewer" }).click()
+  await expect(mine).toHaveCount(5)
+  await headOf(picker, "codium").click()
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+
+  await openPicker(page)
+  await expect(headOf(picker, "key")).toHaveAttribute("aria-expanded", "true")
+  await expect(headOf(picker, "codium")).toHaveAttribute("aria-expanded", "false")
+})
+
+test("flag on: the search finds a model in every section, Enter takes the first, and it can be cleared", async ({
+  page,
+}) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const search = searchOf(picker)
+  await search.fill("sonnet")
+  expect(await lines(picker)).toEqual(["Vector Codium", "Claude Sonnet 5.5", "Your API key", "Claude Sonnet 5.5"])
+  // The row Enter takes is the highlighted one.
+  await expect(picker.locator('[data-slot="picker"]')).toHaveAttribute("data-nav", "key")
+  expect(await active(picker)).toBe("vector-plan:claude-sonnet-5-5")
+  await search.fill("zzzz")
+  await expect(picker.locator('[data-slot="empty"]')).toHaveText("No model results")
+  // The clear button takes the shortcut's place while something is typed.
+  await picker.getByRole("button", { name: "Clear search" }).click()
+  await expect(search).toHaveValue("")
+  await expect(search).toBeFocused()
+  await expect(headOf(picker, "codium")).toBeVisible()
+  // A model kept behind Show more, and one the plan does not include, are found by name.
+  await search.fill("argon long")
+  expect(await lines(picker)).toEqual(["Vector Codium", "Gemini 4 Argon Long"])
+  await search.fill("coder-small")
+  await page.keyboard.press("Enter")
+  await expect(picker).toHaveCount(0)
+  await expect(chipOf(page)).toContainText("coder-small")
+})
+
+test("flag on: a model above the plan offers the upgrade and never becomes the current one", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const row = picker.locator('[data-option-key="vector-plan:claude-opus-5-5"]')
+  await row.scrollIntoViewIfNeeded()
+  await expect(row).toHaveAccessibleName("Claude Opus 5.5, in Codium Ultra, not in your plan, 200k context")
+  const upgrade = picker.getByRole("button", { name: "Upgrade to Codium Ultra to use Claude Opus 5.5" })
+  await expect(upgrade).toHaveCSS("opacity", "0")
+  // The check is only for the current model.
+  await expect(picker.locator('[data-slot="check"]:visible')).toHaveCount(2)
+  await expect(row.locator('[data-slot="check"]')).toBeHidden()
+  await row.hover()
+  await expect(upgrade).toHaveCSS("opacity", "1")
+  await expectPlans(page, () => upgrade.click())
+  await expect(chipOf(page)).toBeFocused()
+  await expect(chipOf(page)).toContainText("Codium Auto")
+
+  await openPicker(page)
+  await searchOf(picker).fill("opus")
+  await expectPlans(page, () => page.keyboard.press("Enter"))
+  await expect(chipOf(page)).toContainText("Codium Auto")
+})
+
+test("flag on: Tab reaches the buttons under the list, and both open what they say", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  // The rows are the arrow keys' and the list itself is no stop, so the first one is the button beside a row.
+  await page.keyboard.press("Tab")
+  await expect(picker.getByRole("button", { name: "Upgrade to Codium Ultra to use Claude Opus 5.5" })).toBeFocused()
+  await headOf(picker, "codium").click()
+  for (const group of ["free", "key", "custom"]) await headOf(picker, group).click()
+  expect(await picker.locator('[data-slot="list"]').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await searchOf(picker).focus()
+  await page.keyboard.press("Tab")
+  const connect = picker.getByRole("button", { name: "Connect a provider…" })
+  await expect(connect).toBeFocused()
+  await page.keyboard.press("Tab")
+  const manage = picker.getByRole("button", { name: "Manage models…" })
+  await expect(manage).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(picker).toHaveCount(0)
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText("Manage models")
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+
+  await openPicker(page)
+  await connect.click()
+  await expect(picker).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toContainText(/connect/i)
+})
+
+test("flag on: signed in without a plan, See plans stands for Codium and free models say what they do", async ({
+  page,
+}) => {
+  await open(page, { account: "free", limit: true })
+  const picker = await openPicker(page)
+  await expect(headOf(picker, "codium")).toHaveCount(0)
+  await expect(picker.getByText("Vector Codium · not on a plan")).toBeVisible()
+  const free = headOf(picker, "free")
+  await expect(free).toHaveAttribute("aria-expanded", "true")
+  await expect(picker.getByRole("status")).toHaveText(
+    "Today’s free limit is used. Pick a model from another provider, or add your own key.",
+  )
+  const auto = picker.locator('[data-place="group"]').first()
+  await expect(auto).toContainText("Auto (free)")
+  await expect(auto).toContainText("May train on your prompts")
+  await expect(auto).toContainText("Sends each request to a free model Vector picks")
+  // Every model that may train says so, and none that does not.
+  await picker.getByRole("button", { name: "Show 2 more" }).click()
+  await expect(picker.locator('[data-place="group"]')).toHaveCount(6)
+  await expect(picker.locator('[data-place="group"] [data-tone="needs"]')).toHaveCount(3)
+  await expect(page.locator('[data-component="free-model-training-notice"]')).toHaveText("May train on your prompts")
+
+  await expectPlans(page, () => picker.getByRole("button", { name: "See Codium plans" }).click())
+})
+
+test("flag on: a limit that has been reset is not shown", async ({ page }) => {
+  await open(page, { account: "free" })
+  const picker = await openPicker(page)
+  await expect(headOf(picker, "free")).toHaveAttribute("aria-expanded", "true")
+  await expect(picker.getByRole("status")).toHaveCount(0)
+})
+
+test("flag on: on Vector Local the hosted models are left, and Why says what is off", async ({ page }) => {
+  await open(page, { local: true })
+  const picker = await openPicker(page)
+  expect(await lines(picker)).toEqual([
+    "Current",
+    "coder-medium",
+    "Vector Local",
+    "coder-large",
+    "coder-medium",
+    "coder-small",
+    "Off in Vector Local (3)",
+  ])
+  await expect(headOf(picker, "off")).toHaveAccessibleName(/refused while Vector Local is on$/)
+  const why = picker.getByRole("button", { name: "Why is Vector Codium off" })
+  await expect(why).toHaveAttribute("aria-expanded", "false")
+  await why.click()
+  await expect(why).toHaveAttribute("aria-expanded", "true")
+  await expect(picker).toContainText("Your plan and this month’s usage are unchanged.")
+  await why.click()
+  await expect(picker).not.toContainText("Your plan and this month’s usage are unchanged.")
+  await expect(picker).toBeVisible()
+  await headOf(picker, "off").click()
+  await expect(why).toHaveCount(0)
+})
+
+test("flag on: with zero data retention on, the models it refuses are a closed group, and an agreement can be added", async ({
+  page,
+}) => {
+  await open(page, {
+    zdr: [
+      {
+        providerID: "vector",
+        modelID: "openrouter/free",
+        name: "Auto (free)",
+        status: "not-available",
+        refusal: "free-model",
+      },
+      {
+        providerID: "anthropic",
+        modelID: "claude-sonnet-5-5",
+        name: "Claude Sonnet 5.5",
+        status: "needs-agreement",
+        refusal: "unattested-provider",
+      },
+      { providerID: "vector-plan", modelID: "claude-haiku-5-5", name: "Claude Haiku 5.5", status: "ready" },
+    ],
+  })
+  const picker = await openPicker(page)
+  const head = headOf(picker, "zdr")
+  await expect(head).toHaveAccessibleName("Not zero data retention (2)")
+  await expect(head).toHaveAttribute("aria-expanded", "false")
+  const refused = picker.locator('[data-slot="row"][data-off]')
+  await expect(refused).toHaveCount(0)
+  // By keyboard: up from the first row goes round to the footer's two rows and then to it, and Enter opens it.
+  for (const key of ["ArrowUp", "ArrowUp", "ArrowUp"]) await page.keyboard.press(key)
+  expect(await active(picker)).toBe("section:zdr")
+  await page.keyboard.press("Enter")
+  await expect(refused).toHaveCount(2)
+  // One nothing can be done about can be read, and does nothing.
+  await expect(refused.nth(0)).toHaveAttribute("aria-disabled", "true")
+  await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).toBe("zdr:vector/openrouter/free")
+  await page.keyboard.press("Enter")
+  await refused.nth(0).click({ force: true })
+  await expect(picker).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).toBe("zdr:anthropic/claude-sonnet-5-5")
+  await page.keyboard.press("Enter")
+  const agreement = page.getByRole("dialog", { name: "Add your agreement with Anthropic" })
+  await expect(agreement).toContainText("Who processes the data")
+  await expect(picker).toHaveCount(0)
+})
+
+test("flag on: opening the picker does not wait for the engine, and the chat behind it stays", async ({ page }) => {
+  await open(page, { zdr: [] })
+  await chipOf(page).waitFor()
+  // From here on the engine answers late, as it does while it works.
+  await page.route(/\/zdr(?:\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await route.fallback()
+  })
+  const gone = await page.evaluateHandle(() => {
+    const editor = document.querySelector('[data-component="prompt-input"]')!
+    const seen = { times: 0 }
+    new MutationObserver(() => {
+      if (!editor.isConnected) seen.times += 1
+    }).observe(document.body, { childList: true, subtree: true })
+    return seen
+  })
+  for (const _ of [1, 2]) {
+    const picker = await openPicker(page)
+    await expect(headOf(picker, "codium")).toBeVisible({ timeout: 1_000 })
+    const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+    const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().toJSON())
+    expect(Math.round(box.top - at.bottom)).toBe(8)
+    await page.keyboard.press("Escape")
+    await expect(picker).toHaveCount(0)
+  }
+  expect(await gone.jsonValue()).toEqual({ times: 0 })
+})
+
+test("flag on: a chat in another repository keeps the message box while the engine is slow", async ({ page }) => {
+  await open(page, { zdr: [] })
+  await chipOf(page).waitFor()
+  await page.route(/\/zdr(?:\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await route.fallback()
+  })
+  const gone = await page.evaluateHandle(() => {
+    const seen = { ms: 0, last: 0 }
+    const look = (now: number) => {
+      if (!document.querySelector('[data-component="prompt-input"]')) seen.ms += now - (seen.last || now)
+      seen.last = now
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+    return seen
+  })
+  const before = page.url()
+  await page.getByText("Fix Codium P8 CI").first().click()
+  await expect(page).not.toHaveURL(before)
+  // The shortcut opens the picker at the chip that is on the page, not at one that never got there.
+  await page.keyboard.press("Meta+'")
+  const picker = pickerOf(page)
+  await expect(picker).toBeVisible()
+  await expect(searchOf(picker)).toBeFocused()
+  const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+  const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().toJSON())
+  expect(Math.round(box.top - at.bottom)).toBe(8)
+  await expect(chipOf(page)).toHaveAttribute("aria-expanded", "true")
+  expect((await gone.jsonValue()).ms).toBeLessThan(500)
+})
+
+test("flag on: Enter never takes a model the pointer has left", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const row = picker.locator('[data-option-key="vector-plan:gpt-6-luna"]')
+  const at = (await row.boundingBox())!
+  await page.mouse.move(at.x + 40, at.y + 10)
+  await page.mouse.move(at.x + 44, at.y + 12)
+  expect(await active(picker)).toBe("vector-plan:gpt-6-luna")
+  await page.mouse.move(at.x - 200, at.y + 12, { steps: 3 })
+  await expect(picker.locator('[data-slot="picker"]')).toHaveAttribute("data-nav", "rest")
+  await page.keyboard.press("Enter")
+  await expect(picker).toHaveCount(0)
+  await expect(chipOf(page)).toContainText("Codium Auto")
+
+  // In a search the first match is highlighted again, and Enter takes that one.
+  await openPicker(page)
+  await searchOf(picker).fill("sonnet")
+  await expect(picker.locator('[data-slot="row"]')).toHaveCount(2)
+  await picker.locator('[data-slot="row"]').nth(1).hover()
+  const second = (await picker.locator('[data-slot="row"]').nth(1).boundingBox())!
+  await page.mouse.move(second.x + 44, second.y + 12)
+  expect(await active(picker)).toBe("anthropic:claude-sonnet-5-5")
+  await page.mouse.move(second.x - 200, second.y + 12, { steps: 3 })
+  await expect(picker.locator('[data-slot="picker"]')).toHaveAttribute("data-nav", "key")
+  expect(await active(picker)).toBe("vector-plan:claude-sonnet-5-5")
+  // A row the arrow keys reached stays when the pointer only passes by.
+  await page.keyboard.press("ArrowDown")
+  await page.mouse.move(second.x - 260, second.y + 12, { steps: 3 })
+  const caption = (await searchOf(picker).boundingBox())!
+  await page.mouse.move(caption.x + 60, caption.y + 10, { steps: 3 })
+  expect(await active(picker)).toBe("anthropic:claude-sonnet-5-5")
+})
+
+test("flag on: the agent launcher's list opens over it, also with something off in Vector Local", async ({ page }) => {
+  await page.addInitScript(() => {
+    const agent = {
+      id: "claude-code",
+      name: "Claude Code",
+      cli: "claude",
+      tier: "chat",
+      state: "ready",
+      installed: true,
+      signedIn: true,
+    }
+    Object.defineProperty(window, "api", {
+      configurable: true,
+      value: {
+        parallelWorkspaces: { list: async () => [] },
+        externalAgents: {
+          detect: async () => [agent],
+          commands: async (id: string) => ({ id, platform: "darwin", docsUrl: "https://example.invalid", install: [] }),
+          models: async (id: string) => ({ id, source: "catalog", models: [] }),
+        },
+      },
+    })
+  })
+  await open(page, { local: true })
+  await chipOf(page).waitFor()
+  // What the message box sends when it offers to split the work.
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Tidy the search"] } })),
+  )
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await launcher.locator("[data-vector-host-locally-tile]").click()
+  // The agent that is ready here is the one chosen, with its own models beside its name.
+  await expect(launcher.getByRole("radio", { name: /^Claude Code/ })).toBeChecked()
+  await launcher.getByRole("button", { name: "Claude Code model: Agent default", exact: true }).click()
+  const picker = pickerOf(page)
+  await expect(headOf(picker, "off")).toBeVisible()
+  const covered = await picker.evaluate((el) => {
+    const at = el.getBoundingClientRect()
+    return !el.contains(document.elementFromPoint(at.x + at.width / 2, at.y + 20))
+  })
+  expect(covered).toBe(false)
+  // The agent's own models, always open, with nothing to connect; a pick goes back to the launcher.
+  await expect(picker.getByRole("button", { name: "Manage models…" })).toHaveCount(0)
+  await picker.locator('[data-slot="row"]', { hasText: "Opus (latest)" }).click()
+  await expect(picker).toHaveCount(0)
+  await expect(launcher.getByRole("button", { name: "Claude Code model: Opus (latest)", exact: true })).toBeVisible()
+})
+
+test("flag on: Escape closes the picker first, and the shortcut opens it", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(editorOf(page)).toBeFocused()
+  await page.keyboard.press("Meta+'")
+  await expect(picker).toBeVisible()
+  await expect(searchOf(picker)).toBeFocused()
+})
+
+test("flag on: in Settings, Escape closes the picker and leaves Settings open", async ({ page }) => {
+  const app = await setup(page, {
+    capabilities: { vectorscopeSettings: true, subagentLimits: true, workDelegation: true },
+    globalConfig: { experimental: { vectorscope: true }, agent: { vectorscope: { disable: false } } },
+    workflow: (request) => (request.action === "saved" ? { workflows: [] } : undefined),
+  })
+  await page.route(/\/provider$/, (route) =>
+    route.fulfill({ json: provider(), headers: { "access-control-allow-origin": "*" } }),
+  )
+  await seedSignature(page)
+  await app.open()
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await settings.getByRole("navigation").getByRole("button", { name: "Agents", exact: true }).click()
+  await settings
+    .locator("[data-vxs-link-row]", { hasText: "Vectorscope reviews" })
+    .getByRole("button", { name: "Open", exact: true })
+    .click()
+  const field = settings.getByRole("button", { name: /^Model, / })
+  await field.click()
+  const picker = pickerOf(page)
+  await expect(searchOf(picker)).toBeFocused()
+  // No model is chosen here, so the first section is the one that opens.
+  await expect(headOf(picker, "key")).toHaveAttribute("aria-expanded", "true")
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(field).toBeFocused()
+  // What it opens stands over Settings, and closing that comes back to it.
+  await field.click()
+  await picker.getByRole("button", { name: "Manage models…" }).click()
+  const manage = page.getByRole("dialog", { name: "Manage models" })
+  await expect(manage).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(manage).toHaveCount(0)
+  await expect(settings).toBeVisible()
+  await field.click()
+  await picker.locator('[data-option-key="anthropic:maker/text"]').click()
+  await expect(field).toContainText("Maker Text")
+})
+
+for (const width of [228, 460])
+  test(`flag on: the picker stays inside the window and keeps its rows with a ${width} px sidebar`, async ({
+    page,
+  }) => {
+    await open(page, {}, { width: 900, height: 620, sidebar: width })
+    const picker = await openPicker(page)
+    const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+    expect(at.left).toBeGreaterThanOrEqual(0)
+    expect(at.right).toBeLessThanOrEqual(900)
+    expect(at.top).toBeGreaterThanOrEqual(0)
+    // Nothing lies over it: the sidebar stands higher than a menu does.
+    const covered = await picker.evaluate((el, x) => !el.contains(document.elementFromPoint(x + 2, 200)), at.left)
+    expect(covered).toBe(false)
+    // The list scrolls; the search and the two rows under it are always in view.
+    await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
+    await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
+    expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  })
+
+test("flag on: on the New session page the picker opens on the side of the box with more room", async ({ page }) => {
+  await open(page, {}, { route: "new-session" })
+  const picker = await openPicker(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  const side = async () => {
+    const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+    const of = await box.evaluate((el) => el.getBoundingClientRect().toJSON())
+    return at.bottom <= of.top ? "above" : at.top >= of.bottom ? "below" : "over"
+  }
+  const manage = picker.getByRole("button", { name: "Manage models…" })
+  expect(await side()).toBe("above")
+  // A low window has little room on either side: the picker keeps its search and its last line, and scrolls between.
+  await page.setViewportSize({ width: 1000, height: 520 })
+  await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
+  await expect(manage).toBeInViewport({ ratio: 1 })
+  await expect.poll(side).toBe("above")
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  // The terminal pushes the box up, and the room is under it.
+  await page.setViewportSize({ width: 1520, height: 900 })
+  const terminal = page.locator("[data-vxs-header]").getByRole("button", { name: "Terminal" })
+  await terminal.click()
+  await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(320)
+  await openPicker(page)
+  await expect.poll(side).toBe("below")
+  await expect(manage).toBeInViewport({ ratio: 1 })
+  // An open picker changes sides too. A real click on the button would close it first.
+  await terminal.evaluate((button) => (button as HTMLElement).click())
+  await expect.poll(() => box.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(320)
+  await page.setViewportSize({ width: 1520, height: 880 })
+  await expect.poll(side).toBe("above")
+})
+
+test("flag on: the Codium ring stays beside a local model", async ({ page }) => {
+  await open(page, { local: true })
+  await expect(chipOf(page)).toContainText("coder-medium")
+  await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()
+})
+
+test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
+  await open(page, { account: "free" })
+  const row = page.locator('[data-component="vxs-chip-row"]')
+  const label = chipOf(page).locator('[data-slot="label"]')
+  await expect.poll(() => label.evaluate((el) => el.getBoundingClientRect().width)).toBe(72)
+  const steps = new Set<number>()
+  for (let width = 900; width >= 760; width -= 10) {
+    await page.setViewportSize({ width, height: 900 })
+    // Two frames: the row's observer, then what it draws.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    const drawn = await row.evaluate((el) => {
+      const how = el.querySelector('[data-part="how"]')!
+      return {
+        step: Number(el.getAttribute("data-step")),
+        name: how.querySelector('[data-chip="model"] [data-slot="label"]')?.getBoundingClientRect().width,
+        // A chip too many squeezes the others, and their labels lose their ends.
+        cut: [...el.querySelectorAll('[data-slot="label"]:not([data-truncated])')]
+          .filter((label) => label.scrollWidth > label.clientWidth)
+          .map((label) => label.textContent),
+      }
+    })
+    steps.add(drawn.step)
+    expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: [] })
+  }
+  // The sweep went all the way from whole chips to the glyph alone.
+  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 5])
+})
+
+// Opening the picker reads the providers again, and that builds the agents' list anew. The agent in use must not count
+// as chosen a second time: it took the focus, which closed the picker, and put its own model over the person's.
+const agents: { name: string; mode: string; model?: { providerID: string; modelID: string } }[] = [
+  { name: "build", mode: "primary" },
+  { name: "specialist", mode: "primary", model: { providerID: "anthropic", modelID: "claude-opus-5-5" } },
+]
+const modelButton = (page: Page) => page.locator('[data-action="prompt-model"]').filter({ visible: true })
+
+async function pickAgent(page: Page, name: string) {
+  const button = page.locator('[data-action="prompt-agent"]').filter({ visible: true })
+  await button.click()
+  await page.getByRole("option", { name, exact: true }).click()
+  await expect(button).toContainText(name)
+}
+
+async function pickSpecialist(page: Page) {
+  await pickAgent(page, "specialist")
+  await expect(modelButton(page)).toContainText("Claude Opus 5.5")
+}
+
+/** Opens the picker and waits until the providers it reads again have come and been drawn. */
+async function openAndRead(page: Page) {
+  const read = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/provider"))
+  await modelButton(page).click()
+  await read
+  await page.waitForTimeout(500)
+}
+
+/** Another paid model than the agent's own, picked by its name. */
+async function pickHaiku(page: Page) {
+  await page.keyboard.type("haiku 5.5")
+  await page.locator('[data-option-key="anthropic:claude-haiku-5-5"]').click()
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+}
+
+test("flag on: with the custom agents shown, the picker stays open while the providers are read", async ({ page }) => {
+  await open(page, {}, { agents })
+  await pickSpecialist(page)
+  await openAndRead(page)
+  await expect(searchOf(pickerOf(page))).toBeFocused()
+  await pickHaiku(page)
+})
+
+for (const on of [true, false]) {
+  test(`flag ${on ? "on" : "off"}: opening the picker never puts an agent's own model over the person's`, async ({
+    page,
+  }) => {
+    await open(page, {}, { on, agents })
+    await pickSpecialist(page)
+    await openAndRead(page)
+    await pickHaiku(page)
+    await openAndRead(page)
+    await page.keyboard.press("Escape")
+    await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+
+    // An agent the person picks still brings its own model.
+    await pickAgent(page, "build")
+    await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+    await pickSpecialist(page)
+  })
+}
+
+test("flag on: picking the agent in use again keeps it and the person's model", async ({ page }) => {
+  await open(page, {}, { agents })
+  await pickSpecialist(page)
+  await openAndRead(page)
+  await pickHaiku(page)
+  await pickAgent(page, "specialist")
+  await expect(editorOf(page)).toBeFocused()
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+  // By keyboard: the menu opens on the agent in use.
+  await page.locator('[data-action="prompt-agent"]').filter({ visible: true }).press("Enter")
+  await expect(page.getByRole("option", { name: "specialist", exact: true })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(editorOf(page)).toBeFocused()
+  await expect(page.locator('[data-action="prompt-agent"]').filter({ visible: true })).toContainText("specialist")
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+})
+
+test("flag on: an agent added while the picker is open leaves the picker and the model as they are", async ({
+  page,
+}) => {
+  const list = [...agents]
+  await open(page, {}, { agents: list })
+  await pickSpecialist(page)
+  await openAndRead(page)
+  await pickHaiku(page)
+  await openAndRead(page)
+  list.push({ name: "third", mode: "primary" })
+  const directory = models().mock.directory
+  const read = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/agent"))
+  const event = { directory, payload: { type: "server.instance.disposed", properties: { directory } } }
+  await page.route(
+    /\/global\/event/,
+    (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        headers: { "access-control-allow-origin": "*" },
+        body: `retry: 200\n\ndata: ${JSON.stringify(event)}\n\n`,
+      }),
+    { times: 1 },
+  )
+  await read
+  await page.waitForTimeout(500)
+  await expect(searchOf(pickerOf(page))).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+  await page.locator('[data-action="prompt-agent"]').filter({ visible: true }).click()
+  await expect(page.getByRole("option", { name: "third", exact: true })).toBeVisible()
+})
+
+test("flag off: the model button opens today's picker", async ({ page }) => {
+  await open(page, {}, { on: false })
+  await page.locator('[data-action="prompt-model"]').click()
+  await expect(page.locator(".vector-select-model-dialog")).toBeVisible()
+  await expect(page.locator("[data-vxs-picker]")).toHaveCount(0)
+})

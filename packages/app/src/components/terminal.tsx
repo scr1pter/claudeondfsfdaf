@@ -19,6 +19,7 @@ import { terminalLook } from "@/signature/screens/session-tools/terminal-look"
 import { disposeIfDisposable, getHoveredLinkText, setOptionIfSupported } from "@/utils/runtime-adapters"
 import { terminalWriter } from "@/utils/terminal-writer"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
+import { pastedText } from "./terminal-paste"
 
 const TOGGLE_TERMINAL_ID = "terminal.toggle"
 const DEFAULT_TOGGLE_TERMINAL_KEYBIND = "ctrl+`"
@@ -113,7 +114,7 @@ const useTerminalUiBindings = (input: {
 
     event.preventDefault()
     event.stopPropagation()
-    input.term.paste(text)
+    input.term.paste(pastedText(text))
   }
 
   const handleTextareaFocus = () => {
@@ -450,7 +451,11 @@ export const Terminal = (props: TerminalProps) => {
       fitAddon = fit
       serializeAddon = serializer
 
+      // The library takes the focus by itself when it opens, now and once more a moment later.
+      const focus = t.focus
+      if (local.autoFocus === false) t.focus = () => {}
       t.open(container)
+      t.focus = focus
       if (signature()) setRowHeight(t, terminalLook.rowHeight)
       useTerminalUiBindings({
         container,
@@ -748,6 +753,7 @@ export const Terminal = (props: TerminalProps) => {
     <div
       ref={container}
       data-component="terminal"
+      data-read-only={local.readOnly ? "" : undefined}
       data-prevent-autofocus
       tabIndex={-1}
       style={{ "background-color": terminalColors().background }}

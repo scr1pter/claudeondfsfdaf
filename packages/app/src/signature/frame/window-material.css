@@ -20,7 +20,8 @@ html[data-shell="signature"][data-vxs-material="mica"] {
 html[data-shell="signature"][data-vxs-material="solid"],
 html[data-shell="signature"][data-vxs-material][data-vxs-glass="off"],
 html[data-shell="signature"][data-vxs-material][data-vector-glass="false"],
-html[data-shell="signature"][data-vxs-material][data-vector-launch-tier="lite"] {
+html[data-shell="signature"][data-vxs-material][data-vector-launch-tier="lite"],
+html[data-shell="signature"][data-vxs-material][data-vector-high-contrast="true"] {
   --vxs-sidebar-fill: var(--vxs-sidebar);
 }
 
@@ -88,37 +89,12 @@ html[data-shell="signature"][data-vxs-window="inset"][data-vxs-material] [data-c
   }
 }
 
-@media (prefers-reduced-transparency: reduce) {
+/* The text and lines of more contrast are in tokens.css, for the setting and for the system alike. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   html[data-shell="signature"],
   html[data-shell="signature"][data-vxs-material] {
     --vxs-sidebar-tint-vibrancy: var(--vxs-sidebar);
     --vxs-sidebar-tint-mica: var(--vxs-sidebar);
-  }
-}
-
-@media (prefers-contrast: more) {
-  html[data-shell="signature"],
-  html[data-shell="signature"][data-vxs-material] {
-    --vxs-sidebar-tint-vibrancy: var(--vxs-sidebar);
-    --vxs-sidebar-tint-mica: var(--vxs-sidebar);
-    --vxs-edge: rgba(255, 255, 255, 0.22);
-    --vxs-hairline: rgba(255, 255, 255, 0.22);
-    --vxs-hairline-strong: rgba(255, 255, 255, 0.3);
-    --vxs-text-row: #ecebef;
-    --vxs-text-2: #c8c6ce;
-    --vxs-text-3: #afacb6;
-    --vxs-row-selected: rgba(255, 255, 255, 0.14);
-    --vxs-row-selected-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
-  }
-
-  @layer base {
-    html[data-shell="signature"] [data-component^="vxs-"]:focus-visible {
-      outline-width: 3px !important;
-    }
-
-    html[data-shell="signature"] [data-component^="vxs-"][data-focus-ring="inset"]:focus-visible {
-      box-shadow: inset 0 0 0 3px var(--vxs-focus) !important;
-    }
   }
 }
 

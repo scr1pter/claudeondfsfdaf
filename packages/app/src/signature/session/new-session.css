@@ -365,6 +365,10 @@ html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="detail"] {
   overflow-wrap: anywhere;
 }
 
+html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="error"] {
+  color: var(--vxs-failed);
+}
+
 html[data-shell="signature"]
   [data-vxs-part="setup"]
   li[data-state="locked"]
@@ -396,7 +400,8 @@ html[data-shell="signature"] [data-vxs-part="setup"] [data-slot="actions"]:empty
 }
 
 /* The board's small buttons: 24 tall with 7 px corners, 10 px sides on the filled ones and 8 on the quiet ones. */
-html[data-shell="signature"] [data-vxs-part="setup"] [data-component="vxs-button"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-part="setup"][data-vxs-part] [data-component="vxs-button"] {
   padding: 0 10px;
   border-radius: 7px;
 }

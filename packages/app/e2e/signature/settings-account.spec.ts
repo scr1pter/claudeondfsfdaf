@@ -59,9 +59,8 @@ test("plan buttons ask today's billing window for today's requests", async ({ pa
   await expect(view(page).getByRole("heading", { name: "Monthly plans" })).toHaveCount(0)
   await expect(button(page, "Change plan")).toHaveAttribute("aria-expanded", "false")
 
-  // No usage page has joined the frame, so the door opens today's Usage tab.
   await button(page, "View usage").click()
-  await expect(page.getByRole("dialog").getByRole("tab", { name: "Usage", selected: true })).toBeVisible()
+  await expect(page.getByRole("heading", { level: 1, name: "Usage & streak" })).toBeVisible()
 })
 
 test("a scheduled change offers Keep my plan, and a paused plan its card or its payment", async ({ page }) => {

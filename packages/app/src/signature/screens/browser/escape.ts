@@ -3,6 +3,8 @@
 // The side panel closes on Esc, and it listens on the window ahead of everything (session-side-panel.tsx). This listener
 // is there first, since the module loads before any panel is drawn: Esc is the run's Stop here and closes nothing.
 
+import { ESCAPE_FIRST } from "../../frame/covers"
+
 type Stop = {
   /** Whether Esc is the run's Stop now: Vector drives, and nothing of the app stands over the page. */
   active(): boolean
@@ -10,15 +12,15 @@ type Stop = {
 }
 
 const state: { current?: Stop } = {}
-const OVER = '[data-dialog-layer], [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]'
 
 globalThis.window?.addEventListener(
   "keydown",
   (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !state.current?.active()) return
-    if (document.querySelector(OVER)) return
+    if (document.querySelector(ESCAPE_FIRST)) return
     const target = event.target
-    if (!(target instanceof HTMLElement)) return
+    // Inside the Help drawer, which is no dialog, Esc closes the drawer.
+    if (!(target instanceof HTMLElement) || target.closest("[data-vxs-help]")) return
     if (target.isContentEditable || target.closest("input, textarea, select")) {
       // The composer stops the run by itself. Only the panel is kept from closing with it.
       if (target.closest('[data-component="prompt-input"]')) event.preventDefault()

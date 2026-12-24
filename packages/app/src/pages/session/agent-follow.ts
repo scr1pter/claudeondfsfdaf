@@ -250,8 +250,10 @@ export function fileFollowSource(file: FollowFileContext, excluded: readonly str
       const path = file.normalize(input)
       if (!path || excludedPath(path, excluded)) return
       // normalize leaves a path outside the workspace absolute (minus its first
-      // slash). The file context cannot read it, so it is not followed.
-      if (ABSOLUTE.test(input) && path === input.replace(/^[\\/]+/, "")) return
+      // slash, and on Windows with slashes only). The file context cannot read
+      // it, so it is not followed.
+      const slashes = (value: string) => value.replace(/\\/g, "/").replace(/^\/+/, "")
+      if (ABSOLUTE.test(input) && slashes(path) === slashes(input)) return
       return path
     },
     peek: (key) => file.get(key)?.content?.content,

@@ -1,7 +1,7 @@
 // The person's own shortcuts win over the override commands' defaults (override-keys.ts).
 import { expect, test } from "bun:test"
 import { keydownCommand } from "@/context/command"
-import { overrideKeymap, type OverrideOption } from "./override-keys"
+import { keyStays, overrideKeymap, type OverrideOption, recordsKeys } from "./override-keys"
 
 // In the registry's order, by id.
 const defaults: OverrideOption[] = [
@@ -55,4 +55,57 @@ test("a key recorded for a command that cannot run now does not go back to a def
   const keymap = overrideKeymap(off, { "session.new": "ctrl+b" })
   const event = new KeyboardEvent("keydown", { key: "b", ctrlKey: true })
   expect(keydownCommand(event, { palette: new Set(), keymap })).toBeUndefined()
+})
+
+/** Whether a key pressed inside `html` stays there. */
+const stays = (html: string, init: KeyboardEventInit) => {
+  document.body.innerHTML = html
+  const seen: boolean[] = []
+  document.addEventListener("keydown", (event) => seen.push(keyStays(event)), { once: true })
+  document.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true }))
+  return seen[0]
+}
+
+test("in a terminal, Ctrl with one key goes to the shell, and every other key to the commands", () => {
+  const shell = '<div data-component="terminal"><textarea></textarea></div>'
+  for (const key of ["p", "k", "n", "b", "["]) expect(stays(shell, { key, ctrlKey: true })).toBe(true)
+  expect(stays(shell, { key: "k", metaKey: true })).toBe(false)
+  expect(stays(shell, { key: "E", ctrlKey: true, shiftKey: true })).toBe(false)
+  expect(stays(shell, { key: "ArrowUp", altKey: true })).toBe(false)
+})
+
+test("in the code editor, its own keys stay and the others are the commands'", () => {
+  const code = '<div data-inline-edit><div class="monaco-editor"><textarea></textarea></div></div>'
+  for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+    expect(stays(code, { key: "k", ...mod })).toBe(true)
+    expect(stays(code, { key: "[", code: "BracketLeft", ...mod })).toBe(true)
+    expect(stays(code, { key: "]", code: "BracketRight", ...mod })).toBe(true)
+    // Dvorak.
+    expect(stays(code, { key: "[", code: "Minus", ...mod })).toBe(true)
+    expect(stays(code, { key: "L", shiftKey: true, ...mod })).toBe(true)
+    for (const key of ["p", "n", "b"]) expect(stays(code, { key, ...mod })).toBe(false)
+  }
+  expect(stays(code, { key: "ArrowUp", altKey: true })).toBe(true)
+  expect(stays("<textarea></textarea>", { key: "k", ctrlKey: true })).toBe(false)
+})
+
+test("a finished terminal and a watched file use no keys, and K needs Edit with Vector", () => {
+  const ended = '<div data-component="terminal" data-read-only><textarea></textarea></div>'
+  const watched = '<div data-read-only><div class="monaco-editor"><textarea></textarea></div></div>'
+  const plain = '<div><div class="monaco-editor"><textarea></textarea></div></div>'
+  for (const html of [ended, watched, plain]) expect(stays(html, { key: "k", ctrlKey: true })).toBe(false)
+  expect(stays(watched, { key: "[", code: "BracketLeft", ctrlKey: true })).toBe(false)
+})
+
+test("while a new shortcut is recorded, every key is the recorder's", () => {
+  document.body.innerHTML = '<input data-part="recorder" readonly /><textarea></textarea>'
+  const taken = (selector: string) => {
+    const seen: boolean[] = []
+    window.addEventListener("keydown", (event) => seen.push(recordsKeys(event)), { once: true, capture: true })
+    document
+      .querySelector(selector)!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))
+    return seen[0]
+  }
+  expect([taken("input"), taken("textarea")]).toEqual([true, false])
 })

@@ -1,0 +1,8 @@
+Save the plan as a list of steps the user can read, change, comment on and approve in Vector's Plan pane. Call it once, when the plan is complete, instead of writing the plan out in your reply. Then stop: the user decides what happens next, and nothing is built until they approve.
+
+- title: a short name for the whole plan. goal: one or two sentences on what the user gets.
+- steps: 1 to 20, in the order they are done. Each has a short title, a description of what changes and why, the files it touches (path relative to the project; isNew: true for a file it creates) and, where they help, short sub-steps. Mark a sub-step that is a command to run with command: true.
+- Put the checks that prove the work, such as tests, in the steps they belong to or in a last step.
+- When you revise a plan, send the whole plan again. Give every step you keep its existing id, and leave id out of a new step.
+
+Limits: 20 steps, 20 files and 12 sub-steps a step, 120 characters a title, 1000 characters any other text. Split or shorten what does not fit.

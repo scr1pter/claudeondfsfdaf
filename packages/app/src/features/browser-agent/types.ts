@@ -2,11 +2,15 @@ export type BrowserAgentBounds = { x: number; y: number; width: number; height: 
 
 export type BrowserAgentPageEvent = {
   contextId: string
+  /** The tab in front, which this describes. A tab that just opened has no address yet. */
+  tabId?: string
   url: string
   title: string
   canGoBack: boolean
   canGoForward: boolean
   loading: boolean
+  /** The page has just crashed: it is blank until it is loaded again. */
+  crashed?: boolean
 }
 
 /**
@@ -56,6 +60,7 @@ export type BrowserAgentCommand =
   | "switchTab"
   | "closeTab"
   | "setShared"
+  | "setHeld"
   | "readLogs"
 
 export type BrowserAgentInput = {
@@ -63,6 +68,8 @@ export type BrowserAgentInput = {
   command?: BrowserAgentCommand
   url?: string
   allowExternal?: boolean
+  /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
+  focus?: boolean
   selector?: string
   /**
    * A ref_N handle from observePage, for clickRef, typeRef, selectOption and hover, or for inspectDom to name what a
@@ -79,6 +86,8 @@ export type BrowserAgentInput = {
   tabId?: string
   /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
   shared?: boolean
+  /** setHeld, from the panel only: whether the user has the page now, taken over or handed to them. */
+  held?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */

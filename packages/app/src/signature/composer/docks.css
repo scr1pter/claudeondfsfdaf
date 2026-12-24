@@ -62,7 +62,7 @@ html[data-shell="signature"] [data-vxs-composer="work"] [data-slot="orbit"] {
   color: var(--vxs-running);
 }
 
-html[data-shell="signature"] [data-vxs-composer="work"] > [role="status"] {
+html[data-shell="signature"] [data-vxs-composer="work"] > :not([data-slot="orbit"]) {
   min-width: 0;
   padding: 0;
   font: inherit;
@@ -315,6 +315,18 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] {
   color: var(--vxs-text-2);
 }
 
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="picture"] {
+  padding: 0;
+  border: 0;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="picture"]:focus-visible,
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] button[data-slot="open"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] > img {
   display: block;
   width: 100%;
@@ -398,6 +410,19 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] > [dat
   color: var(--vxs-text-3);
 }
 
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="open"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="name"] {
   font: 500 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text);
@@ -455,8 +480,14 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-r
   padding: 0;
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"],
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"] {
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-action="prompt-remember"],
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-action="prompt-remember-paste"] {
   gap: 4px;
   height: 22px;
   box-sizing: border-box;
@@ -468,30 +499,53 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-r
   cursor: default;
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"] svg,
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"] svg {
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-action="prompt-remember"]
+  svg,
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-action="prompt-remember-paste"]
+  svg {
   width: 12px;
   height: 12px;
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] button[data-action="prompt-remember"]:hover,
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"]:hover {
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  button[data-action="prompt-remember"]:hover,
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-action="prompt-remember-paste"]:hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"][aria-pressed="true"] {
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-action="prompt-remember"][aria-pressed="true"] {
   background: var(--vxs-row-selected);
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste-dismiss"] {
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-action="prompt-remember-paste-dismiss"] {
   width: 16px;
   height: 16px;
   color: var(--vxs-text-3);
 }
 
-html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-slot="prompt-remember-suggest"] {
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-remember"]
+  [data-slot="prompt-remember-suggest"] {
   padding: 6px 10px;
   border: 1px solid var(--vxs-hairline);
   border-radius: 8px;

@@ -12,6 +12,8 @@ import { produce } from "solid-js/store"
 import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
@@ -30,7 +32,31 @@ import {
   type TranscriptView,
 } from "./session-actions-model"
 
-export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
+/** Leads to a folder's sessions without starting the folder in the engine, as useSync does. */
+export function useSessionLink(server?: () => string | undefined) {
+  const sdk = useSDK()
+  const dialog = useDialog()
+  const { params, sessionKey } = useSessionKey()
+  const ownership = createSessionOwnership(sessionKey)
+  const serverKey = () => (server ? server() : params.serverKey)
+  return {
+    href: (id: string) =>
+      serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id),
+    async share(sessionID: string) {
+      const owner = ownership.capture()
+      const { DialogShareSession } = await import("@/components/dialog-share-session")
+      owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
+    },
+  }
+}
+
+export function useSessionActions(
+  options: {
+    onTitleSaved?: () => void
+    /** The route segment of the sessions' own server, for a list that stays on screen on another server's route. */
+    serverKey?: () => string | undefined
+  } = {},
+) {
   const navigate = useNavigate()
   const sdk = useSDK()
   const sync = useSync()
@@ -39,8 +65,9 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   const dialog = useDialog()
   const language = useLanguage()
   const pinned = useShellPinned()
-  const { params, sessionKey } = useSessionKey()
-  const ownership = createSessionOwnership(sessionKey)
+  const { params } = useSessionKey()
+  const serverSDK = useServerSDK()
+  const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -51,16 +78,12 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     return language.t("common.requestFailed")
   }
 
-  const href = (id: string) =>
-    params.serverKey ? sessionHref(requireServerKey(params.serverKey), id) : legacySessionHref(sdk().directory, id)
+  const link = useSessionLink(options.serverKey)
+  const href = link.href
   const visibleSessions = () =>
     (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
 
-  const share = async (sessionID: string) => {
-    const owner = ownership.capture()
-    const { DialogShareSession } = await import("@/components/dialog-share-session")
-    owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
-  }
+  const share = link.share
 
   const title = useMutation(() => ({
     mutationFn: (input: { id: string; title: string }) =>
@@ -83,7 +106,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   }))
 
   const navigateAfterRemoval = (sessionID: string, parentID?: string, nextSessionID?: string) => {
-    if (params.id !== sessionID) return
+    if (params.id !== sessionID || params.serverKey !== serverKey()) return
     if (parentID) {
       navigate(href(parentID))
       return
@@ -99,18 +122,28 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     navigate(`/${params.dir}/session`)
   }
 
-  const dropFromList = (removed: Set<string>) => {
-    sync().set(
+  // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
+  const origin = () => ({
+    sync: sync(),
+    directory: sdk().directory,
+    server: ServerConnection.key(serverSDK().server),
+    /** The server in the address. */
+    route: params.serverKey,
+  })
+
+  const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
+    from.sync.set(
       produce((draft) => {
         draft.session = draft.session.filter((s) => !removed.has(s.id))
       }),
     )
-    for (const id of removed) sync().session.evict(id)
-    notifySessionTabsRemoved({ directory: sdk().directory, sessionIDs: [...removed] })
+    for (const id of removed) from.sync.session.evict(id)
+    notifySessionTabsRemoved({ server: from.server, directory: from.directory, sessionIDs: [...removed] })
   }
 
   const deleteSession = async (sessionID: string, acknowledgePublicShares = false): Promise<DeleteSessionResult> => {
-    const session = sync().session.get(sessionID)
+    const from = origin()
+    const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
 
@@ -136,14 +169,16 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     if (!result) return false
     if (result !== true) return result
 
-    const removed = sessionTreeIDs(sync().data.session, sessionID)
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
-    dropFromList(removed)
+    const removed = sessionTreeIDs(from.sync.data.session, sessionID)
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    dropFromList(from, removed)
     return true
   }
 
   const archive = async (sessionID: string) => {
-    const session = sync().session.get(sessionID)
+    const from = origin()
+    const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
     const done = await sdk()
@@ -157,9 +192,11 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
         return false
       })
     if (!done) return false
-    const data = sync().data
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    const data = from.sync.data
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(
+      from,
       archivedTreeIDs(
         data.session,
         sessionID,
@@ -195,7 +232,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     })
   }
 
-  const pinServer = () => params.serverKey ?? "local"
+  const pinServer = () => serverKey() ?? "local"
 
   return {
     share,
@@ -237,6 +274,10 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     pushToGitHub: async () => {
       const { DialogGithubPush } = await import("@/components/session-github-push")
       dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
+    },
+    pushToGitLab: async () => {
+      const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
+      dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
     },
     transcriptView: () =>
       transcriptView({

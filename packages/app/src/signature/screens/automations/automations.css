@@ -686,7 +686,7 @@ html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="error"] {
   overflow-wrap: anywhere;
 }
 
-html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="caught"] {
+html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="caution"] {
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -695,7 +695,7 @@ html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="caught"] {
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="caught"] [data-slot="mark"] {
+html[data-shell="signature"] [data-vxs-auto="card"] [data-slot="caution"] [data-slot="mark"] {
   flex: none;
   display: grid;
   place-items: center;
@@ -867,7 +867,7 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
   color: var(--vxs-text);
 }
 
-/* The session goes under its repository, so the name keeps its room, and the foot's two buttons stay side by side. */
+/* The session goes under its repository, so the name keeps its room. */
 @container (max-width: 480px) {
   html[data-shell="signature"] [data-vxs-auto="form"] [data-slot="repository"] {
     flex-wrap: wrap;
@@ -883,7 +883,10 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
     max-width: calc(100% - 16px);
     margin: 0 0 4px 16px;
   }
+}
 
+/* The foot's two buttons stay side by side: the line before them takes a row of its own. */
+@container (max-width: 640px) {
   html[data-shell="signature"] [data-vxs-auto="form"] [data-slot="summary"] {
     flex-basis: 100%;
   }
@@ -911,7 +914,8 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
 }
 
 /* Many sessions: the menu scrolls inside the window. */
-html[data-shell="signature"] [data-vxs-auto="menu"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-auto="menu"][data-vxs-auto] {
   max-height: min(420px, var(--kb-popper-content-available-height, 420px));
   overflow-y: auto;
   scrollbar-width: thin;

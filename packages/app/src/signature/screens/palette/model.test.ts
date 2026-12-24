@@ -49,7 +49,9 @@ const find = (query: string) => findCommands(rows, query, use).map((row) => row.
 describe("commands", () => {
   test("whatever “/” finds, ⌘K finds too, but for itself", () => {
     const words = new Set(
-      slash.flatMap((row) => `${row.trigger} ${row.alias ?? ""} ${row.title} ${row.description ?? ""}`.toLowerCase().split(/[^a-z]+/)),
+      slash.flatMap((row) =>
+        `${row.trigger} ${row.alias ?? ""} ${row.title} ${row.description ?? ""}`.toLowerCase().split(/[^a-z]+/),
+      ),
     )
     const missing = [...words].filter(Boolean).flatMap((word) => {
       const found = new Set(findCommands(rows, word, use).map((row) => row.slash?.id))
@@ -116,14 +118,28 @@ test("Settings: pages by name, then by subject, then their sections, each with i
     component: () => null,
     search: [{ section: "vxs.settings.github.schedules", keywords: ["cron"] }],
   }
-  const shown = settingsRows([github], { shown: (id) => id !== "spend", unbuilt: true })
-  const search = (query: string) => findSettings(shown, [github], query, t).map((row) => [row.title, row.crumb, row.rest])
+  const shown = settingsRows([github], (id) => id !== "spend")
+  const search = (query: string) =>
+    findSettings(shown, [github], query, t).map((row) => [row.title, row.crumb, row.rest])
   expect(search("cron")).toEqual([
-    [t("vxs.settings.github.schedules"), `Settings › ${t("vxs.settings.page.github")}`, "github/vxs.settings.github.schedules"],
+    [
+      t("vxs.settings.github.schedules"),
+      `Settings › ${t("vxs.settings.page.github")}`,
+      "github/vxs.settings.github.schedules",
+    ],
   ])
   expect(search("hotkeys")).toEqual([
     [t("vxs.settings.page.shortcuts"), `Settings › ${t("vxs.settings.group.workspace")}`, "shortcuts"],
   ])
+  // A page whose one section has its own name is listed once.
+  const shortcuts: SettingsPageDefinition = {
+    ...settingsEntry("shortcuts"),
+    component: () => null,
+    search: [{ section: "vxs.settings.page.shortcuts", keywords: ["hotkeys", "chords"] }],
+  }
+  const rests = (query: string) => findSettings(shown, [shortcuts], query, t).map((row) => row.rest)
+  expect(rests("hotkeys")).toEqual(["shortcuts"])
+  expect(rests("chords")).toEqual(["shortcuts/vxs.settings.page.shortcuts"])
   // A page this account does not have is not offered.
   expect(search("spend").some((row) => row[2] === "spend")).toBe(false)
 })

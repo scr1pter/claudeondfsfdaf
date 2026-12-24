@@ -2,14 +2,15 @@
 // engine, sharing, the person's own names and removals, and that nothing of it exists with the flag off.
 // Run: bunx playwright test e2e/signature/artifacts.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
-import scenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, STACK_ID } from "../tools/signature-scenarios/artifacts"
-import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, RESEARCH_ID, STACK_ID } from "../tools/signature-scenarios/artifacts"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
-type Options = Parameters<typeof scenario>[0] & { on?: boolean; kept?: boolean }
+type Options = Parameters<typeof scenario>[0] & { on?: boolean; kept?: boolean; events?: () => unknown[] }
 
 async function open(page: Page, options: Options = {}, routes?: () => Promise<unknown>) {
   const setup = scenario(options)
+  if (options.events) setup.mock.events = options.events
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -666,4 +667,384 @@ test("hostile files are listed and shown without holding up the window", async (
     expect(Date.now() - started).toBeLessThan(5_000)
     await pane(page).getByRole("button", { name: "Back to Artifacts" }).click()
   }
+})
+
+const badges = (page: Page) => page.locator('[data-vxs-part="pane-badge"]')
+const menuRow = async (page: Page) => {
+  await page.locator('[data-vxs-tool="panels"]').click()
+  return page.getByRole("menuitemradio", { name: /^Artifacts/ })
+}
+
+test("the count: this session's until the pane has asked once, then the repository's, also while it is closed", async ({
+  page,
+}) => {
+  const asked = watch(page, /\/artifact(?:\?|$)/)
+  await open(page)
+  const before = await menuRow(page)
+  await expect(before.getByRole("img", { name: "4 artifacts in this session" })).toHaveText("4")
+  expect(asked).toEqual([])
+  await before.click()
+  const tab = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: /^Artifacts/ })
+  await expect(tab.getByRole("img", { name: "7 artifacts", exact: true })).toHaveText("7")
+  await expect(rows(page)).toHaveCount(7)
+  // Neither the scope nor the filter changes what the tab counts.
+  await pane(page).getByRole("button", { name: "This session", exact: true }).click()
+  await expect(rows(page)).toHaveCount(4)
+  await expect(tab.getByRole("img", { name: "7 artifacts", exact: true })).toBeVisible()
+
+  await row(page, /^Screenshot: Before/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Delete…" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click()
+  await expect(tab.getByRole("img", { name: "6 artifacts" })).toBeVisible()
+
+  await page.getByRole("button", { name: "Close panel" }).click()
+  await expect(pane(page)).toHaveCount(0)
+  await expect((await menuRow(page)).getByRole("img", { name: "6 artifacts" })).toBeVisible()
+  // The tab, both menus and the pane share one list.
+  expect(asked).toHaveLength(1)
+})
+
+test("nothing made, no count", async ({ page }) => {
+  await open(page, { empty: true })
+  await openPane(page)
+  await expect(pane(page).getByText("Nothing to look at yet")).toBeVisible()
+  const item = await menuRow(page)
+  await expect(item).toBeVisible()
+  await expect(item.locator('[data-vxs-part="pane-badge"]')).toHaveCount(0)
+  await expect(badges(page).filter({ hasText: "0" })).toHaveCount(0)
+})
+
+test("the pane's key opens it and closes it, and the Panels menu names that key", async ({ page }) => {
+  await open(page)
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await expect(await menuRow(page)).toContainText(mac ? "⌥⌘4" : "Ctrl+Shift+4")
+  await page.keyboard.press("Escape")
+  const key = mac ? "Meta+Alt+4" : "Control+Shift+4"
+  await page.keyboard.press(key)
+  await expect(pane(page)).toBeVisible()
+  await page.keyboard.press(key)
+  await expect(pane(page)).toHaveCount(0)
+})
+
+test("on the full screen a report is the same page, and a citation goes to its source in its own session", async ({
+  page,
+}) => {
+  await open(page)
+  await toPlace(page)
+  await row(page, /^Report: What people ask/).click()
+  const article = pane(page).getByRole("article", { name: "What people ask about Codium" })
+  await expect(article.locator("ol > li")).toHaveCount(12)
+  await article.getByRole("button", { name: /^Citation 4:/ }).click()
+  await expect(page).toHaveURL(/\/session\/ses_codium_faq/)
+  const source = page
+    .locator('[data-vxs-research="sources"]')
+    .getByRole("button", { name: /^Codium questions, page 4/ })
+  await expect(source).toHaveAttribute("aria-expanded", "true")
+})
+
+const WORKTREE = "/tmp/worktrees/quiet-fern"
+
+/** The open repository has a worktree, whose own session made one file. */
+const withWorktree =
+  (page: Page, git = true) =>
+  async () => {
+    await page.route(/\/project(?:\?|$)/, (route) =>
+      ["fetch", "xhr"].includes(route.request().resourceType())
+        ? route.fulfill({
+            json: projects.map((item) => ({
+              // The engine gives every folder without git this one project, at the root of the disk.
+              id: git || item.id !== "proj_site" ? item.id : "global",
+              worktree: git || item.id !== "proj_site" ? item.directory : "/",
+              vcs: git ? "git" : undefined,
+              name: item.name,
+              time: { created: 1, updated: 1 },
+              sandboxes: git && item.id === "proj_site" ? [WORKTREE] : [],
+            })),
+          })
+        : route.fallback(),
+    )
+    await page.route(/\/session\/ses_other(?:\/message)?(?:\?|$)/, (route) =>
+      ["fetch", "xhr"].includes(route.request().resourceType())
+        ? route.fulfill({
+            json: route.request().url().includes("/message")
+              ? []
+              : {
+                  id: "ses_other",
+                  slug: "other",
+                  projectID: "proj_site",
+                  directory: WORKTREE,
+                  title: "Another",
+                  version: "1",
+                  time: { created: 1, updated: 1 },
+                },
+          })
+        : route.fallback(),
+    )
+    await page.route(/\/artifact(?:\?|$)/, (route) => {
+      const request = route.request()
+      const asked = decodeURIComponent(`${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`)
+      if (asked.includes(WORKTREE)) return route.fulfill({ json: OTHER })
+      if (asked.includes("vectordev.ai")) return route.fallback()
+      return route.fulfill({ json: { items: [], sessions: [], more: false } })
+    })
+  }
+
+const folderOf = (request: Request) =>
+  decodeURIComponent(
+    request.headers()["x-vector-directory"] ?? new URL(request.url()).searchParams.get("directory") ?? "",
+  )
+
+test("a worktree is asked for its artifacts and nothing else, and counted from its own sessions too", async ({
+  page,
+}) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    if (folderOf(request) === WORKTREE) asked.push(new URL(request.url()).pathname)
+  })
+  await open(page, {}, withWorktree(page))
+  asked.length = 0
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(8)
+  await page.waitForTimeout(1_000)
+  expect(asked).toEqual(["/artifact"])
+
+  await row(page, /^Document: other\.md/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Show in session" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_other/)
+  await expect(pane(page)).toHaveCount(0)
+  // The folder that was left still counts.
+  await expect((await menuRow(page)).getByRole("img", { name: "8 artifacts", exact: true })).toBeVisible()
+})
+
+test("a folder without git has no other folders: the root of the disk is never asked", async ({ page }) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    if (folderOf(request) === "/") asked.push(request.url())
+  })
+  await open(page, {}, withWorktree(page, false))
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(7)
+  await page.waitForTimeout(500)
+  expect(asked).toEqual([])
+})
+
+/** What the engine says of one session, in the directory it belongs to. */
+const says = (directory: string, sessionID: string, type: "busy" | "idle") => ({
+  directory,
+  payload: { type: "session.status", properties: { sessionID, status: { type } } },
+})
+
+test("a session of another repository that stops asks nothing here; one of this repository asks once", async ({
+  page,
+}) => {
+  const other = projects.find((item) => item.id !== "proj_site")!
+  const site = projects.find((item) => item.id === "proj_site")!
+  const known = (id: string, directory: string) => ({
+    directory,
+    payload: {
+      type: "session.created",
+      properties: {
+        sessionID: id,
+        info: { id, slug: id, title: id, directory, projectID: "x", version: "1", time: { created: 1, updated: 1 } },
+      },
+    },
+  })
+  const state = { events: [] as unknown[] }
+  const asked = watch(page, /\/artifact(?:\?|$)/)
+  await open(page, { events: () => state.events })
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(7)
+  const stops = async (id: string, directory: string) => {
+    state.events = [known(id, directory), says(directory, id, "busy")]
+    await page.waitForTimeout(2_000)
+    asked.length = 0
+    state.events = [says(directory, id, "idle")]
+    await page.waitForTimeout(3_000)
+    return asked.length
+  }
+  expect(await stops("ses_away", other.directory)).toBe(0)
+  expect(await stops("ses_near", site.directory)).toBe(1)
+})
+
+test("a report that could not be read is read again when it has a new version", async ({ page }) => {
+  const site = projects.find((item) => item.id === "proj_site")!
+  const state = { broken: true, events: [] as unknown[] }
+  await open(page, { events: () => state.events }, async () => {
+    await page.route(/\/memory\/research\/run_[^/]+(?:\?|$)/, (route) =>
+      state.broken ? route.fulfill({ status: 500, json: {} }) : route.fallback(),
+    )
+    await page.route(/\/artifact(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          sessions: [{ id: "ses_other", title: "Another", updated: 1 }],
+          more: false,
+          items: [
+            {
+              id: `report:${RESEARCH_ID}`,
+              kind: "report",
+              title: "What people ask about Codium",
+              sessionID: "ses_other",
+              messageID: "msg_1",
+              partID: "prt_1",
+              created: 1,
+              updated: state.broken ? 1 : 2,
+              source: { type: "report", runID: RESEARCH_ID },
+            },
+          ],
+        },
+      }),
+    )
+  })
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  await expect(pane(page).getByRole("button", { name: "Try again" })).toBeVisible()
+  state.events = [says(site.directory, STACK_ID, "busy")]
+  await page.waitForTimeout(2_000)
+  state.broken = false
+  state.events = [says(site.directory, STACK_ID, "idle")]
+  await expect(pane(page).getByRole("article", { name: "What people ask about Codium" })).toBeVisible()
+})
+
+test("what a worktree's sessions made is listed with its repository's, on the full screen and in the pane", async ({
+  page,
+}) => {
+  await open(page, {}, withWorktree(page))
+  await openPane(page)
+  const other = row(page, /^Document: other\.md/)
+  await expect(other).toBeVisible()
+  await expect(rows(page)).toHaveCount(8)
+  const tab = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: /^Artifacts/ })
+  await expect(tab.getByRole("img", { name: "8 artifacts" })).toBeVisible()
+  await pane(page).getByRole("button", { name: "This session", exact: true }).click()
+  await expect(rows(page)).toHaveCount(4)
+  await pane(page).getByRole("button", { name: "This repository", exact: true }).click()
+  // Its file is in the worktree, so it opens in the session that made it.
+  await other.click()
+  await pane(page).getByRole("button", { name: "Open", exact: true }).click()
+  await expect(page).toHaveURL(/\/session\/ses_other/)
+
+  await toPlace(page)
+  await expect(pane(page).locator('[data-part="project"]')).toHaveText(["vectordev.ai"])
+  await expect(other).toBeVisible()
+  await pane(page).getByRole("button", { name: "Repository: All repositories" }).click()
+  await page.getByRole("menuitemradio", { name: "vectordev.ai" }).click()
+  await expect(page).toHaveURL(/\/place\/artifacts\/.+/)
+  await expect(rows(page)).toHaveCount(8)
+})
+
+test("a report that arrives late goes into the box of the session it was added in", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  await open(page, {}, () =>
+    page.route(/\/memory\/research\/[^/]+\/export/, async (route) => {
+      await held.promise
+      await route.fulfill({ contentType: "text/markdown", body: "# Report" })
+    }),
+  )
+  // The other session has been open before, so little of the page is made anew on the way to it.
+  const other = page.getByRole("button", { name: /^Check the Codium page at tablet width, / }).first()
+  await other.click()
+  await expect(page).toHaveURL(/ses_codium_tablet/)
+  await page.goBack()
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  const asked = page.waitForRequest(/\/export/)
+  await page.getByRole("menuitem", { name: "Add to chat" }).click()
+  await asked
+  const first = page.url()
+  await other.click()
+  await expect(page).toHaveURL(/ses_codium_tablet/)
+  const arrived = page.waitForResponse(/\/export/)
+  held.resolve()
+  await arrived
+  const dock = page.locator('[data-component="session-prompt-dock"]')
+  await expect(dock).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(dock.getByText("what-people-ask-about-codium.md", { exact: true })).toHaveCount(0)
+  await page.goBack()
+  await expect(page).toHaveURL(first)
+  await expect(dock.getByText("what-people-ask-about-codium.md", { exact: true })).toBeVisible()
+})
+
+test("a report forgotten elsewhere says so", async ({ page }) => {
+  await open(page, {}, () =>
+    page.route(/\/memory\/research\/run_[^/]+(?:\?|$)/, (route) =>
+      route.fulfill({ status: 400, json: { name: "MemoryError", data: { code: "not-found", message: "gone" } } }),
+    ),
+  )
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  await expect(pane(page).getByText(/forg[eo]t|no longer/i)).toBeVisible()
+  await expect(pane(page).getByRole("button", { name: "Try again" })).toHaveCount(0)
+})
+
+test("what listens to the whole document sees that a citation is already taken care of", async ({ page }) => {
+  await open(page)
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  // The desktop app's own listener opens every link that nobody took (renderer/index.tsx).
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => (document.title = `taken: ${event.defaultPrevented}`))
+  })
+  await pane(page)
+    .getByRole("article")
+    .getByRole("button", { name: /^Citation 4:/ })
+    .click()
+  await expect(page).toHaveTitle("taken: true")
+})
+
+test("the full screen closes with the button and with Escape, and the focus goes back to its row", async ({ page }) => {
+  await open(page)
+  const from = page.url()
+  const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Artifacts" })
+  const close = page.getByRole("button", { name: "Close artifacts", exact: true })
+  // The pane beside the chat has none, as on the board.
+  await openPane(page)
+  await expect(close).toHaveCount(0)
+  await page.getByRole("button", { name: "Close panel" }).click()
+
+  for (const leave of [() => close.click(), () => page.keyboard.press("Escape")]) {
+    await toPlace(page)
+    await expect(close).toHaveAttribute("title", "Close artifacts  Esc")
+    await leave()
+    await expect(pane(page)).toHaveCount(0)
+    await expect(page).toHaveURL(from)
+    await expect(verb).toBeFocused()
+  }
+
+  // A picked repository is a step of its own for Back, not for Close. A menu and the search take Escape first.
+  await toPlace(page)
+  const project = pane(page).getByRole("button", { name: /^Repository: / })
+  await project.click()
+  await page.getByRole("menuitemradio", { name: "vectordev.ai" }).click()
+  await expect(page).toHaveURL(/\/place\/artifacts\/.+/)
+  await project.click()
+  await expect(page.getByRole("menuitemradio").first()).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menuitemradio")).toHaveCount(0)
+  await pane(page).getByRole("button", { name: "Filter artifacts" }).click()
+  const field = pane(page).getByRole("textbox", { name: "Filter artifacts" })
+  await field.fill("tablet")
+  await page.keyboard.press("Escape")
+  await expect(field).toHaveValue("")
+  await page.keyboard.press("Escape")
+  await expect(field).toHaveCount(0)
+  await expect(close).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(pane(page)).toHaveCount(0)
+  await expect(page).toHaveURL(from)
+})
+
+test("in a narrow window Escape leaves the open preview before the full screen", async ({ page }) => {
+  await open(page)
+  await toPlace(page)
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await row(page, /^Page: Plan cards/).click()
+  await expect(pane(page).getByRole("button", { name: "Back to Artifacts" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(row(page, /^Page: Plan cards/)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(pane(page)).toHaveCount(0)
 })

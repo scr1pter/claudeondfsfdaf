@@ -216,6 +216,28 @@ describe("the model picker's Not zero data retention group", () => {
   })
 })
 
+describe("a refusal code this app does not know, from a newer engine", () => {
+  // As it comes over the wire: the types only list the codes this app was built with.
+  const newer = (refusal: string): ZdrModel =>
+    JSON.parse(JSON.stringify({ providerID: "acme", modelID: "one", name: "One", status: "not-available", refusal }))
+
+  test("the model stays refused, in plain words", () => {
+    expect(pickerRows(status({ models: [newer("new-code")] }))).toEqual([
+      { key: "acme/one", providerID: "acme", modelID: "one", name: "One", short: "Not available", agreement: false },
+    ])
+    expect(providerRows(status({ models: [newer("new-code")] }), (id) => id)).toMatchObject([
+      { id: "acme", tag: "not-available", agreement: false },
+    ])
+    expect(refusalOf(status({ models: [newer("new-code")] }), false, { providerID: "acme", modelID: "one" })).toBe(
+      "Not sent: zero data retention is on, and Vector can't confirm this model keeps nothing. Nothing left this computer. Pick a model marked Ready.",
+    )
+  })
+
+  test("a code named like an object's own method is no known code either", () => {
+    expect(pickerRows(status({ models: [newer("toString")] }))[0]?.short).toBe("Not available")
+  })
+})
+
 describe("the agreement dialog", () => {
   test("says what to check for each provider and pre-fills who processes the data", () => {
     const anthropic = agreementForm("anthropic", "Anthropic")

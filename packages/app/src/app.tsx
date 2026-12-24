@@ -32,6 +32,7 @@ import {
   onMount,
   type ParentProps,
   Show,
+  untrack,
 } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { CommandProvider, useCommand, type CommandOption } from "@/context/command"
@@ -58,7 +59,7 @@ import { SettingsProvider, useSettings } from "@/context/settings"
 import { TabsProvider, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
 import { WslServersProvider } from "@/wsl/context"
-import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
+import DirectoryLayout, { AddressDirectory, DirectoryDataProvider } from "@/pages/directory-layout"
 import LegacyLayout from "@/pages/layout"
 import NewLayout from "@/pages/layout-new"
 import { ErrorPage } from "./pages/error"
@@ -78,50 +79,33 @@ import { NewHome } from "@/pages/home"
 import { CloudHome } from "@/features/cloud/cloud-home"
 import { FollowupQueueProvider } from "@/features/followup/followup-queue"
 import { SignatureRootAttribute, useSignature } from "@/signature/flag"
+import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureStores } from "@/signature/frame/stores"
 import { SignatureWindowMaterial } from "@/signature/frame/window-material"
 import { SignatureHome } from "@/signature/session/home"
 import { PlaceOutlet } from "@/signature/places/outlet"
+import { StartupLaunch } from "@/signature/screens/startup/launch"
+import { StartupUnreachable } from "@/signature/screens/startup/unreachable"
+import { safely, startupSignature } from "@/signature/screens/startup/startup-model"
 
 const NewSession = lazy(() => import("@/pages/new-session"))
 
-const SessionRoute = () => {
-  const settings = useSettings()
-  const params = useParams()
-  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
-  const sdk = useSDK()
-  const server = useServer()
-  const tabs = useTabs()
+const TargetSessionRoute = () => (
+  <RouteStage>
+    <TargetSession />
+  </RouteStage>
+)
 
-  if (params.id && settings.general.newLayoutDesigns()) {
-    const sessionID = params.id
-    return (
-      <Show when={tabs.ready()}>
-        {(_) => {
-          const persisted = tabs.store.filter((item) => item.type === "session")
-          return <Navigate href={sessionHref(legacySessionServer(persisted, sessionID, server.key), sessionID)} />
-        }}
-      </Show>
-    )
-  }
-
-  // When the new layout is enabled, the legacy new-session route (/:dir/session with no id)
-  // is replaced by a draft at /new-session?draftId=…
-  createEffect(() => {
-    if (!settings.general.newLayoutDesigns()) return
-    if (params.id || search.draftId) return
-    if (!tabs.ready() || !sdk().directory) return
-    tabs.newDraft({ server: server.key, directory: sdk().directory }, search.prompt)
-  })
-
-  return <SessionPage />
-}
-
-const TargetSessionRoute = () => {
+function TargetSession() {
   const params = useParams<{ serverKey: string; id: string }>()
   const global = useGlobal()
   const language = useLanguage()
   const conn = createMemo(() => resolveRouteServer(global.servers.list(), requireServerKey(params.serverKey)))
+  // The key, not the connection: a new password or name for the server leaves the open chat alone.
+  const key = createMemo(() => {
+    const target = conn()
+    return target && ServerConnection.key(target)
+  })
 
   return (
     // Owns the server-identity remount. Session changes must NOT remount this
@@ -129,7 +113,7 @@ const TargetSessionRoute = () => {
     // re-resolves reactively instead); both rely on this key for server changes.
     // A link to a server that is not in the user's list never connects to it; it says so instead.
     <Show
-      when={conn()}
+      when={key()}
       keyed
       fallback={
         <div class="flex h-full items-center justify-center p-6 text-center text-14-regular text-text-weak">
@@ -137,13 +121,11 @@ const TargetSessionRoute = () => {
         </div>
       }
     >
-      {(target) => (
-        <ServerSDKProvider server={() => target}>
-          <ServerSyncProvider server={() => target}>
-            <TargetSessionRouteContent />
-          </ServerSyncProvider>
-        </ServerSDKProvider>
-      )}
+      <ServerSDKProvider server={conn}>
+        <ServerSyncProvider server={conn}>
+          <TargetSessionRouteContent />
+        </ServerSyncProvider>
+      </ServerSDKProvider>
     </Show>
   )
 }
@@ -169,7 +151,13 @@ function LegacyServerLayout(props: ParentProps) {
   )
 }
 
-function DraftRoute() {
+const DraftRoute = () => (
+  <RouteStage>
+    <DraftPage />
+  </RouteStage>
+)
+
+function DraftPage() {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
   const signature = useSignature()
@@ -196,19 +184,21 @@ function ResolvedDraftRoute(props: { draft: DraftTab }) {
 
   return (
     <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
-      <ServerSDKProvider server={conn}>
-        <ServerSyncProvider server={conn}>
-          <DraftServerScopedProviders directory={directory}>
-            <SDKProvider directory={directory}>
-              <DirectoryDataProvider directory={directory} server={serverKey}>
-                <DraftProviders>
-                  <NewSession />
-                </DraftProviders>
-              </DirectoryDataProvider>
-            </SDKProvider>
-          </DraftServerScopedProviders>
-        </ServerSyncProvider>
-      </ServerSDKProvider>
+      <RouteStage>
+        <ServerSDKProvider server={conn}>
+          <ServerSyncProvider server={conn}>
+            <DraftServerScopedProviders directory={directory}>
+              <SDKProvider directory={directory}>
+                <DirectoryDataProvider directory={directory} server={serverKey}>
+                  <DraftProviders>
+                    <NewSession />
+                  </DraftProviders>
+                </DirectoryDataProvider>
+              </SDKProvider>
+            </DraftServerScopedProviders>
+          </ServerSyncProvider>
+        </ServerSDKProvider>
+      </RouteStage>
     </Show>
   )
 }
@@ -592,6 +582,7 @@ function NewAppLayout(props: ParentProps) {
       <ServerScopedProviders>
         <NewLayout>{props.children}</NewLayout>
         <LaunchReadyProbe />
+        <ComputerSetupRequests />
       </ServerScopedProviders>
     </SelectedServerProviders>
   )
@@ -633,24 +624,33 @@ function ComputerMotionMirror() {
 }
 
 // A banner button or a notification opens its fix in Vector's own window; a run it belongs to waits for the person.
+// It stands with the layout: a dialog lives under whoever opens it, and the pages of Settings need the router, the
+// commands and the server's contexts.
+// Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
+const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
 function ComputerSetupRequests() {
   const computer = usePlatform().computer
   if (!computer?.supported) return null
   const dialog = useDialog()
   const language = useLanguage()
-  const openShortcut = () => void openComputerShortcut(dialog)
+  const openShortcut = () => openComputerShortcut(dialog)
+  setupNotice.open = openShortcut
   onCleanup(
-    listenForSetup(computer, {
-      checkInput: () => void openComputerInputCheck(dialog, computer),
-      openShortcut,
-      shortcutTaken: () =>
-        showToast({
-          title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
-          description: language.t("computer.stopShortcut.taken"),
-          persistent: true,
-          actions: [{ label: language.t("computer.action.changeShortcut"), onClick: openShortcut }],
-        }),
-    }),
+    listenForSetup(
+      computer,
+      {
+        checkInput: () => void openComputerInputCheck(dialog, computer),
+        openShortcut,
+        shortcutTaken: () =>
+          showToast({
+            title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
+            description: language.t("computer.stopShortcut.taken"),
+            persistent: true,
+            actions: [{ label: language.t("computer.action.changeShortcut"), onClick: () => setupNotice.open?.() }],
+          }),
+      },
+      setupNotice,
+    ),
   )
   return null
 }
@@ -685,7 +685,9 @@ export function AppBaseProviders(props: ParentProps<{ locale?: Locale }>) {
                 // Hand the window to the error page first, so the launch glass
                 // can never cover it, even if rendering the page throws.
                 yieldLaunchScreen("error")
-                Sentry.captureException(error)
+                // Reporting an error that throws when it is read throws too, and then there would be no error page.
+                if (startupSignature()) safely(() => Sentry.captureException(error), undefined)
+                if (!startupSignature()) Sentry.captureException(error)
                 return <ErrorPage error={error} />
               }}
             >
@@ -709,6 +711,10 @@ export function AppBaseProviders(props: ParentProps<{ locale?: Locale }>) {
 function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean }>) {
   const server = useServer()
   const checkServerHealth = useCheckServerHealth()
+  const signature = useSignature()
+  // Signature only: a server was picked on the unreachable screen and has not answered yet.
+  const [switching, setSwitching] = createSignal(false)
+  const [picked, setPicked] = createSignal(false)
 
   const [checkMode, setCheckMode] = createSignal<"blocking" | "background">("blocking")
 
@@ -736,28 +742,48 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean }>) {
     () => checkMode() === "blocking" && ["unresolved", "pending"].includes(startupHealthCheck.state),
   )
 
+  const retry = () => {
+    if (checkMode() === "background") void healthCheckActions.refetch()
+  }
+  const select = (key: ServerConnection.Key) => {
+    setCheckMode("blocking")
+    server.setActive(key)
+    return healthCheckActions.refetch()
+  }
+
   return (
     <Show
-      when={!checking()}
+      when={!checking() && !switching()}
       fallback={
-        <div class="h-dvh w-screen flex flex-col items-center justify-center bg-background-base">
-          <Splash class="w-16 h-20 opacity-50 animate-pulse" />
-        </div>
+        <Show
+          when={signature()}
+          fallback={
+            <div class="h-dvh w-screen flex flex-col items-center justify-center bg-background-base">
+              <Splash class="w-16 h-20 opacity-50 animate-pulse" />
+            </div>
+          }
+        >
+          <StartupLaunch />
+        </Show>
       }
     >
       <Show
         when={startupHealthCheck.latest}
         fallback={
-          <ConnectionError
-            onRetry={() => {
-              if (checkMode() === "background") void healthCheckActions.refetch()
-            }}
-            onServerSelected={(key) => {
-              setCheckMode("blocking")
-              server.setActive(key)
-              void healthCheckActions.refetch()
-            }}
-          />
+          <Show
+            when={signature()}
+            fallback={<ConnectionError onRetry={retry} onServerSelected={(key) => void select(key)} />}
+          >
+            <StartupUnreachable
+              returned={picked()}
+              onRetry={retry}
+              onServerSelected={(key) => {
+                setSwitching(true)
+                setPicked(true)
+                void Promise.resolve(select(key)).finally(() => setSwitching(false))
+              }}
+            />
+          </Show>
         }
       >
         {/* The startup check passed; after that, the desktop says when its engine stops. */}
@@ -879,7 +905,6 @@ export function AppInterface(props: {
           <SignatureWindowMaterial />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
-          <ComputerSetupRequests />
           <ConnectionGate disableHealthCheck={props.disableHealthCheck}>
             <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
               <Dynamic
@@ -915,24 +940,43 @@ function Routes() {
 
   return (
     <>
+      {/* The old layout's addresses, which today's links and notifications still use. They come first and redirect by
+          themselves: under LegacyServerLayout the redirect built that whole layout and threw it away again. */}
+      <Show when={settings.general.newLayoutDesigns()}>
+        <Route path="/:dir/session/:id" component={LegacyTargetSessionRoute} />
+        <Route path={["/:dir", "/:dir/session"]} component={LegacyNewSessionRoute} />
+      </Show>
       <Route component={LegacyServerLayout}>
         <Route path="/:dir" component={DirectoryLayout}>
           <Route path="/" component={() => <Navigate href="session" />} />
-          <Route path="/session/:id?" component={SessionRoute} />
+          <Route path="/session/:id?" component={SessionPage} />
         </Route>
       </Route>
       <Show when={settings.general.newLayoutDesigns()}>
         <Route path="/" component={HomeRoute} />
-        <Route path="/place/:id/*rest" component={PlaceOutlet} />
+        <Route
+          path="/place/:id/*rest"
+          component={() => (
+            <RouteStage>
+              <PlaceOutlet />
+            </RouteStage>
+          )}
+        />
         <Route path="/code" component={() => <Navigate href="/" />} />
         <Route path="/work" component={() => <Navigate href="/" />} />
-        <Route path="/cloud" component={CloudHome} />
+        <Route
+          path="/cloud"
+          component={() => (
+            <RouteStage>
+              <CloudHome />
+            </RouteStage>
+          )}
+        />
         <Route path="/canvas" component={() => <Navigate href="/" />} />
         <Route path="/parallel-workspaces" component={() => null} />
         <Route path="/parallel-workspaces/swarm/:swarmId" component={() => null} />
         <Route path="/parallel-workspaces/:workspaceId" component={() => null} />
         <Route path="/parallel-workspaces/:workspaceId/server/:serverKey/session/:id" component={TargetSessionRoute} />
-        <Route path="/:dir/session/:id" component={LegacyTargetSessionRoute} />
       </Show>
       <Route path="/new-session" component={DraftRoute} />
       <Route path="/server/:serverKey/session/:id" component={TargetSessionRoute} />
@@ -946,28 +990,50 @@ function HomeRoute() {
   const signature = useSignature()
   return (
     <Show when={signature()} fallback={<NewHome />}>
-      <SignatureHome />
+      <RouteStage>
+        <SignatureHome />
+      </RouteStage>
     </Show>
   )
 }
 
 function LegacyTargetSessionRoute() {
+  const global = useGlobal()
   const server = useServer()
   const tabs = useTabs()
   const params = useParams<{ id: string }>()
+  // A stored tab may still name a server that has left the list: the tabs are cleaned up only after they are read.
+  const open = () =>
+    tabs.store
+      .filter((item) => item.type === "session")
+      .filter((item) => resolveRouteServer(global.servers.list(), item.server))
 
   return (
-    <Show when={tabs.ready()}>
-      <Navigate
-        href={sessionHref(
-          legacySessionServer(
-            tabs.store.filter((item) => item.type === "session"),
-            params.id,
-            server.key,
-          ),
-          params.id,
-        )}
-      />
-    </Show>
+    <AddressDirectory>
+      {() => (
+        <Show when={tabs.ready()}>
+          <Navigate href={sessionHref(legacySessionServer(open(), params.id, server.key), params.id)} />
+        </Show>
+      )}
+    </AddressDirectory>
+  )
+}
+
+// `/:dir/session` without a session is a new session's draft: /new-session?draftId=…
+function LegacyNewSessionRoute() {
+  const server = useServer()
+  const tabs = useTabs()
+  const [search] = useSearchParams<{ prompt?: string }>()
+
+  return (
+    <AddressDirectory>
+      {(directory) => {
+        createEffect(() => {
+          if (!tabs.ready()) return
+          untrack(() => tabs.newDraft({ server: server.key, directory }, search.prompt, { replace: true }))
+        })
+        return null
+      }}
+    </AddressDirectory>
   )
 }
