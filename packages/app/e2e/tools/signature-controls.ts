@@ -394,6 +394,8 @@ export function pageProbe() {
     if (element instanceof HTMLElement && element.isContentEditable && !element.parentElement?.isContentEditable)
       return "textbox"
     if ([document.documentElement, document.body].includes(element as HTMLElement) || element.matches(LAYER)) return ""
+    // A message such as a toast hears the pointer to be swiped away. It is for a click only with the pointing hand.
+    if (["status", "alert"].includes(given ?? "") && getComputedStyle(element).cursor !== "pointer") return ""
     if (hears(element, CLICKS)) return resizes() ? "separator" : "clickable"
     // No handler of its own, but the pointing hand starts here: a handler further out may be meant for it.
     const parent = element.parentElement
