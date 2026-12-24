@@ -240,6 +240,33 @@ test("share: a removed copy stays gone, also when the answer it ended at has gro
   await expect(link).toHaveCount(0)
 })
 
+test("share: a link removed while its transcript is still being read stays gone", async ({ page }) => {
+  await open(page)
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  const create = share.getByRole("button", { name: "Create public copy" })
+  await create.click()
+  await share.getByRole("checkbox", { name: /^Include future updates/ }).check()
+  await share.getByRole("checkbox", { name: "I have reviewed the included content and want to make it public" }).check()
+  await create.click()
+  const link = share.locator("[data-public-share-url]")
+  await expect(link).toHaveValue(SHARE_URL)
+
+  const slow = Promise.withResolvers<void>()
+  const seen = page.waitForResponse((response) => /\/session\/ses_warn(?:\?|$)/.test(response.url()))
+  await page.route(/\/share\/preview(?:\?|$)/, async (route) => {
+    await slow.promise
+    return route.fallback()
+  })
+  await share.getByRole("button", { name: "Show included transcript" }).click()
+  await seen
+  await share.getByRole("button", { name: "Remove public copy" }).click()
+  await expect(link).toHaveCount(0)
+  slow.resolve()
+  await expect(create).toBeEnabled()
+  await expect(link).toHaveCount(0)
+})
+
 test("share: an undo while the dialog is open never leaves its messages in the copy", async ({ page }) => {
   const live: { undo?: (id: string) => void } = {}
   await open(page, { live })
@@ -364,6 +391,22 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
   await page.waitForTimeout(600)
   await page.keyboard.press("Enter")
   await expect(page.getByRole("menu")).toBeVisible()
+})
+
+test("an Enter works at once after a dialog that Escape closed, also when Enter was used in it", async ({ page }) => {
+  await open(page)
+  await pick(page, "Share publicly…")
+  // What takes the focus gets an Enter in the same moment.
+  await trigger(page).evaluate((button) => {
+    button.setAttribute("data-next", "dropped")
+    button.addEventListener("keydown", () => button.setAttribute("data-next", "through"))
+    button.addEventListener("focus", () =>
+      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+    )
+  })
+  await dialog(page, "share").getByRole("radio", { name: "Whole session" }).press("Enter")
+  await page.keyboard.press("Escape")
+  await expect(trigger(page)).toHaveAttribute("data-next", "through")
 })
 
 test("share: the menu leaves out what an undo took back and says where older messages are", async ({ page }) => {

@@ -39,8 +39,9 @@ export function keepFocus(panel: HTMLElement) {
 /**
  * A dialog is answered once. An Enter held down does not press the next question, nor the button that takes the place of
  * the one pressed; in a text area it writes lines. And the panel is on the page until it has faded out: a second press
- * does nothing then. It still lands on the panel, so it does not reach the chat behind it. A second Enter goes where the
- * focus went, and the message box would send what is in it: until a moment after the panel is gone it does nothing.
+ * does nothing then. It still lands on the panel, so it does not reach the chat behind it. A second Enter right after
+ * the one that closed the dialog goes where the focus went, and the message box would send what is in it: until a
+ * moment after the panel is gone it does nothing. After any other press Enter works at once.
  */
 function answerOnce(panel: HTMLElement, isOpen: () => boolean) {
   const drop = (event: Event) => {
@@ -59,13 +60,17 @@ function answerOnce(panel: HTMLElement, isOpen: () => boolean) {
       { capture: true },
     )
   let entered = false
-  const second = (event: KeyboardEvent) => {
-    if (event.key !== "Enter") return
-    if (!isOpen()) return entered ? drop(event) : undefined
-    entered = true
+  const press = (event: Event) => {
+    const enter = event instanceof KeyboardEvent && event.key === "Enter"
+    if (enter && entered && !isOpen()) return drop(event)
+    entered = enter
   }
-  window.addEventListener("keydown", second, true)
-  onCleanup(() => setTimeout(() => window.removeEventListener("keydown", second, true), 300))
+  for (const name of ["keydown", "pointerdown"]) window.addEventListener(name, press, true)
+  onCleanup(() =>
+    setTimeout(() => {
+      for (const name of ["keydown", "pointerdown"]) window.removeEventListener(name, press, true)
+    }, 300),
+  )
 }
 
 export function SessionDialog(

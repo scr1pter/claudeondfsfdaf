@@ -40,14 +40,7 @@ const search = (page: Page) => models(page).getByRole("textbox", { name: "Search
 const active = (page: Page) => models(page).locator("[data-option-key][data-active]")
 const lane = (page: Page, name: string) => race(page).getByRole("button", { name: new RegExp(`^${name}: `) })
 
-/**
- * For 300 ms after a dialog in which Enter was pressed is gone, the window takes no Enter (answerOnce in
- * session-dialogs/frame.tsx). A timer of the page that starts later ends later, however slow the machine is.
- */
-const afterDialog = (page: Page) => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 350)))
-
 async function slash(page: Page, text: string) {
-  await afterDialog(page)
   await composer(page).click()
   await composer(page).fill(text)
   await page.keyboard.press("Enter")
@@ -743,7 +736,9 @@ test("the close buttons, Back and Show tasks work from the mouse and the keyboar
   await expect(submit(page)).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(workflow(page)).toHaveCount(0)
-  await afterDialog(page)
+  // The Enter that closed the dialog is not followed by a second one for a moment (answerOnce in
+  // session-dialogs/frame.tsx). A timer of the page that starts later ends later, however slow the machine is.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 350)))
   await page.getByRole("button", { name: "Show tasks" }).press("Enter")
   await expect(page.locator("[data-vector-bg-tasks-launch]")).toHaveAttribute("aria-expanded", "true")
 
