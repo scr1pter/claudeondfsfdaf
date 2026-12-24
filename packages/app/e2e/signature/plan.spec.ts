@@ -420,7 +420,7 @@ test("drafting: the title, the goal and each step come one by one, and what is d
 
 for (const end of ["stopped", "failed"] as const) {
   test(`drafting: a draft that is ${end} leaves nothing of it in the pane`, async ({ page }) => {
-    const events: unknown[] = [draftEvent({ title: "Warn early", steps: PLAN.steps.slice(0, 2) })]
+    const events: unknown[] = []
     const directory = { value: "" }
     await open(page, {
       state: "drafting",
@@ -430,6 +430,9 @@ for (const end of ["stopped", "failed"] as const) {
         mock.eventRetry = 100
       },
     })
+    // Sent once the conversation is here: a piece that comes before it is only made up for by the next one.
+    await expect(pane(page).getByRole("img", { name: "Vector is still writing this step" })).toHaveCount(2)
+    events.push(draftEvent({ title: "Warn early", steps: PLAN.steps.slice(0, 2) }))
     await expect(pane(page)).toContainText("Add an evidence state to each finding")
     const push = (type: string, properties: Record<string, unknown>) =>
       events.push({ directory: directory.value, payload: { type, properties: { sessionID: WARN_ID, ...properties } } })
