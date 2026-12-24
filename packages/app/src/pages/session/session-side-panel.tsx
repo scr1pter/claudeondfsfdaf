@@ -2810,12 +2810,12 @@ export function CodespaceWorkbench(props: {
   })
 
   let agentTimelineRef: HTMLDivElement | undefined
-  // A message is drawn at its full height only after the scroll below, so its end is kept in view as it grows, until the
-  // user scrolls up.
-  let atEnd = true
-  let agentTop = 0
+  // A message is drawn at its full height only after the scroll below, so for a moment after the pane opens its end is
+  // kept in view as it grows. The user's first touch ends that.
+  let opening = false
+  const settled = () => (opening = false)
   const agentMessages = new ResizeObserver(() => {
-    if (atEnd && agentTimelineRef) agentTimelineRef.scrollTop = agentTimelineRef.scrollHeight
+    if (opening && agentTimelineRef) agentTimelineRef.scrollTop = agentTimelineRef.scrollHeight
   })
   onCleanup(() => agentMessages.disconnect())
   createEffect(() => {
@@ -3520,14 +3520,14 @@ export function CodespaceWorkbench(props: {
                                 </header>
 
                                 <div
-                                  ref={(element) => (agentTimelineRef = element)}
-                                  onScroll={(event) => {
-                                    const box = event.currentTarget
-                                    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40
-                                    // Only a scroll up leaves the end: text can grow before this event arrives.
-                                    if (near || box.scrollTop < agentTop) atEnd = near
-                                    agentTop = box.scrollTop
+                                  ref={(element) => {
+                                    agentTimelineRef = element
+                                    opening = true
+                                    setTimeout(settled, 3_000)
                                   }}
+                                  onPointerDown={settled}
+                                  onWheel={settled}
+                                  onKeyDown={settled}
                                   class="vector-editor-agent-timeline flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
                                 >
                                   <Show when={editorMessages().length === 0}>

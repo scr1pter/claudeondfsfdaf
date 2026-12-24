@@ -95,8 +95,11 @@ import { WorkflowPart, worktreeChip } from "./workflow-part"
 async function writeClipboard(text: string): Promise<boolean> {
   const body = typeof document === "undefined" ? undefined : document.body
   if (body) {
-    // The text field takes the focus, so it goes back to the button that was pressed.
+    // The text field takes the focus and the selection, so both go back to where they were: the button that was
+    // pressed, or the caret in the message box.
     const focused = document.activeElement
+    const selection = document.getSelection()
+    const ranges = Array.from({ length: selection?.rangeCount ?? 0 }, (_, index) => selection!.getRangeAt(index))
     const textarea = document.createElement("textarea")
     textarea.value = text
     textarea.setAttribute("readonly", "")
@@ -108,6 +111,8 @@ async function writeClipboard(text: string): Promise<boolean> {
     const copied = document.execCommand("copy")
     body.removeChild(textarea)
     if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+    selection?.removeAllRanges()
+    ranges.forEach((range) => selection?.addRange(range))
     if (copied) return true
   }
 
