@@ -281,12 +281,12 @@ export const layer = Layer.effect(
           // A retired conversation is being deleted; do not append after its deletion barrier.
           if (!retired.has(task.input.rootSessionID))
             yield* Effect.gen(function* () {
-              if (wasStopped)
+              if (wasStopped && task.stopCode)
                 yield* log.append({
                   rootSessionID: task.input.rootSessionID,
                   call: "control",
                   decision: "stop",
-                  code: task.stopCode ?? "stopped",
+                  code: task.stopCode,
                   ...(task.stopPhase ? { target: task.stopPhase } : {}),
                 })
               yield* log.append({ rootSessionID: task.input.rootSessionID, call: "control", decision: "release" })

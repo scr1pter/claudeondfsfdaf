@@ -2840,6 +2840,8 @@ for (const halted of [false, true])
         const release = bridge.calls().find((call) => call.body.command === "release")?.body
         expect(release).toBeDefined()
         expect(release && "stopped" in release).toBe(halted)
+        const log = yield* readComputerLog(sessionID)
+        expect(log.records.some((entry) => entry.decision === "stop")).toBe(halted)
       }),
     ),
   )
