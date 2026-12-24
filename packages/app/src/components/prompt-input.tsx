@@ -113,7 +113,7 @@ import {
 } from "./prompt-input/chip-state"
 import { useSignature } from "@/signature/flag"
 import { openDoor } from "@/signature/frame/doors"
-import { sessionPermissionRequest } from "@/pages/session/composer/session-request-tree"
+import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { SignatureComposerBox } from "@/signature/composer/box"
 import {
   SignatureAttachments,
@@ -122,6 +122,7 @@ import {
   SignatureResearchChips,
 } from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
+import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
 import { same } from "@/components/prompt-input/submission-state"
@@ -386,16 +387,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // The cloud computer (WP A56): "Run on my cloud computer" and the bar that says Vector is using it.
   const cloudComputer = useHostedComputer(() => props.controls.session.id)
   const signature = useSignature()
-  // Signature keeps the box on screen while a permission ask waits for its answer. A message sent then joins the
-  // queue behind that answer, as it does under a computer ask, instead of steering a turn that cannot take it.
+  // Signature keeps the box on screen while a permission ask or a question waits for its answer. A message sent then
+  // joins the queue behind that answer, as it does under a computer ask, instead of steering a turn that cannot take it.
   const asking = () =>
     signature() &&
-    !!sessionPermissionRequest(
+    (!!sessionPermissionRequest(
       sync().data.session,
       sync().data.permission,
       props.controls.session.id,
       (item) => !permission.autoResponds(item, sdk().directory),
-    )
+    ) ||
+      !!sessionQuestionRequest(sync().data.session, sync().data.question, props.controls.session.id))
   // The same box stays under a waiting research plan, and there a plain message is the plan's reply.
   const plan = usePlanQuestion(() => props.controls.session.id)
   // The "/" and "@" list's id: the Signature editor names it in `aria-controls` while it is open.
@@ -2714,7 +2716,30 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       <Show when={needsModel() && !props.connect}>
         <FreeModelStart directory={sdk().directory} nudge={modelStartNudge()} />
       </Show>
-      <Show when={showDelegationChip()}>
+      <Show when={signature() && showDelegationChip()}>
+        <SignatureDelegatePill
+          count={delegationIntent()?.missions.length ?? 0}
+          onUse={delegateToParallel}
+          onDismiss={dismissDelegation}
+        />
+      </Show>
+      <Show when={signature() && showRecommendationChip() && modelRecommendation()}>
+        {(rec) => (
+          <SignatureModelPill
+            category={taskCategory()}
+            model={
+              props.controls.model.selection
+                .list()
+                .find((model) => model.provider.id === rec().provider && model.id === rec().model)?.name ?? rec().model
+            }
+            variant={rec().variant}
+            evidence={`${rec().evidence[0]} · ${rec().pricedSamples}/${rec().sampleSize} priced`}
+            onUse={useRecommendedModel}
+            onDismiss={dismissRecommendation}
+          />
+        )}
+      </Show>
+      <Show when={!signature() && showDelegationChip()}>
         <div class="mx-1 mb-2 flex items-center gap-2 rounded-full border border-[#9374ec]/30 bg-[#9374ec]/10 px-3 py-1.5 text-[12px] text-[#d8cdfb] animate-in fade-in">
           <span class="shrink-0 text-[#ad95f5]" aria-hidden="true">
             ⑂
@@ -2739,7 +2764,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </button>
         </div>
       </Show>
-      <Show when={showRecommendationChip()}>
+      <Show when={!signature() && showRecommendationChip()}>
         <div class="mx-1 mb-2 flex items-center gap-2 rounded-full border border-[#9374ec]/30 bg-[#9374ec]/10 px-3 py-1.5 text-[12px] text-[#d8cdfb] animate-in fade-in">
           <span class="shrink-0 text-[#ad95f5]" aria-hidden="true">
             ✦

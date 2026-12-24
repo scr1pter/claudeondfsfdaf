@@ -43,6 +43,7 @@ import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { getDiagnostics, type Diagnostic } from "./message-part-diagnostics"
 import { vxsCopy, vxsDuration, vxsErrorResult, vxsShellResult } from "../signature/copy"
+import { refusal, refusedTitle } from "../signature/refused"
 import { Orbit, ToolGlyph } from "../signature/tool-glyph"
 import { Accordion } from "@vectordevai/ui/accordion"
 import { StickyAccordionHeader } from "@vectordevai/ui/sticky-accordion-header"
@@ -1619,6 +1620,23 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     return state.status === "completed" ? state.attachments : undefined
   }
   const taskBatch = createMemo(() => part().tool === "task" && taskBatchEntries(input(), partMetadata()))
+  // Signature: a refused step says so, and which one it was.
+  const refused = () => {
+    const by = vxs() && refusal(part().state)
+    if (!by) return
+    const info = getToolInfo(part().tool, input())
+    const batch = taskBatch() || []
+    return {
+      title: refusedTitle(part().tool, by),
+      subtitle:
+        batch
+          .map((item) => item.input.description)
+          .filter(Boolean)
+          .join(", ") ||
+        info.subtitle ||
+        info.title,
+    }
+  }
   const taskBatchError = createMemo(() => {
     const state = part().state
     return taskBatch() && state.status === "error" ? state.error : undefined
@@ -1669,7 +1687,10 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
           {/* A computer call's raw error is never shown; its renderer labels the step instead (INV-T5). */}
           <Match
             when={
-              !taskBatch() && part().tool !== Hands.ID && part().state.status === "error" && (part().state as any).error
+              (!taskBatch() || refused()) &&
+              part().tool !== Hands.ID &&
+              part().state.status === "error" &&
+              (part().state as any).error
             }
           >
             {(error) => {
@@ -1686,6 +1707,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               return (
                 <ToolErrorCard
                   tool={part().tool}
+                  title={refused()?.title}
                   error={error()}
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}
@@ -1693,6 +1715,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                   // Signature shows the whole message after the tool name (FRAME 6.3).
                   subtitle={
                     taskSubtitle() ??
+                    refused()?.subtitle ??
                     (vxs()
                       ? error()
                           .replace(/^Error:\s*/, "")
@@ -1700,7 +1723,8 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                       : undefined)
                   }
                   href={taskHref()}
-                  result={errorResult(error())}
+                  // A refused step says it in its title.
+                  result={refused() ? undefined : errorResult(error())}
                 />
               )
             }}

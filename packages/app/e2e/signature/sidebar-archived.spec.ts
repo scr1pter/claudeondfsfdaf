@@ -497,7 +497,7 @@ test("the open archived session's menu in the header offers Unarchive", async ({
 const dock = (page: Page, kind: "permission" | "question") =>
   kind === "permission"
     ? page.getByRole("button", { name: "Allow once" })
-    : page.locator('[data-component="dock-prompt"][data-kind="question"]')
+    : page.locator('[data-component="session-question-dock"]')
 
 for (const by of ["key", "pointer"] as const)
   test(`Archive in the header's menu, by ${by}, puts the keyboard in the message box of what comes next`, async ({
