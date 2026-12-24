@@ -153,10 +153,23 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     return id && other ? onServer(other, id) : id
   })
   // Opening a session reads it. Only that does: one marked as unread while it is open stays so when it is left.
+  const unmark = (id: string) => {
+    if (state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
+  }
+  createEffect(on(selected, (id) => id && unmark(id)))
+  // Who sends something in it has read it too.
   createEffect(
-    on(selected, (id) => {
-      if (id && state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
-    }),
+    on(
+      () => {
+        const id = selected()
+        const messages = id ? serverSync().session.data.message[id] : undefined
+        if (id && messages) return { id, sent: messages.findLast((item) => item.role === "user")?.id ?? "" }
+      },
+      (now, before) => {
+        // Not when the list is first read, nor when a message is taken back.
+        if (now && before && now.id === before.id && now.sent > before.sent) unmark(now.id)
+      },
+    ),
   )
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
@@ -239,6 +252,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
         : undefined,
       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
+      marked: state.unread.includes(session.id),
       mark: liveMark(session.id),
       href: sessionHref(home(), session.id),
       directory: session.directory,
@@ -415,7 +429,12 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     // What happened to a pinned one that is in no list.
     pinnedOlder()
       .filter((id) => serverSync().session.get(id))
-      .forEach((id) => void serverSync().session.resolve(id, { force: true }).catch(() => {}))
+      .forEach(
+        (id) =>
+          void serverSync()
+            .session.resolve(id, { force: true })
+            .catch(() => {}),
+      )
     // With the switch off catch-up.ts reads them all the same; the two share one read.
     if (showsArchived()) void readArchived(folders(), "app")
   }
@@ -819,7 +838,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     markUnread: (id: string) => setState("unread", (list) => (list.includes(id) ? list : [...list, id])),
     markRead: (id: string) => {
       if (marks().unseenCount(id) > 0) marks().markViewed(id)
-      setState("unread", (list) => list.filter((item) => item !== id))
+      unmark(id)
     },
     /** The sessions of the server whose menu it was picked in. */
     markAllRead: (host: string) => {

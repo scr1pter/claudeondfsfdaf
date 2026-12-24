@@ -72,3 +72,48 @@ for (const mode of ["expanded", "rail", "hidden"] as const)
     await expect(first).toBeFocused()
     await expect(editor(page)).toHaveText("Half a thought")
   })
+
+const row = (page: Page, title = TITLE) => page.locator('[data-vxs-part="tree-row"]', { hasText: title }).first()
+const name = (page: Page, title = TITLE) => row(page, title).locator('[data-component="vxs-tree-row"]')
+const mark = async (page: Page, action: "Mark as unread" | "Mark as read") => {
+  await row(page).hover()
+  await row(page).locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: action, exact: true }).click()
+}
+
+test("Mark as unread shows on the open session, and stays until the person has left it and come back", async ({
+  page,
+}) => {
+  await open(page, { header: true, composer: true }, "expanded")
+  await expect(name(page)).toHaveAttribute("aria-current", "page")
+  await mark(page, "Mark as unread")
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+  await page.waitForTimeout(500)
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+  await name(page, "Shorten Windows installer progress copy").click()
+  await expect(name(page)).not.toHaveAttribute("aria-current", "page")
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+  await name(page).click()
+  await expect(name(page)).toHaveAttribute("aria-current", "page")
+  await expect(name(page)).not.toHaveAccessibleName(/unread/)
+})
+
+test("Mark as read takes the mark off the open session again", async ({ page }) => {
+  await open(page, { header: true, composer: true }, "expanded")
+  await mark(page, "Mark as unread")
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+  await mark(page, "Mark as read")
+  await expect(name(page)).not.toHaveAccessibleName(/unread/)
+})
+
+test("a message sent in the open session reads it", async ({ page }) => {
+  await open(page, { header: true, composer: true }, "expanded")
+  await mark(page, "Mark as unread")
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+  await editor(page).click()
+  await page.keyboard.type("Go on")
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+  await page.keyboard.press("Enter")
+  await expect(editor(page)).toHaveText("")
+  await expect(name(page)).not.toHaveAccessibleName(/unread/)
+})
