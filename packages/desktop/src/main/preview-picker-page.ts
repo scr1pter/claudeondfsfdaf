@@ -414,7 +414,8 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
 
   const wide = (value: string) => value.replace(/\s+/g, " ").trim()
   const address = (value: string) => {
-    if (/^(?:data|blob|javascript):/i.test(value.trim()))
+    if (/^javascript:/i.test(value.trim())) return "javascript:…"
+    if (/^(?:data|blob):/i.test(value.trim()))
       return `${value
         .trim()
         .slice(0, value.trim().search(/[,;]|$/))
@@ -735,9 +736,10 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
       const tag = css.escape(tagOf(node))
       const id = idOf(node)
       const own = entered(node)
+      // No address whose sign-in, query or script would be in the selector then.
       const plain = (name: string) => {
         const value = own ? null : attribute(node, name)
-        return value && value.length <= 80 && !/[\n?#]/.test(value) ? value : undefined
+        return value && value.length <= 80 && !/[\n?#]/.test(value) && value === address(value) ? value : undefined
       }
       const classes = classesOf(node).filter((name) => !generated(name))
       return [

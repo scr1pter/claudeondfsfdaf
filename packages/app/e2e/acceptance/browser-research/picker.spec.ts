@@ -488,6 +488,34 @@ test("no way the arrow keys go gives a choice, or what stands in a frame in desi
   ])
 })
 
+test("no address in what is read has a sign-in, a query, a fragment or a script", async ({ page }) => {
+  const secret = "https://ada:pw-private@files.test/a.png?sid=private#private"
+  const picker = await open(
+    page,
+    `<section id="box"><img src="${secret}" srcset="${secret} 2x" alt="A"><video poster="${secret}" src="${secret}"></video><form action="${secret}"><button formaction="${secret}">Send</button></form><a href="${secret}" data-url="${secret}" style="--at:url('${secret}')">Link</a></section>
+      <div id="set">Set</div><a href="ftp://ada:pw-private@files.test/a">Files</a><br><a href="javascript:go('js-private')">Go</a>`,
+    {
+      head: `#set{background-image:image-set(url("${secret}") 1x,url("${secret}") 2x);mask-image:url("${secret}");border-image:url("${secret}") 1;list-style-image:url("${secret}");cursor:url("${secret}"),auto;filter:url("${secret}")}`,
+    },
+  )
+  await picker.at(...(await centre(page, "#box")))
+  for (let step = 0; step < 4 && (await picker.read()).label !== "section#box"; step++) await picker.move("parent")
+  const box = await picker.read()
+  expect(box.label).toBe("section#box")
+  expect(box.html.split('"https://files.test/a.png"')).toHaveLength(7)
+  expect(JSON.stringify(box)).not.toContain("private")
+  await picker.move("next")
+  const set = await picker.read()
+  expect(set.label).toBe("div#set")
+  expect(named(set.styles, "background-image")).toContain('image-set(url("https://files.test/a.png")')
+  expect(JSON.stringify(set)).not.toContain("private")
+  for (const label of ["Files", "Go"]) {
+    const at = (await page.getByText(label, { exact: true }).boundingBox())!
+    expect((await picker.at(at.x + 5, at.y + 5))?.label).toBe("a")
+    expect(JSON.stringify(await picker.read())).not.toContain("private")
+  }
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {
