@@ -277,6 +277,27 @@ test("flag on: the old addresses redirect without the old layout, and Back leave
   await expect(page).toHaveURL(/\/session\/ses_p8$/)
 })
 
+test("today's Shortcuts keeps what an old address put on it, also after the new design was tried", async ({ page }) => {
+  await open(page, {}, { on: false, setup: newSession(), path: oldSession("ses_p8", "vector-codium") })
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_p8$/)
+  const catalog = () =>
+    page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
+  await expect.poll(catalog).toContain("Toggle sidebar")
+  await seedSignature(page, { on: true })
+  await page.reload()
+  await expect.poll(catalog).toContain("Agent or Editor")
+  await seedSignature(page, { on: false })
+  await page.reload()
+  const settings = page.locator(".settings-v2-workspace")
+  await expect(async () => {
+    await page.keyboard.press("Meta+Comma")
+    await expect(settings).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  await expect(settings.getByText("Toggle sidebar", { exact: true })).toBeVisible()
+  await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
+})
+
 test("flag on: the app's own Back passes over the old addresses", async ({ page }) => {
   await open(page, {}, { setup: newSession(), path: `/server/${base64Encode(SERVER)}/session/ses_warn` })
   await follow(page, `${oldSession("", "vector-hands").replace(/\/$/, "")}?prompt=Port%20it`)
