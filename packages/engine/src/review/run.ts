@@ -340,6 +340,13 @@ export type Observation =
     }
 type Progress = Parameters<NonNullable<RunInput["onProgress"]>>[0]
 
+// What one pass holds of the dollar cap: its request that is out, and the finalizer after it.
+interface Share {
+  turn: number
+  finalize: number
+  undecided?: boolean
+}
+
 interface Track extends PassIdentity {
   sessionID: SessionID
   price?: ReviewPrice // set when this session's model is priced and the review has a dollar cap
@@ -731,7 +738,9 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
   // `undecided` is set while a pass has no request out and may be about to give its share back: from the moment its
   // request is over, or its next one refused, until it reserves again, waits for another pass or ends. Only its own
   // bookkeeping runs in between, and the pause before a retry.
-  const reservations = new Map<string, { turn: number; finalize: number; undecided?: Deferred.Deferred<void> }>()
+  const reservations = new Map<string, Share>()
+  // Completed and replaced after every change of a share, which is when a waiting pass asks again.
+  let changed = Deferred.makeUnsafe<void>()
   const sessionIDs: SessionID[] = []
   const state = {
     spent: 0,
@@ -787,20 +796,27 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
     }
   }
 
-  const settleShare = (pass: PassIdentity) => {
-    const reservation = reservations.get(passKey(pass))
-    if (!reservation?.undecided) return
-    Deferred.doneUnsafe(reservation.undecided, Exit.void)
-    reservation.undecided = undefined
+  // The only place a share changes, or goes when there is no amount. A waiting pass asks again, and may reserve, inside
+  // doneUnsafe itself, so the new amount is stored first: woken against the old one, two passes would both be admitted
+  // to the same remainder. Returns the signal of the next change, which that pass may already have completed.
+  const setShare = (pass: PassIdentity, amount?: Share) => {
+    if (amount) reservations.set(passKey(pass), amount)
+    if (!amount) reservations.delete(passKey(pass))
+    const waiting = changed
+    const next = Deferred.makeUnsafe<void>()
+    changed = next
+    Deferred.doneUnsafe(waiting, Exit.void)
+    return next
   }
-  const release = (pass: PassIdentity) => {
-    settleShare(pass)
-    reservations.delete(passKey(pass))
+  // The pass keeps its share for now, so nobody waits for it any more.
+  const decideShare = (pass: PassIdentity) => {
+    const own = reservations.get(passKey(pass))
+    return own?.undecided ? setShare(pass, { ...own, undecided: false }) : changed
   }
   // Reservations are estimates, not billed spend. Replace this specialist's old reservation in one synchronous
   // operation: parallel specialists must not each spend the same remainder, including a pending finalization.
-  // When only an undecided share stands in the way, the specialist is neither admitted nor refused. It gets what to wait
-  // for and asks again. Until then the share counts in full, so the cap holds as before.
+  // When only undecided shares stand in the way, the specialist is neither admitted nor refused. It gets the next
+  // change of any share to wait for, and asks again. Until then every share counts in full, so the cap holds as before.
   const reserve = (
     pass: PassIdentity,
     turn: number,
@@ -813,19 +829,15 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       amounts.reduce((total, amount) => total + (amount.turn + amount.finalize), 0)
     const over = state.spent + state.uncertain + sum(others) + turn + finalize - dollarLimit
     const undecided = others.filter((amount) => amount.undecided)
-    if (over > 0 && sum(undecided) >= over) {
-      // A pass that waits is no longer one to wait for, so two passes never wait for each other.
-      settleShare(pass)
-      return Effect.raceAll(undecided.flatMap((amount) => (amount.undecided ? [Deferred.await(amount.undecided)] : [])))
-    }
+    // A pass that waits is no longer one to wait for, so two passes never wait for each other.
+    if (over > 0 && sum(undecided) >= over) return Deferred.await(decideShare(pass))
     if (over > 0 && !lift({ pass: pass.name, ...lensField(pass), estimateUsd: turn + finalize, ...at })) {
       // The refused pass goes on to its finalizer, or ends.
       const own = reservations.get(passKey(pass))
-      if (own) own.undecided ??= Deferred.makeUnsafe<void>()
+      if (own) setShare(pass, { ...own, undecided: true })
       return false
     }
-    settleShare(pass)
-    reservations.set(passKey(pass), { turn, finalize })
+    setShare(pass, { turn, finalize })
     return true
   }
   const reserveWhenSettled = (...request: Parameters<typeof reserve>): Effect.Effect<boolean> =>
@@ -1288,15 +1300,15 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
                       firstBudgetRefused = true
                       track.stop = "budget"
                       track.denied = true
-                      release(track)
+                      setShare(track)
                       observe({ ...attempt, admitted: false, stop: "budget", estimateUsd: 0 })
                     },
                   },
                 }),
             ...(track.finalizing ? { tools: ["StructuredOutput"] } : {}),
             observe: (cost) => {
-              const reservation = reservations.get(passKey(track))
-              if (reservation) reservation.turn = Math.max(reservation.turn, cost)
+              const own = reservations.get(passKey(track))
+              if (own && cost > own.turn) setShare(track, { ...own, turn: cost })
             },
             settle: (result) => {
               if (firstBudgetRefused) return
@@ -1330,13 +1342,10 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
               track.context = result.complete ? result.context : Math.max(track.context, result.context)
               track.cached = result.complete ? result.cached : 0
               // Undecided however the attempt went: a reply whose usage is incomplete, or that broke off, can still hold
-              // the whole report and end the pass.
-              if (capped)
-                reservations.set(passKey(track), {
-                  turn: 0,
-                  finalize: track.finalizing ? 0 : nextCost(track),
-                  undecided: Deferred.makeUnsafe<void>(),
-                })
+              // the whole report and end the pass. A pass that has ended holds no share any more: Stop can hand it back
+              // while a request it cancelled is still winding down, and nobody would ever decide a share set here then.
+              if (reservations.has(passKey(track)))
+                setShare(track, { turn: 0, finalize: track.finalizing ? 0 : nextCost(track), undecided: true })
             },
           }
         },
@@ -1428,7 +1437,7 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       const status = track.stop === "timeout" ? "timeout" : track.stop ? "stopped" : "ok"
       return done(finalValue, status, track.stop, track.stop)
     }).pipe(
-      Effect.ensuring(Effect.sync(() => release(spec))),
+      Effect.ensuring(Effect.sync(() => setShare(spec))),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterrupts(cause),
         (cause) =>

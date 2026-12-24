@@ -621,6 +621,90 @@ const brokenOff = (pass: "review" | "security") =>
     ]),
   )
 
+type Spend = Extract<Review.Observation, { type: "attempt" | "settle" }>
+const passOf = (event: { pass: string; lens?: string }) => event.lens ?? event.pass
+
+// The most a review held of its dollar cap right after it admitted a request, from what it reported: everything billed,
+// what a request with incomplete usage may still have cost, and each pass's own share. That is the request it has out
+// plus the finalizer after it, or, between two requests, the finalizer alone, which its next estimate gives. A bill
+// above its estimate can take a review past the cap, an admission never may.
+function mostHeld(events: Spend[]) {
+  const estimates = new Map<string, number>()
+  const shares = new Map<string, number>()
+  let billed = 0
+  return Math.max(
+    ...events.flatMap((event, index) => {
+      const pass = passOf(event)
+      if (event.type === "attempt" && event.admitted) {
+        estimates.set(pass, event.estimateUsd)
+        shares.set(pass, event.phase === "turn" ? 2 * event.estimateUsd : event.estimateUsd)
+      }
+      if (event.type === "settle") {
+        const next = events.slice(index).find((later) => later.type === "attempt" && passOf(later) === pass)
+        billed += Math.max(event.costUsd, event.complete ? 0 : (estimates.get(pass) ?? 0))
+        shares.set(pass, event.phase === "turn" && next?.type === "attempt" ? next.estimateUsd : 0)
+      }
+      const held = billed + [...shares.values()].reduce((sum, share) => sum + share, 0)
+      return event.type === "attempt" && event.admitted ? [held] : []
+    }),
+  )
+}
+
+// Follows the passes of the reviews started after it by name, a lens by its class. Once the pass `held` is billed for
+// its first request it is kept in its own bookkeeping, before it can ask again or end, until `goOn`. `asking` is told
+// right before a pass asks for a request, with the number of that request. Nothing shows whether the pass then waits.
+const followPasses = (options: { held?: string; asking?: (pass: string, turn: number) => void }) =>
+  Effect.gen(function* () {
+    const bus = yield* EventV2Bridge.Service
+    const sessions = new Map<string, string>()
+    const replies = new Map<string, Set<string>>()
+    const asked = new Map<string, number>()
+    const spend: Spend[] = []
+    const log: string[] = []
+    const hold = Promise.withResolvers<void>()
+    const goOn = () => {
+      if (options.held && !log.includes(`${options.held} goes on`)) log.push(`${options.held} goes on`)
+      hold.resolve()
+    }
+    const off = yield* bus.listen((event) => {
+      if (event.type === SessionV1.Event.Created.type) {
+        const created = event.data as typeof SessionV1.Event.Created.data.Type
+        sessions.set(created.sessionID, created.info.title.split(" · ").at(-1) ?? "")
+      }
+      if (event.type === SessionV1.Event.MessageUpdated.type) {
+        const updated = event.data as typeof SessionV1.Event.MessageUpdated.data.Type
+        const pass = sessions.get(updated.sessionID)
+        if (!pass || updated.info.role !== "assistant") return Effect.void
+        replies.set(pass, (replies.get(pass) ?? new Set()).add(updated.info.id))
+        if (pass === options.held && log.includes(`${pass} settled`)) return Effect.promise(() => hold.promise)
+      }
+      if (event.type === SessionStatus.Event.Status.type) {
+        const { sessionID, status } = event.data as typeof SessionStatus.Event.Status.data.Type
+        const pass = sessions.get(sessionID)
+        const turn = replies.get(pass ?? "")?.size ?? 0
+        if (!pass || status.type !== "busy" || turn === (asked.get(pass) ?? 0)) return Effect.void
+        asked.set(pass, turn)
+        options.asking?.(pass, turn)
+      }
+      return Effect.void
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(goOn).pipe(Effect.andThen(off)))
+    return {
+      sessions,
+      spend,
+      log,
+      goOn,
+      observe: (event: Review.Observation) => {
+        if (event.type !== "attempt" && event.type !== "settle") return
+        const what = event.type === "settle" ? "settled" : event.admitted ? "admitted" : "refused"
+        spend.push(event)
+        log.push(`${passOf(event)} ${what}`)
+        // A run that goes wrong ends as a failed expectation and not in this hold.
+        if (event.type === "settle" && passOf(event) === options.held) setTimeout(goOn, 15_000)
+      },
+    }
+  })
+
 describe("Review.run", () => {
   windowsInstance(
     "Windows private review admission refuses before model resolution or the actual review runner",
@@ -6450,6 +6534,144 @@ describe("VS-28 single-class lens sessions (SF-25)", () => {
       }),
     { git: true },
     90000,
+  )
+
+  // Three passes at once under one dollar cap. Security has read a file and is billed, and is held before it asks again
+  // or ends. The concurrency lens asks for its second turn, which fits only without the share of security or that of
+  // review, whose second request is still out, so the lens waits. Then review ends, and security goes on.
+  //
+  // By the end of review 1.80 is billed: twice 0.40 for review, 0.50 for security and 0.50 for the lens. Another turn
+  // and its finalizer take 0.54 each, for security and for the lens. So with a cap of 3.70 there is room for the lens's
+  // second turn beside security's finalizer (3.41), but not while review keeps 0.44 for its own (3.85), and never for
+  // the second turn of both (3.95).
+  const CROWDED_CAP = 3.7
+  const crowded = (
+    security: "goes on when review ends" | "is held until the lens is admitted",
+    maxCostUsd = CROWDED_CAP,
+  ) =>
+    Effect.gen(function* () {
+      const { llm, directory } = yield* useServer(PRICE)
+      const reviewAsks = Promise.withResolvers<void>()
+      const securityBilled = Promise.withResolvers<void>()
+      const lensWaits = Promise.withResolvers<void>()
+      const securityDecided = Promise.withResolvers<void>()
+      const passes = yield* followPasses({
+        held: "security",
+        asking: (pass, turn) => {
+          if (pass === "concurrency" && turn === 2) setTimeout(lensWaits.resolve, 250)
+        },
+      })
+      const turns = new Map<string, number>()
+      yield* llm.respond((hit) => {
+        const pass = passes.sessions.get(hit.session ?? "") ?? ""
+        const turn = (turns.get(pass) ?? 0) + 1
+        turns.set(pass, turn)
+        const answer = (findings: ModelFinding[] = []) => reply().tool("StructuredOutput", report(findings))
+        const read = (input: number) =>
+          reply()
+            .tool("read", { filePath: path.join(directory, "src/list.ts") })
+            .usage({ input, output: 100 })
+        if (VERIFY(hit))
+          return reply().tool("StructuredOutput", {
+            results: ids(lastUserText(hit.body)).map((id) => ({ id, verdict: "confirmed", reason: "Read the line." })),
+          })
+        if (pass === "review" && turn === 1) return read(40_000)
+        if (pass === "review") return answer().usage({ input: 40_000, output: 100 }).wait(lensWaits.promise)
+        if (pass === "security" && turn === 1) return read(50_000)
+        if (pass === "security")
+          return answer([finding({ title: "Found by security", line: 30 })]).usage({ input: 1_000, output: 100 })
+        if (pass === "concurrency" && turn === 1)
+          return read(50_000).wait(Promise.all([reviewAsks.promise, securityBilled.promise]))
+        if (pass === "concurrency")
+          return answer([finding({ title: "Found by the lens", line: 60 })])
+            .usage({ input: 1_000, output: 100 })
+            .wait(securityDecided.promise)
+        return answer().usage({ input: 0, output: 0 })
+      })
+      const outcome = yield* Review.run(
+        input(directory, {
+          files,
+          anchors: files,
+          model: priced,
+          config: config({ ...settings, security: "always", maxCostUsd }),
+          observe(event) {
+            passes.observe(event)
+            if (event.type !== "attempt" && event.type !== "settle") return
+            const times = passes.spend.filter((entry) => entry.type === event.type && passOf(entry) === passOf(event))
+            if (event.type === "settle" && event.pass === "security") securityBilled.resolve()
+            if (event.type === "settle" || times.length < 2) return
+            if (event.pass === "review") reviewAsks.resolve()
+            if (event.pass === "security") securityDecided.resolve()
+            if (event.lens === "concurrency") passes.goOn()
+          },
+          onProgress(event) {
+            if (event.type !== "specialist" || event.name !== "review" || event.status === "running") return
+            if (security === "goes on when review ends") return passes.goOn()
+            setTimeout(passes.goOn, 3_000)
+          },
+        }),
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => [reviewAsks, securityBilled, lensWaits, securityDecided].forEach((gate) => gate.resolve())),
+        ),
+      )
+      return { outcome, passes }
+    })
+
+  it.instance(
+    "never admits two passes to the same remainder when the third has given its share back and one of them waits",
+    () =>
+      Effect.gen(function* () {
+        const { outcome, passes } = yield* crowded("goes on when review ends")
+        expect(mostHeld(passes.spend)).toBeLessThanOrEqual(CROWDED_CAP)
+        // The remainder goes to the lens, and security's finalizer still has its own.
+        expect(passes.spend.filter((event) => event.pass === "security").map((event) => event.phase)).toEqual([
+          "turn",
+          "turn",
+          "turn",
+          "finalize",
+          "finalize",
+        ])
+        expect(outcome.specialists).toContainEqual({ name: "security", status: "stopped", steps: 2, detail: "budget" })
+        expect(outcome.specialists).toContainEqual({ name: "lens", lens: "concurrency", status: "ok", steps: 2 })
+        expect(outcome.report.findings.map((entry) => entry.title).sort()).toEqual([
+          "Found by security",
+          "Found by the lens",
+        ])
+      }),
+    TIMEOUT,
+  )
+
+  it.instance(
+    "admits a waiting pass as soon as any other pass gives back enough, not only the one it waited for",
+    () =>
+      Effect.gen(function* () {
+        const { outcome, passes } = yield* crowded("is held until the lens is admitted")
+        expect(passes.log.filter((entry) => entry === "concurrency admitted")).toHaveLength(2)
+        expect(passes.log.lastIndexOf("concurrency admitted")).toBeLessThan(passes.log.indexOf("security goes on"))
+        expect(mostHeld(passes.spend)).toBeLessThanOrEqual(CROWDED_CAP)
+        expect(outcome.report.findings.map((entry) => entry.title).sort()).toEqual([
+          "Found by security",
+          "Found by the lens",
+        ])
+      }),
+    TIMEOUT,
+  )
+
+  // The next lens takes the place of review right after the waiting one was admitted, and needs more than the 0.09 that
+  // is then left of this lower cap.
+  it.instance(
+    "does not admit the next lens to the remainder a waiting pass was just given",
+    () =>
+      Effect.gen(function* () {
+        const { outcome, passes } = yield* crowded("is held until the lens is admitted", 3.5)
+        expect(mostHeld(passes.spend)).toBeLessThanOrEqual(3.5)
+        expect(outcome.report.findings.map((entry) => entry.title).sort()).toEqual([
+          "Found by security",
+          "Found by the lens",
+        ])
+      }),
+    TIMEOUT,
   )
 })
 
