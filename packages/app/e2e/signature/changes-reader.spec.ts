@@ -374,6 +374,51 @@ test("flag on: a comment beside a long fold stays where it is when the open file
   await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
 })
 
+test("flag on: a comment that a write moved just above the view is followed", async ({ page }) => {
+  const server = await openWritten(page, true, { tail: 200 })
+  // Two steps open, of which the comment needs one: the other step closes above it.
+  for (const lines of [141, 101]) {
+    await toTop(page)
+    await bar(page, lines).click()
+  }
+  await expect(bar(page, 61)).toBeVisible()
+  await slot(page, "diff-scroll").evaluate((node) => node.scrollTo(0, 700))
+  await page.locator('[data-column-number="125"]').click()
+  await expect(draft(page)).toBeFocused()
+  await page.keyboard.type("Half a ")
+  await server.write("severity: raw.level,")
+  await expect(bar(page, 101)).toBeVisible()
+  await expect(draft(page)).toBeFocused()
+  await expect(draft(page)).toBeInViewport()
+  await page.keyboard.type("comment")
+  await expect(draft(page)).toHaveValue("Half a comment")
+})
+
+test("flag off: a write that folds a comment's line away does not move the reader", async ({ page }) => {
+  const server = await openWritten(page, false, { tail: 300 })
+  const place = () =>
+    slot(page, "diff-scroll").evaluate((node) => ({ top: node.scrollTop, end: node.scrollHeight - node.clientHeight }))
+  await page.locator("[data-expand-button]").first().click()
+  await page.locator('[data-column-number="130"]').last().click()
+  await expect(draft(page)).toBeFocused()
+  // Scrolled down, so that a move back up to the closed fold would show.
+  await draft(page).evaluate((node) => node.scrollIntoView({ block: "start" }))
+  const before = await place()
+  expect(before.top).toBeGreaterThan(100)
+  await server.write("severity: raw.level,")
+  await expect(draft(page)).toBeHidden()
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        const wait = (frames: number) => (frames ? requestAnimationFrame(() => wait(frames - 1)) : done())
+        wait(60)
+      }),
+  )
+  // Without the fold's lines the file can end above the old place.
+  const after = await place()
+  expect(after.top).toBeCloseTo(Math.min(before.top, after.end), 0)
+})
+
 test("flag on: a comment that a write moved far out of view is brought back", async ({ page }) => {
   // A third change of 200 lines far below, so that the reader does not get short when the folds above close.
   const server = await openWritten(page, true, {

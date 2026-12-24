@@ -544,9 +544,9 @@ function preserve(viewer: Viewer) {
 
 /** Drawing takes an open comment editor out of the page until its annotation is put back, a frame or two later. The
  * viewer has the keyboard meanwhile, since a key typed on the page itself goes to the message box, and the editor gets it
- * back once it shows, unless something else has taken it. A line that the change moved far from the view is not drawn at
- * all: `below` says where it ends now, from the top of the file, and the view follows it. Returns what to do right after
- * drawing. */
+ * back once it shows, unless something else has taken it. The view follows a line that the change moved out of it: `below`
+ * says where the line ends now, from the top of the file, or nothing for a line that is folded away. Returns what to do
+ * right after drawing. */
 function keepFocus(viewer: Viewer, below: (line: number, side: DiffSelectionSide) => number | undefined) {
   const held = document.activeElement
   if (!(held instanceof HTMLElement) || !viewer.container.contains(held)) return () => {}
@@ -560,11 +560,23 @@ function keepFocus(viewer: Viewer, below: (line: number, side: DiffSelectionSide
     const end = below(Number(place[2]), place[1] === "deletions" ? "deletions" : "additions")
     if (end !== undefined) root.scrollTop += top(viewer.container) + end - wanted
   }
+  const shows = () => {
+    const view = root?.getBoundingClientRect()
+    const box = held.getBoundingClientRect()
+    return !view || (box.bottom > view.top && box.top < view.bottom)
+  }
+  const seen = shows()
+  // The editor can be back above or below the view. Its place is final once the drawing has settled.
+  const look = (frames: number) => {
+    if (frames > 0) return void requestAnimationFrame(() => look(frames - 1))
+    if (document.activeElement === held && seen && !shows()) follow()
+  }
   const giveBack = (frames: number) => {
     if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
     if (document.activeElement !== viewer.wrapper) return
     if (held.isConnected) held.focus({ preventScroll: true })
-    if (document.activeElement === held || frames === 0) return
+    if (document.activeElement === held) return look(15)
+    if (frames === 0) return
     if (frames === 45 || frames === 25) follow()
     requestAnimationFrame(() => giveBack(frames - 1))
   }
@@ -1165,8 +1177,12 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
     const done = preserve(viewer)
     onCleanup(done)
     const giveBack = keepFocus(viewer, (line, side) => {
-      const position = instance instanceof VirtualizedFileDiff ? instance.getLinePosition(line, side) : undefined
-      return position && position.top + position.height
+      const drawn = instance
+      if (!(drawn instanceof VirtualizedFileDiff)) return
+      const [above, at, after] = [line - 1, line, line + 1].map((item) => drawn.getLinePosition(item, side))
+      // Lines folded away have their bar's place, and a bar stands for two lines at least.
+      if (!at || at.top === above?.top || at.top === after?.top) return
+      return at.top + at.height
     })
 
     renderViewer({
