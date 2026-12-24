@@ -439,6 +439,34 @@ describe("revert + compact workflow", () => {
   )
 
   it.live(
+    "an undo that is complete keeps what was sent after it, also when an older copy asks again",
+    provideTmpdirInstance(
+      () =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          const { id } = yield* session.create({})
+          const kept = yield* user(id)
+          const taken = yield* user(id)
+          yield* session.setRevert({
+            sessionID: id,
+            revert: { messageID: taken.id },
+            summary: { additions: 0, deletions: 0, files: 0 },
+          })
+          const older = yield* session.get(id)
+          yield* revert.cleanup(older)
+          const next = yield* user(id)
+          yield* revert.cleanup(older)
+          expect((yield* session.messages({ sessionID: id })).map((message) => message.info.id)).toEqual([
+            kept.id,
+            next.id,
+          ])
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
     "cleanup stops background commands that the removed messages started, and leaves earlier ones running",
     provideTmpdirInstance(
       (dir) =>
