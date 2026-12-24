@@ -28,6 +28,7 @@ import {
 import { stripeRecord } from "./model-plan-stripe.js"
 import { ApiError, json, readJson, requireMethod, type ApiRequest, type ApiResponse } from "./http.js"
 import { requireUnrevokedCliToken } from "./revocation.js"
+import { afterResponse } from "./usage.js"
 
 const MAX_BYTES = 4_500_000
 export async function requireModelPlanUser(request: ApiRequest, fetcher: typeof fetch = fetch, now = Date.now()) {
@@ -389,11 +390,27 @@ function contextRefused(body: string) {
 /** Explicit trusted dependencies for local fakes; production uses the captured active catalog and qualification. */
 export type ModelPlanGatewayOptions = GatewayHookOptions & ModelPlanCatalogOptions
 
-export async function handleModelPlanChat(
+/**
+ * The settlement and the services' hooks run after the answer has ended. Vercel may freeze a function then, which would
+ * leave the request counting at its full reservation for the rest of the period, so the platform is told to wait for
+ * all of it.
+ */
+export function handleModelPlanChat(
   request: ApiRequest,
   response: ApiResponse,
   fetcher: typeof fetch = fetch,
   options: ModelPlanGatewayOptions = {},
+) {
+  const handled = serveModelPlanChat(request, response, fetcher, options)
+  afterResponse(handled)
+  return handled
+}
+
+async function serveModelPlanChat(
+  request: ApiRequest,
+  response: ApiResponse,
+  fetcher: typeof fetch,
+  options: ModelPlanGatewayOptions,
 ) {
   const controller = new AbortController()
   const close = () => controller.abort()

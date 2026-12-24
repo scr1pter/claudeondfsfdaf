@@ -570,9 +570,11 @@ async function chat(
   body: unknown = { model: model.id, messages: [{ role: "user", content: "fixture prompt" }] },
   token = mintCliToken(user, Date.now(), "desktop").token,
   headers: Record<string, string> = {},
+  signal?: AbortSignal,
 ) {
   const response = await fetch(`${state.origin}/chat`, {
     method: "POST",
+    signal,
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${token}`,
@@ -2060,6 +2062,51 @@ describe("A17 admission and chat", () => {
     const body = await busy.json()
     expect(body).toMatchObject({ error: { code: "MODEL_PLAN_CONCURRENCY" } })
     privateFree(body)
+  })
+
+  // On Vercel a function may be frozen the moment its answer ends. Only work registered with the request context, a global
+  // symbol the platform sets, keeps it running; a settlement it cuts off would count at the full reservation.
+  test.each<{ ending: string; set: Partial<typeof state>; micro: number }>([
+    { ending: "a finished answer", set: { charge: 0.001 }, micro: 1_000 },
+    { ending: "a refusal by the provider", set: { upstreamStatus: 429 }, micro: 12_288 },
+    { ending: "an answer that breaks off", set: { streamMode: "truncated" }, micro: 12_288 },
+    { ending: "a connection lost after dispatch", set: { throwTransport: true }, micro: 12_288 },
+    { ending: "a client that goes away", set: { chatDelay: 5_000 }, micro: 12_288 },
+  ])("the platform waits for a slow settlement after $ending", async ({ set, micro }) => {
+    await subscribed()
+    Object.assign(state, set)
+    const context = Symbol.for("@vercel/request-context")
+    const waiting: Promise<unknown>[] = []
+    Reflect.set(globalThis, context, { get: () => ({ waitUntil: (work: Promise<unknown>) => waiting.push(work) }) })
+    const gate = Promise.withResolvers<void>()
+    state.gatewayFetcher = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        if (String(init?.body).includes(JSON.stringify(ADMISSION_SCRIPTS.SETTLE))) await gate.promise
+        return fetcher(input, init)
+      },
+      { preconnect: fetch.preconnect },
+    )
+    const ledger = () => readModelSpendLedger(user.id, "hash_fixture1", Date.now(), fetcher)
+    try {
+      const abort = new AbortController()
+      const answer = chat(undefined, undefined, {}, abort.signal)
+        .then((response) => response.text())
+        .catch(() => undefined)
+      if (set.chatDelay) {
+        for (let tries = 0; tries < 200 && !state.dispatches; tries++) await Bun.sleep(10)
+        abort.abort()
+      }
+      await answer
+      // The client has everything it will get, and the request still counts in full.
+      expect(await ledger()).toMatchObject({ reservedMicro: 12_288, committedMicro: 0 })
+      expect(waiting).toHaveLength(1)
+    } finally {
+      gate.resolve()
+      Reflect.deleteProperty(globalThis, context)
+    }
+    await Promise.all(waiting)
+    expect(await ledger()).toMatchObject({ reservedMicro: 0, committedMicro: micro })
+    expect(Number(await redis(["ZCARD", inflight]))).toBe(0)
   })
 
   test("a client that stops reading is settled at the request's deadline, never left to the platform's kill", async () => {
