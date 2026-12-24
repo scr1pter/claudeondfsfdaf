@@ -26,6 +26,7 @@ export function FindBar(props: { onClose: () => void }) {
   let input: HTMLInputElement | undefined
   let current: Range | undefined
   let pace: ReturnType<typeof setTimeout> | undefined
+  let looked = false
 
   const column = () => document.querySelector<HTMLElement>(COLUMN)
   const measure = () => {
@@ -40,6 +41,13 @@ export function FindBar(props: { onClose: () => void }) {
   }
   const search = () => {
     const root = column()?.querySelector(TRANSCRIPT)
+    const row = root?.firstElementChild
+    if (row && !looked) {
+      looked = true
+      const inherited = getComputedStyle(row, `::highlight(${HIT})`).backgroundColor
+      if (["", "transparent", "rgba(0, 0, 0, 0)"].includes(inherited))
+        document.documentElement.dataset.vxsFinding = "each"
+    }
     // Text that is not drawn is no match. One look for each piece of text: every look measures the page.
     const drawn = new Map<Node, boolean>()
     const next = (root ? findRanges(root, query()) : []).filter((range) => {
@@ -58,6 +66,12 @@ export function FindBar(props: { onClose: () => void }) {
     paint()
   }
   const step = (by: 1 | -1) => {
+    // The last scroll may have changed the rows: a match in a row that has left the page is nowhere.
+    if (pace) {
+      clearTimeout(pace)
+      pace = undefined
+      search()
+    }
     if (!hits().length) return
     const at = sameRange(hits(), current)
     show(hits()[(at < 0 ? (by > 0 ? 0 : hits().length - 1) : at + by + hits().length) % hits().length])
@@ -120,9 +134,6 @@ export function FindBar(props: { onClose: () => void }) {
     )
     measure()
     document.documentElement.dataset.vxsFinding = ""
-    const row = column()?.querySelector(`${TRANSCRIPT} > *`)
-    if (row && transparent(getComputedStyle(row, `::highlight(${HIT})`).backgroundColor))
-      document.documentElement.dataset.vxsFinding = "each"
     onCleanup(() => {
       delete document.documentElement.dataset.vxsFinding
       window.removeEventListener("keydown", again)
@@ -225,7 +236,6 @@ function center(range: Range) {
     })
   }
 }
-const transparent = (color: string) => ["", "transparent", "rgba(0, 0, 0, 0)"].includes(color)
 const scrolls = (overflow: string) => overflow === "auto" || overflow === "scroll"
 
 /** The board's own 14 px glyphs; the icon set's search and chevrons are drawn in another weight. */

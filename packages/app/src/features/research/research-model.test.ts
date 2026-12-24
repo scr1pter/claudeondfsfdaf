@@ -288,8 +288,8 @@ describe("runs and sources", () => {
   test("orders the runs by when they began, whatever the loaded messages leave out", () => {
     const run = (id: string, created_at: number, session_id = "ses_1") => ({ id, session_id, created_at })
     const lineage = new Set(["ses_1", "ses_lead"])
-    const order = (named: string[], runs: ReturnType<typeof run>[], asked = named) =>
-      orderRuns({ named, lineage, store: { runs, asked } })
+    const order = (named: string[], runs: ReturnType<typeof run>[], gone = named) =>
+      orderRuns({ named, lineage, store: { runs, gone: new Set(gone) } })
 
     expect(orderRuns({ named: ["a", "b"], lineage })).toEqual(["a", "b"])
     // A run that is gone never stands before one that is still there.
@@ -305,7 +305,11 @@ describe("runs and sources", () => {
     // A forked conversation names a run the store keeps for the one it came from.
     expect(order(["theirs"], [run("theirs", 1, "ses_9")])).toEqual(["theirs"])
     // Named after the store was asked: the newest, not a forgotten one.
-    expect(order(["a", "new"], [run("a", 1)], ["a"])).toEqual(["a", "new"])
+    expect(order(["a", "new"], [run("a", 1)], [])).toEqual(["a", "new"])
+    expect(order(["gone", "new"], [], ["gone"])).toEqual(["gone", "new"])
+    // One that an older message names, which loaded just now, is not new.
+    expect(order(["unasked", "b"], [run("b", 2)], [])).toEqual(["unasked", "b"])
+    expect(order(["unasked", "gone"], [], ["gone"])).toEqual(["unasked", "gone"])
   })
 
   test("offers the Sources tab for a run of the session's own, or research the build agent delegated", () => {

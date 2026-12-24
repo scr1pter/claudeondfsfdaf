@@ -706,8 +706,15 @@ test.describe("the report", () => {
     await expect(question).toBeVisible()
     // The second press may land on the question's own Forget, wherever this window puts it.
     await card(page).getByRole("button", { name: "Keep it" }).click()
-    await forget.click()
-    await forget.click()
+    // Two presses at once, which the browser does not call a double click.
+    const again = await forget.elementHandle()
+    await page.evaluate(
+      ([button, root]) => {
+        ;(button as HTMLElement).click()
+        ;[...root!.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Forget")!.click()
+      },
+      [again!, (await card(page).elementHandle())!] as const,
+    )
     await expect(question).toBeVisible()
     await card(page).getByRole("button", { name: "Keep it" }).click()
 

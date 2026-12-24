@@ -9,6 +9,9 @@ const get = (client: VectorClient, runID: string) => client.memory.research.get(
 
 export type ResearchDetail = NonNullable<Awaited<ReturnType<typeof get>>["data"]>
 
+/** Runs a store said it no longer has. An ID is never used again, so each is asked for once. */
+const forgotten = new Set<string>()
+
 /**
  * One session's research runs and the run a Sources pane shows: the newest, or the one `runID` names. The run is read
  * again when it changes. Both looks of the pane use it.
@@ -35,10 +38,20 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
   // Asked again when the chat names another run, so that one is not taken for forgotten.
   const [listed] = createResource(
     () => ({ version: version(), client: sdk().client, asked: named() }),
-    (source) =>
-      source.client.memory.research
-        .list({}, { throwOnError: false })
-        .then((result) => ({ runs: result.data?.runs, response: result.response, asked: source.asked })),
+    async (source) => {
+      const result = await source.client.memory.research.list({}, { throwOnError: false })
+      const stored = result.data?.runs.map((item) => item.run)
+      if (!stored) return { response: result.response }
+      // The list leaves out what was forgotten, and also a run a guest acted in, which is in the server's memory alone.
+      const kept = new Set(stored.map((run) => run.id))
+      const rest = await Promise.all(
+        source.asked
+          .filter((id) => !kept.has(id) && !forgotten.has(id))
+          .map((id) => get(source.client, id).then((answer) => ({ id, ...answer }))),
+      )
+      rest.filter((item) => gone(item.error)).forEach((item) => forgotten.add(item.id))
+      return { response: result.response, runs: [...stored, ...rest.flatMap((item) => item.data?.run ?? [])] }
+    },
   )
   const guest = createMemo(() => ownerOnly(held(listed)?.response?.status))
   // The runs of this session, newest last: those its parts name, and those the store keeps for it.
@@ -47,7 +60,7 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
     return orderRuns({
       named: named(),
       lineage: new Set(lineage()),
-      store: answer?.runs && { runs: answer.runs.map((item) => item.run), asked: answer.asked },
+      store: answer?.runs && { runs: answer.runs, gone: forgotten },
     })
   })
   const runID = createMemo(() => input.runID() ?? runs().at(-1))
@@ -113,7 +126,8 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
       const answer = missing()
       return !!answer && !answer.forgotten && !ownerOnly(answer.status)
     },
-    forgotten: () => !!missing()?.forgotten,
+    /** The store no longer has the run. While the pane looks for the run to show, another may still be there. */
+    forgotten: () => !!missing()?.forgotten && (!!input.runID() || listed.state !== "pending"),
     reload: () => setVersion((value) => value + 1),
   }
 }

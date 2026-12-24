@@ -4710,8 +4710,9 @@ export function SessionSidePanel(props: {
 
   // Deep research's Sources tab: offered once the session has a research run, or the build agent delegated research
   // to a lead in a child session, and opened by the report card's citations and Sources button.
-  // The panel outlives a switch to another conversation, so what one asked for is kept with its ID.
-  const [sourcesRequest, setSourcesRequest] = createSignal<{ page: string; request: OpenSources }>()
+  // The panel outlives a switch to another conversation. What was asked for in one counts until the person leaves it.
+  const visit = createMemo(() => ({ id: params.id }))
+  const [sourcesRequest, setSourcesRequest] = createSignal<{ visit: { id?: string }; request: OpenSources }>()
   const hasResearch = createMemo(() => {
     const id = params.id
     if (!id) return false
@@ -4722,7 +4723,7 @@ export function SessionSidePanel(props: {
     layout.fileTree.close()
     void tabs().open("sources")
     tabs().setActive("sources")
-    if (request && params.id) setSourcesRequest({ page: params.id, request: { ...request } })
+    if (request) setSourcesRequest({ visit: visit(), request: { ...request } })
     announceWorkspaceMode("agent")
   }
   const onOpenSources = (event: Event) => {
@@ -4915,7 +4916,7 @@ export function SessionSidePanel(props: {
           >
             <ResearchSourcesTab
               sessionID={id}
-              request={sourcesRequest()?.page === id ? sourcesRequest()?.request : undefined}
+              request={sourcesRequest()?.visit === visit() ? sourcesRequest()?.request : undefined}
               onOpenInBrowser={openAddress}
             />
           </Suspense>

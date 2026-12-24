@@ -2,7 +2,6 @@ import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, 
 import { createStore, produce, reconcile } from "solid-js/store"
 import type { Session } from "@vectordevai/sdk/v2"
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
-import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import type { Task } from "@vectordevai/schema/task"
 import type { Prompt } from "@/context/prompt"
 import type { DirectorySync } from "@/context/sync"
@@ -417,7 +416,8 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
     if (observed) {
       setBoard("truncated", "engine", observed.truncated)
       // Each answer replaces both: a guest's or an older engine's has neither, and none may linger.
-      setBoard("limits", readLimits(observed.limits))
+      // Reconciled, so a spend that the engine no longer sends goes: only Codium works now.
+      setBoard("limits", reconcile(readLimits(observed.limits)))
       setBoard("shells", observedShells ?? [])
     }
     if (input.desktop && !local && board.desktop.length) {
@@ -997,9 +997,7 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
     draft: (agent) => drafts[agent.task?.id ?? agent.sessionID ?? agent.key] ?? "",
     setDraft: (agent, text) => setDrafts(agent.task?.id ?? agent.sessionID ?? agent.key, text),
     capabilities,
-    limits: () =>
-      board.limits &&
-      CodiumUsage.limits(board.limits, [...board.tasks, ...board.desktop, ...Object.values(board.runs).flat()]),
+    limits: () => board.limits,
     shells: () => board.shells,
     interrupted,
     promotable,

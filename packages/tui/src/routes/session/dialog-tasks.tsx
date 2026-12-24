@@ -111,7 +111,7 @@ export function DialogTasks(props: { sessionID: string; onStopAll?: () => void }
       footer={
         <text>
           {[
-            ...(tasks()?.limits ? [limitsLine(tasks()!.limits!, tasks()!.tasks)] : []),
+            ...(tasks()?.limits ? [limitsLine(tasks()!.limits!)] : []),
             tasks()?.truncated
               ? "Showing the first 100 tasks."
               : "Select a task to inspect, message, stop, or open it.",

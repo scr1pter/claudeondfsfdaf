@@ -201,10 +201,15 @@ test("stopping a running subagent keeps its unsent draft", async ({ page }) => {
 })
 
 test("the limits line shows the engine's limits, and nothing without them", async ({ page }) => {
-  let row = task({ id: "ses_limits_lexer", title: "Port the lexer" })
-  const counts = { running: 1, queued: 0, maxRunning: 8, launched: 3, maxPerRequest: 32 }
-  const spend = { spentUsd: 3.1, limitUsd: 25, unknownSteps: 0, warned: false, stopped: false }
-  let limits: unknown = { ...counts, spend }
+  const row = task({ id: "ses_limits_lexer", title: "Port the lexer" })
+  let limits: unknown = {
+    running: 1,
+    queued: 0,
+    maxRunning: 8,
+    launched: 3,
+    maxPerRequest: 32,
+    spend: { spentUsd: 3.1, limitUsd: 25, unknownSteps: 0, warned: false, stopped: false },
+  }
   const app = await setup(page, {
     capabilities: { backgroundSubagents: true, subagentLimits: true },
     sessions: [child(row.id, "Port the lexer")],
@@ -221,11 +226,8 @@ test("the limits line shows the engine's limits, and nothing without them", asyn
     app.send("session.updated", {
       info: session(rootID, rootTitle, { time: { created: CREATED, updated: Date.now() } }),
     })
-  // Only Codium works and nothing was paid in dollars: no dollar ceiling.
-  limits = { ...counts, spend: { ...spend, spentUsd: 0 } }
-  await again()
-  await expect(panel.locator('[data-component="task-limits"]')).toContainText("$0.00 of $25.00 subagent spend")
-  row = { ...row, model: { providerID: "vector-plan", modelID: "codium" } }
+  // The engine sends no spend while only Codium works: no dollars.
+  limits = { running: 1, queued: 0, maxRunning: 8, launched: 3, maxPerRequest: 32 }
   await again()
   await expect(panel.locator('[data-component="task-limits"]')).toHaveText(
     "1 of 8 running · 3 of 32 started this request",

@@ -201,12 +201,9 @@ export function taskProgress(result: Task.InspectResult, now = Date.now()) {
     .join("\n\n")
 }
 
-/**
- * "5 of 8 running · 2 waiting · 12 of 32 started this request · $3.10 of $25.00 subagent spend" (5.B.10, I9); without
- * the spend while only Codium works.
- */
-export function limitsLine(limits: Task.Limits, tasks: readonly Task.Info[]) {
-  const spend = CodiumUsage.limits(limits, tasks).spend
+/** "5 of 8 running · 2 waiting · 12 of 32 started this request · $3.10 of $25.00 subagent spend" (5.B.10, I9). */
+export function limitsLine(limits: Task.Limits) {
+  const spend = limits.spend
   const amount = !spend
     ? undefined
     : spend.unknownSteps > 0

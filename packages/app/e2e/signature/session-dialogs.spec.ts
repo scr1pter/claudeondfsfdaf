@@ -402,6 +402,8 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
 }) => {
   await open(page)
   await pick(page, "Rename")
+  // Until its menu has faded out, the focus passes through the button once more.
+  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
   await trigger(page).evaluate((button) =>
     button.addEventListener("focus", () => {
       const again = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
@@ -422,6 +424,8 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
 test("an Enter works at once after a dialog that Escape closed, also when Enter was used in it", async ({ page }) => {
   await open(page)
   await pick(page, "Share publicly…")
+  // Until its menu has faded out, the focus passes through the button once more.
+  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
   // What takes the focus gets an Enter in the same moment.
   await trigger(page).evaluate((button) => {
     button.setAttribute("data-next", "dropped")

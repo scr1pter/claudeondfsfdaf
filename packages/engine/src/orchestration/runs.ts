@@ -4,6 +4,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { LayerNodePlatform } from "@vectordevai/core/effect/app-node-platform"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
+import { Billing } from "@vectordevai/schema/billing"
 import { isFreeModelRef } from "@vectordevai/schema/free-model"
 import { WorkflowPlan } from "@vectordevai/core/orchestration/plan"
 import { WorkflowSpec } from "@vectordevai/core/orchestration/spec"
@@ -548,6 +549,7 @@ const layer = Layer.effect(
             revision,
             callerAgent: call.ctx.agent,
             permissionKey: WorkflowPlan.key(prepared.parent.permission ?? []),
+            codium: Billing.onlyCodium(prepared.built.plan.stages),
             // A run the owner starts finishes quietly. One the owner resumes reports as it did before: the main agent
             // that started it was told a report would come.
             ...(call.ctx.extra?.[WorkflowMarkers.USER_START] === true

@@ -389,7 +389,7 @@ export function sessionRuns(parts: readonly Part[]) {
 
 /**
  * A session's research runs in the order they began, so the last is the one to show: first those that were forgotten or
- * have run out, then the stored ones by their time, then those that began after the store was asked.
+ * have run out, then the stored ones by their time, then the new ones the store was not asked for yet.
  *
  * The messages alone do not say the order: older ones may not be loaded, and a lead's are in a session of its own.
  */
@@ -398,23 +398,26 @@ export function orderRuns(input: {
   named: readonly string[]
   /** The session and its subagents. */
   lineage: ReadonlySet<string>
-  /** Every run the store has, and the runs that were named when it was asked. */
+  /** Every run the store has, and the named ones it says it no longer has. */
   store?: {
     runs: readonly { id: string; session_id: string; created_at: number }[]
-    asked: readonly string[]
+    gone: ReadonlySet<string>
   }
 }) {
   if (!input.store) return [...input.named]
-  const { runs, asked } = input.store
+  const { runs, gone } = input.store
   const kept = new Set(runs.map((run) => run.id))
   const absent = input.named.filter((id) => !kept.has(id))
+  // Named after every run the store knows. One named before them came with an older message that loaded just now.
+  const last = input.named.findLastIndex((id) => kept.has(id) || gone.has(id))
+  const fresh = new Set(input.named.slice(last + 1))
   return [
-    ...absent.filter((id) => asked.includes(id)),
+    ...absent.filter((id) => !fresh.has(id)),
     ...runs
       .filter((run) => input.lineage.has(run.session_id) || input.named.includes(run.id))
       .toSorted((a, b) => a.created_at - b.created_at)
       .map((run) => run.id),
-    ...absent.filter((id) => !asked.includes(id)),
+    ...fresh,
   ]
 }
 

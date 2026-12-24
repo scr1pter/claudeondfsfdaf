@@ -226,32 +226,20 @@ test("model-written strings are sanitized before they reach the terminal", () =>
 
 test("the limits line says unknown spend as unknown and never as $0", () => {
   const limits = { running: 5, queued: 2, maxRunning: 8, launched: 12, maxPerRequest: 32 }
-  expect(limitsLine(limits, [])).toBe("5 of 8 running · 2 waiting · 12 of 32 started this request")
+  expect(limitsLine(limits)).toBe("5 of 8 running · 2 waiting · 12 of 32 started this request")
   expect(
-    limitsLine(
-      { ...limits, spend: { spentUsd: 3.1, limitUsd: 25, unknownSteps: 0, warned: false, stopped: false } },
-      [],
-    ),
+    limitsLine({ ...limits, spend: { spentUsd: 3.1, limitUsd: 25, unknownSteps: 0, warned: false, stopped: false } }),
   ).toBe("5 of 8 running · 2 waiting · 12 of 32 started this request · $3.10 of $25.00 subagent spend")
   expect(
-    limitsLine(
-      {
-        ...limits,
-        queued: 0,
-        spend: { spentUsd: 0, limitUsd: 25, unknownSteps: 1, warned: false, stopped: false },
-      },
-      [],
-    ),
+    limitsLine({
+      ...limits,
+      queued: 0,
+      spend: { spentUsd: 0, limitUsd: 25, unknownSteps: 1, warned: false, stopped: false },
+    }),
   ).toBe("5 of 8 running · 12 of 32 started this request · unknown of $25.00 subagent spend")
-  expect(limitsLine({ ...limits, spend: { spentUsd: 2, unknownSteps: 3, warned: true, stopped: true } }, [])).toContain(
+  expect(limitsLine({ ...limits, spend: { spentUsd: 2, unknownSteps: 3, warned: true, stopped: true } })).toContain(
     "$2.00 + unknown subagent spend (ceiling reached)",
   )
-  // Codium's work is a share of the month: no dollar ceiling beside it.
-  const none = { ...limits, spend: { spentUsd: 0, limitUsd: 25, unknownSteps: 0, warned: false, stopped: false } }
-  expect(limitsLine(none, [{ ...task, model: { providerID: "vector-plan", modelID: "codium" } }])).toBe(
-    "5 of 8 running · 2 waiting · 12 of 32 started this request",
-  )
-  expect(limitsLine(none, [task])).toContain("$0.00 of $25.00 subagent spend")
 })
 
 test("tasks a restart interrupted come first, and each workflow run leads its own agents", () => {

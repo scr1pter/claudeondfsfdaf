@@ -125,7 +125,13 @@ const chat = (sessionID: string, runs: (typeof FIRST)[]) => [
 
 async function open(
   page: Page,
-  input: { stored: (typeof FIRST)[]; /** What a run's answer waits for. */ held?: Record<string, Promise<void>> },
+  input: {
+    stored: (typeof FIRST)[]
+    /** Runs a guest acted in: the server has them, but its list does not. */
+    unlisted?: (typeof FIRST)[]
+    /** What a run's answer waits for. */
+    held?: Record<string, Promise<void>>
+  },
 ) {
   await mockVectorServer(page, {
     directory,
@@ -157,7 +163,7 @@ async function open(
   await page.route(/\/memory\/research\/run_[a-z]+(?:\?|$)/, async (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1)!
     await input.held?.[id]
-    const found = input.stored.find((item) => item.id === id)
+    const found = [...input.stored, ...(input.unlisted ?? [])].find((item) => item.id === id)
     if (!found)
       return route.fulfill({
         status: 400,
@@ -170,7 +176,7 @@ async function open(
         notes: [],
         queries: [found.question],
         bytes: 42,
-        guest: false,
+        guest: !input.stored.includes(found),
       },
     })
   })
@@ -263,6 +269,10 @@ for (const design of ["old", "new"] as const)
       await go(page, TILES)
       await shows(page, TILE)
       await expect(pane(page)).not.toContainText(FIRST.question)
+      // What was asked for before the switch is over: the newest run again.
+      await go(page, PUMPS)
+      await shows(page, SECOND)
+      await expect(pane(page)).not.toContainText(FIRST.question)
     })
 
     test("a forgotten run does not stand before the newest one that is still there", async ({ page }) => {
@@ -270,6 +280,12 @@ for (const design of ["old", "new"] as const)
       await openByHand(page)
       await shows(page, SECOND)
       await expect(pane(page)).not.toContainText(/forgot/)
+    })
+
+    test("a newest run that a guest acted in, which no list names, is the one to show", async ({ page }) => {
+      await open(page, { stored: [FIRST, TILE], unlisted: [SECOND] })
+      await openByHand(page)
+      await shows(page, SECOND)
     })
 
     test("with every run gone the pane says so", async ({ page }) => {

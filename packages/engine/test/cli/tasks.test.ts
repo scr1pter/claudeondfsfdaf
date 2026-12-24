@@ -713,25 +713,20 @@ test("formatTasks prints the limits line, model and effort, fork, worktree, inte
     maxPerRequest: 32,
     spend: { spentUsd: 3.1, limitUsd: 25, unknownSteps: 0, warned: false, stopped: false },
   }
-  expect(formatLimits(limits, [])).toBe(
+  expect(formatLimits(limits)).toBe(
     "5 of 8 running · 2 waiting · 12 of 32 started this request · $3.10 of $25.00 subagent spend",
   )
-  expect(formatLimits({ ...limits, queued: 0, spend: undefined }, [])).toBe(
+  expect(formatLimits({ ...limits, queued: 0, spend: undefined })).toBe(
     "5 of 8 running · 12 of 32 started this request",
   )
   // Unknown spend is said as unknown, never as $0 (I9).
-  expect(formatLimits({ ...limits, spend: { ...limits.spend!, spentUsd: 0, unknownSteps: 2 } }, [])).toContain(
+  expect(formatLimits({ ...limits, spend: { ...limits.spend!, spentUsd: 0, unknownSteps: 2 } })).toContain(
     "unknown of $25.00 subagent spend",
   )
-  expect(formatLimits({ ...limits, spend: { ...limits.spend!, unknownSteps: 1, stopped: true } }, [])).toContain(
+  expect(formatLimits({ ...limits, spend: { ...limits.spend!, unknownSteps: 1, stopped: true } })).toContain(
     "$3.10 + unknown of $25.00 subagent spend (ceiling reached)",
   )
-  expect(formatTasks([], { limits })).toBe(`${formatLimits(limits, [])}\nNo subagent tasks.`)
-  // Codium's work is a share of the month: no dollar ceiling beside it.
-  const none = { ...limits, spend: { ...limits.spend!, spentUsd: 0 } }
-  const codium = info({ id: "ses_codium", model: { providerID: "vector-plan", modelID: "codium" } })
-  expect(formatTasks([codium], { limits: none })).not.toContain("$25.00")
-  expect(formatTasks([codium, info({ id: "ses_own" })], { limits: none })).toContain("$0.00 of $25.00 subagent spend")
+  expect(formatTasks([], { limits })).toBe(`${formatLimits(limits)}\nNo subagent tasks.`)
   const lines = formatTasks(
     [
       info({
@@ -762,7 +757,7 @@ test("formatTasks prints the limits line, model and effort, fork, worktree, inte
     ],
     { limits, now },
   ).split("\n")
-  expect(lines[0]).toBe(formatLimits(limits, []))
+  expect(lines[0]).toBe(formatLimits(limits))
   expect(lines).toContain("  openai/gpt-5 · high effort · fork")
   expect(lines).toContain("  Worktree: vector/task-a · changed · 3 files changed (+12 -4)")
   expect(lines).toContain("  Result: JSON, valid after 2 attempts")
