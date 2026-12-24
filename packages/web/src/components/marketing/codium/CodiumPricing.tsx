@@ -378,7 +378,7 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
               ))}
             </div>
             <p className="cx-note cx-type-xs">
-              Any applicable taxes are shown before payment. Monthly plans only, no top-ups or overage charges. When the
+              Prices are in US dollars. Any applicable taxes are shown before payment. Monthly plans only, no top-ups or overage charges. When the
               month is used up, Codium pauses until renewal; your own keys and free models keep working. Upgrade and
               keep what's left of this month. Typical tasks are estimates. See the{" "}
               <a href="/legal/terms#codium">Codium terms</a>.

@@ -313,6 +313,7 @@ describe("Codium pricing", () => {
     expect(html).toContain("charged in full")
     expect(html).toContain("A downgrade starts at renewal")
     expect(html).toContain("A failed payment pauses Codium")
+    expect(text(html)).toContain("Prices are in US dollars. Any applicable taxes are shown before payment.")
   })
 
   test("runtime refresh replaces a stale listing and keeps the remaining model locks", async () => {
