@@ -81,6 +81,8 @@ function Workflows(props: {
   const id = createUniqueId()
   const form = useWorkflowForm(props)
   keepFocusWhile(form.saving)
+  // They have no default to go back to, so a reset leaves them.
+  const keeps = () => form.settings().ceilings.usd !== undefined || form.settings().ceilings.tokens !== undefined
   return (
     <SettingsSection
       title="vxs.settings.playbooks.workflows"
@@ -135,8 +137,19 @@ function Workflows(props: {
             {form.error()}
           </p>
         </Show>
+        <Show when={keeps()}>
+          <p id={`${id}-keeps`} data-part="line">
+            {language.t("vxs.settings.playbooks.reset.keeps")}
+          </p>
+        </Show>
         <div data-part="buttons">
-          <VxsButton kind="ghost" size={24} disabled={form.saving()} onClick={form.reset}>
+          <VxsButton
+            kind="ghost"
+            size={24}
+            disabled={form.saving()}
+            aria-describedby={keeps() ? `${id}-keeps` : undefined}
+            onClick={form.reset}
+          >
             {language.t("vxs.settings.playbooks.reset")}
           </VxsButton>
           <VxsButton size={24} disabled={form.saving()} onClick={form.save}>

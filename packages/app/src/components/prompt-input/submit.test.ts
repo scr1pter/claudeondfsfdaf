@@ -56,6 +56,7 @@ let search: { draftId?: string } = {}
 let selected = "/repo/worktree-a"
 let variant: string | undefined
 let workspaceError: Error | undefined
+let workspaceGate: Promise<void> | undefined
 let promptResetCount = 0
 let currentModel: { id: string; provider: { id: string } } | undefined
 let availableModels: Array<{ id: string; provider: { id: string } }> = []
@@ -131,6 +132,7 @@ const clientFor = (directory: string) => {
       list: async () => {
         await listing
         if (workspaceError) throw workspaceError
+        await workspaceGate
         return { data: [] }
       },
     },
@@ -412,6 +414,7 @@ beforeEach(() => {
   selected = "/repo/worktree-a"
   variant = undefined
   workspaceError = undefined
+  workspaceGate = undefined
   promptResetCount = 0
   currentModel = { id: "model", provider: { id: "provider" } }
   availableModels = [currentModel]
@@ -1673,13 +1676,10 @@ describe("queued follow-up submission", () => {
 })
 
 describe("workspace validation", () => {
-  test("does not submit into a missing project folder", async () => {
-    params = { id: "session-1" }
-    workspaceError = new Error("Project directory no longer exists")
-
-    const submit = createPromptSubmit({
+  const send = () =>
+    createPromptSubmit({
       prompt,
-      info: () => ({ id: "session-1" }),
+      info: () => ({ id: params.id! }),
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
@@ -1693,11 +1693,33 @@ describe("workspace validation", () => {
       setMode: () => undefined,
       setPopover: () => undefined,
       onSubmit: () => undefined,
-    })
+    }).handleSubmit({
+      preventDefault: () => undefined,
+    } as unknown as Event)
 
-    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+  test("does not submit into a missing project folder", async () => {
+    params = { id: "session-1" }
+    workspaceError = new Error("Project directory no longer exists")
+
+    await send()
 
     expect(optimistic).toHaveLength(0)
+  })
+
+  test("a message is not sent into the session opened while its folder is checked, and says so", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<void>()
+    workspaceGate = gate.promise
+    const sent = send()
+    await Bun.sleep(0)
+    params.id = "session-2"
+    gate.resolve()
+    await sent
+
+    expect(sentPrompts).toEqual([])
+    expect(optimistic).toHaveLength(0)
+    expect(toasts.map((item) => item.title)).toEqual(["prompt.toast.promptSendFailed.title"])
+    expect(toasts[0]?.description).toContain("still in its message box")
   })
 })
 
