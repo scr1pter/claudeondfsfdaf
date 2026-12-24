@@ -273,14 +273,16 @@ export function PickPalette(props: { browser: BrowserController; inspect: Inspec
               {t("vxs.inspect.pick.element")}
             </button>
           </Show>
-          <button
-            type="button"
-            aria-pressed={by("area")}
-            {...toChat(props.browser, "area", { title: t("vxs.inspect.pick.area.title") })}
-            onClick={props.inspect.byArea}
-          >
-            {t("vxs.inspect.pick.area")}
-          </button>
+          <Show when={props.inspect.canPickArea()}>
+            <button
+              type="button"
+              aria-pressed={by("area")}
+              {...toChat(props.browser, "area", { title: t("vxs.inspect.pick.area.title") })}
+              onClick={props.inspect.byArea}
+            >
+              {t("vxs.inspect.pick.area")}
+            </button>
+          </Show>
         </div>
         <button
           type="button"

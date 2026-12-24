@@ -457,8 +457,10 @@ describe("tool.terminal", () => {
         )
         const id = opened.metadata.id
         const first = yield* tool.execute({ action: "wait", id, pattern: "^ac$" }, context())
-        expect(first.output).toContain("red\nprogress 100%\nac")
-        expect(first.output).not.toContain("progress 10%")
+        // The first line names the command, which holds the words of the program itself.
+        const [, shown] = first.output.split("\n\n")
+        expect(shown).toContain("red\nprogress 100%\nac")
+        expect(shown).not.toContain("progress 10%")
         expect(first.output).not.toContain("\x1b")
         const next = yield* tool.execute(
           { action: "wait", id, pattern: "later", cursor: first.metadata.cursor },
@@ -872,6 +874,31 @@ describe("tool.terminal permissions", () => {
         expect(asked.filter((ask) => ask.permission === "bash").map((ask) => ask.patterns)).toEqual([
           ["vercel echo"],
           ["echo \\\\"],
+        ])
+      }),
+    ),
+  )
+
+  ptyTest("a backslash at the end of a comment continues no line, and none a program reads, so each asks", () =>
+    project(({ directory }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const shell = yield* tool.execute({ action: "open", ...shellLike(directory, RAW) }, context())
+        const asked: Ask[] = []
+        const typed = (id: string | undefined, text: string) =>
+          tool.execute({ action: "type", id, text, enter: true }, context(asked))
+        yield* typed(shell.metadata.id, "vercel --prod #\\")
+        // It may be more of the line before it, where `#` starts no comment (zsh), so it asks only as written.
+        yield* typed(shell.metadata.id, "echo two")
+        yield* typed(shell.metadata.id, "echo three")
+        const program = yield* tool.execute({ action: "open", ...bun(IDLE) }, context())
+        yield* typed(program.metadata.id, "one \\")
+        expect(asked.filter((ask) => ask.permission !== "terminal_input").map((ask) => ask.patterns)).toEqual([
+          ["vercel --prod"],
+          [`vercel/${path.basename(directory)}/production/shell deploy`],
+          ["echo two", "#unread echo two"],
+          ["echo three"],
+          ["one", "#unread one \\"],
         ])
       }),
     ),

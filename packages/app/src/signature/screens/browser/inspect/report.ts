@@ -2,7 +2,7 @@
 // file, as a failed terminal command is, so what the agent gets can be read before it is sent. A page or a server wrote
 // most of it, so it stands in a fence with a line of Vector's own above it. The user's note stands under the fence.
 import { BrainScan } from "@vectordevai/core/brain/scan"
-import { redactLogText } from "@vectordevai/core/review/redact"
+import { redactLogText } from "@vectordevai/core/review/redact-log"
 import type { ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { uuid } from "@/utils/uuid"
 import type { Rect } from "./devices"

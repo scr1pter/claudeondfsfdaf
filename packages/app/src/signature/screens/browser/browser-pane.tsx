@@ -18,7 +18,7 @@ import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
 import { createBrowserController, type BrowserController } from "./controller"
-import { askCopies, browserRuns, setBrowserView, setRunCard, sideView, surface } from "./control-store"
+import { askCopies, browserRuns, cardKeys, setBrowserView, setRunCard, sideView, surface } from "./control-store"
 import { browserDataApi, browserWindowApi } from "./desktop-window"
 import { onEscape } from "./escape"
 import { BrowserFilm } from "./film"
@@ -49,13 +49,14 @@ import {
   FrozenPage,
   InspectDrawer,
   InspectTools,
+  PageErrors,
   PageCaption,
   PickMarks,
   PickPalette,
   StatusBar,
   type Inspect,
 } from "./inspect-view"
-import { BrowserRunView, cardKeys } from "./run-view"
+import { BrowserRunView } from "./run-view"
 import { SiteData } from "./site-data"
 import { StepsDrawer } from "./steps-drawer"
 import { toChat } from "./to-chat"
@@ -132,6 +133,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   const inspect = createInspect(browser)
   const dialog = useDialog()
   let section: HTMLElement | undefined
+  const [tools, setTools] = createSignal<HTMLElement>()
   // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
   // was picked in gives the focus to its button once it is gone, in a timer of its own, so this comes after that.
   onMount(() => {
@@ -251,7 +253,8 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       aria-label={browser.t("vxs.browser.label")}
     >
       <TabRow browser={browser} inspect={inspect} ctx={props.ctx} onClose={props.onClose} />
-      <ControlRow browser={browser} inspect={inspect} />
+      <ControlRow browser={browser} inspect={inspect} tools={setTools} />
+      <PageErrors browser={browser} tools={tools()} />
       <Show when={inspect.active() && ["driving", "control", "waiting"].includes(browser.phase())}>
         <StatusBar browser={browser} stopTitle={stopTitle(browser)} onReview={() => review(browser)} />
       </Show>
@@ -670,7 +673,7 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
 
 // ---- Row 2: the address and who is using the page ----
 
-function ControlRow(props: { browser: BrowserController; inspect: Inspect }) {
+function ControlRow(props: { browser: BrowserController; inspect: Inspect; tools(place: HTMLElement): void }) {
   const t = props.browser.t
   const none = () => props.browser.blank()
   const phase = () => props.browser.phase()
@@ -710,6 +713,7 @@ function ControlRow(props: { browser: BrowserController; inspect: Inspect }) {
       <Show when={line() && !browserRuns(props.browser.sessionKey) && !props.inspect.active()}>
         <RunControls browser={props.browser} />
       </Show>
+      <div ref={props.tools} data-slot="inspect" />
       <InspectTools browser={props.browser} inspect={props.inspect} />
     </div>
   )

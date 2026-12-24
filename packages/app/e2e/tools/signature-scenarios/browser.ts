@@ -6,6 +6,7 @@
 // everything else, as the native view does. The pages and the pictures are the board's own drawings. No real site is
 // ever opened: the dev server on :4321 is answered here too.
 
+import { PreviewReport } from "@vectordevai/core/preview-report"
 import type { Page, Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { inspectLogs, inspectPage, serverOutput } from "./browser-inspect-page"
@@ -43,6 +44,14 @@ export type BrowserOptions = ScenarioOptions & {
   /** The turn edited a file, so its reply ends with the edited-files card. */
   edited?: boolean
 }
+/** Errors of the page in front, as the desktop tells them. */
+export const PAGE_ERRORS: PreviewReport.Issue[] = [
+  { id: "issue_1", kind: "console", message: "TypeError: total is undefined", at: 1_766_500_000_000, count: 1 },
+  { id: "issue_2", kind: "request", method: "GET", url: `${CODIUM}/plans`, status: 500, at: 1_766_500_001_000, count: 2 },
+]
+/** What a page said, fenced as the desktop fences it. */
+export const pageReport = (kind: PreviewReport.Kind, said: string) =>
+  PreviewReport.text(kind, `<untrusted_web_page nonce="0a1b">\n${said}\n</untrusted_web_page nonce="0a1b">`)
 export type FakeTab = { id: string; url: string; title: string; private?: boolean }
 
 /** What the panel sends the desktop, as far as the stand-in reads it. */
@@ -244,7 +253,11 @@ function transcript(state: BrowserState, interacting = false, edited = false) {
           assistant,
           "I’ll open the Codium page at 768 px, check the plan cards, then look up site permissions in the docs.",
         ),
-        ...tools,
+        ...tools.slice(0, 5),
+        ...(tools.length > 0
+          ? [text("prt_b4_said", assistant, "The Max and Ultra cards wrap their buttons at 768 px. Checking the docs next.")]
+          : []),
+        ...tools.slice(5),
         ...(state === "waiting" ? [pending] : []),
       ],
     },
@@ -348,7 +361,7 @@ const openTabs = (state: BrowserState, both: boolean): FakeTab[] => {
 // ---- The desktop ----
 
 /** Runs in the page before the app: `window.api`'s browser half, over an element that stands in for the native view. */
-function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: boolean; card: boolean; back: boolean; redirects: string; landed: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
+function fakeDesktop(seed: { report: string; logs?: typeof inspectLogs; picker: boolean; parts: boolean; card: boolean; back: boolean; redirects: string; landed: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
   type Listener<T> = (event: T) => void
   const pageListeners = new Set<Listener<unknown>>()
   const activityListeners = new Set<Listener<unknown>>()
@@ -501,6 +514,7 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
   // The desktop's element picker: while it is on, a click on the page picks what is under it.
   const pickListeners = new Set<Listener<unknown>>()
   const pick = { on: false }
+  const inspectState = { issues: [] as unknown[] }
   const sayPick = (event: object) => pickListeners.forEach((listener) => listener({ contextId: seed.context, ...event }))
   document.addEventListener(
     "click",
@@ -545,23 +559,6 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
       if (fails) throw new Error("The desktop did not answer.")
       return found
     },
-    ...(seed.picker
-      ? {
-          previewInspect: async (input: FakeCommand) => {
-            sent.push(input)
-            if (!now.attached || !now.visible || !front()?.url) return { ok: false, reason: "closed" }
-            const was = pick.on
-            pick.on = input.command === "pick"
-            view().toggleAttribute("data-picking", pick.on)
-            if (was && !pick.on) setTimeout(() => sayPick({ type: "stopped", reason: "user" }), 0)
-            return { ok: true }
-          },
-          onPreviewInspect: (listener: Listener<unknown>) => {
-            pickListeners.add(listener)
-            return () => pickListeners.delete(listener)
-          },
-        }
-      : {}),
   }
   // The browser's own window: here only told of, as another window would be.
   const windowListeners = new Set<Listener<{ contextId: string; open: boolean }>>()
@@ -613,6 +610,11 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
       /** What the page logged: a test adds to it. */
       logs: seed.logs,
       read,
+      /** What the desktop says of the element being picked, or of the page's errors. */
+      inspect: (event: { type: string; issues?: unknown[] }) => {
+        if (event.issues) inspectState.issues = event.issues
+        sayPick(event)
+      },
       /** Vector's own command: it reaches the desktop without going through the panel. */
       agent: (input: FakeCommand) => act(input, true),
       /** Another session's Vector at work in a browser of its own: every window hears of it. */
@@ -662,6 +664,30 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
           tabs: input.command === "setVisible" ? undefined : now.tabs.map((item) => ({ ...item, active: item.id === now.active, loading: false })),
         }
       },
+      ...(seed.picker
+        ? {
+            previewInspect: async (input: { command: string; ids?: string[] }) => {
+              sent.push({ ...input, command: `inspect.${input.command}` })
+              if (input.command === "issues") sayPick({ type: "issues", issues: inspectState.issues })
+              if (input.command === "report") return { ok: true, text: seed.report }
+              if (input.command === "clearIssues") {
+                inspectState.issues = []
+                sayPick({ type: "issues", issues: [] })
+              }
+              if (input.command !== "pick" && input.command !== "stopPick") return { ok: true }
+              if (!now.attached || !now.visible || !front()?.url) return { ok: false, reason: "closed" }
+              const was = pick.on
+              pick.on = input.command === "pick"
+              view().toggleAttribute("data-picking", pick.on)
+              if (was && !pick.on) setTimeout(() => sayPick({ type: "stopped", reason: "user" }), 0)
+              return { ok: true }
+            },
+            onPreviewInspect: (listener: Listener<unknown>) => {
+              pickListeners.add(listener)
+              return () => pickListeners.delete(listener)
+            },
+          }
+        : {}),
       onBrowserAgentPageEvent: (listener: Listener<unknown>) => {
         pageListeners.add(listener)
         return () => pageListeners.delete(listener)
@@ -791,9 +817,10 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       })
       await page.addInitScript(fakeDesktop, {
         ...(options.inspect ? { logs: inspectLogs } : {}),
-        picker: !!options.inspect && options.picker !== false,
+        picker: options.picker !== false,
         card: options.chatCard === true,
         parts: options.desktopParts !== false,
+        report: pageReport("errors", PreviewReport.errors(CODIUM, PAGE_ERRORS)),
         back: !options.stage,
         redirects: REDIRECTS,
         landed: LANDED,

@@ -22,6 +22,7 @@ import { useNavigate } from "@solidjs/router"
 import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualItem } from "@tanstack/solid-virtual"
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
+import { BrowserGroup } from "@/signature/screens/browser/browser-group"
 import {
   ContextToolGroup,
   copyPartID,
@@ -63,6 +64,7 @@ import { useSessionKey } from "@/pages/session/session-layout"
 import { useSettings } from "@/context/settings"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useSDK } from "@/context/sdk"
+import { modelWait } from "@/pages/session/model-wait"
 import { useSync } from "@/context/sync"
 import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
@@ -153,7 +155,7 @@ const markBoundaryGesture = (input: {
   }
 }
 
-function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean }) {
+function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean; waiting?: string }) {
   const language = useLanguage()
   const vxs = useSignatureAppearance()
 
@@ -162,8 +164,8 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
       when={vxs()}
       fallback={
         <div data-slot="session-turn-thinking">
-          <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
-          <Show when={!props.showReasoningSummaries}>
+          <TextShimmer text={props.waiting ?? language.t("ui.sessionTurn.status.thinking")} />
+          <Show when={!props.showReasoningSummaries && !props.waiting}>
             <TextReveal
               text={props.reasoningHeading}
               class="session-turn-thinking-heading"
@@ -179,8 +181,8 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
         <span data-slot="vxs-tool-glyph" data-pending="">
           <Orbit />
         </span>
-        <span data-slot="vxs-thinking-verb">{language.t("ui.sessionTurn.status.thinking")}</span>
-        <Show when={!props.showReasoningSummaries && props.reasoningHeading}>
+        <span data-slot="vxs-thinking-verb">{props.waiting ?? language.t("ui.sessionTurn.status.thinking")}</span>
+        <Show when={!props.showReasoningSummaries && !props.waiting && props.reasoningHeading}>
           <span data-slot="vxs-thinking-topic">{props.reasoningHeading}</span>
         </Show>
       </div>
@@ -875,6 +877,48 @@ export function MessageTimeline(props: {
       )
     }
 
+    // Signature: the browser's calls in a row, as one row with its pictures.
+    if (type === "browser") {
+      const parts = createMemo(
+        () => {
+          const group = row().group
+          if (group.type !== "browser") return emptyTools
+          return group.refs
+            .map((ref) => getMsgPart(ref.messageID, ref.partID))
+            .filter((part): part is ToolPart => part?.type === "tool")
+        },
+        emptyTools,
+        { equals: (a, b) => a.length === b.length && a.every((part, index) => part === b[index]) },
+      )
+      return (
+        <BrowserGroup
+          parts={parts()}
+          userMessageID={row().userMessageID}
+          busy={
+            workingTurn(row().userMessageID) && lastAssistantGroupKey().get(row().userMessageID) === row().group.key
+          }
+          open={toolOpen[row().group.key] === true}
+          onOpenChange={(value) => setToolOpen(row().group.key, value)}
+          onOpenCall={(id) => setToolOpen(id, true)}
+          onSizeChange={onSizeChange}
+          call={(part) => (
+            <Show when={messageByID().get(part.messageID)}>
+              {(message) => (
+                <MessagePart
+                  part={part}
+                  message={message()}
+                  toolOpen={toolOpen[part.id]}
+                  onToolOpenChange={(open) => setToolOpen(part.id, open)}
+                  deferToolContent
+                  onContentRendered={onSizeChange}
+                />
+              )}
+            </Show>
+          )}
+        />
+      )
+    }
+
     const message = createMemo(() => {
       const group = row().group
       if (group.type !== "part") return
@@ -1107,6 +1151,7 @@ export function MessageTimeline(props: {
                 <TimelineThinkingRow
                   reasoningHeading={thinkingRow().reasoningHeading}
                   showReasoningSummaries={settings.general.showReasoningSummaries()}
+                  waiting={modelWait(sync().data.session_status[sessionID() ?? ""], language.t)}
                 />
               </Show>
             </div>

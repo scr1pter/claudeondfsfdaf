@@ -123,3 +123,34 @@ export async function materializeParallelWorkspaceParent<T extends { id: string 
   input.promoteDraft(input.draftID, session.id)
   return { ...input.scope, parentSessionId: session.id }
 }
+
+/**
+ * What a launch takes from the launcher, read when Launch is pressed. An agent starts only once its copy of the
+ * repository exists, and meanwhile the person may write the next task, or close the launcher and open it again. `finish`
+ * empties the fields that still hold this launch's words and closes the launcher while it is still this launch's, which
+ * it answers.
+ */
+export function holdLaunch(launcher: {
+  name: () => string
+  setName: (value: string) => void
+  prompt: () => string
+  setPrompt: (value: string) => void
+  /** How often the launcher has been opened. */
+  openings: () => number
+  close: () => void
+}) {
+  const name = launcher.name()
+  const prompt = launcher.prompt()
+  const openings = launcher.openings()
+  return {
+    name,
+    prompt,
+    finish: () => {
+      const own = launcher.name() === name && launcher.prompt() === prompt && launcher.openings() === openings
+      if (launcher.name() === name) launcher.setName("")
+      if (launcher.prompt() === prompt) launcher.setPrompt("")
+      if (own) launcher.close()
+      return own
+    },
+  }
+}

@@ -15,7 +15,7 @@ export type BrowserAgentPageEvent = {
 
 /**
  * What the agent's browser for one task is doing, as the desktop tells every main window whether or not a Preview shows
- * it (desktop browser-agent.ts emitActivity). `closed` once it is gone.
+ * it (desktop browser-agent.ts emitActivity). `here` when this window's Preview does, `closed` once it is gone.
  */
 export type BrowserAgentActivity = {
   contextId: string
@@ -24,6 +24,7 @@ export type BrowserAgentActivity = {
   tabs: number
   busy: boolean
   shown: boolean
+  here?: boolean
   closed: boolean
 }
 
@@ -114,6 +115,8 @@ export type BrowserAgentTab = {
   loading: boolean
   /** The user keeps this page from Vector (setShared). */
   private?: boolean
+  /** Who opened the page's site here: the agent only after its asks. Absent once an import took that back. */
+  by?: "agent" | "user"
 }
 
 export type BrowserAgentDialog = {

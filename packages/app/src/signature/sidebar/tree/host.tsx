@@ -88,7 +88,7 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         </Show>
         {/* What both menus do is for sessions and repositories, and the app only knows a count of a cloud computer's jobs. */}
         <Show when={!props.host.note}>
-          <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
+          <ViewMenu tree={props.tree} host={props.host.key} remote={props.host.kind === "server"} anchor={head} />
           <HostAddMenu host={props.host.name} anchor={head} />
         </Show>
       </div>
@@ -182,6 +182,12 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
   const [button, setButton] = createSignal<HTMLElement>()
   const list = createMemo(() => props.tree.list(props.group))
   const counts = createMemo(() => projectCounts(props.group.sessions))
+  // The server may have more than it said: then the line gives no number.
+  const rest = () => {
+    const some = list().rows.length + list().live.length > 0
+    if (list().uncounted) return ctx.t(some ? "vxs.tree.fold.rest" : "vxs.tree.fold.restSessions")
+    return ctx.t(some ? "vxs.tree.fold.more" : "vxs.tree.fold.sessions", { count: list().more })
+  }
   const tip = () =>
     [
       props.group.name,
@@ -198,7 +204,9 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
           <div data-vxs-part="tree-label">
             <div data-slot="row">
               <span data-slot="name">{props.group.name}</span>
-              <span data-slot="count">{counts().active}</span>
+              <Show when={counts().active}>
+                <span data-slot="count">{counts().active}</span>
+              </Show>
             </div>
           </div>
         </Match>
@@ -234,7 +242,8 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
                     <DiamondGlyph size={10} />
                   </span>
                 </Show>
-                <span>{counts().needs || counts().active}</span>
+                {/* A lone 0 would read as "no sessions" above a list of finished ones. */}
+                <Show when={counts().needs || counts().active}>{(count) => <span>{count()}</span>}</Show>
               </span>
             </button>
             <Show when={armed() && props.group.project}>
@@ -255,15 +264,13 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
       </Switch>
       <Show when={props.group.label || props.group.expanded}>
         <Rows tree={props.tree} rows={list().rows} />
-        <Show when={list().live.length && !list().rows.length && !list().more}>
+        <Show when={list().live.length && !list().rows.length && !list().more && !list().uncounted}>
           <InLive tree={props.tree} sessions={list().live} />
         </Show>
-        <Show when={list().more}>
+        <Show when={list().more || list().uncounted}>
           <div data-vxs-part="tree-more">
             <button type="button" data-component="vxs-tree-more" onClick={() => void props.tree.unfold(props.group)}>
-              {ctx.t(list().rows.length + list().live.length ? "vxs.tree.fold.more" : "vxs.tree.fold.sessions", {
-                count: list().more,
-              })}
+              {rest()}
             </button>
           </div>
         </Show>

@@ -229,11 +229,7 @@ function Row(props: { browser: BrowserController; inspect: Inspect; row: LogRow 
         </Switch>
       </button>
       <span data-slot="act">
-        <button
-          type="button"
-          {...toChat(props.browser, "row")}
-          onClick={() => props.inspect.send(props.row)}
-        >
+        <button type="button" {...toChat(props.browser, "row")} onClick={() => props.inspect.send(props.row)}>
           {t("vxs.inspect.drawer.send")}
         </button>
       </span>

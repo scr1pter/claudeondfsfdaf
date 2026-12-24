@@ -115,7 +115,11 @@ export function createInspect(browser: BrowserController) {
   // Each start, stop and change of picking is a turn: what an earlier one was waiting for no longer counts.
   let turn = 0
   const pickable = () =>
-    available && browser.desktop && !browser.blank() && !browser.unshared() && browser.phase() !== "driving"
+    (available || !!picker) &&
+    browser.desktop &&
+    !browser.blank() &&
+    !browser.unshared() &&
+    browser.phase() !== "driving"
   const refused = (reason: Refusal) =>
     showToast({
       variant: "error",
@@ -176,8 +180,9 @@ export function createInspect(browser: BrowserController) {
   }
   const start = () => {
     if (!pickable()) return
-    // The full view's chat is a card on the page: picking starts back beside the chat it goes into.
-    if (browserRuns(key)) setBrowserView(key, sideView(key))
+    // The full view's chat is a card on the page: picking starts back beside the chat it goes into, unless the card is a
+    // copy of the app of its own, which is handed what is picked.
+    if (browserRuns(key) && !browser.otherChat()) setBrowserView(key, sideView(key))
     setPick("on", true)
     if (picker) return void aim()
     byArea()
@@ -185,6 +190,12 @@ export function createInspect(browser: BrowserController) {
   const picked = (found: Picked, more: boolean) => {
     const parts = elementParts(found.text, found.shot)
     if (!browser.give("pick", parts)) return
+    // In another copy's message there is nothing to note or number here.
+    if (browser.otherChat()) {
+      if (more) return
+      leave()
+      return browser.write()
+    }
     setPick("picked", (ids) => [...ids, parts[0]!.id])
     if (more) return
     setPick("note", parts[0]!.id)
@@ -422,6 +433,8 @@ export function createInspect(browser: BrowserController) {
     pick,
     pickable,
     canPickElement: !!picker,
+    /** An area is drawn beside the message it goes into. */
+    canPickArea: () => !browser.otherChat(),
     togglePick: () => (pick.on ? leave() : start()),
     leave,
     byElement: () => void aim(),

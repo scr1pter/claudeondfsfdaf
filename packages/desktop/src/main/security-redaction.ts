@@ -1,5 +1,5 @@
 import { homedir } from "node:os"
-import { redactLogText, redactLogWhole, withoutCutEnd, withoutTerminalCodes } from "@vectordevai/core/review/redact"
+import { redactLogText, redactLogWhole, withoutCutEnd, withoutTerminalCodes } from "@vectordevai/core/review/redact-log"
 
 // One alternation feeds both the object-key check and the inline `key: value`
 // match. They used to be written out twice and had already drifted: an object
@@ -37,12 +37,12 @@ export const redactPageLog = (input: string) => redactLogText(input).replaceAll(
 
 /**
  * What was picked on a page, by the same rules, and cut to `most`. Twice as much is read, so that a secret at the end is
- * masked whole, and no half of one is kept where the text itself was cut.
+ * masked whole, and no half of one is kept where the text itself was cut: here, or before it came here (`already`).
  */
-export function redactPicked(input: string, most: number) {
+export function redactPicked(input: string, most: number, already = false) {
   const read = Math.max(4_000, most * 2)
   const masked = redactLogWhole(withoutTerminalCodes(input.slice(0, read))).replaceAll(homedir(), "~")
-  return (input.length > read ? withoutCutEnd(masked) : masked).slice(0, most)
+  return (already || input.length > read ? withoutCutEnd(masked) : masked).slice(0, most)
 }
 
 /** The most of one page text that the agent's reports are made of. */

@@ -103,6 +103,9 @@ async function readPlanAgain(page: Page, plan: object | undefined) {
   const reads = (await calls(page, "codium")).length
   await page.evaluate(async (plan) => {
     ;(window as unknown as { settingsFake: SettingsFake }).settingsFake.setPlan(plan)
+    // The test build hands it out (e2e/vite.config.ts).
+    const built = (globalThis as unknown as { __codiumChanged?: () => void }).__codiumChanged
+    if (built) return built()
     // The module the app itself loaded, under the address the development server gave it.
     const loaded = performance
       .getEntriesByType("resource")
@@ -395,7 +398,7 @@ test.describe("Remote", () => {
 
   test("without the desktop app there is no such page, and its address leads to General", async ({ page }) => {
     await open(page, "remote", { desktop: false }, { page: "General" })
-    await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+    await expect(root(page).locator('[data-settings-page="memory"]')).toBeVisible()
     await expect(root(page).getByRole("button", { name: "Remote", exact: true })).toHaveCount(0)
   })
 
@@ -764,14 +767,14 @@ test.describe("Production", () => {
   for (const plan of ["limited", "signed-out", "unreadable"] as const)
     test(`without the plan (${plan}) there is no such page, and its address leads to General`, async ({ page }) => {
       await open(page, "production", { plan }, { page: "General" })
-      await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+      await expect(root(page).locator('[data-settings-page="memory"]')).toBeVisible()
       await expect(root(page).getByRole("button", { name: "Production", exact: true })).toHaveCount(0)
       expect(await fake(page, (fake) => fake.requests)).toEqual([])
     })
 
   test("without the desktop app there is no such page either", async ({ page }) => {
     await open(page, "production", { desktop: false }, { page: "General" })
-    await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+    await expect(root(page).locator('[data-settings-page="memory"]')).toBeVisible()
     await expect(root(page).getByRole("button", { name: "Production", exact: true })).toHaveCount(0)
   })
 

@@ -2,6 +2,8 @@
 // the two second copies of the app that show one part of a session each. Draws nothing itself.
 import { createEffect, createSignal, on, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { useCommand } from "@/context/command"
+import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { openSources } from "@/features/research/report-card"
 import { OPEN_SOURCES, type OpenSources } from "@/features/research/research-model"
@@ -15,6 +17,7 @@ import { createBrowserController } from "./controller"
 import { browserWindowApi } from "./desktop-window"
 import { focusAsk } from "./focus-ask"
 import { RunCardParts } from "./run-card"
+import { onHanded } from "./hand-over"
 
 /** The tasks whose browser is in a window of its own, and those whose tabs came back while another task was shown. */
 const [windows, setWindows] = createStore<Record<string, "open" | "back" | undefined>>({})
@@ -56,7 +59,25 @@ export function BrowserStage() {
   )
 }
 
+/** Puts what the browser's own copy hands over into this copy's message. */
+function takeHanded(contextId: string, to: "card" | "window") {
+  const prompt = usePrompt()
+  const command = useCommand()
+  onCleanup(
+    onHanded(contextId, (asked) => asked === to && (to === "card" || inOwnWindow(contextId)), {
+      attach: (part) => {
+        const draft = prompt.capture()
+        draft.set([...draft.current(), part], draft.cursor())
+        // Shell mode runs a line and carries no files.
+        command.trigger("prompt.mode.normal")
+      },
+      write: () => command.trigger("input.focus"),
+    }),
+  )
+}
+
 function Main(props: { contextId: string }) {
+  takeHanded(props.contextId, "window")
   const layout = useSessionLayout()
   const key = layout.sessionKey()
   listen()
@@ -123,6 +144,7 @@ function OwnWindow() {
 
 /** The chat card shows the conversation and nothing else. */
 function ChatCard(props: { contextId: string }) {
+  takeHanded(props.contextId, "card")
   const layout = useSessionLayout()
   const frame = useFrameContext()
   const sdk = useSDK()

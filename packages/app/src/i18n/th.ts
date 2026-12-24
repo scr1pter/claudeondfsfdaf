@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "แนะนำ",
   "command.category.view": "มุมมอง",
@@ -430,8 +431,7 @@ export const dict = {
   "toast.workspace.disabled.description": "จะแสดงเฉพาะ worktree หลักในแถบด้านข้าง",
 
   "toast.permissions.autoaccept.on.title": "กำลังยอมรับสิทธิ์โดยอัตโนมัติ",
-  "toast.permissions.autoaccept.on.description":
-    "คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ การเปลี่ยนแปลงบัญชี Vector Cloud การดำเนินการที่ละเอียดอ่อนในเบราว์เซอร์ การใช้คอมพิวเตอร์ และการเรียกเครื่องมือซ้ำ ๆ จะยังคงขออนุญาต",
+  "toast.permissions.autoaccept.on.description": `คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ การเปลี่ยนแปลงบัญชี Vector Cloud การดำเนินการที่ละเอียดอ่อนในเบราว์เซอร์ ${Hands.NAME} และการเรียกเครื่องมือซ้ำ ๆ จะยังคงขออนุญาต`,
   "toast.permissions.autoaccept.off.title": "หยุดยอมรับสิทธิ์โดยอัตโนมัติแล้ว",
   "toast.permissions.autoaccept.off.description": "คำขอสิทธิ์จะต้องได้รับการอนุมัติ",
   "toast.permissions.mode.failed.title": "Vector เปลี่ยนโหมดไม่ได้",
@@ -858,6 +858,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "รันคำสั่งเชลล์นอกแซนด์บ็อกซ์ของเชลล์ อนุญาตเสมอจะให้ทุกคำสั่งหลังจากนี้ที่ใส่ในแซนด์บ็อกซ์ไม่ได้รันนอกแซนด์บ็อกซ์โดยไม่ถาม",
   "settings.permissions.tool.unsandboxed_terminal.description": "เปิดเทอร์มินัลนอกแซนด์บ็อกซ์ของเชลล์ จะถามทุกครั้ง",
+  "session.permission.read.link": "{{name}} เป็นลิงก์ไปยัง {{target}}",
   "session.permission.unsandboxed.command": "คำสั่ง",
 
   "session.delete.failed.title": "ไม่สามารถลบเซสชัน",

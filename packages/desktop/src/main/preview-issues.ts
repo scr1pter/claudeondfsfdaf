@@ -1,6 +1,6 @@
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PreviewReport } from "@vectordevai/core/preview-report"
-import { redactText } from "./security-redaction"
+import { redactPicked } from "./security-redaction"
 
 // The errors a tab's page has shown since it loaded, for Preview's toolbar: what it logged as an error, what it threw,
 // and its requests that failed or got no answer. It is the user's list, apart from the logs the agent's own reports
@@ -78,13 +78,26 @@ export function requestIssue(input: {
 /** An address as it is shown and sent: no sign-in, query or fragment, and no data a data: address carries. */
 export function address(raw: string) {
   if (/^(?:data|blob):/i.test(raw)) return `${raw.slice(0, raw.search(/[,;]|$/)).slice(0, 60)}…`
-  return clean(raw.replace(/[?#].*$/s, "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1"), 500)
+  return clean(withoutQuery(raw), 500)
 }
 
 /** A page's text with secrets masked, then cut: cut first, a token across the cut would keep its start, unmasked. */
 export function clean(value: string, most: number) {
   // Of a text of any length, enough to mask the part that is kept.
-  return redactText(value.slice(0, most * 4)).slice(0, most)
+  const read = Math.max(8_000, most * 4)
+  return redactPicked(value.slice(0, read).replace(ADDRESS, bare), most, value.length > read)
+}
+
+// An address in a text, up to where the text goes on. A signed link's parameters have names of every kind, so masking
+// by name misses some; the place in a script that ends one in a stack stays. The counts are kept small, since a page can
+// write a text that would take a search without them very long.
+const ADDRESS = /[a-z][a-z0-9+.-]{0,20}:\/\/[^\s"'<>]+/gi
+function bare(found: string) {
+  const place = /[?#].*?((?::\d{1,7}:\d{1,7})?\){0,3}[,.]?)$/s.exec(found)?.[1] ?? ""
+  return `${withoutQuery(found)}${place}`
+}
+function withoutQuery(raw: string) {
+  return raw.replace(/[?#].*$/s, "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1")
 }
 
 /** A new document: only its own failed load, seen before the page changed, stays. */

@@ -267,6 +267,7 @@ describe("computerSteps", () => {
       user: `Couldn't use Numbers: Numbers is blocked in Settings › ${Hands.NAME}.`,
       company: `Couldn't use Numbers: Your company doesn't allow ${Hands.NAME} to use Numbers.`,
       denied: "Couldn't use Numbers: The user said no to Numbers for this conversation.",
+      unknown: `Couldn't use Numbers: Vector can't tell which app this is, so ${Hands.NAME} can't use it.`,
     } satisfies Record<ComputerApps.BlockReason, string>
     for (const reason of ComputerApps.BlockReason.literals)
       expect(

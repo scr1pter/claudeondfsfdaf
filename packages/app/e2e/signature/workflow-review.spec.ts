@@ -334,9 +334,15 @@ test("changes the list notices take the question back and say so", async ({ page
   await changeFolder(page)
   await expect(sheet.locator(".vxs-rv-changes")).toContainText("somethingElse()")
   await expect(sheet.getByText("not the ones you were looking at")).toBeVisible()
-  // The next press asks again.
-  await sheet.locator("[data-vector-merge-action]").click()
-  await expect(sheet.locator("[data-vector-merge-action]")).toHaveText("Confirm merge")
+  const merge = sheet.locator("[data-vector-merge-action]")
+  await expect(merge).toHaveText("Merge all")
+  // A press that was on its way was meant for the old changes: it neither merges nor asks. The next one asks again.
+  await merge.click()
+  await expect(merge).toHaveText("Merge all")
+  await expect(sheet.getByText("not the ones you were looking at")).toBeVisible()
+  await merge.click()
+  await expect(merge).toHaveText("Confirm merge")
+  await expect(sheet.getByText("not the ones you were looking at")).toBeVisible()
   expect(await calls(page)).toEqual([])
 })
 
@@ -602,6 +608,10 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
   await page.evaluate(() => void (window.reviewDesk.fail.mainDiff = "gone"))
   await button(sheet, "Refresh main").click()
   await expect(sheet.getByText("could not read the main working tree")).toBeVisible()
+  await expect(sheet.getByText("Main working tree is clean.")).toHaveCount(0)
+  await button(sheet, "Try again").press("Enter")
+  await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
+  await expect.poll(() => sheet.evaluate((node) => node.contains(document.activeElement))).toBe(true)
   await mode("Main").focus()
   await page.keyboard.press("ArrowRight")
   await expect(mode("Side-by-side")).toBeFocused()
@@ -609,6 +619,30 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
   await page.keyboard.press("ArrowRight")
   await expect(mode("Agent tree")).toBeFocused()
   await expect(button(sheet, "Merge approved")).toBeVisible()
+})
+
+test("the main tree is read again when the agent's turn ends", async ({ page }) => {
+  const sheet = await openSheet(page)
+  const become = (status: string) =>
+    page.evaluate(
+      ([id, next]) => {
+        const agent = window.reviewDesk.agents.find((item) => item.id === id)!
+        Object.assign(agent, { status: next, revision: Number(agent.revision) + 1 })
+      },
+      [SWARM_AGENT, status],
+    )
+  const reads = () => page.evaluate(() => window.reviewDesk.calls.filter((call) => call === "mainDiff").length)
+  await sheet.getByRole("radio", { name: "Main" }).click()
+  await expect(sheet.getByText("Vector sees no changes in the main working tree.")).toBeVisible()
+  const before = await reads()
+  await become("editing")
+  await expect.poll(reads).toBe(before + 1)
+  await page.evaluate(() => {
+    window.reviewDesk.main = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+mine"
+  })
+  await become("needs review")
+  await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
+  expect(await reads()).toBe(before + 2)
 })
 
 test("activity opens and closes, and Open Vector goes to the agent's session", async ({ page }) => {
@@ -886,7 +920,10 @@ test("a narrow window keeps every action in view", async ({ page }) => {
 test("switch off: today's review sheet opens, not this one", async ({ page }) => {
   await open(page, {}, { on: false })
   await page.locator("[data-vector-nav-coordinated-runs]").click()
-  await page.locator("button:not([title])", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
+  await page
+    .locator("button:not([title])", { hasText: "Swarm worker 2" })
+    .filter({ hasText: "3 files" })
+    .hover({ position: { x: 24, y: 12 } })
   await page
     .getByRole("button", { name: /^Review (&|and) merge/ })
     .first()

@@ -73,6 +73,7 @@ type State = {
   background: string | undefined
   /** Whether the window's own buttons stand where the new design has them. */
   signature: boolean
+  /** A view has just gone. Until this runs out the window counts as having one, whatever else happens. */
   returning?: ReturnType<typeof setTimeout>
 }
 
@@ -81,7 +82,7 @@ export function createWindowMaterials(deps: {
   readonly release?: string
   readonly lite?: boolean
   system(): SystemLook
-  /** The mode of the window's page, or the system's before the page has said it. */
+  /** The mode of the window's page. The new design is dark until its page says otherwise, on a light system too. */
   dark(win?: BrowserWindow): boolean
   /** The background colour of a window without the new design. */
   background(): string
@@ -120,7 +121,8 @@ export function createWindowMaterials(deps: {
   // window always changes first and nothing flashes in either direction. Returns whether the material changed.
   const apply = (win: BrowserWindow, state: State) => {
     const { design } = state
-    const material = state.page === "gone" ? "solid" : resolve(design, hasNativeView(win))
+    const material =
+      state.page === "gone" ? "solid" : resolve(design, state.returning !== undefined || hasNativeView(win))
     const background = backgroundOf(design, material, deps.dark(win))
     const changed = material !== state.material
     if (changed && on("darwin")) win.setVibrancy(material === "vibrancy" ? "sidebar" : null)
@@ -139,16 +141,19 @@ export function createWindowMaterials(deps: {
   const refresh = (win: BrowserWindow) => {
     const state = windows.get(win)
     if (!state || win.isDestroyed()) return
-    clearTimeout(state.returning)
     if (apply(win, state)) tell(win, state)
   }
 
   onNativeView((win) => {
     const state = windows.get(win)
     if (!state) return
-    if (hasNativeView(win)) return refresh(win)
     clearTimeout(state.returning)
-    state.returning = setTimeout(() => refresh(win), VIEW_GONE_MS)
+    state.returning = undefined
+    if (hasNativeView(win)) return refresh(win)
+    state.returning = setTimeout(() => {
+      state.returning = undefined
+      refresh(win)
+    }, VIEW_GONE_MS)
   })
 
   return {
@@ -202,13 +207,14 @@ export function createWindowMaterials(deps: {
     set(win: BrowserWindow, design: WindowDesign) {
       const state = windows.get(win)
       if (!state || win.isDestroyed()) return
-      const stored = readDesign(deps.read())
-      if (!design.signature && stored) deps.write(undefined)
-      if (design.signature && (!stored?.signature || stored.translucent !== design.translucent)) deps.write(design)
       state.design = design
       state.page = "speaking"
       apply(win, state)
       tell(win, state)
+      // Last, because a full disk makes it throw.
+      const stored = readDesign(deps.read())
+      if (!design.signature && stored) deps.write(undefined)
+      if (design.signature && (!stored?.signature || stored.translucent !== design.translucent)) deps.write(design)
     },
     refresh,
     refreshAll() {

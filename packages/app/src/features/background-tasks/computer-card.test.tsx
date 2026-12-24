@@ -34,9 +34,10 @@ const ROOT = "ses_root"
 const OTHER = "ses_other"
 const appKey = "app:macos:com.apple.iwork.numbers"
 
-type Reply = { requestID: string; reply: string }
+type Reply = { requestID: string; reply: string; directory?: string }
 const contexts = {
   replies: [] as Reply[],
+  folders: [] as (string | undefined)[],
   aborts: [] as string[],
   toasts: [] as unknown[],
   answer: (_reply: Reply): Promise<unknown> => Promise.resolve(true),
@@ -72,6 +73,7 @@ beforeAll(async () => {
         permission: {
           reply: (input: Reply) => {
             contexts.replies.push({ requestID: input.requestID, reply: input.reply })
+            contexts.folders.push(input.directory)
             return contexts.answer(input)
           },
         },
@@ -93,9 +95,20 @@ beforeAll(async () => {
   ComputerCard = (await import("./computer-card")).ComputerCard
 })
 
+// The browser paints when the test says so: at once, unless it holds the frame back.
+const frames = { held: false, waiting: [] as (() => void)[] }
+
 beforeEach(() => {
   vi.useFakeTimers()
+  frames.held = false
+  frames.waiting = []
+  spyOn(globalThis, "requestAnimationFrame").mockImplementation((paint) => {
+    if (!frames.held) paint(0)
+    if (frames.held) frames.waiting.push(() => paint(0))
+    return 1
+  })
   contexts.replies = []
+  contexts.folders = []
   contexts.aborts = []
   contexts.toasts = []
   contexts.answer = () => Promise.resolve(true)
@@ -251,6 +264,30 @@ describe("Hands Tasks card", () => {
     click(view.button("Allow"))
     expect(contexts.replies).toEqual([{ requestID: "per_a", reply: "once" }])
     expect(view.button("Always allow")).toBeUndefined()
+  })
+
+  test("a busy page that shows the ask late starts Allow's wait only then", () => {
+    contexts.permission[1](ROOT, [appAsk("per_a")])
+    const view = mount()
+    frames.held = true
+    view.push(asking("per_a"))
+    vi.advanceTimersByTime(5_000)
+    expect(view.button("Allow")!.disabled).toBe(true)
+    frames.waiting.forEach((paint) => paint())
+    vi.advanceTimersByTime(699)
+    expect(view.button("Allow")!.disabled).toBe(true)
+    vi.advanceTimersByTime(1)
+    expect(view.button("Allow")!.disabled).toBe(false)
+  })
+
+  test("the answer goes to the folder whose agent waits, not to the open one", () => {
+    contexts.permission[1](ROOT, [appAsk("per_a")])
+    const view = mount()
+    const asked = asking("per_a")
+    view.push({ ...asked, ask: { ...asked.ask!, directory: "/other" } })
+    click(view.button("Deny"))
+    expect(contexts.replies).toEqual([{ requestID: "per_a", reply: "reject" }])
+    expect(contexts.folders).toEqual(["/other"])
   })
 
   test("each request is answered once while its reply is pending", async () => {
@@ -516,7 +553,7 @@ describe("Hands Tasks card", () => {
   test("secure typing names the app that holds it and says how to continue", () => {
     const view = mount()
     view.push(state({ phase: "paused", pause: "secure_input", secureInputHolder: "1Password" }))
-    expect(view.host.textContent).toContain("Paused — secure typing is on in 1Password")
-    expect(view.host.textContent).toContain("1Password turned on secure keyboard entry")
+    expect(view.host.textContent).toContain("Paused — secure typing is on in “1Password”")
+    expect(view.host.textContent).toContain("“1Password” turned on secure keyboard entry")
   })
 })

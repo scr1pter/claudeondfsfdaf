@@ -9,7 +9,7 @@ import {
   under,
   withoutTerminalCodes,
   type OpenSecret,
-} from "@vectordevai/core/review/redact"
+} from "@vectordevai/core/review/redact-log"
 import type { PageLogs } from "./desktop"
 
 export type ConsoleRow = {

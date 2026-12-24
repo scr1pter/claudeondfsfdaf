@@ -188,7 +188,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       {
         title: "Review changes",
         where: "Repository tools in the sidebar, inside an active task.",
-        body: "Everything the task changed, as diffs — read it like a pull request before you accept it. Each file shows its additions and deletions with a Low / Medium / High risk read based on the size and nature of the change, so you know where to slow down. Vector's own guidance applies here too: review carefully and run the app before accepting broad edits, and if a request went the wrong way, Rewind code + chat undoes it.",
+        body: "Everything the task changed, as diffs — read it like a pull request before you accept it. Each file shows its additions and deletions, so you know where to slow down. Vector's own guidance applies here too: review carefully and run the app before accepting broad edits, and if a request went the wrong way, Rewind code + chat undoes it.",
         tip: "Make Review the last step of every task — two minutes of reading beats an hour of debugging a change you never saw.",
       },
       {

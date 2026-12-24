@@ -645,6 +645,22 @@ test("a helper's open question is found when the helper cannot be read at first"
   await expect(dock(page, "question")).toContainText("Which menu first?")
 })
 
+test("a question asked while the connection was down is found, however soon after a load that was", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  await open(page, server, {}, true, recheck)
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  // The clock stands still, so for the app its last load ended just now.
+  server.reconnected()
+  await expect.poll(() => new Set(server.reads).size).toBe(projects.length)
+  server.state.quiet = true
+  server.tell("question.asked", ASKS)
+  await expect(dock(page, "question")).toHaveCount(0)
+  server.reconnected()
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+})
+
 test("a helper's question that came before its repository was open is there once it is", async ({ page }) => {
   const server = archiveServer()
   const kept = Object.entries(server.setup.storage).map(([key, value]) => {
@@ -869,6 +885,24 @@ test("Show N more counts right for sessions this window never read, and for one 
   await expect(more).toHaveText("Show 6 more")
 })
 
+test("Show N more counts a new session whose folder is written another way", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server, {})
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(more).toHaveText("Show 7 more")
+  server.create("ses_new", "Started elsewhere", `${projects[0]!.directory}/`)
+  await expect(row(page, "ses_new")).toHaveCount(1)
+  await expect(more).toHaveText("Show 7 more")
+  server.state.holdList = true
+  server.reconnected()
+  await expect.poll(() => server.waiting()).toBeGreaterThan(0)
+  server.create("ses_newer", "Started during the read", `${projects[0]!.directory}/`)
+  await expect(row(page, "ses_newer")).toHaveCount(1)
+  server.release()
+  await page.waitForTimeout(600)
+  await expect(more).toHaveText("Show 7 more")
+})
+
 test("Show N more is the same whichever list comes last", async ({ page }) => {
   const server = archiveServer()
   server.fill(100)
@@ -1039,7 +1073,7 @@ test("a new connection never asks this server for a repository of another one", 
   }
   await open(page, server, {})
   const box = page.locator('[data-vxs-part="tree-host"]').filter({ hasText: "127.0.0.1:4997" })
-  await box.getByRole("button", { name: /^Show \d+ more$/ }).click()
+  await box.getByRole("button", { name: "Show more", exact: true }).click()
   await expect(box.getByText("Old build 59", { exact: true })).toBeVisible()
   await page.clock.setFixedTime(new Date(minutes(0).valueOf() + 60_000))
   asked.length = 0
@@ -1109,14 +1143,21 @@ test("grouped by Status, archived sessions have a section of their own", async (
   await expect(page.locator('[data-vxs-part="tree-label"]').last()).toHaveText("Archived3")
 })
 
-test("with the switch off, no archived list is read", async ({ page }) => {
+test("with the switch off, no archived list is read, and the session lists are asked for as before", async ({
+  page,
+}) => {
   const server = archiveServer()
   const asked: string[] = []
+  const lists: URL[] = []
   page.on("request", (request) => {
-    if (/\/experimental\/session\?/.test(request.url())) asked.push(request.url())
+    const url = new URL(request.url())
+    if (url.pathname.endsWith("/experimental/session")) asked.push(request.url())
+    else if (url.pathname.endsWith("/session") && url.searchParams.has("roots")) lists.push(url)
   })
   await open(page, server, { archived: true }, false)
   await page.waitForTimeout(1500)
   await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
   expect(asked).toEqual([])
+  expect(lists.length).toBeGreaterThan(0)
+  expect(lists.filter((url) => url.searchParams.has("archived"))).toEqual([])
 })

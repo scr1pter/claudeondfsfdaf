@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { LOG_TEXT_MAX, LOG_TEXT_RAW, redactLogText, redactLogWhole } from "../../src/review/redact"
+import { LOG_TEXT_MAX, LOG_TEXT_RAW, redactLogText, redactLogWhole } from "../../src/review/redact-log"
 
 describe("text of a page's or a server's log", () => {
   test.each([
@@ -140,6 +140,15 @@ describe("text of a page's or a server's log", () => {
     expect(redactLogText(line)).not.toContain("s3cret")
     expect(redactLogText(line)).toContain("REDACTED")
     expect(redactLogText(redactLogText(line))).toBe(redactLogText(line))
+  })
+
+  test("what the command masker knows is masked here too, and an id only under a secret's name", () => {
+    const id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+    expect(redactLogText("curl -u ada:hunter9 https://a.test")).not.toContain("hunter9")
+    expect(redactLogText("paid with 4242 4242 4242 4242")).not.toContain("4242")
+    expect(redactLogText(`request ${id}`)).toBe(`request ${id}`)
+    expect(redactLogText(`token=${id}`)).not.toContain(id)
+    expect(redactLogText(`accessToken: "${id}"`)).not.toContain(id)
   })
 
   test("a number in brackets after a name stays, and what it is given goes", () =>

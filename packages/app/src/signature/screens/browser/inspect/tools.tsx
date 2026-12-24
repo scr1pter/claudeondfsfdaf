@@ -37,7 +37,10 @@ export function InspectTools(props: { browser: BrowserController; inspect: Inspe
             )}
           </For>
         </div>
-        <span data-slot="readout" title={t(props.inspect.zoomHeld() ? "vxs.inspect.readout.held" : "vxs.inspect.readout.title")}>
+        <span
+          data-slot="readout"
+          title={t(props.inspect.zoomHeld() ? "vxs.inspect.readout.held" : "vxs.inspect.readout.title")}
+        >
           {t("vxs.inspect.readout", {
             width: Math.round(frame().page.width),
             height: Math.round(frame().page.height),

@@ -85,7 +85,7 @@ html[data-shell="signature"]
 html[data-shell="signature"] [data-vxs-composer="question"] {
   display: flex;
   flex-direction: column;
-  max-height: var(--question-prompt-max-height, min(60dvh, 640px));
+  max-height: var(--question-prompt-max-height, min(calc(60dvh / var(--vxs-zoom, 1)), 640px));
   padding: 8px 14px 12px;
 }
 
@@ -150,7 +150,7 @@ html[data-shell="signature"]
 
 html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-text"] {
   flex: none;
-  max-height: 20dvh;
+  max-height: calc(20dvh / var(--vxs-zoom, 1));
   margin-top: 2px;
   overflow: auto;
   overflow-wrap: anywhere;
@@ -318,7 +318,7 @@ html[data-shell="signature"] [data-vxs-composer="ask"] {
   padding: 12px 14px;
 }
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="dock-prompt"][data-kind="permission"] {
-  max-height: min(60dvh, 640px);
+  max-height: min(calc(60dvh / var(--vxs-zoom, 1)), 640px);
 }
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-dock-surface] {
   border: 0;
@@ -793,15 +793,6 @@ html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="su
 }
 html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-dismiss"]:hover {
   color: var(--vxs-text);
-}
-
-/* ---- Notices ---- */
-
-/* They lie over the message box, and two of them would hide what is asked and its answers. While an ask waits they
-   stand at the top of the chat instead. */
-html[data-shell="signature"]:has([data-vxs-ask]) [data-vxs="toast-region"] {
-  top: 56px;
-  bottom: auto;
 }
 
 /* ---------- The end of a turn that a denied step stopped ---------- */

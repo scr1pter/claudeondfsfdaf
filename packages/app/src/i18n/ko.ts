@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "추천",
   "command.category.view": "보기",
@@ -400,8 +401,7 @@ export const dict = {
   "toast.workspace.disabled.title": "작업 공간 비활성화됨",
   "toast.workspace.disabled.description": "사이드바에 메인 작업 트리만 표시됩니다",
   "toast.permissions.autoaccept.on.title": "권한 자동 수락 중",
-  "toast.permissions.autoaccept.on.description":
-    "권한 요청이 자동으로 승인됩니다. Vector Cloud 계정 변경, 민감한 브라우저 작업, 컴퓨터 사용, 반복되는 도구 호출은 계속 확인을 요청합니다.",
+  "toast.permissions.autoaccept.on.description": `권한 요청이 자동으로 승인됩니다. Vector Cloud 계정 변경, 민감한 브라우저 작업, ${Hands.NAME}, 반복되는 도구 호출은 계속 확인을 요청합니다.`,
   "toast.permissions.autoaccept.off.title": "권한 자동 수락 중지됨",
   "toast.permissions.autoaccept.off.description": "권한 요청에 승인이 필요합니다",
   "toast.permissions.mode.failed.title": "모드를 변경하지 못했습니다",
@@ -792,6 +792,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "셸 샌드박스 밖에서 셸 명령 실행. 항상 허용을 선택하면 샌드박스에 넣을 수 없는 이후의 모든 명령이 묻지 않고 샌드박스 밖에서 실행됩니다",
   "settings.permissions.tool.unsandboxed_terminal.description": "셸 샌드박스 밖에서 터미널 열기. 매번 확인합니다",
+  "session.permission.read.link": "{{name}}은(는) {{target}}에 대한 링크입니다",
   "session.permission.unsandboxed.command": "명령",
   "session.delete.failed.title": "세션 삭제 실패",
   "session.delete.title": "세션 삭제",

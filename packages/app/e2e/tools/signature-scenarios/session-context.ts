@@ -4,6 +4,7 @@
 // The long texts are parts the transcript does not print, so the chat beside the pane stays short.
 
 import type { Route } from "@playwright/test"
+import type { SessionContext } from "@vectordevai/sdk/v2/client"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { RECALL } from "@vectordevai/session-ui/knowledge-citations"
 import { minutes, projects, WARN_ID, type Scenario } from "./base"
@@ -36,6 +37,13 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   system?: string
   /** The latest reply's tokens, in place of the 76,000. 0: no reply says its size. */
   tokens?: number
+  /**
+   * The engine measures the context itself, as today's does; without this it is an older one. The numbers are not those
+   * the messages give, so that it shows which of the two is on screen.
+   */
+  measured?: Partial<SessionContext>
+  /** The person went back to this message, by its place: it and what follows are undone. */
+  undone?: number
 }
 
 const directory = projects[0]!.directory
@@ -58,6 +66,35 @@ const data = (route: Route) =>
 
 /** Four characters are one token to the app's estimate. */
 const words = (tokens: number) => "word".repeat(tokens)
+
+/** What an engine that measures says: half of the window is in use, and auto-compact runs at 168,000 tokens. */
+export const MEASURED = {
+  state: "measured",
+  tokens: 100_000,
+  input: 99_000,
+  window: 200_000,
+  free: 68_000,
+  compact: { auto: true, at: 168_000, reserved: 32_000 },
+  groups: [
+    { key: "system", tokens: 4_000 },
+    { key: "rules", tokens: 3_000 },
+    { key: "tools", tokens: 10_000, tools: 18 },
+    { key: "mcp", tokens: 5_000, tools: 4, items: [{ name: "linear", tokens: 5_000, tools: 4 }] },
+    { key: "memory", tokens: 6_000 },
+    { key: "prompts", tokens: 9_000 },
+    { key: "replies", tokens: 22_000 },
+    { key: "reply", tokens: 1_000 },
+    { key: "results", tokens: 40_000 },
+  ],
+  last: {
+    messageID: "msg_1013",
+    providerID: "vector-plan",
+    modelID: "vector/codium-auto",
+    agent: "build",
+    time: minutes(17),
+  },
+  codium: true,
+} satisfies SessionContext
 
 function conversation(options: Options) {
   const model = options.own ? OWN : { providerID: "vector-plan", modelID: "vector/codium-auto" }
@@ -207,6 +244,7 @@ export default function scenario(options: Options = {}): Scenario {
       ? {
           ...row,
           ...(options.title ? { title: options.title } : {}),
+          ...(options.undone === undefined ? {} : { revert: { messageID: `msg_${1000 + options.undone}` } }),
           ...(options.own
             ? {
                 codiumSteps: 0,
@@ -225,6 +263,7 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
+      ...(options.measured ? { capabilities: { sessionContext: true } } : {}),
       ...(options.own
         ? {
             provider: {
@@ -293,9 +332,15 @@ export default function scenario(options: Options = {}): Scenario {
         const wanted = new URL(route.request().url()).searchParams.get("directory")
         return json(
           route,
-          sessions.filter((row) => !("parentID" in row) && (!wanted || row.directory === wanted)),
+          sessions.filter(
+            (row) => !("parentID" in row) && (!wanted || ("directory" in row && row.directory === wanted)),
+          ),
         )
       })
+      if (options.measured)
+        await page.route(new RegExp(`/session/${WARN_ID}/context(?:\\?|$)`), (route) =>
+          data(route) ? json(route, { ...MEASURED, ...options.measured }) : route.fallback(),
+        )
       if (!options.compaction) return
       await page.route(/\/config(?:\?|$)/, (route) =>
         data(route) ? json(route, { compaction: options.compaction }) : route.fallback(),

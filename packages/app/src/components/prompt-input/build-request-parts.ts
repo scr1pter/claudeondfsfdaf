@@ -31,6 +31,11 @@ type BuildRequestPartsInput = {
   messageID: string
   sessionID: string
   sessionDirectory: string
+  /**
+   * The message goes to the engine on this computer, which is told where an attached file lies. Any other server gets the
+   * file's name only: the path says nothing there, and shows the names of this computer's user and folders.
+   */
+  paths?: boolean
   /** How many ids to hold right after the typed text for hidden instructions added later by `withSyntheticText`. */
   syntheticSlots?: number
 }
@@ -46,6 +51,15 @@ const fileQuery = (selection: FileSelection | undefined) =>
   selection ? `?start=${selection.startLine}&end=${selection.endLine}` : ""
 
 const mention = /(^|[\s([{"'])@(\S+)/g
+
+/**
+ * The "@" that opens the list, with what stands between it and the caret: `before` is the text up to there. One inside
+ * a word belongs to it (git@github.com, react@18.2.0, a page's address). Chinese and Japanese put no space before it.
+ */
+export function typedMention(before: string) {
+  const query = before.match(/(?:^|[^\w./%+\u00c0-\u024f-])@(\S*)$/)?.[1]
+  return query === undefined ? undefined : { query, start: before.length - query.length - 1 }
+}
 
 const parseCommentMentions = (comment: string) => {
   return Array.from(comment.matchAll(mention)).flatMap((match) => {
@@ -237,7 +251,8 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       type: "file",
       mime: attachment.mime,
       url: attachment.dataUrl,
-      filename: attachment.sourcePath ?? attachment.filename,
+      // A message taken back holds the whole path as its file's name.
+      filename: input.paths ? (attachment.sourcePath ?? attachment.filename) : getFilename(attachment.filename),
     } satisfies PromptRequestPart
     const mode = modeFor(attachment)
     return mode ? [file, marker(Identifier.ascending("part"), file.id, mode) satisfies PromptRequestPart] : [file]

@@ -6,3 +6,4 @@ export { FrozenPage, PageCaption, PickMarks, PickPalette } from "./inspect/frame
 export { StatusBar } from "./inspect/status-bar"
 export { InspectTools } from "./inspect/tools"
 export { createInspect, type Inspect } from "./inspect/use-inspect"
+export { PageErrors } from "./inspect/page-errors"

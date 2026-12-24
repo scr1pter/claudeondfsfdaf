@@ -10,6 +10,9 @@ export const composer = {
   "vxs.composer.host.cloud": "Cloud computer",
   "vxs.composer.host.cloud.gone":
     "Your cloud computer cannot be reached here now. Choose this computer under “Run on”, or try again later.",
+  "vxs.composer.host.cloud.left": "This session is not on the cloud computer",
+  "vxs.composer.host.cloud.left.about":
+    "The Editor and agents work on the computer the repository is on. To give the cloud computer a job, start it with /cloud.",
   "vxs.composer.host.cloud.shell":
     "A terminal command runs on this computer. Choose it under “Run on”, or say in words what the cloud computer should do.",
   "vxs.composer.host.move": "Run a job on Cloud computer…",
@@ -45,6 +48,8 @@ export const composer = {
   "vxs.composer.speed.heading": "Mode",
   "vxs.composer.ring.title": "Codium · {{share}} of this month left · renews {{date}}",
   "vxs.composer.ring.aria": "Codium: {{share}} of this month left, renews {{date}}",
+  "vxs.composer.ring.used.title": "Codium · this month’s Codium is used · renews {{date}}",
+  "vxs.composer.ring.used.aria": "Codium: this month’s Codium is used, renews {{date}}",
   "vxs.composer.send.run": "Run command",
   "vxs.composer.send.runTip": "Run",
   "vxs.composer.key.esc": "esc",
@@ -53,6 +58,7 @@ export const composer = {
   "vxs.composer.dictation.start": "Dictate prompt",
   "vxs.composer.dictation.stop": "Stop dictation",
   "vxs.composer.dictation.aria": "Dictating, {{time}}",
+  "vxs.composer.dictation.transcribing": "Transcribing",
   "vxs.composer.popover.commands": "Commands",
   "vxs.composer.popover.mentions": "Agents and files",
   "vxs.composer.popover.noResults": "No results",
@@ -108,5 +114,9 @@ export const composer = {
   "vxs.composer.research.sourcesTip": "Where Vector looks",
   "vxs.composer.research.capTip":
     "What stops this research: your own run cap when you set one, otherwise Deep research's default for the depth.",
+  "vxs.composer.zdr.reading": "Reading the network log…",
   "vxs.composer.zdr.use": "Use {{name}}",
+  "vxs.composer.settings.elsewhere": "{{server}} has its own setting",
+  "vxs.composer.settings.elsewhere.about":
+    "Settings shows the server selected in the app: {{selected}}. Select this chat’s server first, then change it there.",
 }

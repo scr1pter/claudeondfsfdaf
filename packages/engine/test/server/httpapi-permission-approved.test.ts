@@ -27,7 +27,7 @@ const requestIn =
       return { status: response.status, body: await response.json() }
     })
 
-const ask = (directory: string, sessionID: string) =>
+const ask = (directory: string, sessionID: string, metadata: Record<string, unknown> = {}) =>
   inFolder(
     directory,
     Permission.Service.use((permission) =>
@@ -36,7 +36,7 @@ const ask = (directory: string, sessionID: string) =>
         permission: "bash",
         patterns: ["ls"],
         always: ["ls"],
-        metadata: {},
+        metadata,
         ruleset: [],
       }),
     ),
@@ -48,6 +48,26 @@ afterEach(async () => {
 })
 
 describe("permission approvals HttpApi", () => {
+  it.live(
+    "lists every waiting question, also one whose tool left a detail undefined",
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir({ git: true })),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      yield* ask(tmp.path, "ses_waiting", { url: "https://vectordev.ai", timeout: undefined }).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      const listed = yield* pollWithTimeout(
+        requestIn(tmp.path)("/permission").pipe(
+          Effect.map((listed) => (listed.status !== 200 || listed.body.length > 0 ? listed : undefined)),
+        ),
+        "the ask never reached the folder",
+      )
+      expect(listed).toMatchObject({ status: 200, body: [{ metadata: { url: "https://vectordev.ai" } }] })
+    }),
+  )
+
   it.live(
     "lists an Allow always answer and forgets it, so the folder asks again",
     Effect.gen(function* () {
@@ -182,6 +202,43 @@ describe("permission approvals HttpApi", () => {
       yield* save({ browser_external: { "*https://imported.test": "deny" } })
       yield* save({ browser_external: { "https://imported.test": "allow" } })
       expect(Exit.isFailure(yield* open(first, "https://imported.test/"))).toBe(true)
+    }),
+  )
+
+  it.live(
+    "lists every waiting request when a tool left a metadata field undefined",
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir({ git: true })),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      const request = requestIn(tmp.path)
+      // As webfetch asks when the agent names no time limit.
+      const fetched = yield* inFolder(
+        tmp.path,
+        Permission.Service.use((permission) =>
+          permission.ask({
+            sessionID: SessionID.make("ses_undefined_metadata"),
+            permission: "webfetch",
+            patterns: ["https://example.invalid/"],
+            always: [],
+            metadata: { url: "https://example.invalid/", timeout: undefined },
+            ruleset: [],
+          }),
+        ),
+      ).pipe(Effect.forkScoped({ startImmediately: true }))
+      const listed = yield* pollWithTimeout(
+        request("/permission").pipe(
+          Effect.map((answer) => (answer.status !== 200 || answer.body.length === 1 ? answer : undefined)),
+        ),
+        "the ask never reached the folder",
+      )
+      expect(listed).toMatchObject({ status: 200, body: [{ metadata: { url: "https://example.invalid/" } }] })
+      yield* request(`/permission/${listed.body[0].id}/reply`, {
+        method: "POST",
+        body: JSON.stringify({ reply: "reject" }),
+      })
+      yield* Fiber.await(fetched)
     }),
   )
 })

@@ -4,7 +4,7 @@
 // Run: bunx playwright test e2e/signature/browser-inspect.spec.ts
 import { expect, test, type Page, type Request, type WebSocketRoute } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import scenario, { PAGE_ERRORS, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
 import { inspectLogs } from "../tools/signature-scenarios/browser-inspect-page"
 import { TO_CHAT } from "../../src/signature/screens/browser/to-chat"
 import { seedSignature } from "./flag"
@@ -14,6 +14,7 @@ type FakeDesktop = {
   logs: typeof inspectLogs & { zoom?: { least: number; most: number } }
   read: { wait?: Promise<void>; fails: boolean }
   agent(command: FakeCommand): unknown
+  inspect(event: { type: string; issues?: unknown[] }): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
 type SentFile = { type: string; mime?: string; url?: string; filename?: string; text?: string }
@@ -67,6 +68,8 @@ const sent = (page: Page, command: string) =>
   )
 const device = async (page: Page) => (await sent(page, "setBounds")).at(-1)?.device
 const text = (file: SentFile | undefined) => Buffer.from(file?.url?.split(",")[1] ?? "", "base64").toString()
+const tell = (page: Page, event: { type: string; issues?: unknown[] }) =>
+  page.evaluate((input) => (window as unknown as { __browser: FakeDesktop }).__browser.inspect(input), event)
 /** Turns picking on and clicks the Pro card in the live page, through the desktop's picker. */
 async function pickPro(page: Page) {
   await button(page, "Pick an element").click()
@@ -420,6 +423,15 @@ async function tour(page: Page, visit: () => Promise<void>) {
     await visit()
     await pick.click()
   }
+  // The desktop tells of no errors on a private page; were any still listed, they could not be sent.
+  await tell(page, { type: "issues", issues: PAGE_ERRORS })
+  await button(page, "2 page errors").click()
+  // One button for each and one for all of them.
+  await expect(
+    browser(page).getByRole("region", { name: "Page errors" }).locator('[data-to-chat="errors"]'),
+  ).toHaveCount(3)
+  await visit()
+  await button(page, "2 page errors").click()
   await button(page, "Inspect").click()
   const steps = browser(page).locator('[data-vxs-part="browser-steps"]')
   await expect(steps).toBeVisible()
@@ -439,7 +451,9 @@ test("no way into the chat works on a private tab, by button or by keys", async 
   await open(page)
   const names = Object.keys(TO_CHAT)
   const keys = Object.values(TO_CHAT).flatMap((way) => ("keys" in way ? [way.keys] : []))
-  const inChat = chips(page).or(page.locator('[data-vxs-composer="box"] [data-slot="attachments"] [data-slot="tile"]'))
+  const inChat = chips(page).or(
+    page.locator('[data-vxs-composer="box"] [data-slot="attachments"] [data-slot="tile"], [data-slot="preview-chip"]'),
+  )
   const pick = button(page, "Pick an element")
   const press = async () => {
     for (const key of keys)
@@ -802,6 +816,32 @@ test("a server that something else started says it only answers, and has no outp
   await drawer(page).getByRole("tab", { name: "Server log" }).click()
   await expect(drawer(page).getByText("No server output yet")).toBeVisible()
   await expect(drawer(page).getByRole("status")).toHaveText("Something answers at localhost:4321")
+})
+
+test("the shortcut works while the page itself has the keyboard", async ({ page }) => {
+  await open(page)
+  // The desktop listens for the keys on the page, and tells when they are pressed there.
+  await expect
+    .poll(async () => (await sent(page, "inspect.shortcut")).at(-1))
+    .toMatchObject({ keys: [{ key: "p", meta: true, alt: true, ctrl: false, shift: false }] })
+  await tell(page, { type: "shortcut" })
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await page.locator("#fake-native-view[data-picking]").waitFor()
+  await tell(page, { type: "shortcut" })
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+})
+
+test("a pick made in shell mode goes as a message", async ({ page }) => {
+  const { prompts } = await open(page)
+  await composer(page).click()
+  await page.keyboard.type("!")
+  await page.keyboard.type("Make it wider")
+  await pickPro(page)
+  await expect(chips(page)).toHaveCount(1)
+  await composer(page).click()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => prompts().length).toBe(1)
+  expect(prompts()[0]!.filter((part) => part.type === "file").length).toBeGreaterThan(0)
 })
 
 test("with the switch off there is no Inspect", async ({ page }) => {

@@ -13,6 +13,8 @@ export const TO_CHAT = {
   area: {},
   /** A row of the console, the network or the server's log. */
   row: {},
+  /** The page's errors, from the list its button opens: one, or all of them. */
+  errors: {},
 } as const satisfies Record<string, { keys?: string }>
 export type ToChat = keyof typeof TO_CHAT
 

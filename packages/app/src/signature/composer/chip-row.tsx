@@ -13,6 +13,7 @@ import { ModelChip } from "./model-chip"
 import { useRing } from "./ring"
 import { RingChip } from "./ring-chip"
 import { SpeedChip } from "./speed-chip"
+import { RetentionChip, type Retention } from "./zdr"
 
 type WhereLabels = { project?: string; branch?: string }
 
@@ -46,6 +47,8 @@ export function SignatureChipRow(props: {
   mode: ReturnType<typeof createComposerMode>
   effort: ReturnType<typeof createEffort>
   speed: ReturnType<typeof createSpeed>
+  /** Zero data retention, while it holds here. */
+  retention?: Retention
   /** Terminal mode: the model, mode and effort dim and the speed chip leaves. */
   terminal: boolean
   /** The where group's chips. */
@@ -74,6 +77,7 @@ export function SignatureChipRow(props: {
           research: props.speed.value() === "research",
         },
     ring: ring() ? `${ring()!.left}%` : undefined,
+    retention: !!props.retention,
     project: where.project,
     branch: where.branch,
   }))
@@ -84,6 +88,8 @@ export function SignatureChipRow(props: {
         ref={setRow}
         data-component="vxs-chip-row"
         data-step={fit().step}
+        data-tight={fit().tight ? "" : undefined}
+        style={{ "--vxs-chips-least": fit().tight && `${fit().tight}px` }}
         data-terminal={props.terminal ? "" : undefined}
         data-compact={props.compact ? "" : undefined}
       >
@@ -91,6 +97,8 @@ export function SignatureChipRow(props: {
           <div data-part="where">{props.where}</div>
         </Show>
         <div data-part="how">
+          {/* Beside the inner group, which dims in terminal mode: what was sent can be read there too. */}
+          <Show when={props.retention}>{(retention) => <RetentionChip {...retention()} />}</Show>
           <div data-part="how-inner">
             <ModelChip
               loading={props.model.loading}
@@ -105,12 +113,12 @@ export function SignatureChipRow(props: {
               glyph={fit().step >= 5}
               onClose={props.model.onClose}
             />
-            <ModeChip mode={props.mode} quiet={fit().step >= 3} />
+            <ModeChip mode={props.mode} quiet={fit().step >= 3} dot={!!fit().tight} />
             <Show when={effort()}>
               <EffortChip effort={props.effort} quiet={fit().step >= 3} />
             </Show>
             <Show when={!props.terminal}>
-              <SpeedChip speed={props.speed} quiet={fit().step >= 3} dot={fit().step >= 4} />
+              <SpeedChip speed={props.speed} quiet={fit().step >= 3} dot={fit().step >= 4} cut={!!fit().tight} />
             </Show>
           </div>
           <Show when={ring()}>{(value) => <RingChip ring={value()} compact={fit().step >= 1} />}</Show>

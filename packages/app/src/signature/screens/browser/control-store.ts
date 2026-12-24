@@ -5,6 +5,7 @@
 // view. Each is a second copy of the app, so what is set in one is told to the others over a channel. The main window
 // says nothing until such a copy has said it is there.
 import { createStore } from "solid-js/store"
+import type { ImageAttachmentPart } from "@/context/prompt"
 import type { OpenSources } from "@/features/research/research-model"
 
 /** `beside` the chat, `run` (the page takes the stage) and `inspect` (elements, console, network). */
@@ -32,12 +33,18 @@ export type BrowserAct =
   | { do: "drag"; dx: number; dy: number }
   | { do: "drop"; dx: number; dy: number }
   | { do: "film"; index: number }
+  /** The same, by the step's id: a picture pressed in the chat. */
+  | { do: "shot"; id: string }
   | { do: "review" }
   /** The chat card has no side panel: its Review (of one file, or of all) and its Sources open in the window it floats in. */
   | { do: "pane"; pane: string; sources?: OpenSources; file?: string }
   /** Asked again until it is answered with `linked`. After `until` the asker has opened it elsewhere. */
   | { do: "link"; id: string; url: string; until: number }
   | { do: "linked"; id: string }
+  /** A file for the message, and the keyboard to it, asked again until `handed` (hand-over.ts). */
+  | { do: "attach"; id: string; until: number; to: "card" | "window"; part: ImageAttachmentPart }
+  | { do: "write"; id: string; until: number; to: "card" | "window" }
+  | { do: "handed"; id: string }
 
 type Start = { at: number; open: boolean }
 type Snapshot = {
@@ -138,6 +145,9 @@ export const chatInCard = (key: string) => browserRuns(key) || surface() === "ch
 export const runCard = (key: string): RunCard => browserControl(key).card ?? START
 export const setRunCard = (key: string, change: Partial<RunCard>) =>
   share(key, { card: { ...runCard(key), ...change } })
+
+/** Gives the chat card the keyboard, while there is one over the page. */
+export const cardKeys: { take?: () => void } = {}
 
 export const beginningServer = (key: string) => begun[key]
 export const setBeginningServer = (key: string, start: Start | undefined) => {

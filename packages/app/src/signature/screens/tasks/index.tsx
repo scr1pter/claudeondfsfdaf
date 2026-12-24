@@ -8,6 +8,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
@@ -62,10 +63,14 @@ function CloudReader(props: { sessionID: () => string | undefined; onReady: (com
 const FLOAT_TOP = 8
 const FLOAT_GAP = 12
 
+/** The pane had the focus when the page went over to another session, which draws the pane anew. */
+let carried = false
+
 function Pane(props: { tasks: BackgroundTasks }) {
   const tasks = props.tasks
   const pane = backgroundTasksPane
   const sdk = useSDK()
+  const permission = usePermission()
   const sync = useSync()
   const settings = useSettings()
   const dialog = useDialog()
@@ -85,8 +90,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const sessionID = tasks.rootID()
     if (!sessionID || !tasks.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
+    const settle = () => permission.settle(sessionID, directory)
     void import("@/features/race/dialog").then((module) =>
-      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} />),
+      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} />),
     )
   }
 
@@ -187,6 +194,52 @@ function Pane(props: { tasks: BackgroundTasks }) {
       { defer: true },
     ),
   )
+
+  // Stop, Resume and Resume all go away, or go off, under the finger that pressed them. The keyboard then stays with the
+  // task, or with the pane once the task has left it, and not at the top of the window.
+  let held: { element: HTMLElement; around: HTMLElement[] } | undefined
+  const usable = (element: HTMLElement) => element.isConnected && !element.matches(":disabled")
+  createEffect(() => {
+    if (!aside) return
+    const element = aside
+    const observer = new MutationObserver(() => {
+      const current = document.activeElement
+      if (!held || usable(held.element) || (current && current !== document.body && current !== held.element)) return
+      const next =
+        held.around.find((row) => row.isConnected && row.checkVisibility()) ??
+        document.getElementById("vector-bg-tasks-title")
+      next?.focus({ preventScroll: true })
+    })
+    observer.observe(element, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+    onCleanup(() => observer.disconnect())
+  })
+  const onFocusIn = (event: FocusEvent) => {
+    const element = event.target
+    if (!(element instanceof HTMLElement)) return
+    const rows = [...(aside?.querySelectorAll<HTMLElement>('[tabindex="-1"]') ?? [])]
+    held = { element, around: rows.filter((row) => row !== element && row.contains(element)).toReversed() }
+  }
+  // A subagent's session has no message box that could take the focus of the row that opened it, so the pane keeps it.
+  const carry = carried
+  carried = false
+  const [due, setDue] = createSignal(carry)
+  createEffect(() => {
+    if (!due() || !params.id || params.id === tasks.rootID()) return
+    setDue(false)
+    requestAnimationFrame(() => {
+      const current = document.activeElement
+      if (!current || current === document.body)
+        document.getElementById("vector-bg-tasks-title")?.focus({ preventScroll: true })
+    })
+  })
+  onCleanup(() => (carried = !!held && pane.opened()))
+  // Left by the person: nothing to bring back. A control that goes away also says it lost the focus, just before it goes.
+  const onFocusOut = () => {
+    const left = held
+    setTimeout(() => {
+      if (left && held === left && usable(left.element) && document.activeElement !== left.element) held = undefined
+    })
+  }
 
   // Popped out, the pane hangs under the session header and stands clear of an open side panel while the chat leaves
   // room for it. The edges are measured, and measured again when they move without the window resizing. The right edge
@@ -346,6 +399,8 @@ function Pane(props: { tasks: BackgroundTasks }) {
       }}
       aria-labelledby="vector-bg-tasks-title"
       onKeyDown={onKeyDown}
+      onFocusIn={onFocusIn}
+      onFocusOut={onFocusOut}
     >
       <header class="vxs-tasks-header">
         <h2 id="vector-bg-tasks-title" tabIndex={-1}>

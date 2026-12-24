@@ -273,6 +273,9 @@ describe("views", () => {
     expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "stop_shortcut" }))!.line).toBe(
       "Stopped — another app may be using the Stop shortcut",
     )
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "turn_running" }))!.line).toBe(
+      "Stopped — the conversation may still be running",
+    )
     expect(actions({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual(["check-input", "stop"])
     expect(actions({ phase: "asking", ask: ask("check_in") })).toEqual(["keep-going", "stop"])
     expect(actions({ phase: "paused", pause: "pointer", ask: ask("pointer") })).toEqual([
@@ -327,7 +330,7 @@ describe("views", () => {
     expect(line({ phase: "handoff" })).toBe("Your turn")
     expect(line({ phase: "paused", pause: "input" })).toBe("Paused — you have control")
     expect(line({ phase: "paused", pause: "secure_input", secureInputHolder: "Mail" })).toBe(
-      "Paused — secure typing is on in Mail",
+      "Paused — secure typing is on in “Mail”",
     )
     expect(line({ phase: "done" })).toBe("Done — your computer is yours again")
     expect(line({ phase: "stopped" })).toBe("Stopped — your computer is yours again")
@@ -380,8 +383,11 @@ describe("the Signature skin", () => {
     // The one addition since: the action that opens the mouse and keyboard check (U60A). It draws nothing by itself.
     const added = '"check-input",'
     for (const [name, html] of PAGES) expect(html.split(added), name).toHaveLength(2)
+    // And the rule that keeps the glow in a Windows contrast theme, which no other look applies.
+    const contrast = "\n@media (forced-colors: active) { .layer { forced-color-adjust: none; } }"
+    for (const [name, html] of PAGES) expect(html.split(contrast), name).toHaveLength(name.startsWith("glow") ? 2 : 1)
     const hash = (html: string) =>
-      new Bun.CryptoHasher("sha256").update(html.replace(added, "")).digest("hex").slice(0, 16)
+      new Bun.CryptoHasher("sha256").update(html.replace(added, "").replace(contrast, "")).digest("hex").slice(0, 16)
     expect(PAGES.map(([name, html]) => [name, hash(html)])).toEqual([
       ["glow top", "1f79bf470a6be2da"],
       ["glow right", "a995313116c29d98"],
@@ -493,8 +499,11 @@ test("a question of wide characters gets the lines it needs", () => {
     ["\u0bf5", 27],
     ["😀", 16],
     ["漢", 12],
-  ] as const)
+  ] as const) {
     expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(Math.ceil((40 * width) / 380))
+    // And no fewer than a label of W, which is 12 px wide, that takes the same room.
+    expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(lines("W".repeat((40 * width) / 12)))
+  }
   // The words people do read are not blown up.
   expect(lines("設定を保存")).toBeLessThanOrEqual(2)
   expect(lines("Größe übernehmen")).toBeLessThanOrEqual(2)

@@ -875,7 +875,7 @@ test("a task whose repository's folder is gone leaves the screen without one, ne
   await expect(screen(page).getByText(/^vector · /)).toHaveCount(0)
 })
 
-test("the folder of a draft for another server is not looked for on this computer", async ({ page }) => {
+test("over a draft for another server the tools are that server's, and this computer is asked nothing about it", async ({ page }) => {
   await open(page, {
     path: "/new-session?draftId=away",
     storage: {
@@ -886,9 +886,22 @@ test("the folder of a draft for another server is not looked for on this compute
     other: "http://127.0.0.1:4999",
   })
   const asked = await folders(page, [projects[0]!.directory])
+  const here: string[] = []
+  const there: string[] = []
+  page.on("request", (request) => {
+    if (request.url().startsWith("http://127.0.0.1:4999")) there.push(new URL(request.url()).pathname)
+    const folder = new URL(request.url()).searchParams.get("directory") ?? request.headers()["x-vector-directory"] ?? ""
+    if (request.url().startsWith("http://127.0.0.1:4096") && decodeURIComponent(folder) === "/srv/packaging")
+      here.push(request.url())
+  })
   await fromMore(page, /^Connected tools/)
-  await expect(screen(page).getByText(/^packaging · /)).toBeVisible()
+  await expect(screen(page).getByText(/^packaging on build-box · \d+ tools?$/)).toBeVisible()
+  // This computer's own servers and plugins are not that one's.
+  await expect(tool(page, "github")).toHaveCount(0)
+  expect(there).toContain("/mcp")
+  // Nor is that folder looked for on this computer.
   expect(await asked()).not.toContain("/srv/packaging")
+  expect(here).toEqual([])
 })
 
 test("Vector Local turns cloud tools off and offers what can be allowed", async ({ page }) => {

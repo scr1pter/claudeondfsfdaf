@@ -1,9 +1,9 @@
 import type { WebContents } from "electron"
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PreviewReport } from "@vectordevai/core/preview-report"
-import { namesSecret } from "@vectordevai/core/review/redact"
+import { namesSecret } from "@vectordevai/core/review/redact-log"
 import { isCredentialField } from "./browser-credential-field"
-import { address } from "./preview-issues"
+import { address, clean } from "./preview-issues"
 import {
   componentOf,
   coverFields,
@@ -19,7 +19,6 @@ import {
   type PageElement,
   type PageTarget,
 } from "./preview-picker-page"
-import { redactPicked } from "./security-redaction"
 
 // Picking an element on the page in Preview: the user points at one or walks to it with the arrow keys, and Vector
 // reads it for the message they are writing. While it lasts, the page gets neither the pointer nor the keys it uses:
@@ -125,7 +124,7 @@ export function startPicking(options: {
       ...(target
         ? {
             target: {
-              label: redactPicked(String(target.label), 80),
+              label: clean(String(target.label), 80),
               width: whole(target.width),
               height: whole(target.height),
               secret: target.secret === true,
@@ -288,25 +287,23 @@ function describe(input: {
   const read = input.read
   const component = componentGiven(input.component, input.root)
   return {
-    page: redactPicked(address(input.page), 500),
-    title: redactPicked(read.title, 200),
-    label: redactPicked(read.label, 80),
-    selector: redactPicked(read.path.at(-1)?.selector ?? "", 1_000),
+    page: address(input.page),
+    title: clean(read.title, 200),
+    label: clean(read.label, 80),
+    selector: clean(read.path.at(-1)?.selector ?? "", 1_000),
     inside: read.path
       .slice(0, -1)
-      .flatMap((step) =>
-        step.kind === "element" ? [] : [{ kind: step.kind, selector: redactPicked(step.selector, 500) }],
-      ),
+      .flatMap((step) => (step.kind === "element" ? [] : [{ kind: step.kind, selector: clean(step.selector, 500) }])),
     ...(component ? { component } : {}),
     box: read.box,
     viewport: read.viewport,
     attributes: read.attributes.slice(0, 40).map((item) => ({
-      name: redactPicked(item.name, 60),
-      value: item.value && namesSecret(item.name) ? "[REDACTED]" : redactPicked(item.value, 300),
+      name: clean(item.name, 60),
+      value: item.value && namesSecret(item.name) ? "[REDACTED]" : clean(item.value, 300),
     })),
-    text: redactPicked(read.text, 1_001),
-    styles: read.styles.slice(0, 60).map((item) => ({ name: item.name, value: redactPicked(item.value, 161) })),
-    html: redactPicked(read.html, 6_001),
+    text: clean(read.text, 1_001),
+    styles: read.styles.slice(0, 60).map((item) => ({ name: item.name, value: clean(item.value, 161) })),
+    html: clean(read.html, 6_001),
   }
 }
 
@@ -315,7 +312,7 @@ function componentGiven(found: unknown, root: string | undefined): PreviewReport
   if (typeof found !== "object" || found === null) return undefined
   const given = found as Record<string, unknown>
   const word = (value: unknown, most: number) =>
-    typeof value === "string" && value.trim() ? redactPicked(value, most).replace(/\s+/g, " ").trim() : undefined
+    typeof value === "string" && value.trim() ? clean(value, most).replace(/\s+/g, " ").trim() : undefined
   const framework = word(given.framework, 20)
   const name = word(given.name, 80)
   const file = typeof given.file === "string" ? word(inProject(given.file, root), 300) : undefined

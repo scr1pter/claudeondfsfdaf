@@ -261,6 +261,8 @@ function Review(props: {
     )
     if (turn === asked) setMain(next)
   }
+  // The agent's turn can have changed that tree.
+  createEffect(on(working, () => mode() !== "agent" && void readMain(), { defer: true }))
   createEffect(
     on(
       id,
@@ -309,6 +311,17 @@ function Review(props: {
                   ? "vxs.review.mainNone"
                   : "vxs.review.mainNoneCopy",
           )}
+          <Show when={main().state === "failed"}>
+            <VxsButton
+              size={24}
+              onClick={() => {
+                void readMain()
+                keepFocus()
+              }}
+            >
+              {t("vxs.review.mainAgain")}
+            </VxsButton>
+          </Show>
         </Nothing>
       }
     >

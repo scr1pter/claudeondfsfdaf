@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Рекомендовані",
   "command.category.view": "Вигляд",
@@ -456,8 +457,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Тільки головне робоче дерево відображається на бічній панелі",
 
   "toast.permissions.autoaccept.on.title": "Автоматичне прийняття дозволів",
-  "toast.permissions.autoaccept.on.description":
-    "Запити дозволів схвалюються автоматично. Зміни облікових записів Vector Cloud, чутливі дії в браузері, керування комп’ютером і повторювані виклики інструментів і далі потребують підтвердження.",
+  "toast.permissions.autoaccept.on.description": `Запити дозволів схвалюються автоматично. Зміни облікових записів Vector Cloud, чутливі дії в браузері, ${Hands.NAME} і повторювані виклики інструментів і далі потребують підтвердження.`,
   "toast.permissions.autoaccept.off.title": "Автоматичне прийняття дозволів зупинено",
   "toast.permissions.autoaccept.off.description": "Запити дозволів вимагатимуть схвалення",
   "toast.permissions.mode.failed.title": "Vector не вдалося змінити режим",
@@ -991,6 +991,7 @@ export const dict = {
     "Виконати команду оболонки поза пісочницею оболонки. «Дозволяти завжди» дозволяє кожній наступній команді, яку не можна запустити в пісочниці, виконуватися поза нею без запиту",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Відкрити термінал поза пісочницею оболонки. Запитує щоразу",
+  "session.permission.read.link": "{{name}} — це посилання на {{target}}",
   "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не вдалося видалити сесію",

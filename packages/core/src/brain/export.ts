@@ -2,7 +2,7 @@ export * as BrainExport from "./export"
 
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
-import type { Brain } from "./brain"
+import { Brain } from "./brain"
 import type { BrainKnowledge } from "./knowledge"
 import { BrainLearn } from "./learn"
 import { BrainSchema } from "./schema"
@@ -218,8 +218,40 @@ export type Incoming = {
  */
 export function parse(text: string): Incoming[] {
   const json = Schema.decodeUnknownOption(Schema.fromJsonString(File))(text.trim())
-  return Option.isSome(json) ? fromJson(json.value) : fromMarkdown(text)
+  return Option.isSome(json) ? fromJson(json.value) : fromMarkdown(text.trim())
 }
+
+/**
+ * Why a file is no memory an import can read, when it is meant as data: an export cut off or changed by hand until it no
+ * longer reads, some other JSON, text in another encoding (zero bytes), or an export of a newer version. Without this
+ * it would be read as a page with no entries, and the user told that nothing in it is new.
+ */
+export function problem(text: string): "unreadable" | "version" | undefined {
+  const data = text.trim()
+  if (data.includes("\0")) return "unreadable"
+  // A page of Markdown can start with "[" too: a link, a note's name, a box to tick.
+  const json =
+    /^(?:\{|\[\s*[{"])/.test(data) || Option.isSome(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(data))
+  if (!json || Option.isSome(Schema.decodeUnknownOption(Schema.fromJsonString(File))(data))) return undefined
+  const newer = Schema.decodeUnknownOption(
+    Schema.fromJsonString(Schema.Struct({ format: Schema.Literal("vector-memory"), version: Schema.Finite })),
+  )(data)
+  return Option.isSome(newer) && newer.value.version > 1 ? "version" : "unreadable"
+}
+
+/**
+ * A file's text, or undefined when it is in another encoding (PROBLEM.encoding): read as if it were UTF-8, it would come
+ * in with letters missing.
+ */
+export function decode(bytes: Uint8Array) {
+  return Option.getOrUndefined(Option.liftThrowable(() => new TextDecoder("utf-8", { fatal: true }).decode(bytes))())
+}
+
+export const PROBLEM = {
+  encoding: "This file is not UTF-8 text. Save it as UTF-8, then import it.",
+  unreadable: "Vector could not read this file. It may be cut off or damaged, or not be an export of memory.",
+  version: "This file needs a newer version of Vector. Update Vector, then import it.",
+} as const
 
 /** A learned skill an import would bring in, through BrainSkill's gate. */
 export type IncomingSkill = {
@@ -263,7 +295,7 @@ export type Imported = {
   readonly known: number
   /** Entries the brain refused: forgotten, secret, too long, not a term, or past what may wait for review. */
   readonly refused: number
-  /** Entries past LIMIT.entries, which one import does not bring in. */
+  /** New entries past LIMIT.entries, which one import does not bring in; importing the file again does. */
   readonly over: number
 }
 
@@ -279,10 +311,24 @@ export const importText = Effect.fn("BrainExport.importText")(function* (input: 
   /** Learned skills are imported when given; each waits for review, and an unsafe command refuses it. */
   readonly skills?: BrainSkill.Interface
 }) {
+  const key = (entry: { scope: BrainSchema.Scope; text: string }) => `${entry.scope}:${Brain.normHash(entry.text)}`
+  // What memory already has takes no place of the entries an import brings in, so a second import of a file with more
+  // than one import takes goes on where the first ended.
+  const had = new Set(
+    (yield* input.brain.list(input.place, { filter: "all" }))
+      .filter(
+        (entry) =>
+          entry.kind !== "review" &&
+          entry.status !== "superseded" &&
+          (entry.origin === "agent" || entry.origin === "user" || entry.origin === "import"),
+      )
+      .map(key),
+  )
   const all = parse(input.text)
+  const fresh = all.filter((item) => !had.has(key(item)))
   const learned = input.skills
   const drafts = learned ? skills(input.text) : []
-  const results = yield* Effect.forEach(all.slice(0, LIMIT.entries), (item) =>
+  const results = yield* Effect.forEach(fresh.slice(0, LIMIT.entries), (item) =>
     input.brain.propose(input.place, {
       kind: item.kind,
       text: item.text,
@@ -316,9 +362,12 @@ export const importText = Effect.fn("BrainExport.importText")(function* (input: 
   const entries = every.flatMap((result) => (result.type === "added" || result.type === "held" ? [result.entry] : []))
   return {
     entries,
-    known: every.filter((result) => result.type === "merged" || result.type === "promoted").length,
+    known:
+      all.length -
+      fresh.length +
+      every.filter((result) => result.type === "merged" || result.type === "promoted").length,
     refused: every.filter((result) => result.type === "refused").length,
-    over: Math.max(0, all.length - LIMIT.entries),
+    over: Math.max(0, fresh.length - LIMIT.entries),
   } satisfies Imported
 })
 
@@ -506,7 +555,7 @@ function fromMarkdown(text: string): Incoming[] {
         const files = [...paths[1]!.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.trim()).filter(Boolean)
         return { ...state, items: [...state.items.slice(0, -1), { ...last, paths: [...(last.paths ?? []), ...files] }] }
       }
-      const bullet = /^[-*]\s+(?:\*\*[^*\s]+\*\*\s+)?(.+?)(?:\s+_\(([^)]*)\)_)?\s*$/.exec(line)
+      const bullet = /^[-*]\s+(.+?)(?:\s+_\(([^)]*)\)_)?\s*$/.exec(line)
       // A bullet left out leaves out what is indented below it too.
       if (bullet && (!state.kind || !IMPORTED.has(state.kind))) return { ...state, open: false }
       if (!bullet || !state.kind) return state
@@ -529,7 +578,8 @@ function fromMarkdown(text: string): Incoming[] {
           ...state.items,
           {
             kind,
-            text: bullet[1]!,
+            // An export's own id goes. Any other bold word is the user's: "**Never** push to main" keeps its first word.
+            text: bullet[2] === undefined ? bullet[1]! : bullet[1]!.replace(/^\*\*m[0-9a-hjkmnp-tv-z]{5,}\*\*\s+/, ""),
             scope,
             ...(facet ? { facet } : {}),
             ...(marks.includes("private") ? { private: true } : {}),

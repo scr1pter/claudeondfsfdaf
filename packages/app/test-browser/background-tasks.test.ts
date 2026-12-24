@@ -519,6 +519,33 @@ describe("Background commands", () => {
     }
   })
 
+  test("stay the same rows across a refresh, so a focused button in one keeps the keyboard", async () => {
+    const fake = engine()
+    const shell = {
+      id: "shl_dev",
+      title: "bun run dev",
+      command: "bun run dev",
+      status: "running" as const,
+      startedAt: 1_000,
+      outputBytes: 0,
+    }
+    fake.state.shells = [shell]
+    const page = await open(fake, [ROOT], {
+      capabilities: () => ({ ...NO_CAPABILITIES, backgroundSubagents: true, backgroundShells: true }),
+    })
+    await until(() => page.tasks.shells().length === 1)
+    const row = page.tasks.shells()[0]!
+    fake.state.shells = [
+      { ...shell, id: "shl_new" },
+      { ...shell, outputBytes: 48 },
+    ]
+    page.reconnect()
+    await until(() => page.tasks.shells().length === 2)
+    expect(page.tasks.shells()[1]).toBe(row)
+    expect(row.outputBytes).toBe(48)
+    page.dispose()
+  })
+
   // The flags can answer after the board's first load (a cold start, a restored tab), and an idle conversation with
   // only a dev server running sends no event that would load it again.
   test("flags that arrive after the first board load bring the conversation's commands", async () => {

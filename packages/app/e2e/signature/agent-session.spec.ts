@@ -32,6 +32,7 @@ type More = {
   /** Another address than the link with the task in it. */
   path?: string
   route?: (page: Page) => Promise<unknown>
+  settings?: Record<string, unknown>
 }
 
 async function open(page: Page, options: AgentSessionOptions = {}, more: More = {}) {
@@ -46,6 +47,7 @@ async function open(page: Page, options: AgentSessionOptions = {}, more: More = 
   )
   await seedSignature(page, {
     on: more.on,
+    settings: more.settings,
     storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: more.side ?? 383 }) },
   })
   await more.route?.(page)
@@ -362,6 +364,21 @@ test("the header opens every pane, by button, menu and key", async ({ page }) =>
   await expect(page.locator("#vector-bg-tasks")).toBeVisible()
 })
 
+test("the Panels menu shows the recorded shortcuts, and Browser has the key it has in a chat", async ({ page }) => {
+  await open(page, {}, { settings: { keybinds: { "review.toggle": "ctrl+shift+7", "panels.toggle": "none" } } })
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await tool(page, "panels").click()
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const key = (name: string) => menu.getByRole("menuitemradio", { name }).locator('[data-part="key"]')
+  await expect(key("Changes")).toHaveText(/7$/)
+  await expect(key("Browser")).toHaveText(mac ? "⌥⌘2" : "Ctrl+Shift+2")
+  await expect(menu.getByRole("menuitem").last()).toHaveText("Show side panel")
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await page.keyboard.press(mac ? "Meta+Alt+2" : "Control+Shift+2")
+  await expect(pane(page)).toHaveAttribute("data-pane", "browser")
+})
+
 test("More options opens Run details and refreshes; the ring opens the context", async ({ page }) => {
   await open(page)
   await page.getByRole("button", { name: "More options" }).click()
@@ -401,7 +418,8 @@ test("the branch, host and repository chips open, and the repository's path copi
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Repository: vector", exact: true }).click()
   await page.getByRole("menuitem", { name: "Copy path" }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.sourcePath)
+  // The copy is written a moment after the press.
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.sourcePath)
 })
 
 test("Add files says why it can't in a window without file paths", async ({ page }) => {
@@ -1057,6 +1075,33 @@ test("with another server open, the agent's page asks this computer about its fi
   expect(asked.map(decodeURIComponent).filter((path) => path.includes(WORKTREE))).toEqual([])
 })
 
+test("with another server open, the agent's page tells of the prompt files held on this computer", async ({ page }) => {
+  const writes: string[] = []
+  await open(
+    page,
+    {},
+    {
+      path: PLACE,
+      route: async (page) => {
+        await otherServer([])(page)
+        await page.route(/\/config\/prompt-trust(?:\/approve)?(?:\?|$)/, (route) => {
+          const url = new URL(route.request().url())
+          const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+          if (route.request().method() === "POST") writes.push(url.origin)
+          const path = url.origin === otherBox ? "/root/night.md" : "/home/you/AGENTS.md"
+          return route.fulfill({ json: { held: [path], files: [{ path, fingerprint: "one" }], approved: 1 }, headers })
+        })
+      },
+    },
+  )
+  const banner = page.locator('[data-component="prompt-trust-banner"]')
+  await banner.getByRole("button", { name: "Show files" }).click()
+  await expect(banner.getByRole("listitem")).toHaveText(["/home/you/AGENTS.md"])
+  await banner.getByRole("button", { name: "Approve" }).click()
+  await expect.poll(() => writes).toHaveLength(1)
+  expect(writes[0]).not.toBe(otherBox)
+})
+
 test("with another server open, a merged agent leads back to its task on this computer", async ({ page }) => {
   await open(page, {}, { view: "changes", route: otherServer([]) })
   await pane(page).getByRole("button", { name: "Merge all" }).click()
@@ -1065,6 +1110,24 @@ test("with another server open, a merged agent leads back to its task on this co
   await expect(page).toHaveURL(new RegExp(`/session/${PARENT_ID}`))
   await expect(page).not.toHaveURL(new RegExp(base64Encode(otherBox)))
   await expect(page.getByText("Main agent unavailable")).toHaveCount(0)
+})
+
+test("with another server open, a merged Vector agent's own chat leads back to its task", async ({ page }) => {
+  const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+  const scope = new URLSearchParams({ project: boardRecord.sourcePath, parentSession: PARENT_ID })
+  await open(
+    page,
+    { record: { runtime: "vector", agentSessionId: "ses_packaging" } },
+    { path: `/server/${base64Encode(here)}/session/ses_packaging?${scope}`, route: otherServer([]) },
+  )
+  // The window has the agent's record once it offers the review of its work.
+  await expect(page.getByRole("button", { name: /Review/ }).first()).toBeVisible()
+  await page.waitForTimeout(2_000)
+  await page.evaluate(() => {
+    const record = (window as unknown as { agentSession: { record: Record<string, unknown> } }).agentSession.record
+    Object.assign(record, { mergeState: "merged", status: "merged", revision: Number(record.revision) + 1 })
+  })
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(here)}/session/${PARENT_ID}`))
 })
 
 test.describe("the main working tree in Changes", () => {
@@ -1123,6 +1186,53 @@ test.describe("the main working tree in Changes", () => {
     await pane(page).getByRole("button", { name: "Main", exact: true }).click()
     await expect(pane(page).getByText("Vector could not read the main working tree.")).toBeVisible()
     await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
+  })
+
+  // In today's design, whose review of a Vector agent has this view: its record stays at rest while its own chat works.
+  test("git is asked again after a turn that was sent in a Vector agent's own chat", async ({ page }) => {
+    const chat = "ses_packaging"
+    const events: unknown[] = []
+    const turn = (type: "busy" | "idle") =>
+      events.push({
+        directory: boardRecord.sourcePath,
+        payload: { type: "session.status", properties: { sessionID: chat, status: { type } } },
+      })
+    await open(
+      page,
+      { record: { name: "Packaging limit", runtime: "vector", agentSessionId: chat }, events: () => events.splice(0) },
+      { on: false, path: `/${base64Encode(boardRecord.sourcePath)}/session/${PARENT_ID}` },
+    )
+    await page.evaluate(() => {
+      const view = window as unknown as { tree: string; api: { parallelWorkspaces: Record<string, unknown> } }
+      view.tree = ""
+      view.api.parallelWorkspaces.mainDiff = async () => view.tree
+    })
+    const agent = page.locator("[data-vector-workspace-row]").filter({ hasText: "Packaging limit" })
+    await expect(agent).toHaveAttribute("data-status", "needs review")
+    await agent.hover()
+    await agent.getByRole("button", { name: "Review changes from Packaging limit" }).click()
+    const review = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Review Packaging limit" }) })
+      .last()
+    await review.getByRole("button", { name: "Main", exact: true }).click()
+    const clean = review.getByText("Main working tree is clean.")
+    await expect(clean).toBeVisible()
+
+    turn("busy")
+    await expect(agent).toHaveAttribute("data-status", "running")
+    await page.evaluate(() => {
+      const diff = ["--- a/limit.ts", "+++ b/limit.ts", "@@ -1 +1 @@", "-const limit = 1", "+const limit = 2"]
+      Object.assign(window, { tree: ["diff --git a/limit.ts b/limit.ts", ...diff].join("\n") })
+    })
+    // What the turn writes is not there until git is asked again, and nothing in the record says that it ended.
+    await expect(clean).toBeVisible()
+    turn("idle")
+    await expect(review.getByText("const limit = 2")).toBeVisible()
+    await expect(agent).toHaveAttribute("data-status", "needs review")
+    expect(await page.evaluate(() => (window as unknown as { agentSession: Fake }).agentSession.record.status)).toBe(
+      "needs review",
+    )
   })
 })
 
@@ -1190,4 +1300,16 @@ test("with the switch off, today's workspace shows", async ({ page }) => {
   await open(page, {}, { on: false })
   await expect(page.locator("section.vector-agent-workspace")).toBeVisible()
   await expect(page.locator("[data-vxs-agent]")).toHaveCount(0)
+})
+
+test("the page's own commands are marked as the shell's, so today's Shortcuts leaves them out", async ({ page }) => {
+  await open(page)
+  await expect(session(page)).toBeVisible()
+  const kept = (id: string) =>
+    page.evaluate((id) => {
+      const saved = Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "{}"
+      return (JSON.parse(saved) as Record<string, { shell?: boolean }>)[id]
+    }, id)
+  for (const id of ["agentSession.browser", "panels.toggle"])
+    await expect.poll(() => kept(id)).toMatchObject({ shell: true })
 })
