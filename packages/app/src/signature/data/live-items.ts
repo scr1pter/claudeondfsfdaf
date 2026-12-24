@@ -4,6 +4,7 @@
 // (a Vectorscope review, a cloud session) adds it with provideLiveSource(); an item that stands for a session of the
 // tree names it (`session`), so the sidebar draws that session once.
 import type { Session } from "@vectordevai/sdk/v2/client"
+import { useParams } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { usePermission } from "@/context/permission"
@@ -36,11 +37,11 @@ export function useLiveItems() {
   const permission = usePermission()
   const serverSDK = useServerSDK()
   const projects = () => global.ensureServerCtx(serverSDK().server).projects.list()
+  const params = useParams()
+  const elsewhere = () =>
+    !!server.current && ServerConnection.key(server.current) !== ServerConnection.key(serverSDK().server)
   // The other feeds read the selected server.
-  const feeds = () => {
-    const selected = server.current && ServerConnection.key(server.current)
-    return selected === ServerConnection.key(serverSDK().server) ? extra().flatMap((read) => read()) : []
-  }
+  const feeds = () => (elsewhere() ? [] : extra().flatMap((read) => read()))
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
@@ -118,8 +119,11 @@ export function useLiveItems() {
     })
     const needs = new Set(asks.map((session) => session.id))
     const folders = new Set(directories.map(pathKey))
+    // A link can open a session of another server whose list does not have its repository.
+    const open = elsewhere() && params.id ? rootOf(params.id)?.id : undefined
     return [...new Map([...asks, ...works].map((session) => [session.id, session])).values()]
-      .filter((session) => folders.has(pathKey(session.directory)) && !listed.has(session.id))
+      .filter((session) => folders.has(pathKey(session.directory)) || session.id === open)
+      .filter((session) => !listed.has(session.id))
       .map((session) => ({ session, state: needs.has(session.id) ? ("needs" as const) : ("running" as const) }))
   })
   // A window that opened after it was archived knows that it works, not what it is.
