@@ -373,6 +373,8 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   const dock = page.getByRole("region", { name: "Permission required" })
   await expect(dock).toBeVisible()
   await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
+  // An answer pressed the moment the ask comes is not taken.
+  await expect(page.locator("[data-vxs-ask][data-armed]")).toBeVisible()
   await page.keyboard.press("Tab")
   await page.keyboard.press("Tab")
   await expect(dock.getByRole("button", { name: "Allow once" })).toBeFocused()
@@ -496,7 +498,7 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
   await expect(box.locator('[data-action="prompt-submit"]')).toBeDisabled()
 })
 
-test("flag on: a failed command and a page's errors are chips that open what will be sent, a file beside them a tile", async ({
+test("flag on: a failed command and a page's errors are chips that open what will be sent, a document beside them one of its own", async ({
   page,
 }) => {
   await open(page)
@@ -540,7 +542,8 @@ test("flag on: a failed command and a page's errors are chips that open what wil
   await expect(errors).toHaveCount(1)
   await expect(errors).toContainText("1 page error")
   // Neither is drawn a second time as a file.
-  await expect(box.locator('[data-slot="tile"] [data-slot="name"]')).toHaveText(["notes.txt"])
+  await expect(box.locator('[data-slot="document"] [data-slot="name"]')).toHaveText(["notes.txt"])
+  await expect(box.locator('[data-slot="tile"]')).toHaveCount(0)
 
   await command.locator('[data-action="prompt-terminal-failure"]').click()
   await expect(page.getByRole("dialog")).toContainText("1 fail")
@@ -555,7 +558,7 @@ test("flag on: a failed command and a page's errors are chips that open what wil
   await errors.locator('[data-action="prompt-preview-remove"]').click()
   await expect(command).toHaveCount(0)
   await expect(errors).toHaveCount(0)
-  await expect(box.locator('[data-slot="tile"]')).toHaveCount(1)
+  await expect(box.locator('[data-slot="document"]')).toHaveCount(1)
 })
 
 test("flag on: the @ list tells a screen reader which row is active, and that nothing matches", async ({ page }) => {
