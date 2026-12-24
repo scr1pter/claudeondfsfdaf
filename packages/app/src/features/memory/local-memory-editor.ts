@@ -43,10 +43,17 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
     setState(next)
   }
 
-  const edit = () => {
+  // What the file held when the editor opened, or when the person was told that it changed.
+  let opened = ""
+  const edit = async () => {
+    // A file that could not be read is no empty file: saving would replace what is in it.
+    if (!state()) await refresh()
+    const current = state()
+    if (!current) return
+    opened = current.content
     setConfirming(false)
     setError("")
-    setDraft(state()?.content ?? "")
+    setDraft(opened)
     setEditing(true)
   }
 
@@ -58,9 +65,27 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
   const save = async () => {
     const bridge = api()
     const content = draft().trim()
-    if (!bridge || !content || busy()) return
+    if (!bridge || !content || busy() || !editing()) return
     setBusy(true)
     setError("")
+    // The agent and other windows write to the same file.
+    const current = await bridge.read().catch((cause: unknown) => {
+      setError(message("Vector could not load local memory", cause))
+      return undefined
+    })
+    if (!current) {
+      setBusy(false)
+      return
+    }
+    if (current.content !== opened) {
+      opened = current.content
+      setState(current)
+      setError(
+        "The file changed while you were editing. Save again to replace it with your text, or cancel to keep what it holds now.",
+      )
+      setBusy(false)
+      return
+    }
     const next = await bridge.write(content).catch((cause: unknown) => {
       setError(message("Vector could not save local memory", cause))
       return undefined

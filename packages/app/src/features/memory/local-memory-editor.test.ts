@@ -87,4 +87,65 @@ describe("createLocalMemoryEditor", () => {
         expect(editor.busy()).toBe(false)
       },
     ))
+
+  test("opens no empty editor over a file that could not be read, and reads it again when asked", () => {
+    const file = { locked: true, writes: [] as string[] }
+    return withEditor(
+      {
+        read: async () => {
+          if (file.locked) throw new Error("the file is locked")
+          return stored("- Keep this")
+        },
+        write: async (content) => {
+          file.writes.push(content)
+          return stored(content)
+        },
+        clear: async () => empty(),
+      },
+      async (editor) => {
+        await editor.refresh()
+        await editor.edit()
+        expect(editor.editing()).toBe(false)
+        expect(editor.error()).toContain("the file is locked")
+        editor.setDraft("- A new line")
+        await editor.save()
+        expect(file.writes).toEqual([])
+
+        file.locked = false
+        await editor.edit()
+        expect(editor.editing()).toBe(true)
+        expect(editor.draft()).toBe("- Keep this")
+      },
+    )
+  })
+
+  test("asks before it saves over what was written to the file meanwhile", () => {
+    const file = { content: "- Old" }
+    return withEditor(
+      {
+        read: async () => stored(file.content),
+        write: async (content) => {
+          file.content = content
+          return stored(content)
+        },
+        clear: async () => empty(),
+      },
+      async (editor) => {
+        await editor.refresh()
+        await editor.edit()
+        editor.setDraft("- Mine")
+        file.content = "- Old\n- Written by the agent"
+        await editor.save()
+        expect(file.content).toBe("- Old\n- Written by the agent")
+        expect(editor.editing()).toBe(true)
+        expect(editor.draft()).toBe("- Mine")
+        expect(editor.error()).toContain("changed while you were editing")
+
+        await editor.save()
+        expect(file.content).toBe("- Mine")
+        expect(editor.editing()).toBe(false)
+        expect(editor.error()).toBe("")
+      },
+    )
+  })
 })
