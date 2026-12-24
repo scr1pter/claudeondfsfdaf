@@ -56,6 +56,10 @@ async function endedPid() {
   return proc.pid
 }
 
+/** Whether the worker ended itself at its step. Windows has no signals: a process killed there ends with exit code 1. */
+const killedItself = (end: { code: number | null; signal: NodeJS.Signals | null }) =>
+  process.platform === "win32" ? end.code === 1 : end.signal === "SIGKILL"
+
 const lockOf = (dir: string, key: string) => path.join(dir, Hash.fast(key) + ".lock")
 
 /** The lock of a process that has ended, which held it until then. */
@@ -103,7 +107,7 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
         expect(await Promise.all(left.map((name) => fs.readdir(path.join(dir, name))))).not.toContainEqual(
           expect.arrayContaining(["meta.json"]),
         )
-        return first.signal === "SIGKILL"
+        return killedItself(first)
       }
 
       const steps = [...Array(48).keys()].map((index) => index + 1)
@@ -123,7 +127,8 @@ describe("a process killed while it takes, holds or gives back a lock", () => {
       // Without links the folder comes first, as in an older Vector: calls 1 to 5 look for the lock, prepare a folder
       // and try to link it, 6 makes the lock folder.
       const first = await start({ kind, key, dir, noLinks: true, stopAt: 7 }).ended
-      expect(first).toEqual({ code: null, signal: "SIGKILL", stderr: "" })
+      expect(first.stderr).toBe("")
+      expect(killedItself(first)).toBe(true)
       expect(await fs.readdir(lockOf(dir, key))).toEqual([])
 
       expect(await take(dir, key)).toBeLessThan(20_000)
