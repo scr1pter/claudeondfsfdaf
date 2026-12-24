@@ -196,7 +196,9 @@ function WorkspaceRow(props: { id: string; onReview: () => void }) {
             ...(record().lastAction ? [record().lastAction] : []),
           ].join("\n")
         }
-        const review = () => record().changedFilesCount > 0 && record().mergeState === "none"
+        // A run's worker is reviewed with its run: alone, its work would go into the run's hidden copy.
+        const review = () =>
+          record().changedFilesCount > 0 && record().mergeState === "none" && !record().swarmRunId
         return (
           <div data-part="workspace" data-review={review() ? "" : undefined}>
             <button

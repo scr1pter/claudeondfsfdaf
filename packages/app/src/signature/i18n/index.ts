@@ -35,7 +35,6 @@ import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
-import { hands } from "./hands"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { settingsRemote } from "./settings-remote"
@@ -48,6 +47,7 @@ import { settingsAccessibility } from "./settings-accessibility"
 import { settingsNotifications } from "./settings-notifications"
 import { settingsRoadmap } from "./settings-roadmap"
 import { settingsShortcuts } from "./settings-shortcuts"
+import { hands } from "./hands"
 import { settingsModels } from "./settings-models"
 
 export const signature = {
@@ -83,7 +83,6 @@ export const signature = {
   ...settingsEverywhere,
   ...settingsReview,
   ...tasks,
-  ...hands,
   ...workflowReview,
   ...workflowRuns,
   ...settingsRemote,
@@ -100,6 +99,7 @@ export const signature = {
   ...settingsRoadmap,
   ...settingsShortcuts,
   ...onboarding,
+  ...hands,
   ...settingsModels,
 }
 

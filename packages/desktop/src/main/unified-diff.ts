@@ -128,7 +128,8 @@ export function selectUnifiedDiff(diff: string, selection: UnifiedDiffSelection)
 
   for (const file of parseUnifiedDiff(diff)) {
     if (files.has(file.path)) {
-      selected.push(file.raw)
+      // The blank line that ends a binary patch is part of it, and parsing dropped it.
+      selected.push(file.binary ? `${file.raw}\n` : file.raw)
       continue
     }
     const picked = file.hunks.filter((hunk) => hunks.has(hunk.id))

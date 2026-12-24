@@ -18,6 +18,16 @@ export type WorkflowRunsOptions = ScenarioOptions & {
   hold?: boolean
   /** Creating an agent or a run fails with this. */
   refuse?: string
+  /** A new agent is made, but its start fails with this. */
+  refuseStart?: string
+  /** The open workspaces are the person's own agents, not workers of a run. */
+  own?: boolean
+  /** Codium Auto is the only model there is, so a run has no other to choose from. */
+  oneModel?: boolean
+  /** A worker of the failed run was sent more work in its own chat. */
+  busyWorker?: boolean
+  /** Why "Settings search fix" failed, as the desktop writes it. */
+  reason?: string
   /** Stop, Resume, Discard and Merge fail with this. */
   refuseRun?: string
   /** Saving who may message whom fails. */
@@ -416,6 +426,7 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
         },
         run: async (id: string) => {
           await note("workspace.run", id)
+          if (input.refuseStart) throw new Error(input.refuseStart)
           return structuredClone(spaces.find((item) => item.id === id))
         },
         stop: async (id: string) => changeSpace("stop", id, { status: "canceled" }),
@@ -472,15 +483,22 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
       })
     },
     {
-      runs: given(options),
+      runs: given(options).map((item) =>
+        item.id === "run_search" && options.reason ? { ...item, error: options.reason } : item,
+      ),
       template: runs()[0]!,
-      workspaces: workspaces(),
+      workspaces: workspaces().map((item) => {
+        if (options.own) return { ...item, swarmRunId: "", swarmRole: "" }
+        if (!options.busyWorker || item.id !== "ws_search_tests") return item
+        return { ...item, agentSessionId: "ses_swarm2", status: "needs review", mergeState: "none" }
+      }),
       groups: options.groups === "none" ? [] : [group()],
       group: group(),
       detections,
       alone: options.alone === true,
       hold: options.hold === true,
       refuse: options.refuse ?? "",
+      refuseStart: options.refuseStart ?? "",
       refuseRun: options.refuseRun ?? "",
       refusePairing: options.refusePairing === true,
       cores: options.cores ?? 12,
@@ -490,8 +508,14 @@ export async function installRuns(page: Page, options: WorkflowRunsOptions = {})
 
 export default function scenario(options: WorkflowRunsOptions = {}): Scenario {
   const base = withHeader(baseScenario(options), options)
+  const provider = base.mock.provider as { all: { models: Record<string, unknown> }[] }
+  const one = {
+    ...provider,
+    all: provider.all.map((item) => ({ ...item, models: Object.fromEntries(Object.entries(item.models).slice(0, 1)) })),
+  }
   return {
     ...base,
+    mock: options.oneModel ? { ...base.mock, provider: one } : base.mock,
     setup: async (page, baseURL) => {
       await base.setup?.(page, baseURL)
       await installRuns(page, options)

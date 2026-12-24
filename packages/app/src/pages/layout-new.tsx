@@ -12,7 +12,7 @@ import {
   untrack,
   type ParentProps,
 } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, produce } from "solid-js/store"
 import { useLocation, useNavigate } from "@solidjs/router"
 import { DebugBar } from "@/components/debug-bar"
 import { Titlebar } from "@/components/titlebar"
@@ -149,6 +149,7 @@ import { provideShellBridge, type ShellBridge } from "@/signature/frame/shell-br
 import { useShellSidebar } from "@/signature/frame/stores"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
 import { parsePlacePath, placeHref } from "@/signature/registry/places"
+import { otherRunModels } from "@/signature/screens/workflows/runs/model"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
 import {
@@ -292,6 +293,8 @@ export type ParallelWorkspaceRecord = {
   swarmRole?: "coordinator" | "worker"
   teamId?: string
   status: ParallelWorkspaceStatus
+  /** What its own chat is doing, when the record does not say so. Only the bridge's records carry it. */
+  live?: "running" | "waiting for approval"
   progress: number
   lastAction: string
   createdAt: string
@@ -734,6 +737,7 @@ export default function NewLayout(props: ParentProps) {
   const [swarmRuns, setSwarmRuns] = createSignal<SwarmRunRecord[]>([], { equals: samePolledRecords })
   const [swarmSelectedID, setSwarmSelectedID] = createSignal<string>()
   const [parallelLaunchMode, setParallelLaunchMode] = createSignal<"agent" | "swarm">("agent")
+  const [swarmOnlyModel, setSwarmOnlyModel] = createSignal(false)
   const [swarmStrategy, setSwarmStrategy] = createSignal<"economy" | "balanced" | "quality">("balanced")
   const [swarmMaxAgents, setSwarmMaxAgents] = createSignal(8)
   const [swarmConcurrency, setSwarmConcurrency] = createSignal(4)
@@ -757,6 +761,15 @@ export default function NewLayout(props: ParentProps) {
   const [parallelFilter, setParallelFilter] = createSignal("")
   const [parallelBusy, setParallelBusy] = createSignal(false)
   const [parallelError, setParallelError] = createSignal("")
+  // What a reload reported, every 1.5 s while agents run. The Signature shell keeps it apart, so that a reload takes back
+  // only its own message and a failed action's stays until the next action. Today's app has one message for both.
+  const [parallelReloadError, setParallelReloadError] = createSignal("")
+  const reportReload = (message: string) => (signature() ? setParallelReloadError(message) : setParallelError(message))
+  const parallelMessage = () => [...new Set([parallelError(), parallelReloadError()])].filter(Boolean).join("\n")
+  // Today's app needs no such step: its next reload empties the message anyway.
+  const startAgentAction = () => {
+    if (signature()) setParallelError("")
+  }
   // Stop can take seconds while workers release their workspaces; the button says so instead of looking dead.
   const [stoppingSwarms, setStoppingSwarms] = createSignal<ReadonlySet<string>>(new Set())
   const byokProviders = useProviders()
@@ -1311,6 +1324,8 @@ export default function NewLayout(props: ParentProps) {
     return { sourcePath: "", parentSessionId }
   }
 
+  /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
+  let launchedDraft = false
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) =>
     materializeParallelWorkspaceParent({
       scope,
@@ -1329,6 +1344,7 @@ export default function NewLayout(props: ParentProps) {
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
+        else launchedDraft = signature()
       },
     })
 
@@ -1602,6 +1618,62 @@ export default function NewLayout(props: ParentProps) {
     if ((serverSync().session.data.question[sessionID]?.length ?? 0) > 0) return "waiting for approval"
     if (serverSync().session.data.session_working(sessionID)) return "running"
     return record.status
+  }
+
+  const asking = (sessionID: string) =>
+    !!serverSync().session.data.permission[sessionID]?.length || !!serverSync().session.data.question[sessionID]?.length
+  /** The agent's own session and every one it started, also in the background, that is at work or waiting. */
+  const liveSessions = (record: ParallelWorkspaceRecord) => {
+    const root = record.agentSessionId
+    if (!root) return []
+    const data = serverSync().session.data
+    const belongs = (id: string | undefined, seen: string[] = []): boolean => {
+      if (!id || seen.includes(id)) return false
+      return id === root || belongs(serverSync().session.get(id)?.parentID, [...seen, id])
+    }
+    return [...new Set([data.session_status, data.permission, data.question].flatMap((all) => Object.keys(all)))]
+      .filter((id) => data.session_working(id) || asking(id))
+      .filter((id) => belongs(id))
+  }
+  // An agent that was done can be sent more work in its own chat. That goes to the engine alone, so its record still
+  // says "needs review": what the redesign offers for it (merge, discard, pull request) must know better.
+  const bridgeRecords = createMemo<ParallelWorkspaceRecord[]>(() =>
+    parallelRecords().map((record) => {
+      if (record.mergeState !== "none") return record
+      const live = liveSessions(record)
+      if (live.some((id) => asking(id))) return { ...record, live: "waiting for approval" }
+      if (!live.length || isParallelWorkspaceRunning(record)) return record
+      return { ...record, live: "running" }
+    }),
+  )
+  /** What the engine itself says is at work in the agent's folder: after a reload nothing else has said so yet. */
+  const readAgentSessions = async (record: ParallelWorkspaceRecord | undefined) => {
+    if (!record?.agentSessionId) return
+    const session = serverSync().session
+    const known = () =>
+      Object.fromEntries(Object.entries(session.data.session_status).map(([id, status]) => [id, status?.type]))
+    const before = known()
+    const statuses = await serverSDK()
+      .createClient({ directory: record.isolatedPath, throwOnError: true })
+      .session.status()
+      .then((result) => result.data ?? {})
+      // The desktop asks again before it merges.
+      .catch(() => undefined)
+    if (!statuses) return
+    // What an event said since the question is newer than the answer.
+    const now = known()
+    const newer = (id: string) => before[id] !== now[id]
+    session.set(
+      "session_status",
+      produce((draft) => {
+        Object.keys(draft)
+          .filter((id) => !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath))
+          .forEach((id) => delete draft[id])
+        Object.assign(draft, Object.fromEntries(Object.entries(statuses).filter(([id]) => !newer(id))))
+      }),
+    )
+    // Which agent a session belongs to is read from the session itself.
+    await Promise.all(Object.keys(statuses).map((id) => session.resolve(id).catch(() => undefined)))
   }
 
   const agentTabRecords = createMemo(() =>
@@ -2146,7 +2218,7 @@ export default function NewLayout(props: ParentProps) {
     const api = swarmApi()
     if (!api) return [] as SwarmRunRecord[]
     const records = await api.list(scope).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      reportReload(error instanceof Error ? error.message : String(error))
       return [] as SwarmRunRecord[]
     })
     const current = activeWorkspaceScope()
@@ -2220,12 +2292,12 @@ export default function NewLayout(props: ParentProps) {
     const api = parallelApi()
     if (!api) {
       setWorkspacesRead(true)
-      setParallelError(PARALLEL_CONNECTION_MESSAGE)
+      reportReload(PARALLEL_CONNECTION_MESSAGE)
       return
     }
-    setParallelError("")
+    reportReload("")
     const records = await api.list(scope).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      reportReload(error instanceof Error ? error.message : String(error))
       return [] as ParallelWorkspaceRecord[]
     })
     const runs = await loadSwarmRuns(scope)
@@ -2251,6 +2323,8 @@ export default function NewLayout(props: ParentProps) {
     const key = taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     if (key === loadedEngineeringScope) return
     loadedEngineeringScope = key
+    // Another task: what failed in the last one is not said here.
+    if (signature()) setParallelError("")
     setWorkspacesRead(false)
     setParallelRecords([])
     setParallelSelectedID(undefined)
@@ -2299,7 +2373,7 @@ export default function NewLayout(props: ParentProps) {
   }
 
   // Reads the workspace again; the desktop computes its diff here and nowhere else. False when that did not work.
-  const refreshParallelWorkspace = async (id: string, fail: (text: string) => void = setParallelError) => {
+  const refreshParallelWorkspace = async (id: string, fail: (text: string) => void = reportReload) => {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
@@ -2462,7 +2536,7 @@ export default function NewLayout(props: ParentProps) {
       if (existing) return existing
       return teamsApi
         .create({
-          name: parallelName().trim() || "Agent team",
+          name: parallelName().trim() || "Agent group",
           topology,
           sourcePath,
           parentSessionId: scope.parentSessionId,
@@ -2548,7 +2622,12 @@ export default function NewLayout(props: ParentProps) {
         joinedTeamId: parallelJoinTeamId(),
         adoptedTeamId: collaborationAdoptedTeamID(),
       })
-      const stored = persist ? await teamsApi.setGraph(team.id, graph).catch(() => undefined) : undefined
+      const stored = persist
+        ? await teamsApi.setGraph(team.id, graph).catch((error: unknown) => {
+            setParallelError(`Pairing was not saved: ${error instanceof Error ? error.message : String(error)}`)
+            return undefined
+          })
+        : undefined
       // Validation errors come back rather than throwing, and losing the pairing
       // silently is what made this area a data-loss bug in the first place. The
       // agents panel renders parallelError once the composer closes.
@@ -2628,12 +2707,18 @@ export default function NewLayout(props: ParentProps) {
         objective,
         primaryProvider: parallelProvider(),
         primaryModel: parallelModel(),
-        modelPool: parallelModelOptions().map((option) => ({
-          provider: option.providerID,
-          model: option.modelID,
-          label: `${option.providerName} ${option.modelName}`,
-          ...(option.codium ? { codium: option.codium } : {}),
-        })),
+        modelPool: parallelModelOptions()
+          .filter(
+            (option) =>
+              !(signature() && swarmOnlyModel()) ||
+              (option.providerID === parallelProvider() && option.modelID === parallelModel()),
+          )
+          .map((option) => ({
+            provider: option.providerID,
+            model: option.modelID,
+            label: `${option.providerName} ${option.modelName}`,
+            ...(option.codium ? { codium: option.codium } : {}),
+          })),
         strategy: swarmStrategy(),
         maxAgents: swarmMaxAgents(),
         maxConcurrency: swarmConcurrency(),
@@ -2662,6 +2747,31 @@ export default function NewLayout(props: ParentProps) {
     if (parallelBusy() || !parallelPrompt().trim()) return false
     if (parallelLaunchMode() === "swarm") return parallelModelOptions().length > 0
     return parallelCompareRuntimes() ? readyComparisonRuntimes().length >= 2 : parallelRuntimeReady()
+  }
+  // The desktop starts every agent on this computer, with its own engine and keys, whatever server this window shows.
+  const launchElsewhere = () => {
+    const local =
+      platform.platform === "desktop"
+        ? Boolean(server.current && ServerConnection.builtin(server.current))
+        : server.isLocal()
+    if (local) return
+    return `Separate agents run only on this computer; this session is on ${server.name || "another server"}.`
+  }
+  let launchingAgents = false
+  /** The redesign's Launch: once at a time, never for another server's session, and a late failure is still said. */
+  const launchFromSignature = async () => {
+    if (launchingAgents) return
+    const elsewhere = launchElsewhere()
+    if (elsewhere) {
+      setParallelError(elsewhere)
+      return
+    }
+    launchingAgents = true
+    await submitParallelLaunch().finally(() => (launchingAgents = false))
+    // It closes before the agent starts, and nothing else shows why that failed.
+    if (surfaces.launcher.open() || !parallelError()) return
+    showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
+    setParallelError("")
   }
   const submitParallelLaunch = () => (parallelLaunchMode() === "swarm" ? createSwarm() : createParallelWorkspace())
 
@@ -3034,6 +3144,7 @@ export default function NewLayout(props: ParentProps) {
       reportDesktopOnlyParallel()
       return
     }
+    startAgentAction()
     const record = await api.stop(id).catch((error: unknown) => {
       fail(error instanceof Error ? error.message : String(error))
       return undefined
@@ -3057,6 +3168,7 @@ export default function NewLayout(props: ParentProps) {
       })
       return
     }
+    startAgentAction()
     setParallelBusy(true)
     const updated = await api.pullRequest(record.id, { diff: record.diff }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
@@ -3092,6 +3204,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const committing = Boolean(commit?.message?.trim())
+    startAgentAction()
     setParallelBusy(true)
     showToast({
       title: committing ? "Committing workspace" : "Merging workspace",
@@ -3191,6 +3304,7 @@ export default function NewLayout(props: ParentProps) {
       reportDesktopOnlyParallel()
       return
     }
+    startAgentAction()
     const discarded = await api.discard(record.id).catch((error: unknown) => {
       fail(error instanceof Error ? error.message : String(error))
       return undefined
@@ -3299,6 +3413,12 @@ export default function NewLayout(props: ParentProps) {
     })
     if (!run) return
     replaceSwarmRun(run)
+    // A blocked merge comes back as the run with its error rather than as a rejection.
+    if (run.error) {
+      setParallelError(run.error)
+      showToast({ variant: "error", title: "Selective merge blocked", description: run.error })
+      return
+    }
     showToast({
       title: run.status === "merged" ? "Swarm merged" : "Approved changes merged",
       description: run.currentStep,
@@ -3932,7 +4052,8 @@ export default function NewLayout(props: ParentProps) {
     }
     setBrowserAgentOpen(false)
     setParallelOpen(false)
-    surfaces.launcher.hide()
+    if (!launchedDraft) surfaces.launcher.hide()
+    launchedDraft = false
     if (launcherAfterNavigation) {
       launcherAfterNavigation = false
       if (taskRoute()) setTimeout(() => surfaces.launcher.show())
@@ -4173,9 +4294,9 @@ export default function NewLayout(props: ParentProps) {
         }}
         chat={
           <div>
-            <Show when={parallelError()}>
+            <Show when={parallelMessage()}>
               <div class="vector-agent-chat-error" role="alert">
-                {parallelError()}
+                {parallelMessage()}
               </div>
             </Show>
             <Show when={record().error && !failedCheck()}>
@@ -4588,8 +4709,16 @@ export default function NewLayout(props: ParentProps) {
     if (record) await act(record)
   }
 
+  /** Both delete the folders of the run's workers, so the engine is asked first what still works there. */
+  const unlessWorkerBusy = async (id: string, act: (id: string) => Promise<void>) => {
+    const workers = () => bridgeRecords().filter((record) => record.swarmRunId === id && record.swarmRole === "worker")
+    await Promise.all(workers().map(readAgentSessions))
+    if (!workers().some((record) => record.live === "running")) return act(id)
+    setParallelError("A worker of this run is busy in its own chat. Stop it there first.")
+  }
+
   provideShellBridge({
-    parallelRecords,
+    parallelRecords: bridgeRecords,
     swarmRuns,
     coordinatedRuns: () => ({ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }),
     workspaceItems: workspaceNavigationItems,
@@ -4598,16 +4727,39 @@ export default function NewLayout(props: ParentProps) {
     macDesktop,
     update: { pending: updateAction.update, install: updateAction.install, runningAgents: updateAction.runningAgents },
     workspaces: {
-      error: parallelError,
-      clearError: () => setParallelError(""),
+      error: parallelMessage,
+      clearError: () => {
+        setParallelError("")
+        setParallelReloadError("")
+      },
       busy: parallelBusy,
       selected: selectedParallelWorkspace,
       select: (id) => {
         setParallelSelectedID(id)
         setSwarmSelectedID(undefined)
       },
-      refresh: (id) => refreshParallelWorkspace(id),
-      stop: (id) => stopParallelWorkspace(id),
+      refresh: async (id) => {
+        await Promise.all([
+          refreshParallelWorkspace(id),
+          readAgentSessions(parallelRecords().find((record) => record.id === id)),
+        ])
+      },
+      stop: async (id) => {
+        const record = parallelRecords().find((item) => item.id === id)
+        // The desktop stops only the turn it started itself. One sent in the agent's own chat is the engine's to stop,
+        // and so is what the agent left working in the background.
+        const own = record && isParallelWorkspaceRunning(record) ? record.agentSessionId : undefined
+        const others = record ? liveSessions(record).filter((sessionID) => sessionID !== own) : []
+        const client = record && serverSDK().createClient({ directory: record.isolatedPath, throwOnError: true })
+        await stopParallelWorkspace(id)
+        await Promise.all(
+          others.map((sessionID) =>
+            client?.session
+              .abort({ sessionID })
+              .catch((error: unknown) => setParallelError(error instanceof Error ? error.message : String(error))),
+          ),
+        )
+      },
       merge: (id, message) =>
         onWorkspace(id, (record) => mergeParallelWorkspace(record, false, message ? { message } : undefined)),
       mergeSelection: (id, selection) =>
@@ -4617,6 +4769,15 @@ export default function NewLayout(props: ParentProps) {
       closeReview: surfaces.review.hide,
       remove: (id) => onWorkspace(id, removeParallelWorkspace),
       pullRequest: (id) => onWorkspace(id, (record) => openWorkspacePullRequest(record)),
+      branch: async (id) => {
+        const record = parallelRecords().find((item) => item.id === id)
+        if (!record) return undefined
+        return serverSDK()
+          .createClient({ directory: record.sourcePath, throwOnError: true })
+          // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
+          .vcs.branches()
+          .then((result) => result.data?.current || undefined)
+      },
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
         return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
@@ -4638,10 +4799,10 @@ export default function NewLayout(props: ParentProps) {
       },
       stopping: (id) => stoppingSwarms().has(id),
       stop: stopSwarm,
-      resume: resumeSwarm,
+      resume: (id) => unlessWorkerBusy(id, resumeSwarm),
       merge: mergeSwarm,
       mergeSelection: mergeSwarmSelection,
-      discard: discardSwarm,
+      discard: (id) => unlessWorkerBusy(id, discardSwarm),
     },
     launcher: {
       mode: {
@@ -4665,6 +4826,9 @@ export default function NewLayout(props: ParentProps) {
       compare: { get: parallelCompareRuntimes, set: setParallelCompareRuntimes },
       compareRuntimes: readyComparisonRuntimes,
       strategy: { get: swarmStrategy, set: setSwarmStrategy },
+      onlyModel: { get: swarmOnlyModel, set: setSwarmOnlyModel },
+      runModels: () =>
+        otherRunModels(parallelModelOptions(), { providerID: parallelProvider(), modelID: parallelModel() }),
       maxAgents: { get: swarmMaxAgents, set: (value) => setSwarmMaxAgents(wholeAtLeast(String(value), 2)) },
       concurrency: { get: swarmConcurrency, set: (value) => setSwarmConcurrency(wholeAtLeast(String(value), 1)) },
       sharing: {
@@ -4692,7 +4856,7 @@ export default function NewLayout(props: ParentProps) {
       total: launchTotal,
       cores: machineCores,
       canLaunch: launchReady,
-      launch: submitParallelLaunch,
+      launch: launchFromSignature,
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
@@ -4738,7 +4902,14 @@ export default function NewLayout(props: ParentProps) {
       find: () => openDoor("palette", {}, command.show),
       launcher: openParallelWorkspaces,
       coordinatedRuns: openOrchestration,
-      review: openAgentReviewByID,
+      review: (id) => {
+        // A worker is reviewed with its run: alone, its work would go into the run's hidden copy.
+        const owner = parallelRecords().find((record) => record.id === id)?.swarmRunId
+        const run = swarmRuns().find((item) => item.id === owner)
+        if (run) return openSwarmRun(run)
+        openAgentReviewByID(id)
+        void readAgentSessions(parallelRecords().find((record) => record.id === id))
+      },
       workspace: openAgentByID,
       run: (id) => {
         const run = swarmRuns().find((item) => item.id === id)
@@ -4838,7 +5009,8 @@ export default function NewLayout(props: ParentProps) {
                       />
                       <h1 class="mt-4 text-[14px] font-semibold text-white/82">Opening isolated agent workspace</h1>
                       <p class="mt-1.5 text-[11.5px] leading-5 text-white/40">
-                        {parallelError() || "Vector is reconnecting to this workspace and loading its latest activity."}
+                        {parallelMessage() ||
+                          "Vector is reconnecting to this workspace and loading its latest activity."}
                       </p>
                       <div class="mt-4 flex justify-center gap-2">
                         <button
@@ -5661,12 +5833,12 @@ export default function NewLayout(props: ParentProps) {
                 </p>
               </Show>
 
-              <Show when={parallelError()}>
+              <Show when={parallelMessage()}>
                 <div
                   role="alert"
                   class="rounded-[10px] border border-rose-400/25 bg-rose-400/[0.08] px-3 py-2 text-[12px] leading-5 text-rose-200"
                 >
-                  {parallelError()}
+                  {parallelMessage()}
                 </div>
               </Show>
             </div>
@@ -6415,9 +6587,9 @@ export default function NewLayout(props: ParentProps) {
                 />
               </label>
 
-              <Show when={parallelError() && !surfaces.launcher.open()}>
+              <Show when={parallelMessage() && !surfaces.launcher.open()}>
                 <div class="mb-3 rounded-[12px] border border-rose-400/25 bg-rose-400/[0.08] px-3 py-2 text-[12px] leading-5 text-rose-200">
-                  {parallelError()}
+                  {parallelMessage()}
                 </div>
               </Show>
 
@@ -6597,9 +6769,9 @@ export default function NewLayout(props: ParentProps) {
                         ? "Workers merge validated results into a hidden staging workspace. Your main files remain unchanged until you approve the aggregate diff."
                         : "This agent receives its own isolated copy of the repository. Your main files stay unchanged until you review and merge."}
                     </div>
-                    <Show when={parallelError()}>
+                    <Show when={parallelMessage()}>
                       <div class="rounded-[10px] border border-rose-400/25 bg-rose-400/[0.08] px-3 py-2 text-[12px] leading-5 text-rose-200">
-                        {parallelError()}
+                        {parallelMessage()}
                       </div>
                     </Show>
                     <button
