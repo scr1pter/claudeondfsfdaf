@@ -88,10 +88,11 @@ import { ReviewRoutes } from "../../src/review/route"
 import { ZdrState } from "../../src/zdr/state"
 import { setZdr } from "../lib/zdr"
 
+const summarized: { sessionID: string; to?: string }[] = []
 const summary = Layer.succeed(
   SessionSummary.Service,
   SessionSummary.Service.of({
-    summarize: () => Effect.void,
+    summarize: (input) => Effect.sync(() => void summarized.push(input)),
     diff: () => Effect.succeed([]),
     computeDiff: () => Effect.succeed([]),
   }),
@@ -4652,6 +4653,46 @@ if (process.platform !== "win32")
       }),
     { trusted: true, config: paidCommandConfig },
   )
+
+freePrompts.instance(
+  "an answer taken up again keeps its file count until its next step ends",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ title: "Pinned" })
+      const counted = () => summarized.filter((input) => input.sessionID === chat.id && input.to === undefined).length
+      const first = yield* prompt.prompt({
+        sessionID: chat.id,
+        model: freeRef,
+        parts: [{ type: "text", text: "hello" }],
+      })
+      yield* pollWithTimeout(
+        Effect.sync(() => (counted() === 2 ? true : undefined)),
+        "the prompt was not counted at its first step and at the end of it",
+      )
+      if (first.info.role !== "assistant") throw new Error("expected an answer")
+      yield* sessions.updateMessage({
+        ...first.info,
+        error: new SessionV1.FreeModelsLimitError({
+          code: "VECTOR_FREE_MODELS_LIMIT",
+          reason: "user_minute",
+          resetAt: Date.now(),
+          message: "limit",
+        }).toObject(),
+      })
+      const resumed = yield* prompt.resumeFreeModels({
+        sessionID: chat.id,
+        messageID: first.info.id,
+        modelID: freeRef.modelID,
+      })
+      expect(resumed.info.id).not.toBe(first.info.id)
+      // Only the end of the step counts. A count at its start runs on its own; give it the chance to show up.
+      yield* Effect.sleep("200 millis")
+      expect(counted()).toBe(3)
+    }),
+  { trusted: true },
+)
 
 trainingPrompts.instance(
   "an invited guest's prompt to a free model that may train is refused before it is saved, despite the owner's acceptance",
