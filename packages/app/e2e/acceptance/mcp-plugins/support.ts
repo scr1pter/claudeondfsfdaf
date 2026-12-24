@@ -3,7 +3,8 @@ import { createHash, randomBytes } from "node:crypto"
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import http from "node:http"
-import type { AddressInfo } from "node:net"
+import https from "node:https"
+import net, { type AddressInfo } from "node:net"
 import path from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
@@ -565,8 +566,8 @@ function preloads(env: Record<string, string>) {
   return result.stdout.split("\n").filter(Boolean)
 }
 
-function spawnVector(args: string[], cwd: string, config: Record<string, unknown>) {
-  const env = cliEnv(config)
+function spawnVector(args: string[], cwd: string, config: Record<string, unknown>, extra: Record<string, string> = {}) {
+  const env = { ...cliEnv(config), ...extra }
   return spawn(
     "bun",
     [
@@ -582,11 +583,85 @@ function spawnVector(args: string[], cwd: string, config: Record<string, unknown
 }
 
 /**
- * Runs `vector <args>` (the engine's CLI, from packages/engine/src/index.ts) in `cwd` with the run's isolated HOME and
- * data folder. Bun directly: the run already holds the agents' serial lock.
+ * vectordev.ai's Playbooks on loopback, for the account whose token is `account`: the listing, and the files it links
+ * to on the download host. It is an https server with a certificate made for the run, behind a proxy that tunnels those
+ * two hosts to it and refuses every other. `env` sends the engine or the CLI there, signed in to that account; the
+ * install itself is the product's own.
  */
-export async function vectorCli(args: string[], cwd: string, timeout = 90_000) {
-  const child = spawnVector(args, cwd, {})
+export async function playbookSite(account: string, playbooks: { name: string; version: string; body: string }[]) {
+  const hosts = ["vectordev.ai", "files.vectordev.ai"]
+  const dir = path.join(harness().root, "tmp", token("playbook-site"))
+  mkdirSync(dir, { recursive: true })
+  const cert = path.join(dir, "site.pem")
+  const key = path.join(dir, "site-key.pem")
+  const made = spawnSync(
+    "openssl",
+    [
+      ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Vector acceptance site"],
+      ...["-keyout", key, "-out", cert, "-addext", `subjectAltName=${hosts.map((host) => `DNS:${host}`).join(",")}`],
+    ],
+    { encoding: "utf8" },
+  )
+  if (made.status !== 0) throw new Error(`Could not make the site's certificate: ${made.stderr}`)
+  const downloads: { path: string; authorization?: string }[] = []
+  const site = https.createServer({ cert: readFileSync(cert), key: readFileSync(key) }, (request, response) => {
+    const at = request.url ?? "/"
+    if (request.headers.host === hosts[0] && at === "/api/account/playbooks") {
+      if (request.headers.authorization !== `Bearer ${account}`) return void response.writeHead(401).end()
+      response.writeHead(200, { "content-type": "application/json" })
+      return void response.end(
+        JSON.stringify(
+          playbooks.map((item) => ({
+            name: item.name,
+            version: item.version,
+            sha256: createHash("sha256").update(item.body).digest("hex"),
+            url: `https://${hosts[1]}/${item.name}.json`,
+          })),
+        ),
+      )
+    }
+    const file = playbooks.find((item) => request.headers.host === hosts[1] && at === `/${item.name}.json`)
+    if (!file) return void response.writeHead(404).end()
+    downloads.push({ path: at, authorization: request.headers.authorization })
+    response.writeHead(200, { "content-type": "application/json" }).end(file.body)
+  })
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve))
+  const sockets = new Set<net.Socket>()
+  const proxy = http.createServer((_request, response) => void response.writeHead(502).end())
+  proxy.on("connect", (request, client: net.Socket, head: Buffer) => {
+    client.on("error", () => client.destroy())
+    if (!hosts.some((host) => request.url === `${host}:443`)) return client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n")
+    const upstream = net.connect((site.address() as AddressInfo).port, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+      upstream.write(head)
+      upstream.pipe(client)
+      client.pipe(upstream)
+    })
+    for (const socket of [client, upstream]) sockets.add(socket.on("close", () => sockets.delete(socket)))
+    upstream.on("error", () => client.destroy())
+    client.on("close", () => upstream.destroy())
+  })
+  await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
+  const url = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
+  return {
+    env: { VECTOR_CLI_TOKEN: account, HTTPS_PROXY: url, https_proxy: url, NODE_EXTRA_CA_CERTS: cert },
+    /** The files fetched so far, and any sign-in sent with them. */
+    downloads: () => [...downloads],
+    close: async () => {
+      for (const socket of sockets) socket.destroy()
+      site.closeAllConnections()
+      proxy.closeAllConnections()
+      await Promise.all([site, proxy].map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+    },
+  }
+}
+
+/**
+ * Runs `vector <args>` (the engine's CLI, from packages/engine/src/index.ts) in `cwd` with the run's isolated HOME and
+ * data folder, and `env` on top. Bun directly: the run already holds the agents' serial lock.
+ */
+export async function vectorCli(args: string[], cwd: string, timeout = 90_000, env: Record<string, string> = {}) {
+  const child = spawnVector(args, cwd, {}, env)
   child.stdin.end()
   const out = { stdout: "", stderr: "" }
   child.stdout.on("data", (chunk: Buffer) => (out.stdout += chunk.toString()))

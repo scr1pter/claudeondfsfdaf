@@ -5,6 +5,7 @@ import type { ComputerPart } from "./prompt"
 
 let createPromptState: typeof import("./prompt").createPromptState
 let isPromptEqual: typeof import("./prompt").isPromptEqual
+let contextItemKey: typeof import("./prompt").contextItemKey
 
 beforeAll(async () => {
   // These tests exercise prompt data, without mounting a router or the surrounding application providers.
@@ -17,6 +18,7 @@ beforeAll(async () => {
   const prompt = await import("./prompt")
   createPromptState = prompt.createPromptState
   isPromptEqual = prompt.isPromptEqual
+  contextItemKey = prompt.contextItemKey
 })
 
 const feature = (): ComputerPart => ({
@@ -87,5 +89,15 @@ describe("computer prompt parts", () => {
       expect(isPromptEqual(prompt.current(), [...prompt.current()])).toBe(true)
       dispose()
     })
+  })
+})
+
+describe("contextItemKey", () => {
+  test("the same lines are asked to be redone once, beside other lines and a comment on them", () => {
+    const selection = { startLine: 3, startChar: 0, endLine: 3, endChar: 0 }
+    const redo = { type: "file" as const, path: "a.ts", selection, comment: "Redo this part", diff: "-a\n+b" }
+    expect(contextItemKey({ ...redo })).toBe(contextItemKey(redo))
+    expect(contextItemKey({ ...redo, diff: "-a" })).not.toBe(contextItemKey(redo))
+    expect(contextItemKey({ ...redo, diff: undefined })).not.toBe(contextItemKey(redo))
   })
 })

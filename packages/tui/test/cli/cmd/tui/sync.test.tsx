@@ -89,6 +89,7 @@ describe("tui sync", () => {
           workflows: false,
           backgroundShells: true,
           connections: false,
+          sessionContext: false,
         })
       } finally {
         app.renderer.destroy()
@@ -240,18 +241,24 @@ describe("tui sync", () => {
   })
 
   // The engine publishes mcp.tools.changed when a server's connection closes or it stops answering, and marks it failed.
-  // Without reading the status again, the MCP dialog keeps showing Connected and its toggle disconnects the server.
-  test("an MCP tools change reads the MCP status again", async () => {
+  // Without reading the status again, the MCP dialog keeps showing Connected and its toggle disconnects the server, and
+  // without reading the commands again the server's prompts stay on offer.
+  test("an MCP tools change reads the MCP status and the commands again", async () => {
     await using tmp = await tmpdir()
     await Bun.write(`${tmp.path}/kv.json`, "{}")
-    const engine = { status: { github: { status: "connected" } } as Record<string, unknown> }
-    const { app, emit, sync } = await mount(
-      (url) => (url.pathname === "/mcp" ? json(engine.status) : undefined),
-      tmp.path,
-    )
+    const engine = {
+      status: { github: { status: "connected" } } as Record<string, unknown>,
+      commands: [{ name: "github:triage", source: "mcp", template: "", hints: [] }],
+    }
+    const { app, emit, sync } = await mount((url) => {
+      if (url.pathname === "/mcp") return json(engine.status)
+      if (url.pathname === "/command") return json(engine.commands)
+      return undefined
+    }, tmp.path)
     try {
-      await wait(() => sync.data.mcp.github?.status === "connected")
+      await wait(() => sync.data.mcp.github?.status === "connected" && sync.data.command.length === 1)
       engine.status = { github: { status: "failed", error: "Connection closed" } }
+      engine.commands = []
       emit({
         directory,
         project: "proj_test",
@@ -259,6 +266,7 @@ describe("tui sync", () => {
       })
       await wait(() => sync.data.mcp.github?.status === "failed")
       expect(sync.data.mcp.github).toEqual({ status: "failed", error: "Connection closed" })
+      await wait(() => sync.data.command.length === 0)
     } finally {
       app.renderer.destroy()
     }

@@ -1,4 +1,4 @@
-import type { McpLocalConfig, McpRemoteConfig, McpStatus, VectorClient } from "@vectordevai/sdk/v2/client"
+import type { Event, McpLocalConfig, McpRemoteConfig, McpStatus, VectorClient } from "@vectordevai/sdk/v2/client"
 
 export async function toggleMcp(input: {
   status: McpStatus["status"]
@@ -41,6 +41,24 @@ export async function addMcp(input: {
   await input.mcp.connect({ name: input.name }).catch(() => undefined)
   await input.refresh()
   return input.status()
+}
+
+/**
+ * Sign-in for a server on an engine that runs on this computer: the engine opens the sign-in page itself, and answers
+ * once the browser came back to it. One that cannot open a browser reports the link instead, for `show` to offer while
+ * the engine still waits.
+ */
+export async function authenticateMcp(input: {
+  mcp: { auth: Pick<VectorClient["mcp"]["auth"], "authenticate"> }
+  name: string
+  listen: (heard: (event: Event) => void) => () => void
+  show: (url: string) => void
+}) {
+  const unsubscribe = input.listen((event) => {
+    if (event.type !== "mcp.browser.open.failed" || event.properties.mcpName !== input.name) return
+    input.show(event.properties.url)
+  })
+  await input.mcp.auth.authenticate({ name: input.name }).finally(unsubscribe)
 }
 
 /**

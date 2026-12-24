@@ -76,6 +76,8 @@ export type Context<M extends Metadata = Metadata> = {
   history?: () => Effect.Effect<SessionV1.WithParts[]>
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
   deniedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
+  /** Whether the conversation is in Manual now (session/manual.ts), where every command asks. Absent: it is not. */
+  manual?(): Effect.Effect<boolean>
   /** Every deny rule that matches, from the agent, its configuration and the session. Never prompts. */
   denyRules?(permission: string, pattern: string): Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
   /**

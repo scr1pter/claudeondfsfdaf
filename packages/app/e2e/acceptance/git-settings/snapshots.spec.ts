@@ -1,7 +1,7 @@
 import { readFile, rm } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { README, composer, expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
+import { README, composer, expect, newProject, newSession, openProject, pickMode, sendPrompt, test, waitForReply } from "../helpers"
 import { engineJSON, openSessionID } from "./support"
 
 // Feature 74: per-step snapshots. Each step of a turn (one model request and the tools it calls) starts from a
@@ -50,6 +50,7 @@ async function twoStepTurn(page: Page, model: { queue: (...replies: object[]) =>
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Write the notes, then use the shell for the rest")
   await waitForReply(page, "Wrote the notes, the shell file and the README.")
 }

@@ -10,6 +10,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   sendPrompt,
   test,
   waitForReply,
@@ -47,6 +48,7 @@ async function agentChanges(page: Page, model: { queue: (...replies: object[]) =
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Add a greeting module under src and update the README to say so")
   await waitForReply(page, "Added the greeting module and updated the README.")
   expect(await readFile(readme, "utf8")).toBe(README.replace("reads this file", "edits this file"))

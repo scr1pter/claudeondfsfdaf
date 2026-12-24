@@ -44,6 +44,7 @@ import {
   SpinGlyph,
   WindowGlyph,
 } from "./glyphs"
+import { ImportSigninsLink } from "./import-signins"
 import { INSPECT_VIEW_AVAILABLE } from "./inspect-view"
 import { BrowserRunView, cardKeys } from "./run-view"
 import { SiteData } from "./site-data"
@@ -894,6 +895,7 @@ function BlankPage(props: { browser: BrowserController }) {
           </div>
         </Show>
       </Show>
+      <ImportSigninsLink />
     </div>
   )
 }

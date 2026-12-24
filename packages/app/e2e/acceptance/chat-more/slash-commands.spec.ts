@@ -8,6 +8,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   test,
   waitForReply,
 } from "../helpers"
@@ -100,6 +101,7 @@ test("/init has the agent write the project's AGENTS.md", async ({ page, model }
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await openSlash(page, "/init")
   await page.locator('[data-slash-id="custom.init"]').click()
   await page.keyboard.press("Enter")
