@@ -347,6 +347,18 @@ test("a choice of a list is left out, also when it is the choice that is picked"
   expect(JSON.stringify(await picker.read())).not.toContain("private")
 })
 
+test("an address in a style goes without its sign-in, query and data, as every address does", async ({ page }) => {
+  const picker = await open(page, `<div id="photo">Photo</div><div id="drawn">Drawn</div>`, {
+    head: `#photo{background-image:url("https://ada:pw-private@files.test/a.png?sid=private#private"),url("/b.png?x=private")}#drawn{background-image:url("data:image/svg+xml,private")}`,
+  })
+  await picker.at(...(await centre(page, "#photo")))
+  const read = await picker.read()
+  expect(named(read.styles, "background-image")).toBe(`url("https://files.test/a.png"), url("${SITE}/b.png")`)
+  expect(JSON.stringify(read)).not.toContain("private")
+  await picker.at(...(await centre(page, "#drawn")))
+  expect(named((await picker.read()).styles, "background-image")).toBe('url("data:image/svg+xml…")')
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {

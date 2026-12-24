@@ -594,7 +594,15 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   const styles = (element: Element) => {
     const style = styleOf(element)
     const parent = parentOf(element)
-    const value = (name: string) => cut(wide(style.getPropertyValue(name)), 160)
+    // A picture's address goes as every other one does, without its query.
+    const value = (name: string) =>
+      cut(
+        wide(style.getPropertyValue(name)).replace(
+          /url\("((?:[^"\\]|\\.)*)"\)/g,
+          (_, found: string) => `url("${address(found)}")`,
+        ),
+        160,
+      )
     const same = (names: string[]) => new Set(names.map(value)).size === 1
     const layout = style.display
     const names = [
