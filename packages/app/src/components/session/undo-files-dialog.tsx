@@ -7,6 +7,7 @@ import { DialogBody, DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } fr
 import { createSignal, For, onCleanup, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { undoFiles } from "@/pages/session/undo-files"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { useSignature } from "@/signature/flag"
 import { UndoFilesDialog } from "@/signature/screens/session-dialogs/undo-files"
 
@@ -49,6 +50,10 @@ export function useUndoFiles() {
                     ? document.activeElement !== document.body
                     : document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')
                   if (!elsewhere) opener.focus({ preventScroll: true })
+                  // A second Enter was meant for the dialog. From the box it would send the message that came back.
+                  const box = document.activeElement
+                  if (confirmed() && box instanceof HTMLElement && box.matches('[data-component="prompt-input"]'))
+                    giveToBox(box)
                 })
               }),
             )

@@ -1519,6 +1519,22 @@ for (const on of [true, false]) {
     expect(asked).toEqual(["msg_1021_user", "msg_1021_user"])
   })
 
+  test(`${design}: a second Enter on Undo does not send the message it brought back`, async ({ page }) => {
+    const app = await open(page, { header: true, revert: true }, { on })
+    await changedFiles(page)
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("/undo")
+    await expect(page.locator('[data-slash-id="session.undo"]')).toBeVisible()
+    await page.keyboard.press("Enter")
+    await dialogOf(page).getByRole("button", { name: "Undo", exact: true }).press("Enter")
+    await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await expect(box).not.toHaveText("")
+    expect(app.posts.map((item) => item.path)).toEqual([`/session/${WARN_ID}/revert`])
+  })
+
   test(`${design}: an undo further up and /redo ask too, and send no list when nothing is ticked`, async ({ page }) => {
     const app = await open(page, { header: true, revert: true }, { on })
     const asked = await changedFiles(page)

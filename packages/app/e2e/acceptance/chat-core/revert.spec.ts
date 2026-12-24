@@ -77,10 +77,7 @@ const revertDock = (page: Page) => page.locator('[data-component="session-revert
 const userBubble = (page: Page, text: string) =>
   transcript(page).locator('[data-component="user-message"]').filter({ hasText: text })
 
-test("/undo rolls back the last request's files and messages, and /redo brings them back", async ({
-  page,
-  model,
-}) => {
+test("/undo rolls back the last request's files and messages, and /redo brings them back", async ({ page, model }) => {
   const run = await twoRequests(page, model)
 
   await slash(page, "undo")
