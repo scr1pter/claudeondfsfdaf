@@ -1456,7 +1456,8 @@ export default function NewLayout(props: ParentProps) {
   const heldFilesPlace = createMemo(
     () => {
       const agent = parallelWorkspaceIDFromRoute() ?? coveredWorkspace()?.id
-      const target = agent ? agentEngine() : taskServer()
+      const selected = { sdk: serverSDK(), sync: serverSync() }
+      const target = agent ? agentEngine() : taskOpen() ? taskServer() : selected
       if (!target) return
       const folder = () => {
         if (target.sdk === serverSDK()) return activeProjectPath()
