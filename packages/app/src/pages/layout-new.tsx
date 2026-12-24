@@ -372,7 +372,7 @@ type ParallelWorkspaceApi = {
     expected?: { diff?: string; branch?: string },
   ) => Promise<ParallelWorkspaceRecord>
   discard: (id: string) => Promise<ParallelWorkspaceRecord>
-  remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
+  remove: (id: string, shown?: { question: string }) => Promise<ParallelWorkspaceRecord[]>
 }
 
 type SwarmRunStatus =
@@ -3515,14 +3515,23 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks()
   }
 
-  const removeParallelWorkspace = async (record: ParallelWorkspaceRecord) => {
+  // What the desktop last asked before it removes, for the drawer, which shows it only as a message.
+  let removalQuestion: { id: string; question: string } | undefined
+  const removeParallelWorkspace = async (
+    record: ParallelWorkspaceRecord,
+    question = removalQuestion?.id === record.id ? removalQuestion.question : undefined,
+  ) => {
     const api = parallelApi()
     if (!api?.remove) {
       reportDesktopOnlyParallel()
       return
     }
-    const removed = await api.remove(record.id).catch((error: unknown) => {
+    removalQuestion = undefined
+    const removed = await api.remove(record.id, question ? { question } : undefined).catch((error: unknown) => {
       const message = desktopWords(error)
+      // Today's drawer shows the name of the call too; the desktop wants its own sentence back.
+      const asked = message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "")
+      removalQuestion = { id: record.id, question: asked }
       setParallelError(message)
       showToast({ variant: "error", title: "Cannot remove workspace", description: message })
       return undefined
@@ -5020,7 +5029,7 @@ export default function NewLayout(props: ParentProps) {
       discard: (id) => onWorkspace(id, (record) => discardParallelWorkspace(record)),
       reviewing: surfaces.review.open,
       closeReview: surfaces.review.hide,
-      remove: (id) => onWorkspace(id, removeParallelWorkspace),
+      remove: (id, question) => onWorkspace(id, (record) => removeParallelWorkspace(record, question ?? "")),
       pullRequest: (id, expected) => onWorkspace(id, (record) => openWorkspacePullRequest(record, undefined, expected)),
       branch: (id) => checkedOutBranch(parallelRecords().find((record) => record.id === id)?.sourcePath),
       mainDiff: async (id) => {
@@ -6075,8 +6084,8 @@ export default function NewLayout(props: ParentProps) {
               <Show when={pastMachineCores()}>
                 <p class="rounded-[10px] border border-[color:var(--vx-amber)]/25 bg-[color:var(--vx-amber)]/[0.06] px-3 py-2 text-[11px] leading-5 text-[color:var(--vx-amber)]">
                   This puts {launchTotal()} agents on a {machineCores()}-core computer. Vector will start them all;
-                  builds and tests will wait their turn for CPU, and every agent uses up the
-                  plan, key or account it runs on.
+                  builds and tests will wait their turn for CPU, and every agent uses up the plan, key or account it
+                  runs on.
                 </p>
               </Show>
 
