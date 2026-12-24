@@ -1677,6 +1677,35 @@ describe("the request log", () => {
     await run({ contextId: "ses_long", command: "closeBrowser" })
   })
 
+  test("a page that logs without end costs the app little, and Inspect gets its newest lines first", async () => {
+    await run({ contextId: "ses_loop", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const slow = "a.".repeat(20_000)
+    const say = (level: string, message: string) =>
+      page.emit("console-message", { level, message, sourceId: "", lineNumber: 1 })
+    const spent = (work: () => void) => {
+      const started = performance.now()
+      work()
+      return performance.now() - started
+    }
+    say("info", "first token=leaked")
+    expect(spent(() => Array.from({ length: 198 }, (_, index) => say("info", `${index} ${slow}`)))).toBeLessThan(500)
+    expect(spent(() => Array.from({ length: 300 }, (_, index) => say("error", `${index} ${slow}`)))).toBeLessThan(500)
+    Array.from({ length: 198 }, (_, index) => say("info", `${index} ${slow}`))
+    say("info", "last token=leaked")
+    const read = () => agent.readBrowserAgentLogs("ses_loop").console
+    const first = { rows: [] as ReturnType<typeof read> }
+    expect(spent(() => (first.rows = read()))).toBeLessThan(500)
+    expect(first.rows.length).toBeLessThan(200)
+    expect(first.rows.at(-1)!.message).toBe("last token=[REDACTED]")
+    // Each read goes on where the one before it stopped, and a line keeps its id.
+    const all = Array.from({ length: 200 }, read).at(-1)!
+    expect(all).toHaveLength(200)
+    expect(all.slice(-first.rows.length)).toEqual(first.rows)
+    expect(JSON.stringify(all)).not.toContain("leaked")
+    await run({ contextId: "ses_loop", command: "closeBrowser" })
+  })
+
   test("the agent gets the requests of the page it is on, not of a site the tab was on before", async () => {
     const contextId = "ses_before"
     await run({ contextId, command: "openUrl", url: "https://mail.example.com/", allowExternal: true })
@@ -2496,9 +2525,7 @@ describe("navigation rules", () => {
     page.gives.set(file, "nothing")
     const errors = async () => (await run({ contextId, command: "readLogs" })).networkErrors
     const downloads = () =>
-      partitions
-        .get("persist:vector-browser")!
-        .emit("will-download", preventable({}), { getURL: () => file }, page)
+      partitions.get("persist:vector-browser")!.emit("will-download", preventable({}), { getURL: () => file }, page)
     await run({ contextId, command: "openUrl", url: file, allowExternal: true }, event)
     downloads()
     const site = "https://bank.example.com"

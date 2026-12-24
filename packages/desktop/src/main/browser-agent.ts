@@ -52,10 +52,13 @@ import { redactPageLog, redactPageText, redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
 import { ResearchDomain } from "@vectordevai/core/research/domain"
+import { LOG_TEXT_RAW } from "@vectordevai/core/review/redact-log"
 import { setNativeView } from "./native-views"
 import type { PreviewReport } from "@vectordevai/core/preview-report"
 import {
   addIssue,
+  addLogged,
+  clearIssues,
   consoleIssue,
   errorReport,
   issueLog,
@@ -223,11 +226,13 @@ const park: { window?: BrowserWindow } = {}
 // What only Inspect reads of a log entry, kept beside it so the agent's own reports stay as they are.
 const logIds = new WeakMap<object, string>()
 const logIdCount = { value: 0 }
-// The texts are the page's own, masked and cut by Inspect's rules before they are kept.
-const consoleTexts = new WeakMap<BrowserAgentLog, { message: string; location?: string }>()
+// The texts are the page's own, and a page can log faster than they are masked, so each is masked when Inspect asks
+// for it first: `shown` takes the place of `raw`.
+type LogTexts = { message?: string; location?: string; method?: string; url?: string; error?: string }
+const logTexts = new WeakMap<object, { raw: LogTexts } | { shown: LogTexts }>()
 const requestFacts = new WeakMap<
   BrowserAgentRequest,
-  { order: number; started: number; ended: number; bytes?: number; page?: string; url: string; error?: string }
+  { order: number; started: number; ended: number; bytes?: number; page?: string }
 >()
 // When each unfinished request started, by webRequest id. A tab's own list forgets the old page's at a navigation.
 const requestStarts = new Map<number, { order: number; started: number; private?: boolean; page?: string }>()
@@ -354,6 +359,9 @@ const QUIET_WAIT_MS = 5_000
 // What a tab keeps: its request log, and its console, which readLogs reports whole and other commands the end of.
 const REQUESTS_KEPT = 200
 const CONSOLE_KEPT = 200
+/** How long one read of the logs may mask the console's lines, and as long the requests, but for the newest few. */
+const READ_MS = 50
+const READ_LEAST = 8
 const CONSOLE_REPORTED = 30
 // The wait helpers run in their own JavaScript world, which shares the page's DOM but not its globals, so a page
 // cannot stop them by replacing setTimeout, MutationObserver or Promise.
@@ -582,9 +590,8 @@ function finishRequest(
     page: known?.page ?? requestPage(details, tab),
     ended: Date.now(),
     bytes: outcome.bytes,
-    url: redactPageLog(details.url),
-    error: outcome.error === undefined ? undefined : redactPageLog(outcome.error),
   })
+  keepRaw(request, { method: details.method, url: details.url, error: outcome.error })
   tab.requests = [...tab.requests, request].slice(-REQUESTS_KEPT)
   const frame = details.resourceType === "mainFrame" || details.resourceType === "subFrame"
   const failed =
@@ -812,7 +819,7 @@ export async function runPreviewInspect(
   }
   if (!tab || tab.contents.isDestroyed()) return { ok: false, reason: "closed" }
   if (input.command === "issues" || input.command === "clearIssues") {
-    if (input.command === "clearIssues") tab.issues.issues = []
+    if (input.command === "clearIssues") clearIssues(tab.issues)
     tellPreviewIssues(context)
     return { ok: true }
   }
@@ -1046,13 +1053,11 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
       message: redactPageText(event.message),
       location: location === undefined ? undefined : redactPageText(location),
     }
-    consoleTexts.set(entry, {
-      message: redactPageLog(event.message),
-      ...(location === undefined ? {} : { location: redactPageLog(location) }),
-    })
+    keepRaw(entry, { message: event.message, location })
     tab.consoleLogs = [...tab.consoleLogs, entry].slice(-CONSOLE_KEPT)
-    if (event.level === "error")
-      noteIssue(context, tab, consoleIssue({ message: event.message, source: event.sourceId, line: event.lineNumber }))
+    if (event.level !== "error" || tab.private) return
+    addLogged(tab.issues, { message: event.message, source: event.sourceId, line: event.lineNumber })
+    tellIssues(tab.issues, () => tellPreviewIssues(context, tab))
   })
   contents.on("render-process-gone", (_event, details) => {
     tab.pageErrors = [...tab.pageErrors, `Renderer stopped: ${details.reason}`].slice(-40)
@@ -1666,7 +1671,7 @@ function setShared(tabId: string | undefined, shared: boolean) {
   }
   // Preview's own errors go either way: what is listed can be sent.
   if (!!tab.private === shared) {
-    tab.issues.issues = []
+    clearIssues(tab.issues)
     tab.issues.document = undefined
   }
   tab.private = !shared
@@ -2385,8 +2390,8 @@ function agentRequests() {
 /**
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
- * use, so an open drawer never keeps an idle browser alive. The texts were masked and cut for it when they were logged,
- * apart from the agent's own reports.
+ * use, so an open drawer never keeps an idle browser alive. The texts are masked and cut for it, apart from the agent's
+ * own reports. Those that one read has no time for are left out of it, and the next one has them.
  */
 export function readBrowserAgentLogs(contextId: string, tabId?: string): BrowserAgentLogs {
   const id = contextId.trim()
@@ -2398,32 +2403,60 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
     tabId: tab.id,
     url: redactPageLog(tab.contents.getURL()),
     zoom: heldZoom(context, tab),
-    console: tab.consoleLogs.map((entry) => ({
+    console: shownTexts(tab.consoleLogs).map(({ entry, texts }) => ({
       id: logId(entry),
       level: entry.level,
-      message: "",
-      ...consoleTexts.get(entry),
+      message: texts.message ?? "",
+      ...(texts.location === undefined ? {} : { location: texts.location }),
     })),
     // The log holds requests as they ended: a page's document can end after the files it loads, and the old page's
     // requests are cancelled after the new page's document started.
-    requests: tab.requests
-      .flatMap((request) => {
-        const facts = requestFacts.get(request)
-        return facts ? [{ request, facts }] : []
+    requests: shownTexts(tab.requests)
+      .flatMap(({ entry, texts }) => {
+        const facts = requestFacts.get(entry)
+        return facts ? [{ request: entry, texts, facts }] : []
       })
       .toSorted((a, b) => a.facts.order - b.facts.order)
-      .map(({ request, facts }) => ({
+      .map(({ request, texts, facts }) => ({
         ...request,
         id: logId(request),
-        method: redactPageLog(request.method),
-        url: facts.url,
+        method: texts.method ?? "",
+        url: texts.url ?? "",
         at: new Date(facts.started).toISOString(),
         durationMs: facts.ended - facts.started,
-        ...(facts.error === undefined ? {} : { error: facts.error }),
+        ...(texts.error === undefined ? {} : { error: texts.error }),
         ...(facts.bytes === undefined ? {} : { bytes: facts.bytes }),
       })),
   }
 }
+
+/** Keeps what the masker reads of an entry's texts, in copies: a part of a long one would hold all of it. */
+function keepRaw(entry: object, texts: LogTexts) {
+  logTexts.set(entry, {
+    raw: eachText(texts, (text) =>
+      text.length > LOG_TEXT_RAW ? Buffer.from(text.slice(0, LOG_TEXT_RAW + 1)).toString() : text,
+    ),
+  })
+}
+
+/** The entries with their masked texts, the newest masked first, for as long as one read may take. */
+function shownTexts<Entry extends object>(entries: readonly Entry[]) {
+  const until = performance.now() + READ_MS
+  entries.toReversed().forEach((entry, index) => {
+    const texts = logTexts.get(entry)
+    if (!texts || "shown" in texts || (index >= READ_LEAST && performance.now() > until)) return
+    logTexts.set(entry, { shown: eachText(texts.raw, redactPageLog) })
+  })
+  return entries.flatMap((entry) => {
+    const texts = logTexts.get(entry)
+    return texts && "shown" in texts ? [{ entry, texts: texts.shown }] : []
+  })
+}
+
+const eachText = (texts: LogTexts, change: (text: string) => string): LogTexts =>
+  Object.fromEntries(
+    Object.entries(texts).flatMap(([name, text]) => (text === undefined ? [] : [[name, change(text)]])),
+  )
 
 function logId(entry: object) {
   const existing = logIds.get(entry)
