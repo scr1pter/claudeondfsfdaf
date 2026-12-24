@@ -1,5 +1,6 @@
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PreviewReport } from "@vectordevai/core/preview-report"
+import { CommandSecrets } from "@vectordevai/core/pty/command-secrets"
 import { redactText } from "./security-redaction"
 
 // The errors a tab's page has shown since it loaded, for Preview's toolbar: what it logged as an error, what it threw,
@@ -48,7 +49,7 @@ function key(issue: New) {
 /** An error in the page's console, or undefined for one the list has as a failed request. */
 export function consoleIssue(input: { message: string; source?: string; line?: number }): New | undefined {
   if (input.message.startsWith("Failed to load resource:")) return undefined
-  const message = clean(input.message, MESSAGE).trim()
+  const message = guarded(input.message, MESSAGE).trim()
   return {
     kind: "console",
     message: message || "An error with no message",
@@ -78,13 +79,22 @@ export function requestIssue(input: {
 /** An address as it is shown and sent: no sign-in, query or fragment, and no data a data: address carries. */
 export function address(raw: string) {
   if (/^(?:data|blob):/i.test(raw)) return `${raw.slice(0, raw.search(/[,;]|$/)).slice(0, 60)}…`
-  return clean(withoutQuery(raw), 500)
+  return guarded(withoutQuery(raw), 500)
 }
 
 /** A page's text with secrets masked, then cut: cut first, a token across the cut would keep its start, unmasked. */
 export function clean(value: string, most: number) {
-  // Of a text of any length, enough to mask the part that is kept.
-  return redactText(value.slice(0, most * 4).replace(ADDRESS, bare)).slice(0, most)
+  return redactText(plain(value, most)).slice(0, most)
+}
+
+/** The same for an error or an address, which hides what a failed command's output does: also a secret with no name. */
+function guarded(value: string, most: number) {
+  return redactText(CommandSecrets.mask(plain(value, most), {})).slice(0, most)
+}
+
+/** Of a text of any length, enough to mask the part that is kept. */
+function plain(value: string, most: number) {
+  return value.slice(0, most * 4).replace(ADDRESS, bare)
 }
 
 // An address in a text, up to where the text goes on. A signed link's parameters have names of every kind, so masking

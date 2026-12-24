@@ -703,6 +703,21 @@ describe("the page's errors in Preview", () => {
     expect(all.text).toContain("at load (http://localhost:3000/src/cart.js:10:5)")
   })
 
+  test("hide what a failed command's output hides: a bare session, a card, and a link's token in the path", async () => {
+    const view = await preview()
+    logged(view.contents, "Session 9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c expired", {
+      sourceId: "http://localhost:3000/reset/0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+    })
+    logged(view.contents, "Card 4242 4242 4242 4242 was declined\n    at pay (http://localhost:3000/src/pay.ts:10:5)")
+    request(view.contents, { status: 410 }, { url: "http://localhost:3000/reset/5b4c9f8a7b6c5d4e3f2a1b0c9d8e7f6a" })
+    await settle(300)
+    const all = await view.inspect({ command: "report", ids: issues(view).map((issue) => issue.id) })
+    if (!all.ok) throw new Error("no report")
+    expect(all.text).not.toMatch(/9f8a7b6c|0a1b2c3d|4242/)
+    expect(all.text).toContain("http://localhost:3000/reset/")
+    expect(all.text).toContain("at pay (http://localhost:3000/src/pay.ts:10:5)")
+  })
+
   test("clear by hand and when the page loads again, but keep the new page's own failed load", async () => {
     const view = await preview()
     logged(view.contents, "one")
