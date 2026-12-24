@@ -2490,7 +2490,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const own = waiting()
     if (!own) return
     const now = keepSettings(chips)
-    if (prompt.current() === own.words && sameChoice(own.shown, now)) {
+    // The engine's count of a PDF's pages writes the prompt again with the same words and files.
+    if (same(prompt.current(), own.words) && sameChoice(own.shown, now)) {
       // The first model shown counts when none was known at Enter.
       if (!own.shown.model && now.model) own.shown = now
       return
