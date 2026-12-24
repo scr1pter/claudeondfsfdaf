@@ -40,9 +40,7 @@ export function FreeModelsLimit(props: {
     const modelID = props.limit.modelID
     const messageID = props.limit.messageID
     const client = sdk().client
-    const result = await askModel(local.zdr, () =>
-      client.session.resumeFreeModels({ sessionID, messageID, modelID }),
-    )
+    const result = await askModel(local.zdr, () => client.session.resumeFreeModels({ sessionID, messageID, modelID }))
       .then((result) => {
         if (result.error) throw result.error
         return true

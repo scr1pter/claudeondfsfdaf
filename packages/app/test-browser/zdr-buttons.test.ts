@@ -213,7 +213,11 @@ test("Resume after a free-model limit waits for the answer", async () => {
 test("Wrap up in Sources waits for the answer", async () => {
   const tab = mount(modules.sources.ResearchSourcesTab, { sessionID: SESSION, onOpenInBrowser: () => undefined })
   await Bun.sleep(20)
-  await pressed(() => tab.press("Wrap up"), () => toasts.at(-1)?.description ?? "", "promptAsync")
+  await pressed(
+    () => tab.press("Wrap up"),
+    () => toasts.at(-1)?.description ?? "",
+    "promptAsync",
+  )
 })
 
 test("Compact waits for the answer, and asks once however often it is chosen", async () => {
@@ -227,5 +231,9 @@ test("Compact waits for the answer, and asks once however often it is chosen", a
   }, {})
   const compact = commands.find((command) => command.id === "session.compact")!
   void compact.onSelect?.()
-  await pressed(() => compact.onSelect?.(), () => toasts.at(-1)?.description ?? "", "summarize")
+  await pressed(
+    () => compact.onSelect?.(),
+    () => toasts.at(-1)?.description ?? "",
+    "summarize",
+  )
 })

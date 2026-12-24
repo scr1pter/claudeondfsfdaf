@@ -28,7 +28,10 @@ Bun.plugin({
 })
 
 type Answer = () => Response | Promise<Response>
-const json = (body: unknown, status = 200): Answer => () => Response.json(body, { status })
+const json =
+  (body: unknown, status = 200): Answer =>
+  () =>
+    Response.json(body, { status })
 const html = () => new Response("<!doctype html><title>Vector</title>", { headers: { "content-type": "text/html" } })
 const refusedConnection = () => Promise.reject(new TypeError("fetch failed"))
 const policy = (enabled: boolean): Answer =>
@@ -55,7 +58,13 @@ const engines: Record<string, { zdr: Answer; capabilities: Answer; health: Answe
 const asked: string[] = []
 /** The prompts each engine took. */
 const prompts: string[] = []
-const SESSION = { id: "ses_1", title: "Report", directory: "/repo", projectID: "prj_1", time: { created: 1, updated: 1 } }
+const SESSION = {
+  id: "ses_1",
+  title: "Report",
+  directory: "/repo",
+  projectID: "prj_1",
+  time: { created: 1, updated: 1 },
+}
 /** What a conversation's folder loads; everything else is an empty object. */
 const folder: Record<string, unknown> = {
   "/project": [],

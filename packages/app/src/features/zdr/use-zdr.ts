@@ -43,8 +43,7 @@ export function useZdrStatus(
   )
   const [awaited, setAwaited] = createSignal(false)
   const asks = createMemo(
-    () =>
-      (options.when?.() !== false || awaited()) && (reported() || serverSync().capabilitiesState() === "failed"),
+    () => (options.when?.() !== false || awaited()) && (reported() || serverSync().capabilitiesState() === "failed"),
   )
 
   const [read, { mutate }] = createResource(
