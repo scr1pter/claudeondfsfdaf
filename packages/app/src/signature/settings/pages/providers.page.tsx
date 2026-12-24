@@ -23,9 +23,11 @@ import { brandProviderName } from "@/utils/provider-brand"
 import { onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
-import { defineSettingsPage } from "../../registry/settings-pages"
+import { defineSettingsPage, type SettingsSearchEntry } from "../../registry/settings-pages"
+import { settingsShown } from "../facts"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
+import { Organization } from "./organization"
 
 type ProviderItem = ReturnType<ReturnType<typeof useProviders>["connected"]>[number]
 
@@ -43,13 +45,17 @@ const POPULAR_SHOWN = 3
 
 function ProvidersPage() {
   const ctx = useFrameContext()
+  const platform = usePlatform()
   return (
     <SettingsPage title={ctx.t("vxs.settings.providers.title")} subtitle={ctx.t("vxs.settings.providers.subtitle")}>
       <OffInLocal source={["cloud-inference", "chatgpt-signin", "vector-free-models"]} named />
       <Connected />
       <Popular />
       <Custom />
-      {/* The team choice is not on the board: it stays, under the providers. */}
+      {/* The choice stands on Account, which a browser does not have. */}
+      <Show when={!platform.vectorAccount}>
+        <Organization />
+      </Show>
     </SettingsPage>
   )
 }
@@ -314,9 +320,15 @@ function Custom() {
 export default defineSettingsPage({
   ...settingsEntry("providers"),
   component: ProvidersPage,
-  search: [
-    { section: "vxs.settings.providers.connected", keywords: ["api", "key", "disconnect"] },
-    { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key"] },
-    { section: "vxs.settings.providers.custom", keywords: ["base", "url", "openai", "compatible", "gateway"] },
-  ],
+  get search(): SettingsSearchEntry[] {
+    return [
+      { section: "vxs.settings.providers.connected", keywords: ["api", "key", "disconnect"] },
+      { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key"] },
+      { section: "vxs.settings.providers.custom", keywords: ["base", "url", "openai", "compatible", "gateway"] },
+      // Stands here only where there is no Account page.
+      ...(settingsShown("account")
+        ? []
+        : [{ section: "vxs.settings.account.organization" as const, keywords: ["organization"] }]),
+    ]
+  },
 })

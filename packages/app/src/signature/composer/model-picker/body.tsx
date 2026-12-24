@@ -82,6 +82,7 @@ import {
   type PickerEntry,
   type PickerGroup,
 } from "./sections"
+import { dropStrayClicks } from "./stray-click"
 
 export type ModelPickerBodyProps = {
   model: ModelSelectorModelState
@@ -234,11 +235,12 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const byKey = createMemo(() => new Map(entries().map((entry) => [entry.key, entry])))
   const order = createMemo(() => entries().map((entry) => entry.key))
   const navigation = createMemo(() => entryNavigation(entries(), props.fixed ? [] : [CONNECT_KEY, MANAGE_KEY]))
-  // Where the highlight rests: where it was left, else the current model's first row, else the first row of all.
+  // Where the highlight rests: where it was left, else the current model's first row, else the first row of all. A search
+  // that finds nothing has none, so Enter does not open what stands under the list.
   const active = createMemo(() => {
     const keys = navigation().keys
     if (keys.includes(picked())) return picked()
-    if (searching()) return keys[0] ?? ""
+    if (searching()) return keys.find((key) => byKey().has(key)) ?? ""
     const row = entries().find((entry) => entry.kind === "model" && pickerModelKey(entry.item) === current())
     return row?.key ?? keys[0] ?? ""
   })
@@ -314,6 +316,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     if (event.key === "Tab") return
     const typing = event.target === refs.search
     if (typing) event.stopPropagation()
+    // The keys of a word an input method is still writing are its own: Escape drops the word, not the picker.
+    if (event.isComposing) return
     if (event.key === "Escape") {
       event.preventDefault()
       event.stopPropagation()
@@ -331,7 +335,10 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       return
     }
     if (!typing && !arrow) return
-    const action = pickerKeyAction(event, navigation(), active())
+    const action =
+      event.key === "ArrowDown" && !active() && navigation().keys.length > 0
+        ? { move: navigation().keys[0] }
+        : pickerKeyAction(event, navigation(), active())
     if (!action) return
     event.preventDefault()
     event.stopPropagation()
@@ -366,12 +373,6 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const onMouseDown = (event: MouseEvent) => {
     if (event.target instanceof Element && event.target.closest("button")) event.preventDefault()
   }
-  // Opening a section grows the popover upwards and puts a model under the pointer, so the second click of a double
-  // click on a header would choose that model.
-  const onClick = (event: MouseEvent) => {
-    if (event.detail < 2 || !(event.target instanceof Element)) return
-    if (event.target.closest('[data-slot="row"]')) event.stopPropagation()
-  }
   onMount(() => {
     const root = refs.root
     if (!root) return
@@ -379,11 +380,10 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     // Bound to the element itself: Solid's own handlers run at the document, after the app's shortcuts could have.
     surface.addEventListener("keydown", onKeyDown)
     root.addEventListener("mousedown", onMouseDown)
-    root.addEventListener("click", onClick)
+    dropStrayClicks(root)
     onCleanup(() => {
       surface.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("mousedown", onMouseDown)
-      root.removeEventListener("click", onClick)
     })
   })
   createEffect(() => {
@@ -592,7 +592,10 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                               <Tag text={freeModelTrainingLabel(item().item)} tone="needs" />
                               <Tag text={freeModelRegionLabel(item().item)} />
                               <span data-slot="space" />
-                              <Context model={item().item} />
+                              {/* The board's rows with this tag have no size: the name needs the room. The title says it. */}
+                              <Show when={!freeModelTrainingLabel(item().item)}>
+                                <Context model={item().item} />
+                              </Show>
                               <span
                                 data-slot="check"
                                 data-on={pickerModelKey(item().item) === current() ? "" : undefined}
@@ -704,7 +707,14 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                 </Match>
                 <Match when={as("empty")()}>
                   {(item) => (
-                    <Show when={item().none} fallback={<div data-slot="empty">{language.t("dialog.model.empty")}</div>}>
+                    <Show
+                      when={item().none}
+                      fallback={
+                        <div data-slot="empty" role="status">
+                          {language.t("dialog.model.empty")}
+                        </div>
+                      }
+                    >
                       <div data-slot="empty">
                         <Show when={!loading()} fallback={language.t("vxs.models.loading")}>
                           <Show when={!failed()} fallback={language.t("vxs.models.failed")}>

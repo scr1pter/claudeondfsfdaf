@@ -121,8 +121,9 @@ beforeAll(async () => {
   mock.module("@/context/command", () => ({
     useCommand: () => ({ register: (_: string, list: () => typeof commands) => void commands.push(...list()) }),
   }))
+  // The engine takes the mode the message box shows, which is told before anything is asked of a model.
+  mock.module("@/context/permission", () => ({ usePermission: () => unused({ settle: async () => true }) }))
   for (const [path, hook] of [
-    ["@/context/permission", "usePermission"],
     ["@/context/prompt", "usePrompt"],
     ["@/context/terminal", "useTerminal"],
     ["@/context/tabs", "useTabs"],

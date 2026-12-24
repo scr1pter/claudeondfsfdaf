@@ -27,6 +27,7 @@ import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipe
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import {
   createMemo,
+  createSignal,
   createUniqueId,
   For,
   onCleanup,
@@ -38,6 +39,7 @@ import {
 } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
+import { SettingsServerNote } from "./server-note"
 
 type IconName = ComponentProps<typeof VxsIcon>["name"]
 
@@ -56,6 +58,7 @@ export function SettingsPage(
         <Show when={props.eyebrow}>{(eyebrow) => <div data-part="eyebrow">{eyebrow()}</div>}</Show>
         <h1 data-part="title">{props.title}</h1>
         <Show when={props.subtitle}>{(subtitle) => <p data-part="subtitle">{subtitle()}</p>}</Show>
+        <SettingsServerNote />
         <div data-part="sections">{props.children}</div>
       </div>
     </div>
@@ -147,7 +150,9 @@ function useRow(props: RowContent) {
   }
   const control = createMemo(() => {
     const content = props.children
-    return typeof content === "function" ? content(label) : content
+    // Read in a part of its own, not here: a menu's own markup is a function too, and it changes as the menu opens. Read
+    // here, that change would build the control again, and the open menu would go with the old one.
+    return typeof content === "function" ? <>{content(label)}</> : content
   })
   const text = () => (
     <div data-part="text">
@@ -209,6 +214,11 @@ export function SettingsSelect<T extends string>(
     options: readonly SettingsOption<T>[]
     onChange: (value: T) => void
     disabled?: boolean
+    /**
+     * A save runs: the menu does not open. The button is not disabled, which would drop the focus it has, or gets back
+     * from the menu that is still closing.
+     */
+    busy?: boolean
     /** The menu's least width; the boards use 160 to 260. */
     menuWidth?: number
     /** Shown when no option has the value. */
@@ -219,12 +229,14 @@ export function SettingsSelect<T extends string>(
   const name = () => ("aria-label" in props ? props["aria-label"] : undefined)
   const value = () =>
     props.options.find((option) => option.value === props.value)?.label ?? props.placeholder ?? props.value
+  const [open, setOpen] = createSignal(false)
   return (
-    <VxsMenu placement="bottom-end">
+    <VxsMenu placement="bottom-end" open={open()} onOpenChange={(next: boolean) => setOpen(next && !props.busy)}>
       <VxsMenuTrigger
         type="button"
         data-vxs-settings="select"
         disabled={props.disabled}
+        aria-disabled={props.busy || undefined}
         aria-label={name() ? `${name()}, ${value()}` : undefined}
         aria-labelledby={name() ? undefined : `${props["aria-labelledby"]} ${id}`}
         aria-describedby={props["aria-describedby"]}
@@ -250,15 +262,24 @@ export function SettingsSelect<T extends string>(
             if (option && option.value !== props.value) props.onChange(option.value)
           }}
         >
-          <For each={props.options}>
-            {(option) => (
-              <VxsMenuRadioItem
-                value={option.value}
-                mark="fine"
-                meta={option.note ? <span data-mono={option.mono ? "" : undefined}>{option.note}</span> : undefined}
-              >
-                {option.label}
-              </VxsMenuRadioItem>
+          {/* Keyed by the value: options read again while the menu is open would draw every row anew and drop the focus. */}
+          <For each={props.options.map((option) => option.value)}>
+            {(value) => (
+              <Show when={props.options.find((option) => option.value === value)}>
+                {(option) => (
+                  <VxsMenuRadioItem
+                    value={value}
+                    mark="fine"
+                    meta={
+                      option().note ? (
+                        <span data-mono={option().mono ? "" : undefined}>{option().note}</span>
+                      ) : undefined
+                    }
+                  >
+                    {option().label}
+                  </VxsMenuRadioItem>
+                )}
+              </Show>
             )}
           </For>
         </VxsMenuRadioGroup>

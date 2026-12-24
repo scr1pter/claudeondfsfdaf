@@ -26,13 +26,16 @@ export function ZdrChip(props: {
   // Dialogs open from here, not from the popover, whose content is gone once it closes.
   const dialog = useDialog()
   const [open, setOpen] = createSignal(false)
+  const [trigger, setTrigger] = createSignal<HTMLElement>()
   const copy = () => (props.on ? CHIP : STICKY)
   const show = (view: "log" | "settings") => {
     setOpen(false)
+    // A pushed dialog hands the focus back to what had it, and the popover's own item is gone by then.
+    trigger()?.focus()
     if (view === "settings") return props.onSettings()
     const client = props.reader.client()
     if (!client) return
-    void dialog.show(() => (
+    void dialog.push(() => (
       <DialogEgressLog
         view="zdr"
         client={client}
@@ -47,6 +50,7 @@ export function ZdrChip(props: {
       <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
         <MenuV2.Trigger
           type="button"
+          ref={setTrigger}
           data-action="prompt-zdr-chip"
           class="flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-2 text-12-medium text-v2-text-text-muted hover:bg-white/[0.06]"
           title={copy().title}

@@ -310,7 +310,7 @@ function Outcome(props: { setup: ReturnType<typeof useAgentsSetup> }) {
             <a data-part="accent" href={url()} target="_blank" rel="noopener noreferrer">
               {language.t("vxs.settings.github.opened")}
             </a>
-            {language.t("vxs.settings.github.opened.rest")}
+            {props.setup.state.merge ? language.t("vxs.settings.github.opened.rest") : "."}
           </p>
         )}
       </Show>

@@ -738,11 +738,14 @@ const layer: Layer.Layer<
 
               const single = Effect.fnUntraced(function* (op: (typeof ops)[number]) {
                 yield* Effect.logInfo("reverting", { file: op.file, hash: op.hash })
-                const result = yield* git([...core, ...args(["checkout", op.hash, "--", op.file])], {
-                  cwd: state.worktree,
-                })
+                const result = yield* git(
+                  [...core, "--literal-pathspecs", ...args(["checkout", op.hash, "--", op.file])],
+                  {
+                    cwd: state.worktree,
+                  },
+                )
                 if (result.code === 0) return
-                const tree = yield* git([...core, ...args(["ls-tree", op.hash, "--", op.rel])], {
+                const tree = yield* git([...core, "--literal-pathspecs", ...args(["ls-tree", op.hash, "--", op.rel])], {
                   cwd: state.worktree,
                 })
                 if (tree.code === 0 && tree.text.trim()) {
@@ -804,6 +807,7 @@ const layer: Layer.Layer<
                 const tree = yield* git(
                   [
                     ...quote,
+                    "--literal-pathspecs",
                     ...args(["ls-tree", "--name-only", "-z", first.hash, "--", ...run.map((item) => item.rel)]),
                   ],
                   {
@@ -828,7 +832,11 @@ const layer: Layer.Layer<
                 if (list.length) {
                   yield* Effect.logInfo("reverting", { hash: first.hash, files: list.length })
                   const result = yield* git(
-                    [...core, ...args(["checkout", first.hash, "--", ...list.map((item) => item.file)])],
+                    [
+                      ...core,
+                      "--literal-pathspecs",
+                      ...args(["checkout", first.hash, "--", ...list.map((item) => item.file)]),
+                    ],
                     {
                       cwd: state.worktree,
                     },

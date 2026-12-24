@@ -844,6 +844,34 @@ test("a form left open names and sends the next run from now, not from when it w
   expect(await calls(page)).toHaveLength(1)
 })
 
+test("a repository whose folder is gone is not the one an automation starts in", async ({ page }) => {
+  await open(page, { path: "session" })
+  // The desktop's own look at a folder. The repository is there at first, and is deleted while Vector is open.
+  const there = (value: boolean) =>
+    page.evaluate((value) => {
+      const api = (window as unknown as { api: { pathExists?: (path: string) => Promise<boolean> } }).api
+      api.pathExists = async () => value
+      window.dispatchEvent(new Event("focus"))
+    }, value)
+  const ticked = root(page).getByRole("checkbox", { checked: true })
+  await there(true)
+  await row(page).click()
+  await button(page, "New automation").click()
+  await expect(ticked).toHaveCount(1)
+  await button(root(page), "Cancel").click()
+
+  await there(false)
+  await button(page, "New automation").click()
+  await expect(task(page)).toBeFocused()
+  await expect(ticked).toHaveCount(0)
+  await button(root(page), "Cancel").click()
+
+  // Put back from the bin.
+  await there(true)
+  await button(page, "New automation").click()
+  await expect(ticked).toHaveCount(1)
+})
+
 test("a session or a repository that changes leaves an open menu where it was", async ({ page }) => {
   const events: { send: (event: unknown) => Promise<unknown> }[] = []
   const setup = await open(page, {

@@ -6,6 +6,7 @@ import { FSUtil } from "./fs-util"
 import { Flag } from "./flag/flag"
 import { Global } from "./global"
 import { Location } from "./location"
+import { heldReason } from "./review/holdback"
 import { AbsolutePath } from "./schema"
 import { SystemContext } from "./system-context/index"
 import { SystemContextRegistry } from "./system-context/registry"
@@ -44,7 +45,8 @@ const layer = Layer.effectDiscard(
       const insideProject =
         fromProject === "" || (fromProject !== ".." && !fromProject.startsWith(`..${sep}`) && !isAbsolute(fromProject))
       // A repository can ship AGENTS.md as a link to ../../.ssh/id_rsa, and these files reach the model with the system
-      // prompt, so one is read only where it really lands inside the project.
+      // prompt, so one is read only where it really lands inside the project, and never where that is a .env or a key:
+      // an agent opens those only after asking.
       const discovered = new Set(
         (Flag.VECTOR_DISABLE_PROJECT_CONFIG || !insideProject
           ? []
@@ -55,7 +57,7 @@ const layer = Layer.effectDiscard(
             })
         )
           .map(FSUtil.resolve)
-          .filter((file) => FSUtil.contains(stop, file)),
+          .filter((file) => FSUtil.contains(stop, file) && heldReason(relative(stop, file)) === undefined),
       )
       const paths = Array.dedupe([FSUtil.resolve(join(global.config, "AGENTS.md")), ...discovered])
       const files = yield* Effect.forEach(

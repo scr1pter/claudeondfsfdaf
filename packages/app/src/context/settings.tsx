@@ -117,8 +117,11 @@ export interface Settings {
     autoApprove: boolean
   }
   codium: { alert80: boolean }
-  /** The Signature shell. Off until the Stage 6 flip; read only through useSignature(). */
-  shell: { signature: boolean }
+  /**
+   * The Signature shell; read only through useSignature(). `signatureChoice` is what the person chose, and there is
+   * none until they do. Builds before it stored `signature` for everyone: true was a choice, false only the default.
+   */
+  shell: { signature?: boolean; signatureChoice?: boolean }
   notifications: NotificationSettings
   sounds: SoundSettings
   accessibility: {
@@ -133,6 +136,8 @@ export const monoDefault = "System Mono"
 export const sansDefault = "System Sans"
 export const terminalDefault = "JetBrainsMono Nerd Font Mono"
 export const newLayoutDesignsDefault = true
+/** The Signature shell for everyone who has not chosen. The one place that says so: the settings store no default. */
+export const SIGNATURE_DEFAULT: boolean = false
 
 const monoFallback =
   'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace'
@@ -184,7 +189,7 @@ export function terminalFontFamily(font: string | undefined) {
 }
 
 const defaultSettings: Settings = {
-  shell: { signature: false },
+  shell: {},
   general: {
     launchOnStartup: false,
     reopenLastProject: true,
@@ -285,10 +290,15 @@ const defaultSettings: Settings = {
 // Its suggestions spend the selected model's tokens, and the reset button gives no warning that it would turn them on.
 export function restoredSettings(current: Pick<Settings, "editor"> & { shell?: Partial<Settings["shell"]> }): Settings {
   const next = structuredClone(defaultSettings)
-  // The shell flag is not a preference the reset button should flip back.
-  if (current.shell?.signature === true) next.shell.signature = true
+  // The shell is not a preference the reset button should flip back: what was chosen stays, on or off.
+  next.shell = { ...current.shell }
   if (current.editor?.aiAutocomplete === false) next.editor.aiAutocomplete = false
   return next
+}
+
+/** Whether the Signature shell is on for a saved `shell` group: what the person chose, or else the default. */
+export function readSignature(shell: Partial<Settings["shell"]> | undefined, byDefault = SIGNATURE_DEFAULT) {
+  return shell?.signatureChoice ?? (shell?.signature === true || byDefault)
 }
 
 /** Quiet hours as saved, or null when they are off or not valid. */
@@ -367,7 +377,9 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       )
       root.style.setProperty("--vector-ui-font-size", `${appearance.fontSize}px`)
       root.style.setProperty("--vector-ui-scale", `${uiScale}`)
-      root.style.setProperty("--vector-ui-computed-font-size", `${appearance.fontSize * uiScale}px`)
+      // The new design scales the whole window (signature/ui-scale.tsx): larger text on top of that would scale twice.
+      const fontScale = readSignature(store.shell) ? 1 : uiScale
+      root.style.setProperty("--vector-ui-computed-font-size", `${appearance.fontSize * fontScale}px`)
       root.style.setProperty("--vector-radius-control", appearance.roundedCorners ? "999px" : "12px")
       root.style.setProperty("--vector-radius-panel", appearance.roundedCorners ? "26px" : "12px")
       root.style.setProperty("--vector-radius-card", appearance.roundedCorners ? "18px" : "8px")
@@ -546,9 +558,9 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         },
       },
       shell: {
-        signature: withFallback(() => store.shell?.signature, defaultSettings.shell.signature),
+        signature: createMemo(() => readSignature(store.shell)),
         setSignature(value: boolean) {
-          setStore("shell", "signature", value)
+          setStore("shell", "signatureChoice", value)
         },
       },
       visibility: {

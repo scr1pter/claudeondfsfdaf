@@ -291,7 +291,7 @@ test("flag on: the search finds by model and by provider, opens what it finds an
   await expect(key.locator('[data-slot="provider"] [data-slot="name"]')).toHaveText(["OpenAI"])
 
   await searchOf(dialog).fill("no such model")
-  await expect(dialog.getByRole("status")).toHaveText("No model results for “no such model”")
+  await expect(dialog.getByRole("status")).toHaveText("No model results")
   await dialog.getByRole("button", { name: "Clear search" }).click()
   await expect(searchOf(dialog)).toBeFocused()
   await expect(searchOf(dialog)).toHaveValue("")
@@ -502,6 +502,36 @@ const FAILED = "Vector could not read the models. Try again in a moment."
 const refuse = (route: Route) =>
   route.fulfill({ status: 500, json: {}, headers: { "access-control-allow-origin": "*" } })
 
+test("flag on: a double click on a section of Manage models never turns the model that comes under the pointer", async ({
+  page,
+}) => {
+  await open(page)
+  const dialog = await openManage(page)
+  await headOf(groupOf(dialog, "Vector Codium")).click()
+  const free = headOf(groupOf(dialog, "Free models inside of Vector"))
+  await expect(free).toHaveAttribute("aria-expanded", "false")
+  await expect(free).toContainText("6 of 6 in the picker")
+  const head = (await free.boundingBox())!
+  const point = { x: Math.round(head.x + head.width - 30), y: Math.round(head.y + head.height / 2) }
+  await page.mouse.click(point.x, point.y)
+  // The dialog has grown and a model's switch stands where the header was.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (at) => !!document.elementFromPoint(at.x, at.y)?.closest('[data-slot="row"] [data-component="vxs-switch"]'),
+        point,
+      ),
+    )
+    .toBe(true)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await expect(free).toHaveAttribute("aria-expanded", "true")
+  await expect(free).toContainText("6 of 6 in the picker")
+  // A click of its own turns it.
+  await page.mouse.click(point.x, point.y)
+  await expect(free).toContainText("5 of 6 in the picker")
+})
+
 test("flag on: when the engine can't list the models, the picker opens, reads them again and says so", async ({
   page,
 }) => {
@@ -582,7 +612,11 @@ test("flag on: on Vector Local the providers it keeps off are listed, and their 
   const dialog = await openManage(page)
   const local = groupOf(dialog, "Vector Local")
   await expect(headOf(local)).toHaveAttribute("aria-expanded", "true")
-  await expect(local.locator('[data-slot="tag"]')).toHaveText(["gpu-box", "gpu-box", "this computer"])
+  await expect(local.locator('[data-slot="tag"]')).toHaveText(["gpu-box", "gpu-box", "gpu-box", "this computer"])
+  // The server's model for embeddings is listed too, off for good and not counted.
+  await expect(headOf(local)).toContainText("3 of 3 in the picker")
+  await expect(switchOf(dialog, "embed-small")).toBeDisabled()
+  await expect(switchOf(dialog, "embed-small")).not.toBeChecked()
   const codium = groupOf(dialog, "Vector Codium")
   await expect(headOf(codium)).toContainText("Off in Vector Local")
   await expect(codium.locator('[data-slot="switch"]')).toHaveCount(0)

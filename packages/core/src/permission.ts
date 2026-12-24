@@ -10,6 +10,7 @@ import { AgentV2 } from "./agent"
 import { SessionV2 } from "./session"
 import { SessionStore } from "./session/store"
 import { internalSessionPermissions } from "./session/permission"
+import { holdbackSpelling } from "./review/permission"
 import { SessionMode } from "./session/mode"
 import { Database } from "./database/database"
 import { Wildcard } from "./util/wildcard"
@@ -109,8 +110,12 @@ export type Error = DeniedError | RejectedError | CorrectedError
 
 export function evaluate(action: string, resource: string, ...rulesets: Permission.Ruleset[]): Permission.Rule {
   const pattern = PermissionPolicy.commandPattern(action, resource)
+  // A rule that asks before a file is read, or refuses it, means the file in any case: `.ENV` is `.env` on some disks.
+  const folded = action === "read" ? holdbackSpelling(pattern) : pattern
+  const fits = (rule: Permission.Rule) =>
+    Wildcard.match(pattern, rule.resource) || (rule.effect !== "allow" && Wildcard.match(folded, rule.resource))
   const effective = rulesets.flatMap((rules) => {
-    const rule = rules.findLast((rule) => Wildcard.match(action, rule.action) && Wildcard.match(pattern, rule.resource))
+    const rule = rules.findLast((rule) => Wildcard.match(action, rule.action) && fits(rule))
     return rule ? [rule] : []
   })
   return (
@@ -222,7 +227,8 @@ const layer = Layer.effect(
         action: input.action,
         resources: input.resources,
         save: input.save,
-        metadata: input.metadata,
+        // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer.
+        metadata: input.metadata && JSON.parse(JSON.stringify(input.metadata)),
         source: input.source,
       }
     }

@@ -251,11 +251,13 @@ test("a toast over the message box does not keep it away", async ({ page }) => {
   await installDoorFixtures(page, { toast: true })
   const session = await open(page)
   await page.evaluate(() =>
-    ["First", "Second", "Third"].forEach((title) =>
-      (globalThis as unknown as { showVxsToast: (options: { title: string }) => void }).showVxsToast({ title }),
-    ),
+    (globalThis as unknown as { showVxsToast: (options: { title: string }) => void }).showVxsToast({ title: "First" }),
   )
-  // Held under the pointer, they stay for the whole test.
+  // A toast stands clear of the box by itself, so this one is put over it. Held under the pointer, it stays for the
+  // whole test.
+  await page.addStyleTag({
+    content: 'html [data-vxs="toast-region"][data-vxs] { top: auto !important; bottom: 40px !important }',
+  })
   await page.locator('[data-vxs="toast-region"]').getByRole("status").first().hover()
   const covered = () =>
     page.evaluate(() => {
@@ -538,6 +540,23 @@ test("replay from Help on New session centres what it cannot point at, and gives
   await expect(page.locator('[data-vector-nav-footer] button[aria-label="Help"]')).toBeFocused()
   // A replay is not the first showing.
   expect(await saved(page)).toBe(false)
+})
+
+test("on a page without a message box, Escape gives the focus back to what had it", async ({ page }) => {
+  await open(page)
+  await page.goto("/place/connections")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  // For its first 600 ms Connections takes the focus a menu gives back.
+  await wait(page)
+  const more = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "More" })
+  await more.click()
+  await expect(page.getByRole("menu")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(more).toBeFocused()
+  await fromCommands(page)
+  await page.keyboard.press("Escape")
+  await expect(card(page, "welcome")).toHaveCount(0)
+  await expect(more).toBeFocused()
 })
 
 test("the browser's native pages hide once and show once", async ({ page }) => {

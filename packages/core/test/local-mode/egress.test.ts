@@ -241,6 +241,8 @@ describe("Egress.decide", () => {
       carried,
       blocked: { "model-catalog": 1 },
     })
+    // The subagent's own chat counts what it sent, as its list does.
+    expect(Egress.summary("ses_review")).toMatchObject({ requests: 3, pages: 1, blocked: { "model-catalog": 1 } })
     expect(Egress.summary("ses_other").requests).toBe(0)
     expect(Egress.summary().requests).toBe(4)
     expect(Egress.events({ blocked: true }).map((event) => event.source)).toEqual(["model-catalog"])

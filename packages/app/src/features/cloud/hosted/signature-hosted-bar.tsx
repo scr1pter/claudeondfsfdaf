@@ -5,7 +5,7 @@
 // signature/screens/cloud-computer/cloud.css.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { showToastV2 } from "@vectordevai/ui/v2/toast-v2"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -41,6 +41,9 @@ import { CLOUD_PANE, runAge, settled } from "./hosted-pane-model"
 
 /** The shared copy is typed with straight apostrophes; the boards draw curly ones. */
 export const typeset = (text: string) => text.replaceAll("'", "’")
+
+/** Pressed, a button keeps the focus while its request runs, so it is not `disabled` (that drops the focus). */
+export const waits = (busy: boolean) => (busy ? { "aria-disabled": true, "data-disabled": "" } : {})
 
 /** A key held down presses once: the button under it may already mean something else (Stop, then Stop now). */
 export const onePress = (event: KeyboardEvent) => {
@@ -78,10 +81,10 @@ const messageBox = () => document.querySelector<HTMLElement>('[data-component="p
  */
 export function useHostedToasts(actions: HostedActions, refusals: boolean) {
   createEffect(
-    on(actions.notice, (notice) => {
+    on(actions.news, (notice) => {
       if (!notice || (notice.error && !refusals)) return
       if (!notice.error && (notice.about === "takeover" || notice.about === "release")) return
-      showToastV2({
+      showVxsToast({
         title: typeset(notice.text),
         ...(notice.detail ? { description: notice.detail } : {}),
         icon: <CloudGlyph />,
@@ -113,8 +116,8 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
     return sync().data.session_working(props.computer.sessionID() ?? "") ? undefined : session
   }
   const refusal = (key: string) => {
-    const notice = actions.notice()
-    return notice?.error && notice.id === key ? typeset(notice.text) : undefined
+    const notice = actions.notice(key)
+    return notice?.error ? typeset(notice.text) : undefined
   }
 
   const Run = (run: { session: HostedSession }) => {
@@ -130,8 +133,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
       if (typing()) return language.t(paned(run.session) ? "vxs.cloud.control.tip" : "vxs.cloud.control.window")
       return language.t(paned(run.session) ? "vxs.cloud.watch.tip" : "vxs.cloud.watch.window")
     }
-    // Pressed, a button keeps the focus while its request runs, so it is not `disabled` (that drops the focus).
-    const waiting = () => (actions.busy() === run.session.id ? { "aria-disabled": true, "data-disabled": "" } : {})
+    const busy = () => actions.busy(run.session.id)
     return (
       <Bar control={control()} needs={!!run.session.handoff}>
         <span data-slot="text">
@@ -166,7 +168,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                 if (shown()) return layout.view().reviewPanel.close()
                 if (!beside(run.session)) void actions.watch(run.session, control() ? "control" : "view")
               }}
-              {...waiting()}
+              {...waits(busy())}
             >
               {language.t(typing() ? "vxs.cloud.control" : "vxs.cloud.watch")}
             </VxsButton>
@@ -178,7 +180,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               title={control() ? language.t("vxs.cloud.release.tip") : (held() ?? language.t("vxs.cloud.takeover.tip"))}
               onClick={() => void (control() ? actions.release(run.session) : actions.takeover(run.session))}
               onKeyDown={onePress}
-              {...waiting()}
+              {...waits(busy())}
             >
               {language.t(control() ? "vxs.cloud.release" : "vxs.cloud.takeover")}
             </VxsButton>
@@ -190,7 +192,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               title={language.t("vxs.cloud.files.tip")}
               onKeyDown={onePress}
               onClick={() => void actions.files(run.session.id)}
-              {...waiting()}
+              {...waits(busy())}
             >
               {language.t("vxs.cloud.files")}
             </VxsButton>
@@ -200,12 +202,14 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               size={24}
               kind={armed() ? "danger" : "ghost"}
               title={language.t(armed() ? "vxs.cloud.stopNow.tip" : "vxs.cloud.stop.tip")}
-              onClick={() => {
+              onClick={(event: MouseEvent) => {
                 if (!armed()) return actions.setConfirming(run.session.id)
+                // The second click of a double click is no answer: nobody has read the question yet.
+                if (event.detail > 1) return
                 void actions.stop(run.session).then(() => keepKeyboard(messageBox()))
               }}
               onKeyDown={onePress}
-              {...waiting()}
+              {...waits(actions.stopping(run.session.id))}
             >
               {language.t(armed() ? "vxs.cloud.stopNow" : "vxs.cloud.stop")}
             </VxsButton>
@@ -239,7 +243,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             const many = () => view().computers.length > 1
             const offered = () => view().computers.filter((item) => !item.busy)
             const confirming = () => offered().some((item) => actions.confirming() === `start-${item.computer}`)
-            const busy = () => actions.busy() !== undefined
+            const busy = () => actions.busy("kept")
             return (
               <Bar quiet>
                 <span data-slot="text">
@@ -292,8 +296,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                               kind={starting() ? "primary" : "ghost"}
                               disabled={busy()}
                               onKeyDown={onePress}
-                              onClick={() => {
+                              onClick={(event: MouseEvent) => {
                                 if (!starting()) return actions.setConfirming(`start-${item.computer}`)
+                                if (event.detail > 1) return
                                 void actions.startDownload(item.computer).then(() => keepKeyboard(messageBox()))
                               }}
                             >
@@ -308,8 +313,9 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
                     size={24}
                     kind="ghost"
                     onKeyDown={onePress}
-                    onClick={() => {
+                    onClick={(event: MouseEvent) => {
                       if (confirming()) return actions.setConfirming(undefined)
+                      if (event.detail > 1) return
                       hideKeptOffer(view().until)
                       keepKeyboard(messageBox())
                     }}

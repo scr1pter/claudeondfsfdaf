@@ -119,7 +119,11 @@ const LIVE_ROWS = '[data-vxs-part="live"] [data-component="vxs-tree-row"]'
 const LISTED_ROWS = '[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]'
 const SIM = "Check Remote’s Sessions screen on iPhone, Ready to review"
 const P8 = "Fix Codium P8 CI, Needs you: Wants to run pnpm install --frozen-lockfile"
-const RECHECK = ["Recheck keyboard focus across menu reads, Running", "Swarm worker 2, Running", "Review: Hands Windows fixes, Ready to review"]
+const RECHECK = [
+  "Recheck keyboard focus across menu reads, Running",
+  "Swarm worker 2, Running",
+  "Review: Hands Windows fixes, Ready to review",
+]
 const REST = [
   "Warn on review model evidence, Ready to review",
   "Give the packaging dry-run a Windows-sized limit, Failed: Checks failed · 3",
@@ -178,6 +182,13 @@ function live() {
     deleted: (id: string) => {
       gone.add(id)
       send("session.deleted", { info: { id, directory: projects[0]!.directory, title: id, parentID: "ses_recheck" } })
+    },
+    /** Another window archives this session, which is at rest and no helper, or deletes it. */
+    left: (id: string, how: "archived" | "deleted") => {
+      const info = treeScenario().mock.sessions.find((item) => item.id === id)!
+      send("session.status", { sessionID: id, status: { type: "idle" } })
+      if (how === "deleted") return send("session.deleted", { info })
+      send("session.updated", { info: { ...info, time: { ...(info.time as object), archived: minutes(0) } } })
     },
   }
 }
@@ -239,6 +250,15 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
   await expect(more).toBeFocused()
+  // The dialog a row opens gives the focus back to that row.
+  await page.keyboard.press("Enter")
+  await expect(menu.getByRole("menuitem", { name: "Open in new window" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-vxs-session-dialog="rename"]').getByRole("textbox")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-session-dialog="rename"]')).toHaveCount(0)
+  await expect(more).toBeFocused()
 
   const project = page.locator('[data-vxs-part="tree-project"]').first()
   await project.locator('[data-component="vxs-tree-project"]').focus()
@@ -268,6 +288,8 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(dialog.getByLabel("Workspace startup script")).toHaveValue("bun install")
   // The Signature dialog has no Icon or Color field.
   await expect(dialog.getByText(/icon|color/i)).toHaveCount(0)
+  // The dialog takes the focus a moment after it is drawn; until then a key goes to the menu that is closing.
+  await expect(dialog.locator(":focus")).toHaveCount(1)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
   // The menu row that opened the dialog is gone; the repository's More button has the focus again.
@@ -286,10 +308,7 @@ test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", a
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
   await expect
     .poll(() => names(page, pinned))
-    .toEqual([
-      "Give the packaging dry-run a Windows-sized limit, Failed",
-      "Release 1.99.114 checklist, Done",
-    ])
+    .toEqual(["Give the packaging dry-run a Windows-sized limit, Failed", "Release 1.99.114 checklist, Done"])
   await row.hover()
   await row.locator("[aria-haspopup]").click()
   await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
@@ -453,6 +472,139 @@ test("Option Down goes on through the rows that Show N more has opened", async (
   }
 })
 
+for (const mode of ["rail", "hidden"] as const)
+  test(`with the sidebar ${mode === "rail" ? "a rail" : "hidden"}, Option Up and Down keep the order it has when wide`, async ({
+    page,
+  }) => {
+    await openTree(page, mode)
+    // The header counts what the wide sidebar would list in Live.
+    await expect(page.locator('[data-vxs-part="live-pill"]')).toHaveAccessibleName("Live: 1 needs you, 1 running")
+    const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+    const visited: (string | undefined)[] = []
+    for (const key of ["ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowUp"]) {
+      const from = await open()
+      await page.keyboard.press(`Alt+${key}`)
+      await expect.poll(open).not.toBe(from)
+      visited.push(await open())
+    }
+    expect(visited).toEqual(["ses_sim", "ses_hands_review", "ses_swarm2", "ses_recheck", "ses_p8"])
+  })
+
+test("Option Down goes on through the rows Show N more has opened once the sidebar is hidden", async ({ page }) => {
+  await openTree(page)
+  await page.getByRole("button", { name: "Show 7 more" }).click()
+  const rows = page.locator(`[data-vxs-part="tree-host"] [data-vxs-part="tree-row"]`)
+  await expect(rows).toHaveCount(11)
+  const keys = await rows.evaluateAll((list) => list.map((item) => item.getAttribute("data-vxs-key")))
+  expect(keys[1]).toBe(WARN_ID)
+  await page.keyboard.press("Meta+b")
+  await expect(page.locator('[data-vxs-part="hidden-chrome"]')).toBeVisible()
+  const open = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+  for (const key of keys.slice(2)) {
+    await page.keyboard.press("Alt+ArrowDown")
+    await expect.poll(open).toBe(key)
+  }
+})
+
+test("Option Up and Down in the terminal go to its shell, not to another session", async ({ page }) => {
+  const pty = { id: "pty_keys", title: "Terminal 1" }
+  const listed: (typeof pty)[] = []
+  const sent: string[] = []
+  await openTree(page, "expanded", (setup) => ({
+    ...setup,
+    setup: async (page, baseURL) => {
+      await setup.setup?.(page, baseURL)
+      await page.route(
+        (url) => ["/pty", `/pty/${pty.id}`, `/pty/${pty.id}/connect-token`].includes(url.pathname),
+        (route) => {
+          const path = new URL(route.request().url()).pathname
+          const list = path === "/pty" && route.request().method() === "GET"
+          if (path === "/pty" && !list && !listed.length) listed.push(pty)
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify(list ? listed : path.endsWith("/connect-token") ? { ticket: "e2e-ticket" } : pty),
+          })
+        },
+      )
+      await page.routeWebSocket(
+        (url) => url.pathname === `/pty/${pty.id}/connect`,
+        (ws) => ws.onMessage((data) => void sent.push(data.toString())),
+      )
+    },
+  }))
+  const address = page.url()
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  const terminal = page.locator('[data-component="terminal"]')
+  await expect(async () => {
+    await terminal.click()
+    await page.keyboard.press("a")
+    expect(sent.join("")).toContain("a")
+  }).toPass()
+  sent.splice(0)
+  for (const key of ["Alt+ArrowUp", "Alt+ArrowDown", "Alt+Shift+ArrowUp", "Alt+Shift+ArrowDown"])
+    await page.keyboard.press(key)
+  await expect.poll(() => sent.join("")).toBe("\x1b[1;3A\x1b[1;3B\x1b[1;4A\x1b[1;4B")
+  expect(page.url()).toBe(address)
+})
+
+test("Option Shift Down goes to the repository after the open one, also with the sidebar hidden", async ({ page }) => {
+  await openTree(page, "hidden")
+  const repository = page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="project"]')
+  // The open session is the first repository's.
+  await page.keyboard.press("Alt+Shift+ArrowDown")
+  await expect(repository).toHaveText("vector-codium")
+  await page.keyboard.press("Alt+Shift+ArrowDown")
+  await expect(repository).toHaveText("vector-hands")
+})
+
+test("a click on a Pinned row counts when a session event comes in the middle of it", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  const count = page.locator('[data-vxs-part="live"] [data-slot="count"]')
+  await expect(count).toHaveText("2")
+  const pin = page.locator('[data-vxs-part="tree-pinned"] [data-vxs-key]')
+  const id = await pin.getAttribute("data-vxs-key")
+  await pin.hover()
+  await page.mouse.down()
+  feed.status("ses_recheck", "idle")
+  await expect(count).toHaveText("1")
+  await page.mouse.up()
+  await expect(page).toHaveURL(new RegExp(`/session/${id}$`))
+})
+
+test("a session event leaves the focus on a rail tile", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "rail", feed.change)
+  const tile = page.getByRole("button", { name: "Shorten Windows installer progress copy, unread" })
+  await tile.focus()
+  feed.status(WARN_ID, "busy")
+  await expect(page.locator("[data-vxs-rail-tile]")).toHaveCount(5)
+  await expect(tile).toBeFocused()
+})
+
+test("Mark as unread on the open session shows once another one is open", async ({ page }) => {
+  await openTree(page)
+  const row = page.locator(`[data-vxs-part="tree-host"] [data-vxs-key="${WARN_ID}"]`)
+  await row.hover()
+  await row.getByRole("button", { name: "More for Warn on review model evidence" }).click()
+  await page.getByRole("menuitem", { name: "Mark as unread" }).click()
+  await page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_sim"] [data-component="vxs-tree-row"]').click()
+  await expect(page).toHaveURL(/ses_sim/)
+  await expect(row.locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    "Warn on review model evidence, Ready to review, unread",
+  )
+  // Opening it again reads it.
+  await row.locator('[data-component="vxs-tree-row"]').click()
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_sim"] [data-component="vxs-tree-row"]').click()
+  await expect(page).toHaveURL(/ses_sim/)
+  await expect(row.locator('[data-component="vxs-tree-row"]')).toHaveAccessibleName(
+    "Warn on review model evidence, Ready to review",
+  )
+})
+
 test("a session that stops while the pointer is on the rows moves once the pointer has left", async ({ page }) => {
   const feed = live()
   await openTree(page, "expanded", feed.change)
@@ -462,9 +614,9 @@ test("a session that stops while the pointer is on the rows moves once the point
   feed.status("ses_recheck", "idle")
   // Its status and the count change at once, the rows do not.
   await expect(strip.locator('[data-slot="count"]')).toHaveText("1")
-  await expect(strip.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first()).toHaveAccessibleName(
-    "Recheck keyboard focus across menu reads, Done",
-  )
+  await expect(
+    strip.locator('[data-vxs-key="ses_recheck"] [data-component="vxs-tree-row"]').first(),
+  ).toHaveAccessibleName("Recheck keyboard focus across menu reads, Done")
   await expect(page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_recheck"]')).toHaveCount(0)
   await page.mouse.move(900, 400)
   await expect
@@ -550,12 +702,15 @@ test("the focus moves on when the reply comes before the closing menu has handed
       const request = new Request(...input)
       const reply = await fetch(request)
       if (request.method === "PATCH" && request.url.includes(id))
-        await until(() => !document.querySelector('[data-vxs-sidebar-menu="row"]') && document.activeElement === document.body)
+        await until(
+          () => !document.querySelector('[data-vxs-sidebar-menu="row"]') && document.activeElement === document.body,
+        )
       return reply
     }, fetch)
     const focus = HTMLElement.prototype.focus
     HTMLElement.prototype.focus = function (options) {
-      const row = this.matches('[aria-haspopup="true"], [aria-haspopup="menu"]') && this.closest(`[data-vxs-key="${id}"]`)
+      const row =
+        this.matches('[aria-haspopup="true"], [aria-haspopup="menu"]') && this.closest(`[data-vxs-key="${id}"]`)
       if (!row || document.activeElement !== document.body) return focus.call(this, options)
       void until(() => !row.isConnected).then(() => focus.call(this, options))
     }
@@ -597,34 +752,37 @@ test("a row's menu stays open while its session stops, and focus follows a row t
   await expect(row.locator('[data-component="vxs-tree-row"]')).toBeFocused()
 })
 
-test("Live draws four items and three helpers; the rest is +N more", async ({ page }) => {
-  await openTree(page, "expanded", (setup) => {
-    const busy = ["ses_sim", WARN_ID, "ses_installer", "ses_h1", "ses_h2"]
-    const swarm = setup.mock.sessions.find((item) => item.id === "ses_swarm2")!
-    const extra = ["ses_h1", "ses_h2"].map((id, index) => ({
-      ...swarm,
-      id,
-      title: `Swarm worker ${index + 3}`,
-      summary: undefined,
-      time: { created: minutes(150 - index), updated: minutes(2) },
-    }))
-    const started = extra.map((info) => ({
-      directory: projects[0]!.directory,
-      payload: { type: "session.created", properties: { info } },
-    }))
-    return {
-      ...setup,
-      mock: {
-        ...setup.mock,
-        sessions: [...setup.mock.sessions, ...extra],
-        sessionStatus: {
-          ...(setup.mock.sessionStatus as object),
-          ...Object.fromEntries(busy.map((id) => [id, { type: "busy" }])),
-        },
-        events: () => [...(setup.mock.events?.() ?? []), ...started],
+/** Five sessions are live, one of them with four helpers. */
+const fiveLive = (setup: Scenario): Scenario => {
+  const busy = ["ses_sim", WARN_ID, "ses_installer", "ses_h1", "ses_h2"]
+  const swarm = setup.mock.sessions.find((item) => item.id === "ses_swarm2")!
+  const extra = ["ses_h1", "ses_h2"].map((id, index) => ({
+    ...swarm,
+    id,
+    title: `Swarm worker ${index + 3}`,
+    summary: undefined,
+    time: { created: minutes(150 - index), updated: minutes(2) },
+  }))
+  const started = extra.map((info) => ({
+    directory: projects[0]!.directory,
+    payload: { type: "session.created", properties: { info } },
+  }))
+  return {
+    ...setup,
+    mock: {
+      ...setup.mock,
+      sessions: [...setup.mock.sessions, ...extra],
+      sessionStatus: {
+        ...(setup.mock.sessionStatus as object),
+        ...Object.fromEntries(busy.map((id) => [id, { type: "busy" }])),
       },
-    }
-  })
+      events: () => [...(setup.mock.events?.() ?? []), ...started],
+    },
+  }
+}
+
+test("Live draws four items and three helpers; the rest is +N more", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
   const strip = page.locator('[data-vxs-part="live"]')
   await expect(strip.locator('[data-slot="count"]')).toHaveText("5")
   // Needs you, then the oldest first; of the helpers those that work before the one that is ready.
@@ -646,6 +804,123 @@ test("Live draws four items and three helpers; the rest is +N more", async ({ pa
     .toEqual(["Check Remote’s Sessions screen on iPhone, Running", REST[1]])
   await strip.getByRole("button", { name: "+1 more" }).first().click()
   await expect(page).toHaveURL(/ses_recheck/)
+})
+
+test("a repository whose sessions are all finished shows no 0", async ({ page }) => {
+  await openTree(page, "expanded", (setup) => {
+    // Without a changed file a finished session is Done, not Ready to review. The sample's list reads these objects.
+    setup.mock.sessions
+      .filter((item) => item.id.startsWith("ses_hands_"))
+      .forEach((item) => Object.assign(item, { summary: undefined }))
+    return setup
+  })
+  const heads = page.locator('[data-vxs-part="tree-host"] [data-component="vxs-tree-project"]')
+  await expect(heads.nth(0)).toHaveText("vector4")
+  await expect(heads.nth(2)).toHaveText("vector-hands" + "hands")
+})
+
+test("+N more under Live opens Search with every live item", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
+  const more = page.getByTitle("Show every live item in Search")
+  await expect(more).toHaveText("+1 more")
+  await more.click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await expect(search.getByRole("group")).toHaveCount(1)
+  await expect(items).toContainText([
+    "Fix Codium P8 CI, Needs you",
+    "Shorten Windows installer progress copy, Running",
+    "Warn on review model evidence, Running",
+    "Recheck keyboard focus across menu reads, Running",
+    "Check Remote’s Sessions screen on iPhone, Running",
+  ])
+  // What is typed keeps to them, and the chip's button leads to everything else.
+  await page.keyboard.type("remote")
+  await expect(items).toHaveCount(1)
+  await expect(search.getByRole("option")).toHaveCount(1)
+  await search.getByRole("button", { name: "Search everything" }).click()
+  await expect(search.getByRole("group", { name: "Sessions" })).toBeVisible()
+  await expect(search.getByRole("group", { name: "Live", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(more).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("remote")
+  await expect(items).toHaveCount(1)
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_sim/)
+})
+
+test("the rows of Search's live items stay in place while it is open", async ({ page }) => {
+  const server = live()
+  await openTree(page, "expanded", (setup) => server.change(fiveLive(setup)))
+  await page.getByTitle("Show every live item in Search").click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(items).toHaveCount(5)
+  await page.keyboard.press("ArrowDown")
+  const picked = search.getByRole("option", { name: "Shorten Windows installer progress copy" })
+  await expect(picked).toHaveAttribute("aria-selected", "true")
+  await expect(picked).toContainText("Running")
+
+  // The selected one finishes, and the last one asks: neither takes another row under the selection.
+  server.status("ses_installer", "idle")
+  server.asks("ses_sim", "bun test")
+  await expect(items).toContainText([
+    "Fix Codium P8 CI, Needs you",
+    "Shorten Windows installer progress copy",
+    "Warn on review model evidence, Running",
+    "Recheck keyboard focus across menu reads, Running",
+    "Check Remote’s Sessions screen on iPhone, Needs you",
+  ])
+  await expect(picked).not.toContainText("Running")
+  await expect(picked).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_installer/)
+})
+
+test("a live item of Search that another window archives or deletes says so", async ({ page }) => {
+  const server = live()
+  await openTree(page, "expanded", (setup) => server.change(fiveLive(setup)))
+  await page.getByTitle("Show every live item in Search").click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(items).toHaveCount(5)
+  await page.keyboard.press("ArrowDown")
+
+  server.left("ses_installer", "deleted")
+  server.left("ses_sim", "archived")
+  await expect(items.nth(4)).toContainText("Archived")
+  await expect(items.nth(1)).toHaveText(/^Shorten Windows installer progress copy/)
+  await expect(items.nth(1)).not.toContainText("Running")
+  await expect(items.nth(1)).toHaveAttribute("aria-selected", "true")
+  // There is no session behind it any more.
+  await expect(items.nth(1)).toHaveAttribute("aria-disabled", "true")
+  await page.keyboard.press("Enter")
+  await expect(items).toHaveCount(5)
+
+  await items.nth(4).click()
+  await expect(page).toHaveURL(/ses_sim/)
+})
+
+test("Backspace in the empty field and ⌘P leave Search's live items", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
+  const more = page.getByTitle("Show every live item in Search")
+  await more.click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await page.keyboard.type("r")
+  await page.keyboard.press("Backspace")
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await page.keyboard.press("Backspace")
+  await expect(search.getByRole("group", { name: "Commands" })).toBeVisible()
+  await expect(search.getByRole("button", { name: "Search everything" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  await more.click()
+  await page.keyboard.press("Control+p")
+  await expect(search.getByRole("combobox", { name: "Search files" })).toBeFocused()
+  await expect(search.getByRole("group", { name: "Live", exact: true })).toHaveCount(0)
 })
 
 test("a host's row folds its repositories away and shows what is still going on", async ({ page }) => {
@@ -685,22 +960,48 @@ test("the View menu opens from the keyboard and hands the focus back to View", a
 test("the rail has Show sidebar, its four items and a tile per session that wants attention", async ({ page }) => {
   await openTree(page, "rail")
   const rail = page.locator('[data-vxs-sidebar][data-mode="rail"]')
-  await expect.poll(() => names(page, '[data-vxs-part="rail-group"] button')).toEqual([
-    "Show sidebar",
-    "New session",
-    "Search",
-    "Live: 2 items, 1 needs you",
-    "Vectorscope",
-  ])
-  await expect.poll(() => names(page, "[data-vxs-rail-tile]")).toEqual([
-    "Fix Codium P8 CI, Needs you",
-    "Recheck keyboard focus across menu reads, Running",
-    "Swarm worker 2, Running",
-    "Shorten Windows installer progress copy, unread",
-  ])
+  await expect
+    .poll(() => names(page, '[data-vxs-part="rail-group"] button'))
+    .toEqual(["Show sidebar", "New session", "Search", "Live: 2 items, 1 needs you", "Vectorscope"])
+  await expect
+    .poll(() => names(page, "[data-vxs-rail-tile]"))
+    .toEqual([
+      "Fix Codium P8 CI, Needs you",
+      "Recheck keyboard focus across menu reads, Running",
+      "Swarm worker 2, Running",
+      "Shorten Windows installer progress copy, unread",
+    ])
   await expect(rail.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
   await rail.getByRole("button", { name: "Show sidebar" }).click()
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
+})
+
+test("with more tiles than fit, the rail's tiles scroll and its foot stays in sight", async ({ page }) => {
+  await openTree(page, "rail", (setup) => ({
+    ...setup,
+    mock: {
+      ...setup.mock,
+      sessionStatus: Object.fromEntries(
+        setup.mock.sessions.slice(0, 14).map((row) => [row.id, { type: "busy" }] as const),
+      ),
+    },
+  }))
+  await page.setViewportSize({ width: 1360, height: 720 })
+  const tiles = page.locator("[data-vxs-rail-tile]")
+  await expect.poll(() => tiles.count()).toBeGreaterThanOrEqual(11)
+  await expect(page.locator('[data-rail="show"]')).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('[data-rail="settings"]')).toBeInViewport({ ratio: 1 })
+  // The last tile is reached with the wheel and with the keyboard.
+  await expect(tiles.last()).not.toBeInViewport({ ratio: 1 })
+  await tiles.first().hover()
+  await page.mouse.wheel(0, 2000)
+  await expect(tiles.last()).toBeInViewport({ ratio: 1 })
+  await tiles.first().focus()
+  await expect(tiles.first()).toBeInViewport({ ratio: 1 })
+  await page.locator('[data-rail="settings"]').focus()
+  await page.keyboard.press("Shift+Tab")
+  await expect(tiles.last()).toBeFocused()
+  await expect(tiles.last()).toBeInViewport({ ratio: 1 })
 })
 
 test("the rail's Live button opens the Live popover beside the rail and takes the focus back", async ({ page }) => {
@@ -747,4 +1048,26 @@ test("with the sidebar hidden, Show sidebar sits at the top left and brings it b
   await chrome.getByRole("button", { name: "Show sidebar" }).click()
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
   await expect(chrome).toHaveCount(0)
+})
+
+test("the focus stays on a rail tile and on a row of the Live list while another session starts", async ({ page }) => {
+  const feed = live()
+  await openTree(page, "rail", feed.change)
+  const rail = page.locator('[data-vxs-sidebar][data-mode="rail"]')
+  const tiles = rail.locator("[data-vxs-rail-tile]")
+  const first = tiles.first()
+  await expect(first).toBeVisible()
+  const count = await tiles.count()
+  await first.focus()
+  feed.status("ses_sim", "busy")
+  await expect(tiles).toHaveCount(count + 1)
+  await expect(first).toBeFocused()
+  await rail.locator('[data-rail="live"]').press("Enter")
+  const rows = page.locator('[data-vxs-part="live-row"]')
+  const row = rows.first()
+  const listed = await rows.count()
+  await row.focus()
+  feed.status("ses_sim", "idle")
+  await expect(rows).toHaveCount(listed - 1)
+  await expect(row).toBeFocused()
 })

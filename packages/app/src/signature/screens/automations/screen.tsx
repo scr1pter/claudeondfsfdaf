@@ -184,7 +184,8 @@ export function AutomationsScreen() {
       // Anything open over the page takes Escape first.
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'))
         return
-      // Escape in the sidebar or in a panel is theirs.
+      // An open form stays when Escape is pressed in the sidebar or in a panel. Without one the rule of all places
+      // (places/escape.ts) closes this one from there too.
       if (document.activeElement !== document.body && !root?.contains(document.activeElement)) return
       event.preventDefault()
       back()

@@ -627,6 +627,10 @@ html[data-shell="signature"] .vxs-rv-nothing {
   text-align: center;
 }
 
+html[data-shell="signature"] .vxs-rv-nothing [data-component="vxs-button"] {
+  margin-left: 8px;
+}
+
 /* Selective review */
 html[data-shell="signature"] .vxs-rv-selective {
   margin-top: 12px;
@@ -1078,6 +1082,10 @@ html[data-shell="signature"] [data-vxs-review] .vxs-rv-note {
   color: var(--vxs-needs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-note [data-vxs] {
+  margin-left: 8px;
 }
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-note[data-tone="failed"] {

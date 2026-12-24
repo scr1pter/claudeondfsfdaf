@@ -27,6 +27,37 @@ describe("prompt-input editor dom", () => {
     expect(container.childNodes[3]?.textContent).toBe("bar")
   })
 
+  test("a caret inside a pill's name goes behind the pill, or in front from its very start", () => {
+    const editor = document.createElement("div")
+    document.body.appendChild(editor)
+    const pill = createPill({ type: "file", path: "a.ts", content: "@a.ts", start: 4, end: 9 })
+    editor.append("see ", pill, " now")
+    const name = pill.firstChild!
+    const selection = window.getSelection()!
+    for (const [offset, at] of [
+      [0, 4],
+      [1, 9],
+      [5, 9],
+    ] as const) {
+      selection.collapse(name, offset)
+      leavePill(editor)
+      expect(selection.anchorNode).toBe(editor)
+      expect(getCursorPosition(editor)).toBe(at)
+    }
+    // Part of the name can be selected and copied; only typing takes the selection away from it.
+    selection.setBaseAndExtent(name, 1, name, 5)
+    leavePill(editor)
+    expect(selection.toString()).toBe("a.ts")
+    leavePill(editor, true)
+    expect(selection.isCollapsed).toBe(true)
+    expect(getCursorPosition(editor)).toBe(9)
+    // Beside a pill, nothing moves.
+    selection.collapse(editor.lastChild, 2)
+    leavePill(editor, true)
+    expect(selection.anchorNode).toBe(editor.lastChild)
+    editor.remove()
+  })
+
   test("createTextFragment keeps trailing newline as terminal break", () => {
     const fragment = createTextFragment("foo\n")
     const container = document.createElement("div")

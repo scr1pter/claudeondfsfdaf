@@ -188,8 +188,20 @@ export type BrowserReport = {
       tabIndex?: number
     }
   }
-  tabs?: { id: string; url: string; title: string; active: boolean; loading: boolean }[]
+  tabs?: {
+    id: string
+    url: string
+    title: string
+    active: boolean
+    loading: boolean
+    /** Who opened the page's site here: the agent only after its asks. Absent once that was taken back. */
+    by?: "agent" | "user"
+    /** Set by judgedOnly, and then all that is told of the page. */
+    host?: string
+  }[]
   activeTab?: string
+  /** Set by judgedOnly for the page in front, and then all that is told of it. */
+  host?: string
   /** JavaScript dialogs the page opened since the last report, all answered automatically (dismissed). */
   dialogs?: { type: "alert" | "confirm" | "prompt" | "beforeunload"; message: string; url: string; at: string }[]
   /** readLogs: the active tab's request log, oldest first, at most 200. */
@@ -313,8 +325,8 @@ export function formatReport(
   const networkErrors = report.networkErrors?.slice(-8) ?? []
   const tabs = report.tabs ?? []
   const text = [
-    `Page: ${report.title || "Untitled"}`,
-    `URL: ${safeReportUrl(report.finalUrl) || "No page open"}`,
+    `Page: ${report.host || report.title || "Untitled"}`,
+    report.host ? undefined : `URL: ${safeReportUrl(report.finalUrl) || "No page open"}`,
     report.settled
       ? `Page settled after ${report.settled.waitedMs} ms${report.settled.navigated ? ", on a new page" : ""}${report.settled.idle ? "" : ", with requests still running"}`
       : undefined,
@@ -352,10 +364,10 @@ export function formatReport(
           tabs
             .map(
               (tab) =>
-                `- ${tab.id}${tab.active ? " (active)" : ""}${tab.loading ? " (loading)" : ""} ${tab.title || "Untitled"} — ${safeReportUrl(tab.url) || "no page"}`,
+                `- ${tab.id}${tab.active ? " (active)" : ""}${tab.loading ? " (loading)" : ""} ${tab.host || `${tab.title || "Untitled"} — ${safeReportUrl(tab.url) || "no page"}`}`,
             )
             .join("\n") || "No tabs open."
-        }`
+        }${tabs.some((tab) => tab.host) ? `\n${HOST_ONLY}` : ""}`
       : undefined,
     report.pageErrors.length
       ? `Runtime errors:\n${report.pageErrors
@@ -703,7 +715,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               )
           if (handed && (!current || comparable(handed) !== comparable(current.finalUrl)))
             return { title: "Not done", output: AFTER_HANDOFF, metadata: { url: "", action: params.action } }
-          if (current && !current.ok) return notDone(params, judgedOnly(current))
+          if (current && !current.ok) return notDone(params, yield* judgedOnly(current, ctx))
           const targetUrl =
             params.action === "open_url" || params.action === "open_tab" ? params.url : current?.finalUrl
           // Reading a page the user handed over asks nothing more: they chose it and pressed Continue. An import of the
@@ -760,16 +772,16 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
               ctx.abort,
             ),
           )
-          const done = judgedOnly(answer, targetUrl)
+          const done = yield* judgedOnly(answer, ctx, targetUrl)
           // The page check before the action takes the dialogs the page answered since the last call, and the desktop
           // reports each once: they reach the model with this action's own.
           const report = current?.dialogs?.length
             ? { ...done, dialogs: [...current.dialogs, ...(done.dialogs ?? [])] }
             : done
           if (!report.ok) return notDone(params, report)
-          if (done !== answer)
+          if (!judgedPage(answer.finalUrl, targetUrl))
             return {
-              title: `${params.action.replaceAll("_", " ")} — ${report.title || safeReportUrl(report.finalUrl)}`,
+              title: `${params.action.replaceAll("_", " ")} — ${report.host || report.title || safeReportUrl(report.finalUrl)}`,
               output: `${NOT_JUDGED}\n${formatReport(report, { action: params.action })}`,
               metadata: { url: safeReportUrl(report.finalUrl), action: params.action },
             }
@@ -876,6 +888,55 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
       })
     }
 
+    // Whether more than the host of a page may be told when nothing was asked about it for this action: the agent was
+    // let onto its site here, or looking at it asks nothing. Never on a site that is blocked by now.
+    function known(url: string, by: "agent" | "user" | undefined, ctx: Tool.Context) {
+      return Effect.gen(function* () {
+        const origin = originOf(url)
+        if (!origin) return false
+        if (yield* readOnly(origin, ctx)) return true
+        if (yield* blocked(origin, ctx)) return false
+        if (by === "agent") return true
+        if (!ctx.allowedResources) return false
+        return (yield* ctx.allowedResources({ permission: "browser_interact", patterns: [origin] })).length > 0
+      })
+    }
+
+    // A report as the asks allow it: whole for a page on this computer or on the site they judged. An action can also
+    // end on another site's page, which the user or an earlier approval opened: a tab that is picked, listed beside or
+    // left after a close, a step back, a redirect from this computer. Nothing it shows is told, since looking at it asks
+    // first, and its address and title only where `known` says so. The other tabs are held to the same.
+    function judgedOnly(report: BrowserReport, ctx: Tool.Context, judged?: string) {
+      return Effect.gen(function* () {
+        const tabs = report.tabs
+          ? yield* Effect.forEach(report.tabs, (tab) =>
+              Effect.gen(function* () {
+                if (judgedPage(tab.url, judged) || (yield* known(tab.url, tab.by, ctx))) return tab
+                return { ...tab, url: "", title: "", host: hostOnly(tab.url, tab.by) }
+              }),
+            )
+          : undefined
+        if (judgedPage(report.finalUrl, judged)) return tabs ? { ...report, tabs } : report
+        const front = report.tabs?.find((tab) => tab.active && originOf(tab.url) === originOf(report.finalUrl))
+        const named = yield* known(report.finalUrl, front?.by, ctx)
+        const left: BrowserReport = {
+          ok: report.ok,
+          // It can say where the page tried to go.
+          error: named ? report.error : report.error?.replace(ADDRESS, (url) => originOf(url) ?? "an address"),
+          finalUrl: named ? report.finalUrl : (originOf(report.finalUrl) ?? ""),
+          title: named ? report.title : "",
+          ...(named ? {} : { host: hostOnly(report.finalUrl, front?.by) }),
+          description: "",
+          screenshotDataUrl: "",
+          console: [],
+          pageErrors: [],
+          tabs,
+          activeTab: report.activeTab,
+        }
+        return left
+      })
+    }
+
     // handoff: shows the page in Preview (opening `url` first, when given) and waits until the user says they are
     // done. In Deep research the address must be one the run may hand over (`handed`), and it is asked about first.
     function handoff(params: Params, ctx: Tool.Context, lead: boolean) {
@@ -898,7 +959,11 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
             ),
           )
           if (!opened.ok)
-            return { ...notDone(params, judgedOnly(opened, address)), title: "Not handed off", metadata: metadata() }
+            return {
+              ...notDone(params, yield* judgedOnly(opened, ctx, address)),
+              title: "Not handed off",
+              metadata: metadata(),
+            }
         }
         const reason = params.reason?.trim()
         const answers = yield* question
@@ -934,7 +999,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         const reached = yield* Effect.promise(() =>
           bridgeRequest({ contextId: ctx.sessionID, command: "inspectDom" }, ctx.abort),
         )
-        if (!reached.ok) return { ...notDone(params, judgedOnly(reached)), metadata: metadata() }
+        if (!reached.ok) return { ...notDone(params, yield* judgedOnly(reached, ctx)), metadata: metadata() }
         // Redacted for the transcript too: the page reached after a sign-in often carries its code or token (B18).
         const url = safeReportUrl(reached.finalUrl)
         return {
@@ -1110,28 +1175,31 @@ function normalize(params: Params): Params {
   }
 }
 
+// A web address inside a sentence, without the sentence's own mark after it.
+const ADDRESS = /\bhttps?:\/\/[^\s"'<>]*[^\s"'<>.,:;)]/gi
+
+export const HOST_ONLY =
+  "A tab with only a host is on a site you were not let onto yet. To look at it, switch to it and use observe or read, which asks the user."
+
 export const NOT_JUDGED =
   "This page is on a site nothing was asked about for this action, so what it shows is left out. Use observe or read to look at it."
 
-// A report as the asks allow it: whole for a page on this computer or on the site they judged. An action can also end on
-// another site's page, which the user or an earlier approval opened: a tab that is picked, listed beside or left after a
-// close, a step back, a redirect from this computer. Of that page only the address, title and tabs are told, since
-// looking at it asks first.
-function judgedOnly(report: BrowserReport, judged?: string): BrowserReport {
-  if (!webAddress(report.finalUrl) || isLocalUrl(report.finalUrl)) return report
-  if (judged && webAddress(judged) && new URL(judged).origin === new URL(report.finalUrl).origin) return report
-  return {
-    ok: report.ok,
-    error: report.error,
-    finalUrl: report.finalUrl,
-    title: report.title,
-    description: "",
-    screenshotDataUrl: "",
-    console: [],
-    pageErrors: [],
-    tabs: report.tabs,
-    activeTab: report.activeTab,
-  }
+// Whether what a page shows may be told: it is on this computer or on the site the asks judged, or no page is open.
+function judgedPage(url: string, judged?: string) {
+  if (!url || url === "about:blank" || isLocalUrl(url)) return true
+  const origin = originOf(url)
+  return origin !== undefined && judged !== undefined && origin === originOf(judged)
+}
+
+function originOf(url: string) {
+  const origin = URL.canParse(url) ? new URL(url).origin : "null"
+  return origin === "null" ? undefined : origin
+}
+
+// A page as its host alone, and whether the user opened it, which with its place among the tabs tells it apart.
+function hostOnly(url: string, by?: "agent" | "user") {
+  const origin = originOf(url)
+  return `${origin ? new URL(origin).host : "a page"}${by === "user" ? ", opened by the user" : ""}`
 }
 
 // A command the browser could not do: its error, then the report, so what the page logged and requested still reaches

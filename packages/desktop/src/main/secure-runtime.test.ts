@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 let userDataPath = ""
+let appName = "Vector"
 let encryptionAvailable = true
 let encryptFailure: Error | undefined
 let decryptFailure: Error | undefined
@@ -15,6 +16,7 @@ const electronMock = {
   app: {
     isPackaged: true,
     getPath: () => userDataPath,
+    getName: () => appName,
   },
   safeStorage: {
     isEncryptionAvailable: () => {
@@ -59,6 +61,7 @@ const previousRequirement = process.env.VECTOR_REQUIRE_SECURE_CREDENTIAL_STORE
 beforeEach(async () => {
   userDataPath = await mkdtemp(join(tmpdir(), "vector-secure-runtime-"))
   electronMock.app.isPackaged = true
+  appName = "Vector"
   encryptionAvailable = true
   encryptFailure = undefined
   decryptFailure = undefined
@@ -185,4 +188,18 @@ test("explains OS credential-store access failures while opening the key", async
   expect(error.cause).toBe(decryptFailure)
   expect(process.env.VECTOR_CREDENTIAL_KEY).toBeUndefined()
   expect(process.env.VECTOR_MCP_AUTH_KEY).toBeUndefined()
+})
+
+test("names the keychain item of the app that is running, not the one of another build", async () => {
+  setPlatform("darwin")
+  await setupSecureRuntimeSecrets()
+  for (const name of ["Vector", "Vector Beta"]) {
+    appName = name
+    encryptionAvailable = false
+    expect((await setupSecureRuntimeSecrets().catch((cause) => cause)).message).toContain(`“${name} Safe Storage”`)
+    encryptionAvailable = true
+    decryptFailure = new Error("The user denied Keychain access")
+    expect((await setupSecureRuntimeSecrets().catch((cause) => cause)).message).toContain(`“${name} Safe Storage”`)
+    decryptFailure = undefined
+  }
 })

@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Sugerowane",
   "command.category.view": "Widok",
@@ -410,8 +411,7 @@ export const dict = {
   "toast.workspace.disabled.title": "Przestrzenie robocze wyłączone",
   "toast.workspace.disabled.description": "Tylko główny worktree jest wyświetlany na pasku bocznym",
   "toast.permissions.autoaccept.on.title": "Automatyczne akceptowanie uprawnień",
-  "toast.permissions.autoaccept.on.description":
-    "Żądania uprawnień są zatwierdzane automatycznie. Zmiany kont Vector Cloud, wrażliwe działania w przeglądarce, sterowanie komputerem i powtarzane wywołania narzędzi nadal wymagają zgody.",
+  "toast.permissions.autoaccept.on.description": `Żądania uprawnień są zatwierdzane automatycznie. Zmiany kont Vector Cloud, wrażliwe działania w przeglądarce, ${Hands.NAME} i powtarzane wywołania narzędzi nadal wymagają zgody.`,
   "toast.permissions.autoaccept.off.title": "Zatrzymano automatyczne akceptowanie uprawnień",
   "toast.permissions.autoaccept.off.description": "Żądania uprawnień będą wymagały zatwierdzenia",
   "toast.permissions.mode.failed.title": "Vector nie mógł zmienić trybu",
@@ -809,6 +809,7 @@ export const dict = {
     "Uruchom polecenie powłoki poza piaskownicą powłoki. Zezwalaj zawsze pozwala każdemu kolejnemu poleceniu, którego nie da się uruchomić w piaskownicy, działać poza nią bez pytania",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otwórz terminal poza piaskownicą powłoki. Pyta za każdym razem",
+  "session.permission.read.link": "{{name}} to link do {{target}}",
   "session.permission.unsandboxed.command": "Polecenie",
   "session.delete.failed.title": "Nie udało się usunąć sesji",
   "session.delete.title": "Usuń sesję",

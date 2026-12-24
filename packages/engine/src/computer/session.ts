@@ -2,6 +2,7 @@ import { Cause, Clock, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Sc
 import { makeGlobalNode } from "@vectordevai/core/effect/app-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
+import { Hands } from "@vectordevai/schema/hands"
 import { Computer } from "@vectordevai/schema/computer"
 import { SessionV1 } from "@vectordevai/schema/session-v1"
 import { SessionStatusEvent } from "@vectordevai/schema/session-status-event"
@@ -231,6 +232,7 @@ export const layer = Layer.effect(
       for (const signal of task.signals) signal.removeEventListener("abort", task.abort)
       task.signals.clear()
       const wasStopped = task.state.signal.aborted
+      const stopped = wasStopped && (task.stopCode ?? "stopped") === "stopped"
       task.controller.abort()
       const envelope = { v: Computer.PROTOCOL, ...task.input } as const
       const cleanup = (lease?: number) =>
@@ -241,12 +243,14 @@ export const layer = Layer.effect(
             Effect.catchCause(() => Effect.void),
           )
           if (lease === undefined) return false
-          return yield* transport.request({ ...envelope, command: "release", lease }).pipe(
-            Effect.interruptible,
-            Effect.timeout("5 seconds"),
-            Effect.as(true),
-            Effect.catchCause(() => Effect.succeed(false)),
-          )
+          return yield* transport
+            .request({ ...envelope, command: "release", lease, ...(stopped ? { stopped } : {}) })
+            .pipe(
+              Effect.interruptible,
+              Effect.timeout("5 seconds"),
+              Effect.as(true),
+              Effect.catchCause(() => Effect.succeed(false)),
+            )
         })
       // A journal's native append may be uninterruptible. Release any known held input before joining its worker.
       const immediateLease = task.state.lease
@@ -477,7 +481,7 @@ export const layer = Layer.effect(
       if (input.rootSessionID !== input.sessionID)
         return yield* new ComputerTransport.ComputerError({
           code: "unavailable",
-          message: "Computer use requires the attended root conversation.",
+          message: `${Hands.NAME} works only in the main conversation, not in a helper's.`,
         })
       if (retired.has(input.rootSessionID)) return yield* stopped()
       if (input.signal?.aborted || input.callSignal?.aborted) return yield* stopped()

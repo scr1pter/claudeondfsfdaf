@@ -23,11 +23,12 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
   const ask = async (question: string) => {
     const trimmed = question.trim()
     if (!trimmed || busy()) return
-    setDraft("")
+    setBusy(true)
     setError(undefined)
+    // A suggestion leaves the box alone: a question that was held may stand there.
+    if (draft().trim() === trimmed) setDraft("")
     const next = [...turns(), { role: "user" as const, content: trimmed }]
     setTurns(next)
-    setBusy(true)
     // Ground every question in the same documentation the Docs tab renders,
     // so the assistant cannot describe a control the user cannot look up.
     const result = await askAssistant(next, helpContextFor(trimmed), () => holdAll(engines))

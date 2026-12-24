@@ -21,8 +21,8 @@ export type View = {
   approved?: { messageID: string; at: number; mode?: SessionPlan.Mode }
   /** Files changed by the edit tools since the approval, relative to `root`, first change first. */
   changed: string[]
-  /** Every version of this plan, oldest first, the current one last. */
-  versions: { version: string; messageID: string; at: number; plan: SessionPlan.Plan }[]
+  /** Every version of this plan, oldest first, the current one last. `edit`: the person's change of the one before. */
+  versions: { version: string; messageID: string; at: number; plan: SessionPlan.Plan; edit?: boolean }[]
   /** The newest plan request. */
   request?: string
 }
@@ -31,6 +31,7 @@ type Message = {
   readonly info: {
     readonly id: string
     readonly role: "user" | "assistant"
+    readonly agent?: string
     readonly time: { readonly created: number }
   }
   readonly parts: readonly Part[]
@@ -143,7 +144,8 @@ export function done(view: Pick<View, "plan" | "status">) {
 }
 
 export function summary(view: View): SessionPlan.Summary | undefined {
-  const held = view.versions.at(-1)
+  // An edit counts only on top of the plan it changed, so a reader needs the messages from the agent's own version on.
+  const held = view.versions.findLast((item) => !item.edit)
   if (view.state === "drafting" && view.request)
     return {
       state: "drafting",
@@ -211,7 +213,10 @@ export function describeEdit(before: SessionPlan.Plan, after: SessionPlan.Plan) 
   return parts.length ? `Edited the plan: ${parts.join(", ")}.` : "Edited the plan."
 }
 
-function visible(messages: readonly Message[], revert: { messageID: string; partID?: string } | undefined) {
+/** What an undo leaves: nothing from the message it starts at on, or that message up to the part it starts at. */
+export function visible<
+  Item extends { readonly info: { readonly id: string }; readonly parts: readonly { readonly id: string }[] },
+>(messages: readonly Item[], revert: { messageID: string; partID?: string } | undefined): readonly Item[] {
   if (!revert) return messages
   return messages.flatMap((message) => {
     if (message.info.id < revert.messageID) return [message]
@@ -227,13 +232,15 @@ function user(state: Run, message: Message): Run {
   const messageID = message.info.id
   if (!op) {
     if (!spoken(message.parts)) return state
-    return { ...state, drafting: false, typed: undefined }
+    // A quick "thanks", or a file for the plan agent, leaves the plan it is writing to be written.
+    const beside = message.info.agent === "plan" || message.info.agent === "quick"
+    return { ...state, drafting: state.drafting && beside, typed: undefined }
   }
   if (op.op === "request") return { ...state, drafting: true, typed: undefined, request: messageID }
   if (op.op === "discard") return NOTHING
   if (op.op === "edit") {
     if (state.approved || state.plan?.version !== op.base || op.plan.version === op.base) return state
-    return written(state, op.plan, { messageID, at }, state.file)
+    return written(state, op.plan, { messageID, at, edit: true }, state.file)
   }
   if (op.op === "continue") return state.approved ? { ...state, drafting: false } : state
   if (!state.plan || state.plan.version !== op.version || state.approved) return state
@@ -258,7 +265,12 @@ function assistant(state: Run, message: Message, root: string | undefined): Run 
   }, state)
 }
 
-function written(state: Run, plan: SessionPlan.Plan, from: { messageID: string; at: number }, file?: string): Run {
+function written(
+  state: Run,
+  plan: SessionPlan.Plan,
+  from: { messageID: string; at: number; edit?: boolean },
+  file?: string,
+): Run {
   return {
     ...NOTHING,
     plan,

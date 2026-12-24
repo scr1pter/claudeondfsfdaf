@@ -56,6 +56,8 @@ test("a question gets the entries that match it, and an unknown one gets none", 
     "Repository … › New workspace, or <workspace.new>",
   )
   expect(contextFor("How do I connect a model provider?", docs)).toContain("## Settings")
+  expect(contextFor("What does Manual do?", docs)).toContain("asks before every edit and every command")
+  expect(contextFor("How do I turn on full access?", docs)).toContain("## Manual, Plan and Full access")
   expect(contextFor("What is the weather in Paris?", docs)).toBe("")
 })
 
@@ -94,4 +96,10 @@ test("the Panels line names the plan pane once that is there", () => {
 
 test("pushing to GitHub has an answer", () => {
   expect(contextFor("How do I push to GitHub?", drawerDocs(context, ownKeys))).toContain("Session … › Push to GitHub…")
+})
+
+test("no entry promises a risk rating, which the Changes panel does not show", () => {
+  const review = drawerDocs(context, ownKeys).find((doc) => doc.id === "Repository tools::Review changes")
+  expect(review?.body).toContain("Each file shows its additions and deletions")
+  expect(review?.body).not.toMatch(/\brisk\b/i)
 })

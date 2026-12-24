@@ -336,6 +336,8 @@ export const dict = {
   "prompt.toast.helpersLeft.title.other": "Main turn stopped. {{count}} helpers are still working.",
   "prompt.toast.helpersLeft.stopAll": "Stop them too",
   "prompt.toast.helpersLeft.showTasks": "Show tasks",
+  "prompt.toast.stopFailed.title": "The conversation could not be stopped",
+  "prompt.toast.stopFailed.description": "It may still be running. Press Stop in the conversation again.",
   "prompt.toast.stopHelpersFailed.title": "Could not stop every helper",
   "prompt.toast.stopHelpersFailed.description": "Partial work has been kept. Stop the rest from Background tasks.",
   "prompt.toast.steerWaits.title": "Vector reads your message after the running subagents finish this step",
@@ -786,6 +788,7 @@ export const dict = {
   "notification.action.goToSession": "Go to session",
 
   "notification.session.responseReady.title": "Response ready",
+  "notification.session.stopped.title": "Stopped",
   "notification.session.error.title": "Session error",
   "notification.session.error.fallbackDescription": "An error occurred",
 
@@ -1564,6 +1567,7 @@ export const dict = {
     "Run a shell command outside the shell sandbox. Allow always lets every later command that cannot be sandboxed run outside it without asking",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Open a terminal outside the shell sandbox. It asks every time",
+  "session.permission.read.link": "{{name}} is a link to {{target}}",
   "session.permission.unsandboxed.command": "Command",
   "settings.permissions.tool.research_keep.description":
     "Keep this research in the repository's brain, so later requests can recall its report. It was written from web pages, so keep only research you trust",
@@ -1759,6 +1763,7 @@ export const dict = {
   "computer.ask.reason.runCode": "This runs code in {{repo}}.",
   "computer.ask.reason.runCodeApp": "This runs code in {{app}}.",
   "computer.ask.reason.disruptive": "This quits an app or logs you out.",
+  "computer.ask.reason.unclear": "Vector can't tell what this does. It may send or submit something.",
   "computer.ask.reason.provider": "{{provider}} flagged this step: {{message}}",
   "computer.ask.reason.sensitiveDomain": "Watch this step closely.",
   "computer.ask.reason.flaggedScreen":
@@ -1901,6 +1906,7 @@ export const dict = {
   "computer.blocked.user": "{{app}} is blocked in Settings › {{name}}.",
   "computer.blocked.company": "Your company doesn't allow {{name}} to use {{app}}.",
   "computer.blocked.denied": "The user said no to {{app}} for this conversation.",
+  "computer.blocked.unknown": "Vector can't tell which app this is, so {{name}} can't use it.",
 
   "computer.action.notNow": "Not now",
   "computer.action.setUp": "Set up",
@@ -1952,6 +1958,7 @@ export const dict = {
   "computer.action.changeShortcut": "Change shortcut",
   "computer.stopShortcut.taken": "Another app may be using the Stop shortcut. Choose another.",
   "computer.stopShortcut.stopped": "{{name}} stopped",
+  "computer.turnRunning": "The conversation may still be running. Press Stop there again.",
   "computer.inputCheck.needed": "{{name}} needs to check your mouse and keyboard again.",
   "computer.inputCheck.instruction": "Move your mouse, then tap Shift.",
   "computer.inputCheck.mouse": "Mouse",

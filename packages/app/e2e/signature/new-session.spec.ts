@@ -3,7 +3,8 @@
 // written before there is a project waits for one. Then the first run's card, the offline notice, the branch menu, the
 // terminal, a small window and a long project name.
 // Run: bunx playwright test e2e/signature/new-session.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import base, { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { HOME, LONG, type NewSessionOptions } from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
@@ -64,7 +65,7 @@ const chip = (page: Page, name: "project" | "branch" | "model" | "effort" | "hos
 const pills = (page: Page) => page.locator('[data-vxs-part="new-recents"] [data-component="vxs-new-pill"]')
 const picker = (page: Page) => page.getByRole("dialog", { name: "Choose a repository" })
 // Which of the two toasts shows depends on the route the app was opened at.
-const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"]')
+const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
 const drafts = (page: Page) =>
   page.evaluate(
     () =>
@@ -175,6 +176,65 @@ test("the project picker works from the keyboard: search, arrow keys, Enter, Esc
   await page.keyboard.press("Escape")
   await expect(picker(page)).toHaveCount(0)
   await expect(chip(page, "project")).toBeFocused()
+})
+
+test("an arrow key pressed as soon as the picker opens counts", async ({ page }) => {
+  await open(page)
+  // Every focus the field takes: a second one, later, takes the keyboard back from the row it had reached.
+  await page.evaluate(() => {
+    const focus = HTMLElement.prototype.focus
+    const seen: number[] = []
+    Object.assign(window, { searchFocused: seen })
+    HTMLElement.prototype.focus = function (options) {
+      if (this.matches('[data-vxs-chips="projects"] [data-slot="search"]')) seen.push(performance.now())
+      return focus.call(this, options)
+    }
+  })
+  const focused = () => page.evaluate(() => (window as unknown as { searchFocused: number[] }).searchFocused.splice(0))
+  const marked = picker(page).locator("[data-active]")
+  for (const _ of Array.from({ length: 30 })) {
+    await chip(page, "project").focus()
+    await page.keyboard.press("Enter")
+    await picker(page).waitFor()
+    await page.keyboard.press("ArrowDown")
+    await expect(marked).toHaveText(/^vector-codium/)
+    // Longer than anything the picker still does after it opened.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(() => requestAnimationFrame(resolve), 30)))
+    await expect(marked).toHaveText(/^vector-codium/)
+    await expect(picker(page).getByRole("combobox")).toBeFocused()
+    expect(await focused()).toHaveLength(1)
+    await page.keyboard.press("Escape")
+    await expect(picker(page)).toHaveCount(0)
+  }
+})
+
+test("the picker shortens each server's folders with that server's own home", async ({ page }) => {
+  const other = "http://127.0.0.1:4097"
+  const setup = scenario({})
+  const stored = JSON.parse(setup.storage!["vector.global.dat:server"]!)
+  await open(
+    page,
+    {},
+    {
+      storage: {
+        "vector.global.dat:server": JSON.stringify({
+          ...stored,
+          list: [{ type: "http", http: { url: other }, displayName: "Pat's box" }],
+          projects: { ...stored.projects, [other]: [{ worktree: "/home/pat/tools", expanded: true }] },
+        }),
+      },
+      before: () =>
+        page.route(/127\.0\.0\.1:4097\/path(?:\?|$)/, (route) =>
+          route.fulfill({
+            json: { home: "/home/pat", state: "", config: "", worktree: "/home/pat", directory: "/home/pat" },
+            headers: { "access-control-allow-origin": "*" },
+          }),
+        ),
+    },
+  )
+  await chip(page, "project").click()
+  await expect(picker(page).getByText("~/tools")).toBeVisible()
+  await expect(picker(page).getByText("~/vector-hands")).toBeVisible()
 })
 
 test("Enter in the picker keeps the repository that is chosen", async ({ page }) => {
@@ -437,6 +497,29 @@ test("a message corrected while it waits goes out once with a second Enter, as i
   expect(sent.prompts[0]!.body).toContain("Explain the release script")
 })
 
+test("a new session left before its message could go says where the message is", async ({ page }) => {
+  const sent = await open(page, {}, { path: "/" })
+  const engine = await slow(page, "vector-codium")
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Say where I am")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  const draft = page.url()
+  await page.locator("[data-vxs-sidebar]").getByText("Release 1.99.114 checklist").click()
+  await expect(page).not.toHaveURL(draft)
+  await expect(
+    page.getByText("You went to another page before it was sent. It is still in its message box."),
+  ).toHaveCount(1)
+  engine.release()
+  await page.waitForTimeout(500)
+  expect(sent.prompts).toEqual([])
+  await page.goBack()
+  await expect(page).toHaveURL(draft)
+  await expect(editor(page)).toHaveText("Say where I am")
+})
+
 test("a message sent at once waits for the model the repository's own config names", async ({ page }) => {
   const sent = await open(page, { home: true })
   const engine = await slow(page, "/fresh")
@@ -557,6 +640,75 @@ test("access taken back after a send that failed stays taken back on the way bac
   expect(tries).toBe(1)
 })
 
+for (const [access, left] of [
+  ["Full access", false],
+  ["Manual", false],
+  ["Full access", true],
+  ["Manual", true],
+] as const)
+  test(`${access} chosen before the repository goes with the draft into the session the Editor makes${left ? ", also when its page is left meanwhile" : ""}`, async ({
+    page,
+  }) => {
+    // The folder's own setting is the other one.
+    const folder = `${base64Encode(`${HOME}/vector-codium`)}/*`
+    await open(
+      page,
+      { home: true },
+      {
+        storage: { "vector.global.dat:permission": JSON.stringify({ autoAccept: { [folder]: access === "Manual" } }) },
+        // An engine that keeps each session's mode, which every page of its server reads.
+        before: () =>
+          page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
+            route.fulfill({ json: { permissionMode: true }, headers: { "access-control-allow-origin": "*" } }),
+          ),
+      },
+    )
+    const told: string[] = []
+    page.on("request", (request) => {
+      if (request.method() !== "OPTIONS" && /\/session\/ses_new\/mode/.test(request.url()))
+        told.push(request.postDataJSON().mode)
+    })
+    const failing = { on: true, asked: 0 }
+    const gate = Promise.withResolvers<void>()
+    await page.route(/\/session(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      failing.asked++
+      if (!failing.on && left) await gate.promise
+      if (!failing.on) return route.fallback()
+      failing.on = false
+      return route.fulfill({
+        status: 500,
+        json: { name: "UnknownError", data: { message: "No" } },
+        headers: { "access-control-allow-origin": "*" },
+      })
+    })
+    const mode = page.locator('[data-chip="mode"]:visible').first()
+    await mode.click()
+    await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+    if (access === "Manual") {
+      await mode.click()
+      await page.getByRole("menuitemradio", { name: /^Manual/ }).click()
+    }
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(picker(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type("codium")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => failing.on).toBe(false)
+    await expect(mode).toHaveAccessibleName(new RegExp(access))
+    await page.locator('[data-vxs-part="mode-switch"]').getByRole("button", { name: "Editor" }).click()
+    if (left) {
+      await expect.poll(() => failing.asked).toBe(2)
+      await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+      await expect(page).toHaveURL(/\/place\/settings/)
+      gate.resolve()
+    }
+    await expect(page).toHaveURL(/ses_new/)
+    await expect(mode).toHaveAccessibleName(new RegExp(access))
+    if (left) await expect.poll(() => told).toEqual([access === "Manual" ? "manual" : "full"])
+  })
+
 test("a message that waited keeps its model, effort and speed", async ({ page }) => {
   const sent = await open(page, { home: true })
   await chip(page, "model").click()
@@ -604,6 +756,20 @@ for (const noResearch of [false, true])
     await expect(editor(page)).toHaveText("Explain the release script")
     expect(sent.prompts).toEqual([])
   })
+
+test("the speed picked for a new session holds for its second message too", async ({ page }) => {
+  const sent = await open(page)
+  await page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="speed"]').click()
+  await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("Where is the release script?")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(JSON.parse(sent.prompts[0]!.body).executionMode).toBe("fast")
+  await expect(page).toHaveURL(/ses_new/)
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await expect(page.locator('[data-component="vxs-chip"][data-chip="speed"]')).toHaveText(/Fast/)
+})
 
 test("Enter sends the first message and the draft becomes the session", async ({ page }) => {
   const sent = await open(page)
@@ -671,6 +837,59 @@ test("the waiting message goes out after the project's trust question, not befor
   expect(sent.created).toEqual([`${HOME}/vector-codium`])
 })
 
+test("the keyboard moves through every level of Effort, and the branches' menu keeps it when the list arrives", async ({
+  page,
+}) => {
+  // The list comes when the menu is open and its first row has the focus, with another branch before the current one.
+  const list = Promise.withResolvers<void>()
+  await open(
+    page,
+    {},
+    {
+      before: () =>
+        page.route(/\/vcs\/branches(?:\?|$)/, async (route) => {
+          await list.promise
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify({
+              branches: ["scope-evidence", "main", "codium"].map((name) => ({ name, current: name === "main" })),
+            }),
+          })
+        }),
+    },
+  )
+  await expect(editor(page)).toBeFocused()
+  await chip(page, "effort").focus()
+  await page.keyboard.press("Enter")
+  const levels = page.getByRole("dialog", { name: "Effort" }).getByRole("radio")
+  await expect(page.getByRole("radio", { name: "Balanced", exact: true })).toBeFocused()
+  for (const [key, name] of [
+    ["ArrowLeft", "Default"],
+    ["ArrowLeft", "Light"],
+    ["ArrowRight", "Default"],
+    ["ArrowRight", "Balanced"],
+    ["ArrowRight", "Extra"],
+    ["ArrowRight", "Max"],
+  ] as const) {
+    await page.keyboard.press(key)
+    await expect(levels.and(page.getByRole("radio", { name, exact: true }))).toBeFocused()
+    await expect(chip(page, "effort")).toHaveText(name)
+  }
+  await page.keyboard.press("Escape")
+  await expect(chip(page, "effort")).toBeFocused()
+
+  await chip(page, "branch").focus()
+  await page.keyboard.press("Enter")
+  const rows = page.getByRole("menuitemradio")
+  await expect(rows.and(page.locator(":focus"))).toHaveText("main")
+  await expect(rows.filter({ hasText: "scope-evidence" })).toHaveCount(0)
+  list.resolve()
+  await expect(rows.filter({ hasText: "scope-evidence" })).toBeVisible()
+  await expect(rows.and(page.locator(":focus"))).toHaveText("main")
+})
+
 test("a project chosen without Send leaves the message in the composer", async ({ page }) => {
   const sent = await open(page, { home: true })
   await page.keyboard.type("Explain the release script")
@@ -724,6 +943,30 @@ test("the first run shows the card, and every button in it leads somewhere", asy
   await expect(card(page)).toBeVisible()
   await expect(editor(page)).toBeVisible()
 })
+
+for (const [name, reason] of [
+  ["Vector Local", "off-in-local"],
+  ["zero data retention", "not-zdr"],
+]) {
+  test(`with every connected model kept off by ${name}, the model chip and Send open the picker`, async ({ page }) => {
+    const unavailable = [{ id: "anthropic", reason, message: "anthropic: off" }]
+    const answer = {
+      json: { all: [], connected: [], default: {}, unavailable },
+      headers: { "access-control-allow-origin": "*" },
+    }
+    await open(page, {}, { before: () => page.route(/\/provider(?:\?|$)/, (route) => route.fulfill(answer)) })
+    const models = page.getByRole("dialog", { name: "Choose model", exact: true })
+    await chip(page, "model").click()
+    await expect(models).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(models).toHaveCount(0)
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(models).toBeVisible()
+    await expect(editor(page)).toHaveText("Explain the release script")
+  })
+}
 
 test("a sign-in that fails in the browser says why; an account without models leads to a key", async ({ page }) => {
   await page.addInitScript(() => {
@@ -841,12 +1084,87 @@ test("the branch menu switches the branch or starts in a new worktree", async ({
   await expect(menu.getByRole("menuitemradio", { name: "New worktree…" })).toHaveAttribute("aria-checked", "false")
   await menu.getByRole("menuitemradio", { name: "New worktree…" }).click()
   await expect(menu).toHaveCount(0)
+  await expect(chip(page, "branch")).toHaveText("New worktree")
   await chip(page, "branch").click()
   await expect(menu.getByRole("menuitemradio", { name: "New worktree…" })).toHaveAttribute("aria-checked", "true")
   expect(switched).toEqual([])
   await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
   await expect.poll(() => switched).toEqual(["scope-evidence"])
   await expect(toast(page).filter({ hasText: "scope-evidence" })).toBeVisible()
+})
+
+test("a new worktree from a draft in another worktree: its list, its switch and its start are that worktree's", async ({
+  page,
+}) => {
+  const opened = `${HOME}/trees/one`
+  const draft = { type: "draft", draftID: "in-a-worktree", server: "http://127.0.0.1:4096", directory: opened }
+  const headers = { "access-control-allow-origin": "*" }
+  const branch = { name: "release-notes" }
+  const switched: string[] = []
+  const made: string[] = []
+  const folder = async (route: Route) =>
+    new URL(route.request().url()).searchParams.get("directory") ??
+    decodeURIComponent((await route.request().headerValue("x-vector-directory")) ?? "")
+  /** Answers a read about the opened worktree; the scenario answers for the repository's own folder. */
+  const inWorktree = (path: RegExp, answer: () => unknown) =>
+    page.route(path, async (route) =>
+      route.request().method() === "GET" && (await folder(route)) === opened
+        ? route.fulfill({ json: answer(), headers })
+        : route.fallback(),
+    )
+  const project = {
+    id: "proj_vector",
+    worktree: `${HOME}/vector`,
+    vcs: "git",
+    time: { created: 1, updated: 1 },
+    sandboxes: [opened],
+  }
+  await open(
+    page,
+    {},
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: { "vector.window.browser.dat:tabs": JSON.stringify([draft]) },
+      before: async () => {
+        await inWorktree(/\/project\/current(?:\?|$)/, () => project)
+        await page.route(/\/project(?:\?|$)/, (route) =>
+          route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+            ? route.fulfill({ json: [project], headers })
+            : route.fallback(),
+        )
+        await inWorktree(/\/vcs(?:\?|$)/, () => ({ branch: branch.name, default_branch: "main" }))
+        await inWorktree(/\/vcs\/branches(?:\?|$)/, () => ({
+          branches: ["main", "scope-evidence", "release-notes"].map((name) => ({
+            name,
+            current: name === branch.name,
+          })),
+        }))
+        await page.route(/\/vcs\/switch(?:\?|$)/, async (route) => {
+          if (route.request().method() !== "POST") return route.fallback()
+          switched.push(await folder(route))
+          return route.fulfill({ json: { branch: route.request().postDataJSON().branch }, headers })
+        })
+        await page.route(/\/experimental\/worktree(?:\?|$)/, async (route) => {
+          if (route.request().method() !== "POST") return route.fallback()
+          made.push(await folder(route))
+          return route.fulfill({ json: { name: "two", branch: "two", directory: `${HOME}/trees/two` }, headers })
+        })
+      },
+    },
+  )
+  await expect(chip(page, "branch")).toHaveText("release-notes")
+  await chip(page, "branch").click()
+  const menu = page.getByRole("menu")
+  await menu.getByRole("menuitemradio", { name: "New worktree…" }).click()
+  await expect(chip(page, "branch")).toHaveText("New worktree")
+  await chip(page, "branch").click()
+  await expect(menu.getByRole("menuitemradio", { name: "release-notes" })).toHaveAttribute("aria-checked", "true")
+  await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
+  await expect.poll(() => switched).toEqual([opened])
+  await editor(page).click()
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => made).toEqual([opened])
 })
 
 test("a message waits for the branch that is being switched to, and stays when the switch fails", async ({ page }) => {
@@ -929,6 +1247,7 @@ test("a draft that asks for a new worktree starts with it chosen", async ({ page
   const place = page.getByRole("menu").getByRole("menuitemradio", { name: "New worktree…" })
   await expect(place).toHaveAttribute("aria-checked", "true")
   await page.getByRole("menu").getByRole("menuitemradio", { name: "Local checkout" }).click()
+  await expect(chip(page, "branch")).toHaveText("main")
   await chip(page, "branch").click()
   await expect(place).toHaveAttribute("aria-checked", "false")
   await page.keyboard.press("Escape")
@@ -937,6 +1256,86 @@ test("a draft that asks for a new worktree starts with it chosen", async ({ page
   await expect(chip(page, "branch")).toHaveText("codium")
   await chip(page, "branch").click()
   await expect(place).toHaveAttribute("aria-checked", "false")
+})
+
+test("a draft that asked for a new worktree starts in a plain folder without one", async ({ page }) => {
+  const draft = {
+    type: "draft",
+    draftID: "to-a-folder",
+    server: "http://127.0.0.1:4096",
+    directory: HOME,
+    worktree: "create",
+  }
+  const sent = await open(
+    page,
+    { home: true },
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: { "vector.window.browser.dat:tabs": JSON.stringify([draft]) },
+    },
+  )
+  const worktrees: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/experimental/worktree")) worktrees.push(request.url())
+  })
+  // The engine takes its time to say what kind of folder it is, and Enter does not wait for that.
+  const known = Promise.withResolvers<void>()
+  await page.route(/\/project\/current(?:\?|$)/, async (route) => {
+    if (new URL(route.request().url()).searchParams.get("directory") === `${HOME}/fresh`) await known.promise
+    return route.fallback()
+  })
+  await expect(chip(page, "project")).toBeVisible()
+  await expect(chip(page, "branch")).toHaveCount(0)
+  // A folder that is no repository: nothing offers a worktree, and nothing makes one.
+  await page.getByRole("button", { name: "Open a folder…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Open a folder" })
+  await dialog.getByLabel("Folder", { exact: true }).fill("~/fresh")
+  await dialog.getByRole("button", { name: "Open", exact: true }).click()
+  await expect(chip(page, "project")).toHaveText("fresh")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Sort these files")
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')).toHaveAttribute(
+    "aria-busy",
+    "true",
+  )
+  known.resolve()
+  await expect.poll(() => [...worktrees.map(() => "worktree"), ...sent.created]).toEqual([`${HOME}/fresh`])
+})
+
+test("Local checkout is the folder that was opened, also one inside the repository", async ({ page }) => {
+  const inside = `${HOME}/vector/packages/app`
+  const draft = { type: "draft", draftID: "inside", server: "http://127.0.0.1:4096", directory: inside }
+  const sent = await open(
+    page,
+    { inside: true },
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: { "vector.window.browser.dat:tabs": JSON.stringify([draft]) },
+    },
+  )
+  const place = (name: string) => page.getByRole("menu").getByRole("menuitemradio", { name })
+  await chip(page, "branch").click()
+  // The folder is no worktree, so it has no row of its own.
+  await expect(place("Local checkout")).toHaveAttribute("aria-checked", "true")
+  await expect(page.getByRole("menu").getByText("packages/app")).toHaveCount(0)
+  await place("New worktree…").click()
+  await chip(page, "branch").click()
+  await place("Local checkout").click()
+  await expect(chip(page, "branch")).toHaveText("main")
+  await editor(page).click()
+  await page.keyboard.type("Sort these files")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.created).toEqual([inside])
+})
+
+test("a git repository on no branch still has its branch menu", async ({ page }) => {
+  await open(page, { detached: true })
+  await expect(chip(page, "branch")).toHaveText("No branch")
+  await chip(page, "branch").click()
+  await expect(page.getByRole("menuitemradio", { name: "scope-evidence" })).toBeVisible()
+  await page.getByRole("menuitemradio", { name: "New worktree…" }).click()
+  await expect(chip(page, "branch")).toHaveText("New worktree")
 })
 
 test("the first message makes one worktree, however often it is sent; after a failure the next send uses it", async ({
@@ -982,6 +1381,63 @@ test("the first message makes one worktree, however often it is sent; after a fa
   expect(sent.created).toEqual([made])
 })
 
+for (const ready of [true, false])
+  test(`the first message in a new worktree ${ready ? "goes out as soon as the worktree is ready" : "says at once that the worktree could not be made"}`, async ({
+    page,
+  }) => {
+    const headers = { "access-control-allow-origin": "*" }
+    const made = `${HOME}/vector-worktrees/calm-river`
+    const report = {
+      directory: made,
+      payload: ready
+        ? { type: "worktree.ready", properties: { name: "calm-river", branch: "calm-river" } }
+        : { type: "worktree.failed", properties: { message: "The disk is full" } },
+    }
+    const engine = { reports: false }
+    const sent = await open(
+      page,
+      {},
+      {
+        before: async () => {
+          await page.route(/\/experimental\/worktree(?:\?|$)/, (route) =>
+            route.request().method() === "POST"
+              ? route.fulfill({ json: { name: "calm-river", directory: made }, headers })
+              : route.fallback(),
+          )
+          // What the engine tells every window, whatever screen is open.
+          await page.route(/\/global\/event(?:\?|$)/, (route) =>
+            route.fulfill({
+              headers: { ...headers, "content-type": "text/event-stream" },
+              body: `retry: 200\n\n${engine.reports ? `data: ${JSON.stringify(report)}\n\n` : ": ok\n\n"}`,
+            }),
+          )
+        },
+      },
+    )
+    await chip(page, "branch").click()
+    await page.getByRole("menu").getByRole("menuitemradio", { name: "New worktree…" }).click()
+    await editor(page).click()
+    await page.keyboard.type("Warn when a finding has no evidence")
+    await page.keyboard.press("Enter")
+    await expect(page).toHaveURL(/ses_new/)
+    expect(sent.created).toEqual([made])
+    // Its files are still being written: the message waits.
+    await page.waitForTimeout(1_000)
+    expect(sent.prompts).toEqual([])
+    engine.reports = true
+    if (ready) {
+      await expect.poll(() => sent.prompts.length).toBe(1)
+      expect(new URL(sent.prompts[0]!.url).searchParams.get("directory")).toBe(made)
+      expect(sent.prompts[0]!.body).toContain("Warn when a finding has no evidence")
+      return
+    }
+    await expect(page.getByText("The disk is full").first()).toBeVisible()
+    await expect(page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()).toHaveText(
+      "Warn when a finding has no evidence",
+    )
+    expect(sent.prompts).toEqual([])
+  })
+
 test("a draft moved to another repository during a failed start does not take the worktree that was made", async ({
   page,
 }) => {
@@ -1007,7 +1463,8 @@ test("a draft moved to another repository during a failed start does not take th
   const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
   await expect(button).toHaveAttribute("aria-busy", "true")
   await pills(page).filter({ hasText: "vector-codium" }).click()
-  await expect(chip(page, "branch")).toHaveText("codium")
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(chip(page, "branch")).toHaveText("New worktree")
   // It is the same message, so it is still on its way.
   await expect(button).toBeDisabled()
   gate.resolve()
@@ -1303,6 +1760,57 @@ for (const on of [true, false]) {
     await expect(model).toContainText("Codium Auto")
   })
 }
+
+for (const on of [true, false])
+  test(`${on ? "" : "in today's design, "}a terminal command typed but not sent is still one after a visit to another session and a restart`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1360, height: 860 })
+    const setup = base()
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await seedSignature(page, { on, storage: setup.storage })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    const ran: string[] = []
+    await page.route(/\/session\/[^/]+\/(?:shell|prompt_async)(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      const url = new URL(route.request().url())
+      const body = route.request().postData() ?? ""
+      ran.push(
+        `${url.pathname.split("/").at(-1)} ${["npm publish", "Say hello"].find((words) => body.includes(words))}`,
+      )
+      await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
+    })
+    // Within the window, as the browser's Back does.
+    const go = (path: string) =>
+      page.evaluate((to) => {
+        history.pushState({}, "", to)
+        dispatchEvent(new PopStateEvent("popstate"))
+      }, path)
+    const first = page.url()
+    await box.click()
+    await page.keyboard.type("!npm publish")
+    await expect(box).toHaveText("npm publish")
+    await go(first.replace("ses_warn", "ses_installer"))
+    await expect(page).toHaveURL(/ses_installer/)
+    await expect(page.locator("main").getByText("Shorten Windows installer progress copy").first()).toBeVisible()
+    // The other session's box is a message box.
+    await expect(box).toHaveText("")
+    await box.click()
+    await page.keyboard.type("Say hello")
+    await expect(box).toHaveText("Say hello")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => ran).toEqual(["prompt_async Say hello"])
+    await go(first)
+    await expect(page).toHaveURL(first)
+    await expect(box).toHaveText("npm publish")
+    await page.reload()
+    await expect(box).toHaveText("npm publish")
+    await box.click()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => ran).toEqual(["prompt_async Say hello", "shell npm publish"])
+  })
 
 test("a message waiting for its models is sent once after switching session and back", async ({ page }) => {
   const held = Promise.withResolvers<void>()

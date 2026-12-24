@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 type Keys = keyof typeof en
 
@@ -443,8 +444,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Kun hoved-worktree vises i sidefeltet",
 
   "toast.permissions.autoaccept.on.title": "Aksepterer tillatelser automatisk",
-  "toast.permissions.autoaccept.on.description":
-    "Forespørsler om tillatelse godkjennes automatisk. Endringer i Vector Cloud-kontoer, sensitive nettleserhandlinger, datamaskinbruk og gjentatte verktøykall spør fortsatt.",
+  "toast.permissions.autoaccept.on.description": `Forespørsler om tillatelse godkjennes automatisk. Endringer i Vector Cloud-kontoer, sensitive nettleserhandlinger, ${Hands.NAME} og gjentatte verktøykall spør fortsatt.`,
   "toast.permissions.autoaccept.off.title": "Stoppet automatisk akseptering av tillatelser",
   "toast.permissions.autoaccept.off.description": "Forespørsler om tillatelse vil kreve godkjenning",
   "toast.permissions.mode.failed.title": "Vector kunne ikke endre modusen",
@@ -878,6 +878,7 @@ export const dict = {
     "Kjør en shell-kommando utenfor shell-sandkassen. Tillat alltid lar hver senere kommando som ikke kan kjøres i sandkassen, kjøre utenfor den uten å spørre",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Åpne en terminal utenfor shell-sandkassen. Spør hver gang",
+  "session.permission.read.link": "{{name}} er en lenke til {{target}}",
   "session.permission.unsandboxed.command": "Kommando",
 
   "session.delete.failed.title": "Kunne ikke slette sesjon",

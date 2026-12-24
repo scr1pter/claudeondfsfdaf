@@ -83,14 +83,15 @@ function plan(
     }
   if (name === "fish")
     return { args: [...args, "--init-command", `source ${quoted(path.join(directory, "vector.fish"))}`], env: {} }
-  // PowerShell's own script policy decides whether the file may run. Where it may not, the shell starts without it.
+  // PowerShell's own script policy decides whether the file may run. Where it may not, the shell starts without it, so
+  // the nonce leaves the environment before the file is read.
   if (Shell.ps(shell))
     return {
       args: [
         ...args,
         "-NoExit",
         "-Command",
-        `try { . ${Shell.quote(shell, path.join(directory, "vector.ps1"))} } catch {}`,
+        `& { $nonce = $env:VECTOR_SHELL_NONCE; Remove-Item Env:VECTOR_SHELL_NONCE; try { . ${Shell.quote(shell, path.join(directory, "vector.ps1"))} $nonce } catch {} }`,
       ],
       env: {},
     }

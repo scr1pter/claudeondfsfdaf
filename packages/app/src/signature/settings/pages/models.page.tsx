@@ -32,6 +32,7 @@ import {
   type Role,
 } from "@/features/local/local-model"
 import { useLocalStatus, type LocalStatusReader } from "@/features/local/use-local"
+import { useReach } from "@/features/local/use-reach"
 import { popularProviders, useProviders } from "@/hooks/use-providers"
 import {
   brandProviderName,
@@ -511,29 +512,6 @@ function useFacts() {
   }
 }
 
-/**
- * Whether a model server answered, asked once a visit: the engine reads its model list, as when it was added, and sends
- * no prompt. The page knows a server only by its origin, so a server behind a path or one that wants headers may not
- * answer this and still work: only a server that was found is told, never that one was not.
- */
-function useReach(reader: LocalStatusReader) {
-  const asked = new WeakMap<object, Map<string, Promise<boolean>>>()
-  return (origin: string) => {
-    const client = reader.client()
-    if (!client || reader.guest()) return
-    const known = asked.get(client) ?? new Map<string, Promise<boolean>>()
-    asked.set(client, known)
-    const answer =
-      known.get(origin) ??
-      client.local
-        .probe({ url: origin }, { throwOnError: false })
-        .then((result) => !!result.data?.server)
-        .catch(() => false)
-    known.set(origin, answer)
-    return answer
-  }
-}
-
 function ServerCard(props: { lists: Lists; server: Server; query: string; reach: ReturnType<typeof useReach> }) {
   const ctx = useFrameContext()
   const facts = useFacts()
@@ -717,7 +695,7 @@ function JobMenu(props: {
     onBlur: () => setAhead(undefined),
   })
   const move = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+    if (event.isComposing || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return
     const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("input, button")]
     const at = stops.findIndex((node) => node === document.activeElement)
     event.preventDefault()
@@ -735,6 +713,8 @@ function JobMenu(props: {
       data-vxs-models-menu=""
       aria-label={ctx.t("vxs.settings.models.jobs.choose", { job: props.role.label })}
       onKeyDown={move}
+      // Escape drops the word an input method is still writing; the menu stays.
+      onEscapeKeyDown={(event: KeyboardEvent) => event.isComposing && event.preventDefault()}
     >
       <input
         type="text"
@@ -924,6 +904,11 @@ function ReviewDetail(props: {
 const decodeObject = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
 type ConfigRead = { client: object; data?: Config; failed: boolean }
+/** A save the engine has not answered by then has failed, and the next one of that job may go. */
+const PATIENCE = 20_000
+/** The saves of each job for one engine go one after the other, so it ends with the model picked last. Kept here so that
+    a page opened anew waits for those of the page before. */
+const saving = new WeakMap<object, Map<Role, Promise<unknown>>>()
 type CheckState = { running?: boolean; result?: LocalModelCheck; error?: string }
 
 function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
@@ -958,16 +943,32 @@ function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
   const save = async (role: Role, model: string) => {
     setOpen(undefined)
     const client = props.reader.client()
-    if (!client || (known() && model === (roles()[role] ?? ""))) return
+    if (!client) return
+    const saves = saving.get(client) ?? new Map<Role, Promise<unknown>>()
+    saving.set(client, saves)
+    // Once something was saved here the page may lag behind the engine, so from then on every choice is sent.
+    if (!saves.has(role) && known() && model === (roles()[role] ?? "")) return
     setError("")
-    const saved = await client.global.config
-      .update({ config: rolesPatch({ [role]: model || null }) }, { throwOnError: false })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    if (saved.error) return setError(ctx.t("vxs.settings.models.jobs.error", { error: message(saved.error) }))
+    const sent = Promise.resolve(saves.get(role)).then(() =>
+      client.global.config
+        .update(
+          { config: rolesPatch({ [role]: model || null }) },
+          { throwOnError: false, signal: AbortSignal.timeout(PATIENCE) },
+        )
+        .catch((cause: unknown) => ({ error: cause, data: undefined })),
+    )
+    saves.set(role, sent)
+    const saved = await sent
+    // Also after an error: a save that was given up on may still have reached the engine.
+    void refetch()
+    if (saved.error) {
+      // A newer choice is on its way, and says itself how it went.
+      if (saves.get(role) === sent) setError(ctx.t("vxs.settings.models.jobs.error", { error: message(saved.error) }))
+      return
+    }
     // What a check found was about the model before.
     begin(role)
     setChecks(role, undefined)
-    void refetch()
   }
   const check = async (role: (typeof ROLES)[number], confirmed = false) => {
     const client = props.reader.client()
@@ -1187,7 +1188,7 @@ function ModelsPage() {
           onInput={(event) => setTyped(event.currentTarget.value)}
           onKeyDown={(event) => {
             // Escape clears a search first; the next one closes Settings.
-            if (event.key !== "Escape" || !typed()) return
+            if (event.isComposing || event.key !== "Escape" || !typed()) return
             event.preventDefault()
             clear()
           }}

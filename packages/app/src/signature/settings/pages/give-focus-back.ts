@@ -1,13 +1,13 @@
 import { createEffect, on, type Accessor } from "solid-js"
 
 /**
- * Focuses the control again once it can take the focus, unless the person has moved on. A save disables the control
- * that started it, which drops the focus.
+ * Focuses the control again once it can take the focus, unless the person has moved on by then (`free` is false). A
+ * save disables the control that started it, which drops the focus.
  */
-export function giveFocusBack(target: Element | null) {
+export function giveFocusBack(target: Element | null, free = () => document.activeElement === document.body) {
   if (!(target instanceof HTMLElement)) return
   const give = () => {
-    if (document.activeElement === document.body) target.focus({ preventScroll: true })
+    if (free()) target.focus({ preventScroll: true })
   }
   if (!target.matches(":disabled")) return give()
   const watch = new MutationObserver(() => {

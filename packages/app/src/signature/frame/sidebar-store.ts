@@ -6,7 +6,7 @@ import type { FrameSidebarMode } from "../registry/context"
 export type SidebarMode = FrameSidebarMode
 export type SidebarState = {
   mode: SidebarMode
-  /** Expanded width. SIDEBAR_EXPANDED until a resize; clamped to [SIDEBAR_MIN, SIDEBAR_MAX]. */
+  /** Expanded width. SIDEBAR_EXPANDED until a resize; clamped to [SIDEBAR_MIN, SIDEBAR_MAX]. `drawnSidebarWidth` draws it. */
   width: number
   /** What collapsing goes back to: the board's toggle returns to the last collapsed mode. */
   collapsed: "rail" | "hidden"
@@ -25,6 +25,8 @@ export const SIDEBAR_MIN = 228
 export const SIDEBAR_MAX = 460
 /** What a resize leaves the chat area at least (specs/1-concept.md 5.7). */
 export const SIDEBAR_CHAT_MIN = 420
+/** Below this window width the full sidebar shows as the rail, until it is opened there by hand (7.3). */
+export const SIDEBAR_NARROW = 640
 /** ← and → on the resize handle. */
 export const SIDEBAR_STEP = 16
 /**
@@ -47,6 +49,10 @@ export const defaultSidebarState = (): SidebarState => ({
 export const clampSidebarWidth = (width: number) =>
   Number.isFinite(width) ? Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(width))) : SIDEBAR_EXPANDED
 
+/** The width the full sidebar is drawn with in a window this wide. What is stored stays: a wider window has it again. */
+export const drawnSidebarWidth = (width: number, viewport: number) =>
+  Math.min(clampSidebarWidth(width), Math.max(SIDEBAR_MIN, viewport - SIDEBAR_CHAT_MIN))
+
 /** The column the sidebar takes and the stage's left edge, in px. */
 export function sidebarColumnWidth(state: Pick<SidebarState, "mode" | "width">) {
   if (state.mode === "rail") return SIDEBAR_RAIL
@@ -56,7 +62,10 @@ export function sidebarColumnWidth(state: Pick<SidebarState, "mode" | "width">) 
 
 /** Header row 1 left padding: 20 beside the expanded sidebar, 26 beside the rail, 78 (traffic lights) when hidden. */
 export function headerPaddingLeft(mode: SidebarMode) {
-  return mode === "expanded" ? 20 : mode === "rail" ? 26 : 78
+  if (mode === "expanded") return "20px"
+  // The traffic lights keep their size when the window is zoomed (signature/ui-scale.tsx).
+  const lights = "78px / var(--vxs-lights-zoom, 1)"
+  return mode === "rail" ? `max(20px, calc(${lights} - ${SIDEBAR_RAIL}px))` : `calc(${lights})`
 }
 
 /** ⌘B: expanded goes to the last collapsed mode, rail and hidden go back to expanded. */

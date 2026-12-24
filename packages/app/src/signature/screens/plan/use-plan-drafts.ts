@@ -34,6 +34,13 @@ const copy = (step: SessionPlan.Step): SessionPlan.Step => ({
   substeps: step.substeps.map((item) => ({ ...item })),
 })
 
+/** Whether an edit of this session's plan holds changes that are not saved: the plan without them must not run. */
+export function planUnsaved(session: string | undefined) {
+  const edit = session ? edits[session] : undefined
+  if (!edit) return false
+  return !sameSteps(edit.base.steps, edit.steps) || Object.values(edit.paths).some((path) => !!path?.text.trim())
+}
+
 /**
  * Keeps what waits for the plan true to the plan, wherever it changes: a plan that is gone takes its drafts and
  * comments along, and a new version renumbers the comments and drops those whose step it no longer has.
@@ -43,7 +50,7 @@ export function usePlanTidy(plan: UsePlan) {
   const language = useLanguage()
   createEffect(() => {
     const session = plan.session()?.id
-    if (!session || plan.loading() || plan.failed()) return
+    if (!session || plan.loading() || plan.missing()) return
     const view = plan.view()
     const comments = waiting()
     if (!comments) return
@@ -112,8 +119,10 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
   const steps = () => edit()?.steps ?? []
   // A plan is only edited while it waits. An edit stays open while Vector writes the next version.
   const editing = () => (["ready", "drafting"].includes(plan.view().state) ? edit() : undefined)
+  // While it is being saved the edit stands still: what came after the press would be lost with the closed edit.
   const change = (next: readonly SessionPlan.Step[]) =>
     batch(() => {
+      if (actions.pending()) return
       setEdits(session, "problem", undefined)
       setEdits(session, "steps", [...next])
     })
@@ -183,7 +192,8 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
 
     editing,
     problem: () => edit()?.problem,
-    newer: () => !!edit()?.newer,
+    saving: actions.pending,
+    newer: () => !!edit()?.newer && plan.view().plan?.version !== edit()?.base.version,
     start() {
       const held = plan.view().plan
       if (!held) return
@@ -194,12 +204,14 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
     cancel: close,
     write: (step: string, text: { title?: string; description?: string }) =>
       batch(() => {
+        if (actions.pending()) return
         setEdits(session, "problem", undefined)
         setEdits(session, "steps", (item) => item.id === step, text)
       }),
     move: (from: number, to: number) => change(moveStep(steps(), from, to)),
     remove: (step: string) => change(steps().filter((item) => item.id !== step)),
     add() {
+      if (actions.pending()) return undefined
       if (steps().length >= SessionPlan.LIMITS.steps) {
         setEdits(session, "problem", {
           text: ctx.t("vxs.plan.edit.stepsFull", { count: SessionPlan.LIMITS.steps }),
@@ -233,10 +245,12 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
         close()
         return true
       }
-      if (plan.view().state !== "ready" || plan.view().plan?.version !== held.base.version) {
+      if (plan.view().plan?.version !== held.base.version) {
         setEdits(session, "newer", true)
         return false
       }
+      // Vector is answering, and may still write another version.
+      if (plan.view().state !== "ready") return false
       const result = finishEdit(held.base, held.steps)
       if ("problem" in result) {
         setEdits(session, "problem", {

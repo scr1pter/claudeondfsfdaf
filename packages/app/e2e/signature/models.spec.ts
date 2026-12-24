@@ -18,6 +18,8 @@ type Seed = {
   route?: "session" | "new-session"
   /** The primary agents, shown in the message box as Settings can have them. */
   agents?: unknown[]
+  /** What is left of this month's Codium, from 0 to 1. */
+  left?: number
 }
 
 async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
@@ -33,7 +35,13 @@ async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   await seedSignature(page, {
     on: seed.on,
     settings: seed.agents && { general: { showCustomAgents: true } },
-    storage: { ...scenario.storage, ...sidebar },
+    storage: {
+      ...scenario.storage,
+      ...sidebar,
+      ...(seed.left === undefined
+        ? {}
+        : { "vector.signature.fake.codium.v1": `${seed.left} ${Date.parse("2027-12-01T12:00:00.000Z")}` }),
+    },
   })
   await page.goto(scenario.paths[seed.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -294,6 +302,12 @@ test("flag on: the search finds a model in every section, Enter takes the first,
   expect(await active(picker)).toBe("vector-plan:claude-sonnet-5-5")
   await search.fill("zzzz")
   await expect(picker.locator('[data-slot="empty"]')).toHaveText("No model results")
+  // Nothing is highlighted, so Enter does not leave for "Connect a provider…"; the arrow keys still go there.
+  await expect(picker.locator("[data-active]")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  await expect(search).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(picker.locator("[data-active]")).toHaveText("Connect a provider…")
   // The clear button takes the shortcut's place while something is typed.
   await picker.getByRole("button", { name: "Clear search" }).click()
   await expect(search).toHaveValue("")
@@ -380,9 +394,61 @@ test("flag on: signed in without a plan, See plans stands for Codium and free mo
   await picker.getByRole("button", { name: "Show 2 more" }).click()
   await expect(picker.locator('[data-place="group"]')).toHaveCount(6)
   await expect(picker.locator('[data-place="group"] [data-tone="needs"]')).toHaveCount(3)
+  // Its name keeps the room the tag leaves: such a row says its size in its title and to a screen reader only.
+  const tagged = picker.getByRole("button", { name: /^Juniper Large, .*128k context/ })
+  await expect(tagged).toHaveAttribute("title", /128k context/)
+  await expect(tagged.locator('[data-slot="context"]')).toHaveCount(0)
+  await expect(picker.getByRole("button", { name: /^Harbor Code/ }).locator('[data-slot="context"]')).toHaveText("256k")
   await expect(page.locator('[data-component="free-model-training-notice"]')).toHaveText("May train on your prompts")
 
   await expectPlans(page, () => picker.getByRole("button", { name: "See Codium plans" }).click())
+})
+
+test("flag on: signed out, Sign in starts the sign-in by mouse and by keyboard, and says so when it can't", async ({
+  page,
+}) => {
+  // The desktop's account bridge, which a web build does not have: the first sign-in can't start, the second can.
+  await page.addInitScript(() => {
+    const bridge = { starts: 0 }
+    const signedOut = { authenticated: false, pending: false }
+    const account = {
+      status: async () => signedOut,
+      start: async () => {
+        bridge.starts++
+        if (bridge.starts === 1) throw new Error("The browser did not open.")
+        return { ...signedOut, pending: true }
+      },
+      onChange: () => () => undefined,
+    }
+    Object.assign(window, { bridge })
+    Object.defineProperty(Object.prototype, "vectorAccount", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? account : undefined
+      },
+      set(value) {
+        Object.defineProperty(this, "vectorAccount", { configurable: true, enumerable: true, writable: true, value })
+      },
+    })
+  })
+  await open(page, { account: "keys" })
+  const starts = () => page.evaluate(() => (window as unknown as { bridge: { starts: number } }).bridge.starts)
+  const picker = await openPicker(page)
+  const signIn = picker.getByRole("button", { name: "Sign in to Vector", exact: true })
+  await expect(picker).toContainText("Sign in to Vector to use free models.")
+  await signIn.click()
+  await expect(picker).toHaveCount(0)
+  await expect(page.getByText("Couldn’t start signing in", { exact: true })).toBeVisible()
+  expect(await starts()).toBe(1)
+
+  await openPicker(page)
+  await expect(async () => {
+    await page.keyboard.press("ArrowUp")
+    expect(await active(picker)).toBe("action:sign-in")
+  }).toPass({ intervals: [20] })
+  await page.keyboard.press("Enter")
+  await expect(picker).toHaveCount(0)
+  await expect.poll(starts).toBe(2)
 })
 
 test("flag on: a limit that has been reset is not shown", async ({ page }) => {
@@ -514,6 +580,8 @@ test("flag on: a chat in another repository keeps the message box while the engi
   const before = page.url()
   await page.getByText("Fix Codium P8 CI").first().click()
   await expect(page).not.toHaveURL(before)
+  // While the message box changes chats there is no chip for a moment, and the shortcut opens the picker as a window.
+  await expect(page.locator('[data-chip="project"]')).toHaveText("vector-codium")
   // The shortcut opens the picker at the chip that is on the page, not at one that never got there.
   await page.keyboard.press("Meta+'")
   const picker = pickerOf(page)
@@ -620,6 +688,16 @@ test("flag on: Escape closes the picker first, and the shortcut opens it", async
   await expect(searchOf(picker)).toBeFocused()
 })
 
+test("flag on: an Escape that drops a word an input method is still writing leaves the picker open", async ({
+  page,
+}) => {
+  await open(page)
+  const picker = await openPicker(page)
+  await searchOf(picker).dispatchEvent("keydown", { key: "Escape", isComposing: true })
+  await page.keyboard.type("codium")
+  await expect(searchOf(picker)).toHaveValue("codium")
+})
+
 test("flag on: in Settings, Escape closes the picker and leaves Settings open", async ({ page }) => {
   const app = await setup(page, {
     capabilities: { vectorscopeSettings: true, subagentLimits: true, workDelegation: true },
@@ -666,10 +744,13 @@ for (const width of [228, 460])
   }) => {
     await open(page, {}, { width: 900, height: 620, sidebar: width })
     const picker = await openPicker(page)
+    // It is placed once its height is known, a frame or two after it appears.
+    await expect.poll(async () => (await picker.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(0)
     const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
     expect(at.left).toBeGreaterThanOrEqual(0)
     expect(at.right).toBeLessThanOrEqual(900)
     expect(at.top).toBeGreaterThanOrEqual(0)
+    expect(at.bottom).toBeLessThanOrEqual(620)
     // Nothing lies over it: the sidebar stands higher than a menu does.
     const covered = await picker.evaluate((el, x) => !el.contains(document.elementFromPoint(x + 2, 200)), at.left)
     expect(covered).toBe(false)
@@ -718,6 +799,96 @@ test("flag on: the Codium ring stays beside a local model", async ({ page }) => 
   await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()
 })
 
+for (const { left, colour, title } of [
+  { left: 0.21, colour: "--vxs-text-3", title: "Codium · 21% of this month left · renews Dec 1" },
+  { left: 0.2, colour: "--vxs-needs", title: "Codium · 20% of this month left · renews Dec 1" },
+  { left: 0, colour: "--vxs-failed", title: "Codium · this month’s Codium is used · renews Dec 1" },
+])
+  test(`flag on: at ${left * 100}% left the Codium ring's number has its board colour and its words`, async ({
+    page,
+  }) => {
+    await open(page, {}, { left })
+    const ring = page.locator('[data-chip="ring"]')
+    const label = ring.locator('[data-slot="label"]')
+    await expect(label).toHaveText(`${left * 100}%`)
+    const [shown, wanted] = await label.evaluate((el, name) => {
+      const probe = document.createElement("i")
+      probe.style.color = `var(${name})`
+      el.after(probe)
+      const wanted = getComputedStyle(probe).color
+      probe.remove()
+      return [getComputedStyle(el).color, wanted]
+    }, colour)
+    expect(shown).toBe(wanted)
+    await ring.hover()
+    await expect(page.getByRole("tooltip")).toHaveText(title)
+  })
+
+for (const { repository, speed } of [
+  { repository: undefined, speed: "Normal" },
+  { repository: "customer-portal-frontend-monorepo", speed: "Normal" },
+  { repository: "customer-portal-frontend-monorepo", speed: "Deep research" },
+])
+  test(`flag on: beside a pane in a small window no chip lies over another (${repository ?? "vector"}, ${speed})`, async ({
+    page,
+  }) => {
+    await open(page, {}, { width: 1100 })
+    if (repository) {
+      const directory = models().mock.directory
+      await page.route(/\/project(?:\/current)?(?:\?|$)/, (route) => {
+        if (route.request().resourceType() !== "fetch") return route.fallback()
+        const project = {
+          id: "proj_vector",
+          worktree: directory,
+          vcs: "git",
+          name: repository,
+          time: {},
+          sandboxes: [],
+        }
+        const one = new URL(route.request().url()).pathname.endsWith("/current")
+        return route.fulfill({
+          headers: { "access-control-allow-origin": "*" },
+          json: one ? project : [project],
+        })
+      })
+      await page.reload()
+      await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    }
+    const row = page.locator('[data-component="vxs-chip-row"]')
+    const chips = row.locator('[data-component="vxs-chip"]')
+    await expect(chips).toHaveCount(7)
+    await expect(row.locator('[data-chip="project"]')).toHaveText(repository ?? "vector")
+    if (speed !== "Normal") {
+      await page.locator('[data-action="prompt-execution-mode"]').click()
+      await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
+    }
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect.poll(() => row.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(230)
+    await expect(row).toHaveAttribute("data-tight", "")
+    const apart = async () => {
+      const boxes = await chips.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
+      const end = await row.evaluate((el) => el.getBoundingClientRect().right)
+      boxes.forEach((box, index) => {
+        expect(box.width, `chip ${index}`).toBeGreaterThanOrEqual(24)
+        expect(box.right, `chip ${index}`).toBeLessThanOrEqual((boxes[index + 1]?.left ?? end) + 0.5)
+      })
+    }
+    await apart()
+    // A chevron that shows on hover takes its room from the names.
+    for (const chip of ["model", "mode", "effort", "speed"]) {
+      await page.locator(`[data-chip="${chip}"]`).hover()
+      await expect(page.locator(`[data-chip="${chip}"] [data-slot="chevron"]`)).toBeVisible()
+      await apart()
+    }
+    await expect(page.getByRole("button", { name: `Speed: ${speed}` })).toHaveAttribute("title", `Speed: ${speed}`)
+    // The mode is a dot now. It still says what it is, and still opens its menu.
+    const mode = page.getByRole("button", { name: "Mode: Manual" })
+    await expect(mode).toHaveAttribute("title", "Mode: Manual")
+    await mode.click()
+    await expect(page.getByRole("menu", { name: "Mode" })).toBeVisible()
+    await apart()
+  })
+
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
   await open(page, { account: "free" })
   const row = page.locator('[data-component="vxs-chip-row"]')
@@ -742,8 +913,13 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
     steps.add(drawn.step)
     expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: [] })
   }
-  // The sweep went all the way from whole chips to the glyph alone.
-  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 5])
+  // From whole chips to Speed's dot: in a smaller window the sidebar gives way, and the row keeps its 356 px.
+  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 4])
+  // The glyph alone comes with a pane beside the chat.
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(row).toHaveAttribute("data-step", "5")
+  await expect(label).toHaveCount(0)
 })
 
 // Opening the picker reads the providers again, and that builds the agents' list anew. The agent in use must not count
@@ -828,13 +1004,17 @@ test("flag on: picking the agent in use again keeps it and the person's model", 
 test("flag on: an agent added while the picker is open leaves the picker and the model as they are", async ({
   page,
 }) => {
-  const list = [...agents]
-  await open(page, {}, { agents: list })
+  await open(page, {}, { agents })
   await pickSpecialist(page)
   await openAndRead(page)
   await pickHaiku(page)
   await openAndRead(page)
-  list.push({ name: "third", mode: "primary" })
+  await page.route(/\/agent(?:\?|$)/, (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: [...agents, { name: "third", mode: "primary", permission: [], options: {} }],
+    }),
+  )
   const directory = models().mock.directory
   const read = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/agent"))
   const event = { directory, payload: { type: "server.instance.disposed", properties: { directory } } }

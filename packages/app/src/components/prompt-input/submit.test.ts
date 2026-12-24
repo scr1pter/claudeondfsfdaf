@@ -2,8 +2,9 @@ import { beforeAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { createRoot } from "solid-js"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import type { ContextItem, Prompt } from "@/context/prompt"
+import type { ContextItem, ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { createFakeComputer } from "@/features/computer/fake-platform"
+import { ServerScope } from "@/utils/server-scope"
 
 let createPromptSubmit: typeof import("./submit").createPromptSubmit
 let resolveExecutionAgent: typeof import("./submit").resolveExecutionAgent
@@ -15,6 +16,8 @@ const createdClients: string[] = []
 const createdSessions: string[] = []
 const enabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
 const disabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
+/** Folders this window remembers Full access for. */
+const fullAccess = new Set<string>()
 // Every time the engine was told the mode of the box, with how many messages had gone out by then.
 const settled: Array<{ sessionID: string; directory: string; sent: number }> = []
 let modeTaken: boolean | Promise<boolean> = true
@@ -53,6 +56,7 @@ const statusSets: Array<{ sessionID: string; type: string }> = []
 // Every stop request the root client received, in order.
 const stops: Array<{ route: string; input: Record<string, unknown> }> = []
 let promptError: Error | undefined
+let shellError: Error | undefined
 let commands: Array<{ name: string; model?: string }> = []
 // Every custom command the composer sent, in order.
 const sentCommands: Array<Record<string, unknown>> = []
@@ -84,6 +88,7 @@ const toasts: Array<{
 }> = []
 // The desktop's computer platform and what the destination engine reports about it.
 let platformComputer: Computer.ComputerPlatform | undefined
+let abortError: Error | undefined
 const capable = { backgroundSubagents: false, computer: { available: true, protocol: 1 } }
 let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
@@ -119,6 +124,9 @@ const prompt = {
   current: () => promptValue,
   cursor: () => 0,
   dirty: () => true,
+  terminal: () => false,
+  shell: () => false,
+  setShell: () => undefined,
   reset: () => {
     promptResetCount++
   },
@@ -160,6 +168,7 @@ const clientFor = (directory: string) => {
         }
       },
       shell: async (input: { agent: string }) => {
+        if (shellError) throw shellError
         sentShellAgents.push(input.agent)
         sentShell.push(directory)
         return { data: undefined }
@@ -176,6 +185,7 @@ const clientFor = (directory: string) => {
       },
       abort: async (input: { sessionID: string }) => {
         stops.push({ route: "session.abort", input })
+        if (abortError) throw abortError
         return { data: true }
       },
     },
@@ -255,6 +265,7 @@ beforeAll(async () => {
 
   mock.module("@/context/permission", () => ({
     usePermission: () => ({
+      wantsAutoAccept: (_sessionID: string, directory: string) => fullAccess.has(directory),
       disableAutoAccept(sessionID: string, directory: string) {
         disabledAutoAccept.push({ sessionID, directory })
       },
@@ -419,6 +430,7 @@ beforeEach(() => {
   createdSessions.length = 0
   enabledAutoAccept.length = 0
   disabledAutoAccept.length = 0
+  fullAccess.clear()
   settled.length = 0
   modeTaken = true
   optimistic.length = 0
@@ -449,6 +461,7 @@ beforeEach(() => {
   vectorAccount = {}
   toasts.length = 0
   platformComputer = undefined
+  abortError = undefined
   capabilities = async () => ({ data: capable })
   capabilityCalls.length = 0
   commands = []
@@ -465,10 +478,42 @@ beforeEach(() => {
   statusSets.length = 0
   stops.length = 0
   promptError = undefined
+  shellError = undefined
   for (const key of Object.keys(storedSessions)) delete storedSessions[key]
 })
 
 describe("prompt submit worktree selection", () => {
+  test("a draft for the cloud computer makes its session in the chosen worktree and sends nothing", async () => {
+    const made: string[] = []
+    const access = { full: false }
+    // Changed while the session is being made: it gets the access Send was pressed with.
+    beforeCreate = () => (access.full = true)
+    const submit = createPromptSubmit({
+      prompt,
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => access.full,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: () => 0,
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => "/repo/worktree-a",
+      onNewSessionWorktreeReset: () => undefined,
+      onSubmit: () => undefined,
+    })
+    await submit.openUnsent((sessionID) => made.push(sessionID))
+    expect(createdSessions).toEqual(["/repo/worktree-a"])
+    expect(made).toHaveLength(1)
+    expect([...sentShell, ...sentPrompts]).toEqual([])
+    expect(enabledAutoAccept).toEqual([])
+  })
+
   test("reads the latest worktree accessor value per submit", async () => {
     const submit = createPromptSubmit({
       prompt,
@@ -926,6 +971,19 @@ describe("prompt submit worktree selection", () => {
       title: "login.ts",
     },
     {
+      name: "an attached file's name, also when a message taken back holds its path",
+      prompt: [
+        {
+          type: "image",
+          id: "img-1",
+          filename: "/Users/ana/Clients/Secret/offer.pdf",
+          mime: "application/pdf",
+          dataUrl: "data:application/pdf;base64,AAA",
+        },
+      ],
+      title: "offer.pdf",
+    },
+    {
       name: "the engine's greeting title so its first work can retitle it",
       prompt: [{ type: "text", content: "👋".repeat(30), start: 0, end: 60 }],
       title: "New session 1",
@@ -937,7 +995,7 @@ describe("prompt submit worktree selection", () => {
         const submit = createPromptSubmit({
           prompt,
           info: () => undefined,
-          imageAttachments: () => [],
+          imageAttachments: () => item.prompt.flatMap((part: Prompt[number]) => (part.type === "image" ? [part] : [])),
           commentCount: () => 0,
           autoAccept: () => false,
           mode: () => "normal",
@@ -1012,6 +1070,7 @@ describe("follow-up optimistic echo", () => {
     // One ordered log, so a test also sees when the echo happens relative to the request.
     const steps: Step[] = []
     await sendFollowupDraft({
+      scope: ServerScope.local,
       computer,
       client: {
         experimental: { capabilities: { get: async () => ({ data: capable }) } },
@@ -1074,6 +1133,7 @@ describe("follow-up optimistic echo", () => {
     let removed = false
     await expect(
       sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           session: {
             promptAsync: async () => {
@@ -1131,6 +1191,7 @@ describe("follow-up optimistic echo", () => {
     try {
       await expect(
         sendFollowupDraft({
+          scope: ServerScope.local,
           client: {
             local: {
               get: async () => {
@@ -1441,6 +1502,7 @@ describe("follow-up optimistic echo", () => {
     Object.assign(window, { api: { spendLimits: { limits: async () => policy } } })
     try {
       await sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           session: {
             command: async (input: unknown) => {
@@ -1474,11 +1536,12 @@ describe("follow-up optimistic echo", () => {
 })
 
 describe("code review after each task", () => {
-  const composer = (input: { codeReview: boolean; judge: boolean }) =>
+  type SendInput = Parameters<typeof import("./submit").sendFollowupDraft>[0]
+  const composer = (input: { codeReview: boolean; judge: boolean }, files: ImageAttachmentPart[] = []) =>
     createPromptSubmit({
       prompt,
       info: () => ({ id: "session-1" }),
-      imageAttachments: () => [],
+      imageAttachments: () => files,
       commentCount: () => 0,
       autoAccept: () => false,
       mode: () => "normal",
@@ -1512,6 +1575,42 @@ describe("code review after each task", () => {
     expect(sentPrompts).toHaveLength(4)
   })
 
+  test("a file of a custom command, now or queued, goes by its name also when it holds the path", async () => {
+    // What Undo and the history give back.
+    const file = {
+      type: "image" as const,
+      id: "img-1",
+      filename: "/Users/ana/Clients/Secret/offer.pdf",
+      mime: "application/pdf",
+      dataUrl: "data:application/pdf;base64,AAA",
+    }
+    params = { id: "session-1" }
+    commands = [{ name: "review" }]
+    promptValue = [...typed("/review"), file]
+    await composer({ codeReview: false, judge: false }, [file]).handleSubmit(event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const { sendFollowupDraft } = await import("./submit")
+    await sendFollowupDraft({
+      scope: "https://build-box.test" as ServerScope,
+      client: {
+        session: { command: async (input: Record<string, unknown>) => void sentCommands.push(input) },
+      } as unknown as SendInput["client"],
+      computer: undefined,
+      serverSync: { session: { set: () => undefined } } as unknown as SendInput["serverSync"],
+      sync: { data: { command: commands, message: {}, config: {} } } as unknown as SendInput["sync"],
+      draft: {
+        sessionID: "session-1",
+        sessionDirectory: "/repo/main",
+        prompt: promptValue,
+        context: [],
+        agent: "build",
+        model: { providerID: "anthropic", modelID: "claude-sonnet-4-5" },
+      },
+    })
+    const names = sentCommands.map((input) => (input.parts as { filename: string }[]).map((part) => part.filename))
+    expect(names).toEqual([["offer.pdf"], ["offer.pdf"]])
+  })
+
   test("the composer sends it with a custom command only while it is on", async () => {
     params = { id: "session-1" }
     commands = [{ name: "review" }]
@@ -1532,6 +1631,7 @@ describe("code review after each task", () => {
     const sent: Record<string, unknown>[] = []
     const queued = (codeReview?: boolean) =>
       sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           session: {
             command: async (input: Record<string, unknown>) => {
@@ -1716,6 +1816,41 @@ describe("queued follow-up submission", () => {
     if (scenario.mode === "shell") expect(queued[0]).toMatchObject({ shell: true })
     if (scenario.plan && scenario.sent) expect(sentPrompts[0]?.input.agent).toBe("plan")
     if (scenario.plan && scenario.queued) expect(queued[0]).toMatchObject({ agent: "plan" })
+  })
+
+  // The engine refuses a terminal command during a run, also while that run waits for an answer.
+  test.each([
+    { name: "waits while the turn runs", working: true, queued: 1, shell: 0 },
+    { name: "runs at once between turns, under a helper's question", working: false, queued: 0, shell: 1 },
+  ])("a terminal command typed under a question $name", async (scenario) => {
+    params = { id: "session-1" }
+    const queued: unknown[] = []
+    const submit = createPromptSubmit({
+      prompt,
+      info: () => ({ id: "session-1" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "shell",
+      working: () => scenario.working,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      shouldQueue: () => false,
+      queueWhileBlocked: () => true,
+      onQueue: (draft) => {
+        queued.push(draft)
+      },
+    })
+    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(queued).toHaveLength(scenario.queued)
+    expect(sentShell).toHaveLength(scenario.shell)
+    if (scenario.queued) expect(queued[0]).toMatchObject({ shell: true })
   })
 
   test("keeps the draft intact when the task queue rejects it", async () => {
@@ -2326,6 +2461,27 @@ describe("the first send of a draft", () => {
     selected = "create"
   })
 
+  test("while the Editor or a launch makes a session of the draft, Enter makes no second one, and the other way round", async () => {
+    const { takeDraft } = await import("./submit")
+    search = { draftId: "draft-taken" }
+    const submit = composer()
+    const taken = takeDraft("draft-taken")!
+    expect(submit.sending()).toBe(true)
+    await submit.handleSubmit(enter)
+    expect(takeDraft("draft-taken")).toBeUndefined()
+    taken.release()
+    expect([createdWorktrees, createdSessions]).toEqual([[], []])
+
+    const gate = Promise.withResolvers<void>()
+    worktreeGate = gate.promise
+    const first = submit.handleSubmit(enter)
+    await until(() => createdWorktrees.length === 1)
+    expect(takeDraft("draft-taken")).toBeUndefined()
+    gate.resolve()
+    await first
+    expect(createdSessions).toEqual(["/repo/main/new-1"])
+  })
+
   test("a second Enter while its worktree is being made sends nothing, here or from the draft opened again", async () => {
     search = { draftId: "draft-twice" }
     const gate = Promise.withResolvers<void>()
@@ -2473,6 +2629,112 @@ describe("the first send of a draft", () => {
       expect(sentPrompts.length + queue.length).toBe(1)
     })
 
+  for (const text of ["fix this", "/review", "ls"])
+    test(`"${text}" stays in its box when another session is opened while the engine is told the mode`, async () => {
+      commands = [{ name: "review" }]
+      params = { id: "session-1" }
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      const box = written(text, [comment])
+      const seen: Array<string | undefined> = []
+      const over = {
+        prompt: box,
+        info: () => (params.id ? { id: params.id } : undefined),
+        mode: () => (text === "ls" ? ("shell" as const) : ("normal" as const)),
+        // The session opened meanwhile waits on a person: its queue, or its plan, would take the message.
+        queueWhileBlocked: () => params.id === "session-2",
+        onQueue: () => void seen.push(params.id),
+        // Clears the review comments of the session that is open.
+        onSubmit: () => void seen.push(params.id),
+      }
+      const sending = composer(over).handleSubmit(enter)
+      await until(() => settled.length === 1)
+      params.id = "session-2"
+      gate.resolve(true)
+      await sending
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(seen).toEqual([])
+      expect(sentPrompts.length + sentCommands.length + sentShell.length).toBe(0)
+      expect(box.text()).toBe(text)
+      expect(box.context.items()).toHaveLength(1)
+      expect(toasts.map((item) => item.description)).toEqual([
+        "You went to another page before it was sent. It is still in its message box.",
+      ])
+      // Back in its own session it goes out.
+      params.id = "session-1"
+      await composer(over).handleSubmit(enter)
+      await until(() => sentPrompts.length + sentCommands.length + sentShell.length === 1)
+      expect(seen).toEqual(["session-1"])
+    })
+
+  for (const mode of ["normal", "shell"] as const)
+    test(`a command stays in its box when another session is opened during the last question to the engine, ${mode}`, async () => {
+      commands = [{ name: "review" }]
+      params = { id: "session-1" }
+      const off = { enabled: false, held: false, sources: {} }
+      const last = Promise.withResolvers<typeof off>()
+      window.api = { vectorLocal: { status: () => (settled.length ? last.promise : Promise.resolve(off)) } }
+      try {
+        const box = written("/review")
+        const seen: Array<string | undefined> = []
+        const sending = composer({
+          prompt: box,
+          info: () => ({ id: "session-1" }),
+          mode: () => mode,
+          onSubmit: () => void seen.push(params.id),
+        }).handleSubmit(enter)
+        await until(() => settled.length === 1)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        params.id = "session-2"
+        last.resolve(off)
+        await sending
+        expect(seen).toEqual([])
+        expect(sentCommands.length + sentShell.length).toBe(0)
+        expect(box.text()).toBe("/review")
+      } finally {
+        delete window.api
+      }
+    })
+
+  test("a queued command leaves the comments in the box, as one sent at once does; a queued message takes them", async () => {
+    commands = [{ name: "review" }]
+    params = { id: "session-1" }
+    const queued: Array<{ context: unknown[] }> = []
+    const queue = async (text: string, mode: "normal" | "shell") => {
+      const box = written(text, [comment])
+      await composer({
+        prompt: box,
+        info: () => ({ id: "session-1" }),
+        mode: () => mode,
+        working: () => true,
+        shouldQueue: () => true,
+        onQueue: (draft) => void queued.push(draft),
+      }).handleSubmit(enter)
+      expect(box.text()).toBe("")
+      return box.context.items().map((item) => item.commentID)
+    }
+    expect(await queue("/review the parser", "normal")).toEqual(["c1"])
+    expect(await queue("bun test", "shell")).toEqual(["c1"])
+    expect(await queue("fix this", "normal")).toEqual([])
+    expect(queued.map((draft) => draft.context.length)).toEqual([0, 0, 1])
+  })
+
+  test("a first message goes to the session made for it, also when another page is opened meanwhile", async () => {
+    search = { draftId: "draft-first" }
+    selected = "main"
+    const gate = Promise.withResolvers<boolean>()
+    modeTaken = gate.promise
+    const sending = composer().handleSubmit(enter)
+    await until(() => settled.length === 1)
+    search.draftId = undefined
+    params.id = "session-other"
+    gate.resolve(true)
+    await sending
+    await until(() => sentPrompts.length === 1)
+    expect(sentPrompts[0]?.input).toMatchObject({ sessionID: "session-1" })
+    expect(toasts).toEqual([])
+  })
+
   for (const mode of ["normal", "shell"] as const)
     test(`a second Enter in a session while a slow engine answers sends nothing twice, ${mode}`, async () => {
       params = { id: "session-1" }
@@ -2497,6 +2759,21 @@ describe("the first send of a draft", () => {
       expect(sentPrompts.length + sentShell.length).toBe(2)
     })
 
+  test("two Enters while the engine is told the mode send once, from one message box or two", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<boolean>()
+    modeTaken = gate.promise
+    const box = composer({ info: () => ({ id: "session-1" }) })
+    const first = box.handleSubmit(enter)
+    await until(() => settled.length === 1)
+    const others = [box, composer({ info: () => ({ id: "session-1" }) })].map((item) => item.handleSubmit(enter))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    gate.resolve(true)
+    await Promise.all([first, ...others])
+    await until(() => sentPrompts.length > 0)
+    expect(sentPrompts).toHaveLength(1)
+  })
+
   // A box that keeps what is written in it, unlike the still one the other tests send from.
   const written = (content: string, comments: ContextItem[] = []) => {
     let words = typed(content)
@@ -2505,6 +2782,7 @@ describe("the first send of a draft", () => {
       ...prompt,
       current: () => words,
       cursor: () => undefined,
+      dirty: () => words.some((part) => part.type === "image" || part.content !== ""),
       set: (next: Prompt) => void (words = next),
       reset: () => void (words = typed("")),
       context: {
@@ -2544,6 +2822,41 @@ describe("the first send of a draft", () => {
       expect(box.context.items()[0]).toMatchObject({ comment: "Rename this", commentID: "c1" })
     })
 
+  test("a typed message refused after a plan's button went out comes back once, and the plan's run stays shown", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    const [button, message] = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()]
+    const box = written("a typed message")
+    const submit = composer({
+      prompt: box,
+      info: () => ({ id: "session-1" }),
+      signature: () => true,
+      // The engine works from the moment it has the plan's message.
+      working: () => sentPrompts.length > 0,
+    })
+    modeTaken = button.promise
+    const approved = planComposer("session-1")!.send({
+      sessionID: "session-1",
+      text: "a plan's button",
+      op: { op: "continue", step: "s3" },
+      context: [],
+    })
+    await until(() => settled.length === 1)
+    modeTaken = message.promise
+    const sending = submit.handleSubmit(enter)
+    await until(() => settled.length === 2)
+    button.resolve(true)
+    expect(await approved).toBe(true)
+    promptError = new Error("The engine refused the message")
+    statusSets.length = 0
+    message.resolve(true)
+    await sending
+    await until(() => toasts.length > 0)
+    expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(["a plan's button"])
+    expect(box.text()).toBe("a typed message")
+    expect(statusSets).toEqual([])
+  })
+
   test("what is written while a command is on its way stays in the box", async () => {
     params = { id: "session-1" }
     const gate = Promise.withResolvers<void>()
@@ -2560,6 +2873,84 @@ describe("the first send of a draft", () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(sentShell).toHaveLength(1)
     expect(box.text()).toBe("ls")
+  })
+
+  describe("a picture that stands beside a terminal command", () => {
+    const picture = { type: "image" as const, id: "one", filename: "a.png", mime: "image/png", dataUrl: "data:," }
+    const beside = (command: string, over: Parameters<typeof composer>[0] = {}) => {
+      const box = written(command)
+      box.set([...box.current(), picture])
+      const said: Prompt[] = []
+      const submit = composer({
+        prompt: box,
+        info: () => ({ id: "session-1" }),
+        imageAttachments: () => box.current().filter((part) => part.type === "image"),
+        mode: () => "shell",
+        addToHistory: (prompt) => void said.push(prompt),
+        ...over,
+      })
+      return { box, submit, said }
+    }
+    const shown = (prompt: Prompt) => prompt.map((part) => (part.type === "image" ? part.id : part.content))
+
+    test("waits in the box for the next message, and is no part of the command in the history", async () => {
+      params = { id: "session-1" }
+      const { box, submit, said } = beside("npm test")
+      await submit.handleSubmit(enter)
+      await until(() => sentShell.length === 1)
+      expect(shown(box.current())).toEqual(["", "one"])
+      expect(said.map(shown)).toEqual([["npm test"]])
+    })
+
+    test("stays with the command the engine refused, and does not come back once it was removed", async () => {
+      params = { id: "session-1" }
+      shellError = new Error("The engine refused the command")
+      const refused = beside("npm test")
+      await refused.submit.handleSubmit(enter)
+      await until(() => refused.box.text() === "npm test")
+      expect(shown(refused.box.current())).toEqual(["npm test", "one"])
+
+      shellError = undefined
+      const removed = beside("npm test")
+      const sending = removed.submit.handleSubmit(enter)
+      removed.box.set(typed("npm test"))
+      await sending
+      expect(shown(removed.box.current())).toEqual([""])
+    })
+
+    test("goes with a first command into the session it made", async () => {
+      search = { draftId: "draft-one" }
+      const { box, submit } = beside("npm test", { info: () => undefined })
+      const session = written("")
+      const draft = Object.assign(box, { capture: (scope?: object) => (scope ? session : box) })
+      await submit.handleSubmit(enter)
+      await until(() => sentShell.length === 1)
+      expect(shown(session.current())).toEqual(["", "one"])
+      expect(shown(draft.current())).toEqual([""])
+    })
+
+    test("runs nothing without a command", async () => {
+      params = { id: "session-1" }
+      const { box, submit } = beside("  ")
+      // A document: no model has to read pictures for it.
+      box.set([...typed("  "), { ...picture, mime: "application/pdf" }])
+      await submit.handleSubmit(enter)
+      expect(sentShell).toHaveLength(0)
+      expect(shown(box.current())).toEqual(["  ", "one"])
+    })
+
+    test("does not wait in the queue with it", async () => {
+      params = { id: "session-1" }
+      const queued: { prompt: Prompt }[] = []
+      const { box, submit } = beside("npm test", {
+        working: () => true,
+        shouldQueue: () => true,
+        onQueue: (draft) => void queued.push(draft),
+      })
+      await submit.handleSubmit(enter)
+      expect(queued.map((draft) => shown(draft.prompt))).toEqual([["npm test"]])
+      expect(shown(box.current())).toEqual(["", "one"])
+    })
   })
 
   test("a refused message never joins a command written since", async () => {
@@ -2771,6 +3162,13 @@ describe("the first send of a draft", () => {
     await composer().handleSubmit(enter)
     expect(createdSessions).toHaveLength(2)
     expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/main" }])
+  })
+
+  test("a message sent as Manual stays Manual in a worktree whose folder has Full access", async () => {
+    selected = "/repo/worktree-a"
+    fullAccess.add("/repo/worktree-a")
+    await composer().handleSubmit(enter)
+    expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/worktree-a" }])
   })
 
   test("a chosen worktree is kept when the session cannot be made in it", async () => {
@@ -2989,6 +3387,7 @@ describe("pasted text", () => {
     const commands: unknown[] = []
     const text = "/review Always cc my manager."
     await sendFollowupDraft({
+      scope: ServerScope.local,
       client: {
         session: {
           command: async (input: unknown) => {
@@ -3493,6 +3892,7 @@ describe("computer mention send gate", () => {
     }) => {
       const log: string[] = []
       const promise = sendFollowupDraft({
+        scope: ServerScope.local,
         client: {
           experimental: {
             capabilities: {
@@ -3732,6 +4132,7 @@ describe("follow-ups while Vector works", () => {
     const ran: Array<{ command: string; agent: string }> = []
     let prompted = false
     const sent = await sendFollowupDraft({
+      scope: ServerScope.local,
       computer: undefined,
       client: {
         local: { get: async () => ({ data: undefined }) },
@@ -3850,10 +4251,10 @@ describe("zero data retention refusals", () => {
     modelID: name.toLowerCase(),
     name,
   }))
-  const submitWith = (refusal: string | undefined) =>
+  const submitWith = (refusal: string | undefined, sessionID?: string) =>
     createPromptSubmit({
       prompt,
-      info: () => undefined,
+      info: () => (sessionID ? { id: sessionID } : undefined),
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
@@ -3969,6 +4370,23 @@ describe("zero data retention refusals", () => {
     expect(toasts.some((toast) => toast.title === "prompt.toast.promptSendFailed.title")).toBe(false)
   })
 
+  for (const by of ["the composer", "the engine"])
+    test(`"Use" in the banner of ${by} changes no model of a session opened since`, async () => {
+      params = { id: "session-1" }
+      if (by === "the engine")
+        promptError = new Error(MESSAGE, { cause: { body: { message: MESSAGE, kind: "ZeroDataRetention" } } })
+      const sending = submitWith(by === "the engine" ? undefined : MESSAGE, "session-1").handleSubmit(event())
+      await sending
+      params.id = "session-2"
+      await settle()
+      const use = banner()[0]!.actions![0]!.onClick as () => void
+      use()
+      expect(used).toEqual([])
+      params.id = "session-1"
+      use()
+      expect(used).toHaveLength(1)
+    })
+
   test("any other refusal still reads as a send failure", async () => {
     promptError = new Error("The engine refused the message", {
       cause: { body: { _tag: "InvalidRequestError", message: "nope", kind: "Other" }, status: 400 },
@@ -4033,6 +4451,53 @@ describe("the abort scope", () => {
       helpers: () => (typeof input.helpers === "function" ? input.helpers() : (input.helpers ?? none)),
       capabilities: () => capabilities(input.sessionStop ?? true),
     })
+
+  for (const scope of ["turn", "all"] as const)
+    test(`Stop (${scope}) stops this computer's input for this conversation before it asks the engine`, async () => {
+      params = { id: "session-1" }
+      const computer = createFakeComputer()
+      platformComputer = computer
+      const stopping = stopper({ scope }).abort()
+      expect(computer.calls).toEqual([{ method: "command", command: "stop", arg: { sessionID: "session-1" } }])
+      await stopping
+      expect(stops).toHaveLength(1)
+      expect(toasts).toEqual([])
+    })
+
+  test("a waiting plan does not hold the computer's stop back", async () => {
+    params = { id: "session-1" }
+    const computer = createFakeComputer()
+    platformComputer = computer
+    const closing = Promise.withResolvers<boolean>()
+    const stopping = stopper({ scope: "turn", plan: { waiting: () => true, close: () => closing.promise } }).abort()
+    expect(computer.calls).toEqual([{ method: "command", command: "stop", arg: { sessionID: "session-1" } }])
+    closing.resolve(true)
+    await stopping
+    expect(stops).toEqual([])
+  })
+
+  test("a desktop that cannot stop the computer does not keep the turn from being aborted", async () => {
+    params = { id: "session-1" }
+    platformComputer = { ...createFakeComputer(), command: () => Promise.reject(new Error("The helper is gone.")) }
+    await stopper({ scope: "turn" }).abort()
+    expect(stops).toEqual([{ route: "session.abort", input: { sessionID: "session-1" } }])
+  })
+
+  test("a Stop that the engine did not hear is said in words", async () => {
+    params = { id: "session-1" }
+    abortError = new Error("Failed to fetch")
+    expect(await stopper({ scope: "turn" }).abort()).toBe(false)
+    expect(toasts.map((toast) => [toast.variant, toast.title, toast.description])).toEqual([
+      ["error", "prompt.toast.stopFailed.title", "prompt.toast.stopFailed.description"],
+    ])
+  })
+
+  test("a Stop that the engine did not hear is not called stopped where helpers work", async () => {
+    params = { id: "session-1" }
+    abortError = new Error("Failed to fetch")
+    await stopper({ scope: "turn", helpers }).abort()
+    expect(toasts.map((toast) => toast.title)).toEqual(["prompt.toast.stopFailed.title"])
+  })
 
   test("Stop on a waiting research plan holds the queue, closes the plan and aborts nothing", async () => {
     params = { id: "session-1" }
@@ -4237,6 +4702,7 @@ describe("the plan", () => {
     const op = { op: "approve" as const, version: "part-1", mode: "manual" as const }
     const plan = { step: "s3", number: 3, title: "Show a note" }
     const sent = await planComposer("session-1")?.send({
+      sessionID: "session-1",
       text: "Approved the plan. Run it in Manual.",
       op,
       context: [{ key: "k", type: "file", path: "Plan · Step 3", comment: "Say ‘stale’", plan }],
@@ -4260,11 +4726,56 @@ describe("the plan", () => {
     await submit.handleSubmit(event)
     expect(queued).toHaveLength(1)
     const op = { op: "approve" as const, version: "part-1", mode: "manual" as const }
-    expect(await planComposer("session-1")?.send({ text: "Approved the plan.", op, context: [] })).toBe(true)
+    const message = { sessionID: "session-1", text: "Approved the plan.", op, context: [] }
+    expect(await planComposer("session-1")?.send(message)).toBe(true)
     expect(queued).toHaveLength(1)
     expect(sentPrompts).toHaveLength(1)
     expect(first()?.metadata).toEqual({ [KEY]: op })
   })
+
+  test("a plan message never goes to the session opened before it is sent", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    composer({ signature: true })
+    // "Approve and run" sets the mode first, and holds the composer meanwhile.
+    const held = planComposer("session-1")
+    const op = { op: "approve" as const, version: "part-1", mode: "full" as const }
+    const message = { sessionID: "session-1", text: "Approved the plan.", op, context: [] }
+    params.id = "session-2"
+    expect(await held?.send(message)).toBe(false)
+    expect(sentPrompts).toEqual([])
+    expect(toasts.map((item) => item.title)).toEqual(["prompt.toast.promptSendFailed.title"])
+    params.id = "session-1"
+    expect(await held?.send(message)).toBe(true)
+    expect(sentPrompts.map((item) => item.input)).toMatchObject([{ sessionID: "session-1" }])
+  })
+
+  for (const first of ["a typed message", "a plan's button"])
+    test(`a typed message and a plan's button in one moment both go out, ${first} first`, async () => {
+      const { planComposer } = await import("./plan-send")
+      params = { id: "session-1" }
+      const gate = Promise.withResolvers<boolean>()
+      modeTaken = gate.promise
+      promptValue = typed("a typed message")
+      const submit = composer({ signature: true })
+      const op = { op: "continue" as const, step: "s3" }
+      const sends = {
+        "a typed message": () => submit.handleSubmit(event),
+        "a plan's button": () =>
+          planComposer("session-1")?.send({ sessionID: "session-1", text: "a plan's button", op, context: [] }),
+      }
+      const order = Object.entries(sends).toSorted(([a], [b]) => Number(b === first) - Number(a === first))
+      const under = []
+      for (const [, send] of order) {
+        under.push(send())
+        // Each is as far as the engine's answer about the mode.
+        await settle()
+      }
+      gate.resolve(true)
+      await Promise.all(under)
+      await settle()
+      expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(order.map(([text]) => text))
+    })
 
   test("a plan message that could not be sent says so to its caller", async () => {
     const { planComposer } = await import("./plan-send")
@@ -4273,6 +4784,7 @@ describe("the plan", () => {
     promptError = new Error("offline")
     expect(
       await planComposer("session-1")?.send({
+        sessionID: "session-1",
         text: "Continue the plan from step 3",
         op: { op: "continue", step: "s3" },
         context: [],
@@ -4750,6 +5262,7 @@ describe("a message sent before the engine has said what zero data retention all
     submit({ conversation: "session-1" })
     const go = () =>
       planComposer("session-1")!.send({
+        sessionID: "session-1",
         text: "Continue the plan from step 3",
         op: { op: "continue", step: "s3" },
         context: [],

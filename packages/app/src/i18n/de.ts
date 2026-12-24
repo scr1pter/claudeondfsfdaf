@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -419,8 +420,7 @@ export const dict = {
   "toast.workspace.disabled.title": "Arbeitsbereiche deaktiviert",
   "toast.workspace.disabled.description": "Nur der Haupt-Worktree wird in der Seitenleiste angezeigt",
   "toast.permissions.autoaccept.on.title": "Berechtigungen werden automatisch akzeptiert",
-  "toast.permissions.autoaccept.on.description":
-    "Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, Computersteuerung und wiederholte Tool-Aufrufe fragen weiterhin nach.",
+  "toast.permissions.autoaccept.on.description": `Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, ${Hands.NAME} und wiederholte Tool-Aufrufe fragen weiterhin nach.`,
   "toast.permissions.autoaccept.off.title": "Automatische Akzeptanz von Berechtigungen gestoppt",
   "toast.permissions.autoaccept.off.description": "Berechtigungsanfragen erfordern eine Genehmigung",
   "toast.permissions.mode.failed.title": "Vector konnte den Modus nicht ändern",
@@ -824,6 +824,7 @@ export const dict = {
     "Einen Shell-Befehl außerhalb der Shell-Sandbox ausführen. Immer erlauben lässt jeden späteren Befehl, der nicht in der Sandbox laufen kann, ohne Nachfrage außerhalb laufen",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Ein Terminal außerhalb der Shell-Sandbox öffnen. Fragt jedes Mal",
+  "session.permission.read.link": "{{name}} ist eine Verknüpfung zu {{target}}",
   "session.permission.unsandboxed.command": "Befehl",
   "session.delete.failed.title": "Sitzung konnte nicht gelöscht werden",
   "session.delete.title": "Sitzung löschen",

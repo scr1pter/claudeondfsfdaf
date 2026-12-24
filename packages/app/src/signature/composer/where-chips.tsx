@@ -38,9 +38,10 @@ import { isLoopbackServerUrl, serverName, ServerConnection, useServer } from "@/
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
-import { type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
+import { showToast } from "@/utils/toast"
 import { ChipMenuRadioItem } from "./chip-menu"
+import type { CloudPlace } from "./cloud-place"
 import { homePath } from "./home-path"
 import { useChipRow } from "./chip-row"
 
@@ -99,34 +100,51 @@ export function useHostName() {
   }
 }
 
+/** Each server's own home folder, which its paths leave out; without a server, the one this page is on. */
+export function useHomes() {
+  const global = useGlobal()
+  const server = useServer()
+  const serverSync = useServerSync()
+  return (key?: string) => {
+    const conn = key ? server.list.find((entry) => ServerConnection.key(entry) === key) : undefined
+    return (conn ? global.ensureServerCtx(conn).sync : serverSync()).data.path.home
+  }
+}
+
 /** The host this composer runs on. Its menu names it and, in a session, offers the move to a cloud computer. */
 export function HostChip(props: {
-  /** Left out where there is no session to move (a new session). */
-  computer?: HostedComputer
-  runOnCloud?(): void
+  /** Left out where the cloud computer is not offered (an agent's own session). */
+  cloud?: CloudPlace
+  /** A conversation, which a job can also be started from under the rows. */
+  session?: boolean
 }) {
   const language = useLanguage()
   const serverSDK = useServerSDK()
   const hostName = useHostName()
   const global = useGlobal()
   const host = createMemo(() => hostName(serverSDK().server))
+  const chosen = () => props.cloud?.chosen() === true
+  const label = () => (chosen() ? language.t("vxs.composer.host.cloud") : host().label)
   const online = () => global.servers.health[ServerConnection.key(serverSDK().server)]?.healthy !== false
   return (
     <VxsMenu placement="top-start" modal={false}>
-      <VxsTooltip label={host().label} placement="top">
+      <VxsTooltip label={label()} placement="top">
         <VxsMenuTrigger
           type="button"
           data-component="vxs-chip"
           data-kind="blend"
           data-chip="host"
           data-action="prompt-host"
-          aria-label={host().label}
+          aria-label={label()}
         >
-          <HostGlyph cloud={!host().local} />
+          <HostGlyph cloud={chosen() || !host().local} />
         </VxsMenuTrigger>
       </VxsTooltip>
       <VxsMenuContent data-vxs-chips="host" width={240} label={language.t("vxs.composer.host.menu")}>
-        <VxsMenuRadioGroup value="current">
+        <VxsMenuRadioGroup
+          value={chosen() ? "cloud" : "current"}
+          onChange={(value) => props.cloud?.choose(value === "cloud")}
+        >
           <VxsMenuHeading>{language.t("vxs.composer.host.heading")}</VxsMenuHeading>
           <ChipMenuRadioItem
             value="current"
@@ -136,20 +154,57 @@ export function HostChip(props: {
           >
             {host().label}
           </ChipMenuRadioItem>
+          <Show when={props.cloud?.shown()}>
+            <ChipMenuRadioItem
+              value="cloud"
+              plain
+              icon={<HostGlyph cloud />}
+              meta={props.cloud?.blocked() ? undefined : language.t("vxs.composer.host.ready")}
+              disabled={!!props.cloud?.blocked()}
+            >
+              {language.t("vxs.composer.host.cloud")}
+            </ChipMenuRadioItem>
+            <Show when={props.cloud?.blocked()}>{(note) => <p data-slot="note">{note()}</p>}</Show>
+          </Show>
         </VxsMenuRadioGroup>
-        <Show when={props.computer?.shown()}>
+        <Show when={props.session && props.cloud?.shown()}>
           <VxsMenuSeparator />
-          <VxsMenuItem onSelect={() => props.runOnCloud?.()}>{language.t("vxs.composer.host.move")}</VxsMenuItem>
+          <VxsMenuItem onSelect={() => props.cloud?.choose(true)}>{language.t("vxs.composer.host.move")}</VxsMenuItem>
         </Show>
       </VxsMenuContent>
     </VxsMenu>
   )
 }
 
+/** "Reveal in Finder" for a repository on this computer: another one's folder, or a WSL distro's, is not in it. */
+export function RevealRow(props: { path: string }) {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const serverSDK = useServerSDK()
+  return (
+    <Show when={ServerConnection.local(serverSDK().server) ? platform.openPath : undefined}>
+      {(open) => (
+        <VxsMenuItem
+          onSelect={() =>
+            void open()(props.path).catch((error: unknown) =>
+              showToast({
+                variant: "error",
+                title: language.t("common.requestFailed"),
+                description: error instanceof Error ? error.message : String(error),
+              }),
+            )
+          }
+        >
+          {language.t(`vxs.composer.project.reveal.${platform.os ?? "macos"}`)}
+        </VxsMenuItem>
+      )}
+    </Show>
+  )
+}
+
 /** A session's project: its name, with the path and what can be done with the folder in the menu. */
 export function ProjectChip() {
   const language = useLanguage()
-  const platform = usePlatform()
   const sdk = useSDK()
   const sync = useSync()
   const serverSync = useServerSync()
@@ -188,13 +243,7 @@ export function ProjectChip() {
           <span data-slot="path">{path()}</span>
         </div>
         <VxsMenuSeparator />
-        <Show when={platform.openPath}>
-          {(open) => (
-            <VxsMenuItem onSelect={() => void open()(root())}>
-              {language.t(`vxs.composer.project.reveal.${platform.os ?? "macos"}`)}
-            </VxsMenuItem>
-          )}
-        </Show>
+        <RevealRow path={root()} />
         <VxsMenuItem onSelect={() => void navigator.clipboard.writeText(root())}>
           {language.t("vxs.composer.project.copy")}
         </VxsMenuItem>
@@ -215,7 +264,7 @@ export function ProjectPickerChip(props: {
   const language = useLanguage()
   const server = useServer()
   const serverSDK = useServerSDK()
-  const serverSync = useServerSync()
+  const home = useHomes()
   const row = useChipRow()
   const hostName = useHostName()
   const name = createMemo(() => {
@@ -359,7 +408,7 @@ export function ProjectPickerChip(props: {
                       onClick={() => props.controller.select(project)}
                     >
                       <span data-slot="name">{displayName(project)}</span>
-                      <span data-slot="path">{homePath(project.worktree, serverSync().data.path.home)}</span>
+                      <span data-slot="path">{homePath(project.worktree, home(project.server?.key))}</span>
                       <Show when={props.controller.selected() === project}>
                         <span data-slot="check" aria-hidden="true">
                           <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
@@ -438,16 +487,19 @@ export type StartFrom = {
 
 /** The rows both the branch chip's menu and the project picker show: the branches, then the folder to work in. */
 function startRows(props: { branch: string; start?: StartFrom }) {
-  const branches = () => {
-    const list = props.start?.branches ?? []
-    return list.some((item) => item.name === props.branch) ? list : [{ name: props.branch }, ...list]
-  }
+  // By name and with the current one first, so its row is the same one in the same place, and keeps the focus, when the
+  // list arrives after the menu has opened.
+  const branches = () => [
+    props.branch,
+    ...(props.start?.branches ?? []).map((item) => item.name).filter((name) => name !== props.branch),
+  ]
+  const disabled = (name: string) => props.start?.branches?.find((item) => item.name === name)?.disabled
   const places = () => props.start?.worktrees ?? []
   const place = () => {
     const value = props.start?.value ?? "main"
     return value === "create" || places().includes(value) ? value : "main"
   }
-  return { branches, places, place }
+  return { branches, disabled, places, place }
 }
 
 /** A new session's branch. The chip shows only while the whole row fits with it (FRAME 8.4). */
@@ -455,7 +507,9 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
   const language = useLanguage()
   const row = useChipRow()
   const rows = startRows(props)
-  createEffect(() => row?.setWhere("branch", props.branch))
+  // A new worktree is not on the branch it starts from, so the chip names the choice.
+  const label = () => (rows.place() === "create" ? language.t("vxs.composer.branch.new") : props.branch)
+  createEffect(() => row?.setWhere("branch", label()))
   onCleanup(() => row?.setWhere("branch", undefined))
   return (
     <Show when={row?.fit().branch ?? true}>
@@ -471,7 +525,7 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
             <span data-slot="glyph" aria-hidden="true">
               <BranchGlyph size={12} />
             </span>
-            <span data-slot="label">{props.branch}</span>
+            <span data-slot="label">{label()}</span>
             <Chevron />
           </VxsMenuTrigger>
         </VxsTooltip>
@@ -483,9 +537,9 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
           >
             <VxsMenuHeading>{language.t("vxs.composer.branch.heading")}</VxsMenuHeading>
             <For each={rows.branches()}>
-              {(item) => (
-                <ChipMenuRadioItem value={item.name} disabled={item.disabled} data-row="mono">
-                  {item.name}
+              {(name) => (
+                <ChipMenuRadioItem value={name} disabled={rows.disabled(name)} data-row="mono">
+                  {name}
                 </ChipMenuRadioItem>
               )}
             </For>
@@ -563,14 +617,14 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
           {language.t("vxs.composer.branch.heading")}
         </div>
         <For each={rows.branches()}>
-          {(item) => (
+          {(name) => (
             <Row
-              key={`branch:${item.name}`}
+              key={`branch:${name}`}
               mono
-              checked={item.name === props.branch}
-              disabled={item.disabled}
-              label={item.name}
-              pick={() => item.name !== props.branch && props.start.onBranch?.(item.name)}
+              checked={name === props.branch}
+              disabled={rows.disabled(name)}
+              label={name}
+              pick={() => name !== props.branch && props.start.onBranch?.(name)}
             />
           )}
         </For>
@@ -606,10 +660,10 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
 }
 
 /** The where group a session's composer shows by itself. A new session passes its own chips (new-session-page.tsx). */
-export function SignatureWhere(props: { computer: HostedComputer; runOnCloud(): void }) {
+export function SignatureWhere(props: { cloud: CloudPlace }) {
   return (
     <>
-      <HostChip computer={props.computer} runOnCloud={props.runOnCloud} />
+      <HostChip cloud={props.cloud} session />
       <ProjectChip />
     </>
   )

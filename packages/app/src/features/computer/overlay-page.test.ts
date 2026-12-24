@@ -176,6 +176,7 @@ describe("pages", () => {
     const script = [...scripts][0]!
     expect(JSON.parse(script.match(/const LIMITS = (\{[^}]*\});/)![1]!)).toEqual({
       askArmMs: Computer.LIMITS.askArmMs,
+      resumeArmMs: Computer.LIMITS.resumeArmMs,
       overlayFadeMs: Computer.LIMITS.overlayFadeMs,
     })
     expect(JSON.parse(script.match(/const ACTIONS = (\[[^\]]*\]);/)![1]!)).toEqual([...Computer.OverlayAction.literals])
@@ -273,6 +274,9 @@ describe("views", () => {
     expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "stop_shortcut" }))!.line).toBe(
       "Stopped — another app may be using the Stop shortcut",
     )
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "turn_running" }))!.line).toBe(
+      "Stopped — the conversation may still be running",
+    )
     expect(actions({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual(["check-input", "stop"])
     expect(actions({ phase: "asking", ask: ask("check_in") })).toEqual(["keep-going", "stop"])
     expect(actions({ phase: "paused", pause: "pointer", ask: ask("pointer") })).toEqual([
@@ -304,7 +308,7 @@ describe("views", () => {
           expect(button).toEqual({ action: "stop", label: "Stop" })
           continue
         }
-        expect(Boolean(button.arm)).toBe(button.action === "allow")
+        expect(Boolean(button.arm)).toBe(button.action === "allow" || button.action === "resume")
         expect(Boolean(button.clickOnly)).toBe(item.ask?.kind === "sensitive" && view.tone === "ask")
         if (view.tone === "ask" && item.ask) expect(button.requestID).toBe(item.ask.requestID)
         else expect(button.requestID).toBeUndefined()
@@ -327,7 +331,7 @@ describe("views", () => {
     expect(line({ phase: "handoff" })).toBe("Your turn")
     expect(line({ phase: "paused", pause: "input" })).toBe("Paused — you have control")
     expect(line({ phase: "paused", pause: "secure_input", secureInputHolder: "Mail" })).toBe(
-      "Paused — secure typing is on in Mail",
+      "Paused — secure typing is on in “Mail”",
     )
     expect(line({ phase: "done" })).toBe("Done — your computer is yours again")
     expect(line({ phase: "stopped" })).toBe("Stopped — your computer is yours again")
@@ -380,8 +384,18 @@ describe("the Signature skin", () => {
     // The one addition since: the action that opens the mouse and keyboard check (U60A). It draws nothing by itself.
     const added = '"check-input",'
     for (const [name, html] of PAGES) expect(html.split(added), name).toHaveLength(2)
-    const hash = (html: string) =>
-      new Bun.CryptoHasher("sha256").update(html.replace(added, "")).digest("hex").slice(0, 16)
+    // And the rule that keeps the glow in a Windows contrast theme, which no other look applies.
+    const contrast = "\n@media (forced-colors: active) { .layer { forced-color-adjust: none; } }"
+    for (const [name, html] of PAGES) expect(html.split(contrast), name).toHaveLength(name.startsWith("glow") ? 2 : 1)
+    // And the wait before Resume can be pressed where Take over stood, which nothing but a paused banner uses.
+    const before = (html: string) =>
+      html
+        .replace(`"resumeArmMs":${Computer.LIMITS.resumeArmMs},`, "")
+        .replace(/ {4}const hold = [^\n]+\n/, "")
+        .replace("entry.since + hold", "entry.since + LIMITS.askArmMs")
+        .replace(added, "")
+        .replace(contrast, "")
+    const hash = (html: string) => new Bun.CryptoHasher("sha256").update(before(html)).digest("hex").slice(0, 16)
     expect(PAGES.map(([name, html]) => [name, hash(html)])).toEqual([
       ["glow top", "1f79bf470a6be2da"],
       ["glow right", "a995313116c29d98"],
@@ -493,8 +507,11 @@ test("a question of wide characters gets the lines it needs", () => {
     ["\u0bf5", 27],
     ["😀", 16],
     ["漢", 12],
-  ] as const)
+  ] as const) {
     expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(Math.ceil((40 * width) / 380))
+    // And no fewer than a label of W, which is 12 px wide, that takes the same room.
+    expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(lines("W".repeat((40 * width) / 12)))
+  }
   // The words people do read are not blown up.
   expect(lines("設定を保存")).toBeLessThanOrEqual(2)
   expect(lines("Größe übernehmen")).toBeLessThanOrEqual(2)
@@ -572,6 +589,7 @@ describe("page script", () => {
     send(ComputerOverlayPage.bannerView(state({ phase: "paused", pause: "button" }), "signature"))
     expect([hint.hidden, hint.textContent]).toEqual([false, "Resume when you’re done"])
     expect(document.querySelector(".line")!.textContent).toBe("Paused — you have control")
+    vi.advanceTimersByTime(1_500)
     click(button("Resume"))
     await flush()
     expect(acts).toEqual([{ action: "resume" }])
@@ -694,6 +712,30 @@ describe("page script", () => {
     expect(button("Allow").disabled).toBe(false)
   })
 
+  // Moving towards Take over pauses the run, and Resume then stands under the pointer.
+  test("a click meant for Take over never resumes: Resume is inert for 1.5 s from when it takes its place", async () => {
+    for (const skin of [undefined, "signature"] as const) {
+      acts.length = 0
+      load(ComputerOverlayPage.bannerPage(skin))
+      const show = (value: Partial<Computer.ComputerState>) => send(ComputerOverlayPage.bannerView(state(value), skin)!)
+      show({})
+      expect(labels()).toEqual(["Take over", "Stop"])
+      show({ phase: "paused", pause: "input" })
+      expect(labels()).toEqual(["Resume", "Stop"])
+      expect(button("Resume").disabled).toBe(true)
+      expect(button("Stop").disabled).toBe(false)
+      vi.advanceTimersByTime(1_499)
+      show({ phase: "paused", pause: "input" })
+      click(button("Resume"))
+      await flush()
+      expect(acts).toEqual([])
+      vi.advanceTimersByTime(1)
+      click(button("Resume"))
+      await flush()
+      expect(acts).toEqual([{ action: "resume" }])
+    }
+  })
+
   test("a wall-clock step in either direction neither shortens nor extends the 700 ms", () => {
     const start = Date.now()
     const again = () => send(banner({ phase: "asking", ask: ask("app", { requestID: "perm_clock" }) }))
@@ -799,6 +841,7 @@ describe("page script", () => {
     send(banner({}))
     click(button("Take over"))
     send(banner({ phase: "paused", pause: "away" }))
+    vi.advanceTimersByTime(1_500)
     click(button("Keep going"))
     await flush()
     expect(acts).toEqual([{ action: "not-now", requestID: "perm_p" }, { action: "takeover" }, { action: "resume" }])

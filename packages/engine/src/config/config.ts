@@ -6,7 +6,7 @@ import path from "path"
 import { createHash } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "url"
 import os from "os"
-import { mergeDeep, omit } from "remeda"
+import { mergeDeep, omit, pickBy } from "remeda"
 import { Global } from "@vectordevai/core/global"
 import fsNode from "fs/promises"
 import { Flag } from "@vectordevai/core/flag/flag"
@@ -530,6 +530,8 @@ type State = {
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
   research: ResearchDomains
+  ownMcp: NonNullable<Info["mcp"]>
+  repositoryCommands: ReadonlySet<string>
 }
 
 /**
@@ -563,6 +565,11 @@ export type TrustStatus = WorkspaceTrust.Status & {
    * read of this status over HTTP schedule for when no work runs there. Absent means not.
    */
   revoked?: boolean
+  /**
+   * The workspace has an approval, of other files than these: its settings changed since. A withdrawn one is gone.
+   * Absent means not.
+   */
+  changed?: boolean
 }
 
 /** What a refused approval of a Vector everywhere job's checkout says. */
@@ -614,6 +621,11 @@ export interface Interface {
   readonly updateMcpLocal: (name: string, entry: ConfigMCPV1.Info | { enabled: boolean }) => Effect.Effect<void>
   readonly removeMcpLocal: (name: string) => Effect.Effect<void>
   readonly storedMcp: (name: string) => Effect.Effect<Record<string, unknown>>
+  /**
+   * The MCP servers of the user's own settings as this instance loaded them: the global files with what was added or
+   * switched in the app on top. One that get() holds differently was changed by a repository or a company.
+   */
+  readonly ownMcp: () => Effect.Effect<NonNullable<Info["mcp"]>>
   readonly invalidate: () => Effect.Effect<void>
   readonly directories: () => Effect.Effect<string[]>
   readonly loaded: () => Effect.Effect<Loaded>
@@ -633,6 +645,8 @@ export interface Interface {
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
+  /** The names of the commands whose template a trusted repository wrote, not the user or their company. */
+  readonly repositoryCommands: () => Effect.Effect<ReadonlySet<string>>
   /**
    * The Vector Local policy in effect (Config.local()) as this instance reports it: with a note when the repository's
    * own config has a local block, which never applies.
@@ -681,6 +695,7 @@ function startsInWorkspace(config: Info) {
 // halfway leaves half a file. A failure gives the permit back, and an update still waiting can be interrupted.
 const globalUpdates = Semaphore.makeUnsafe(1)
 const projectUpdates = Semaphore.makeUnsafe(1)
+const integrationUpdates = Semaphore.makeUnsafe(1)
 const oneAtATime =
   (updates: Semaphore.Semaphore) =>
   <A, E, R>(update: Effect.Effect<A, E, R>) =>
@@ -2361,6 +2376,14 @@ const layer = Layer.effect(
         // config, never this one.
         let userResearch: Pick<Info, "research"> = {}
         let projectGrants = false
+        // The servers the repository's own files name, whoever else names them.
+        const repositoryMcp = new Set<string>()
+        // Commands whose template last came from the repository; one from the user's own config takes the name back.
+        const repositoryCommands = new Set<string>()
+        const claimCommands = (commands: Info["command"], repository: boolean) =>
+          Object.entries(commands ?? {})
+            .filter(([, command]) => command.template !== undefined)
+            .forEach(([name]) => (repository ? repositoryCommands.add(name) : repositoryCommands.delete(name)))
         // Repository files whose budget.run or subagent spend limits were dropped, for the notice once loading ends.
         const ignoredRunBudgets: { source: string; keys: string[] }[] = []
 
@@ -2399,6 +2422,7 @@ const layer = Layer.effect(
           const spendKeys = projectSource ? ignoredSpendKeys(next) : []
           if (spendKeys.length) ignoredRunBudgets.push({ source, keys: spendKeys })
           const safe = projectSource ? projectExecutableConfig(next, trusted, result) : next
+          if (projectSource) Object.keys(safe.mcp ?? {}).forEach((name) => repositoryMcp.add(name))
           if (projectSource) projectGrants ||= grantsPermission(safe)
           // Only the keys a source sets: merging an undefined key would erase what an earlier user source declared,
           // as an empty integration store loaded after the project would.
@@ -2410,6 +2434,7 @@ const layer = Layer.effect(
             })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
           result = mergeConfigConcatArrays(result, safe)
+          claimCommands(safe.command, projectSource)
           if (projectSource && input.local !== undefined) repositoryLocal = true
           const ignored =
             input.local === undefined || localSources.has(source)
@@ -2553,11 +2578,11 @@ const layer = Layer.effect(
           if (runtimeFiles) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
 
           // A folder's commands, agents and plugins are its config too, so a company lock on them leaves them out.
-          if (!locked.includes("command"))
-            result.command = mergeDeep(
-              result.command ?? {},
-              yield* Effect.promise(() => ConfigCommand.load(runtimeDir, PromptTrust.allowed)),
-            )
+          if (!locked.includes("command")) {
+            const commands = yield* Effect.promise(() => ConfigCommand.load(runtimeDir, PromptTrust.allowed))
+            result.command = mergeDeep(result.command ?? {}, commands)
+            claimCommands(commands, local)
+          }
           const agents = mergeDeep(
             locked.includes("agent")
               ? {}
@@ -2578,10 +2603,14 @@ const layer = Layer.effect(
             )
         }
 
-        if (!Flag.VECTOR_DISABLE_PROJECT_CONFIG) {
-          const store = integrationStore(workspace)
-          yield* merge(store, yield* loadFile(store, authEnv), "global")
-        }
+        const store = integrationStore(workspace)
+        const integrations = Flag.VECTOR_DISABLE_PROJECT_CONFIG ? {} : yield* loadFile(store, authEnv)
+        yield* merge(store, integrations, "global")
+        // Saving a repository's server again in the app does not make its program the user's.
+        const ownMcp = mergeDeep(
+          global.mcp ?? {},
+          pickBy(integrations.mcp ?? {}, (entry, name) => !("type" in entry) || !repositoryMcp.has(name)),
+        )
 
         if (Flag.VECTOR_CONFIG_CONTENT) {
           const source = "VECTOR_CONFIG_CONTENT"
@@ -2735,7 +2764,9 @@ const layer = Layer.effect(
         yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
 
         return {
-          config: result,
+          // A copy of its own: a plugin's config hook changes this one in place, and the merges above share objects with
+          // the user's settings, which every other folder reads and Manual trusts as the person's own rules.
+          config: structuredClone(result),
           repositoryLocal,
           directories,
           loaded,
@@ -2764,6 +2795,8 @@ const layer = Layer.effect(
             prefer: userResearch.research?.domains?.prefer ?? [],
             avoid: userResearch.research?.domains?.avoid ?? [],
           },
+          ownMcp,
+          repositoryCommands,
         }
       },
       Effect.provideService(FSUtil.Service, fs),
@@ -2798,6 +2831,10 @@ const layer = Layer.effect(
       return yield* InstanceState.use(state, (s) => s.ceiling)
     })
 
+    const repositoryCommandNames = Effect.fn("Config.repositoryCommands")(function* () {
+      return yield* InstanceState.use(state, (s) => s.repositoryCommands)
+    })
+
     const researchDomains = Effect.fn("Config.researchDomains")(function* () {
       return yield* InstanceState.use(state, (s) => s.research)
     })
@@ -2819,8 +2856,10 @@ const layer = Layer.effect(
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.promise(async () => {
           const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
+          const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
           return {
             ...status,
+            changed: !status.trusted && approval,
             // An approval applies once the folder reloads, which waits for the work running there: until then the
             // settings it loaded without trust stay ignored, though they are now trusted.
             ignored:
@@ -2830,7 +2869,7 @@ const layer = Layer.effect(
             settings: WorkspaceTrust.hasInputs(s.trust),
             // Not when the workspace's approval is of other files, as when another folder of it approved what it
             // read later: nobody withdrew anything there, and the folder keeps what it loaded.
-            revoked: s.trusted && !(await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
+            revoked: s.trusted && !approval,
           }
         }),
       )
@@ -2947,7 +2986,7 @@ const layer = Layer.effect(
       if (!FSUtil.writableInside(path.dirname(file), file))
         return yield* Effect.die(new Error(`Cannot save the integration to ${file}: it is a link or not a plain file.`))
       yield* fs.writeWithDirs(file, applyEdits(before, edits)).pipe(Effect.orDie)
-    })
+    }, oneAtATime(integrationUpdates))
 
     // The MCP entry as the config files hold it, merged in load order. get() has
     // {env:...} and {file:...} references resolved; writing that back would put the
@@ -2986,6 +3025,10 @@ const layer = Layer.effect(
       return entries.filter(isRecord).reduce<Record<string, unknown>>((merged, entry) => mergeDeep(merged, entry), {})
     })
 
+    const ownMcp = Effect.fn("Config.ownMcp")(function* () {
+      return yield* InstanceState.use(state, (s) => s.ownMcp)
+    })
+
     const removeMcpLocal = Effect.fn("Config.removeMcpLocal")(function* (name: string) {
       const ctx = yield* InstanceState.context
       const root = ctx.worktree === "/" ? ctx.directory : ctx.worktree
@@ -3007,7 +3050,7 @@ const layer = Layer.effect(
         if (!edits.length) continue
         yield* fs.writeFileString(file, applyEdits(before, edits)).pipe(Effect.orDie)
       }
-    })
+    }, oneAtATime(integrationUpdates))
 
     const saveGlobal = Effect.fnUntraced(function* (config: Info, forget: Forgotten = {}) {
       const file = globalConfigFile()
@@ -3054,6 +3097,7 @@ const layer = Layer.effect(
       updateMcpLocal,
       removeMcpLocal,
       storedMcp,
+      ownMcp,
       invalidate,
       directories,
       loaded,
@@ -3065,6 +3109,7 @@ const layer = Layer.effect(
       inheritTrust,
       permissionCeiling,
       researchDomains,
+      repositoryCommands: repositoryCommandNames,
       localPolicy,
     })
   }),

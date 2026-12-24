@@ -53,13 +53,17 @@ export const workflowReview = {
   "vxs.review.mode.main": "Main",
   "vxs.review.mode.split": "Side-by-side",
   "vxs.review.refreshingMain": "Refreshing…",
+  "vxs.review.unread": "The changes could not be read again.",
+  "vxs.review.tryAgain": "Try again",
+  "vxs.review.refreshedMain": "Refreshed",
   "vxs.review.refreshMain": "Refresh main",
   "vxs.review.mainNone":
     "Vector sees no changes in the main working tree. New files that are not text do not show here.",
   "vxs.review.mainNoneCopy":
     "Vector sees no changes in the main folder. This agent works in a copy; if the folder does not use Git, its changes cannot show here.",
   "vxs.review.mainLoading": "Loading main working tree…",
-  "vxs.review.mainFailed": "Vector could not read the main working tree. Choose Refresh main to try again.",
+  "vxs.review.mainFailed": "Vector could not read the main working tree.",
+  "vxs.review.mainAgain": "Try again",
   "vxs.review.mainTree": "Main working tree",
   "vxs.review.agentTree": "Agent worktree",
   "vxs.review.readOnly": "Viewing changes — merge controls are disabled in this view.",
@@ -93,6 +97,7 @@ export const workflowReview = {
   "vxs.review.viewPr": "View PR",
   "vxs.review.viewPreview": "View preview",
   "vxs.review.openPr": "Open PR",
+  "vxs.review.skipsCheck": "Your repository's own check before a commit does not run on this pull request.",
   "vxs.review.confirmPr": "Confirm GitHub PR",
   "vxs.review.openingPr": "Opening PR…",
   "vxs.review.discard": "Discard",
@@ -113,6 +118,11 @@ export const workflowReview = {
   "vxs.review.inPlace":
     "This agent worked in your repository itself. Its changes are already there, so there is nothing to merge or discard.",
   "vxs.review.done": "Done",
+  "vxs.review.remove": "Remove from list",
+  "vxs.review.confirmRemove": "Confirm removal",
+  "vxs.review.removeLine":
+    "If the agent's own folder is still there, it is deleted with every file in it that was not merged: {{folder}}",
+  "vxs.review.removeTip": "Takes the agent off the list, and deletes its own folder if that is still there.",
   "vxs.review.doneTip": "Takes the agent off the list. Its changes stay in your repository.",
   "vxs.review.alreadyClosed": "This agent's changes were already merged or discarded.",
   "vxs.review.runClosed": "This run is no longer waiting for review, so nothing was merged.",

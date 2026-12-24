@@ -36,7 +36,36 @@ function withUsageSharing(storage: Record<string, string>) {
   )
 }
 
-async function open(page: Page, settings: string) {
+type Org = { orgID: string; orgName: string; accountID: string; active: boolean }
+
+/** The engine's organizations; what the app asks to switch to is kept, and answered once `go` is done. */
+async function organizations(page: Page, orgs: Org[], input: { fails?: boolean; go?: Promise<void> } = {}) {
+  const switched: Json[] = []
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "*",
+    "access-control-allow-headers": "*",
+  }
+  const answer = (body: unknown) => ({
+    status: 200,
+    headers,
+    contentType: "application/json",
+    body: JSON.stringify(body),
+  })
+  await page.route(/\/experimental\/console\/orgs(?:\?|$)/, (route) => route.fulfill(answer({ enabled: true, orgs })))
+  await page.route(/\/experimental\/console\/switch(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fulfill(answer(true))
+    const body = route.request().postDataJSON() as { orgID: string | null }
+    switched.push(body)
+    await input.go
+    if (input.fails) return route.fulfill({ ...answer({}), status: 500 })
+    orgs.forEach((org) => (org.active = org.orgID === body.orgID))
+    return route.fulfill(answer(true))
+  })
+  return switched
+}
+
+async function open(page: Page, settings: string, orgs?: Org[]) {
   const engine = {
     config: {
       permission: {
@@ -77,6 +106,7 @@ async function open(page: Page, settings: string) {
     if (route.request().method() === "DELETE") engine.removed.push(new URL(route.request().url()).pathname)
     return route.fulfill({ status: 200, headers, contentType: "application/json", body: "true" })
   })
+  const switched = orgs ? await organizations(page, orgs) : []
   // Seeded once: a reload keeps what the page saved.
   await page.addInitScript(
     (entries) => {
@@ -95,6 +125,7 @@ async function open(page: Page, settings: string) {
   await show()
   return {
     engine,
+    switched,
     reload: async () => {
       await page.goto(setup.paths.session)
       await show()
@@ -109,6 +140,8 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
+  // The menu takes the focus a moment after it is drawn.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="menu"]'))).toBe(true)
   await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(select(page, name)).toContainText(shown)
@@ -380,37 +413,24 @@ test("Browser: the repository's dev server is listed, and only one Vector starte
   await expect(stop).toHaveCount(0)
 })
 
+/** Picks a row of the open menu by keyboard. A menu that has just opened still takes the focus to its checked row. */
+async function keyboardRow(page: Page, name: string) {
+  const row = page.getByRole("menuitemradio", { name })
+  await expect(async () => {
+    await row.focus()
+    await page.waitForTimeout(100)
+    await expect(row).toBeFocused({ timeout: 100 })
+  }).toPass()
+  await page.keyboard.press("Enter")
+}
+
 /** Settings › Account with the organizations this account belongs to; what the app asks to switch to is kept. */
-async function account(
-  page: Page,
-  orgs: { orgID: string; orgName: string; accountID: string; active: boolean }[],
-  fails = false,
-) {
-  const switched: Json[] = []
+async function account(page: Page, orgs: Org[], input: { fails?: boolean; go?: Promise<void> } = {}) {
   const setup = accountScenario({ settings: "account" })
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { storage: setup.storage })
-  const headers = {
-    "access-control-allow-origin": "*",
-    "access-control-allow-methods": "*",
-    "access-control-allow-headers": "*",
-  }
-  const answer = (body: unknown) => ({
-    status: 200,
-    headers,
-    contentType: "application/json",
-    body: JSON.stringify(body),
-  })
-  await page.route(/\/experimental\/console\/orgs(?:\?|$)/, (route) => route.fulfill(answer({ enabled: true, orgs })))
-  await page.route(/\/experimental\/console\/switch(?:\?|$)/, (route) => {
-    if (route.request().method() !== "POST") return route.fulfill(answer(true))
-    const body = route.request().postDataJSON() as { orgID: string | null }
-    switched.push(body)
-    if (fails) return route.fulfill({ ...answer({}), status: 500 })
-    orgs.forEach((org) => (org.active = org.orgID === body.orgID))
-    return route.fulfill(answer(true))
-  })
+  const switched = await organizations(page, orgs, input)
   const show = async () => {
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
     await page.locator("[data-vxs-sidebar]").waitFor()
@@ -439,8 +459,9 @@ test("an account in an organization chooses whose settings it uses", async ({ pa
   await select.click()
   await page.getByRole("menuitemradio", { name: "Personal" }).click()
   await expect(select).toContainText("Personal")
+  await expect(select).toBeEnabled()
   await select.press("Enter")
-  await page.getByRole("menuitemradio", { name: "Globex" }).press("Enter")
+  await keyboardRow(page, "Globex")
   await expect(select).toContainText("Globex")
   expect(switched.map((body) => body.orgID)).toEqual([null, "org_2"])
   await page.reload()
@@ -449,7 +470,9 @@ test("an account in an organization chooses whose settings it uses", async ({ pa
 })
 
 test("a switch the server does not confirm says so and keeps what was active", async ({ page }) => {
-  await account(page, [{ orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true }], true)
+  await account(page, [{ orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true }], {
+    fails: true,
+  })
   const select = page.getByRole("button", { name: /^Settings from/ })
   await select.click()
   await page.getByRole("menuitemradio", { name: "Personal" }).click()
@@ -477,4 +500,57 @@ test("Browser: Remember sign-ins claims nothing when its value could not be read
   ).toBeVisible()
   await expect(remember).toBeDisabled()
   await expect(remember).not.toBeChecked()
+})
+
+const TWO_ORGS = (): Org[] => [
+  { orgID: "org_1", orgName: "Acme", accountID: "acc_1", active: true },
+  { orgID: "org_2", orgName: "Globex", accountID: "acc_1", active: false },
+]
+
+test("another organization cannot be chosen while a switch is on its way", async ({ page }) => {
+  const go = Promise.withResolvers<void>()
+  const { switched } = await account(page, TWO_ORGS(), { go: go.promise })
+  const select = page.getByRole("button", { name: /^Settings from/ })
+  await select.press("Enter")
+  await keyboardRow(page, "Globex")
+  await expect(select).toBeDisabled()
+  await expect.poll(() => switched.length).toBe(1)
+  go.resolve()
+  await expect(select).toContainText("Globex")
+  // The keyboard is back on it, and the way back is open.
+  await expect(select).toBeEnabled()
+  await expect(select).toBeFocused()
+  await page.keyboard.press("Enter")
+  await keyboardRow(page, "Acme")
+  await expect(select).toContainText("Acme")
+  expect(switched.map((body) => body.orgID)).toEqual(["org_2", "org_1"])
+})
+
+test("a browser, which has no Account page, chooses the organization under the providers", async ({ page }) => {
+  // The pages a browser really has, not the board's.
+  await page.addInitScript(() => localStorage.setItem("vector.signature.sample.v1", "{}"))
+  const { switched } = await open(page, "providers", TWO_ORGS())
+  await expect(page.getByRole("heading", { level: 1, name: "Providers" })).toBeVisible()
+  const choice = page.getByRole("button", { name: /^Settings from/ })
+  await expect(choice).toContainText("Acme")
+  await choice.click()
+  await page.getByRole("menuitemradio", { name: "Personal" }).click()
+  await expect(choice).toContainText("Personal")
+  expect(switched.map((body) => body.orgID)).toEqual([null])
+  await page.getByRole("searchbox", { name: "Search settings" }).fill("organization")
+  await expect(page.getByRole("button", { name: "Providers & keys" })).toBeVisible()
+})
+
+test("with an Account page the organization stands only there", async ({ page }) => {
+  await account(page, TWO_ORGS())
+  await expect(page.getByRole("button", { name: /^Settings from/ })).toBeVisible()
+  const search = page.getByRole("searchbox", { name: "Search settings" })
+  await search.fill("organization")
+  await expect(page.getByRole("button", { name: "Account", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Providers & keys" })).toHaveCount(0)
+  await search.fill("")
+  await page.getByRole("button", { name: "Providers & keys" }).click()
+  await expect(page.getByRole("heading", { level: 1, name: "Providers" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Popular providers" })).toBeVisible()
+  await expect(page.getByRole("button", { name: /^Settings from/ })).toHaveCount(0)
 })

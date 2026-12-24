@@ -12,7 +12,7 @@ import { Format } from "../format"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { InstanceState } from "@/effect/instance-state"
 import { trimDiff } from "./edit"
-import { assertExternalDirectoryEffect } from "./external-directory"
+import { assertExternalDirectoryEffect, editPatterns } from "./external-directory"
 import { assertOwnedPath } from "./owned-path"
 import { FileLock } from "./file-lock"
 import { FileState } from "./file-state"
@@ -71,7 +71,7 @@ export const WriteTool = Tool.define(
           const diff = trimDiff(createTwoFilesPatch(filepath, filepath, contentOld, contentNew))
           yield* ctx.ask({
             permission: "edit",
-            patterns: [path.relative(instance.worktree, filepath)],
+            patterns: yield* editPatterns(ctx, instance.worktree, filepath),
             always: ["*"],
             metadata: {
               filepath,

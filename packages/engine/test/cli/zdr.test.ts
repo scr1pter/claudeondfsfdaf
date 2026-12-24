@@ -215,6 +215,37 @@ describe("vector zdr", () => {
   )
 
   cliIt.live(
+    "the network log lists a model call, and no request of its own for the connection opened ahead of it",
+    ({ vector, llm }) =>
+      Effect.gen(function* () {
+        // With Vector Local on the CLI runs under the guard itself, not the test's; Bun opens no connection ahead
+        // while a proxy is set.
+        const env = {
+          VECTOR_CONFIG_CONTENT: JSON.stringify(testProviderConfig(llm.url)),
+          VECTOR_LOCAL: "1",
+          VECTOR_LOCAL_POLICY: JSON.stringify({ endpoints: [new URL(llm.url).origin] }),
+          ...Object.fromEntries(
+            ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].map((name) => [
+              name,
+              "",
+            ]),
+          ),
+        }
+        yield* llm.text("ok", { usage: { input: 1, output: 1 } })
+        vector.expectExit(yield* vector.run("hello", { env }), 0)
+
+        const log = yield* vector.spawn(["local", "log", "--json"])
+        vector.expectExit(log, 0)
+        const sent = (JSON.parse(log.stdout) as LocalMode.Event[]).filter(
+          (event) => event.origin === new URL(llm.url).origin,
+        )
+        expect(sent.length).toBeGreaterThan(0)
+        expect(sent.filter((event) => event.source === "unlabelled")).toEqual([])
+      }),
+    120_000,
+  )
+
+  cliIt.live(
     "vector zdr log lists what it sent and refused, and says what the log can't",
     ({ vector, home, llm }) =>
       Effect.gen(function* () {

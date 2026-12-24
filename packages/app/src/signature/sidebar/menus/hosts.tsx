@@ -10,13 +10,15 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { For, Show, type JSX } from "solid-js"
+import { Show, type JSX } from "solid-js"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
+import { handFocus } from "../../frame/hand-focus"
 import { settingsShown } from "../../settings/facts"
 import { CloudGlyph, DiamondGlyph } from "../glyphs"
 import { LaptopGlyph, RunningMark, ServerGlyph } from "../tree/glyphs"
 import type { Tree, TreeHost } from "../tree/use-tree"
+import { Keyed } from "../tree/keyed"
 
 export const HostGlyph = (props: { kind: TreeHost["kind"] }) => (
   <Show when={props.kind !== "computer"} fallback={<LaptopGlyph />}>
@@ -57,31 +59,37 @@ export function HostsMenu(props: {
         {props.children}
       </VxsMenuTrigger>
       <VxsMenuContent width={280} label={ctx.t("vxs.tree.hosts")} data-vxs-sidebar-menu="hosts">
-        <VxsMenuRadioGroup value={props.tree.hostChoice()} onChange={(key) => props.tree.setHost(key)}>
-          <For each={props.tree.hosts()}>
+        <VxsMenuRadioGroup
+          value={props.tree.hostChoice()}
+          onChange={(key) =>
+            // Another host has a row of its own, so the one this menu closes back to is gone.
+            handFocus(() => props.tree.setHost(key), ['[data-component="vxs-tree-host"][aria-haspopup]'], true)
+          }
+        >
+          <Keyed each={props.tree.hosts()} by={(host) => host.key}>
             {(host) => (
               <VxsMenuRadioItem
-                value={host.key}
-                aria-label={words(host)}
-                title={words(host)}
-                icon={<HostGlyph kind={host.kind} />}
+                value={host().key}
+                aria-label={words(host())}
+                title={words(host())}
+                icon={<HostGlyph kind={host().kind} />}
                 meta={
-                  <Show when={host.running || host.needs}>
+                  <Show when={host().running || host().needs}>
                     <span aria-hidden="true" data-vxs-part="menu-counts">
-                      <Show when={host.running}>
+                      <Show when={host().running}>
                         <span data-vxs-part="menu-count">
                           <span data-slot="mark">
                             <RunningMark size={10} />
                           </span>
-                          {host.running}
+                          {host().running}
                         </span>
                       </Show>
-                      <Show when={host.needs}>
+                      <Show when={host().needs}>
                         <span data-vxs-part="menu-count" data-kind="needs">
                           <span data-slot="mark">
                             <DiamondGlyph size={10} />
                           </span>
-                          {host.needs}
+                          {host().needs}
                         </span>
                       </Show>
                     </span>
@@ -89,19 +97,19 @@ export function HostsMenu(props: {
                 }
               >
                 <span data-vxs-part="menu-host">
-                  <span data-slot="name">{host.name}</span>
+                  <span data-slot="name">{host().name}</span>
                   <span
                     aria-hidden="true"
                     data-vxs-part="tree-dot"
-                    data-offline={host.online && !host.idle ? undefined : ""}
+                    data-offline={host().online && !host().idle ? undefined : ""}
                   />
-                  <Show when={!host.online}>
+                  <Show when={!host().online}>
                     <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
                   </Show>
                 </span>
               </VxsMenuRadioItem>
             )}
-          </For>
+          </Keyed>
           <VxsMenuSeparator />
           <VxsMenuRadioItem value="all" inset>
             {ctx.t("vxs.tree.hosts.all")}

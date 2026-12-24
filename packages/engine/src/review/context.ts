@@ -19,6 +19,7 @@ import { Token } from "@vectordevai/core/util/token"
 import type { DiffFile } from "@vectordevai/core/review/diff"
 import type { HistoryEntry, HumanComment, RelatedCode } from "@vectordevai/core/review/prompt"
 import { changedSymbols } from "@vectordevai/core/review/symbols"
+import { reviewUnreadable } from "@vectordevai/core/review/permission"
 import { Wildcard } from "@/util/wildcard"
 
 const MAX_SYMBOLS = 10
@@ -118,7 +119,7 @@ export const memory = Effect.fn("ReviewContext.memory")(function* (input: {
 
 // Call sites of up to 10 symbols declared in added lines, 15 hits each, from `git grep` at the head. Ignored paths
 // are excluded twice: as pathspecs, which keeps the output small, and by `ignored`, which matches the review's own
-// classification exactly.
+// classification exactly. A file the reviewer may not read is left out too.
 export const relatedCode = Effect.fn("ReviewContext.relatedCode")(function* (input: {
   directory: string
   head: string
@@ -158,7 +159,7 @@ export const relatedCode = Effect.fn("ReviewContext.relatedCode")(function* (inp
         .split("\n")
         .flatMap((line) => {
           const hit = parseGrepLine(line, input.head)
-          if (!hit || input.ignored?.(hit.path)) return []
+          if (!hit || input.ignored?.(hit.path) || reviewUnreadable(hit.path)) return []
           if (hit.path === symbol.path && hit.line === symbol.line) return []
           return [hit]
         })

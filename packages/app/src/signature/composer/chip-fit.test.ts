@@ -138,6 +138,23 @@ describe("the project's chevron", () => {
   test("is not counted in a row without a project", () => {
     expect(chipFit({ text: research, composer: 200 }).project).toBeUndefined()
   })
+
+  test("a row narrower than its chips is tight, and none that a board draws is", () => {
+    const least = whereWidth(TW.vector) - 16 + 12 + chipWidths(5, text(), 72).how
+    expect(chipFit({ text: text(), project: TW.vector, composer: least + 1 }).tight).toBeUndefined()
+    expect(chipFit({ text: text(), project: TW.vector, composer: least - 1 }).tight).toBe(148)
+    expect(chipFit({ text: text(), project: TW.vector, composer: 216 })).toEqual({
+      step: 5,
+      branch: false,
+      model: undefined,
+      project: "quiet",
+      tight: 148, // the glyph and the ring 26 each, three chips of 24, four gaps and one chevron
+    })
+    expect(chipFit({ text: { ...text(), ring: undefined }, project: TW.vector, composer: 216 }).tight).toBe(120)
+    expect(chipFit({ text: { ...text(), effort: undefined, speed: undefined }, composer: 80 }).tight).toBe(96)
+    for (const composer of [720, 536, 465, 417, 363])
+      expect(chipFit({ text: text(), project: TW.vector, composer }).tight).toBeUndefined()
+  })
 })
 
 describe("what the row leaves out", () => {
@@ -172,5 +189,13 @@ describe("what the row leaves out", () => {
     const tight = chipFit({ text: long, modelMax: 96, composer: 390 })
     expect(tight.step).toBe(2)
     expect(tight.model).toBeCloseTo(95, 5)
+  })
+
+  test("the zero data retention chip counts at every step, in a tight row too", () => {
+    const kept = { ...text(), retention: true }
+    // 28 px more than the same row without it.
+    expect(chipFit({ text: kept, composer: 426 + 28 }).step).toBe(0)
+    expect(chipFit({ text: kept, composer: 425 + 28 }).step).toBe(1)
+    expect(chipFit({ text: kept, composer: 100 }).tight).toBe(chipFit({ text: text(), composer: 100 }).tight! + 28)
   })
 })

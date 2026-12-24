@@ -5,8 +5,9 @@
 // recent runs that opens it again, goes on while another screen is open, and is asked about first when it is large;
 // signing in, Vector Local, the checks, a new pull request, and the keyboard.
 // Run: bunx playwright test e2e/signature/vectorscope.spec.ts (CI only).
-import { expect, test } from "@playwright/test"
-import { calls, card, first, gate, list, open, runs, screen, second } from "./vectorscope-fixture"
+import { expect, test, type Page } from "@playwright/test"
+import { WARN_ID } from "../tools/signature-scenarios/base"
+import { calls, card, first, gate, inWorktree, list, open, runs, screen, second, WORKTREE } from "./vectorscope-fixture"
 
 test("opens from the sidebar, filters the pull requests, and Escape goes back", async ({ page }) => {
   const { from } = await open(page)
@@ -275,17 +276,28 @@ test("signed out: the changes can still be reviewed, and signing in brings the p
   // Only the changes' runs are in reach.
   await expect(runs(page)).toHaveCount(2)
   const signIn = page.getByRole("region", { name: "Pull requests on GitHub" })
-  await signIn.getByRole("button", { name: "Not now" }).click()
+  // The buttons of this box go with it: the keyboard then goes on from the page, not from the top of the window.
+  const pane = page.locator('[data-vxs-part="vs-pane"]')
+  await signIn.getByRole("button", { name: "Not now" }).press("Enter")
   await expect(signIn).toHaveCount(0)
+  await expect(pane).toBeFocused()
   await list(page).getByRole("button", { name: "Connect GitHub" }).click()
   await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
+  await signIn.getByRole("button", { name: "Not now" }).click()
+  await page.reload()
+  await signIn.getByRole("button", { name: "Connect GitHub" }).press("Enter", { timeout: 30_000 })
+  await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
+  await expect(pane).toBeFocused()
+  await signIn.getByRole("button", { name: "Open GitHub" }).click()
+  await expect.poll(() => calls(page, "auth.openVerification")).toHaveLength(1)
   await page.evaluate(() => (window as unknown as { __authorizeGithub: () => void }).__authorizeGithub())
   await expect(list(page).getByRole("button", { name: /Warn on review/ })).toBeVisible()
   await expect(signIn).toHaveCount(0)
   await expect(screen(page).getByText("@you", { exact: true }).first()).toBeVisible()
 
-  await page.getByRole("button", { name: "Sign out of GitHub" }).click()
+  await page.getByRole("button", { name: "Sign out of GitHub" }).press("Enter")
   await expect(signIn).toBeVisible()
+  await expect(pane).toBeFocused()
 })
 
 test("Vector Local on: no cloud review starts, and the GitHub row says why and can be allowed", async ({ page }) => {
@@ -345,4 +357,89 @@ test("with no task open, the repository it names is the one a review reads", asy
   await card(page).getByRole("button", { name: "Review my changes" }).click()
   expect(new URL((await read).url()).searchParams.get("directory")).toMatch(/\/vector$/)
   await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+})
+
+// The start page is still making its new session then. The message box of that session used to end the whole app when it
+// went away half built. Not every visit meets that moment, so there are three.
+test("opened the moment the sidebar is there, it shows", async ({ page }) => {
+  await open(page, { noRuns: true })
+  await page.addInitScript(() => {
+    const seen = new MutationObserver(() => {
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-vxs-part="sidebar-verbs"] button')]
+      const row = rows.find((item) => item.textContent?.startsWith("Vectorscope"))
+      if (!row) return
+      seen.disconnect()
+      setTimeout(() => row.click())
+    })
+    addEventListener("DOMContentLoaded", () => seen.observe(document.body, { childList: true, subtree: true }))
+  })
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  for (const _ of [1, 2, 3]) {
+    await page.goto("/")
+    await expect(page).toHaveURL(/\/place\/vectorscope/, { timeout: 30_000 })
+    await expect(screen(page).getByText("vector · 3 open pull requests")).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
+
+/** The folders the engine is asked about files in, from now on. */
+const folders = (page: Page) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (/^\/(vcs|file)\//.test(url.pathname)) asked.push(url.searchParams.get("directory") ?? "")
+  })
+  return () => [...new Set(asked)]
+}
+
+test("over a task in a worktree the screen shows the worktree's changes, and a review reads the same", async ({
+  page,
+}) => {
+  await open(page, { reports: [first], noRuns: true }, undefined, inWorktree(page, WARN_ID))
+  await expect(
+    screen(page)
+      .getByText(/^vector-fix-limit · /)
+      .first(),
+  ).toBeVisible()
+  await expect(card(page).getByText("3 uncommitted files")).toBeVisible()
+  const asked = folders(page)
+  await card(page).getByRole("button", { name: "Review my changes" }).click()
+  await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+  expect(asked()).toEqual([WORKTREE])
+})
+
+test("over a draft for another server it names no repository of this computer, and asks it nothing", async ({
+  page,
+}) => {
+  const box = "https://build-box.test"
+  const asked = folders(page)
+  await open(page, { noRuns: true }, undefined, {
+    path: "/new-session?draftId=away",
+    storage: {
+      "vector.window.browser.dat:tabs": JSON.stringify([
+        { type: "draft", draftID: "away", server: box, directory: "/srv/packaging" },
+      ]),
+    },
+    change: (setup) => {
+      const saved = JSON.parse(setup.storage!["vector.global.dat:server"]!) as object
+      setup.storage!["vector.global.dat:server"] = JSON.stringify({ ...saved, list: [box] })
+    },
+    before: () =>
+      page.route(`${box}/**`, (route) => {
+        const path = new URL(route.request().url()).pathname
+        const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+        if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+        const answers: Record<string, unknown> = {
+          "/global/health": { healthy: true, version: "2.0.0" },
+          "/provider": { all: [], connected: [], default: {} },
+          "/path": { directory: "/srv/packaging", worktree: "/srv/packaging", home: "/srv", state: "", config: "" },
+        }
+        return route.fulfill({ json: answers[path] ?? (/(config|status|auth|mcp)$/.test(path) ? {} : []), headers })
+      }),
+  })
+  await expect(card(page).getByText("Open a repository to review its changes")).toBeVisible()
+  await expect(card(page).getByRole("button", { name: "Review my changes" })).toBeDisabled()
+  await expect(screen(page).getByText(/^(vector|packaging) · /)).toHaveCount(0)
+  expect(asked()).toEqual([])
 })

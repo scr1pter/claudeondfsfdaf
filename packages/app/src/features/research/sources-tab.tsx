@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import type { Message, MemoryResearchSource, ResearchNote } from "@vectordevai/sdk/v2/client"
 import { ResearchSignals } from "@vectordevai/core/research/signals"
 import { useLocal } from "@/context/local"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useSignature } from "@/signature/flag"
@@ -57,6 +58,7 @@ export type ResearchSourcesProps = {
 
 function LegacySources(props: ResearchSourcesProps) {
   const sdk = useSDK()
+  const permission = usePermission()
   const sync = useSync()
   const local = useLocal()
   const [picked, setPicked] = createSignal<string>()
@@ -98,6 +100,7 @@ function LegacySources(props: ResearchSourcesProps) {
       (message): message is Extract<Message, { role: "user" }> => message.role === "user",
     )
     setWrapping(true)
+    if (!(await permission.settle(lead, sdk().directory, client))) return void setWrapping(false)
     await askModel(local.zdr, () =>
       client.session.promptAsync({
         sessionID: lead,
@@ -118,7 +121,7 @@ function LegacySources(props: ResearchSourcesProps) {
   }
 
   // Until the first answers are here the pane says so, and has nothing else. Later reads leave it as it is.
-  const opened = createMemo((before: boolean) => before || (!research.listing() && !research.loading()), false)
+  const opened = createMemo((before: boolean) => before || (!research.listing() && research.answered()), false)
 
   return (
     <Show

@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "おすすめ",
   "command.category.view": "表示",
@@ -411,8 +412,7 @@ export const dict = {
   "toast.workspace.disabled.title": "ワークスペースが無効になりました",
   "toast.workspace.disabled.description": "サイドバーにはメインのワークツリーのみが表示されます",
   "toast.permissions.autoaccept.on.title": "権限を自動承認しています",
-  "toast.permissions.autoaccept.on.description":
-    "権限の要求は自動的に承認されます。Vector Cloud のアカウント変更、ブラウザーでの機密性の高い操作、コンピューター操作、繰り返されるツール呼び出しは引き続き確認を求めます。",
+  "toast.permissions.autoaccept.on.description": `権限の要求は自動的に承認されます。Vector Cloud のアカウント変更、ブラウザーでの機密性の高い操作、${Hands.NAME}、繰り返されるツール呼び出しは引き続き確認を求めます。`,
   "toast.permissions.autoaccept.off.title": "権限の自動承認を停止しました",
   "toast.permissions.autoaccept.off.description": "権限の要求には承認が必要になります",
   "toast.permissions.mode.failed.title": "モードを変更できませんでした",
@@ -807,6 +807,7 @@ export const dict = {
     "シェルのサンドボックスの外でシェルコマンドを実行する。「常に許可」を選ぶと、サンドボックスに入れられない以降のコマンドはすべて確認なしでその外で実行されます",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "シェルのサンドボックスの外でターミナルを開く。毎回確認します",
+  "session.permission.read.link": "{{name}} は {{target}} へのリンクです",
   "session.permission.unsandboxed.command": "コマンド",
   "session.delete.failed.title": "セッションの削除に失敗しました",
   "session.delete.title": "セッションの削除",

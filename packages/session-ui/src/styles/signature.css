@@ -9,6 +9,13 @@
  * The one @layer base block at the end is the only place that fights a legacy !important.
  */
 
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which makes a line with `code` in it a pixel
+   lower than on the boards; they use the default. */
+html[data-shell="signature"] [data-vxs-transcript],
+html[data-shell="signature"] [data-vxs-transcript] * {
+  text-rendering: auto;
+}
+
 /* ---------- Column and rhythm (BLEND 4.7): 720 wide, blocks 16 apart, activity rows 4 apart ---------- */
 
 html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:not([data-timeline-row="bottom-spacer"]) {
@@ -23,7 +30,18 @@ html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:not([data
  * so no row changes its height when older messages load above it.
  */
 html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2] {
-  margin-bottom: -7px;
+  margin-bottom: -8px;
+  background: var(--vxs-main) !important;
+}
+
+/* What scrolls up fades out under the header, not in it (Chat). */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2]::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 24px;
+  background: linear-gradient(180deg, var(--vxs-main), transparent);
+  pointer-events: none;
 }
 
 /*
@@ -123,7 +141,8 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="markdown"] a
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="markdown"] :not(pre) > code {
-  font: 400 12.5px/1.2 var(--vxs-font-mono);
+  font: 400 12.5px var(--vxs-font-mono);
+  line-height: inherit;
   padding: 1px 4px;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.06);
@@ -324,12 +343,18 @@ html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slo
   transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"]:hover {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"]:not([data-vxs-still]):hover {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"]:active {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"]:not([data-vxs-still]):active {
   background: var(--vxs-row-pressed);
 }
 
@@ -555,7 +580,6 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-glyph"][
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-result"] {
   flex: none;
   font: 400 12px/20px var(--vxs-font-ui);
-  font-variant-numeric: tabular-nums;
   color: var(--vxs-text-3);
 }
 
@@ -694,7 +718,7 @@ html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"]
 html[data-shell="signature"]
   [data-vxs-transcript]
   [data-kind="tool-error-card"]
-  [data-slot="basic-tool-tool-indicator"] {
+  :is([data-slot="basic-tool-tool-indicator"], [data-component="tool-error-card-icon"] [data-component="icon"]) {
   color: var(--vxs-failed);
 }
 
@@ -923,6 +947,25 @@ html[data-shell="signature"]
   box-shadow: none;
 }
 
+/* Its Rewind and Review take no room until the pointer or the keyboard is on the row; a finger has them always. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-actions"] {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+@media (hover: hover) {
+  html[data-shell="signature"]
+    [data-vxs-transcript]
+    [data-slot="vxs-edited-row"]:not(:hover, :focus-within)
+    [data-slot="vxs-edited-actions"] {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 /* The name opens the file's change under the row; it keeps the look of plain text. */
 html[data-shell="signature"] [data-vxs-transcript] button[data-slot="vxs-edited-path"] {
   height: 24px;
@@ -953,6 +996,12 @@ html[data-shell="signature"]
     [data-component="vxs-edited-card"][data-alone]
     [data-slot="vxs-edited-dir"] {
     display: none;
+  }
+
+  /* Rewind is its picture alone, so the name stays to be read. */
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-actions"] [data-slot="vxs-edited-rewind"] {
+    gap: 0;
+    font-size: 0;
   }
 }
 

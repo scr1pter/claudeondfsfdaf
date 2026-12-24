@@ -604,17 +604,20 @@ export function discardSwarmRun(id: string) {
     if (active && !(await waitForCleanup(active.completion)))
       throw new Error("The stopped swarm is still cleaning up. Wait for its workspaces to settle before discarding.")
     const run = getSwarmRun(id)!
-    const workspaceIDs = [run.coordinatorWorkspaceId, ...run.tasks.map((task) => task.workspaceId)].filter(
-      (workspaceID): workspaceID is string => Boolean(workspaceID),
-    )
-    await Promise.all(
-      workspaceIDs.map(async (workspaceID) => {
-        const workspace = getParallelWorkspace(workspaceID)
-        if (!workspace || workspace.mergeState !== "none") return
-        await stopParallelWorkspace(workspaceID).catch(() => undefined)
-        await discardParallelWorkspace(workspaceID).catch(() => undefined)
-      }),
-    )
+    const discard = async (workspaceID: string | undefined) => {
+      const workspace = workspaceID ? getParallelWorkspace(workspaceID) : undefined
+      if (!workspace || workspace.mergeState !== "none") return []
+      await stopParallelWorkspace(workspace.id).catch(() => undefined)
+      return discardParallelWorkspace(workspace.id).then(
+        () => [],
+        (error: unknown) => [`${workspace.name}: ${error instanceof Error ? error.message : String(error)}`],
+      )
+    }
+    // The workers' branches and folders belong to the coordinator's folder, so that one goes last.
+    const workers = (await Promise.all(run.tasks.map((task) => discard(task.workspaceId)))).flat()
+    const failed = workers.length ? workers : await discard(run.coordinatorWorkspaceId)
+    if (failed.length)
+      throw new Error(`Not everything of this run could be discarded, so it stays in the list. ${failed.join(" ")}`)
     return updateRun(id, (current) => ({
       ...current,
       status: "discarded",

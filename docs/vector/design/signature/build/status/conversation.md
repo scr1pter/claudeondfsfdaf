@@ -14,16 +14,17 @@ Draft pull request #206, on U34B's branch. Boards: `Chat` (`view=session`, `view
 
 ## Gate (`signature-run`, 0.5% and exact words)
 
-| Board             | Region                                             | Before       | Now   | Words        | Result                |
-| ----------------- | -------------------------------------------------- | ------------ | ----- | ------------ | --------------------- |
-| Chat view=session | transcript above the finding card `383,88,977,404` | not measured | 2.16% | same         | **fail**, see 1       |
-| Chat view=session | whole transcript `383,88,977,640`                  | 8.59%        | 5.08% | finding card | **fail**, see 1 and 2 |
-| Chat view=running | whole transcript `383,88,977,640`                  | 6.55%        | 2.33% | same         | **fail**, see 1       |
-| SessionTools      | whole agent column `1182,44,338,856`               | 24.45%       | 5.61% | same         | **fail**, see 1 and 3 |
+| Board             | Region                                             | Before | Now        | Words                  | Result                |
+| ----------------- | -------------------------------------------------- | ------ | ---------- | ---------------------- | --------------------- |
+| Chat view=session | transcript above the finding card `383,88,977,404` | 2.21%  | 1.09%      | "Failed"               | **fail**, see 1       |
+| Chat view=session | whole transcript `383,88,977,640`                  | 5.11%  | about 3.7% | finding card, "Failed" | **fail**, see 1 and 2 |
+| Chat view=running | whole transcript `383,88,977,640`                  | 2.36%  | 0.96%      | "Failed"               | **fail**, see 1       |
+| SessionTools      | whole agent column `1182,44,338,856`               | 5.61%  | 0.13%      | same                   | pass                  |
 
-1. A paragraph with `code` in it is 22 px high, on the board 23, so what stands below it is 1 px off. That is Markdown's (U45), left alone as asked.
+What moved: a paragraph with `code` in it is 23 px high as on the board (the old sheets' `text-rendering` and a line height of 1.2 made it 22), so everything below it stands right; the list starts 8 px under the header; what scrolls up fades out under the header, not in it; the failed step's sign has the board's red. Beside the code editor a finished call is 36 px high and shows its arrow in the margin for the pointer, the keyboard, and while it is open.
+
+1. What is left is half a pixel in three rows (Read, Shell, Shell). At this gate's width the column starts at x = 511.5, and the board and the app round the text of these rows to different sides. In the editor's column, which starts on a whole pixel, the same Shell row does not differ. Nothing in the app's styles sets it, so it is accepted. The word "Failed" is the coordinator's order.
 2. The finding card inside the transcript is Vectorscope's (U27, U28). Without it the rows below stand higher.
-3. The Shell row keeps its arrow, because it opens; the board draws none there.
 
 Agents board (`AgentDashboard`): not measured. The gate has no states for that board on this branch (it is U25's), and the board does not draw these rows.
 
@@ -35,12 +36,15 @@ Boards and app side by side, narrow column: `conversation.jpg`.
 
 **Button check** (`signature-controls`, Chat, the transcript): 55 controls, none dead by mouse. By keyboard it found the copy buttons dropping the focus: fixed, with a test. Two of its findings are Vectorscope's (Close and Dismiss of its panel leave the focus on nothing) and not fixed here. What it could not judge: repeated tabs, scrolling areas and plain text.
 
-## Open conflict: the smoke test
+## The smoke test
 
-`smoke/session-timeline` was to pass unchanged in the new design. All its tests pass in today's look. In the new one, two do not, because the boards say otherwise, and I followed the boards:
+Decided: the boards win in the new design. `smoke/session-timeline` has exact values for each design: 64 px above the message box in the old one, 28 in the new; an open Shell row hides its command in the old one, keeps it in the new. All of it passes in both.
 
-- "preserves the timeline gap above the composer" expects 64 px; the board has 28.
-- "renders seeded timeline in order": the whole way through the history, every row in order, passes. Its last lines expect an open Shell row to hide its command; the board keeps it (U13). Its first steps use today's Home card and message box, so they were left out for this run.
+## How a tool call ended, in words (audit 7, 225 and 226)
+
+One rule in `session-ui/src/signature/copy.ts`. A command: "passed" only with exit code 0, "failed", "timed out", "stopped", or only its time when it is not known (older sessions). A command in the background says "started in background": its row never hears how it ended, so "running" would stay there for ever. A failed call's row says "Failed" at its right; one that was refused never ran and says "Not allowed"; one cut off says "Stopped". The engine now keeps why a command has no exit code, and the exit code of a command typed with "!".
+
+The board draws a failed step without a word, so the copy check of all Chat gates now lists "Failed" as the app's own. Accepted by the coordinator's order.
 
 ## Tests
 

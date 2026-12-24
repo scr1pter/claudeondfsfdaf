@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
+import {
+  commandPermissionScope,
+  terminalPermissionScope,
+  unsandboxedPermissionScope,
+} from "./terminal-permission-scope"
 
 describe("terminal permission scope", () => {
   test("names the terminal and shows the text exactly as it would be typed, with Enter", () => {
@@ -128,5 +132,15 @@ describe("terminal permission scope", () => {
     ).toEqual({ command: "zsh", reason: "Terminals run outside the shell sandbox." })
     expect(unsandboxedPermissionScope({ permission: "bash", metadata: { command: "ls" } })).toBeUndefined()
     expect(unsandboxedPermissionScope({ permission: "unsandboxed_shell", metadata: { command: 1 } })).toBeUndefined()
+  })
+
+  test("a command ask shows the whole line and where it runs, not only what its rules match", () => {
+    const metadata = { command: " cd src && touch g ", workdir: "app" }
+    expect(commandPermissionScope({ permission: "bash", metadata })).toEqual({
+      command: "cd src && touch g",
+      workdir: "app",
+    })
+    expect(commandPermissionScope({ permission: "bash", metadata: { command: "" } })).toBeUndefined()
+    expect(commandPermissionScope({ permission: "edit", metadata })).toBeUndefined()
   })
 })

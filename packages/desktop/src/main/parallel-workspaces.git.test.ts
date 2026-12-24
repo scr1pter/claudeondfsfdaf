@@ -237,10 +237,19 @@ exec git "$(expr "$last" : 'git-\\([a-z-]*\\)')" '${remote}'
       error: expect.stringContaining(left),
       lastAction: "Discarded; the isolated copy is still on this computer",
     })
-    await expect(removeParallelWorkspaceRecord(id)).rejects.toThrow(planted)
+    // Remove asks first, as the folder holds a file the repository does not.
+    const asked = async () => ({
+      question: await removeParallelWorkspaceRecord(id).then(
+        () => "",
+        (error: Error) => error.message,
+      ),
+    })
+    const shown = await asked()
+    expect(shown.question).toContain("1 file in its folder is not the same in the repository, and is deleted too: new")
+    await expect(removeParallelWorkspaceRecord(id, shown)).rejects.toThrow(planted)
     expect(existsSync(isolatedPath)).toBe(true)
     await rm(planted)
-    expect(await removeParallelWorkspaceRecord(id)).toEqual([])
+    expect(await removeParallelWorkspaceRecord(id, await asked())).toEqual([])
     expect(existsSync(isolatedPath)).toBe(false)
     expect(git(root, "branch", "--format=%(refname:short)")).toBe("main\n")
   })

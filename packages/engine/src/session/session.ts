@@ -444,6 +444,8 @@ export type ListInput = {
   roots?: boolean
   // Also list Vector's helper sessions, which are left out by default.
   internal?: boolean
+  // False leaves out archived sessions, which are listed by default, so that they do not fill the limit.
+  archived?: boolean
   start?: number
   search?: string
   limit?: number
@@ -1122,13 +1124,9 @@ const layer: Layer.Layer<
         const next = {
           ...current,
           ...info,
-          time: info.time
-            ? {
-                ...current.time,
-                ...info.time,
-                archived: info.time.archived === null ? undefined : (info.time.archived ?? current.time.archived),
-              }
-            : current.time,
+          // The session can be archived or unarchived between the read above and the write below. Only an update that
+          // archives it names an archive time; without one the stored time stays as it is.
+          time: { ...current.time, ...info.time, archived: info.time?.archived ?? undefined },
           share: info.share === null ? undefined : info.share ? { ...current.share, ...info.share } : current.share,
           summary: info.summary === null ? undefined : (info.summary ?? current.summary),
           revert: info.revert === null ? undefined : (info.revert ?? current.revert),
@@ -1734,6 +1732,9 @@ function listByProject(
   // Vector's helper sessions are reached through the session or surface that launched them, never listed.
   if (!input.internal) {
     conditions.push(isNull(SessionTable.internal))
+  }
+  if (input.archived === false) {
+    conditions.push(isNull(SessionTable.time_archived))
   }
   if (input.start) {
     conditions.push(gte(SessionTable.time_updated, input.start))

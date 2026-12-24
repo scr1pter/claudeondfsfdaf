@@ -1,9 +1,10 @@
 import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Fiber, Tracer } from "effect"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { Plan } from "@vectordevai/core/session/plan"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { SessionMemory } from "@/session/memory"
 import { SessionPrompt } from "@/session/prompt"
@@ -12,8 +13,9 @@ import type { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { ZdrState } from "@/zdr/state"
+import { trustWorkspace } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
-import { TestLLMServer } from "../lib/llm-server"
+import { reply, TestLLMServer } from "../lib/llm-server"
 import { approve, layer, model, offered, planned, project, saved, say, step, text, view } from "../lib/plan"
 
 const it = testEffect(layer)
@@ -86,7 +88,12 @@ describe("offering the plan tools", () => {
           parts: [{ type: "text", text: "A helper finished.", synthetic: true }],
         })
         expect(plans(yield* first(note))).toEqual(["plan_write"])
-        expect(plans(yield* first(say(chat.id, "Another thing", { agent: "plan" })))).toEqual([])
+        // Nor do words sent to the plan agent without a marker, as Continue after a budget stop or the browser's Give
+        // back sends them: the plan is still to be written.
+        expect(plans(yield* first(say(chat.id, "Continue from where you stopped.", { agent: "plan" })))).toEqual([
+          "plan_write",
+        ])
+        expect((yield* view(chat.id)).request).toBeDefined()
         // Sent with another agent, a request still plans.
         const list = yield* first(say(chat.id, "Plan it", { op: { op: "request" }, agent: "build" }))
         expect(plans(list)).toEqual(["plan_write"])
@@ -126,6 +133,10 @@ describe("offering the plan tools", () => {
         for (const item of plan.steps) expect(words).toContain(`${item.title} (id: ${item.id}, status: pending)`)
         expect(words).toContain("Call plan_step when you start and finish each step.")
 
+        // Asked of the plan agent once the plan runs, a question brings no new plan.
+        const asked = yield* sessions.fork({ sessionID: chat.id })
+        expect(plans(yield* first(say(asked.id, "What is left?", { agent: "plan" })))).toEqual([])
+
         const more = yield* first(say(chat.id, "And the footer", { size: "thorough" }))
         expect(plans(more)).toEqual(["plan_step"])
         expect(more).not.toContain("todowrite")
@@ -153,6 +164,44 @@ describe("offering the plan tools", () => {
       }),
     { git: true },
     30_000,
+  )
+
+  it.instance(
+    "once the plan is finished, a turn's steps no longer read the whole conversation again",
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Long work" })
+        const plan = yield* planned(chat.id, [step("Only")])
+        // How often a turn that calls the model `steps` times loads every message the session stored.
+        const loads = Effect.fnUntraced(function* (steps: number) {
+          yield* llm.reset
+          yield* Effect.forEach(Array.from({ length: steps - 1 }), (_, index) =>
+            llm.tool("glob", { pattern: `${index}*.txt` }),
+          )
+          yield* llm.text("done")
+          const read: string[] = []
+          const tracer = Tracer.make({
+            span: (options) => {
+              if (options.name === "Session.messages") read.push(options.name)
+              return new Tracer.NativeSpan(options)
+            },
+          })
+          yield* say(chat.id, "Look around", { size: "standard" }).pipe(Effect.withTracer(tracer))
+          expect((yield* offered).length).toBe(steps)
+          return read.length
+        })
+        yield* llm.reset
+        yield* llm.tool("plan_step", { step: plan.steps[0].id, status: "done" })
+        yield* llm.text("done")
+        yield* approve(chat.id, plan.version)
+        expect(yield* saved(chat.id)).toMatchObject({ state: "done" })
+        const short = yield* loads(1)
+        expect(short).toBeGreaterThan(0)
+        expect(yield* loads(5)).toBe(short)
+      }),
+    { git: true },
   )
 
   it.instance(
@@ -193,7 +242,111 @@ describe("offering the plan tools", () => {
   )
 })
 
+describe("the agent a plan runs on", () => {
+  const runs = Effect.fnUntraced(function* (agent: string, words = "Approve and run") {
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: agent })
+    const plan = yield* planned(chat.id)
+    const names = yield* first(
+      say(chat.id, words, {
+        agent,
+        ...(words === "Approve and run" ? { op: { op: "approve", version: plan.version, mode: "manual" } } : {}),
+      }),
+    )
+    const user = (yield* sessions.messages({ sessionID: chat.id })).findLast((item) => item.info.role === "user")
+    return { id: chat.id, plan, names, agent: user?.info.agent }
+  })
+
+  it.instance(
+    "is the one the person chose, with what it may not do, and never one that builds nothing",
+    () =>
+      Effect.gen(function* () {
+        yield* project({
+          agent: {
+            careful: { mode: "primary", description: "Runs nothing", permission: { bash: "deny" } },
+            maker: { mode: "subagent", description: "Makes things" },
+            unseen: { mode: "primary", hidden: true },
+          },
+        })
+        for (const words of ["Approve and run", "ok, go"]) {
+          const chosen = yield* runs("careful", words)
+          expect(chosen.agent).toBe("careful")
+          expect(chosen.names).toContain("plan_step")
+          expect(chosen.names).toContain("write")
+          expect(chosen.names).not.toContain("bash")
+        }
+        for (const agent of ["plan", "quick", "research", "maker", "unseen", "gone"])
+          expect([agent, (yield* runs(agent)).agent]).toEqual([agent, "build"])
+        // The same goes for picking a stopped plan up.
+        const stopped = yield* runs("careful")
+        for (const agent of ["careful", "quick"]) {
+          const names = yield* first(
+            say(stopped.id, "Continue", { agent, op: { op: "continue", step: stopped.plan.steps[0].id } }),
+          )
+          expect(names).toContain("plan_step")
+          expect([agent, names.includes("bash")]).toEqual([agent, agent === "quick"])
+        }
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "is another one when build is switched off",
+    () =>
+      Effect.gen(function* () {
+        yield* project({
+          agent: { build: { disable: true }, careful: { mode: "primary", description: "Runs nothing" } },
+        })
+        const started = yield* runs("plan")
+        expect(started.agent).toBe("careful")
+        expect(started.names).toContain("plan_step")
+      }),
+    { git: true },
+    60_000,
+  )
+})
+
 describe("who may change a plan, and when", () => {
+  it.instance(
+    "a plan that is being written again takes no approval of the old version",
+    () =>
+      Effect.gen(function* () {
+        const { llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Rewriting" })
+        const plan = yield* planned(chat.id)
+        const gate = Promise.withResolvers<void>()
+        yield* llm.reset
+        yield* llm.push(
+          reply()
+            .wait(gate.promise)
+            .tool("plan_write", { title: "Another plan", goal: "The goal", steps: [step("Only")] }),
+        )
+        yield* llm.text("The plan is ready.")
+        const more = yield* say(chat.id, "Make it smaller", request).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+        const early = refused(chat.id, { op: "approve", version: plan.version, mode: "manual" })
+        expect(yield* early).toContain("Vector is changing this plan")
+        // A word of thanks meanwhile does not end the writing.
+        yield* llm.text("You're welcome.")
+        const thanks = yield* say(chat.id, "thanks", { agent: "quick" }).pipe(Effect.forkChild)
+        while (!JSON.stringify(yield* sessions.messages({ sessionID: chat.id })).includes('"thanks"'))
+          yield* Effect.sleep(10)
+        expect(yield* early).toContain("Vector is changing this plan")
+        gate.resolve()
+        yield* Fiber.join(more)
+        yield* Fiber.join(thanks)
+        const next = (yield* view(chat.id)).plan
+        expect(next?.title).toBe("Another plan")
+        yield* llm.text("done")
+        yield* approve(chat.id, next!.version)
+        expect((yield* view(chat.id)).approved).toBeDefined()
+      }),
+    { git: true },
+    60_000,
+  )
+
   it.instance(
     "a guest may ask for a plan and nothing else, and nothing refused is saved",
     () =>
@@ -368,6 +521,37 @@ describe("the plan in the session's metadata", () => {
           .map((list) => list.find((item) => item.includes("The user approved this plan")))
           .filter(Boolean)
         expect(new Set(approvals).size).toBe(1)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "approved in two windows at once, a plan is approved by one of them",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        // A plugin that takes a moment with a message, so the second arrives before the first is saved.
+        yield* Effect.promise(async () => {
+          await Bun.write(
+            path.join(directory, ".vector", "plugin", "slow.ts"),
+            `export const Slow = async () => ({ "chat.message": () => new Promise((done) => setTimeout(done, 100)) })`,
+          )
+          await trustWorkspace(directory)
+        })
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Two windows" })
+        const plan = yield* planned(chat.id)
+        yield* llm.reset
+        yield* llm.text("done")
+        yield* llm.text("done")
+        const exits = yield* Effect.all(
+          [approve(chat.id, plan.version).pipe(Effect.exit), approve(chat.id, plan.version).pipe(Effect.exit)],
+          { concurrency: "unbounded" },
+        )
+        expect(exits.map((exit) => exit._tag).toSorted()).toEqual(["Failure", "Success"])
+        expect(JSON.stringify(exits)).toContain("already approved")
+        const stored = yield* sessions.messages({ sessionID: chat.id })
+        expect(stored.filter((message) => Plan.opOf(message.parts)?.op === "approve").length).toBe(1)
       }),
     { git: true },
   )

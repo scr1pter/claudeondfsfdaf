@@ -1,5 +1,14 @@
-import type { MemoryImportResult, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
-import { For, Index, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import type { MemoryImportResult, MemoryList, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
+import {
+  For,
+  Index,
+  Show,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  type ResourceFetcherInfo,
+} from "solid-js"
 import { useNavigate } from "@solidjs/router"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Switch } from "@vectordevai/ui/v2/switch-v2"
@@ -43,6 +52,8 @@ import {
   forgettable,
   holdLabel,
   importNotice,
+  importText,
+  NOT_UTF8,
   kindLabel,
   learnedWhen,
   originLabel,
@@ -61,12 +72,13 @@ import {
   type MemoryFilter,
   type MemoryTab,
 } from "./memory-model"
+import { createRows, listedAfter, onReturn } from "./memory-rows"
 import "./settings-memory.css"
 import "@/features/research/research.css"
 
 type Scope = "repository" | "personal"
 
-const PRIVATE =
+export const PRIVATE =
   "Kept from guests and from models that may train on prompts: it was learned from a private document, or it names someone or something from what you typed."
 
 // The section the page opens on next, asked for from outside Settings: the workflow chip opens Workflow insights.
@@ -75,6 +87,13 @@ const [requested, setRequested] = createSignal<MemoryTab>()
 /** Opens Settings > Memory on `tab` the next time the page is shown. */
 export function requestMemoryTab(tab: MemoryTab) {
   setRequested(tab)
+}
+
+/** The section asked for from outside Settings, once: the next page to show reads it and clears it. */
+export function takeMemoryTab() {
+  const tab = requested()
+  setRequested(undefined)
+  return tab
 }
 
 // Settings > Memory: one place for what steers Vector. Rules people wrote and the user's MEMORY.md are shown as they
@@ -95,6 +114,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
   const [query, setQuery] = createSignal("")
   const [search, setSearch] = createSignal("")
   const [version, setVersion] = createSignal(0)
+  const [unread, setUnread] = createSignal(false)
   const [notice, setNotice] = createSignal("")
   const [error, setError] = createSignal("")
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -114,10 +134,18 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       if (!current) return false
       return { client: current, scope: scope(), filter: filter(), query: search(), version: version() }
     },
-    (input) =>
+    (input, info: ResourceFetcherInfo<(MemoryList & { view: string }) | undefined>) =>
       input.client.memory
         .list({ scope: input.scope, filter: input.filter, ...(input.query ? { query: input.query } : {}) })
-        .then((result) => result.data),
+        .then((result) => {
+          setUnread(!result.data)
+          // Rows of another scope, filter or search do not stay under this one when it cannot be read.
+          const view = [input.scope, input.filter, input.query].join(" ")
+          return listedAfter(
+            { data: result.data && { ...result.data, view }, response: result.response },
+            info.value?.view === view ? info.value : undefined,
+          )
+        }),
   )
   // What Vector put in use on its own, in this repository and about the user, newest first.
   const [learned] = createResource(
@@ -126,14 +154,17 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       if (!current) return false
       return { client: current, version: version() }
     },
-    (input) => input.client.memory.list({ filter: "learned" }).then((result) => result.data),
+    (input, info: ResourceFetcherInfo<MemoryList | undefined>) =>
+      input.client.memory.list({ filter: "learned" }).then((result) => listedAfter(result, info.value)),
   )
   const [settings, { mutate: setSettings }] = createResource(
     () => client() ?? false,
-    (current) => current.memory.settings.get().then((result) => result.data),
+    (current, info: ResourceFetcherInfo<MemorySettings | undefined>) =>
+      current.memory.settings.get().then((result) => listedAfter(result, info.value)),
   )
 
   const refresh = () => setVersion((value) => value + 1)
+  onReturn(refresh)
   const say = (message: string) => {
     setError("")
     setNotice(message)
@@ -160,7 +191,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
   // a localhost `vector serve` included, reads the one in its own config folder.
   const localMemoryFile = () => !server.current || ServerConnection.builtin(server.current)
 
-  const entries = (): readonly MemoryEntryView[] => list.latest?.entries ?? []
+  const entries = createRows((): readonly MemoryEntryView[] => list.latest?.entries ?? [])
   const files = (): MemoryFiles | undefined => list.latest?.files
 
   return (
@@ -256,7 +287,10 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
                 {scope() === "repository" ? getFilename(directory() ?? "") || "This repository" : "Your memory"}
               </h3>
               <p class="settings-v2-card-description">
-                <Show when={list.latest} fallback={list.loading ? "Reading memory…" : "Memory is not available."}>
+                <Show
+                  when={!unread() && list.latest}
+                  fallback={list.loading ? "Reading memory…" : "Memory is not available."}
+                >
                   {(current) => <>{summary(current().stats)}</>}
                 </Show>
               </p>
@@ -412,7 +446,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
               </div>
             }
           >
-            <LocalMemoryPanel />
+            <LocalMemoryPanel onChanged={refresh} />
           </Show>
         </Show>
 
@@ -1085,31 +1119,23 @@ function AboutYou(props: {
       if (!current) return false
       return { client: current, version: version() }
     },
-    (input) =>
+    (input, info: ResourceFetcherInfo<{ entries: readonly MemoryEntryView[]; status: number; failed: boolean }>) =>
       input.client.memory
         .list({ scope: "personal", filter: "all" }, { throwOnError: false })
         .then((result) => ({
-          entries: result.data?.entries ?? [],
+          entries: listedAfter({ data: result.data?.entries, response: result.response }, info.value?.entries) ?? [],
           status: result.response?.status ?? 0,
           failed: result.error !== undefined || !result.data,
         }))
-        .catch(() => ({ entries: [], status: 0, failed: true })),
+        .catch(() => ({ entries: info.value?.entries ?? [], status: 0, failed: true })),
   )
   // Read only once resolved, so a first read still loading suspends nothing around the page.
   const loaded = () => (list.state === "ready" || list.state === "refreshing" ? list.latest : undefined)
   const guest = () => loaded()?.status === 401 || loaded()?.status === 403
   // A read that failed for another reason says so, rather than showing every kind as empty.
   const failed = () => loaded()?.failed === true && !guest()
-  // An entry that did not change keeps its row, so reading the list again neither redraws nor re-reads it.
-  const kept = new Map<string, { json: string; entry: MemoryEntryView }>()
-  const stable = (entry: MemoryEntryView) => {
-    const json = JSON.stringify(entry)
-    const previous = kept.get(entry.id)
-    if (previous?.json === json) return previous.entry
-    kept.set(entry.id, { json, entry })
-    return entry
-  }
-  const groups = createMemo(() => aboutYou(((loaded()?.entries ?? []) as readonly MemoryEntryView[]).map(stable)))
+  const rows = createRows(() => loaded()?.entries ?? [])
+  const groups = createMemo(() => aboutYou(rows()))
   // Each item's evidence, read once per version of the item.
   const evidence = new Map<string, Promise<readonly { type: string; quote?: string; sessionID?: string }[]>>()
   const evidenceOf = (entry: MemoryEntryView) => {
@@ -1138,6 +1164,7 @@ function AboutYou(props: {
     setVersion((value) => value + 1)
     return true
   }
+  onReturn(() => setVersion((value) => value + 1))
   const shown = (group: AboutGroup) => (all()[group.value] ? group.entries : group.entries.slice(0, RECENT))
   // A kind turned off, or when a model may help, as the engine keeps it; the page shows what it answered.
   const configure = (
@@ -1234,7 +1261,7 @@ function AboutYou(props: {
       </div>
 
       <Show when={!guest()}>
-        <Index each={failed() ? [] : groups()}>
+        <Index each={failed() && rows().length === 0 ? [] : groups()}>
           {(group) => {
             // The groups keep their order, so each place in the list is always the same facet.
             const facet = group().value === "other" ? undefined : (group().value as MemoryFacet)
@@ -1367,7 +1394,10 @@ function AboutRow(props: {
   const [draft, setDraft] = createSignal("")
   const [confirming, setConfirming] = createSignal<"forget" | "session">()
   // The words it came from and the session it was learned in.
-  const [detail] = createResource(() => props.entry, props.evidence)
+  const [detail] = createResource(
+    () => ({ entry: props.entry, updatedAt: props.entry.updatedAt }),
+    (current) => props.evidence(current.entry),
+  )
   const from = createMemo(() =>
     cameFrom(props.entry, detail.state === "ready" || detail.state === "refreshing" ? (detail.latest ?? []) : []),
   )
@@ -1611,8 +1641,10 @@ function TransferCard(props: {
     if (!file || !current) return
     // A character takes at most 4 bytes, so a file larger than that is too long before a byte of it is read.
     if (file.size > IMPORT_CHARS * 4) return setNotice(TOO_LONG)
-    const text = await file.text().catch(() => undefined)
-    if (text === undefined) return setNotice("Vector could not read that file.")
+    const bytes = await file.arrayBuffer().catch(() => undefined)
+    if (!bytes) return setNotice("Vector could not read that file.")
+    const text = importText(bytes)
+    if (text === undefined) return setNotice(NOT_UTF8)
     if (text.length > IMPORT_CHARS) return setNotice(TOO_LONG)
     setBusy(true)
     const result = await current.memory.import({ text }).catch((cause: unknown) => ({ error: cause, data: undefined }))
@@ -1728,7 +1760,7 @@ function TransferCard(props: {
 const IMPORTED_COPY =
   "What you import waits for your approval, so a changed file cannot put memory in use, and what you forgot is not imported again."
 
-function errorMessage(error: unknown) {
+export function errorMessage(error: unknown) {
   if (error && typeof error === "object" && "data" in error) {
     const data = (error as { data?: { message?: unknown } }).data
     if (typeof data?.message === "string") return data.message

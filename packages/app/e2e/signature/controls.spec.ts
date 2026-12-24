@@ -141,7 +141,7 @@ test("a control that takes the focus away with it, and a list that does not say 
     id: "traps",
     app: fileStage(browser, file("traps")),
     region,
-    names: ["Leaves", "Stays", "Finder", "Mute filter", "Find a row"],
+    names: ["Leaves", "Stays", "Late home", "Finder", "Mute filter", "Find a row"],
   })
   const focus = report.problems.filter((item) => item.problem === "focus")
   expect(focus.map((item) => item.control.name).sort()).toEqual(["Leaves", "Mute filter", "Quiet field", "Quiet row"])
@@ -160,6 +160,29 @@ test("two menus with equal items, one of them dead", async ({ browser }) => {
     "Menu two, mouse",
     'button "Menu one" > Rename, keyboard',
     'button "Menu one" > Rename, mouse',
+  ])
+})
+
+test("behind an open dialog nothing is listed, and a search field among the rows does not hide them from the arrow keys", async ({
+  browser,
+}) => {
+  const report = await checkControls({
+    id: "dialog",
+    app: fileStage(browser, file("dialog")),
+    board: fileStage(browser, file("board")),
+    region,
+  })
+  expect(report.results.map((item) => item.control.name)).not.toContain("Behind it")
+  expect(report.problems.filter((item) => item.problem === "extra").map((item) => item.control.name)).not.toContain(
+    "Behind it",
+  )
+  expect(working(report)).toEqual([
+    "First row, keyboard",
+    "First row, mouse",
+    "Search rows, keyboard",
+    "Search rows, mouse",
+    "Second row, keyboard",
+    "Second row, mouse",
   ])
 })
 

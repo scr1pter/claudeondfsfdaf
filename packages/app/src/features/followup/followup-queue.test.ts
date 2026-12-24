@@ -4,6 +4,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { FollowupDraft } from "@/components/prompt-input/submit"
 import { createFakeComputer } from "@/features/computer/fake-platform"
 import { ComputerSendGate } from "@/features/computer/send-gate"
+import { ServerScope } from "@/utils/server-scope"
 import { isLocalSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
 import { enqueue, pause, resume, type FollowupItem, type PauseReason } from "./followup-model"
 import type { DrainEnv, FollowupDrain } from "./followup-queue"
@@ -119,7 +120,7 @@ function engine(
     capabilities?: () => unknown
   } = {},
 ) {
-  const prompts: { messageID?: string; parts: { text?: string; synthetic?: boolean }[] }[] = []
+  const prompts: { messageID?: string; parts: { text?: string; filename?: string; synthetic?: boolean }[] }[] = []
   const commands: { command: string; arguments: string; messageID?: string }[] = []
   const shells: { command: string; messageID?: string }[] = []
   const received = new Set<string>()
@@ -174,6 +175,7 @@ function engine(
   const send = (entry: FollowupDraft, messageID?: string) =>
     sendFollowupDraft({
       client: client as unknown as SendInput["client"],
+      scope: ServerScope.local,
       computer: options.computer,
       sync: sync as unknown as SendInput["sync"],
       serverSync: serverSync as unknown as SendInput["serverSync"],
@@ -182,9 +184,10 @@ function engine(
       optimisticBusy: true,
     })
   // What the app's drainer sends with: `sendQueued`, which reads the session's status itself.
-  const sendQueued = (item: FollowupItem, messageID: string) =>
+  const sendQueued = (item: FollowupItem, messageID: string, scope = ServerScope.local) =>
     queue.sendQueued({
       client: client as unknown as SendInput["client"],
+      scope,
       computer: options.computer,
       sync: sync as unknown as SendInput["sync"],
       serverSync: serverSync as unknown as SendInput["serverSync"],
@@ -334,6 +337,30 @@ describe("follow-up drainer", () => {
     expect(sent).toEqual(["item_1"])
     expect(await store.read(SERVER, SESSION)).toBeUndefined()
     drain.dispose()
+  })
+
+  test("a queued file goes to this computer's engine with its path, and to another server by its name", async () => {
+    const fake = engine()
+    const sourcePath = "/Users/ana/Clients/Secret/offer.pdf"
+    const item = queue.queuedItem(
+      draft(WORK, {
+        prompt: [
+          { type: "text", content: WORK, start: 0, end: WORK.length },
+          {
+            type: "image",
+            id: "img_1",
+            filename: "offer.pdf",
+            sourcePath,
+            mime: "application/pdf",
+            dataUrl: "data:application/pdf;base64,AAA",
+          },
+        ],
+      }),
+    )
+    await fake.sendQueued(item, "msg_here", ServerScope.local)
+    await fake.sendQueued(item, "msg_away", "https://build-box.test" as ServerScope)
+    const names = fake.prompts.map((prompt) => prompt.parts.flatMap((part) => part.filename ?? []))
+    expect(names).toEqual([[sourcePath], ["offer.pdf"]])
   })
 
   test("a replied item goes out without prepareAgentTask's file map", async () => {

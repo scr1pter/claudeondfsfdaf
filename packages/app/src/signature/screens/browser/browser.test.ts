@@ -4,8 +4,8 @@ import { describe, expect, test } from "bun:test"
 import type { Message, Part, ToolPart, ToolState } from "@vectordevai/sdk/v2"
 import type { BrowserAgentTab } from "@/features/browser-agent/types"
 import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browser-state"
-import { devServers, elsewhereOf, packageManager, portOf } from "./dev-servers"
-import { browserSteps, currentTurn, shortAddress, stepTime, typingNow, type BrowserTurn } from "./steps"
+import { devServers, elsewhereOf, packageManager, portOf, startedOn } from "./dev-servers"
+import { browserSteps, currentTurn, rowCall, shortAddress, stepTime, typingNow, type BrowserTurn } from "./steps"
 
 const START = 1_000_000
 
@@ -156,6 +156,36 @@ describe("steps", () => {
     expect(steps.map((step) => step.target)).toEqual(["", "“Max”", "“Search docs”"])
   })
 
+  test("a row in the chat finds its call from the newest back, and reads the session no further than it has to", () => {
+    const parts = (index: number): Part[] => [
+      ...(index === 0 ? [LOOKED] : []),
+      done(`c${index}`, { action: "click", selector: "#pay" }),
+      done(`r${index}`, { action: "click", ref: "ref_4" }),
+    ]
+    const session = new Map<string, Part[]>(
+      Array.from({ length: 50 }, (_, index) => [`msg_${index}`, parts(index)] as const),
+    )
+    const messages = [...session.keys()].map((id) => ({ id }))
+    const read: string[] = []
+    const partsOf = (id: string) => {
+      read.push(id)
+      return session.get(id)!
+    }
+    const input = (id: string, index: number) => (session.get(id)!.at(index) as ToolPart).state.input
+    expect(rowCall(messages, partsOf, input("msg_49", -2))?.target).toBe("“#pay”")
+    expect(new Set(read)).toEqual(new Set(["msg_49"]))
+    // The name of an element stands in an earlier look at the page.
+    expect(rowCall(messages, partsOf, input("msg_49", -1))?.target).toBe("“Max”")
+    expect(rowCall(messages, partsOf, { action: "click" })).toBeUndefined()
+  })
+
+  test("a call's own row says what it does while it runs", () => {
+    const input = { action: "open_url", url: "https://vectordev.ai/docs" }
+    const row = rowCall([{ id: "msg_a" }], () => [running("a", input)], input)
+    expect(row?.verb).toBe("vxs.browser.step.opening")
+    expect(row?.target).toBe("vectordev.ai/docs")
+  })
+
   test("a call that was refused, failed or waits for an answer is no step", () => {
     const steps = browserSteps(
       turn(
@@ -279,11 +309,12 @@ describe("dev servers", () => {
 })
 
 test("a server elsewhere is told apart from the same folder here, and this computer's own are here", () => {
-  const http = { url: "https://studio.test:4096" }
-  expect(elsewhereOf({ type: "http", http })?.name).toBe("studio.test:4096")
-  expect(elsewhereOf({ type: "http", http })?.key).not.toBe(
-    elsewhereOf({ type: "http", http: { url: "https://other.test:4096" } })?.key,
-  )
-  expect(elsewhereOf({ type: "http", http: { url: "http://localhost:4096" } })).toBeUndefined()
-  expect(elsewhereOf({ type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } })).toBeUndefined()
+  const studio = { type: "http", http: { url: "https://studio.test:4096" } } as const
+  const here = { type: "http", http: { url: "http://localhost:4096" } } as const
+  const app = { type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } } as const
+  const linux = (distro: string) => ({ ...app, variant: "wsl", distro }) as const
+  expect(elsewhereOf(studio)).toBe("studio.test:4096")
+  expect([here, app, linux("Ubuntu")].map(elsewhereOf)).toEqual([undefined, undefined, undefined])
+  expect([here, app].map(startedOn)).toEqual(["", ""])
+  expect(new Set([studio, app, linux("Ubuntu"), linux("Debian")].map(startedOn)).size).toBe(4)
 })

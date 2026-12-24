@@ -1,4 +1,3 @@
-import { signatureAttached } from "../signature/flag"
 import { workLine, signature } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
@@ -111,6 +110,26 @@ test("Take over and Resume swap with the run's phase", async ({ page }) => {
     ])
 })
 
+// Moving towards Take over pauses the run, and Resume then stands under the pointer.
+test("a click meant for Take over never resumes", async ({ page }) => {
+  const fixture = await openRun(page)
+  await pushState(page, state())
+  await fixture.launch.click()
+  await fixture.card.getByRole("button", { name: "Take over", exact: true }).hover()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+  await pushState(page, state({ phase: "paused", pause: "input", escStops: false }))
+  const resume = fixture.card.getByRole("button", { name: "Resume", exact: true })
+  await expect(resume).toBeDisabled()
+  await page.clock.runFor(1_400)
+  await resume.click({ force: true })
+  expect(await calls(page)).toEqual([])
+  await expect(fixture.card.getByRole("button", { name: "Stop", exact: true })).toBeEnabled()
+  await page.clock.runFor(100)
+  await expect(resume).toBeEnabled()
+  await resume.click()
+  await expect.poll(() => calls(page)).toEqual([{ method: "command", command: "resume" }])
+})
+
 test("a queued state waits for the other conversation and stops only its own call", async ({ page }) => {
   const fixture = await openRun(page)
   await pushState(
@@ -160,8 +179,8 @@ test("an app ask is answered on the card once, after Allow arms", async ({ page 
   await page.clock.runFor(699)
   await allow.click({ force: true })
   expect(fixture.replies).toEqual([])
-  // The new design counts from the first frame that shows the ask, which is one frame later on this held clock.
-  await page.clock.runFor((await signatureAttached(page)) ? 17 : 1)
+  // Counted from the first frame that shows the ask, which is one frame later on this held clock.
+  await page.clock.runFor(17)
   await expect(allow).toBeEnabled()
   await allow.click()
   await expect.poll(() => fixture.replies.length).toBe(1)

@@ -148,6 +148,14 @@ export function forgetNotices() {
   notices.clear()
 }
 
+/** Said once as the last window closes: without a word, a person could think that closing it stopped the agents. */
+export function notifyStillWorking(work: string) {
+  if (!Notification.isSupported()) return
+  const notification = new Notification({ title: "Vector is still open", body: `${work}. Click to open the window.` })
+  notification.on("click", () => deps?.openVector())
+  notification.show()
+}
+
 export function notifyScheduledRunFinished(run: Pick<ScheduledAgentRecord, "title" | "error">) {
   // Notification support is absent on some Linux sessions and revoked whenever
   // the user denies it on macOS; either way this is a courtesy, never a step

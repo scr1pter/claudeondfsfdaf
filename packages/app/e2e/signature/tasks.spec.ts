@@ -3,7 +3,7 @@
 // closes and hands focus back. With the flag off, today's pane shows untouched.
 // Run: bunx playwright test e2e/signature/tasks.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, { tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
 import cloudScenario, { type CloudWindow } from "../tools/signature-scenarios/cloud"
 import { calls } from "../utils/fake-computer"
@@ -109,6 +109,17 @@ test("flag on: Escape closes the pane and gives focus back to its button", async
   await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
 })
 
+test("flag on: Escape in the pane closes it and leaves Changes open beside it", async ({ page }) => {
+  const pane = await open(page, { on: true })
+  const panel = page.locator("#review-panel")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+  await pane.getByRole("button", { name: "Close background tasks" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(pane).toHaveCount(0)
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+})
+
 // Who has the focus when a question arrives, and whether the question takes it.
 const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<Locator> }[] = [
   {
@@ -148,12 +159,22 @@ const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<L
     },
   },
   {
-    from: "the message box",
-    takes: true,
+    // The box stays under the question, and so does the sentence.
+    from: "a half-written message",
+    takes: false,
     focus: async (page) => {
       const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
       await box.click()
       await page.keyboard.type("Half a sen")
+      return box
+    },
+  },
+  {
+    from: "an empty message box",
+    takes: true,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
       return box
     },
   },
@@ -182,12 +203,12 @@ for (const { from, takes, focus } of arrivals)
     if (takes) return expect(option).toBeFocused()
     if (from === "an open menu") {
       // The menu hides the page from a screen reader, so the question waits until it closes.
-      await expect(page.getByRole("status").filter({ hasText: "Should the list include" })).toHaveCount(0)
+      await expect(page.locator('[role="alert"]').filter({ hasText: "Should the list include" })).toHaveCount(0)
       await expect(place).toBeFocused()
       await page.keyboard.press("Escape")
     }
     // It is said once the card has looked at the focus, so nothing takes it later.
-    await expect(page.locator('[data-component="session-question-dock"] [role="status"].sr-only')).toContainText(
+    await expect(page.locator('[data-component="session-prompt-dock"] [role="alert"]')).toContainText(
       "Should the list include",
     )
     await expect(from === "an open menu" ? page.getByRole("button", { name: "More options" }) : place).toBeFocused()
@@ -285,6 +306,19 @@ test("flag on: Allow once waits, then answers this app ask once", async ({ page 
   await expect.poll(() => sent).toEqual([{ reply: "once" }])
 })
 
+for (const name of ["Allow once", "Deny"])
+  test(`flag on: ${name} reaches a run in another folder, where its agent waits`, async ({ page }) => {
+    const folder = projects[1]!.directory
+    const sent: unknown[] = []
+    const pane = await open(page, { hands: "needs", handsFolder: folder })
+    await page.route(/\/permission\/per_hands\/reply/, (route) => {
+      const request = route.request()
+      sent.push({ folder: new URL(request.url()).searchParams.get("directory"), ...request.postDataJSON() })
+      return route.fulfill({ status: 200, contentType: "application/json", body: "true" })
+    })
+    await pane.locator("[data-computer-ask]").getByRole("button", { name, exact: true }).click()
+    await expect.poll(() => sent).toEqual([{ folder, reply: name === "Deny" ? "reject" : "once" }])
+  })
 for (const how of ["mouse", "keyboard"] as const)
   test(`flag on: Stop ends the run while Hands waits for an answer, by ${how}`, async ({ page }) => {
     const pane = await open(page, { hands: "needs" })
@@ -347,6 +381,42 @@ test("flag on: an interrupted helper keeps its details and actions", async ({ pa
   await expect(card(page, "Swarm worker 3").getByRole("button", { name: "Resume" })).toBeVisible()
 })
 
+for (const [name, action, after] of [
+  ["Resume", "resume", "Swarm worker 3"],
+  ["Resume all (1)", "resume", "Background tasks"],
+  ["Stop Release checklist", "stop", "Release checklist"],
+] as const)
+  test(`flag on: after ${name} by keyboard the focus stays in the pane`, async ({ page }) => {
+    const pane = await open(page)
+    const answered = Promise.withResolvers<void>()
+    const sent: string[] = []
+    await page.route(new RegExp(`/tasks/${action}(\\?|$)`), async (route) => {
+      sent.push(action)
+      await answered.promise
+      await route.fallback()
+    })
+    await pane.getByRole("button", { name, exact: true }).focus()
+    await page.keyboard.press("Enter")
+    // The button is off while the engine answers.
+    const focused = page.locator(".vxs-tasks-card:focus, #vector-bg-tasks-title:focus")
+    await expect(focused).toContainText(after)
+    await expect.poll(() => sent).toEqual([action])
+    answered.resolve()
+    await expect(pane.locator('[aria-busy="true"]')).toHaveCount(0)
+    await expect(focused).toHaveCount(1)
+    // The next Tab goes on from there, and not from the top of the window.
+    await page.keyboard.press("Tab")
+    await expect(pane.locator(":focus")).toHaveCount(1)
+  })
+
+test("flag on: when a task with the focus leaves the list, the pane keeps it", async ({ page }) => {
+  const pane = await open(page)
+  const row = card(page, "Swarm worker 3")
+  await row.getByRole("button", { name: "Resume" }).focus()
+  await row.evaluate((element) => element.remove())
+  await expect(pane.locator("#vector-bg-tasks-title")).toBeFocused()
+})
+
 test("flag on: every control takes presses from at least 24 px", async ({ page }) => {
   const pane = await open(page, { cloud: "working" })
   await pane.getByRole("button", { name: "Finished 3" }).click()
@@ -399,6 +469,28 @@ test("flag on: Details shows what a subagent did, in a phase and on an interrupt
 test("flag on: the Morning line opens its jobs", async ({ page }) => {
   const pane = await open(page, { cloud: "working" })
   await pane.getByRole("button", { name: /^Done by Morning/ }).click()
-  await expect(page.getByRole("dialog")).toContainText("Upgrade the site’s framework on vectordev.ai")
+  const jobs = page.getByRole("dialog")
+  await expect(jobs).toContainText("Upgrade the site’s framework on vectordev.ai")
+  // The list stays open over the message box, so the button keeps the keyboard, and a second Enter sends nothing.
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/hosted-jobs")) sent.push(request.url())
+  })
+  await jobs.getByRole("button", { name: "Return report here" }).first().focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.length).toBe(1)
+  await expect(jobs.locator(":focus")).toHaveText(/^(Return report|Report connected) here$/)
+  await page.keyboard.press("Enter")
+  await expect(jobs.locator(":focus")).toHaveCount(1)
+  expect(sent).toHaveLength(1)
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})
+
+test("flag on: a subagent's session opened by keyboard keeps the focus in the pane", async ({ page }) => {
+  const pane = await open(page, { opens: true })
+  await pane.getByRole("button", { name: "Swarm worker 3", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_worker3/)
+  await expect(page.locator('[data-vxs-composer="child"]')).toBeVisible()
+  await expect(page.locator("#vector-bg-tasks-title")).toBeFocused()
 })

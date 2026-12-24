@@ -339,6 +339,32 @@ describe("groupParts in the Signature design", () => {
     expect(groups[2]!.key).toBe("edits:c")
   })
 
+  test("browser calls in a row form one row, and a failed one keeps its own", () => {
+    const calls = [
+      call("a", "browser"),
+      call("b", "browser", "running"),
+      call("c", "browser", "error"),
+      call("d", "browser"),
+      call("e", "read"),
+      call("f", "browser"),
+    ] as unknown as Parameters<typeof groupParts>[0]
+    expect(shape(groupParts(calls, false, true))).toEqual([
+      ["browser", "a", "b"],
+      ["part", "c"],
+      ["browser", "d"],
+      ["context", "e"],
+      ["browser", "f"],
+    ])
+    expect(shape(groupParts(calls)).map((group) => group[0])).toEqual([
+      "part",
+      "part",
+      "part",
+      "part",
+      "context",
+      "part",
+    ])
+  })
+
   test("today's design groups as before", () => {
     expect(shape(groupParts(parts))).toEqual([
       ["context", "a", "b"],

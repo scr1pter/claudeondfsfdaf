@@ -188,13 +188,13 @@ test("closing the last window during an agent's turn keeps Vector running until 
   await newSession(page)
   await sendPrompt(page, "Take your time over this one")
   const session = await openSessionID(page)
-  await expect.poll(async () => (await stand.call<Tray>("/tray")).tooltip).toBe("Vector — An agent is working")
+  await expect.poll(async () => (await stand.call<Tray>("/tray")).tooltip).toBe("Vector — 1 agent working")
 
   // Never means Vector does not idle in the background; the turn is not idling, and no scheduled task holds Vector.
   await stand.call("/background/preference", { value: "never" })
   expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({
     keepAlive: true,
-    reason: "An agent is working",
+    reason: "1 agent working",
     quitCalls: 0,
   })
   await waitForReply(page, "Finished after the window closed.")

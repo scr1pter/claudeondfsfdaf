@@ -11,6 +11,8 @@ const COLUMN = "[data-vector-session-conversation]"
 const TRANSCRIPT = "[data-timeline-virtual-content]"
 const HIT = "vxs-find"
 const CURRENT = "vxs-find-current"
+/** Rows come and go with every step of a scroll. Searching for each would make a long chat stutter. */
+const PACE_MS = 120
 
 export function FindBar(props: { onClose: () => void }) {
   const language = useLanguage()
@@ -23,7 +25,8 @@ export function FindBar(props: { onClose: () => void }) {
   let bar: HTMLDivElement | undefined
   let input: HTMLInputElement | undefined
   let current: Range | undefined
-  let frame = 0
+  let pace: ReturnType<typeof setTimeout> | undefined
+  let looked = false
 
   const column = () => document.querySelector<HTMLElement>(COLUMN)
   const measure = () => {
@@ -38,7 +41,20 @@ export function FindBar(props: { onClose: () => void }) {
   }
   const search = () => {
     const root = column()?.querySelector(TRANSCRIPT)
-    const next = root ? findRanges(root, query()).filter((range) => range.getClientRects().length > 0) : []
+    const row = root?.firstElementChild
+    if (row && !looked) {
+      looked = true
+      const inherited = getComputedStyle(row, `::highlight(${HIT})`).backgroundColor
+      if (["", "transparent", "rgba(0, 0, 0, 0)"].includes(inherited))
+        document.documentElement.dataset.vxsFinding = "each"
+    }
+    // Text that is not drawn is no match. One look for each piece of text: every look measures the page.
+    const drawn = new Map<Node, boolean>()
+    const next = (root ? findRanges(root, query()) : []).filter((range) => {
+      const text = range.startContainer
+      if (!drawn.has(text)) drawn.set(text, range.getClientRects().length > 0)
+      return drawn.get(text)
+    })
     current = next[sameRange(next, current)]
     setHits(next)
     paint()
@@ -50,6 +66,12 @@ export function FindBar(props: { onClose: () => void }) {
     paint()
   }
   const step = (by: 1 | -1) => {
+    // The last scroll may have changed the rows: a match in a row that has left the page is nowhere.
+    if (pace) {
+      clearTimeout(pace)
+      pace = undefined
+      search()
+    }
     if (!hits().length) return
     const at = sameRange(hits(), current)
     show(hits()[(at < 0 ? (by > 0 ? 0 : hits().length - 1) : at + by + hits().length) % hits().length])
@@ -84,8 +106,10 @@ export function FindBar(props: { onClose: () => void }) {
     }
     const resized = new ResizeObserver(measure)
     const changed = new MutationObserver(() => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(search)
+      pace ??= setTimeout(() => {
+        pace = undefined
+        search()
+      }, PACE_MS)
     })
     window.addEventListener("keydown", again)
     window.addEventListener("resize", measure)
@@ -109,12 +133,14 @@ export function FindBar(props: { onClose: () => void }) {
       ),
     )
     measure()
+    document.documentElement.dataset.vxsFinding = ""
     onCleanup(() => {
+      delete document.documentElement.dataset.vxsFinding
       window.removeEventListener("keydown", again)
       window.removeEventListener("resize", measure)
       resized.disconnect()
       changed.disconnect()
-      cancelAnimationFrame(frame)
+      clearTimeout(pace)
       if (typeof CSS === "undefined" || !CSS.highlights) return
       CSS.highlights.delete(HIT)
       CSS.highlights.delete(CURRENT)

@@ -111,7 +111,8 @@ const local = (enabled: boolean) => ({
 })
 
 /** The engine's answer for a repository that has learned skills and remembers nothing else. */
-const NO_MEMORY = {
+/** What the engine says of a memory with nothing in it. */
+export const NO_MEMORY = {
   entries: [],
   stats: { active: 0, review: 0, archived: 0, rules: 0, learned: 0, digestTokens: 0, learning: true },
   files: { memory: "", rules: "", repository: [] },

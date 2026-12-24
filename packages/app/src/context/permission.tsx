@@ -4,6 +4,7 @@ import { createSimpleContext } from "@vectordevai/ui/context"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import type { PermissionRequest, Session, VectorClient } from "@vectordevai/sdk/v2/client"
 import { Persist, persisted } from "@/utils/persist"
+import { createRefCountMap } from "@/utils/refcount"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "./server-sync"
 import { usePlatform } from "./platform"
@@ -55,6 +56,32 @@ function hasPermissionPromptRules(permission: unknown) {
   return Object.values(config).some(isNonAllowRule)
 }
 
+/** How long after a failed automatic answer it is given again. After the last one the question is the person's. */
+const ANSWER_AGAIN_MS = [1_000, 3_000, 10_000]
+
+/**
+ * What this window is doing about one server's modes and questions. Several of these providers are mounted at once (the
+ * layout's, the page's), so they share it: a mode chosen in one counts in all, and a question gets one answer.
+ */
+const windowState = createRefCountMap(() => {
+  // The modes this window is telling the engine, until it has answered.
+  const [chosen, setChosen] = createStore<Record<string, PermissionMode.Mode | undefined>>({})
+  // Requests auto-accept leaves to a person: a paired phone started their turn (Vector Remote, S6), or its own answer
+  // did not reach the engine.
+  const [held, setHeld] = createSignal<ReadonlySet<string>>(new Set())
+  return {
+    chosen,
+    setChosen,
+    held,
+    setHeld,
+    // One at a time for each conversation, so the person's last choice is the one that stays.
+    telling: new Map<string, Promise<boolean>>(),
+    responded: new Map<string, number>(),
+    deciding: new Set<string>(),
+    enableVersion: new Map<string, number>(),
+  }
+})
+
 export type ManualAsks = ReturnType<ReturnType<typeof usePermission>["manualAsks"]>
 
 export const { use: usePermission, provider: PermissionProvider } = createSimpleContext({
@@ -67,8 +94,9 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     const platform = usePlatform()
     const signature = useSignature()
     const language = useLanguage()
-    // Requests auto-accept leaves to a person because a paired phone started their turn (Vector Remote, S6).
-    const [held, setHeld] = createSignal<ReadonlySet<string>>(new Set())
+    const { chosen, setChosen, held, setHeld, telling, responded, deciding, enableVersion } = windowState(
+      serverSDK().scope,
+    )
 
     const permissionsEnabled = createMemo(() => {
       const directory = props.directory?.() ?? decode64(params.dir)
@@ -100,11 +128,6 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       }),
     )
 
-    // The modes this window is telling the engine, until it has answered; the message box shows them at once.
-    const [chosen, setChosen] = createStore<Record<string, PermissionMode.Mode | undefined>>({})
-    // One at a time for each conversation, so the person's last choice is the one that stays.
-    const telling = new Map<string, Promise<boolean>>()
-
     /** A session and those above it, nearest first, as far as this window knows them. */
     function known(sessionID: string, directory?: string) {
       const listed = directory ? serverSync().child(directory, { bootstrap: false })[0].session : []
@@ -119,9 +142,18 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     /** The mode the engine holds for a conversation, with none for one nobody sent into from a message box. */
     const engineMode = (sessionID: string, directory?: string) => PermissionMode.of(known(sessionID, directory))?.mode
 
+    /** Whether anything works in a conversation: itself, or a helper below it. */
+    const working = (sessionID: string, directory?: string) =>
+      Object.entries(serverSync().session.data.session_status).some(
+        ([id, status]) =>
+          (status?.type ?? "idle") !== "idle" &&
+          (id === sessionID || known(id, directory).some((item) => item.id === sessionID)),
+      )
+
     /**
      * Tells the engine the mode of a conversation. Resolves to whether it runs in that mode from here on; when not, the
-     * person was told why. An engine that knows no modes is told nothing, and its message box says so.
+     * person was told why. An engine that knows no modes is told nothing, and its message box says so. One that seems to
+     * have the mode is told all the same: another window may have changed it while this one heard nothing.
      */
     function tell(sessionID: string, directory: string, mode: PermissionMode.Mode, to?: VectorClient) {
       const sdk = serverSDK()
@@ -141,14 +173,19 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         const read = sync.capabilitiesState() === "answered"
         const engine = read ? sync.capabilities() : (await sync.rereadCapabilities()).data
         if (!engine) return failed(undefined)
-        if (!engine.permissionMode || engineMode(sessionID, directory) === mode) return true
+        if (!engine.permissionMode) return true
         const result = await setMode(to ?? sdk.client, {
           sessionID,
           directory,
           mode,
           key: await modeKey(sdk.scope, platform),
         })
-        if ("error" in result) return failed(result.error, result.refused)
+        if ("error" in result) {
+          // Refused is in Manual, whatever this window thought; the message box says so from here on.
+          const conversation = known(sessionID, directory).at(-1)?.id ?? sessionID
+          if (result.refused) await sync.session.resolve(conversation, { force: true }).catch(() => undefined)
+          return failed(result.error, result.refused)
+        }
         sync.session.remember(result.session)
         return true
       }
@@ -165,16 +202,16 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     }
 
     // A conversation gets its mode with the first message sent from the message box. Until then a choice there is this
-    // window's own; from then on the engine hears of every change at once, also in the middle of a turn.
+    // window's own, unless something works in it already (a phone or an automation started it); from then on the engine
+    // hears of every change at once, also in the middle of a turn.
     function choose(sessionID: string, directory: string, mode: PermissionMode.Mode) {
-      if (!telling.has(sessionID) && !engineMode(sessionID, directory)) return Promise.resolve(true)
+      if (!telling.has(sessionID) && !engineMode(sessionID, directory) && !working(sessionID, directory))
+        return Promise.resolve(true)
       return tell(sessionID, directory, mode)
     }
 
     const MAX_RESPONDED = 1000
     const RESPONDED_TTL_MS = 60 * 60 * 1000
-    const responded = new Map<string, number>()
-    const enableVersion = new Map<string, number>()
 
     function pruneResponded(now: number) {
       for (const [id, ts] of responded) {
@@ -214,10 +251,30 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       })
     }
 
-    function isAutoAccepting(sessionID: string, directory?: string) {
+    /** Whether the person wants Full access here: their choice on its way, the engine's mode, or this window's setting. */
+    function wantsAutoAccept(sessionID: string, directory?: string) {
       const mode = chosen[sessionID]
       if (mode) return mode === "full"
-      return autoRespondsPermission(store.autoAccept, known(sessionID, directory), { sessionID }, directory, signature())
+      return autoRespondsPermission(
+        store.autoAccept,
+        known(sessionID, directory),
+        { sessionID },
+        directory,
+        signature(),
+      )
+    }
+
+    /**
+     * Whether the message box says Full access. It says Manual only where the engine asks: not while the engine has yet
+     * to take the choice, and not while something works in a conversation it holds no mode for.
+     */
+    function isAutoAccepting(sessionID: string, directory?: string) {
+      if (wantsAutoAccept(sessionID, directory)) return true
+      const sync = serverSync()
+      const reached = sync.capabilitiesState() !== "reading" && !sync.capabilitiesUnreached()
+      if (reached && !sync.capabilities().permissionMode) return false
+      const mode = engineMode(sessionID, directory)
+      return mode ? mode === "full" : working(sessionID, directory)
     }
 
     function isAutoAcceptingDirectory(directory: string) {
@@ -240,18 +297,19 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       return readAbove(session.parentID, directory, [...seen, sessionID])
     }
 
+    const hold = (id: string) => setHeld((current) => new Set([...current].slice(-999)).add(id))
+
     // Whether auto-accept answers this request: its settings say so and no paired phone started its turn. A request in
     // a phone's turn is held for a person, shown here as any other request is (Vector Remote, S6).
     async function willAutoRespond(permission: PermissionRequest, directory?: string) {
       if (!shouldAutoRespond(permission, directory)) return false
-      const hold = () => setHeld((current) => new Set([...current].slice(-999)).add(permission.id))
       // The conversation above a helper may be one this window has not read, and in Manual.
       const complete = await readAbove(permission.sessionID, directory).then(
         () => true,
         () => false,
       )
       if (!complete) {
-        hold()
+        hold(permission.id)
         return false
       }
       const session = known(permission.sessionID, directory)
@@ -260,11 +318,30 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         platform.remote ? (ids) => platform.remote!.isPhoneTurn(ids, review) : undefined,
         sessionLineage(session, permission.sessionID),
       )
-      if (!allowed) hold()
+      if (!allowed) hold(permission.id)
       return allowed && shouldAutoRespond(permission, directory)
     }
 
-    const deciding = new Set<string>()
+    // An answer the engine did not get is given again, as the question is shown to nobody meanwhile. One that never
+    // arrives leaves the question to the person, so no work waits unseen.
+    async function answer(
+      permission: PermissionRequest,
+      directory?: string,
+      again = ANSWER_AGAIN_MS,
+    ): Promise<boolean> {
+      if (!(await willAutoRespond(permission, directory))) return false
+      if (await respondOnce(permission, directory)) return true
+      const [delay, ...rest] = again
+      if (delay === undefined) {
+        hold(permission.id)
+        return false
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      // Answered elsewhere, or withdrawn.
+      if (!serverSync().session.data.permission[permission.sessionID]?.some((item) => item.id === permission.id))
+        return false
+      return answer(permission, directory, rest)
+    }
 
     function autoRespond(permission: PermissionRequest, directory?: string) {
       if (deciding.has(permission.id)) return
@@ -273,9 +350,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       // however long it takes (helper-phone-alert.ts).
       trackAutoAnswer(
         permission.id,
-        willAutoRespond(permission, directory)
-          .then((answer) => answer && respondOnce(permission, directory))
-          .finally(() => deciding.delete(permission.id)),
+        answer(permission, directory).finally(() => deciding.delete(permission.id)),
       )
     }
 
@@ -386,6 +461,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       /** As autoResponds, also asking the desktop whether a paired phone started the request's turn. */
       willAutoRespond,
       isAutoAccepting,
+      wantsAutoAccept,
       isAutoAcceptingDirectory,
       toggleAutoAccept(sessionID: string, directory: string) {
         if (isAutoAccepting(sessionID, directory)) return disable(sessionID, directory)
@@ -400,7 +476,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       },
       /** Full access for a conversation. Resolves to whether it has it; when not, the person was told why. */
       enableAutoAccept(sessionID: string, directory: string) {
-        if (isAutoAccepting(sessionID, directory)) return Promise.resolve(true)
+        if (wantsAutoAccept(sessionID, directory)) return telling.get(sessionID) ?? Promise.resolve(true)
         return enable(sessionID, directory)
       },
       disableAutoAccept: disable,
@@ -417,11 +493,11 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         return "rules" as const
       },
       /**
-       * Before a message goes out from the message box: the engine it goes to has the mode the box shows. False when it
-       * did not take it, and then nothing may be sent.
+       * Before the person sends a message or starts work in a conversation: the engine it goes to has the mode the box
+       * shows. False when it did not take it, and then nothing may be sent. The person was told why.
        */
-      settle(sessionID: string, directory: string, client: VectorClient) {
-        if (isAutoAccepting(sessionID, directory)) return tell(sessionID, directory, "full", client)
+      settle(sessionID: string, directory: string, client?: VectorClient) {
+        if (wantsAutoAccept(sessionID, directory)) return tell(sessionID, directory, "full", client)
         if (allowsAll()) return Promise.resolve(true)
         return tell(sessionID, directory, "manual", client)
       },

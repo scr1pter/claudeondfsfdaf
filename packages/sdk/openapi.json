@@ -20043,6 +20043,22 @@
             "required": false
           },
           {
+            "name": "archived",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
+          },
+          {
             "name": "start",
             "in": "query",
             "schema": {
@@ -35668,6 +35684,19 @@
               "type": {
                 "type": "string",
                 "enum": ["busy"]
+              },
+              "waiting": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string"
+                  }
+                },
+                "required": ["model"],
+                "additionalProperties": false
               }
             },
             "required": ["type"],
@@ -42351,6 +42380,9 @@
             "type": "boolean"
           },
           "revoked": {
+            "type": "boolean"
+          },
+          "changed": {
             "type": "boolean"
           }
         },
@@ -54254,7 +54286,7 @@
           },
           "problem": {
             "type": "string",
-            "enum": ["helper_restart", "input_check", "stop_shortcut"]
+            "enum": ["helper_restart", "input_check", "stop_shortcut", "turn_running"]
           },
           "ask": {
             "type": "object",

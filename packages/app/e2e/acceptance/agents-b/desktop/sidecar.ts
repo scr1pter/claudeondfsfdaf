@@ -14,7 +14,7 @@ import {
   watchWithoutWindows,
 } from "../../../../../desktop/src/main/background-mode"
 import { agentCommands, detectExternalAgents, listAgentModels } from "../../../../../desktop/src/main/external-agents"
-import { engineEventSource, startKeepAwake } from "../../../../../desktop/src/main/keep-awake"
+import { desktopRunCount, engineEventSource, startKeepAwake } from "../../../../../desktop/src/main/keep-awake"
 import { saveRepoRule } from "../../../../../desktop/src/main/repo-rules"
 import { createScheduledAgents } from "../../../../../desktop/src/main/scheduled-agents"
 import {
@@ -43,11 +43,16 @@ const keepAwake = startKeepAwake({
   source: engineEventSource({ url: engine.url, username: "vector", password: "" }),
   blocker: { start: () => 0, stop: () => {} },
 })
-const workState = () => ({
-  ...scheduler.workState(),
-  agentsWorking: runsInProgress() || keepAwake.working(),
-  noticeShown: noticeShown(),
-})
+const workState = () => {
+  const sessions = keepAwake.sessions()
+  return {
+    ...scheduler.workState(),
+    agents: sessions.working + desktopRunCount(),
+    agentsWaiting: sessions.waiting,
+    agentsWorking: runsInProgress(),
+    noticeShown: noticeShown(),
+  }
+}
 const withoutWindows = watchWithoutWindows({
   windowless: () => !windows.open,
   state: workState,

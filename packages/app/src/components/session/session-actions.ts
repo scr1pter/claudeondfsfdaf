@@ -11,14 +11,17 @@ import { batch, createComponent } from "solid-js"
 import { produce } from "solid-js/store"
 import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { ServerConnection } from "@/context/server"
+import { ServerConnection, serverName, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { createSessionOwnership } from "@/pages/session/session-ownership"
+import { pinNames } from "@/signature/frame/pinned-store"
 import { useShellPinned } from "@/signature/frame/stores"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
@@ -60,13 +63,16 @@ export function useSessionActions(
   const navigate = useNavigate()
   const sdk = useSDK()
   const sync = useSync()
+  const serverSync = useServerSync()
   const settings = useSettings()
   const tabs = useTabs()
   const dialog = useDialog()
   const language = useLanguage()
   const pinned = useShellPinned()
+  const server = useServer()
   const { params } = useSessionKey()
   const serverSDK = useServerSDK()
+  const platform = usePlatform()
   const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
   const errorMessage = (err: unknown) => {
@@ -80,8 +86,14 @@ export function useSessionActions(
 
   const link = useSessionLink(options.serverKey)
   const href = link.href
-  const visibleSessions = () =>
-    (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
+  // The app holds recent sessions only. An action on another one reads it first, and says so when that fails.
+  const read = (sessionID: string) =>
+    serverSync()
+      .session.resolve(sessionID)
+      .catch((err: unknown) => {
+        showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
+        return undefined
+      })
 
   const share = link.share
 
@@ -125,11 +137,19 @@ export function useSessionActions(
   // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
   const origin = () => ({
     sync: sync(),
+    client: sdk().client,
+    event: serverSDK().event,
     directory: sdk().directory,
     server: ServerConnection.key(serverSDK().server),
     /** The server in the address. */
     route: params.serverKey,
   })
+
+  const nextAfter = (from: ReturnType<typeof origin>, sessionID: string) =>
+    sessionAfterRemoval(
+      (from.sync.data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s)),
+      sessionID,
+    )
 
   const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
     from.sync.set(
@@ -143,13 +163,13 @@ export function useSessionActions(
 
   const deleteSession = async (sessionID: string, acknowledgePublicShares = false): Promise<DeleteSessionResult> => {
     const from = origin()
-    const session = from.sync.session.get(sessionID)
+    const session = from.sync.session.get(sessionID) ?? (await read(sessionID))
     if (!session) return false
-    const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
+    const nextSession = nextAfter(from, sessionID)
 
     from.sync.session.markDeleted(sessionID)
-    const result = await sdk()
-      .client.session.delete(
+    const result = await from.client.session
+      .delete(
         { sessionID, acknowledgePublicShares: acknowledgePublicShares ? "true" : undefined },
         { throwOnError: false },
       )
@@ -182,19 +202,19 @@ export function useSessionActions(
 
   const archive = async (sessionID: string) => {
     const from = origin()
-    const session = from.sync.session.get(sessionID)
+    const session = from.sync.session.get(sessionID) ?? (await read(sessionID))
     if (!session) return false
     // Read first: the engine's event can take the session off the list before its answer comes.
-    const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
+    const nextSession = nextAfter(from, sessionID)
     const at = Date.now()
     // What the events say of the archive until the answer is here. An agent's own update can be older than it is told.
     const told: { archived?: number; back: boolean }[] = []
-    const unlisten = serverSDK().event.listen((event) => {
+    const unlisten = from.event.listen((event) => {
       if (event.details.type !== "session.updated" || event.details.properties.info.id !== sessionID) return
       told.push({ archived: event.details.properties.info.time.archived, back: !!event.details.properties.unarchived })
     })
-    const done = await sdk()
-      .client.session.update({ sessionID, time: { archived: at } }, { throwOnError: false })
+    const done = await from.client.session
+      .update({ sessionID, time: { archived: at } }, { throwOnError: false })
       .then((result) => {
         if (result.error) throw result.error
         return true
@@ -248,19 +268,42 @@ export function useSessionActions(
     })
   }
 
-  const pinServer = () => serverKey() ?? "local"
+  // Pinned under any name of the session's server is pinned, and Unpin takes away each of them, so the header, the row
+  // and the sidebar's Pinned group always agree.
+  const pinServers = () => {
+    const key = serverKey()
+    const own = key ? requireServerKey(key) : server.key
+    return pinNames(own, own === server.key)
+  }
+  const isPinned = (sessionID: string) => pinServers().some((name) => pinned.isPinned(name, sessionID))
+
+  // The desktop app pushes a folder of this computer. For a chat of another server that would be whatever lies at the
+  // same path here: files that chat has never seen. A localhost address can be a tunnel, so there only its own engine counts.
+  const canPush = () =>
+    platform.platform === "desktop"
+      ? ServerConnection.builtin(serverSDK().server)
+      : ServerConnection.local(serverSDK().server)
+  const refusePush = () =>
+    showToast({
+      variant: "error",
+      title: language.t("vxs.dialogs.push.elsewhere", { server: serverName(serverSDK().server) }),
+      description: language.t("vxs.dialogs.push.elsewhere.description"),
+    })
 
   return {
     share,
     title,
-    rename: (sessionID: string) =>
+    rename: async (sessionID: string) => {
+      // The dialog starts from the session's title.
+      if (!sync().session.get(sessionID) && !(await read(sessionID))) return
       dialog.show(() =>
         createComponent(DialogRenameSession, {
           sessionID,
           onRename: (id, next) => title.mutateAsync({ id, title: next }),
           pending: () => title.isPending,
         }),
-      ),
+      )
+    },
     remove: (sessionID: string) =>
       dialog.show(() => createComponent(DialogDeleteSession, { sessionID, onDelete: deleteSession })),
     deleteSession,
@@ -269,11 +312,11 @@ export function useSessionActions(
     /** The route of another session in this checkout (the subagent breadcrumb's parent). */
     href,
     open: (sessionID: string) => navigate(href(sessionID)),
-    pinned: (sessionID: string) => pinned.isPinned(pinServer(), sessionID),
+    pinned: isPinned,
     togglePin: (sessionID: string) =>
-      pinned.isPinned(pinServer(), sessionID)
-        ? pinned.unpin(pinServer(), sessionID)
-        : pinned.pin(pinServer(), sessionID),
+      isPinned(sessionID)
+        ? pinServers().forEach((name) => pinned.unpin(name, sessionID))
+        : pinned.pin(serverKey() ?? "local", sessionID),
     copyLink: (sessionID: string) =>
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())
@@ -287,13 +330,19 @@ export function useSessionActions(
       const { DialogFork } = await import("@/components/dialog-fork")
       dialog.show(() => createComponent(DialogFork, {}))
     },
+    canPush,
     pushToGitHub: async () => {
+      if (!canPush()) return void refusePush()
+      // Read before the wait: another chat can be on screen after it.
+      const projectPath = sdk().directory
       const { DialogGithubPush } = await import("@/components/session-github-push")
-      dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
+      dialog.show(() => createComponent(DialogGithubPush, { projectPath }))
     },
     pushToGitLab: async () => {
+      if (!canPush()) return void refusePush()
+      const projectPath = sdk().directory
       const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
-      dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
+      dialog.show(() => createComponent(DialogGitlabPush, { projectPath }))
     },
     transcriptView: () =>
       transcriptView({

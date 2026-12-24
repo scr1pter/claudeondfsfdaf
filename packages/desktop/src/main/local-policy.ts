@@ -2,6 +2,7 @@ import { join } from "node:path"
 import { GitState } from "@vectordevai/core/git-state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalStartup } from "@vectordevai/core/local-mode/startup"
+import { engineHomes } from "./config-path"
 
 // Vector Local's policy in the desktop's main process. The backstop, this process's first import, holds every request
 // but this computer's when anything it reads may turn Vector Local on, and it reads before the desktop's folders are
@@ -61,9 +62,10 @@ export function policyNow() {
  * where it keeps the block the owner last let apply.
  */
 export function desktopLocalFolders(userData: string) {
+  const homes = engineHomes(userData)
   return {
-    config: join(process.env.XDG_CONFIG_HOME ?? join(userData, "xdg-config"), "vector"),
-    state: join(process.env.XDG_STATE_HOME ?? join(userData, "xdg-state"), "vector"),
-    data: join(process.env.XDG_DATA_HOME ?? join(userData, "xdg-data"), "vector"),
+    config: join(homes.config, "vector"),
+    state: join(homes.state, "vector"),
+    data: join(homes.data, "vector"),
   }
 }

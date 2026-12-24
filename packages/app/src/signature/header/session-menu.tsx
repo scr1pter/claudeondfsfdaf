@@ -15,13 +15,14 @@ import {
   VxsMenuSubTrigger,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useOpenIn } from "@/components/session/session-header"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useFrameContext } from "../frame/frame-context"
+import { returnFocus } from "../places/return-focus"
 import { usePushCommands } from "../screens/session-dialogs/push-commands"
 
 export function SessionMenu(props: { sessionID: string; actions: ReturnType<typeof useSessionActions> }) {
@@ -42,6 +43,16 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
       .find((record) => record.agentSessionId === props.sessionID && record.mergeState === "none")
   const view = () => props.actions.transcriptView()
   usePushCommands(() => props.actions)
+  // Archive and Delete close this session's page, and this menu's button with it: the next page's message box has the
+  // keyboard then.
+  const leaving = { by: false }
+  onCleanup(() => {
+    if (leaving.by) returnFocus(null)
+  })
+  const leave = (act: (sessionID: string) => unknown) => {
+    leaving.by = true
+    act(props.sessionID)
+  }
 
   return (
     <VxsMenu placement="bottom-end" gutter={4} open={open()} onOpenChange={setOpen}>
@@ -67,9 +78,11 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
           {language.t("vxs.header.menu.share")}
         </VxsMenuItem>
         <VxsMenuItem onSelect={() => void props.actions.fork()}>{language.t("vxs.dialogs.fork.menu")}</VxsMenuItem>
-        <VxsMenuItem onSelect={() => void props.actions.pushToGitHub()}>
-          {language.t("vxs.dialogs.push.menu")}
-        </VxsMenuItem>
+        <Show when={props.actions.canPush()}>
+          <VxsMenuItem onSelect={() => void props.actions.pushToGitHub()}>
+            {language.t("vxs.dialogs.push.menu")}
+          </VxsMenuItem>
+        </Show>
         <VxsMenuItem onSelect={() => props.actions.rename(props.sessionID)}>
           {language.t("vxs.header.rename")}
         </VxsMenuItem>
@@ -126,7 +139,7 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
         <Show
           when={archived()}
           fallback={
-            <VxsMenuItem onSelect={() => void props.actions.archive(props.sessionID)}>
+            <VxsMenuItem onSelect={() => leave(props.actions.archive)}>
               {language.t("vxs.header.menu.archive")}
             </VxsMenuItem>
           }
@@ -135,7 +148,7 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
             {language.t("vxs.tree.row.unarchiveItem")}
           </VxsMenuItem>
         </Show>
-        <VxsMenuItem danger onSelect={() => props.actions.remove(props.sessionID)}>
+        <VxsMenuItem danger onSelect={() => leave(props.actions.remove)}>
           {language.t("vxs.header.menu.delete")}
         </VxsMenuItem>
       </VxsMenuContent>

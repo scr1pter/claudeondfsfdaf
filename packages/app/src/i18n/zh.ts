@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -448,8 +449,7 @@ export const dict = {
   "toast.workspace.disabled.title": "工作区已禁用",
   "toast.workspace.disabled.description": "侧边栏只显示主工作树",
   "toast.permissions.autoaccept.on.title": "正在自动接受权限",
-  "toast.permissions.autoaccept.on.description":
-    "权限请求将被自动批准。Vector Cloud 账户更改、敏感的浏览器操作、电脑操作和重复的工具调用仍会请求确认。",
+  "toast.permissions.autoaccept.on.description": `权限请求将被自动批准。Vector Cloud 账户更改、敏感的浏览器操作、${Hands.NAME}和重复的工具调用仍会请求确认。`,
   "toast.permissions.autoaccept.off.title": "已停止自动接受权限",
   "toast.permissions.autoaccept.off.description": "权限请求将需要批准",
   "toast.permissions.mode.failed.title": "Vector 无法更改模式",
@@ -874,6 +874,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "在 shell 沙箱之外运行 shell 命令。“始终允许”会让之后每条无法放入沙箱的命令都不经询问在沙箱之外运行",
   "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外打开终端。每次都会询问",
+  "session.permission.read.link": "{{name}} 是指向 {{target}} 的链接",
   "session.permission.unsandboxed.command": "命令",
 
   "session.delete.failed.title": "删除会话失败",

@@ -94,11 +94,59 @@ describe("the Signature conversation", () => {
     expect(rows(parts, { files: ["a.ts", "b.ts"], signature: false })).toContain("DiffSummary")
   })
 
+  test("the written files are looked through once the turn is over, not while it works", () => {
+    const read: string[] = []
+    const write = (id: string) =>
+      tool(id, "write", 10, {
+        input: {
+          filePath: `/repo/${id}.ts`,
+          get content() {
+            read.push(id)
+            return "one\n"
+          },
+        },
+        metadata: { exists: false, filepath: `/repo/${id}.ts` },
+      })
+    const parts = [write("a"), write("b")]
+    expect(rows(parts, { files: ["a.ts", "b.ts"], busy: true })).toEqual(["UserMessage", "edits:a", "Thinking"])
+    expect(read).toEqual([])
+    expect(rows(parts, { files: ["a.ts", "b.ts"] })).toEqual(["UserMessage", "edits:a"])
+    expect(read).toEqual(["a", "b"])
+  })
+
   test("Thinking shows only while no tool runs; today's design keeps it", () => {
     const running = tool("e1", "edit", 10, { status: "running", input: { filePath: "/repo/a.ts" } })
     expect(rows([running], { busy: true })).not.toContain("Thinking")
     expect(rows([text("t1", 1)], { busy: true })).toContain("Thinking")
     expect(rows([running], { busy: true, signature: false })).toContain("Thinking")
+  })
+})
+
+describe("a compaction", () => {
+  const compaction = { id: "c1", sessionID: "ses", messageID: "u1", type: "compaction", auto: false } as Part
+  const dividers = (error?: AssistantMessage["error"]) =>
+    [false, true].map((signature) =>
+      Timeline.constructMessageRows(
+        { id: "u1", role: "user", time: { created: 0 } } as unknown as UserMessage,
+        (id) => (id === "u1" ? [compaction] : []),
+        [
+          { id: "a1", role: "assistant", parentID: "u1", summary: true, time: { created: 1 }, error },
+        ] as unknown as AssistantMessage[],
+        0,
+        false,
+        "idle",
+        false,
+        signature ? { reviews: [], path } : undefined,
+      ).flatMap((row) => (row._tag === "TurnDivider" ? [row.label] : [])),
+    )
+
+  test("is called done only when it replaced the conversation", () => {
+    expect(dividers()).toEqual([["compaction"], ["compaction"]])
+    expect(dividers({ name: "UnknownError", data: { message: "The model refused" } })).toEqual([[], []])
+    expect(dividers({ name: "MessageAbortedError", data: { message: "Aborted" } })).toEqual([
+      ["interrupted"],
+      ["interrupted"],
+    ])
   })
 })
 

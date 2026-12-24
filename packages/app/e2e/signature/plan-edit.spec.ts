@@ -17,7 +17,9 @@ const SECOND: SessionPlan.Plan = {
   ...PLAN,
   version: "plan_2",
   title: "A second plan",
-  steps: PLAN.steps.slice(0, 2).map((step, index) => ({ ...step, id: `second_${index}`, title: `Second ${index + 1}` })),
+  steps: PLAN.steps
+    .slice(0, 2)
+    .map((step, index) => ({ ...step, id: `second_${index}`, title: `Second ${index + 1}` })),
 }
 
 type Sent = { url: string; noReply?: boolean; parts: { text?: string; metadata?: Record<string, unknown> }[] }
@@ -28,7 +30,7 @@ function posts(request: Request) {
   return new RegExp(`/session/${WARN_ID}/(prompt_async|message)$`).test(new URL(request.url()).pathname)
 }
 
-async function open(page: Page, options: PlanOptions & { older?: () => number } = {}) {
+async function open(page: Page, options: PlanOptions & { older?: () => number; newest?: Promise<void> } = {}) {
   const setup = scenario(options)
   const queue: unknown[] = []
   const first = setup.mock.events?.() ?? []
@@ -54,17 +56,32 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
         ? route.fallback()
         : route.fulfill({ status: older(), headers: { "access-control-allow-origin": "*" }, json: {} }),
     )
+  const newest = new RegExp(`/session/${WARN_ID}/message\\?`)
+  const asked = options.newest && page.waitForRequest(newest)
+  if (options.newest)
+    await page.route(newest, async (route) => {
+      await options.newest
+      await route.fallback()
+    })
   await seedSignature(page, { storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await page.locator('[data-vxs-tool="panels"]').click()
-  await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
-  await expect(pane(page)).toBeVisible()
+  await asked
+  if (!asked) {
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
+    await expect(pane(page)).toBeVisible()
+  }
 
   const push = (type: string, properties: Record<string, unknown>) =>
-    queue.push({ directory: projects[0]!.directory, payload: { type, properties: { sessionID: WARN_ID, ...properties } } })
+    queue.push({
+      directory: projects[0]!.directory,
+      payload: { type, properties: { sessionID: WARN_ID, ...properties } },
+    })
   const message = (info: { id: string } & Record<string, unknown>, part: Record<string, unknown>) => {
-    push("message.updated", { info: { sessionID: WARN_ID, time: { created: Date.now(), completed: Date.now() }, ...info } })
+    push("message.updated", {
+      info: { sessionID: WARN_ID, time: { created: Date.now(), completed: Date.now() }, ...info },
+    })
     push("message.part.updated", {
       part: { id: `prt_${info.id}`, sessionID: WARN_ID, messageID: info.id, ...part },
       time: Date.now(),
@@ -72,6 +89,7 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
   }
   return {
     sent,
+    works: (type: "busy" | "idle") => push("session.status", { status: { type } }),
     /** A message of the person's with a plan marker, from this window or another. */
     user: (id: string, op: unknown) =>
       message(
@@ -97,12 +115,20 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
           type: "tool",
           callID: id,
           tool: "plan_write",
-          state: { status: "completed", input: {}, output: "", title: "", metadata: { plan }, time: { start: 1, end: 2 } },
+          state: {
+            status: "completed",
+            input: {},
+            output: "",
+            title: "",
+            metadata: { plan },
+            time: { start: 1, end: 2 },
+          },
         },
       ),
   }
 }
 
+const dockApprove = (page: Page) => page.locator('[data-vxs-plan="dock"] [data-plan-action="approve"]')
 const pane = (page: Page) => page.locator('#review-panel:not([inert]) [data-vxs-screen="plan"]')
 const footer = (page: Page) => pane(page).locator('[data-part="footer"]')
 const chips = (page: Page) => page.locator('[data-vxs-plan="chip"]')
@@ -117,7 +143,8 @@ const title = (page: Page, step: number) => pane(page).getByRole("textbox", { na
 const path = (page: Page) => pane(page).getByRole("textbox", { name: "Path of a file in this repository", exact: true })
 const stripTab = (page: Page, name: string) =>
   page.locator('#review-panel [data-vxs-part="panel-tabs"] [role="tab"]').filter({ hasText: name })
-const shownTab = (page: Page) => page.locator('#review-panel [data-vxs-part="panel-tabs"] [role="tab"][aria-selected="true"]')
+const shownTab = (page: Page) =>
+  page.locator('#review-panel [data-vxs-part="panel-tabs"] [role="tab"][aria-selected="true"]')
 
 async function only(sent: Sent[]) {
   await expect.poll(() => sent.length).toBe(1)
@@ -134,7 +161,11 @@ async function fail(page: Page) {
     (url) => new RegExp(`/session/${WARN_ID}/message$`).test(url.pathname),
     (route) =>
       route.request().method() === "POST"
-        ? route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: { name: "UnknownError", data: {} } })
+        ? route.fulfill({
+            status: 500,
+            headers: { "access-control-allow-origin": "*" },
+            json: { name: "UnknownError", data: {} },
+          })
         : route.fallback(),
   )
 }
@@ -218,9 +249,38 @@ test("a kept comment follows its step to its new place and title", async ({ page
   await expect(pane(page).locator('[data-slot="gone"]')).toBeEmpty()
 })
 
+for (const answer of ["saved", "refused"] as const)
+  test(`an edit stands still while it is ${answer}, so no word typed then is lost`, async ({ page }) => {
+    const app = await open(page, { comments: {} })
+    const gate = Promise.withResolvers<void>()
+    await page.route(new RegExp(`/session/${WARN_ID}/message(?:\\?|$)`), async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      await gate.promise
+      if (answer === "saved") return route.fallback()
+      return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} })
+    })
+    await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+    await title(page, 1).fill("Read the code")
+    await button(page, "Save plan").click()
+    await only(app.sent)
+    await title(page, 1).focus()
+    await page.keyboard.type(" and more")
+    await button(page, "Move step 1").press("ArrowDown")
+    await expect(title(page, 1)).toHaveValue("Read the code")
+    gate.resolve()
+    if (answer === "saved") return expect(title(page, 1)).toHaveCount(0)
+    await expect(title(page, 1)).not.toHaveAttribute("readonly", "")
+    await title(page, 1).fill("Read the code and more")
+    await expect(title(page, 1)).toHaveValue("Read the code and more")
+  })
+
 test("a comment whose step a newer version dropped goes, and the pane says so once", async ({ page }) => {
   const app = await open(page, { comments: { note: NOTE, tests: "Cover Windows too" } })
-  app.writes("msg_2000_assistant", { ...PLAN, version: "plan_1b", steps: PLAN.steps.filter((step) => step.id !== "note") })
+  app.writes("msg_2000_assistant", {
+    ...PLAN,
+    version: "plan_1b",
+    steps: PLAN.steps.filter((step) => step.id !== "note"),
+  })
   const said = pane(page).getByText("1 comment was removed: the plan no longer has its step.", { exact: true })
   await expect(said).toBeVisible()
   await expect(chips(page)).toHaveCount(1)
@@ -237,7 +297,9 @@ test("a typed file is added on Save, and a wrong path keeps the field and sends 
   await expect(path(page)).toBeFocused()
   await page.keyboard.type("../outside.ts")
   await button(page, "Save plan").click()
-  await expect(pane(page).getByText("Use a path inside this repository, such as src/app.ts.", { exact: true })).toBeVisible()
+  await expect(
+    pane(page).getByText("Use a path inside this repository, such as src/app.ts.", { exact: true }),
+  ).toBeVisible()
   await expect(path(page)).toBeFocused()
   await expect(path(page)).toHaveValue("../outside.ts")
   expect(app.sent).toHaveLength(0)
@@ -383,7 +445,9 @@ test("a step is dragged by its handle, and Escape gives the drag up without clos
 test("a handle says how to use it, and the arrow keys move its step and say where to", async ({ page }) => {
   await open(page, { comments: {} })
   await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
-  await expect(button(page, "Move step 1")).toHaveAccessibleDescription("Drag to reorder, or press the up and down arrow keys")
+  await expect(button(page, "Move step 1")).toHaveAccessibleDescription(
+    "Drag to reorder, or press the up and down arrow keys",
+  )
   await button(page, "Move step 1").press("ArrowDown")
   expect(await order(page)).toEqual(["state", "find", "note", "tests", "check"])
   await expect(button(page, "Move step 2")).toBeFocused()
@@ -414,7 +478,12 @@ test("a newer version during an edit keeps the edit, and Save says so instead of
   await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
   await title(page, 1).fill("Mine")
   const [first, ...rest] = PLAN.steps
-  app.writes("msg_2000_assistant", { ...PLAN, version: "plan_1b", title: "Written again", steps: [{ ...first!, title: "Theirs" }, ...rest] })
+  app.writes("msg_2000_assistant", {
+    ...PLAN,
+    version: "plan_1b",
+    title: "Written again",
+    steps: [{ ...first!, title: "Theirs" }, ...rest],
+  })
   await expect(pane(page).getByText("Written again", { exact: true })).toBeVisible()
   await expect(title(page, 1)).toHaveValue("Mine")
   await button(page, "Save plan").click()
@@ -436,4 +505,73 @@ test("a plan whose messages cannot be read says so, and Try again reads them", a
   await expect(pane(page).getByText(PLAN.steps[0]!.title, { exact: true })).toBeVisible()
   await expect(pane(page).getByRole("alert")).toHaveCount(0)
   await expect.poll(() => pane(page).evaluate((root) => root.contains(document.activeElement))).toBe(true)
+})
+
+test("an edited plan is still there when the conversation is opened again, with the comment that waits", async ({
+  page,
+}) => {
+  const [first, ...rest] = PLAN.steps
+  const edited = { ...PLAN, version: "edit_1", steps: [{ ...first!, title: "Mine" }, ...rest] }
+  await open(page, { edited, older: () => 200 })
+  await expect(pane(page).getByText("Mine", { exact: true })).toBeVisible()
+  await expect(footer(page).getByRole("button", { name: "Approve and run", exact: true })).toBeVisible()
+  await expect(chips(page)).toContainText("Plan · Step 3")
+  await expect(chips(page)).toContainText(NOTE)
+})
+
+test("a message that arrives before the conversation is read takes no comment away", async ({ page }) => {
+  const newest = Promise.withResolvers<void>()
+  const app = await open(page, { newest: newest.promise })
+  app.user("msg_2000_user", undefined)
+  await expect(page.getByText("A note", { exact: true })).toBeVisible()
+  await expect(chips(page)).toContainText(NOTE)
+  newest.resolve()
+  await expect(dockApprove(page)).toBeVisible()
+  await expect(chips(page)).toContainText("Plan · Step 3")
+  await expect(chips(page)).toContainText(NOTE)
+})
+
+test("while an edit has changes the dock cannot run the version before it, with the pane closed too", async ({
+  page,
+}) => {
+  const app = await open(page, { comments: {} })
+  await expect(dockApprove(page)).not.toHaveAttribute("aria-disabled", "true")
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await title(page, 1).fill("Mine")
+  await expect(dockApprove(page)).toHaveAttribute("aria-disabled", "true")
+  await dockApprove(page).click({ force: true })
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitem", { name: /^Hide side panel/ }).click()
+  await expect(pane(page)).toHaveCount(0)
+  await expect(dockApprove(page)).toHaveAttribute("aria-disabled", "true")
+  await page.locator('[data-vxs-plan="dock"]').getByRole("button", { name: "Open plan", exact: true }).click()
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await title(page, 1).fill(PLAN.steps[0]!.title)
+  await expect(dockApprove(page)).not.toHaveAttribute("aria-disabled", "true")
+  await pane(page).getByRole("button", { name: "+ file", exact: true }).first().click()
+  await path(page).fill("src/typed.ts")
+  await expect(dockApprove(page)).toHaveAttribute("aria-disabled", "true")
+  await footer(page).getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(dockApprove(page)).not.toHaveAttribute("aria-disabled", "true")
+  expect(app.sent).toHaveLength(0)
+})
+
+test("an edit waits while Vector answers in words, and is saved afterwards", async ({ page }) => {
+  const app = await open(page, { comments: {} })
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await title(page, 1).fill("Mine")
+  app.works("busy")
+  app.user("msg_2000_user", { op: "request" })
+  await expect(pane(page)).toHaveAttribute("data-state", "drafting")
+  await button(page, "Save plan").click({ force: true })
+  await expect(button(page, "Save plan")).toHaveAttribute("aria-disabled", "true")
+  await expect(footer(page).getByRole("alert")).toHaveCount(0)
+  app.works("idle")
+  await expect(pane(page)).toHaveAttribute("data-state", "ready")
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await button(page, "Save plan").click()
+  const op = await only(app.sent)
+  expect(op.base).toBe("plan_1")
+  expect(op.plan.steps[0]?.title).toBe("Mine")
 })

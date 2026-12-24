@@ -8,6 +8,7 @@ import { useSDK } from "@/context/sdk"
 import { usePlatform } from "@/context/platform"
 import { formatServerError } from "@/utils/server-errors"
 import { useSync } from "@/context/sync"
+import { useSettleMode } from "@/context/settle-mode"
 import { cachedSpendPolicy, promptRunBudget, spendLimitsApi } from "@/features/economics/spend-limits-api"
 import { askModel } from "@/features/zdr/ask"
 import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } from "./budget-stop-copy"
@@ -20,6 +21,7 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
   const sdk = useSDK()
   const sync = useSync()
   const local = useLocal()
+  const settle = useSettleMode()
   const platform = usePlatform()
   const dialog = useDialog()
   const copy = () => budgetStopCopy(props.stop.error, { subagent: props.openParent !== undefined })
@@ -28,15 +30,19 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
   const resume = async () => {
     if (state.busy || state.continued) return
     setState({ busy: true, error: "" })
-    const client = sdk().client
+    // Another conversation can be open by the time the engine has the mode.
     const sessionID = props.sessionID
     const stop = props.stop
+    const client = sdk().client
+    const configured = sync().data.config.budget?.run
+    const capUsd = copy().capUsd
+    if (!(await settle(sessionID))) return setState("busy", false)
     // Built on the configured limits so the new run keeps its step limits and
     // warn threshold, and a loop continuation keeps the interactive cap.
     const budget = promptRunBudget({
-      configured: sync().data.config.budget?.run,
+      configured,
       policy: await cachedSpendPolicy(),
-      capUsd: copy().capUsd,
+      capUsd,
     })
     const sent = await askModel(local.zdr, () =>
       client.session.promptAsync({

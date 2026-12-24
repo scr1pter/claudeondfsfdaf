@@ -824,6 +824,10 @@ export type SessionStatus =
     }
   | {
       type: "busy"
+      waiting?: {
+        model: string
+        host?: string
+      }
     }
 
 export type CostKind = "free" | "priced" | "plan" | "local" | "unknown" | "codium"
@@ -2908,6 +2912,7 @@ export type ProjectTrustStatus = {
   settings: boolean
   approvable: boolean
   revoked?: boolean
+  changed?: boolean
 }
 
 export type EffectHttpApiErrorForbidden = {
@@ -6900,7 +6905,7 @@ export type ComputerState2 = {
   step?: string
   pause?: ComputerPauseReason
   secureInputHolder?: string
-  problem?: "helper_restart" | "input_check" | "stop_shortcut"
+  problem?: "helper_restart" | "input_check" | "stop_shortcut" | "turn_running"
   ask?: {
     requestID: string
     directory: string
@@ -20903,6 +20908,7 @@ export type SessionListData = {
     path?: string
     roots?: boolean | "true" | "false"
     internal?: boolean | "true" | "false"
+    archived?: boolean | "true" | "false"
     start?: number
     search?: string
     limit?: number

@@ -11,6 +11,7 @@ import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { useShellSidebar } from "../frame/stores"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
+import { drawnOverlays } from "../screens/dialogs/borrow"
 import { useOwnKeys } from "../screens/getting-started/own-keys"
 import { holeFor, placeCoach, type Placement, type Target } from "../screens/walkthrough/geometry"
 import { dropHeldKey, tourKey } from "../screens/walkthrough/keys"
@@ -168,33 +169,13 @@ function Walkthrough(props: WalkthroughProps) {
     })
   })
 
-  // A page in Vector's browser is a native view, drawn over everything in the window, so it hides as it does for a
-  // dialog (pages/layout-new.tsx). A dialog that closes shows it again, also the ⌘K list this tour was opened from.
-  const run = window.api?.runBrowserAgent
-  const showBrowser = (visible: boolean) =>
-    void run?.({ contextId: "modal", command: "setVisible", visible }).catch(() => undefined)
+  // An open dialog to the rest of the app: what opens by itself waits, and the browser's native pages hide
+  // (pages/layout-new.tsx). The tour gives way, and may be offered again, when a dialog comes that cannot wait, or when
+  // something starts to wait for an answer: the question has to be seen and answered.
+  dialog.hold(props.close)
   createEffect(() => {
-    if (dialog.active) return
-    let left = false
-    onCleanup(() => (left = true))
-    queueMicrotask(() => {
-      if (!left) showBrowser(false)
-    })
+    if (drawnOverlays().at(-1)?.id !== "walkthrough") props.close()
   })
-  onCleanup(() => {
-    if (!dialog.active) showBrowser(true)
-  })
-
-  // The tour gives way, and may be offered again, when a dialog opens or something starts to wait for an answer: the
-  // question has to be seen and answered.
-  createEffect(
-    on(
-      () => Boolean(dialog.active),
-      (open, before) => {
-        if (open && before === false) props.close()
-      },
-    ),
-  )
   createEffect(
     on(
       () =>

@@ -1920,3 +1920,27 @@ it.live(
     }).pipe(provideInstance(dir))
   }),
 )
+
+// Git reads ":" and "[" in a path argument as more than a name: a file called ":a.txt" was not found in the snapshot and
+// deleted, and undoing "b[1].txt" wrote "b1.txt" too.
+nonWindowsIt(
+  "revert takes a name with a colon or brackets for that one file",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    yield* write(`${dir}/:a.txt`, "a0")
+    yield* write(`${dir}/b[1].txt`, "b0")
+    yield* write(`${dir}/b1.txt`, "other0")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      yield* write(`${dir}/:a.txt`, "a1")
+      yield* write(`${dir}/b[1].txt`, "b1")
+      const patch = yield* snapshot.patch(before!)
+      yield* write(`${dir}/b1.txt`, "by hand")
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/:a.txt`)).toBe("a0")
+    expect(yield* readText(`${dir}/b[1].txt`)).toBe("b0")
+    expect(yield* readText(`${dir}/b1.txt`)).toBe("by hand")
+  }),
+)

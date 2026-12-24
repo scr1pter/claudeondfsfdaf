@@ -705,6 +705,45 @@ describe("ACP service sessions", () => {
     expect(calls).toEqual(["abort", "remove", "remove"])
   })
 
+  it("removes the MCP servers an editor no longer lists when it opens the session again", async () => {
+    const adds: string[] = []
+    const removed: unknown[] = []
+    const sdk = mcpSdk((input) => {
+      adds.push(input.name)
+      return { data: { [input.name]: { status: "connected" } } }
+    })
+    Object.assign(sdk.mcp, {
+      remove: (input: unknown) => {
+        removed.push(input)
+        if (removed.length === 1) return Promise.reject(new Error("engine away"))
+        return Promise.resolve({ data: { success: true } })
+      },
+    })
+    const service = ACPService.make({ sdk })
+    const local = (name: string) => ({ name, command: "node", args: [`${name}.js`], env: [] })
+    const created = await Effect.runPromise(
+      service.newSession({ cwd: "/workspace", mcpServers: [local("kept"), local("gone")] }),
+    )
+    const again = { cwd: "/workspace", sessionId: created.sessionId }
+    const gone = { directory: "/workspace", name: "gone", sessionID: created.sessionId }
+
+    // A request that says nothing of the servers changes none of them.
+    await Effect.runPromise(service.resumeSession(again))
+    expect(removed).toEqual([])
+
+    // One the engine could not remove is tried again the next time, and one it removed is not.
+    await Effect.runPromise(service.loadSession({ ...again, mcpServers: [local("kept")] }))
+    expect(removed).toEqual([gone])
+    await Effect.runPromise(service.resumeSession({ ...again, mcpServers: [local("kept")] }))
+    await Effect.runPromise(service.resumeSession({ ...again, mcpServers: [local("kept")] }))
+    expect(removed).toEqual([gone, gone])
+    expect(adds).toEqual(["kept", "gone"])
+
+    // Listed again, it is added again.
+    await Effect.runPromise(service.loadSession({ ...again, mcpServers: [local("kept"), local("gone")] }))
+    expect(adds).toEqual(["kept", "gone", "gone"])
+  })
+
   it("offers and runs the prompts of the MCP servers an editor gave a session", async () => {
     const lists: unknown[] = []
     const ran: unknown[] = []

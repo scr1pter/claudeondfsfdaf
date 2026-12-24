@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Предложено",
   "command.category.view": "Просмотр",
@@ -437,8 +438,7 @@ export const dict = {
   "language.tr": "Türkçe",
 
   "toast.permissions.autoaccept.on.title": "Разрешения принимаются автоматически",
-  "toast.permissions.autoaccept.on.description":
-    "Запросы на разрешения одобряются автоматически. Изменения аккаунтов Vector Cloud, чувствительные действия в браузере, управление компьютером и повторяющиеся вызовы инструментов по-прежнему требуют подтверждения.",
+  "toast.permissions.autoaccept.on.description": `Запросы на разрешения одобряются автоматически. Изменения аккаунтов Vector Cloud, чувствительные действия в браузере, ${Hands.NAME} и повторяющиеся вызовы инструментов по-прежнему требуют подтверждения.`,
   "toast.permissions.autoaccept.off.title": "Автоматическое принятие разрешений остановлено",
   "toast.permissions.autoaccept.off.description": "Запросы на разрешения будут требовать одобрения",
   "toast.permissions.mode.failed.title": "Vector не удалось сменить режим",
@@ -881,6 +881,7 @@ export const dict = {
     "Выполнить команду оболочки вне песочницы оболочки. «Разрешить всегда» позволяет каждой следующей команде, которую нельзя запустить в песочнице, выполняться вне её без вопроса",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Открыть терминал вне песочницы оболочки. Спрашивает каждый раз",
+  "session.permission.read.link": "{{name}} — это ссылка на {{target}}",
   "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не удалось удалить сессию",

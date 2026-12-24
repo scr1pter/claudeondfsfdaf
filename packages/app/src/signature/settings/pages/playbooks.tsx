@@ -12,6 +12,7 @@ import { MODE_OPTIONS, useWorkflowForm } from "@/components/settings-v2/use-work
 import { CEILING_FIELDS } from "@/components/settings-v2/workflow-settings-model"
 import { useLanguage } from "@/context/language"
 import { useServerSync } from "@/context/server-sync"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsNote, SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
 import { keepFocusWhile } from "./give-focus-back"
@@ -107,7 +108,7 @@ function Workflows(props: {
               value={form.settings().mode}
               options={MODE_OPTIONS}
               menuWidth={260}
-              disabled={form.saving()}
+              busy={form.saving()}
               onChange={form.pickMode}
             />
           )}
@@ -162,7 +163,7 @@ function Workflows(props: {
   )
 }
 
-function Playbooks() {
+export function Playbooks() {
   const language = useLanguage()
   const id = createUniqueId()
   const list = usePlaybooks()
@@ -224,6 +225,11 @@ function Playbooks() {
                   <div data-part="words">
                     <div data-part="name">{entry.name}</div>
                     <div data-part="meta">{meta(entry)}</div>
+                    <Show when={list.asked() === entry.name}>
+                      <div data-part="meta" role="status">
+                        {language.t("vxs.settings.playbooks.replace.ask", { file: `${entry.name}.json` })}
+                      </div>
+                    </Show>
                   </div>
                   <Show
                     when={!entry.current}
@@ -239,14 +245,17 @@ function Playbooks() {
                           : "vxs.settings.playbooks.install.named",
                         { name: entry.name },
                       )}
-                      onClick={() => void list.install(entry)}
+                      onKeyDown={oneKey}
+                      onClick={oneClick(() => void list.install(entry))}
                     >
                       {language.t(
                         list.busy() === entry.name
                           ? "vxs.settings.playbooks.installing"
-                          : entry.installed
-                            ? "vxs.settings.playbooks.replace"
-                            : "vxs.settings.playbooks.install",
+                          : list.asked() === entry.name
+                            ? "vxs.settings.playbooks.replace.yes"
+                            : entry.installed
+                              ? "vxs.settings.playbooks.replace"
+                              : "vxs.settings.playbooks.install",
                       )}
                     </VxsButton>
                   </Show>

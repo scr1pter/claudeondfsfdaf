@@ -174,6 +174,8 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
         }),
       )
       .pipe(Effect.orDie)
+  // What the owner forgets or erases leaves the write-ahead log too; a refused call changed nothing.
+  const scrub = (result: Result<State>) => (result.ok ? BrainDatabase.scrub(db) : Effect.void)
   const resultState = (tx: ReviewStore.Handle, place: Place) =>
     ReviewStore.state(tx, place.repository, place.scope).pipe(
       Effect.map((state) => (state ? success(state) : fail("stale"))),
@@ -517,7 +519,7 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
           yield* ReviewStore.revoke(tx, place.repository)
           return yield* resultState(tx, place)
         }),
-      ),
+      ).pipe(Effect.tap(scrub)),
     )
   }
   const erase: Interface["erase"] = (place, input) => {
@@ -530,7 +532,7 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
           yield* ReviewStore.eraseNamespace(tx, place.repository, place.scope)
           return yield* resultState(tx, place)
         }),
-      ),
+      ).pipe(Effect.tap(scrub)),
     )
   }
   const eraseReview: Interface["eraseReview"] = (place, input) => {
@@ -546,7 +548,7 @@ function make(db: BrainDatabase.Database, authority: Authority): Interface {
             yield* ReviewStore.eraseSession(tx, place.repository, provenance.reviewID, place.scope)
             return yield* resultState(tx, place)
           }),
-        ),
+        ).pipe(Effect.tap(scrub)),
       ),
     )
   }

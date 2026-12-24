@@ -91,6 +91,12 @@ export const GUIDE_SECTIONS: GuideSection[] = [
         tip: "Ask for a working outcome and a verification step, not just generated code.",
       },
       {
+        title: "Manual, Plan and Full access",
+        where: "The mode button of the message box.",
+        body: "A new session starts in Manual: Vector asks before every edit and every command, except those your own settings already allow. In Plan it only plans and explains, and changes no files. With Full access it edits files, runs commands and uses the browser without asking. You can change the mode at any time, also while Vector works.",
+        tip: "Always allow on a question stops the same one in this repository until you quit Vector.",
+      },
+      {
         title: "Work with multiple agents",
         where: "Use New workspace under the active repository in the sidebar.",
         body: "Launch isolated agents for separate parts of the same repository. Each one receives its own worktree, conversation, files, and command history. When an agent finishes, review its diff and checks, then merge only the work you trust.",
@@ -188,7 +194,7 @@ export const GUIDE_SECTIONS: GuideSection[] = [
       {
         title: "Review changes",
         where: "Repository tools in the sidebar, inside an active task.",
-        body: "Everything the task changed, as diffs — read it like a pull request before you accept it. Each file shows its additions and deletions with a Low / Medium / High risk read based on the size and nature of the change, so you know where to slow down. Vector's own guidance applies here too: review carefully and run the app before accepting broad edits, and if a request went the wrong way, Rewind code + chat undoes it.",
+        body: "Everything the task changed, as diffs — read it like a pull request before you accept it. Each file shows its additions and deletions, so you know where to slow down. Vector's own guidance applies here too: review carefully and run the app before accepting broad edits, and if a request went the wrong way, Rewind code + chat undoes it.",
         tip: "Make Review the last step of every task — two minutes of reading beats an hour of debugging a change you never saw.",
       },
       {

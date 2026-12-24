@@ -12,9 +12,11 @@ const PREFERENCES: BackgroundModePreference[] = ["auto", "always", "never"]
 export type BackgroundWorkState = {
   armedTasks: number
   inFlightRuns: number
+  // Sessions at work, a scheduled run's own included, and how many of them wait for the user's answer.
+  agents?: number
+  agentsWaiting?: number
   everywhereWaiting?: boolean
-  // Any other agent work under way: a turn in a session, from this computer or a phone, or a run this process holds
-  // (countRun).
+  // A run this process holds (countRun), also in the moments when none of its sessions is at work.
   agentsWorking?: boolean
   // A scheduled task's "finished" notification is on screen, and its click opens Vector only while Vector runs.
   noticeShown?: boolean
@@ -37,9 +39,8 @@ export function decideBackgroundMode(input: BackgroundModeInput) {
   // "Never" governs whether Vector idles in the background, not whether it may
   // abandon an agent that is mid-run — killing a run in flight destroys work
   // the user cannot recover. Quit Vector completely remains the way out.
-  if (input.inFlightRuns > 0)
-    return { keepAlive: true, reason: `${plural(input.inFlightRuns, "background run")} in progress` }
-  if (input.agentsWorking) return { keepAlive: true, reason: "An agent is working" }
+  const work = workInProgress(input)
+  if (work) return { keepAlive: true, reason: work }
   const idle = decideIdle(input)
   if (idle.keepAlive || !input.noticeShown) return idle
   return { keepAlive: true, reason: "A scheduled task just finished" }
@@ -59,6 +60,47 @@ function decideIdle(input: BackgroundModeInput) {
   // so background mode must not turn that into a quit.
   if (input.platform === "darwin") return { keepAlive: true, reason: "Idle" }
   return { keepAlive: false, reason: "Nothing scheduled" }
+}
+
+/** What quitting now would stop, in one line, or undefined when nothing runs. */
+export function workInProgress(input: BackgroundWorkState) {
+  const agents = input.agents ?? 0
+  const waiting = input.agentsWaiting ?? 0
+  if (agents > input.inFlightRuns) {
+    if (waiting >= agents) return `${plural(agents, "agent")} waiting for an answer`
+    return `${plural(agents, "agent")} working${waiting > 0 ? `, ${waiting} waiting for an answer` : ""}`
+  }
+  if (input.inFlightRuns > 0) return `${plural(input.inFlightRuns, "background run")} in progress`
+  return input.agentsWorking ? "An agent is working" : undefined
+}
+
+/**
+ * Decides again once the work that kept Vector open without a window is over. An agent often goes on by itself a moment
+ * after it stopped (the next queued message, the next step of a goal), so the end counts only after a pause.
+ */
+export function createWorkWatch(input: { windows: () => number; settle: () => void; pauseMs?: number }) {
+  const state: { timer?: ReturnType<typeof setTimeout>; at: number } = { at: -Infinity }
+  const pause = input.pauseMs ?? 5_000
+  const wait = () => {
+    clearTimeout(state.timer)
+    state.timer = undefined
+    if (input.windows() > 0) return
+    state.timer = setTimeout(() => {
+      if (input.windows() === 0) input.settle()
+    }, pause)
+  }
+  return {
+    /** Work began or ended. */
+    changed() {
+      state.at = Date.now()
+      wait()
+    },
+    /** The last window closed: decides at once, unless work ended just now and may go on with a next turn. */
+    closed() {
+      if (Date.now() - state.at < pause) return wait()
+      input.settle()
+    },
+  }
 }
 
 // ./store reaches electron-store and app.getPath, so it stays behind a lazy
@@ -124,9 +166,9 @@ export async function backgroundModeStatus(state: BackgroundWorkState) {
 }
 
 /**
- * With no window open, decides whether Vector stays running, and decides again once what kept it running ends. Nothing
- * announces the end of every kind of work, so it looks every `everyMs`; it takes two quiet looks in a row, because a
- * session is idle for a moment between a turn and the one that follows it.
+ * With no window open, decides whether Vector stays running, and decides again once what kept it running ends. Not every
+ * end is announced (createWorkWatch hears of the sessions'), so it looks every `everyMs`; it takes two quiet looks in a
+ * row, because a session is idle for a moment between a turn and the one that follows it.
  */
 export function watchWithoutWindows(input: {
   windowless: () => boolean
@@ -145,7 +187,7 @@ export function watchWithoutWindows(input: {
   }
   const working = () => {
     const state = input.state()
-    return state.inFlightRuns > 0 || state.agentsWorking === true || state.noticeShown === true
+    return workInProgress(state) !== undefined || state.noticeShown === true
   }
   const look = () => {
     if (!input.windowless()) return stop()

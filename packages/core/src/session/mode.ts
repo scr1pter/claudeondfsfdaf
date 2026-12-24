@@ -52,7 +52,9 @@ export const Setting = Context.Reference<boolean>("@vector/SessionMode/Setting",
  * the engine or from a snapshot read earlier, so the stored mark stands and none is brought in. A replay brings the
  * conversation's own history, so it may change the mark, but it never takes Manual from the window that set it. One a
  * client of this server sent (`strictOwner`) never loosens Manual at all: anyone who can read the conversation could
- * have written it. Must run inside the event's write transaction, before it is projected or anybody hears of it.
+ * have written it. What a session hangs under, and whether it is one of Vector's own runs, is settled when it is made,
+ * so no update takes a helper away from the conversation whose mode it follows. Must run inside the event's write
+ * transaction, before it is projected or anybody hears of it.
  */
 export const normalize = Effect.fn("SessionMode.normalize")(function* (
   db: Database.Interface["db"],
@@ -61,19 +63,32 @@ export const normalize = Effect.fn("SessionMode.normalize")(function* (
   replay: { readonly strictOwner?: boolean } | undefined,
 ) {
   if (type !== "session.updated" || (yield* Setting)) return data
-  const info = data.info as { readonly id: string; readonly metadata?: Readonly<Record<string, unknown>> }
-  if (!info.metadata) return data
+  const sent = data.info as Node & { readonly id: string }
   const row = yield* db
-    .select({ metadata: SessionTable.metadata })
+    .select({
+      parentID: SessionTable.parent_id,
+      internal: SessionTable.internal,
+      metadata: SessionTable.metadata,
+    })
     .from(SessionTable)
-    .where(eq(SessionTable.id, info.id as typeof SessionTable.$inferSelect.id))
+    .where(eq(SessionTable.id, sent.id as typeof SessionTable.$inferSelect.id))
     .get()
     .pipe(Effect.orDie)
-  const held = row?.metadata?.[PermissionMode.KEY]
-  if (isDeepStrictEqual(info.metadata[PermissionMode.KEY], held)) return data
+  if (!row) return data
+  const info = {
+    ...sent,
+    ...(sent.parentID !== undefined ? { parentID: row.parentID ?? undefined } : {}),
+    ...(sent.internal !== undefined ? { internal: row.internal ?? undefined } : {}),
+    // One that names no metadata leaves the stored one, and says so to every window. A replay is kept as it came.
+    ...(sent.metadata || replay || !row.metadata ? {} : { metadata: row.metadata }),
+  }
+  if (!info.metadata) return { ...data, info }
+  const held = row.metadata?.[PermissionMode.KEY]
+  if (isDeepStrictEqual(info.metadata[PermissionMode.KEY], held)) return { ...data, info }
   const next = PermissionMode.read(info)
   const stored = PermissionMode.read(row)
-  if (replay && next && (stored?.mode !== "manual" || (!replay.strictOwner && stored.by === next.by))) return data
+  if (replay && next && (stored?.mode !== "manual" || (!replay.strictOwner && stored.by === next.by)))
+    return { ...data, info }
   const { [PermissionMode.KEY]: _, ...metadata } = info.metadata
   return {
     ...data,

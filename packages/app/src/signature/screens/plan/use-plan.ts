@@ -5,7 +5,8 @@ import { Option } from "effect"
 import { createEffect, createMemo, createSignal, on, type Accessor } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { usePrompt } from "@/context/prompt"
-import { useServer } from "@/context/server"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSync } from "@/context/sync"
 
 export type PlanSession = { id: string; directory: string }
@@ -15,6 +16,8 @@ export type UsePlan = {
   view: Accessor<Plan.View>
   /** The messages that hold the plan are not here yet. */
   loading: Accessor<boolean>
+  /** The session has a plan, and its messages are not here: they are still read, could not be, or are not asked for yet. */
+  missing: Accessor<boolean>
   /** Reading them went wrong. It is tried again when Vector is back, on the next visit, or with `retry`. */
   failed: Accessor<boolean>
   retry(): void
@@ -36,7 +39,7 @@ export function planSummary(metadata: Record<string, unknown> | undefined) {
 export function usePlan(session: Accessor<PlanSession | undefined>, options: { finished: boolean }): UsePlan {
   const sync = useSync()
   const global = useGlobal()
-  const server = useServer()
+  const server = useServerSDK()
   const prompt = usePrompt()
   const info = createMemo(() => {
     const id = session()?.id
@@ -96,7 +99,7 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
   })
   createEffect(
     on(
-      () => global.servers.health[server.key]?.healthy,
+      () => global.servers.health[ServerConnection.key(server().server)]?.healthy,
       (healthy, before) => {
         if (healthy && before === false) setUnread(undefined)
       },
@@ -112,9 +115,11 @@ export function usePlan(session: Accessor<PlanSession | undefined>, options: { f
     loading: createMemo(() => {
       const id = session()?.id
       if (!id) return false
-      if (!messages()) return true
+      // Without the session itself nobody knows yet whether it has a plan.
+      if (!messages() || !info()) return true
       return !!missing() && !failed() && sync().session.history.more(id)
     }),
+    missing: () => !!missing(),
     failed,
     retry: () => setUnread(undefined),
     comments: createMemo(() =>

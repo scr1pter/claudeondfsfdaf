@@ -4,7 +4,7 @@
 // decides every model, and every switch shows what the engine answered, not what was clicked.
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, Suspense, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, Suspense, type JSX } from "solid-js"
 import {
   DESCRIPTION,
   HELD,
@@ -17,6 +17,7 @@ import {
   WEB,
   WEB_CONFIRM,
   legacyText,
+  logCardText,
   preview,
   providerRows,
   type ProviderRow,
@@ -37,6 +38,8 @@ import {
   SettingsSwitch,
 } from "../parts"
 import { settingsEntry } from "../search-index"
+
+const NetworkLogDialog = lazy(() => import("./local-dialogs").then((module) => ({ default: module.NetworkLogDialog })))
 
 function ZdrPage() {
   const ctx = useFrameContext()
@@ -75,6 +78,7 @@ function Zdr() {
     setSending((list) => (on ? [...list, client] : list.filter((other) => other !== client)))
   const error = () => (problem()?.client === reader.client() ? (problem()?.text ?? "") : "")
   const [column, setColumn] = createSignal<HTMLElement>()
+  const [logOf, setLog] = createSignal<VectorClient>()
   const name = (id: string) => brandProviderName(id, serverSync().data.provider.all.get(id)?.name)
   const rows = createMemo(() => {
     const status = current()
@@ -263,7 +267,42 @@ function Zdr() {
               </SettingsRow>
             </SettingsSection>
 
-            {/* The network log's card (LOG_CARD, logCardText) goes here, once the engine reports status.log. */}
+            {/* An engine from before it kept a log for zero data retention says nothing about it. */}
+            <Show when={status().log}>
+              {(log) => (
+                <SettingsSection
+                  title="vxs.settings.local.log"
+                  description={logCardText(log().retain_days)}
+                  body="plain"
+                  actions={
+                    <VxsButton
+                      size={24}
+                      aria-haspopup="dialog"
+                      data-action="settings-zdr-open-log"
+                      onClick={() => setLog(reader.client())}
+                    >
+                      {ctx.t("vxs.settings.local.log.open")}
+                    </VxsButton>
+                  }
+                >
+                  <Show when={log().problem}>{(problem) => <Notice tone="needs">{problem()}</Notice>}</Show>
+                  {/* For the engine it was opened on; another server's log is another log. */}
+                  <Show when={logOf() === reader.client() && logOf()}>
+                    {(client) => (
+                      // Its own boundary, so the page stays while the dialog's file loads.
+                      <Suspense>
+                        <NetworkLogDialog
+                          view="zdr"
+                          client={client()}
+                          retainDays={log().retain_days}
+                          onClose={() => setLog(undefined)}
+                        />
+                      </Suspense>
+                    )}
+                  </Show>
+                </SettingsSection>
+              )}
+            </Show>
 
             <Show when={legacyText(status())}>
               {(text) => (
@@ -429,5 +468,6 @@ export default defineSettingsPage({
       section: "vxs.settings.zdr.providers",
       keywords: ["zdr", "agreement", "addendum", "attestation", "ready", "retention", "web"],
     },
+    { section: "vxs.settings.local.log", keywords: ["requests", "what vector sent"] },
   ],
 })

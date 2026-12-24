@@ -2,6 +2,7 @@ import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { PhoneAlert } from "@/context/phone-alerts"
 import type { Platform } from "@/context/platform"
 import { onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
+import { surface } from "@/signature/screens/browser/control-store"
 import { usageShare } from "./settings-v2/codium-usage-model"
 
 const listeners = new Set<() => void>()
@@ -31,7 +32,7 @@ export function watchUsageAlerts(input: {
   const state = { reading: false, closed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined }
   const check = async () => {
     const account = input.platform.vectorAccount
-    if (state.closed || state.reading || !account?.codium) return
+    if (state.closed || state.reading || !account?.codium || surface()) return
     if (!input.desktop() && !input.phone()) return
     state.reading = true
     const [status, identity] = await Promise.all([
@@ -82,6 +83,8 @@ export function watchUsageAlerts(input: {
  * alert back or the send failed, so a later retry (while the desktop notification keeps failing, or is off) tries the
  * phone again.
  *
+ * Only a main window says it: the chat card and the browser's own window are second copies of the app.
+ *
  * `onUsageAlert` listeners hear of this computer's notification as it goes. A period is said once, whatever becomes of
  * the notification, so it has a claim that is never given back.
  */
@@ -98,6 +101,7 @@ export async function sendUsageAlert(input: {
   const alerts = input.platform.usageAlerts
   if (
     !alerts ||
+    surface() ||
     (!input.desktop && !input.phone) ||
     !input.identity ||
     !status?.signedIn ||

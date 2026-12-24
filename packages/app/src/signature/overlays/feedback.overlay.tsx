@@ -3,13 +3,14 @@
 // adds its version, platform and account and keeps the report's number, a web build sends the text alone.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
-import { createSignal, Show } from "solid-js"
+import { createEffect, createSignal, Show } from "solid-js"
 import { submitReport } from "@/components/dialog-report-bug"
 import { useEngines } from "@/features/zdr/on-screen"
 import { holdAll } from "@/features/zdr/zdr-hold"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog, BoardDialogFooter } from "../screens/dialogs/board-dialog"
+import { drawnOverlays } from "../screens/dialogs/borrow"
 
 const LIMIT = 8_000
 // A report half written is still there the next time: one Escape or a click beside the dialog closes it.
@@ -24,6 +25,11 @@ function Feedback(props: OverlayProps) {
   const [sent, setSent] = createSignal<{ tracked: boolean }>()
   let field: HTMLTextAreaElement | undefined
   let done: HTMLButtonElement | undefined
+
+  // Sent while a sign-in lay over it, the answer has the focus once that is closed.
+  createEffect(() => {
+    if (sent() && drawnOverlays().at(-1)?.id === "feedback") setTimeout(() => done?.focus())
+  })
 
   const ready = () => Boolean(message().trim()) && message().length <= LIMIT && !sending()
   const send = async () => {
@@ -48,6 +54,7 @@ function Feedback(props: OverlayProps) {
     <BoardDialog
       name="feedback"
       width={520}
+      stays
       focus={() => field}
       // A report on its way is not left behind without its answer.
       onClose={() => (sending() ? undefined : props.close())}

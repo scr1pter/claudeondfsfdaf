@@ -208,6 +208,16 @@ describe("Plan.fold edits, undo and bad data", () => {
     expect(fold(run, false, { revert: { messageID: "m4", partID: "m4t1" } }).status).toEqual({ a: "done" })
   })
 
+  test("a quick thanks or a file beside the request does not end drafting, words to another agent do", () => {
+    const beside = (agent: string) => {
+      const message = says("m2")
+      return { ...message, info: { ...message.info, agent } }
+    }
+    expect(fold([request, beside("quick")], true).state).toBe("drafting")
+    expect(fold([request, beside("plan")], true).state).toBe("drafting")
+    expect(fold([request, beside("build")], true).state).toBe("empty")
+  })
+
   test("Vector's own notes do not end drafting", () => {
     const note: Message = {
       info: { id: "m2", role: "user", time: { created: 2 } },
@@ -255,6 +265,20 @@ describe("Plan.summary", () => {
       messageID: "m2",
       file: ".vector/plans/one.md",
     })
+  })
+
+  test("an edited plan names the message it was written in, so a reader that starts there sees all of it", () => {
+    const edit = (id: string, base: string, version: string) =>
+      says(id, { op: "edit", base, plan: plan(version, [step("a")]) })
+    const edited = [...ready, calls("m3"), edit("m4", "v1", "v2"), edit("m5", "v2", "v3")]
+    const run = [...edited, approve("m6", "v3"), calls("m7", steps("v3", "a", "running"))]
+    for (const messages of [edited, run, [...run, says("m8", { op: "request" })]]) {
+      const view = fold(messages, true)
+      const pointer = Plan.summary(view)?.messageID
+      expect(pointer).toBe("m2")
+      const from = messages.findIndex((message) => message.info.id === pointer)
+      expect(fold(messages.slice(from), true)).toMatchObject({ state: view.state, plan: { version: "v3" } })
+    }
   })
 
   test("drafting names the request, and no plan has none", () => {

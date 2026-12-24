@@ -26,11 +26,12 @@ import { ONBOARDING_UPDATED_EVENT, readOnboardingFlags } from "@/features/onboar
 import { displayName } from "@/pages/layout/helpers"
 import { composerTakes, handoffPrompt } from "@/utils/composer-handoff"
 import { showToast } from "@/utils/toast"
-import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
+import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHomes, useHostName } from "../composer/where-chips"
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
-import { lacksSize, modelReady } from "@/features/local/local-model"
+import { lacksSize, modelReady, modelsKeptOff } from "@/features/local/local-model"
+import { useLocalStatus } from "@/features/local/use-local"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -90,9 +91,14 @@ export function SignatureNewSessionPage(props: {
   const hostName = useHostName()
   const offline = createOffline(() => serverSDK().server)
   const project = () => props.projects.selected()
-  const home = () => serverSync().data.path.home
-  // The providers have been read and none has a model a session can run on.
-  const noModels = createMemo(() => sync().data.provider_loaded && local.model.list().length === 0)
+  const home = useHomes()
+  // The providers have been read and none is connected that has a model a session can run on.
+  const noModels = createMemo(
+    () =>
+      sync().data.provider_loaded &&
+      local.model.list().length === 0 &&
+      !modelsKeptOff(sync().data.provider.unavailable),
+  )
   const selection = withFirstEffort(local.model, noModels)
   const controls = () => ({ ...props.controls, model: { ...props.controls.model, selection } })
 
@@ -189,7 +195,11 @@ export function SignatureNewSessionPage(props: {
   }
   const hostModels = async () => {
     const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
-    void dialog.show(() => <DialogLocalSetup />)
+    // This page's own server, which need not be the one selected in the app.
+    void dialog.show(() => {
+      const reader = useLocalStatus({ sdk: serverSDK })
+      return <DialogLocalSetup reader={reader} />
+    })
   }
 
   // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a
@@ -201,15 +211,16 @@ export function SignatureNewSessionPage(props: {
     if (!models || props.controls.model.loading || props.controls.agents.loading) return "loading" as const
     return data.agent.length === 0 && props.controls.agents.available.length > 0 ? ("loading" as const) : undefined
   }
-  // Its config can name a model of its own. That comes from another request, which nobody waits for longer than five
-  // seconds after the lists are there.
+  // Its config can name a model of its own, and a chosen new worktree needs to know whether this is a git repository.
+  // Those come from other requests, which nobody waits for longer than five seconds after the lists are there.
+  const facts = () => sync().data.config_read && (props.worktree !== "create" || !!sync().project)
   const [late, setLate] = createSignal(false)
   createEffect(() => {
-    if (lists() || sync().data.config_read) return
+    if (lists() || facts()) return
     const limit = setTimeout(() => setLate(true), 5_000)
     onCleanup(() => clearTimeout(limit))
   })
-  const unread = () => lists() ?? (sync().data.config_read || late() ? undefined : ("loading" as const))
+  const unread = () => lists() ?? (facts() || late() ? undefined : ("loading" as const))
   const waits = new Set<(read: boolean) => void>()
   const answer = (read: boolean) => {
     const all = [...waits]
@@ -228,17 +239,28 @@ export function SignatureNewSessionPage(props: {
     const state = unread()
     if (!state) return undefined
     const own = ++turn.last
-    if (state === "loading") return new Promise<boolean>((resolve) => waits.add(resolve)).then((ok) => told(ok, own))
+    const draft = search.draftId
+    if (state === "loading")
+      return new Promise<boolean>((resolve) => waits.add(resolve)).then((ok) => told(ok, own, draft))
     // It failed before this Send: read once more. A browser that says it is offline holds the request back, so not for
     // ever. The state follows the answer a turn later.
     return Promise.race([props.controls.reload?.(), new Promise((resolve) => setTimeout(resolve, 15_000))])
       .then(() => new Promise((resolve) => setTimeout(resolve)))
-      .then(() => told(unread() !== "failed", own))
+      .then(() => told(unread() !== "failed", own, draft))
   }
   const left = { gone: false }
   onCleanup(() => (left.gone = true))
   const reason = () => language.t(props.controls.agents.failed ? "vxs.new.unread.agents" : "vxs.new.unread.models")
-  const told = (read: boolean, own: number) => {
+  const told = (read: boolean, own: number, draft: string | undefined) => {
+    // Left for another page while its draft is still there. The draft's own page, built again, keeps the words in sight.
+    if (left.gone && own === turn.last && draft && draft !== search.draftId) {
+      if (tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draft))
+        showToast({
+          title: language.t("prompt.toast.promptSendFailed.title"),
+          description: "You went to another page before it was sent. It is still in its message box.",
+        })
+      return false
+    }
     if (read || left.gone || own !== turn.last) return read
     showToast({ title: language.t("vxs.new.waiting.title"), description: reason() })
     return false
@@ -270,16 +292,29 @@ export function SignatureNewSessionPage(props: {
   const start = createStartFrom({
     value: () => props.worktree,
     onChange: props.onWorktree,
-    directory: () => (["main", "create"].includes(props.worktree) ? props.root : props.worktree),
+    // A new worktree is made from the folder the draft is in, so its list and its switch are about that one.
+    directory: () => {
+      if (props.worktree === "create") return sdk().directory
+      return props.worktree === "main" ? props.root : props.worktree
+    },
     branch: () => props.branch,
     worktrees: () => sync().project?.sandboxes ?? [],
     root: () => props.root,
+    opened: () => sdk().directory,
   })
+
+  // A git repository on no branch (a detached HEAD) still offers its other branches and a worktree.
+  const branch = () => {
+    if (!project()) return undefined
+    if (props.branch) return props.branch
+    const read = serverSync().child(props.root)[0].vcs
+    return read && sync().project?.vcs === "git" ? language.t("vxs.composer.branch.none") : undefined
+  }
 
   const setup = createMemo(() => showsSetup(flags))
   const folder = () => {
     const chosen = project()
-    return chosen ? `${displayName(chosen)} · ${homePath(chosen.worktree, home())}` : undefined
+    return chosen ? `${displayName(chosen)} · ${homePath(chosen.worktree, home(chosen.server?.key))}` : undefined
   }
   const host = () => {
     const server = hostName(serverSDK().server)
@@ -300,7 +335,7 @@ export function SignatureNewSessionPage(props: {
     <SignatureNewSession
       projects={fresh}
       known={props.known}
-      home={home()}
+      home={home}
       offline={offline()}
       setup={setup()}
       card={
@@ -358,22 +393,20 @@ export function SignatureNewSessionPage(props: {
           onAutoSubmit={() => props.onAutoSubmit(undefined)}
           connect={() => void connect()}
           needs={needs()}
-          where={
+          where={(cloud) => (
             <>
-              <HostChip />
+              <HostChip cloud={cloud} />
               <ProjectPickerChip
                 controller={projects}
                 startFrom={
-                  <Show when={project() ? props.branch : undefined}>
+                  <Show when={branch()}>
                     {(branch) => <StartFromRows branch={branch()} start={start()} onDone={props.onDone} />}
                   </Show>
                 }
               />
-              <Show when={project() ? props.branch : undefined}>
-                {(branch) => <BranchChip branch={branch()} start={start()} />}
-              </Show>
+              <Show when={branch()}>{(branch) => <BranchChip branch={branch()} start={start()} />}</Show>
             </>
-          }
+          )}
         />
       </Show>
     </SignatureNewSession>

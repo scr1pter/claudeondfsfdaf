@@ -19,7 +19,7 @@ import "./settings-remote.css"
 // (A41); the phone app at remote.vectordev.ai is the other half. vectordev.ai decides from the plan whether this
 // computer may connect, and the relay refuses one over the plan's computer count (S1).
 export const SettingsRemoteV2: Component = () => {
-  const { remote, status, plan, problem, notice, setNotice, busy, act, pairing, qr, left } = useRemote()
+  const { remote, status, plan, problem, notice, setNotice, busy, act, turn, held, pairing, qr, left } = useRemote()
   const [confirmAll, setConfirmAll] = createSignal(false)
 
   return (
@@ -40,7 +40,8 @@ export const SettingsRemoteV2: Component = () => {
                   title="Vector Remote"
                   description="While it is on and a phone is paired, this computer keeps one encrypted connection to Vector's relay."
                   checked={current().enabled}
-                  onChange={(value) => void act(() => remote!.setEnabled(value))}
+                  disabled={held()}
+                  onChange={(value) => void turn(value)}
                 />
                 <p
                   class="settings-remote-state"

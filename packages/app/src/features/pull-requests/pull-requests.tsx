@@ -13,6 +13,7 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import { githubApi, GithubDeviceSignIn } from "@/components/github-connect"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { LocalFixSlot, type LocalFixRender } from "@/features/vectorscope/local-fix-slot"
 import { agentsApi } from "@/features/github-agents/agents-model"
@@ -676,7 +677,8 @@ export type PullRequestsProps = {
   // evidence warnings when the open project opted into them ("modelEvidence": "warn", VS-07).
   automaticReviewModel?: () => WorkflowModel | undefined
   // Applies a finding's fix to the open project's files (see applyReviewFix).
-  onApplyFix?: (fix: ReviewFix) => Promise<"applied" | "changed">
+  /** `directory`: the checkout that was on screen when the fix was pressed. It can wait for others to be written. */
+  onApplyFix?: (fix: ReviewFix, directory: string | undefined) => Promise<"applied" | "changed">
   // Hands a prompt to the agent in the task on screen, or starts one with it.
   onAskAgent?: (text: string) => void
 }
@@ -1304,6 +1306,7 @@ export function createPullRequests(props: PullRequestsProps) {
   const applyFix = async (finding: ReviewFindingView) => {
     const fix = finding.apply
     const apply = props.onApplyFix
+    const directory = props.projectPath
     const state = applied()[finding.id]
     if (!fix || !apply || state === "applying" || state === "applied") return
     setApplied((current) => ({ ...current, [finding.id]: "applying" }))
@@ -1313,7 +1316,7 @@ export function createPullRequests(props: PullRequestsProps) {
         .flatMap((other) => (other.apply && applied()[other.id] === "applied" ? [other.apply] : []))
       const edit = afterFixes(fix, earlier)
       const result = edit
-        ? await apply(edit).catch((cause: unknown) => {
+        ? await apply(edit, directory).catch((cause: unknown) => {
             setError(`Vector could not apply the fix: ${pullRequestErrorMessage(cause)}`)
             return "failed" as const
           })
@@ -1600,7 +1603,7 @@ export function pullRequestViews(props: PullRequestsProps, model: PullRequestsMo
             </button>
           }
         >
-          <button type="button" class={DANGER} onClick={stopReview}>
+          <button type="button" class={DANGER} onClick={oneClick(stopReview)}>
             <Icon name="stop" />
             Stop review
           </button>
@@ -2121,13 +2124,14 @@ export function pullRequestViews(props: PullRequestsProps, model: PullRequestsMo
           type="button"
           disabled={Boolean(busy()) || reviewing()}
           class={confirmingMerge() ? `${BUTTON} bg-[color:var(--vx-red)] text-white` : DANGER}
-          onClick={() => {
+          onKeyDown={oneKey}
+          onClick={oneClick(() => {
             if (pullRequestMergeAction(confirmingMerge()) === "confirm") {
               setConfirmingMerge(true)
               return
             }
             void mergePr()
-          }}
+          })}
         >
           {confirmingMerge() ? `Confirm ${mergeStrategy()} merge` : "Merge…"}
         </button>

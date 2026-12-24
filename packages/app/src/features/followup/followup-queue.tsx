@@ -295,6 +295,7 @@ export function createFollowupDrain(input: {
  */
 export function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
+  scope: Parameters<typeof sendFollowupDraft>[0]["scope"]
   computer: Parameters<typeof sendFollowupDraft>[0]["computer"]
   sync: DirectorySync
   serverSync: ServerSync
@@ -304,6 +305,7 @@ export function sendQueued(input: {
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
     client: input.client,
+    scope: input.scope,
     computer: input.computer,
     sync: input.sync,
     serverSync: input.serverSync,
@@ -573,6 +575,7 @@ function ServerDrain() {
       if (!item.shell && !(await zdr.confirm(ZDR_CONFIRM_MS))) return false
       return sendQueued({
         client: serverSDK().createClient({ directory: item.sessionDirectory, throwOnError: true }),
+        scope: serverSDK().scope,
         computer: platform.computer,
         sync,
         serverSync: serverSync(),

@@ -9,8 +9,9 @@ import { probePreviewUrl } from "@/pages/session/preview-panel"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { setBeginningServer, setStartedServer, startedServer } from "../../screens/browser/control-store"
-import { devServers, elsewhereOf, packageManager, type DevServer } from "../../screens/browser/dev-servers"
-import { useSettingsRepository } from "../page-data"
+import { devServers, elsewhereOf, packageManager, startedOn, type DevServer } from "../../screens/browser/dev-servers"
+import { endedThere } from "../../screens/browser/use-dev-servers"
+import { useSettingsRepository, useTaskDirectory } from "../page-data"
 import { SettingsCard, SettingsCardRow, SettingsSection } from "../parts"
 import { startedUnder } from "./browser-model"
 
@@ -20,6 +21,7 @@ export function LocalServers() {
   const ctx = useFrameContext()
   const sdk = useServerSDK()
   const repository = useSettingsRepository()
+  const directory = useTaskDirectory()
   const [state, setState] = createStore({
     up: {} as Record<string, boolean>,
     stopped: {} as Record<string, boolean>,
@@ -53,11 +55,9 @@ export function LocalServers() {
   const list = createMemo(() => found.latest?.servers ?? [])
   // The task's own folder first: its Browser pane started the server there.
   const place = createMemo(() => elsewhereOf(sdk().server))
-  const remembered = (key: string) => `${place()?.key ?? ""}${key}`
+  const remembered = (key: string) => `${startedOn(sdk().server)}${key}`
   const startedHere = (server: DevServer) =>
-    startedUnder([ctx.bridge.sessionDirectory(), found.latest?.directory], server.script, (key) =>
-      startedServer(remembered(key)),
-    )
+    startedUnder([directory(), found.latest?.directory], server.script, (key) => startedServer(remembered(key)))
   const key = (server: DevServer) => `${found.latest?.directory}\n${server.script}`
   // The sample draws the board's server as one Vector started, for the board comparison of the web build.
   const ours = (server: DevServer) =>
@@ -65,11 +65,20 @@ export function LocalServers() {
 
   const check = () =>
     list().forEach((server) => {
+      // What answers on this computer says nothing of a repository elsewhere: its terminal there is asked for.
+      if (place()) {
+        const started = startedHere(server)
+        if (!started) return
+        const id = remembered(started.key)
+        void endedThere(sdk().ensureDirSdkContext(started.directory).client, started.terminal).then((ended) => {
+          if (ended && startedServer(id) === started.terminal) setStartedServer(id, undefined)
+        })
+        return
+      }
       void probePreviewUrl(`http://localhost:${server.port}`).then((up) => setState("up", key(server), up))
     })
   createEffect(() => {
-    // What answers on this computer says nothing of a repository elsewhere.
-    if (list().length === 0 || place()) return
+    if (list().length === 0) return
     check()
     const timer = setInterval(check, POLL_MS)
     onCleanup(() => clearInterval(timer))
@@ -99,7 +108,7 @@ export function LocalServers() {
         // Gone already (the engine restarted, say) is as good as closed.
         if (!result.response?.ok && result.response?.status !== 404) return failed()
         gone()
-        if (!place()) check()
+        check()
       })
       .catch(() => failed())
   }
@@ -137,7 +146,7 @@ export function LocalServers() {
                           <span data-part="dot" aria-hidden="true" />
                           {ctx.t(
                             ours(server) ? "vxs.settings.browser.servers.startedOn" : "vxs.settings.browser.servers.on",
-                            { server: place()?.name ?? "" },
+                            { server: place() ?? "" },
                           )}
                         </span>
                       }

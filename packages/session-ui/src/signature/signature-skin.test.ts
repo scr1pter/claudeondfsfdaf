@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { toolGlyphName } from "./tool-glyph"
-import { vxsDuration, vxsShellResult } from "./copy"
+import { vxsDuration, vxsErrorResult, vxsShellResult } from "./copy"
 
 const root = join(import.meta.dir, "../..")
 const read = (path: string) => readFileSync(join(root, path), "utf8")
@@ -142,10 +142,36 @@ describe("shell result copy", () => {
   })
 
   test("passed and failed", () => {
-    expect(vxsShellResult({ exit: 0, status: "completed", ms: 41_000 })).toBe("passed · 41s")
-    expect(vxsShellResult({ exit: 2, status: "completed", ms: 3_000 })).toBe("failed · 3s")
+    expect(vxsShellResult({ metadata: { exit: 0 }, status: "completed", ms: 41_000 })).toBe("passed · 41s")
+    expect(vxsShellResult({ metadata: { exit: 2 }, status: "completed", ms: 3_000 })).toBe("failed · 3s")
     expect(vxsShellResult({ status: "error" })).toBe("failed")
-    expect(vxsShellResult({})).toBe("passed")
+  })
+
+  test("a command that did not end by itself never passed", () => {
+    const done = (metadata: Record<string, unknown>, ms = 3_000) =>
+      vxsShellResult({ metadata, status: "completed", ms })
+    expect(done({ exit: null, timedOut: true })).toBe("timed out · 3s")
+    expect(done({ exit: null, stopped: true })).toBe("stopped · 3s")
+    expect(done({ exit: null, background: true })).toBe("started in background")
+    expect(done({ failed: true })).toBe("failed · 3s")
+    expect(vxsShellResult({ status: "error", metadata: { interrupted: true } })).toBe("stopped")
+  })
+
+  test("a call that was refused did not fail, and one cut off was stopped", () => {
+    expect(vxsErrorResult({ error: "File not found: a.ts" })).toBe("Failed")
+    expect(vxsErrorResult({ error: "Tool execution aborted", metadata: { interrupted: true } })).toBe("Stopped")
+    expect(vxsErrorResult({ error: "The user rejected permission to use this specific tool call." })).toBe(
+      "Not allowed",
+    )
+    expect(vxsErrorResult({ error: 'A permission rule denies bash "rm *". Do not retry it.' })).toBe("Not allowed")
+    // What a tool itself says of permissions is its own failure.
+    expect(vxsErrorResult({ error: "Error: remote: the user rejected permission" })).toBe("Failed")
+  })
+
+  test("what is not known is not said", () => {
+    expect(vxsShellResult({ metadata: { exit: null }, status: "completed", ms: 3_000 })).toBe("3s")
+    expect(vxsShellResult({ metadata: { output: "x" }, status: "completed" })).toBeUndefined()
+    expect(vxsShellResult({})).toBeUndefined()
   })
 })
 
