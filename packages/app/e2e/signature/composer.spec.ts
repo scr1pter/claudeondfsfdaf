@@ -611,6 +611,37 @@ for (const on of [true, false])
   })
 
 for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Enter sends a message with an address, a path or a name no list knows`, async ({
+    page,
+  }) => {
+    const setup = searchScenario()
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/prompt_async")) sent.push(request.postData() ?? "")
+    })
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    // The search finds a file whatever is asked, so a list that opened in the address would put it there.
+    await editor.click()
+    for (const text of ["clone git@model-evidence.ts", "/usr/local/bin", "see @zzzz"]) {
+      await page.keyboard.type(text)
+      if (text !== "clone git@model-evidence.ts")
+        await expect(
+          page.getByText(/^No (results|commands match|matching results|matching commands)$/).first(),
+        ).toBeVisible()
+      await page.keyboard.press("Enter")
+      await expect.poll(() => sent.at(-1) ?? "").toContain(JSON.stringify(text).slice(1, -1))
+      await expect(editor).toHaveText("")
+    }
+    expect(sent).toHaveLength(3)
+  })
+
+for (const on of [true, false])
   test(`flag ${on ? "on" : "off"}: words typed after a press on a file's name in the message are kept`, async ({
     page,
   }) => {

@@ -129,6 +129,7 @@ import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
 import { same } from "@/components/prompt-input/submission-state"
+import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
   cloudDraft,
   cloudSession,
@@ -1387,6 +1388,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const {
+    grouped: atGrouped,
     flat: atFlat,
     active: atActive,
     setActive: setAtActive,
@@ -1802,6 +1804,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const {
+    grouped: slashGrouped,
     flat: slashFlat,
     active: slashActive,
     setActive: setSlashActive,
@@ -1848,6 +1851,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       element?.scrollIntoView({ block: "nearest", behavior: "smooth" })
     })
   }
+  const foundNothing = () =>
+    store.popover === "at"
+      ? atFlat().length === 0 && !atGrouped.loading
+      : slashFlat().length === 0 && !slashGrouped.loading
   const selectPopoverActive = () => {
     if (store.popover === "at") {
       const items = atFlat()
@@ -1931,13 +1938,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const shellMode = store.mode === "shell"
 
     if (!shellMode) {
-      const atMatch = rawText.substring(0, cursorPosition).match(/@(\S*)$/)
+      const mention = typedMention(rawText.substring(0, cursorPosition))
       const slashMatch = rawText.match(/^\/(\S*)$/)
 
-      if (atMatch) {
+      if (mention) {
         if (store.popover !== "at") mentionLookup?.open()
-        mentionLookup?.query(atMatch[1])
-        atOnInput(atMatch[1])
+        mentionLookup?.query(mention.query)
+        atOnInput(mention.query)
         setStore("popover", "at")
       } else if (slashMatch) {
         if (signature() && store.popover !== "slash") {
@@ -1983,13 +1990,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .map((p) => ("content" in p ? p.content : ""))
         .join("")
       const textBeforeCursor = rawText.substring(0, cursorPosition)
-      const atMatch = textBeforeCursor.match(/@(\S*)$/)
+      const mention = typedMention(textBeforeCursor)
       const pill = createPill(part)
       const gap = document.createTextNode(" ")
 
-      if (atMatch) {
-        const start = atMatch.index ?? cursorPosition - atMatch[0].length
-        setRangeEdge(editorRef, range, "start", start)
+      if (mention) {
+        setRangeEdge(editorRef, range, "start", mention.start)
         setRangeEdge(editorRef, range, "end", cursorPosition)
       }
 
@@ -2549,9 +2555,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         event.preventDefault()
         return
       }
+      // A list that found nothing has no row for Enter, which then sends the message.
+      if (event.key === "Enter" && foundNothing()) closePopover()
       const nav = event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Enter"
       const ctrlNav = ctrl && (event.key === "n" || event.key === "p")
-      if (nav || ctrlNav) {
+      if (store.popover && (nav || ctrlNav)) {
         if (store.popover === "at") {
           atOnKeyDown(event)
           event.preventDefault()
