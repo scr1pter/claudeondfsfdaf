@@ -1,10 +1,9 @@
 import { DropdownMenu } from "@kobalte/core/dropdown-menu"
 import {
   createContext,
-  createEffect,
+  createMemo,
   createSignal,
   mergeProps,
-  on,
   onMount,
   Show,
   splitProps,
@@ -58,9 +57,11 @@ export function VxsMenu(props: VxsMenuRootProps) {
     setOwn(next)
     props.onOpenChange?.(next)
   }
+  const open = () => props.open ?? own()
+  // Kobalte is told, never asked: a surface it draws would otherwise be open to Kobalte a moment before it is to us.
   return (
-    <OpenContext.Provider value={() => props.open ?? own()}>
-      <DropdownMenu {...merged} onOpenChange={change} />
+    <OpenContext.Provider value={open}>
+      <DropdownMenu {...merged} open={open()} onOpenChange={change} />
     </OpenContext.Provider>
   )
 }
@@ -163,13 +164,10 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
     if (!(taken instanceof HTMLElement) || taken === document.body) return
     queueMicrotask(() => taken.isConnected && taken.focus({ preventScroll: true }))
   }
-  // A function, so the surface is created where it is rendered: inside the portal, once the menu is open.
-  const body = () => {
+  const drawn = () => {
     const nav = useNav()
     const open = useContext(OpenContext)
     let panel: HTMLElement | undefined
-    // Opened again before it was gone: Kobalte gives a surface the focus only when it is made.
-    createEffect(on(open, (value) => value && panel?.focus({ preventScroll: true }), { defer: true }))
     // Kobalte gives its first focus in a timer after the surface is drawn, also when a row has the focus by then: Enter
     // would act on another row. This timer comes before Kobalte's, and the one in it after them.
     onMount(() =>
@@ -200,6 +198,17 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
           {local.children}
         </DropdownMenu.Content>
       </NavContext.Provider>
+    )
+  }
+  // A function, so the surface is created where it is rendered: inside the portal, once the menu is open. Opened again
+  // before it was gone it is drawn anew: Kobalte gives a surface its first focus only when it is made.
+  const body = () => {
+    const open = useContext(OpenContext)
+    const times = createMemo<number>((count) => (open() ? count + 1 : count), 0)
+    return (
+      <Show when={times()} keyed>
+        {(_) => drawn()}
+      </Show>
     )
   }
   return (
