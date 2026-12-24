@@ -16,6 +16,7 @@ import {
   popoverLines,
   sourceName,
 } from "./local-model"
+import { held } from "@/utils/resource"
 import type { LocalStatusReader } from "./use-local"
 import "./local.css"
 
@@ -47,7 +48,7 @@ export function EgressPopover(props: {
               <p data-slot="local-muted">{LOCKED}</p>
             </Show>
             <Show
-              when={summary.latest}
+              when={held(summary)}
               fallback={<p data-slot="local-muted">{summary.loading ? "Reading the counters…" : "No counters yet."}</p>}
             >
               {(counters) => (

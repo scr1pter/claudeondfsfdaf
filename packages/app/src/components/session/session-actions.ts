@@ -32,6 +32,24 @@ import {
   type TranscriptView,
 } from "./session-actions-model"
 
+/** Leads to a folder's sessions without starting the folder in the engine, as useSync does. */
+export function useSessionLink(server?: () => string | undefined) {
+  const sdk = useSDK()
+  const dialog = useDialog()
+  const { params, sessionKey } = useSessionKey()
+  const ownership = createSessionOwnership(sessionKey)
+  const serverKey = () => (server ? server() : params.serverKey)
+  return {
+    href: (id: string) =>
+      serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id),
+    async share(sessionID: string) {
+      const owner = ownership.capture()
+      const { DialogShareSession } = await import("@/components/dialog-share-session")
+      owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
+    },
+  }
+}
+
 export function useSessionActions(
   options: {
     onTitleSaved?: () => void
@@ -47,8 +65,7 @@ export function useSessionActions(
   const dialog = useDialog()
   const language = useLanguage()
   const pinned = useShellPinned()
-  const { params, sessionKey } = useSessionKey()
-  const ownership = createSessionOwnership(sessionKey)
+  const { params } = useSessionKey()
   const serverSDK = useServerSDK()
   const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
@@ -61,16 +78,12 @@ export function useSessionActions(
     return language.t("common.requestFailed")
   }
 
-  const href = (id: string) =>
-    serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id)
+  const link = useSessionLink(options.serverKey)
+  const href = link.href
   const visibleSessions = () =>
     (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
 
-  const share = async (sessionID: string) => {
-    const owner = ownership.capture()
-    const { DialogShareSession } = await import("@/components/dialog-share-session")
-    owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
-  }
+  const share = link.share
 
   const title = useMutation(() => ({
     mutationFn: (input: { id: string; title: string }) =>
@@ -253,6 +266,10 @@ export function useSessionActions(
     pushToGitHub: async () => {
       const { DialogGithubPush } = await import("@/components/session-github-push")
       dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
+    },
+    pushToGitLab: async () => {
+      const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
+      dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
     },
     transcriptView: () =>
       transcriptView({

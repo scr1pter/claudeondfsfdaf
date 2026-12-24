@@ -311,7 +311,39 @@ test("flag on: a message sent from the code editor while an ask is open waits in
   await editor.press("Enter")
   await expect(editor).toHaveText("")
   // The conversation stays beside the code, with its queue.
-  await expect(page.locator('[data-slot="text"]', { hasText: "While you wait, check the labels too" })).toBeVisible()
+  const queue = page.getByRole("region", { name: "Follow-up queue" })
+  await expect(queue.locator('[data-slot="text"]')).toHaveText("While you wait, check the labels too")
+  await expect(queue.getByRole("button", { name: "Steer" })).toBeInViewport({ ratio: 1 })
+  await queue.getByRole("button", { name: "Remove from queue" }).click()
+  await expect(queue).toHaveCount(0)
+})
+
+test("flag on: Stop beside the code editor says above the box that the queue is paused", async ({ page }) => {
+  await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
+  await openEditor(page)
+  await editorBox(page).fill("While you wait, check the labels too")
+  await editorBox(page).press("Enter")
+  const queue = page.getByRole("region", { name: "Follow-up queue" })
+  await expect(queue.locator('[data-slot="row"]')).toHaveCount(1)
+  await page.locator('[data-vector-session-conversation] [data-action="prompt-submit"]').click()
+  await expect(queue).toContainText("Queue paused")
+  await queue.getByRole("button", { name: "Resume" }).click()
+  await expect(queue).not.toContainText("Queue paused")
+})
+
+test("flag on: a helper's session has no message box beside the code, so no message can wait unsent", async ({
+  page,
+}) => {
+  const setup = composer({ status: "busy", permission: true })
+  // The scenario answers from these rows, so the open one becomes a helper's in place.
+  const [parent, helper] = [false, true].map(
+    (own) => setup.mock.sessions.find((item) => (item.id === setup.sessionID) === own)!,
+  )
+  helper.parentID = parent.id
+  await open(page, {}, withReadme(setup))
+  await openEditor(page, "sidebar")
+  await expect(page.getByRole("button", { name: "Talk to this subagent" })).toBeVisible()
+  await expect(page.locator('[data-component="prompt-input"]')).toHaveCount(0)
 })
 
 test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {
