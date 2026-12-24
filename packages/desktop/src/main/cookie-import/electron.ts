@@ -6,7 +6,15 @@ import path from "node:path"
 import { createSigninImport } from "."
 import type { ServerReadyData } from "../../preload/types"
 import { forgetApprovals, loadsAgain } from "../browser-agent"
-import { belongs, browserSession, clearBrowserSites, onReload, reloadSites, rememberSignIns } from "../browser-data"
+import {
+  belongs,
+  browserSession,
+  clearBrowserSites,
+  ofSite,
+  onReload,
+  reloadSites,
+  rememberSignIns,
+} from "../browser-data"
 import { getStore } from "../store"
 import { IMPORTED_SIGNINS_KEY } from "../store-keys"
 import { setToAsk } from "./ask"
@@ -25,8 +33,8 @@ function saveSites(sites: readonly string[]) {
   keepToOwnPages(browserSession(), new Set(sites))
 }
 
-// Changes when Clear browsing data starts and when it is done.
-const state = { cleared: 0 }
+// `cleared` changes when Clear browsing data starts and when it is done, `written` when an import names its sites.
+const state = { cleared: 0, written: 0 }
 
 type Handle = <T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...args: T) => R) => void
 
@@ -45,15 +53,22 @@ export function registerSigninImport(handle: Handle, engine: () => Promise<Serve
 }
 
 /**
- * Clear browsing data also drops the names of the imported sites whose cookies are gone. It counts before it starts and
- * when it is done: an import that waits or begins meanwhile keeps nothing.
+ * Clear browsing data also drops the names of the imported sites it signs out of, and clearing one site drops that
+ * one's. It counts before it starts and when it is done: an import that waits or begins meanwhile keeps nothing.
  */
-export async function clearWithImported<T>(clear: () => Promise<T>) {
+export async function clearWithImported<T>(clear: () => Promise<T>, site?: string) {
+  const { written } = state
   state.cleared += 1
+  const before = await browserSession().cookies.get({})
   const kept = await clear()
   state.cleared += 1
-  const cookies = await browserSession().cookies.get({})
-  saveSites(savedSites().filter((site) => cookies.some((cookie) => belongs(site, cookie.domain))))
+  // Not by what is there now: the pages that load again get cookies anew, without the sign-in. Only an import that was
+  // done meanwhile is known by its cookies.
+  const cookies =
+    state.written === written
+      ? before.filter((cookie) => site !== undefined && !belongs(site.trim().toLowerCase(), cookie.domain))
+      : await browserSession().cookies.get({})
+  saveSites(savedSites().filter((name) => cookies.some((cookie) => ofSite(name, cookie.domain))))
   return kept
 }
 
@@ -74,11 +89,17 @@ export function electronSigninImport(
     jar: () => browserSession().cookies,
     sealed: () => sealsCookies(browserSession(), input.scratch, open),
     ask: async (sites) => setToAsk(await input.engine(), sites),
-    unapprove: (sites) => forgetApprovals((host) => sites.some((site) => belongs(site, host))),
+    unapprove: (sites) => forgetApprovals((host) => sites.some((site) => ofSite(site, host))),
     reload: reloadSites,
     clear: clearBrowserSites,
     cleared: () => state.cleared,
-    record: { read: savedSites, write: saveSites },
+    record: {
+      read: savedSites,
+      write: (sites) => {
+        state.written += 1
+        saveSites(sites)
+      },
+    },
     ...parts,
   })
 }

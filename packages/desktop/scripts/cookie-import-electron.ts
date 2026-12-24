@@ -1,14 +1,16 @@
 // Run inside Electron by cookie-encryption.test.ts, with a made-up Chrome folder, password and engine: imports into the
 // real session of Vector's browser, then removes it again, and prints what each step replied and left behind.
-import { app, BrowserWindow, session } from "electron"
+import { app, BrowserWindow, session, webContents } from "electron"
 import { once } from "node:events"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import http from "node:http"
 import https from "node:https"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
+import { runBrowserAgent } from "../src/main/browser-agent"
 import { reloadSites } from "../src/main/browser-data"
 import { clearWithImported, electronSigninImport } from "../src/main/cookie-import/electron"
+import { SPLIT_CACHE } from "../src/main/cookie-import/own-pages"
 
 const [userData, root, password, certificate] = process.argv.slice(-4)
 if (!userData || !root || !password || !certificate)
@@ -17,6 +19,7 @@ app.setPath("userData", userData)
 // The imported site is a server of this script's own. Nothing here reaches the real one.
 app.commandLine.appendSwitch("host-resolver-rules", "MAP * 127.0.0.1")
 app.commandLine.appendSwitch("no-proxy-server")
+app.commandLine.appendSwitch("enable-features", SPLIT_CACHE)
 
 // Not awaited: Electron is ready only once this module has loaded.
 app
@@ -62,15 +65,23 @@ app
     const names = await signins.imported()
     // The open page loads again by itself, with the new sign-in. Then another site's page asks for the same things.
     const until = async (count: number) => {
-      while (site.seen.length < count) await new Promise((next) => setTimeout(next, 20))
+      const late = Date.now() + 3_000
+      while (site.seen.length < count && Date.now() < late) await new Promise((next) => setTimeout(next, 20))
       return site.seen.splice(0)
     }
     const before = await until(imported.ok ? 4 : 2)
     await page.loadURL(site.other)
     const elsewhere = await until(2)
     const kept = (await jar()).find((item) => item.name === "a")?.value
+    // The browser keeps the web files of the site's own pages. Another site's page may not show them.
+    await page.loadURL(`${site.own}stored`)
+    const stored = [await until(3)]
+    await page.loadURL(`${site.other}stored`)
+    stored.push(await until(2))
     const removed = await signins.removeImported()
     const left = await jar()
+    await page.loadURL(`${site.own}stored`)
+    stored.push(await until(3))
     await page.loadURL(site.other)
     const signedOut = await until(2)
     const ask = [...asked]
@@ -98,8 +109,21 @@ app
     const sent = await until(1)
     reloadSites(["github.com"])
     const posted = [...sent, ...(await until(1))]
+    // The agent is on a page of the site when its sign-in is imported. An address it opens then may not lead there
+    // unasked, and the page itself may still go on within its site.
+    await page.loadURL("about:blank")
+    const agent = { contextId: "made-up", command: "openUrl" } as const
+    const opened = await runBrowserAgent(undefined, { ...agent, url: `${site.own}plain`, allowExternal: true })
+    await again()
+    const pages = await until(2)
+    const led = await runBrowserAgent(undefined, { ...agent, url: `${site.other}out` })
+    const own = webContents.getAllWebContents().find((item) => item.getURL() === `${site.own}plain`)!
+    const moved = once(own, "did-navigate")
+    await own.executeJavaScript(`location.href = "/plain?own"`)
+    await moved
+    const moves = { opened: opened.ok, pages, led: led.ok, error: led.error, own: await until(1) }
     console.log(
-      `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, posted, scratch: existsSync(scratch) })}`,
+      `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, posted, stored, moves, scratch: existsSync(scratch) })}`,
     )
     app.exit(0)
   })
@@ -109,9 +133,11 @@ app
   })
 
 // A server for the imported site and one for a page on this computer. Each page shows the site in a frame, or asks it
-// for something in a script; `seen` holds the names of the cookies that reached the site. Its answers try to replace one.
+// for something in a script; `seen` holds the names of the cookies that reached the site. Its answers try to replace one,
+// but for those a browser may store.
 async function madeUpSite(certificate: string) {
   const seen: string[] = []
+  const shows = (from: string) => `<iframe src="${from}/inbox"></iframe><img src="${from}/picture">`
   const site = https.createServer(
     {
       key: readFileSync(path.join(certificate, "key.pem")),
@@ -122,7 +148,15 @@ async function madeUpSite(certificate: string) {
       if (at.pathname === "/favicon.ico") return answer.writeHead(404).end()
       const names = (request.headers.cookie ?? "").split("; ").map((item) => item.split("=")[0])
       seen.push(`${request.method === "POST" ? "sent to " : ""}${at.pathname}: ${names.toSorted().join(" ")}`)
-      answer.setHeader("content-type", "text/html")
+      answer.setHeader("content-type", at.pathname === "/picture" ? "image/svg+xml" : "text/html")
+      if (at.pathname === "/picture") {
+        answer.setHeader("cache-control", "max-age=600")
+        return answer.end(`<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"/>`)
+      }
+      if (at.pathname === "/inbox" || at.pathname === "/stored") {
+        answer.setHeader("cache-control", "max-age=600")
+        return answer.end(at.pathname === "/stored" ? shows("") : "")
+      }
       if (!at.search && at.pathname !== "/")
         answer.setHeader("set-cookie", "a=made-up-signed-out; Domain=github.com; Secure; SameSite=None")
       answer.end(at.pathname === "/" ? `<script>fetch("/script?own")</script>` : "")
@@ -130,8 +164,10 @@ async function madeUpSite(certificate: string) {
   )
   await once(site.listen(0, "127.0.0.1"), "listening")
   const own = `https://github.com:${(site.address() as AddressInfo).port}`
-  const local = http.createServer((_request, answer) => {
+  const local = http.createServer((request, answer) => {
+    if (request.url === "/out") return answer.writeHead(302, { location: `${own}/plain` }).end()
     answer.setHeader("content-type", "text/html")
+    if (request.url === "/stored") return answer.end(shows(own))
     answer.end(
       `<iframe src="${own}/frame"></iframe><script>fetch("${own}/script", { credentials: "include", mode: "no-cors" })</script>`,
     )

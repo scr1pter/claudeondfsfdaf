@@ -2,7 +2,14 @@ import { afterAll, beforeEach, expect, mock, test } from "bun:test"
 
 // Clearing what Vector's browser keeps, against a stand-in for Electron's session.
 type Cookie = { name: string; domain: string; path: string; secure: boolean }
-const state = { cookies: [] as Cookie[], cleared: [] as (string | undefined)[], partitions: new Set<string>(), logins: 1 }
+const state = {
+  cookies: [] as Cookie[],
+  cleared: [] as (string | undefined)[],
+  partitions: new Set<string>(),
+  logins: 1,
+  /** How many pages had loaded again when the stored web files were cleared. */
+  cache: [] as number[],
+}
 const stored = new Map<string, unknown>()
 const profile = {
   cookies: {
@@ -20,7 +27,7 @@ const profile = {
     state.cleared.push(options?.origin)
     if (!options) state.cookies = []
   },
-  clearCache: async () => {},
+  clearCache: async () => void state.cache.push(pages.reduce((sum, page) => sum + page.reloads, 0)),
   clearAuthCache: async () => void (state.logins = 0),
 }
 type Page = { session: unknown; url: string; reloads: number; posted: boolean; go(url: string): void }
@@ -74,6 +81,7 @@ beforeEach(() => {
   pages.length = 0
   state.cleared = []
   state.logins = 1
+  state.cache = []
   state.cookies = [cookie(".google.com"), cookie("www.google.com", "a"), cookie("notgoogle.com"), cookie("localhost")]
 })
 
@@ -108,6 +116,27 @@ test("clearing a site reaches the hosts and ports that were opened, and loads it
   await data.clearBrowserData()
   expect(stored.has("browserOrigins")).toBe(false)
   expect([app.reloads, local.reloads, other.reloads, own.reloads]).toEqual([2, 2, 1, 0])
+})
+
+test("a page opened after a clear asks for everything again, since nothing stored is left", async () => {
+  open(profile, "https://app.google.com/inbox")
+  await data.clearBrowserData("google.com")
+  await data.clearBrowserSites(["notgoogle.com"])
+  await data.clearBrowserData()
+  // Each time before a page loads again, which would show and store it anew.
+  expect(state.cache).toEqual([0, 1, 1])
+})
+
+test("clearing imported sites leaves a site apart from them beneath one alone", async () => {
+  state.cookies = [cookie(".blogspot.com"), cookie("www.blogspot.com"), cookie("someone.blogspot.com"), cookie("a.org")]
+  const apart = open(profile, "https://someone.blogspot.com/")
+  const own = open(profile, "https://www.a.org/")
+  await data.clearBrowserSites(["a.org", "example.com"])
+  expect(state.cookies.map((item) => item.domain)).not.toContain("a.org")
+  await data.clearBrowserSites(["blogspot.com"])
+  expect(state.cookies.map((item) => item.domain)).toEqual(["www.blogspot.com", "someone.blogspot.com"])
+  expect(state.cleared).not.toContain("https://someone.blogspot.com")
+  expect([apart.reloads, own.reloads]).toEqual([0, 1])
 })
 
 test("a page that answered a form is opened anew, since a reload does nothing there", async () => {

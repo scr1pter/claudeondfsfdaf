@@ -651,7 +651,7 @@ export function registerIpcHandlers(deps: Deps) {
   handle("browser-step-pill", (event: IpcMainInvokeEvent, pill?: BrowserStepPill) => placeStepPill(event, pill))
   handle("browser-data-sites", () => browserSites())
   handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) =>
-    site === undefined ? clearWithImported(() => clearBrowserData()) : clearBrowserData(site),
+    clearWithImported(() => clearBrowserData(site), site),
   )
   handle("browser-data-remember", (_event: IpcMainInvokeEvent, remember: boolean) => setRememberSignIns(remember))
   handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>

@@ -8,6 +8,12 @@ type Request = {
 }
 type Headers<Value> = Record<string, Value>
 
+/**
+ * The Chromium feature that keeps the stored web files of each site's pages apart. Without it a frame or a picture in
+ * another site's page comes from what the imported site's own pages stored, signed in, with no request to hold back.
+ */
+export const SPLIT_CACHE = "SplitCacheByNetworkIsolationKey"
+
 const siteAt = (url: string | undefined) => (url && URL.canParse(url) ? siteOf(new URL(url).hostname) : undefined)
 
 /** Whether a page of another site makes this request to an imported one: a frame in it, a script's fetch, a picture. */

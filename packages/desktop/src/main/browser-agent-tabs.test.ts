@@ -1,4 +1,4 @@
-import { describe, expect, jest, mock, test } from "bun:test"
+import { describe, expect, jest, mock, spyOn, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
 import { parseBrowserAgentInput } from "./browser-bridge-input"
 
@@ -115,7 +115,7 @@ class FakeContents extends Emitter {
     if (redirect) {
       const event = preventable({ url: redirect.url, isMainFrame: redirect.isMainFrame })
       this.emit("will-redirect", event)
-      if (event.prevented()) throw new Error(`ERR_ABORTED (-3) loading '${url}'`)
+      if (event.prevented()) throw new Error(`ERR_FAILED (-2) loading '${url}'`)
     }
     this.commit(redirect?.isMainFrame ? redirect.url : url)
   }
@@ -127,6 +127,7 @@ class FakeContents extends Emitter {
     this.emit("did-stop-loading")
   }
   traverse(step: number) {
+    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
     this.index += step
     this.url = this.history[this.index]!
     setTimeout(() => {
@@ -135,6 +136,7 @@ class FakeContents extends Emitter {
     }, 30)
   }
   reload() {
+    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
     setTimeout(() => {
       this.emit("did-navigate", {}, this.url)
       this.emit("did-stop-loading")
@@ -1166,6 +1168,14 @@ describe("the request log", () => {
     await run({ contextId, command: "openUrl", url: "https://docs.example.org/", allowExternal: true })
     const later = await run({ contextId, command: "readLogs" })
     expect(later.network).toEqual(logs.network)
+    // On another page of the same site, what the one before it asked for is not.
+    const urls = async () => (await run({ contextId, command: "readLogs" })).network?.map((entry) => entry.url).slice(3)
+    request("https://docs.example.org/", { resourceType: "mainFrame" })()
+    request("https://docs.example.org/private")()
+    expect(await urls()).toEqual(["https://docs.example.org/", "https://docs.example.org/private"])
+    request("https://docs.example.org/next", { resourceType: "mainFrame" })()
+    request("https://docs.example.org/open")()
+    expect(await urls()).toEqual(["https://docs.example.org/next", "https://docs.example.org/open"])
     await run({ contextId, command: "closeBrowser" })
   })
 
@@ -1581,6 +1591,95 @@ describe("navigation rules", () => {
     expect(page.inputs).toHaveLength(pressed)
     expect(await press(after.forgotten)).toMatchObject({ ok: true })
     await run({ contextId, command: "closeBrowser" })
+  })
+
+  // Electron names the frame whose script or click starts a move, and no frame for an address Vector opens.
+  const frame = (origin: string, parent: object | null = null) => ({ origin, parent, isDestroyed: () => false })
+  const goes = (page: { emit: (name: string, ...input: unknown[]) => void }, url: string, initiator?: object) => {
+    page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, initiator })
+    const event = preventable({ url, isMainFrame: true, initiator })
+    page.emit(initiator ? "will-navigate" : "will-redirect", event, url)
+    return !event.prevented()
+  }
+
+  test("an open page may go on within its origin, and an address the agent opens may not use that", async () => {
+    const contextId = "ses_own_origin"
+    const mail = "https://mail.example.com"
+    await run({ contextId, command: "openUrl", url: `${mail}/`, allowExternal: true })
+    const page = latest().webContents
+    // Its sign-in is imported while it is open, so what was allowed before no longer counts.
+    agent.forgetApprovals((host) => host.endsWith("example.com"))
+    expect(goes(page, `${mail}/inbox`, frame(mail))).toBe(true)
+    expect(goes(page, `${mail}/inbox`, frame(mail, frame("http://localhost:3000")))).toBe(false)
+    expect(goes(page, `${mail}/inbox`)).toBe(false)
+    await run({ contextId, command: "wait", milliseconds: 0 })
+    page.redirects.set("http://localhost:3000/out", { url: `${mail}/inbox`, isMainFrame: true })
+    const led = await run({ contextId, command: "openUrl", url: "http://localhost:3000/out" })
+    expect(led).toMatchObject({ ok: false, url: `${mail}/` })
+    expect(led.error).toContain(`${mail} is not approved for this task`)
+    // Asked and allowed to load the page again, the agent gets the page's own origin, for that load.
+    const again = (allowExternal: boolean) => {
+      page.reload = () => {
+        const event = preventable({ url: `${mail}/login`, isMainFrame: true })
+        page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+        page.emit("will-redirect", event)
+        page.commit(event.prevented() ? page.url : `${mail}/login`)
+      }
+      return run({ contextId, command: "reload", allowExternal, settle: false })
+    }
+    expect(await again(false)).toMatchObject({ ok: false, url: `${mail}/` })
+    expect(await again(true)).toMatchObject({ ok: true, url: `${mail}/login` })
+    expect(goes(page, `${mail}/inbox`)).toBe(false)
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a site the user opened counts for the pages they open, not for the agent's", async () => {
+    const { event } = panel()
+    const contextId = "ses_two_answers"
+    const mail = "https://mail.example.com/"
+    const local = frame("http://localhost:3000")
+    // Past the time in which a move still counts as what the user just did.
+    const clock = Date.now
+    const passed = { ms: 0 }
+    const time = spyOn(Date, "now").mockImplementation(() => clock() + passed.ms)
+    const later = () => (passed.ms += 11_000)
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: mail, allowExternal: true }, event)
+    try {
+      // The user's own page goes there also long after they last did something in it, as after a slow sign-in.
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/app" }, event)
+      const theirs = latest().webContents
+      later()
+      expect(goes(theirs, mail, local)).toBe(true)
+      // The agent's address leads there, or a page or a window it opened goes there by itself.
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/agent" })
+      const page = latest().webContents
+      page.redirects.set("http://localhost:3000/out", { url: mail, isMainFrame: true })
+      const led = await run({ contextId, command: "openUrl", url: "http://localhost:3000/out" })
+      expect(led.error).toContain("https://mail.example.com is not approved for this task")
+      expect(goes(page, mail, local)).toBe(false)
+      expect(page.openHandler!({ url: mail })).toEqual({ action: "deny" })
+      expect(latest().webContents).toBe(page)
+      page.openHandler!({ url: "http://localhost:3000/pop" })
+      expect(goes(latest().webContents, mail, local)).toBe(false)
+      // So does what the agent does in the user's page, until the user does something there again.
+      await run({ contextId, command: "switchTab", tabId: "tab_2" }, event)
+      await run({ contextId, command: "press", key: "a", settle: false })
+      later()
+      expect(goes(theirs, mail)).toBe(false)
+      await run({ contextId, command: "reload" }, event)
+      await run({ contextId, command: "press", key: "a", settle: false })
+      later()
+      theirs.emit("input-event", {}, { type: "keyDown" })
+      later()
+      expect(goes(theirs, mail, local)).toBe(true)
+      // The page the user reached themselves still counts as opened when the research lead reads it.
+      await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
+      expect((await run({ contextId, command: "inspectDom" })).approved).toBe(true)
+    } finally {
+      time.mockRestore()
+    }
+    await run({ contextId, command: "closeBrowser" }, event)
   })
 
   test("a page Vector loads again may move within its site, and says nothing to the agent when it may not", async () => {

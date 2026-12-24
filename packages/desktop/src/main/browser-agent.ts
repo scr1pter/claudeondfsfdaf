@@ -87,6 +87,12 @@ export type BrowserTab = {
   private?: boolean
   /** Vector itself loads the page again: it is about to, or it is loading. */
   again?: "soon" | "now"
+  /** The origin of a page that is loaded again, by Vector or an agent allowed to, while it loads: it may stay there. */
+  own?: string
+  /** The user opened this page: the agent did not, nor did a page the agent opened. */
+  users?: boolean
+  /** The agent did something in this page, and the user nothing since. */
+  driven?: boolean
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
   gestureAt?: number
 }
@@ -113,7 +119,10 @@ export type BrowserContext = {
   lastBounds?: BrowserAgentBounds
   actionTimeline: BrowserAgentActionLog[]
   lastUsedAt: number
+  /** The sites the agent was allowed to open here. */
   allowedExternalOrigins: Set<string>
+  /** The sites the user opened here. Their own pages may go on to these; that says nothing for the agent. */
+  userOrigins: Set<string>
   blockedNavigationError?: string
   intent: NavigationIntent
   /** Ends the agent's command that runs here: it stops at its next step, and the user's own clicks count again. */
@@ -289,6 +298,7 @@ function getContext(id: string, create = true) {
     actionTimeline: [],
     lastUsedAt: Date.now(),
     allowedExternalOrigins: new Set(),
+    userOrigins: new Set(),
     intent: navigationIntent(),
     userTabs: 0,
     queue: Promise.resolve(),
@@ -660,19 +670,23 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // Only of the page they did it in: what they type in one tab says nothing for another.
   const byHand = () =>
     isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
-  const allowNavigation = (url: string) => {
-    if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins, contents.getURL())) return true
+  // `from` is the origin of the page that starts it, where a page does: one that is open may go on to its own origin's
+  // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows.
+  const allowNavigation = (url: string, from: string | undefined) => {
+    if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return true
     const origin = browserOrigin(url)
-    if (!origin || !byHand()) return false
-    context.allowedExternalOrigins.add(origin)
+    if (!origin) return false
+    if (origin === from || origin === tab.own) return true
+    if (tab.users && !tab.driven && context.userOrigins.has(origin)) return true
+    if (!byHand()) return false
+    context.userOrigins.add(origin)
     return true
   }
   contents.on("input-event", (_event, input) => {
     const before = context.intent.userInputAt
     recordPageInput(context.intent, input.type, Date.now())
     if (context.intent.userInputAt === before) return
-    tab.gestureAt = context.intent.userInputAt
-    tab.again = undefined
+    Object.assign(tab, { gestureAt: context.intent.userInputAt, again: undefined, driven: false })
   })
   // A popup or a link to a new tab the agent opens comes up in a tab of its own, which is then the one shown and
   // driven; with every tab open, it loads in place. One the user opens with their own click in Preview, which has no
@@ -680,7 +694,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.setWindowOpenHandler(({ url }) => {
     // Read before allowNavigation, which takes the user's gesture as their approval of the site.
     const byUser = context.intent.driving === 0 && byHand()
-    if (!allowNavigation(url)) {
+    if (!allowNavigation(url, browserOrigin(contents.getURL()))) {
       blockNavigation(url)
       return { action: "deny" }
     }
@@ -692,12 +706,16 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     }
     const opened = createTab(context)
     opened.private = tab.private
+    opened.users = tab.users && !tab.driven
     activate(context, opened)
     void opened.view.webContents.loadURL(url).catch(() => undefined)
     return { action: "deny" }
   })
-  const guardNavigation = (event: Electron.Event, url: string) => {
-    if (allowNavigation(url)) return
+  const guardNavigation = (event: Electron.Event<{ initiator?: Electron.WebFrameMain | null }>, url: string) => {
+    // What a script or a click in the page starts names its frame. A frame inside the page speaks for itself, not for
+    // the page.
+    const frame = event.initiator
+    if (allowNavigation(url, frame && !frame.isDestroyed() && !frame.parent ? frame.origin : undefined)) return
     // After an import or a clear a site may move on to another of its own addresses, such as accounts.example.com to
     // my.example.com. The agent still has to ask before it uses that page. Any other address waits for the user.
     if (tab.again === "now" && sameSite(contents.getURL(), url)) return
@@ -713,13 +731,18 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // The page's next load is the one Vector asked for, and where its own script moves on from there still belongs to
   // it. Any later load is not, nor is anything once the agent or the user does something in the page.
   contents.on("did-start-navigation", (details) => {
-    if (!details.isMainFrame || details.isSameDocument || details.initiator !== undefined) return
+    if (!details.isMainFrame || details.isSameDocument) return
+    // Whose page comes next. One Vector loads again stays whose it was.
+    if (tab.again !== "soon" && byHand()) Object.assign(tab, { users: true, driven: false })
+    if (tab.again !== "soon" && tab.driven) tab.users = false
+    if (details.initiator !== undefined) return
     tab.again = tab.again === "soon" ? "now" : undefined
   })
   contents.on("did-navigate", () => {
     tab.consoleLogs = []
     tab.pageErrors = []
     tab.networkErrors = []
+    tab.own = undefined
     tab.navigations += 1
     tab.title = contents.getTitle()
     emitPageEvent(context, tab)
@@ -1130,15 +1153,15 @@ async function closeBrowser() {
 export function forgetApprovals(matches: (host: string) => boolean) {
   contexts.forEach((context) => {
     context.forgotten.push(matches)
-    for (const origin of context.allowedExternalOrigins)
-      if (matches(new URL(origin).hostname)) context.allowedExternalOrigins.delete(origin)
+    for (const origins of [context.allowedExternalOrigins, context.userOrigins])
+      for (const origin of origins) if (matches(new URL(origin).hostname)) origins.delete(origin)
   })
 }
 
 /** Vector is about to load this page again itself, after an import or a clear. */
 export function loadsAgain(contents: { id: number }) {
   const tab = tabsByContents.get(contents.id)?.tab
-  if (tab) tab.again = "soon"
+  if (tab) Object.assign(tab, { again: "soon", own: browserOrigin(tab.view.webContents.getURL()) })
 }
 
 const sameSite = (from: string, to: string) => {
@@ -1155,6 +1178,7 @@ function destroyContext(context: BrowserContext) {
   context.hostWindow = undefined
   context.lastBounds = undefined
   context.allowedExternalOrigins.clear()
+  context.userOrigins.clear()
   context.blockedNavigationError = undefined
   context.actionTimeline = [
     {
@@ -1256,10 +1280,13 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   const context = currentContext()
   const target = safeUrl(url, allowExternal)
   const origin = browserOrigin(target)
-  if (origin && !isLocalBrowserUrl(target) && allowExternal) context.allowedExternalOrigins.add(origin)
+  const user = contextStorage.getStore()?.user
+  if (origin && !isLocalBrowserUrl(target) && allowExternal)
+    (user ? context.userOrigins : context.allowedExternalOrigins).add(origin)
   const tab = ensureTab()
   const contents = tab.view.webContents
-  if (contextStorage.getStore()?.user) {
+  tab.own = undefined
+  if (user) {
     tab.gestureAt = Date.now()
     // Pages take no focus by loading (focusOnNavigation), so the one whose address the user entered is given it.
     if (focus && context.hostWindow) {
@@ -1273,7 +1300,8 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
     const message = error instanceof Error ? error.message : String(error)
     // ERR_ABORTED means a superseding navigation interrupted this one (e.g. a
     // redirect committed first) — the page is fine, so it is not a failure.
-    if (!/ERR_ABORTED/i.test(message)) {
+    // One Vector stopped is told as that, with what to do about it.
+    if (!/ERR_ABORTED/i.test(message) && !context.blockedNavigationError) {
       const friendly = `Could not open ${target}: ${message}`
       tab.networkErrors = [...tab.networkErrors, { url: redactText(target), error: redactText(friendly) }].slice(-50)
       throw new Error(friendly, { cause: error })
@@ -1740,29 +1768,32 @@ function loadEnd(contents: WebContents, ms: number, inPage = false) {
 }
 
 // Starts a reload or a history step and waits for the navigation it starts, as openUrl waits for its load.
-async function travel(contents: WebContents, start: () => void) {
+async function travel(contents: WebContents, allowed: boolean, start: () => void) {
+  // The agent was allowed to act on this page's origin, so the page may come back at another address there.
+  const tab = tabsByContents.get(contents.id)?.tab
+  if (tab) tab.own = allowed ? browserOrigin(contents.getURL()) : undefined
   const ended = loadEnd(contents, LOAD_WAIT_MS, true)
   start()
   await ended
 }
 
-export async function reload() {
+export async function reload(allowExternal = false) {
   const contents = ensureView()
-  await travel(contents, () => contents.reload())
+  await travel(contents, allowExternal, () => contents.reload())
   pushAction("Reloaded page")
 }
 
-export async function goBack() {
+export async function goBack(allowExternal = false) {
   const contents = ensureView()
   if (!contents.navigationHistory.canGoBack()) throw new Error("There is no earlier page in this tab.")
-  await travel(contents, () => contents.navigationHistory.goBack())
+  await travel(contents, allowExternal, () => contents.navigationHistory.goBack())
   pushAction("Went back")
 }
 
-export async function goForward() {
+export async function goForward(allowExternal = false) {
   const contents = ensureView()
   if (!contents.navigationHistory.canGoForward()) throw new Error("There is no later page in this tab.")
-  await travel(contents, () => contents.navigationHistory.goForward())
+  await travel(contents, allowExternal, () => contents.navigationHistory.goForward())
   pushAction("Went forward")
 }
 
@@ -1816,16 +1847,19 @@ export function clearLogs() {
   pushAction("Logs cleared")
 }
 
-// The page's own requests, and local pages' ones. The tab may have been on another site before, which the agent was
-// allowed to see at another time or not at all.
+// The page's own requests since it opened, and local pages' ones. The tab may have been on another site before, or on
+// another page of this one, which the agent was allowed to see at another time or not at all.
 function agentRequests() {
   const tab = activeTab(currentContext())
   if (!tab) return []
   const page = browserOrigin(tab.view.webContents.getURL())
+  const opened = tab.requests.findLast((request) => request.type === "mainFrame" && !request.error)
+  const since = (opened && requestFacts.get(opened)?.order) ?? 0
   return tab.requests
     .filter((request) => {
-      const from = requestFacts.get(request)?.page
-      return from === page || (from !== undefined && isLocalBrowserUrl(from))
+      const facts = requestFacts.get(request)
+      if (!facts?.page) return false
+      return isLocalBrowserUrl(facts.page) || (facts.page === page && facts.order >= since)
     })
     .slice(-REQUESTS_KEPT)
 }
@@ -2085,10 +2119,10 @@ export async function runBrowserAgent(
   const run = async () => {
     started.tab = activeTab(context)
     // A page that is opened gets its own once its tab is there (openUrl), and leaves the one in front as it is.
-    const driven = command === "openTab" ? undefined : started.tab
+    const front = command === "openTab" ? undefined : started.tab
     if (user && DRIVING_COMMANDS.has(command)) {
       context.intent.userInputAt = Date.now()
-      if (driven) Object.assign(driven, { gestureAt: context.intent.userInputAt, again: undefined })
+      if (front) Object.assign(front, { gestureAt: context.intent.userInputAt, again: undefined })
     }
     const turn: Turn = {
       context,
@@ -2101,7 +2135,7 @@ export async function runBrowserAgent(
         if (user || turn.over || !DRIVING_COMMANDS.has(command)) return
         automation.begin()
         context.tabs.forEach((tab) => (tab.gestureAt = undefined))
-        if (driven) driven.again = undefined
+        if (front) Object.assign(front, { again: undefined, driven: agent || front.driven })
       },
     }
     const end = () => {
@@ -2339,13 +2373,13 @@ async function runBrowserAgentInContext(
         pushAction("Read the logs", true, undefined, `${network.length} requests`)
         break
       case "reload":
-        await reload()
+        await reload(input.allowExternal)
         break
       case "goBack":
-        await goBack()
+        await goBack(input.allowExternal)
         break
       case "goForward":
-        await goForward()
+        await goForward(input.allowExternal)
         break
       case "scroll":
         await scroll(input.deltaY)
@@ -2361,7 +2395,9 @@ async function runBrowserAgentInContext(
           context.judged = context.active
           checked = {
             forgotten: context.forgotten.length,
-            approved: isAllowedBrowserNavigation(currentUrl(), context.allowedExternalOrigins),
+            approved: [context.allowedExternalOrigins, context.userOrigins].some((origins) =>
+              isAllowedBrowserNavigation(currentUrl(), origins),
+            ),
           }
         }
         break

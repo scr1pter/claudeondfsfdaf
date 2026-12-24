@@ -167,6 +167,22 @@ describe.skipIf(!runs)("cookies across an update", () => {
     // A page of another site gets the site signed out, and cannot change its sign-in.
     expect(sealed.elsewhere.toSorted()).toEqual(["/frame: ", "/script: "])
 
+    // Nor does it show what the site's own pages stored, and after Remove none of that is left.
+    expect(sealed.stored.map((names: string[]) => names.toSorted())).toEqual([
+      ["/inbox: __Host-b a n", "/picture: __Host-b a n", "/stored: __Host-b a n"],
+      ["/inbox: ", "/picture: "],
+      ["/inbox: ", "/picture: ", "/stored: "],
+    ])
+
+    // An address the agent opens does not lead to the site unasked, though its page there is open.
+    expect(sealed.moves).toMatchObject({
+      opened: true,
+      pages: ["/plain: a", "/plain: __Host-b a n"],
+      led: false,
+      own: ["/plain: __Host-b a n"],
+    })
+    expect(sealed.moves.error).toContain("is not approved for this task")
+
     expect(sealed.race).toEqual({
       done: { ok: true, sites: [{ site: "github.com", ok: true }] },
       named: { ok: true, sites: ["github.com"] },

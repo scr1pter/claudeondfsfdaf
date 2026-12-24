@@ -1,5 +1,6 @@
 // What the agent browser keeps on this computer: which sites have cookies, clearing one or all of them, and whether
 // sign-ins outlive Vector. Only Vector's own browser profile is ever read or cleared here.
+import { ResearchDomain } from "@vectordevai/core/research/domain"
 import { app, session, webContents, type Session } from "electron"
 import { getStore } from "./store"
 
@@ -45,9 +46,12 @@ export function watchOrigins() {
   })
 }
 
+/** Whether a cookie's domain is part of a whole site: github.io's own is, and someone.github.io is a site apart. */
+export const ofSite = (site: string, domain: string | undefined) => ResearchDomain.site(host(domain)) === site
+
 /** Loads the open pages of these sites again, such as after their sign-ins were imported. */
 export function reloadSites(sites: readonly string[]) {
-  reloadPages(browserSession(), (host) => sites.some((site) => belongs(site, host)))
+  reloadPages(browserSession(), (host) => sites.some((site) => ofSite(site, host)))
 }
 
 const reloads: { heard?: (contents: Electron.WebContents) => void } = {}
@@ -104,23 +108,26 @@ export async function clearBrowserData(site?: string) {
   const cookies = (await target.cookies.get({})).filter((cookie) => belongs(name, cookie.domain))
   // Never by a name the list did not show: a slip must not clear another site.
   if (cookies.length === 0) throw new Error("Vector's browser keeps nothing for that site.")
-  await clearSite(target, name, cookies)
+  await clearSite(target, cookies, (domain) => belongs(name, domain))
+  // Stored pages and pictures cannot be cleared by site.
+  await target.clearCache()
   reloadPages(target, (host) => belongs(name, host))
   return browserSites()
 }
 
-/** Clears several sites as clearing each one does, for Remove imported sign-ins. One that keeps nothing is passed over. */
+/** Clears several whole sites, for Remove imported sign-ins. One that keeps nothing is passed over. */
 export async function clearBrowserSites(sites: readonly string[]) {
   const target = browserSession()
   const cookies = await target.cookies.get({})
   for (const site of sites) {
-    const own = cookies.filter((cookie) => belongs(site, cookie.domain))
-    if (own.length > 0) await clearSite(target, site, own)
+    const own = cookies.filter((cookie) => ofSite(site, cookie.domain))
+    if (own.length > 0) await clearSite(target, own, (domain) => ofSite(site, domain))
   }
+  await target.clearCache()
   reloadSites(sites)
 }
 
-async function clearSite(target: Session, name: string, cookies: Electron.Cookie[]) {
+async function clearSite(target: Session, cookies: Electron.Cookie[], belongs: (domain: string) => boolean) {
   const urls = cookies.map((cookie) => ({
     name: cookie.name,
     url: `${cookie.secure ? "https" : "http"}://${host(cookie.domain)}${cookie.path ?? "/"}`,
@@ -128,7 +135,7 @@ async function clearSite(target: Session, name: string, cookies: Electron.Cookie
   await Promise.all(urls.map((cookie) => target.cookies.remove(cookie.url, cookie.name)))
   // A page's other storage is kept by origin, with its port: those a cookie names, and those that were opened.
   const known = origins()
-  const opened = known.filter((origin) => belongs(name, new URL(origin).hostname))
+  const opened = known.filter((origin) => belongs(new URL(origin).hostname))
   const named = cookies.flatMap((cookie) => [`https://${host(cookie.domain)}`, `http://${host(cookie.domain)}`])
   await Promise.all([...new Set([...named, ...opened])].map((origin) => target.clearStorageData({ origin })))
   getStore().set(

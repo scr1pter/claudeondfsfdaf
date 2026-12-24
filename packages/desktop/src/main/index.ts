@@ -68,6 +68,7 @@ import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
 import { setActivityTargets } from "./browser-agent"
 import { forgetSignIns, watchOrigins } from "./browser-data"
+import { SPLIT_CACHE } from "./cookie-import/own-pages"
 import { getBrowserWatchers } from "./browser-window"
 import { startCloudBridge, stopCloudBridge } from "./cloud-bridge"
 import { setupSecureRuntimeSecrets } from "./secure-runtime"
@@ -285,8 +286,8 @@ const main = Effect.gen(function* () {
   if (!app.isPackaged) {
     app.commandLine.appendSwitch("password-store", "basic")
   }
-  const features = app.commandLine.getSwitchValue("enable-features")
-  app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
+  const features = [jsCallStackFeature, SPLIT_CACHE, app.commandLine.getSwitchValue("enable-features")]
+  app.commandLine.appendSwitch("enable-features", features.filter(Boolean).join(","))
   if (!app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", "9222")
 
   if (!app.requestSingleInstanceLock()) {
