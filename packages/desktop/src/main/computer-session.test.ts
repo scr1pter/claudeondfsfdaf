@@ -885,6 +885,27 @@ describe("lease lifetime and queue isolation", () => {
       expect(fake.state.unheard).toEqual(gone === "the engine is out of reach" ? [ROOT.rootSessionID] : [])
     })
 
+  for (const how of ["the person wrote there again", "the conversation was deleted"] as const)
+    test(`a late refusal of a Stop is not said once ${how}`, async () => {
+      const fake = fixture()
+      await fake.acquire()
+      const answer = Promise.withResolvers<void>()
+      fake.state.abortWait = answer.promise
+      const stopping = fake.session.stop()
+      fake.time.advance(1)
+      if (how === "the person wrote there again") await fake.acquire()
+      if (how === "the conversation was deleted")
+        await fake.session.observe({
+          directory: ROOT.directory,
+          payload: { type: "session.deleted", properties: { sessionID: ROOT.rootSessionID } },
+        })
+      answer.reject(new Error("timeout"))
+      await stopping
+      await flush()
+      expect(fake.state.unheard).toEqual([])
+      expect(fake.session.state().problem).toBeUndefined()
+    })
+
   test("a helper that ends stops the turn, and a failed abort is said unless the turn ended", async () => {
     for (const ended of [false, true]) {
       const fake = fixture()

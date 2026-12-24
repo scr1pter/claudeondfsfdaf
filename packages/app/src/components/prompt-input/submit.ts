@@ -1013,7 +1013,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const result = await stopSession(target).catch((error: unknown) => {
       showToast({
         variant: "error",
-        title: language.t("prompt.toast.stopHelpersFailed.title"),
+        title: language.t("prompt.toast.stopFailed.title"),
         description: errorMessage(error),
       })
       return undefined
@@ -1094,7 +1094,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         description: language.t("prompt.toast.stopFailed.description"),
       })
     const left = target.targets.count
-    if (left === 0) return stopped
+    if (left === 0 || !stopped) return stopped
     showToast({
       title: language.t(left === 1 ? "prompt.toast.helpersLeft.title.one" : "prompt.toast.helpersLeft.title.other", {
         count: left,

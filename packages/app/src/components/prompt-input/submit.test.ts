@@ -4276,6 +4276,13 @@ describe("the abort scope", () => {
     ])
   })
 
+  test("a Stop that the engine did not hear is not called stopped where helpers work", async () => {
+    params = { id: "session-1" }
+    abortError = new Error("Failed to fetch")
+    await stopper({ scope: "turn", helpers }).abort()
+    expect(toasts.map((toast) => toast.title)).toEqual(["prompt.toast.stopFailed.title"])
+  })
+
   test("Stop on a waiting research plan holds the queue, closes the plan and aborts nothing", async () => {
     params = { id: "session-1" }
     const aborted: string[] = []
