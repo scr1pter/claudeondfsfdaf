@@ -13,7 +13,7 @@ import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { computerAsk } from "@/features/computer/ask-model"
 import "./session-permission-dock.css"
 import { readWorkflowAsk, reasonLine } from "@/features/background-tasks/workflow-model"
-import { WorkflowPlanView } from "@/features/background-tasks/workflow-dialog"
+import { WorkflowPlanView } from "@/features/background-tasks/workflow-plan-view"
 import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
 
 type PermissionDockProps = {

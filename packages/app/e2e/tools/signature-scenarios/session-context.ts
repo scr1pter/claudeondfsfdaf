@@ -332,7 +332,9 @@ export default function scenario(options: Options = {}): Scenario {
         const wanted = new URL(route.request().url()).searchParams.get("directory")
         return json(
           route,
-          sessions.filter((row) => !("parentID" in row) && (!wanted || row.directory === wanted)),
+          sessions.filter(
+            (row) => !("parentID" in row) && (!wanted || ("directory" in row && row.directory === wanted)),
+          ),
         )
       })
       if (options.measured)
