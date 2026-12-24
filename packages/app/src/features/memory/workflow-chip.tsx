@@ -5,8 +5,8 @@ import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useSDK } from "@/context/sdk"
+import { useChatSettings } from "@/features/chat-settings"
 import { useSignature } from "@/signature/flag"
-import { openDoor } from "@/signature/frame/doors"
 import { WORKFLOW_CHIP, changed, chipLabel, insightsPlace } from "./workflow"
 import "./workflow-chip.css"
 
@@ -79,6 +79,7 @@ function Chip(props: { message: AssistantMessage }) {
 export function createWorkflowActions(message: Accessor<AssistantMessage>) {
   const sdk = useSDK()
   const dialog = useDialog()
+  const settings = useChatSettings()
   const [stopped, setStopped] = createSignal<boolean>()
 
   const stop = async () => {
@@ -92,11 +93,14 @@ export function createWorkflowActions(message: Accessor<AssistantMessage>) {
   }
 
   const insights = () =>
-    openDoor("settings", { rest: "memory/workflow" }, async () => {
-      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-      const { requestMemoryTab } = await import("@/components/settings-v2/memory")
-      requestMemoryTab("workflow")
-      void dialog.show(() => <DialogSettings section="memory" {...insightsPlace(message())} />)
+    settings("memory", {
+      rest: "memory/workflow",
+      today: async () => {
+        const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+        const { requestMemoryTab } = await import("@/components/settings-v2/memory")
+        requestMemoryTab("workflow")
+        void dialog.show(() => <DialogSettings section="memory" {...insightsPlace(message())} />)
+      },
     })
 
   return { stop, stopped, insights }

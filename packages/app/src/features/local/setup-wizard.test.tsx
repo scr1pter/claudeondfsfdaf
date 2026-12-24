@@ -82,7 +82,7 @@ beforeAll(async () => {
   mock.module("./use-local", () => ({ useLocalStatus: () => undefined }))
   mock.module("@/context/server", () => ({
     ServerConnection: { key: () => "local" },
-    useServer: () => ({ projects: { last: () => "/open/repository", list: () => [] } }),
+    useServer: () => ({ projects: { last: () => "/other/server/repository", list: () => [] } }),
   }))
   Setup = (await import("./setup-wizard")).DialogLocalSetup
 })
@@ -142,6 +142,7 @@ test("Add stays busy while this computer's memory is read, so a second click add
     status: () => undefined,
     set: () => undefined,
     remote: () => undefined,
+    repository: () => "/open/repository",
   } as unknown as LocalStatusReader
   const root = document.createElement("div")
   document.body.append(root)
@@ -253,6 +254,7 @@ function open(
     status: () => undefined,
     set: () => undefined,
     remote: () => undefined,
+    repository: () => "/open/repository",
   } as unknown as LocalStatusReader
   const root = document.createElement("div")
   document.body.append(root)

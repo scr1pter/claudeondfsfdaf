@@ -331,6 +331,45 @@ test("flag on: the stop menu takes the keyboard, Escape hands focus back and a p
   await expect(menu).toHaveCount(0)
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Escape for a word being composed, or held on from a list, stops no turn`, async ({
+    page,
+  }) => {
+    const setup = scenario({ status: "busy" })
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const stops: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/abort")) stops.push(request.url())
+    })
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    await expect(page.locator('[data-action="prompt-submit"]').first()).toHaveAccessibleName("Stop")
+    await editor.click()
+    const session = await page.context().newCDPSession(page)
+    await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+    await expect(editor).toHaveText("にほ")
+    await page.keyboard.press("Escape")
+    await session.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 })
+    await expect(editor).toHaveText("")
+
+    await page.keyboard.type("/")
+    const list = page.getByText("/compact", { exact: true }).first()
+    await expect(list).toBeVisible()
+    await page.keyboard.down("Escape")
+    await expect(list).toHaveCount(0)
+    await page.keyboard.down("Escape")
+    await page.keyboard.up("Escape")
+    await page.keyboard.press("Backspace")
+    await expect(editor).toHaveText("")
+    expect(stops).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect.poll(() => stops.length).toBe(1)
+  })
+
 test("flag on: the work line says how long, which model, how many tasks and the running task's step", async ({
   page,
 }) => {
@@ -373,6 +412,8 @@ test("flag on: a command ask takes the focus when it appears and the editor has 
   const dock = page.getByRole("region", { name: "Permission required" })
   await expect(dock).toBeVisible()
   await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
+  // An answer pressed the moment the ask comes is not taken.
+  await expect(page.locator("[data-vxs-ask][data-armed]")).toBeVisible()
   await page.keyboard.press("Tab")
   await page.keyboard.press("Tab")
   await expect(dock.getByRole("button", { name: "Allow once" })).toBeFocused()
@@ -496,7 +537,7 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
   await expect(box.locator('[data-action="prompt-submit"]')).toBeDisabled()
 })
 
-test("flag on: a failed command and a page's errors are chips that open what will be sent, a file beside them a tile", async ({
+test("flag on: a failed command and a page's errors are chips that open what will be sent, a document beside them one of its own", async ({
   page,
 }) => {
   await open(page)
@@ -540,7 +581,8 @@ test("flag on: a failed command and a page's errors are chips that open what wil
   await expect(errors).toHaveCount(1)
   await expect(errors).toContainText("1 page error")
   // Neither is drawn a second time as a file.
-  await expect(box.locator('[data-slot="tile"] [data-slot="name"]')).toHaveText(["notes.txt"])
+  await expect(box.locator('[data-slot="document"] [data-slot="name"]')).toHaveText(["notes.txt"])
+  await expect(box.locator('[data-slot="tile"]')).toHaveCount(0)
 
   await command.locator('[data-action="prompt-terminal-failure"]').click()
   await expect(page.getByRole("dialog")).toContainText("1 fail")
@@ -555,7 +597,7 @@ test("flag on: a failed command and a page's errors are chips that open what wil
   await errors.locator('[data-action="prompt-preview-remove"]').click()
   await expect(command).toHaveCount(0)
   await expect(errors).toHaveCount(0)
-  await expect(box.locator('[data-slot="tile"]')).toHaveCount(1)
+  await expect(box.locator('[data-slot="document"]')).toHaveCount(1)
 })
 
 test("flag on: the @ list tells a screen reader which row is active, and that nothing matches", async ({ page }) => {
@@ -608,6 +650,37 @@ for (const on of [true, false])
     await page.keyboard.press("ArrowUp")
     await page.keyboard.press("Enter")
     await expect(editor.locator('[data-type="file"]')).toHaveText(/model-10\.ts/)
+  })
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Enter sends a message with an address, a path or a name no list knows`, async ({
+    page,
+  }) => {
+    const setup = searchScenario()
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().includes("/prompt_async")) sent.push(request.postData() ?? "")
+    })
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    // The search finds a file whatever is asked, so a list that opened in the address would put it there.
+    await editor.click()
+    for (const text of ["clone git@model-evidence.ts", "/usr/local/bin", "see @zzzz"]) {
+      await page.keyboard.type(text)
+      if (text !== "clone git@model-evidence.ts")
+        await expect(
+          page.getByText(/^No (results|commands match|matching results|matching commands)$/).first(),
+        ).toBeVisible()
+      await page.keyboard.press("Enter")
+      await expect.poll(() => sent.at(-1) ?? "").toContain(JSON.stringify(text).slice(1, -1))
+      await expect(editor).toHaveText("")
+    }
+    expect(sent).toHaveLength(3)
   })
 
 for (const on of [true, false])
@@ -667,9 +740,7 @@ test("flag on: the repository's menu says when its folder could not be shown", a
   await open(page)
   await page.locator('[data-chip="project"]').click()
   await page.getByRole("menuitem", { name: /Finder|File Explorer|file manager/ }).click()
-  await expect(page.locator('[data-component="toast-v2"], [data-component="toast"]').first()).toContainText(
-    "The folder is gone",
-  )
+  await expect(page.locator('[data-vxs="toast"]').first()).toContainText("The folder is gone")
 })
 
 test("flag on: a repository on another computer has no row to show its folder on this one", async ({ page }) => {
@@ -717,6 +788,31 @@ test("flag on: a click on a file in the text puts the letters typed next beside 
   await page.keyboard.type("before ")
   await expect(editor).toContainText(new RegExp(`before\\s+${file}\\s*behind\\s+end`))
   await expect(chip).toHaveText(file)
+})
+
+test("flag on: after Stop the dictation pill says that it is transcribing, and stands still", async ({ page }) => {
+  await open(page)
+  // The desktop's own recorder with a silent microphone. Its question about the speech model is never answered.
+  await page.evaluate(() => {
+    MediaDevices.prototype.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    Object.assign(window, { api: { vectorLocal: { status: () => new Promise(() => {}) } } })
+  })
+  const box = page.locator('[data-vxs-composer="box"]')
+  await box.getByRole("button", { name: "Dictate prompt" }).click()
+  const recording = box.getByRole("group", { name: /^Dictating, 0:0[1-9]$/ })
+  await expect(recording).toBeVisible()
+  await expect(recording.getByRole("status")).toHaveText("")
+  await recording.getByRole("button", { name: "Stop dictation" }).click()
+  const pill = box.getByRole("group", { name: "Transcribing", exact: true })
+  await expect(pill).toBeVisible()
+  await expect(pill.getByRole("status")).toHaveText("Transcribing")
+  await expect(pill).toHaveText("Transcribing")
+  await expect(pill.getByRole("button", { name: "Stop dictation" })).toBeDisabled()
+  const looks = await pill.evaluate((el) => ({
+    height: (el as HTMLElement).offsetHeight,
+    wave: getComputedStyle(el.querySelector('[data-slot="wave"] > span')!).animationName,
+  }))
+  expect(looks).toEqual({ height: 28, wave: "none" })
 })
 
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
@@ -788,8 +884,12 @@ test("flag on: a comment's chip opens its file by keyboard, and Remove stays bes
   await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
   await page.keyboard.press("Enter")
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
-  await chip.getByRole("button", { name: "Remove" }).click()
+  await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
+  await page.keyboard.press("Tab")
+  await expect(chip.getByRole("button", { name: "Remove" })).toBeFocused()
+  await page.keyboard.press("Enter")
   await expect(chip).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
 })
 
 test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {
@@ -812,4 +912,38 @@ test("flag on: Deep research puts its Depth and Sources chips in the box, each a
   await page.keyboard.press("Escape")
   await expect(menu).toHaveCount(0)
   await expect(depth).toBeFocused()
+})
+
+test("a word still being composed stays with its own session when the page goes to another", async ({ page }) => {
+  // Two sessions of one folder, which one message box shows in turn.
+  const setup = scenario()
+  const own = setup.mock.sessions.find((row) => row.id === setup.sessionID)!
+  const other = setup.mock.sessions.find(
+    (row) => row.directory === own.directory && row.id !== own.id && !row.parentID,
+  )!
+  await open(page, {}, setup)
+  const editor = page.locator('[data-component="prompt-input"]')
+  await page.getByText("Show 11 more").click()
+  await page.getByText(String(other.title), { exact: true }).first().click()
+  await expect(page).toHaveURL(new RegExp(`/session/${other.id}$`))
+  await editor.click()
+  await page.keyboard.type("Words of the second")
+  await page.evaluate(() => history.back())
+  await expect(page).toHaveURL(new RegExp(`/session/${own.id}$`))
+  await expect(editor).toHaveText("")
+  await editor.click()
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Input.imeSetComposition", { text: "かな", selectionStart: 2, selectionEnd: 2 })
+  await expect(editor).toHaveText("かな")
+  // The keys for back and forward leave the focus, and the open word, in the box.
+  await page.evaluate(() => history.forward())
+  await expect(page).toHaveURL(new RegExp(`/session/${other.id}$`))
+  await expect(editor).toHaveText("Words of the second")
+  await editor.click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("!")
+  await expect(editor).toHaveText("Words of the second!")
+  await page.evaluate(() => history.back())
+  await expect(page).toHaveURL(new RegExp(`/session/${own.id}$`))
+  await expect(editor).toHaveText("かな")
 })

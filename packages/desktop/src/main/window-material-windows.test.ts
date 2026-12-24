@@ -289,3 +289,37 @@ describe("who may ask", () => {
     expect(taken(win)).toEqual([])
   })
 })
+
+describe("UI scaling", () => {
+  const scroll = (win: FakeWindow, direction: string) =>
+    win.listeners.get("page:zoom-changed")?.forEach((fn) => fn({ preventDefault() {} }, direction))
+  const zoom = (win: FakeWindow, factor: number, scale: boolean) =>
+    main.setPageZoom(win as never, win.webContents as never, factor, scale)
+
+  test("a new window, a wheel and the pinch switch go back to the scale, not to 100 %", () => {
+    system("win32")
+    const win = open()
+    say(win, design)
+    zoom(win, 1.25, true)
+    expect(win.zoom).toBe(1.25)
+    // Chromium has one zoom for all of Vector's windows.
+    expect(open("second").zoom).toBe(1.25)
+    scroll(win, "in")
+    expect(win.zoom).toBe(1.25)
+    main.setPinchZoomEnabled(true)
+    scroll(win, "in")
+    expect(win.zoom).toBeCloseTo(1.45)
+    main.setPinchZoomEnabled(false)
+    expect(win.zoom).toBeCloseTo(1.45)
+    zoom(win, 1, false)
+  })
+
+  test("today's zoom ends with the pinch switch and is not given to a new window", () => {
+    system("win32")
+    const win = open()
+    zoom(win, 1.6, false)
+    expect(open("second").zoom).toBe(1)
+    main.setPinchZoomEnabled(false)
+    expect(win.zoom).toBe(1)
+  })
+})

@@ -226,6 +226,17 @@ describe("config and provider responses", () => {
     // The first request boots the instance and loads the plugin, which is slow on a busy machine.
   }, 15_000)
 
+  test("the person's permission rules keep their order, as the last one that matches counts", async () => {
+    await using tmp = await project()
+    const permission = { "*": "ask", edit: "allow", bash: { "*": "allow", "rm *": "ask" }, read: "allow" }
+    const order = (value: { permission: object }) => Object.keys(value.permission)
+    await withGlobalConfig(tmp.path, "vector.json", {}, async (file) => {
+      expect((await patch("/global/config", tmp.path, { permission })).status).toBe(200)
+      expect(order(await Bun.file(file).json())).toEqual(Object.keys(permission))
+      expect(order(JSON.parse(await text("/global/config", tmp.path)))).toEqual(Object.keys(permission))
+    })
+  }, 15_000)
+
   test("GET /agent never carries an agent's option secrets", async () => {
     await using tmp = await project()
     const body = await text("/agent", tmp.path)

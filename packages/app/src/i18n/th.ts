@@ -858,6 +858,7 @@ export const dict = {
   "settings.permissions.tool.unsandboxed_shell.description":
     "รันคำสั่งเชลล์นอกแซนด์บ็อกซ์ของเชลล์ อนุญาตเสมอจะให้ทุกคำสั่งหลังจากนี้ที่ใส่ในแซนด์บ็อกซ์ไม่ได้รันนอกแซนด์บ็อกซ์โดยไม่ถาม",
   "settings.permissions.tool.unsandboxed_terminal.description": "เปิดเทอร์มินัลนอกแซนด์บ็อกซ์ของเชลล์ จะถามทุกครั้ง",
+  "session.permission.read.link": "{{name}} เป็นลิงก์ไปยัง {{target}}",
   "session.permission.unsandboxed.command": "คำสั่ง",
 
   "session.delete.failed.title": "ไม่สามารถลบเซสชัน",

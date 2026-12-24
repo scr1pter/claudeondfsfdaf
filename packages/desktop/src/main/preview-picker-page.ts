@@ -297,12 +297,38 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     textSecurity: styleOf(element).getPropertyValue("-webkit-text-security"),
   })
   const FIELDS = new Set(["input", "textarea", "select"])
-  const secretField = (element: Element) =>
-    (FIELDS.has(tagOf(element)) || editable(element)) && isCredentialField(describeField(element))
-  const editable = (element: Element) => {
-    const value = attribute(element, "contenteditable")
-    return (value !== null && value.toLowerCase() !== "false") || attribute(element, "role") === "textbox"
+  const secretField = (element: Element) => {
+    const field = FIELDS.has(tagOf(element)) ? element : editorOf(element)
+    return !!field && isCredentialField(describeField(field))
   }
+  // Where a person types or chooses: editors, the fields a page builds itself, and code editors, which keep their text
+  // beside the field that takes the keys.
+  const EDITORS = [
+    '[contenteditable]:not([contenteditable="false" i])',
+    ...["textbox", "searchbox", "spinbutton", "combobox", "listbox"].map((role) => `[role~="${role}" i]`),
+    ".monaco-editor",
+    ".CodeMirror",
+    ".ace_editor",
+  ].join()
+  // The editor an element is, or is in: what stands in one was typed, whichever of its elements holds it, and also in a
+  // shadow root or a frame of its own.
+  const editorOf = (element: Element): Element | undefined => {
+    const found = call<Element | null>(element, "closest", EDITORS)
+    if (found) return found
+    const above = shadowHost(rootOf(element)) ?? frameElement(viewOf(element))
+    return above && editorOf(above)
+  }
+  // A document in design mode is an editor as a whole, and so is what a style makes one; no attribute says so.
+  const editable = (element: Element) =>
+    editorOf(element) !== undefined ||
+    get<string>(get<Document>(element, "ownerDocument"), "designMode") === "on" ||
+    styleOf(element).getPropertyValue("-webkit-user-modify").startsWith("read-write")
+  // In an editor or a list of choices, an element's names and addresses were typed or chosen as its text was.
+  const entered = (element: Element) =>
+    tagOf(element) === "option" ||
+    tagOf(element) === "optgroup" ||
+    call<boolean>(element, "matches", '[role~="option" i]') ||
+    (editable(element) && editorOf(element) !== element)
 
   const target = (): PageTarget | undefined => {
     if (!state.current) return undefined
@@ -388,7 +414,8 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
 
   const wide = (value: string) => value.replace(/\s+/g, " ").trim()
   const address = (value: string) => {
-    if (/^(?:data|blob|javascript):/i.test(value.trim()))
+    if (/^javascript:/i.test(value.trim())) return "javascript:…"
+    if (/^(?:data|blob):/i.test(value.trim()))
       return `${value
         .trim()
         .slice(0, value.trim().search(/[,;]|$/))
@@ -431,9 +458,11 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   ])
   // Attributes that say what an element is. The rest stay on the page: values, handlers, styles and whatever data
   // a page keeps in attributes of its own.
-  const attributesOf = (element: Element) =>
-    call<string[]>(element, "getAttributeNames").flatMap((name) => {
+  const attributesOf = (element: Element) => {
+    const own = entered(element)
+    return call<string[]>(element, "getAttributeNames").flatMap((name) => {
       const value = attribute(element, name) ?? ""
+      if (own && !["id", "class", "role", "type"].includes(name)) return []
       if (ADDRESSES.has(name)) return [{ name, value: cut(address(value), 200) }]
       const kept =
         KEPT.has(name) ||
@@ -441,6 +470,7 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         (name.startsWith("aria-") && name !== "aria-valuenow" && name !== "aria-valuetext")
       return kept ? [{ name, value: cut(wide(value), name === "class" ? 300 : 200) }] : []
     })
+  }
 
   const SKIPPED = new Set([
     ...UNSEEN,
@@ -480,30 +510,47 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     }
     return Array.from(get<NodeList>(element, "childNodes"))
   }
+  // Whether the page draws an element. One that is only invisible counts: what is in it can be visible.
+  const drawnAt = (element: Element): boolean => {
+    const display = styleOf(element).display
+    if (display !== "contents") return call<boolean>(element, "checkVisibility", { opacityProperty: true })
+    const above = parentOf(element)
+    return !above || drawnAt(above)
+  }
+  // Whether the user sees the words that stand in an element itself.
+  const worded = (element: Element) => {
+    const style = styleOf(element)
+    return (
+      style.visibility === "visible" &&
+      style.getPropertyValue("content-visibility") !== "hidden" &&
+      !(tagOf(element) === "details" && !call<boolean>(element, "hasAttribute", "open")) &&
+      drawnAt(element)
+    )
+  }
   // What a reader sees in the element, without what anyone typed into it.
   const textOf = (element: Element) => {
     const out: string[] = []
     const budget = { left: 4_000 }
-    const walk = (node: Element | ShadowRoot) => {
-      for (const child of contentOf(node)) {
+    const walk = (within: Element) => {
+      const words = worded(within)
+      for (const child of contentOf(get<ShadowRoot | null>(within, "shadowRoot") ?? within)) {
         if (budget.left <= 0) return
         if (get<number>(child, "nodeType") === 3) {
+          if (!words) continue
           const value = get<string>(child, "nodeValue") ?? ""
           out.push(value)
           budget.left -= value.length
           continue
         }
         if (!isElement(child) || SKIPPED.has(tagOf(child)) || editable(child)) continue
-        const style = styleOf(child)
-        if (style.display === "none" || style.visibility === "hidden") continue
-        const apart = !style.display.startsWith("inline")
+        if (!drawnAt(child)) continue
+        const apart = !styleOf(child).display.startsWith("inline")
         if (apart) out.push("\n")
-        walk(get<ShadowRoot | null>(child, "shadowRoot") ?? child)
+        walk(child)
         if (apart) out.push("\n")
       }
     }
-    if (!SKIPPED.has(tagOf(element)) && !editable(element))
-      walk(get<ShadowRoot | null>(element, "shadowRoot") ?? element)
+    if (!SKIPPED.has(tagOf(element)) && !editable(element)) walk(element)
     return cut(
       out
         .join("")
@@ -515,7 +562,19 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   }
 
   // Elements shown without what is in them: drawings, other pages, and fields, whose choices can be the user's own.
-  const CLOSED = new Set(["svg", "iframe", "textarea", "select", "datalist", "canvas", "video", "audio", "object"])
+  const CLOSED = new Set([
+    "svg",
+    "iframe",
+    "textarea",
+    "select",
+    "optgroup",
+    "option",
+    "datalist",
+    "canvas",
+    "video",
+    "audio",
+    "object",
+  ])
   const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;")
   // The element's HTML as an outline: the attributes above, visible structure and text, and nothing anyone typed.
   const htmlOf = (element: Element) => {
@@ -538,20 +597,28 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
       if (tag !== "template" && UNSEEN.has(tag)) return
       if (secretField(node)) return add(depth, "<!-- a password, code or card field, left out -->")
       if (VOID.has(tag)) return add(depth, open(node))
+      // What the page hides, the user cannot see they are sending.
+      if (!drawnAt(node)) return add(depth, `${open(node)}…</${tag}>`)
       if (CLOSED.has(tag) || editable(node))
         return add(
           depth,
-          `${open(node)}${["svg", "select", "datalist"].includes(tag) || editable(node) ? "…" : ""}</${tag}>`,
+          `${open(node)}${["svg", "select", "optgroup", "option", "datalist"].includes(tag) || editable(node) ? "…" : ""}</${tag}>`,
         )
       const inside = get<ShadowRoot | null>(node, "shadowRoot")
       const content = Array.from(get<NodeList>(node, "childNodes")).filter(
         (child) => get<number>(child, "nodeType") === 1 || wide(get<string | null>(child, "nodeValue") ?? "") !== "",
       )
-      const words = content.every((child) => get<number>(child, "nodeType") === 3)
-      if (words && !inside)
+      const seen = worded(node)
+      // Beside a shadow root, only what one of its slots takes is drawn.
+      const wordsOf = (child: Node) =>
+        seen && (!inside || get<Element | null>(child, "assignedSlot"))
+          ? escaped(cut(wide(get<string>(child, "nodeValue") ?? ""), 300))
+          : "…"
+      if (content.length === 0 && !inside) return add(depth, `${open(node)}</${tag}>`)
+      if (content.every((child) => get<number>(child, "nodeType") === 3) && !inside)
         return add(
           depth,
-          `${open(node)}${escaped(cut(wide(content.map((child) => get<string>(child, "nodeValue")).join(" ")), 300))}</${tag}>`,
+          `${open(node)}${seen ? escaped(cut(wide(content.map((child) => get<string>(child, "nodeValue")).join(" ")), 300)) : "…"}</${tag}>`,
         )
       add(depth, open(node))
       if (inside) {
@@ -565,7 +632,7 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
           break
         }
         const type = get<number>(child, "nodeType")
-        if (type === 3) add(depth + 1, escaped(cut(wide(get<string>(child, "nodeValue") ?? ""), 300)))
+        if (type === 3) add(depth + 1, wordsOf(child))
         if (type === 1) walk(child as Element, depth + 1)
       }
       add(depth, `</${tag}>`)
@@ -578,7 +645,15 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   const styles = (element: Element) => {
     const style = styleOf(element)
     const parent = parentOf(element)
-    const value = (name: string) => cut(wide(style.getPropertyValue(name)), 160)
+    // A picture's address goes as every other one does, without its query.
+    const value = (name: string) =>
+      cut(
+        wide(style.getPropertyValue(name)).replace(
+          /url\("((?:[^"\\]|\\.)*)"\)/g,
+          (_, found: string) => `url("${address(found)}")`,
+        ),
+        160,
+      )
     const same = (names: string[]) => new Set(names.map(value)).size === 1
     const layout = style.display
     const names = [
@@ -660,9 +735,11 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     const named = (node: Element) => {
       const tag = css.escape(tagOf(node))
       const id = idOf(node)
+      const own = entered(node)
+      // No address whose sign-in, query or script would be in the selector then.
       const plain = (name: string) => {
-        const value = attribute(node, name)
-        return value && value.length <= 80 && !/[\n?#]/.test(value) ? value : undefined
+        const value = own ? null : attribute(node, name)
+        return value && value.length <= 80 && !/[\n?#]/.test(value) && value === address(value) ? value : undefined
       }
       const classes = classesOf(node).filter((name) => !generated(name))
       return [
@@ -840,7 +917,67 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         if (tag === "input")
           return !BUTTONS.has((attribute(node, "type") ?? "text").toLowerCase()) && get<string>(node, "value") !== ""
         if (tag === "textarea") return get<string>(node, "value") !== ""
-        return tag === "select" || (editable(node) && (get<string | null>(node, "textContent") ?? "") !== "")
+        // What is in an editor hidden already takes this from it, unless it has a colour of its own.
+        const plain = styleOf(node).getPropertyValue("-webkit-text-fill-color") !== "rgba(0, 0, 0, 0)"
+        return (
+          tag === "select" ||
+          (editable(node) &&
+            (plain || drawnByBackground(node)) &&
+            ((get<string | null>(node, "textContent") ?? "") !== "" || get(node, "shadowRoot") !== null))
+        )
+      }
+      const drawnByBackground = (node: Element) =>
+        styleOf(node).getPropertyValue("-webkit-background-clip").includes("text")
+      const PASTED = new Set(["img", "video", "canvas", "object", "embed"])
+      // A component that shows no shadow root can keep one closed, and whether a field is in there cannot be seen.
+      const sealed = (node: Element) =>
+        tagOf(node).includes("-") && call<boolean>(node, "matches", ":defined") && !get(node, "shadowRoot")
+      const cleared = new Set<Element>()
+      const clear = (node: Element, within: Document | ShadowRoot) => {
+        hide(node, {
+          transition: "none",
+          color: "transparent",
+          "-webkit-text-fill-color": "transparent",
+          "-webkit-text-stroke-color": "transparent",
+          "text-shadow": "none",
+          "caret-color": "transparent",
+        })
+        // A background cut to the text draws it whatever its colour, also from an element around it.
+        for (let above: Element | undefined = node; above; above = parentOf(above)) {
+          if (cleared.has(above)) break
+          cleared.add(above)
+          if (drawnByBackground(above))
+            hide(above, { transition: "none", "background-image": "none", "background-color": "transparent" })
+        }
+        recolour(within, node)
+      }
+      // A page gives selected and highlighted text a colour of its own, which no style of the element takes from it.
+      const recoloured = new Set<Document | ShadowRoot>()
+      const recolour = (within: Document | ShadowRoot, node: Element) => {
+        const view = viewOf(node)
+        if (!view || recoloured.has(within)) return
+        recoloured.add(within)
+        const sheet = new view.CSSStyleSheet()
+        const names = Array.from(view.CSS.highlights?.keys() ?? []).map(
+          (name) => `::highlight(${view.CSS.escape(name)})`,
+        )
+        sheet.replaceSync(
+          ["::selection", ...names]
+            .map(
+              (name) =>
+                `:not(#v#v#v)${name}{color:transparent!important;-webkit-text-fill-color:transparent!important;-webkit-text-stroke-color:transparent!important;text-shadow:none!important}`,
+            )
+            .join(""),
+        )
+        const put = inherited(Object.getPrototypeOf(within), "adoptedStyleSheets").set!
+        const sheets = () => Array.from(get<CSSStyleSheet[]>(within, "adoptedStyleSheets"))
+        put.call(within, [...sheets(), sheet])
+        state.undo.push(() =>
+          put.call(
+            within,
+            sheets().filter((item) => item !== sheet),
+          ),
+        )
       }
       const touches = (node: Element) => {
         const at = boxOf(node)
@@ -862,24 +999,34 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
             else if (touches(node)) hide(node, { transition: "none", visibility: "hidden" })
             continue
           }
-          if (typed(node) && touches(node))
+          if (!touches(node)) continue
+          if (typed(node)) clear(node, within)
+          else if (PASTED.has(tag) && editable(node)) hide(node, { transition: "none", opacity: "0" })
+          else if (sealed(node)) {
+            // Empty, all that is seen of it is its own. Otherwise what the page put into it keeps its colour.
+            const inner = childrenOf(node).map((child) => {
+              const style = styleOf(child)
+              const fill = style.getPropertyValue("-webkit-text-fill-color")
+              return { child, fill: fill === style.color ? "currentcolor" : fill }
+            })
             hide(node, {
               transition: "none",
-              color: "transparent",
-              "-webkit-text-fill-color": "transparent",
-              "-webkit-text-stroke-color": "transparent",
-              "text-shadow": "none",
-              "caret-color": "transparent",
+              ...(call<boolean>(node, "matches", ":empty")
+                ? { opacity: "0" }
+                : { "-webkit-text-fill-color": "transparent", "text-shadow": "none" }),
             })
+            inner.forEach((item) => hide(item.child, { transition: "none", "-webkit-text-fill-color": item.fill }))
+          }
         }
       }
       walk(top)
-      // Drawn before the desktop takes the picture. A page that draws nothing right now is not waited on for long.
-      await new Promise<void>((resolve) => {
-        win.setTimeout(resolve, 400)
-        win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve()))
+      // Drawn before the desktop takes the picture. A page that draws nothing for a second still shows what is typed into
+      // it, so there is no picture of it then.
+      const drawn = await new Promise<boolean>((resolve) => {
+        win.setTimeout(() => resolve(false), 1_000)
+        win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve(true)))
       })
-      return clip
+      return drawn ? clip : undefined
     },
     uncover() {
       state.undo.toReversed().forEach((undo) => undo())

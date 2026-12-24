@@ -802,6 +802,7 @@ export const dict = {
     "Uruchom polecenie powłoki poza piaskownicą powłoki. Zezwalaj zawsze pozwala każdemu kolejnemu poleceniu, którego nie da się uruchomić w piaskownicy, działać poza nią bez pytania",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otwórz terminal poza piaskownicą powłoki. Pyta za każdym razem",
+  "session.permission.read.link": "{{name}} to link do {{target}}",
   "session.permission.unsandboxed.command": "Polecenie",
   "session.delete.failed.title": "Nie udało się usunąć sesji",
   "session.delete.title": "Usuń sesję",

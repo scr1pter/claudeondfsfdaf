@@ -63,7 +63,7 @@ import { useTuiConfig } from "../../config"
 import { usePromptWorkspace } from "./workspace"
 import { usePromptMove } from "./move"
 import { readLocalAttachment } from "./local-attachment"
-import { formatEditorContext } from "../../prompt/editor-context"
+import { formatEditorContext, heldFile } from "../../prompt/editor-context"
 import { isZdrRefusal, useVectorLocal } from "../../context/vector-local"
 
 export type PromptProps = {
@@ -180,6 +180,10 @@ export function Prompt(props: PromptProps) {
     return editorSelectionKey(selection) === dismissedEditorSelectionKey() ? undefined : selection
   })
   const editorPath = createMemo(() => editorContext()?.filePath)
+  const editorFileHeld = createMemo(() => {
+    const value = editorPath()
+    return value !== undefined && heldFile(value)
+  })
   const editorSelectionLabel = createMemo(() => {
     const ranges = editorContext()?.ranges
     if (!ranges) return
@@ -196,12 +200,13 @@ export function Prompt(props: PromptProps) {
     const file = /^index\.[^./]+$/.test(filename)
       ? [path.basename(path.dirname(value)), filename].filter(Boolean).join("/")
       : filename
-    return `${file.split(path.sep).join("/")}${editorSelectionLabel() ?? ""}`
+    return `${file.split(path.sep).join("/")}${(!editorFileHeld() && editorSelectionLabel()) || ""}`
   })
   const editorFileLabelDisplay = createMemo(() => {
     const file = editorFileLabel()
     if (!file) return
-    return Locale.truncateMiddle(file, Math.max(12, Math.min(48, Math.floor(dimensions().width / 3))))
+    const label = Locale.truncateMiddle(file, Math.max(12, Math.min(48, Math.floor(dimensions().width / 3))))
+    return editorFileHeld() ? `${label} not added: may hold secrets` : label
   })
   const editorContextLabelState = createMemo(() => editor.labelState())
   const [auto, setAuto] = createSignal<AutocompleteRef>()
@@ -1101,7 +1106,7 @@ export function Prompt(props: PromptProps) {
     const currentMode = store.mode
     const editorSelection = editorContext()
     const editorParts =
-      editorSelection && editor.labelState() === "pending"
+      editorSelection && !editorFileHeld() && editor.labelState() === "pending"
         ? [
             {
               type: "text" as const,
@@ -1732,7 +1737,13 @@ export function Prompt(props: PromptProps) {
               </Show>
               <Show when={editorContextLabelState() !== "none" ? editorFileLabelDisplay() : undefined}>
                 {(file) => (
-                  <text fg={editorContextLabelState() === "pending" ? theme.secondary : theme.textMuted}>{file()}</text>
+                  <text
+                    fg={
+                      editorContextLabelState() === "pending" && !editorFileHeld() ? theme.secondary : theme.textMuted
+                    }
+                  >
+                    {file()}
+                  </text>
                 )}
               </Show>
               <Switch>

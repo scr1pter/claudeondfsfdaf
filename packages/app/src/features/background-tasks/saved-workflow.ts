@@ -20,6 +20,8 @@ import {
 export type SavedWorkflowProps = {
   client: WorkflowClient
   sessionID: string
+  /** Gives the engine the message box's mode before the run starts; false when it did not take it. */
+  settle: () => Promise<boolean>
   /** A saved workflow to open the form for, from `/workflow <name>`. */
   name?: string
   busy: () => boolean
@@ -122,6 +124,7 @@ export function createSavedWorkflow(
     if (!item || !parsed?.ok || !state.plan || state.starting) return
     if (props.busy()) return compose(item.name, parsed.inputs as Record<string, unknown>)
     setState({ starting: true, error: undefined })
+    if (!(await props.settle())) return setState("starting", false)
     const result = await startRequest({
       client: props.client,
       sessionID: props.sessionID,

@@ -800,6 +800,7 @@ export const dict = {
     "シェルのサンドボックスの外でシェルコマンドを実行する。「常に許可」を選ぶと、サンドボックスに入れられない以降のコマンドはすべて確認なしでその外で実行されます",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "シェルのサンドボックスの外でターミナルを開く。毎回確認します",
+  "session.permission.read.link": "{{name}} は {{target}} へのリンクです",
   "session.permission.unsandboxed.command": "コマンド",
   "session.delete.failed.title": "セッションの削除に失敗しました",
   "session.delete.title": "セッションの削除",

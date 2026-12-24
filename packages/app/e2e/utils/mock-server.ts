@@ -287,6 +287,8 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
       return json(route, typeof config.vcsStatus === "function" ? config.vcsStatus() : config.vcsStatus)
     if (path === "/file" && config.fileList)
       return json(route, await config.fileList(url.searchParams.get("path") ?? ""))
+    // Sending in a conversation first asks whether its folder is still there; an empty one is.
+    if (path === "/file") return json(route, [])
     if (path === "/file/content" && config.fileContent)
       return json(route, await config.fileContent(url.searchParams.get("path") ?? ""))
     if (path === "/config" && config.directoryConfig !== undefined) return json(route, config.directoryConfig)

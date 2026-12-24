@@ -85,6 +85,7 @@ import { SignatureStores } from "@/signature/frame/stores"
 import { SignatureWindowMaterial } from "@/signature/frame/window-material"
 import { SignatureHome } from "@/signature/session/home"
 import { PlaceOutlet } from "@/signature/places/outlet"
+import { SignatureScale } from "@/signature/ui-scale"
 import { StartupLaunch } from "@/signature/screens/startup/launch"
 import { StartupUnreachable } from "@/signature/screens/startup/unreachable"
 import { safely, startupSignature } from "@/signature/screens/startup/startup-model"
@@ -935,6 +936,7 @@ export function AppInterface(props: {
         <SettingsProvider>
           <VectorThemeSync />
           <SignatureRootAttribute />
+          <SignatureScale />
           <SignatureStores />
           <SignatureWindowMaterial />
           <LaunchSettingsMirror />

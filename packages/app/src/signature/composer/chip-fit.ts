@@ -24,6 +24,8 @@ export type ChipText = {
   speed?: { width: number; normal: boolean; research: boolean }
   /** The ring's percentage; left out when there is no ring. */
   ring?: number
+  /** The zero data retention chip shows: a glyph that no step takes away. */
+  retention?: boolean
 }
 
 export type ChipFitInput = {
@@ -81,12 +83,13 @@ export function chipWidths(step: number, text: ChipText, model: number) {
   }
   const others = (text.effort === undefined ? 0 : 1) + (speed ? 1 : 0)
   const ring = text.ring === undefined ? 0 : 1
+  const retention = text.retention ? 2 + 26 : 0
   return {
     ...widths,
-    how: widths.model + widths.mode + widths.effort + widths.speed + widths.ring + 2 * (1 + others + ring),
+    how: widths.model + widths.mode + widths.effort + widths.speed + widths.ring + 2 * (1 + others + ring) + retention,
     /** With the names cut as far as they go: the model's glyph and the ring are 26 px, any other chip has at least 24,
         and one of them shows its chevron while it is hovered, focused or open. */
-    least: 26 + (2 + CHIP_MIN) * (1 + others) + (2 + 26) * ring + CHEVRON,
+    least: 26 + (2 + CHIP_MIN) * (1 + others) + (2 + 26) * ring + retention + CHEVRON,
   }
 }
 
@@ -137,6 +140,7 @@ export type ChipLabels = {
   effort?: string
   speed?: { label: string; normal: boolean; research: boolean }
   ring?: string
+  retention?: boolean
   project?: string
   branch?: string
 }
@@ -159,6 +163,7 @@ export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<Chip
       effort: labels.effort === undefined ? undefined : ui(labels.effort, 400),
       speed: labels.speed && { ...labels.speed, width: ui(labels.speed.label, 500) },
       ring: labels.ring === undefined ? undefined : ui(labels.ring, 400, 11),
+      retention: labels.retention,
     },
     project: labels.project === undefined ? undefined : Math.min(PROJECT_MAX, ui(labels.project, 400)),
     branch: labels.branch === undefined ? undefined : Math.min(BRANCH_MAX, width(labels.branch, `400 12px ${mono}`)),

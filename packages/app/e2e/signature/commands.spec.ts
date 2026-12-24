@@ -353,7 +353,7 @@ test("of two picks only the newest opens anything", async ({ page }) => {
 
 test("a passed mouse and keyboard check says to send again only after a send", async ({ page }) => {
   await open(page, { hands: WINDOWS, engineHands: ENGINE_READY })
-  const done = page.locator('[data-component="toast-v2"]', { hasText: "Your mouse and keyboard work." })
+  const done = page.locator('[data-vxs="toast"]', { hasText: "Your mouse and keyboard work." })
   const pass = async () => {
     await expect(page.getByRole("dialog")).toContainText("Move your mouse, then tap Shift.")
     await pushInputSetup(page, { state: "ready", mouse: true, keyboard: true })
@@ -729,17 +729,27 @@ test("zero data retention keeps /cloud closed, empty or with words, unless the w
   const more = { unreadable: [], legacy: [], review: { privacy: "standard", attested: [] }, models: [] }
   const answer = { web: false }
   await open(page, { cloud: {}, zeroDataRetention: () => ({ ...status, ...more, ...answer }) })
+  const refused = page.getByText(/so nothing goes to your cloud computer/)
+  // One notice shows at a time, so each is closed before the next press is judged.
+  const close = async () => {
+    await page.locator('[data-vxs="toast"]').getByRole("button", { name: "Dismiss" }).click()
+    await expect(refused).toHaveCount(0)
+  }
   for (const typed of ["/cloud", "/cloud run the slow tests"]) {
     await type(page, typed)
     await page.keyboard.press("Enter")
-    await expect(page.getByText(/so nothing goes to your cloud computer/).last()).toBeVisible()
+    await expect(refused).toBeVisible()
     await expect(page.getByRole("dialog")).toHaveCount(0)
+    await close()
     await editor(page).press("ControlOrMeta+a")
     await page.keyboard.press("Backspace")
   }
   await page.locator('[data-action="prompt-host"]').click()
+  // The menu's row says it, and so does a press on the job below it.
+  await expect(refused).toHaveCount(1)
   await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
-  await expect(page.getByText(/so nothing goes to your cloud computer/)).toHaveCount(3)
+  await expect(page.getByRole("menuitem")).toHaveCount(0)
+  await expect(refused).toHaveCount(1)
   await expect(page.getByRole("dialog")).toHaveCount(0)
   expect((await hostedCalls(page)).filter((call) => call.prompt)).toEqual([])
   answer.web = true
@@ -839,10 +849,10 @@ for (const on of [true, false]) {
 
 // With the switch off, today's dialog cannot start a job any more once the message box is gone.
 for (const enabled of [false, true])
-  test(`a question in the message box's place leaves Start its answer: retention ${enabled ? "on" : "off"}`, async ({
+  test(`a question over the message box leaves Start its answer: retention ${enabled ? "on" : "off"}`, async ({
     page,
   }) => {
-    const engine = { fails: false, enabled: false, asked: false }
+    const engine = { fails: false, enabled: false, asked: false, reloaded: false }
     await open(
       page,
       {
@@ -864,10 +874,11 @@ for (const enabled of [false, true])
               ...setup.mock,
               eventRetry: 200,
               questions: () => (engine.asked ? [question] : []),
-              events: () =>
-                engine.asked
-                  ? [{ directory: setup.directory, payload: { type: "question.asked", properties: question } }]
-                  : [],
+              events: () => {
+                if (engine.reloaded) return [{ payload: { type: "global.disposed", properties: {} } }]
+                if (!engine.asked) return []
+                return [{ directory: setup.directory, payload: { type: "question.asked", properties: question } }]
+              },
             },
           }
         },
@@ -878,14 +889,23 @@ for (const enabled of [false, true])
     await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
     engine.asked = true
     await expect(page.locator('[data-slot="question-text"]')).toHaveText("Which one first?")
-    await expect(editor(page)).toHaveCount(0)
+    // The message box stays, under the question.
+    await expect(editor(page)).toHaveCount(1)
     const start = page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
     const sent = async () =>
       (await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)
+    // The engine says that its settings changed, and then cannot say what they are.
     engine.fails = true
+    const read = page.waitForRequest(/\/zdr(?:\?|$)/)
+    engine.reloaded = true
+    await read
+    engine.reloaded = false
     await start.click()
     await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
     expect(await sent()).toEqual([])
+    // One notice shows at a time: the next answer comes once this one is closed.
+    await page.locator('[data-vxs="toast"]').getByRole("button", { name: "Dismiss" }).click()
+    await expect(page.getByText(/could not read zero data retention/)).toHaveCount(0)
     engine.fails = false
     engine.enabled = enabled
     await start.click()
@@ -941,7 +961,8 @@ test("a question that comes while Start asks about zero data retention does not 
   engine.step = "asked"
   await page.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click()
   await expect(page.getByText("Checking zero data retention…").first()).toBeVisible()
-  await expect(editor(page)).toHaveCount(0)
+  await expect(page.locator('[data-slot="question-text"]')).toHaveText("Which one first?")
+  await expect(editor(page)).toHaveCount(1)
   read.resolve()
   await expect(page.getByRole("dialog")).toHaveCount(0)
   await expect(page.getByText(/could not read zero data retention/)).toHaveCount(0)
@@ -1005,7 +1026,9 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
 })
 
-test("⌥↑ and ⌥↓ are text keys in a message with text, and go to another session from an empty one", async ({ page }) => {
+test("⌥↑ and ⌥↓ are text keys in a message with text, and go to another session from an empty one", async ({
+  page,
+}) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
   // The keys as they come in, before the page hears them: one it takes goes no further. Read afterwards, each says
   // whether the page kept it from the text field it was pressed in.
