@@ -1584,7 +1584,7 @@ describe("work nobody has looked at yet", () => {
     expect(await exists(record.isolatedPath)).toBe(false)
   })
 
-  test("a folder that another agent in the list names stays, and the last one asks before it goes", async () => {
+  test("a folder that a merge kept stays while its record is there, and that record asks before it goes", async () => {
     await repository({ ".gitignore": "*.db\n", "ok.ts": "export {}\n" })
     const a = await member("Ada")
     const b = await member("Ben", { sharedPath: a.isolatedPath })
@@ -1593,16 +1593,15 @@ describe("work nobody has looked at yet", () => {
     // As a merge leaves them that could not copy big.db out.
     patchRecord(a.id, { status: "discarded", mergeState: "discarded" })
     patchRecord(b.id, { status: "merged", mergeState: "merged" })
-    patchRecord(c.id, { status: "discarded", mergeState: "discarded" })
-    for (const id of [a.id, b.id]) {
-      await removeParallelWorkspaceRecord(id)
-      expect(getParallelWorkspace(id)).toBeUndefined()
-      expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
-    }
-    const question = await removalQuestion(c.id)
+    expect((await discardParallelWorkspace(c.id)).lastAction).toContain("Its edits stay in the folder it shared with Ben")
+    expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
+    await removeParallelWorkspaceRecord(a.id)
+    expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
+    // Cem is still listed, but a discarded agent has nothing in the folder to come back for.
+    const question = await removalQuestion(b.id)
     expect(question).toContain("big.db")
     expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
-    await removeParallelWorkspaceRecord(c.id, { question })
+    await removeParallelWorkspaceRecord(b.id, { question })
     expect(await exists(a.isolatedPath)).toBe(false)
   })
 

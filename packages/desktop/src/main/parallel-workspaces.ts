@@ -3299,9 +3299,11 @@ async function fileContentsEqual(a: string, b: string) {
 // After a completed merge or discard nothing runs in the isolated checkout
 // again, so remove the worktree, its branch, and the per-run directory. The
 // record keeps the diff text and logs as durable history.
-/** Every other record that names the same folder, also a merged or discarded one: it may say what the folder keeps. */
-function sharesFolder(record: ParallelWorkspaceRecord) {
-  return readRecords().some((item) => item.id !== record.id && item.isolatedPath === record.isolatedPath)
+/** Others that still work in this folder, or whose merge kept it: their record is what says where their files are. */
+function holdsFolder(record: ParallelWorkspaceRecord) {
+  return readRecords().filter(
+    (item) => item.id !== record.id && item.isolatedPath === record.isolatedPath && item.mergeState !== "discarded",
+  )
 }
 
 async function cleanupIsolation(record: ParallelWorkspaceRecord) {
@@ -4600,9 +4602,9 @@ async function discardWork(id: string) {
   // A merge Vector closed during left part of this work in the repository.
   if (record.mergeStartedAt)
     await serializeMerge(record.sourcePath, () => undoUnfinishedMerge(id, record.swarmRole !== "worker"))
-  await cleanupIsolation(record)
   // One member of a group cannot take only its own edits out of the folder they share, so it says that they stay.
-  const others = sharing(record)
+  const others = holdsFolder(record)
+  if (!others.length) await cleanupIsolation(record)
   const discarded = updateRecord(id, (current) => ({
     ...current,
     status: "discarded",
@@ -4646,7 +4648,7 @@ async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
     throw new Error("This workspace still has unreviewed changes. Merge or discard it first.")
   if (there && committed === undefined) return unread
   // The folder stays for the others, so there is nothing to ask.
-  if (sharesFolder(record)) return undefined
+  if (holdsFolder(record).length) return undefined
   if (!there) return committed === undefined ? { keep: true, seen: "", text: taken } : undefined
   const rest = await leftBehind(work).catch(() => undefined)
   if (!rest) return unread
@@ -4685,7 +4687,7 @@ async function removeRecord(id: string, shown?: { question: string }) {
     askedRemovals.set(id, { text: question.text, seen: question.seen, at: Date.now() })
     throw new Error(question.text)
   }
-  if (!question?.keep && !sharesFolder(record)) await cleanupIsolation(record)
+  if (!question?.keep && !holdsFolder(record).length) await cleanupIsolation(record)
   const next = readRecords().filter((item) => item.id !== id)
   writeRecords(next)
   if (record.backgroundTaskId) {
