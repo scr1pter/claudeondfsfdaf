@@ -437,6 +437,15 @@ describe("server session", () => {
     expect(store.whole("new")).toBe(false)
   })
 
+  test("a session made here is whole before its first message, until one comes that was not written here", async () => {
+    const store = createServerSession(messageClient(response()))
+    expect(store.whole("child")).toBe(false)
+    store.begin(session("child"))
+    expect(store.whole("child")).toBe(true)
+    store.apply({ type: "message.updated", properties: { info: userMessage("other") } })
+    expect(store.whole("child")).toBe(false)
+  })
+
   test("preserves remove then re-add when a refresh omits the message", async () => {
     const pending = deferredResponse()
     const message = userMessage("message")

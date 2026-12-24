@@ -1217,9 +1217,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const renderEditorWithCursor = (parts: Prompt) => {
     const cursor = currentCursor()
+    const empty = !editorRef.textContent?.replace(/\u200B/g, "")
     renderEditor(parts)
-    // Written in the other copy of the app, in front of this one: the caret is where it was left there.
-    const there = document.hasFocus() ? undefined : prompt.cursor()
+    // Written in the other copy of the app, in front of this one: the caret is where it was left there. So it is for
+    // words that come into an empty box, as those typed while a first message opened its session: more may follow them.
+    const there = empty || !document.hasFocus() ? prompt.cursor() : undefined
     if (cursor !== null) setCursorPosition(editorRef, there ?? cursor)
   }
 
