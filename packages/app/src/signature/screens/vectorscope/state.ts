@@ -43,7 +43,7 @@ import type { LiveSource } from "../../data/live-items"
 import type { VxsKey } from "../../i18n"
 import type { FrameContext } from "../../registry/context"
 import { parsePlacePath, placeHref } from "../../registry/places"
-import { canBack, historyBack, historyForward, lastPathWhere } from "../../sidebar/top/history"
+import { canBack, historyBack, historyPath, lastPathWhere } from "../../sidebar/top/history"
 import { chooseReviewModel, countRules, displayName, sendsTo } from "./model-choice"
 import { codeAround, compareRun, findingsOf, type CodeLines, type Reviewed } from "./review/compare"
 import { failedRun, finishedRun, type VectorscopeRun } from "./runs"
@@ -53,9 +53,14 @@ export const PLACE = "vectorscope"
 const RULES_PATH = ".vector/RULES.md"
 
 /** Waits for something the next turns bring, and goes on without it after two seconds. */
+/** True once `done` holds, false when it does not in time. */
 async function until(done: () => boolean) {
   const end = Date.now() + 2_000
-  while (!done() && Date.now() < end) await new Promise((next) => setTimeout(next, 16))
+  while (!done()) {
+    if (Date.now() >= end) return false
+    await new Promise((next) => setTimeout(next, 16))
+  }
+  return true
 }
 
 export type VectorscopeState = ReturnType<typeof createVectorscope>
@@ -387,7 +392,8 @@ export function createVectorscope(ctx: FrameContext) {
   const draftKey = (finding: ReviewFindingView) => [repository(), subject(), finding.id].join("\n")
   // The page of the review goes while it runs: a box that came back by itself would take the keyboard.
   createEffect(on(model.reviewing, (running) => running && setAsking(undefined)))
-  type Sent = { id: string; title: string; path: string; text: string; before: readonly string[] }
+  /** `newest`: the person's last message in the task before this one. Older ones can still be read in later. */
+  type Sent = { id: string; title: string; path: string; text: string; newest: string }
   const [sent, setSent] = createSignal<Record<string, Sent>>({})
   const sentKey = (id: string) => `${shownId() ?? ""}:${id}`
   const said = (id: string) =>
@@ -418,14 +424,13 @@ export function createVectorscope(ctx: FrameContext) {
     sent: (id: string) => {
       const went = sent()[sentKey(id)]
       if (!went) return undefined
-      const data = serverSync().session.data
-      return said(went.id).some(
+      const session = serverSync().session
+      const shown = said(went.id).some(
         (message) =>
-          !went.before.includes(message) &&
-          (data.part[message] ?? []).some((part) => part.type === "text" && part.text.includes(went.text)),
+          message > went.newest &&
+          (session.data.part[message] ?? []).some((part) => part.type === "text" && part.text.includes(went.text)),
       )
-        ? went
-        : undefined
+      return shown ? { ...went, title: session.get(went.id)?.title ?? went.title } : undefined
     },
     start(finding: ReviewFindingView) {
       const pr = model.panel.view === "changes" ? undefined : model.selected()
@@ -447,51 +452,48 @@ export function createVectorscope(ctx: FrameContext) {
     close: () => setAsking(undefined),
     send() {
       const now = askOpen()
-      const start = props.onAskAgent
-      if (!now || !start) return
+      const directory = repository()
+      if (!now || !directory) return
       const key = draftKey(now.finding)
       const run = sentKey(now.finding.id)
       const task = openTask()
+      const server = ServerConnection.key(serverSDK().server)
       const pr = model.panel.view === "changes" ? undefined : model.selected()
-      const fresh = { server: ServerConnection.key(serverSDK().server), directory: repository() }
       const text = [now.draft.trim(), ...(now.context ? [askAgentPrompt(pr, now.finding)] : [])].join("\n\n")
       setAsking(undefined)
-      void handOver(() => {
-        const before = task ? said(task.id) : []
-        // Only for the task that the box named: the person may have opened another one meanwhile. Its message box takes
-        // the message, unless it holds unsent words or waits for an answer. A new task starts then, and the box on
-        // screen, which may be another conversation's, is not asked.
-        const taken =
-          task !== undefined &&
-          ctx.pathname().includes(`/session/${task.id}`) &&
-          requestComposerPrompt({ text, send: true })
-        if (!task) start(text)
-        if (task && !taken && fresh.directory) {
-          tabs.newDraft({ server: fresh.server, directory: fresh.directory }, text, { send: true })
-          showToast({
+      const gone = () => setAsks((all) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== key)))
+      // As the box said. No message box on screen is asked: it can be another conversation's.
+      const fresh = async () => {
+        const draft = tabs.newDraft({ server, directory }, text, { send: true })
+        // A click right after can keep the new task from opening: the words then stay with the finding.
+        if (await until(() => Boolean(historyPath()?.includes(draft)))) gone()
+      }
+      if (!task) return void fresh()
+      void backTo(task.id).then((there) => {
+        const newest = said(task.id).at(-1) ?? ""
+        // The task's message box takes it, unless it holds unsent words or waits for an answer.
+        if (!there || !requestComposerPrompt({ text, send: true })) {
+          void fresh()
+          return void showToast({
             title: ctx.t("vxs.vectorscope.ask.other"),
             description: ctx.t("vxs.vectorscope.ask.other.why", { title: task.title }),
           })
         }
         batch(() => {
-          setAsks((all) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== key)))
-          if (taken) setSent((all) => ({ ...all, [run]: { ...task, text: text.split("\n")[0]!, before } }))
+          gone()
+          setSent((all) => ({ ...all, [run]: { ...task, text: text.split("\n")[0]!, newest } }))
         })
       })
     },
   }
-  // A finding goes to the task the person has open. This screen covers it, so it comes back first, and its message box
-  // takes the finding once it is there. With no task under the screen, or one of another repository, a new one starts.
-  async function handOver(give: () => void) {
-    if (!canBack()) return give()
-    const directory = repository()
+  /**
+   * Leaves this screen for the task it was opened over. True once its message box is there: the person may have opened
+   * another one meanwhile.
+   */
+  async function backTo(task: string) {
     historyBack(ctx.trigger)
-    await until(() => !onScreen() && document.querySelector('[data-component="prompt-input"]') !== null)
-    if (openRepository() !== directory) {
-      historyForward(ctx.trigger)
-      await until(onScreen)
-    }
-    give()
+    const there = () => !onScreen() && document.querySelector('[data-component="prompt-input"]') !== null
+    return (await until(there)) && ctx.pathname().match(/\/session\/([^/?#]+)/)?.[1] === task
   }
 
   // What the person does with a run is kept with it, so it is as they left it when they come back. A rule that was

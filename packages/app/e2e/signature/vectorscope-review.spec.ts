@@ -275,6 +275,37 @@ test("another task that is opened meanwhile does not get the finding: a new one 
     expect(posts.filter((path) => path.includes(task))).toEqual([])
 })
 
+test("a box that says New task starts one, whatever is opened next", async ({ page }) => {
+  // Over a page that has no message box.
+  await open(page, { review: true }, undefined, { path: "/place/artifacts" })
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
+  const posts: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && (request.postData() ?? "").includes("Is this one real?"))
+      posts.push(new URL(request.url()).pathname)
+  })
+  const ask = crash(page).getByRole("button", { name: "Ask the agent" })
+  const box = page.getByRole("region", { name: "Ask the agent" })
+  const message = box.getByRole("textbox")
+  const other = page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first()
+  await ask.click()
+  await expect(box.getByTitle(/^No task of this repository is open/)).toBeVisible()
+  await message.fill("Is this one real?")
+  // Another task is clicked in the same moment: it gets nothing.
+  await message.evaluate(
+    (field, row) => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+      ;(row as HTMLElement).click()
+    },
+    await other.elementHandle(),
+  )
+  await expect.poll(() => posts.length).toBeGreaterThan(0)
+  await page.waitForTimeout(500)
+  expect(posts.filter((path) => path.includes("ses_installer"))).toEqual([])
+})
+
 test("a held Enter on Ask the agent opens the box and does not send it unread", async ({ page }) => {
   await openReview(page)
   const ask = crash(page).getByRole("button", { name: "Ask the agent" })
@@ -371,6 +402,11 @@ test("Merge asks first, forgets the question when the page is left, and merges w
   await expect(merge.getByRole("button", { name: "Merge…" })).toBeVisible()
   await merge.getByRole("button", { name: "Merge…" }).click()
   await merge.getByRole("button", { name: "Rebase" }).click()
+  // Pressed as fast as this, the changed question was not read.
+  await merge
+    .getByRole("button", { name: "Confirm rebase merge" })
+    .evaluate((confirm) => (confirm as HTMLElement).click())
+  await page.waitForTimeout(450)
   expect(await calls(page, "merge")).toEqual([])
   await merge.getByRole("button", { name: "Confirm rebase merge" }).click()
   await expect

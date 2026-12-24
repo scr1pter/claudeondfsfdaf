@@ -143,8 +143,13 @@ test("Merge in Vectorscope merges once its question was answered, not at a doubl
   click(button("vxs.vectorscope.merge.ask"), 1)
   click(button("vxs.vectorscope.merge.confirm.squash"), 2)
   expect(merged).toEqual([])
+  // Nor at a press that comes too soon after it.
+  click(button("vxs.vectorscope.merge.confirm.squash"), 1)
+  expect(merged).toEqual([])
+  setSystemTime(Date.now() + 400)
   click(button("vxs.vectorscope.merge.confirm.squash"), 1)
   expect(merged).toEqual(["#7"])
+  setSystemTime()
 })
 
 test("Approve and merge in Cloud operations merges at the second press, not at a double click", async () => {
