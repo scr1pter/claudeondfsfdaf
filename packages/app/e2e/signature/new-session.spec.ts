@@ -428,6 +428,30 @@ test("a message corrected while it waits goes out once with a second Enter, as i
   expect(sent.prompts[0]!.body).toContain("Explain the release script")
 })
 
+test("a message sent at once waits for the model the repository's own config names", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  const config = Promise.withResolvers<void>()
+  await page.route(/\/config(?:\?|$)/, async (route) => {
+    if (!new URL(route.request().url()).searchParams.get("directory")?.endsWith("/fresh")) return route.fallback()
+    await config.promise
+    return route.fallback()
+  })
+  // A folder nothing on the page has read before.
+  await page.getByRole("button", { name: "Open a folder…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Open a folder" })
+  await dialog.getByLabel("Folder", { exact: true }).fill("~/fresh")
+  await dialog.getByRole("button", { name: "Open", exact: true }).click()
+  await expect(chip(page, "project")).toHaveText("fresh")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(700)
+  await expect(sendButton(page)).toBeDisabled()
+  expect(sent.created).toEqual([])
+  config.resolve()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+})
+
 test("agents that could not be read are read again by the next Send", async ({ page }) => {
   const sent = await open(page)
   const engine = await slow(page, "vector-codium", 500)
