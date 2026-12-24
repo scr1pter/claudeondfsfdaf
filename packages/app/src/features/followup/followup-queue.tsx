@@ -156,8 +156,7 @@ export function createFollowupDrain(input: {
   // Stop, an undo and a Discard hold the queue until the person resumes it, wherever they are pressed: what waited in it
   // is given up, and must not go by itself a moment later.
   const unlisten = onStop(
-    (session) =>
-      void update(session, (current) => pause(current, "aborted", env.now()) ?? KEEP).catch(() => undefined),
+    (session) => void update(session, (current) => pause(current, "aborted", env.now()) ?? KEEP).catch(() => undefined),
   )
 
   const exclusive = async <T,>(session: string, run: () => Promise<T>): Promise<T | undefined> => {
