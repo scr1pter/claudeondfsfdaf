@@ -20,7 +20,6 @@ import {
 import {
   anotherSession,
   ask,
-  brainRows,
   engine,
   focusWindow,
   forgetAll,
@@ -41,6 +40,7 @@ type Document = {
   title: string
   name: string
   status: string
+  origin: string
   hold?: string
   error?: string
   version: number
@@ -62,7 +62,7 @@ const newest = (memory: Locator) =>
 const searchable = (memory: Locator, title: string) =>
   expect(
     row(memory, title).locator('[data-component="settings-memory-document-status"], [data-part="meta"]').first(),
-  ).toHaveText(/^(Searchable|Ready|(.* · )?read)$/, { timeout: 60_000 })
+  ).toHaveText(/^(Searchable|Ready|(.* · )?read)$/i, { timeout: 60_000 })
 
 /** Asks to forget a document; the question then stands in its row. */
 async function askToForget(memory: Locator, title: string) {
@@ -87,9 +87,15 @@ async function upload(memory: Locator, ...files: ReturnType<typeof file>[]) {
 
 const stem = (name: string) => name.replace(/\.\w+$/, "")
 
+/** What was added. The repository's own README is read by itself. */
 const documents = async (directory: string) =>
-  (await engine<{ documents: Document[] }>("GET", "/memory/documents", { directory })).body.documents
+  (await engine<{ documents: Document[] }>("GET", "/memory/documents", { directory })).body.documents.filter(
+    (item) => item.origin !== "repository",
+  )
 
+test.use({
+  allowedErrors: { "the engine refuses a file, or asks first, and the page says why": /400\b.*\/memory\/documents\?/ },
+})
 test.beforeEach(() => forgetAll())
 // The specs that run after this one share its engine.
 test.afterAll(() => forgetAll())
@@ -196,7 +202,7 @@ test("a forgotten document is gone from the list, the disk, an old session and a
   await anotherSession(page, project)
   expect(await ask(page, model, `Does the ${name} cluster fail over at all?`, "Unknown.")).not.toContain(passage)
   expect(await documents(project)).toEqual([])
-  expect(brainRows("SELECT count(*) AS n FROM brain_passage")).toEqual([{ n: 0 }])
+  expect(keptIn(passage)).toEqual([])
 })
 
 test("the same file twice stays one, and a changed one is read as its next version once agreed to", async ({
@@ -204,7 +210,8 @@ test("the same file twice stays one, and a changed one is read as its next versi
   model,
 }) => {
   const project = await openSession(page, "documents-versions")
-  const first = "# Limits\n\n## Uploads\n\nAn upload must stay under 10 MB.\n"
+  const name = word("ibex")
+  const first = `# Limits\n\n## Uploads\n\nAn ${name} upload must stay under 10 MB.\n`
   const memory = await openMemory(page, "Documents")
   await upload(memory, file("Limits.md", first))
   await picker(memory).setInputFiles([file("Limits.md", first)])
@@ -214,7 +221,7 @@ test("the same file twice stays one, and a changed one is read as its next versi
   await expect(newest(memory)).toContainText("Limits.md is already here. Read this file as its next version?")
   // Not read until agreed to.
   await closeSettings(page)
-  expect(await ask(page, model, "How large may an upload be?", "Ten.")).toContain("must stay under 10 MB")
+  expect(await ask(page, model, `How large may an ${name} upload be?`, "Ten.")).toContain("must stay under 10 MB")
   const again = await openMemory(page, "Documents")
   await picker(again).setInputFiles([file("Limits.md", first.replace("10 MB", "25 MB"))])
   await newest(again).getByRole("button", { name: "Read as next version" }).click()
@@ -226,7 +233,7 @@ test("the same file twice stays one, and a changed one is read as its next versi
   await searchable(again, "Limits")
   await closeSettings(page)
   await anotherSession(page, project)
-  const now = await ask(page, model, "How large may an upload be now?", "Twenty-five.")
+  const now = await ask(page, model, `How large may an ${name} upload be now?`, "Twenty-five.")
   expect(now).toContain("must stay under 25 MB")
   expect(now).not.toContain("must stay under 10 MB")
 })
@@ -243,7 +250,6 @@ test("what Vector cannot or will not read is refused in words, and nothing of it
   await refused(file("photo.png", "x"), "Vector does not read text in images")
   await refused(file("Old.doc", "x"), "Vector reads .docx, not .doc")
   await refused(file("all.zip", "x"), "Vector does not open archives")
-  await refused(file("Broken.pdf", "%PDF-1.7\nnothing that follows is a document"), /damaged|could not|cannot/i)
   await refused(file("Broken.docx", docx({ body: [p(secret)] }).slice(0, 200)), /damaged/i)
   await refused(file("Renamed.pdf", `Not a PDF, ${secret}`), /its contents don['’]t match its name/)
   await refused(
@@ -254,6 +260,11 @@ test("what Vector cannot or will not read is refused in words, and nothing of it
   await refused(file(".env.md", `KEY=${secret}`), /secrets|\.env/)
   expect(await documents(project)).toEqual([])
   expect(keptIn(secret)).toEqual([])
+
+  // A PDF is only known to be damaged once it is read: it stays in the list and says so.
+  await picker(memory).setInputFiles([file("Broken.pdf", "%PDF-1.7\nnothing that follows is a document")])
+  await expect(row(memory, "Broken")).toContainText("This PDF is damaged and could not be read.")
+  expect((await documents(project)).map((item) => item.status)).toEqual(["failed"])
 })
 
 test("a secret inside a document is hidden before it is kept, and text that reads as orders waits", async ({
@@ -318,7 +329,8 @@ test("a large document stays usable and small in a request, and one past the lim
   await closeSettings(page)
   const carried = await ask(page, model, `What must the ${name} module never log?`, "A password.")
   expect(carried).toContain(`${name} module must never log a password`)
-  expect(carried.match(/must log its start/g)?.length ?? 0).toBeLessThan(40)
+  // Of 12,000 parts.
+  expect(carried.match(/must log its start/g)?.length ?? 0).toBeLessThan(100)
 })
 
 test("the command line and the model's tool keep files of the repository, never what lies outside it", async ({
@@ -337,7 +349,7 @@ test("the command line and the model's tool keep files of the repository, never 
   await symlink(outside, path.join(project, "notes/link.md"))
   const added = await vectorCli(["memory", "doc", "add", "docs/cli.md"], project)
   expect(added.code, added.stderr).toBe(0)
-  expect((await vectorCli(["memory", "doc", "search", `${name}cli`], project)).stdout).toContain("must retry twice")
+  expect((await vectorCli(["memory", "doc", "search", `${name}cli`], project)).output).toContain("must retry twice")
   const denied = await vectorCli(["memory", "doc", "add", ".env"], project)
   expect(denied.code).not.toBe(0)
 

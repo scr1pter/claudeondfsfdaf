@@ -67,12 +67,12 @@ test("what a person says about themselves is grouped by kind and used in every r
   model,
 }) => {
   const project = await openSession(page, "about-add")
-  const memory = await openMemory(page)
-  await showScope(memory, "personal")
-  await add(memory, "I prefer tables for comparisons")
   // The page's box takes a preference; what a phrase of theirs means is said to Vector, or saved by a command.
   const meaning = "When I say ship it, I mean open a pull request and wait for the checks"
   await remember(project, meaning, { kind: "term", scope: "personal" })
+  const memory = await openMemory(page)
+  await showScope(memory, "personal")
+  await add(memory, "I prefer tables for comparisons")
   await memorySection(memory, "About you")
   const tables = memoryRow(memory, "I prefer tables for comparisons")
   expect(await about(tables)).toContain("You added this today")
@@ -131,7 +131,8 @@ test("an item is edited, moved to another kind and forgotten, and stays so after
 
   await restartEngine()
   await page.reload()
-  await openProject(page, project)
+  // The new design still has the repository open.
+  if (!(await signature(page))) await openProject(page, project)
   const again = await openMemory(page, "About you")
   expect(await kindOf(memoryRow(again, after))).toBe("Style")
   await forget(again, after)
@@ -141,28 +142,32 @@ test("an item is edited, moved to another kind and forgotten, and stays so after
   expect(await ask(page, model, "Which colours in charts do I like now?", "I do not know.")).not.toContain(after)
 })
 
-test("erasing what Vector learned about the person keeps the repository's memory", async ({ page, model }) => {
-  const project = await openSession(page, "about-erase")
-  const mine = word("heron")
-  const theirs = word("marmot")
-  await remember(project, `I like ${mine} fonts in reports`, { kind: "preference", scope: "personal" })
-  await remember(project, `The ${theirs} service renders reports`)
-  await ask(page, model, "Always use tables for comparisons. Then list the reports.", "There are two.")
-  expect((await entries(project)).filter((entry) => entry.scope === "personal")).toHaveLength(2)
+test.describe("a conversation that learned an erased item", () => {
+  test.use({ allowedErrors: { "it asks what became of the item": /400\b.*\/memory\/m\w+/ } })
 
-  const memory = await openMemory(page, "About you")
-  await eraseMine(memory, "Cancel")
-  await expect(memoryRow(memory, mine)).toBeVisible()
-  await eraseMine(memory, "Erase")
-  await expect(said(memory, "Erased.")).toBeVisible()
-  await expect(memoryRows(memory)).toHaveCount(0)
-  await closeSettings(page)
-  expect((await entries(project)).map((entry) => entry.text)).toEqual([`The ${theirs} service renders reports`])
-  expect(brainRows("SELECT count(*) AS n FROM brain_entry WHERE repository_id = ''")).toEqual([{ n: 0 }])
-  expect(keptIn(mine)).toEqual([])
-  const carried = await ask(page, model, "Which fonts go in reports, and which service renders them?", "One service.")
-  expect(carried).toContain(theirs)
-  expect(carried).not.toContain(mine)
+  test("erasing what Vector learned about the person keeps the repository's memory", async ({ page, model }) => {
+    const project = await openSession(page, "about-erase")
+    const mine = word("heron")
+    const theirs = word("marmot")
+    await remember(project, `I like ${mine} fonts in reports`, { kind: "preference", scope: "personal" })
+    await remember(project, `The ${theirs} service renders reports`)
+    await ask(page, model, "Always use tables for comparisons. Then list the reports.", "There are two.")
+    expect((await entries(project)).filter((entry) => entry.scope === "personal")).toHaveLength(2)
+
+    const memory = await openMemory(page, "About you")
+    await eraseMine(memory, "Cancel")
+    await expect(memoryRow(memory, mine)).toBeVisible()
+    await eraseMine(memory, "Erase")
+    await expect(said(memory, "Erased.")).toBeVisible()
+    await expect(memoryRows(memory)).toHaveCount(0)
+    await closeSettings(page)
+    expect((await entries(project)).map((entry) => entry.text)).toEqual([`The ${theirs} service renders reports`])
+    expect(brainRows("SELECT count(*) AS n FROM brain_entry WHERE repository_id = ''")).toEqual([{ n: 0 }])
+    expect(keptIn(mine)).toEqual([])
+    const carried = await ask(page, model, "Which fonts go in reports, and which service renders them?", "One service.")
+    expect(carried).toContain(theirs)
+    expect(carried).not.toContain(mine)
+  })
 })
 
 test("limits: one thought of at most 1000 characters, no secrets, and the kinds are the page's six", async ({
