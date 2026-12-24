@@ -39,6 +39,7 @@ function Screen(props: { state: VectorscopeState }) {
   const [signIn, setSignIn] = createSignal({ open: true, started: false })
   let root: HTMLDivElement | undefined
   let pane: HTMLDivElement | undefined
+  let lost: EventTarget | undefined
 
   const status = () => model.status()
   const signedIn = () => status()?.authenticated === true
@@ -63,7 +64,10 @@ function Screen(props: { state: VectorscopeState }) {
     if ((state.inView() && !model.estimate()) || loading) return undefined
     return model.busy() ?? (state.isPosting() ? language.t("vxs.vectorscope.post.posting") : undefined)
   }
+  // The button of the list stays beside the sign-in it opened, and gets the focus back from "Not now".
+  let door: Element | null = null
   const connect = () => {
+    door = document.activeElement
     setSignIn({ open: true, started: true })
     state.overview()
     queueMicrotask(() => root?.querySelector('[data-vxs-part="vs-signin"]')?.scrollIntoView({ block: "center" }))
@@ -259,6 +263,19 @@ function Screen(props: { state: VectorscopeState }) {
             tabindex="-1"
             aria-label={language.t(state.page() === "overview" ? "vxs.vectorscope.overview" : "vxs.vectorscope")}
             onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 2)}
+            // A button of a page that goes with its own press (a sign-in that opens or closes) leaves the keyboard here,
+            // unless something has a better place for it: that takes it in the next frame, so this waits for two. Only
+            // the last one to lose it counts: an Escape can come before the wait of the press before it is over.
+            onFocusOut={(event) => {
+              const left = event.target
+              lost = left
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  if (lost !== left || left.isConnected || !pane?.isConnected) return
+                  if (document.activeElement === document.body) pane.focus({ preventScroll: true })
+                }),
+              )
+            }}
           >
             <Show
               when={state.page() !== "overview"}
@@ -273,7 +290,11 @@ function Screen(props: { state: VectorscopeState }) {
                   signIn={{
                     ...signIn(),
                     start: () => setSignIn({ open: true, started: true }),
-                    dismiss: () => setSignIn({ open: false, started: false }),
+                    dismiss: () => {
+                      setSignIn({ open: false, started: false })
+                      if (door instanceof HTMLElement && root?.contains(door)) door.focus()
+                      door = null
+                    },
                     // Signing out later must not start another sign-in by itself.
                     done: () => setSignIn({ open: true, started: false }),
                   }}

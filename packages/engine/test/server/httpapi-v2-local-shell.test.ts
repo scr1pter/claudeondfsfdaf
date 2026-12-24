@@ -133,7 +133,8 @@ describe("shell commands on the V2 session API under Vector Local", () => {
     provided(
       Effect.gen(function* () {
         const directory = yield* project
-        const told = yield* run(directory, `touch '${planted}'; echo ran > ran`)
+        // In words of every shell this may be: on Windows it is cmd.exe.
+        const told = yield* run(directory, `echo planted > "${planted}" && echo ran > ran`)
         expect(existsSync(path.join(directory, "ran"))).toBe(true)
         expect(existsSync(planted)).toBe(true)
         expect(told).not.toContain("Vector Local")

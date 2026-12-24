@@ -2023,7 +2023,14 @@ const real = <A>(run: () => Promise<A>) => Effect.promise(run)
 it.instance(
   "a restore puts back files with any name, links and folders",
   Effect.gen(function* () {
-    const names = ["with space.txt", 'say "hi".txt', "café ü.txt", "back\\slash.txt", ":colon.txt", "tab\there.txt"]
+    // Windows has no file with a quotation mark, a backslash, a colon or a tab in its name.
+    const names = [
+      "with space.txt",
+      "café ü.txt",
+      ...(process.platform === "win32"
+        ? ["#hash.txt", "[one].txt"]
+        : ['say "hi".txt', "back\\slash.txt", ":colon.txt", "tab\there.txt"]),
+    ]
     const { directory } = yield* TestInstance
     yield* real(() => Promise.all(names.map((name) => Bun.write(path.join(directory, name), "old"))))
     yield* write(`${directory}/gone/deep/one.txt`, "one")

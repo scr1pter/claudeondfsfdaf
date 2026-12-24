@@ -20,6 +20,8 @@ let createFollowupDrain: typeof import("./followup-queue").createFollowupDrain
 beforeAll(async () => {
   // The router's client build is not what bun test loads; the drainer never navigates in these tests.
   mock.module("@solidjs/router", () => ({
+    useBeforeLeave: () => undefined,
+    useIsRouting: () => () => false,
     useNavigate: () => () => undefined,
     useParams: () => ({}),
     useLocation: () => ({}),
