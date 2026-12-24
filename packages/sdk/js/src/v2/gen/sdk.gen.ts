@@ -9303,6 +9303,7 @@ export class Session2 extends HeyApiClient {
       path?: string
       roots?: boolean | "true" | "false"
       internal?: boolean | "true" | "false"
+      archived?: boolean | "true" | "false"
       start?: number
       search?: string
       limit?: number
@@ -9320,6 +9321,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "path" },
             { in: "query", key: "roots" },
             { in: "query", key: "internal" },
+            { in: "query", key: "archived" },
             { in: "query", key: "start" },
             { in: "query", key: "search" },
             { in: "query", key: "limit" },

@@ -440,6 +440,8 @@ export type ListInput = {
   roots?: boolean
   // Also list Vector's helper sessions, which are left out by default.
   internal?: boolean
+  // False leaves out archived sessions, which are listed by default, so that they do not fill the limit.
+  archived?: boolean
   start?: number
   search?: string
   limit?: number
@@ -1720,6 +1722,9 @@ function listByProject(
   // Vector's helper sessions are reached through the session or surface that launched them, never listed.
   if (!input.internal) {
     conditions.push(isNull(SessionTable.internal))
+  }
+  if (input.archived === false) {
+    conditions.push(isNull(SessionTable.time_archived))
   }
   if (input.start) {
     conditions.push(gte(SessionTable.time_updated, input.start))
