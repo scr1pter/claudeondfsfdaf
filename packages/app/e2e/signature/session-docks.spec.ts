@@ -11,6 +11,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
 import docks, { QUESTION_ID, questions, TRIED } from "../tools/signature-scenarios/session-docks"
+import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 type Options = NonNullable<Parameters<typeof docks>[0]>
@@ -65,9 +66,11 @@ async function open(
     sidebar?: number
     zdr?: ZdrStatus
     questions?: unknown[]
+    /** A file the code editor can open. */
+    readme?: boolean
   } = {},
 ) {
-  const setup: Scenario = docks(options)
+  const setup: Scenario = input.readme ? withReadme(docks(options)) : docks(options)
   if (input.questions) setup.mock.questions = [{ id: QUESTION_ID, sessionID: WARN_ID, questions: input.questions }]
   if (input.zdr) setup.mock.capabilities = { ...setup.mock.capabilities, zeroDataRetention: true }
   const directory = setup.mock.directory
@@ -466,7 +469,7 @@ for (const item of [
 
 test("Tab and Enter that were meant for the place the focus came from answer nothing", async ({ page }) => {
   const app = await open(page, { ...busy })
-  await page.locator("[data-vxs-header] button").first().focus()
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   app.ask("per_live", fetchAsk)
   const dock = page.getByRole("region", { name: "Permission required" })
   await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
@@ -545,8 +548,10 @@ for (const press of ["Space", "finger"])
     await armed(page, "https://example.com/docs")
     const dock = page.getByRole("region", { name: "Permission required" })
     await dock.getByRole("button", { name: "Allow once" }).evaluate((el) => (el as HTMLElement).click())
-    // The next press is a new one, and the only answer.
-    await dock.getByRole("button", { name: "Deny" }).focus()
+    // The next press is a new one, by someone who went to the button, and the only answer.
+    await dock.getByRole("button", { name: "Allow always" }).focus()
+    await page.keyboard.press("Shift+Tab")
+    await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
     await page.keyboard.press("Space")
     await expect
       .poll(app.answers)
@@ -763,19 +768,182 @@ for (const item of [
     await page.keyboard.type("next, check the labels")
     await expect(app.editor).toContainText("next, check the labels")
     expect(app.answers()).toEqual([])
-    await expect(page.locator("[data-vxs-ask]").getByRole("alert")).toHaveText("Permission required")
+    // Said once, by the region around the docks.
+    await expect(page.getByRole("alert").filter({ hasText: "Permission required" })).toHaveCount(1)
+    await expect(page.locator("[data-vxs-ask]").getByRole("alert")).toHaveCount(0)
     await page.getByRole("button", { name: "Allow once" }).focus()
     await page.keyboard.press("Enter")
     await expect.poll(() => app.answers().length).toBe(1)
   })
 
-test("an ask nobody can see, as under the Codespace, leaves the focus where it is", async ({ page }) => {
+test("a question is said once, with its words, whoever has the focus", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const said = page.getByRole("alert").filter({ hasText: "Which branch should the fix go on?" })
+  await app.editor.fill("A draft")
+  app.question("que_said")
+  await armed(page, "Which branch should the fix go on?")
+  await expect(said).toHaveText("Question from Vector: Which branch should the fix go on?")
+  await expect(app.editor).toBeFocused()
+  app.replied("que_said")
+  await expect(said).toHaveCount(0)
+})
+
+test("an ask that comes under an open menu is said once the menu is closed", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const more = page.getByRole("button", { name: "More options" })
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitem").first()).toBeFocused()
+  app.ask("per_live", commandAsk)
+  await armed(page, commandAsk.patterns[0]!)
+  // The menu hides the page from a screen reader, so nothing said there would be heard.
+  const said = page.locator('[role="alert"]').filter({ hasText: "Permission required" })
+  await expect(said).toHaveCount(0)
+  await expect(page.getByRole("menuitem").first()).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(said).toHaveCount(1)
+  await expect(more).toBeFocused()
+  expect(app.answers()).toEqual([])
+})
+
+for (const [name, ask] of [
+  ["a command", commandAsk],
+  ["a tool", fetchAsk],
+] as const)
+  test(`the ask before ${name} takes the focus from nobody else: not from a control, not from a reader`, async ({
+    page,
+  }) => {
+    const app = await open(page, { ...busy }, { height: 600 })
+    const reader = page.locator("[data-vector-session-conversation] .scroll-view__viewport").first()
+    for (const place of [page.locator('[data-vxs-tool="tasks"]'), reader]) {
+      await place.focus()
+      app.ask("per_use", ask)
+      await armed(page, ask.patterns[0]!)
+      await expect(place).toBeFocused()
+      app.answered("per_use")
+      await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+    }
+    // Space turns the reader's page. On Deny it would have denied.
+    app.ask("per_read", ask)
+    await armed(page, ask.patterns[0]!)
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    app.answered("per_read")
+    await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+    // With the focus nowhere, the keyboard is led to the ask.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    app.ask("per_free", ask)
+    await armed(page, ask.patterns[0]!)
+    const deny = page.getByRole("button", { name: "Deny" })
+    await expect(deny).toBeFocused()
+    // A Space still meant for reading does not deny. Once the person has moved in the ask, it is a key like any other.
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    await expect(deny).toBeFocused()
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Shift+Tab")
+    await expect(deny).toBeFocused()
+    await page.keyboard.press("Space")
+    await expect
+      .poll(app.answers)
+      .toEqual([{ path: `/session/${WARN_ID}/permissions/per_free`, body: { response: "reject" } }])
+  })
+
+for (const [name, keys] of [
+  ["the search palette, with a Tab in it", ["Meta+k", "Tab", "Escape"]],
+  ["a Ctrl+Tab", ["Control+Tab"]],
+] as const)
+  test(`Space on a Deny that took the focus by itself answers nothing after ${name}`, async ({ page }) => {
+    const app = await open(page, { ...busy })
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    app.ask("per_live", commandAsk)
+    await armed(page, commandAsk.patterns[0]!)
+    const deny = page.getByRole("button", { name: "Deny" })
+    await expect(deny).toBeFocused()
+    for (const key of keys) {
+      await page.keyboard.press(key)
+      if (key === "Meta+k") await expect(page.getByRole("dialog")).toBeVisible()
+      await page.waitForTimeout(300)
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(deny).toBeFocused()
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    await expect(page.locator("[data-vxs-ask]")).toHaveCount(1)
+  })
+
+test("Space answers on a button that got the focus some other way, as from a screen reader", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: fetchAsk })
+  await armed(page, "https://example.com/docs")
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.getByRole("button", { name: "Allow once" }).focus()
+  await page.keyboard.press("Space")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "once" }])
+})
+
+test("Tab into an ask from nowhere, then Space, answers it", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: fetchAsk })
+  await armed(page, "https://example.com/docs")
+  // The place is kept, the focus is not: Tab goes on from there.
+  await page.getByRole("button", { name: "Deny" }).focus()
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press("Tab")
+  await expect(page.getByRole("button", { name: "Allow always" })).toBeFocused()
+  await page.keyboard.press("Space")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "always" }])
+})
+
+test("a question leaves the focus on the buttons around the message box", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const region = page.locator('[data-component="session-prompt-dock"]')
+  const said = "Which branch should the fix go on?"
+  // An Enter meant for Stop would have picked an answer.
+  const stop = region.getByRole("button", { name: "Stop", exact: true })
+  await stop.focus()
+  app.question("que_stop")
+  await armed(page, said)
+  await expect(stop).toBeFocused()
+  app.replied("que_stop")
+  await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+  await app.editor.fill("A half-written message")
+  const chip = region.getByRole("button", { name: /^Model: / })
+  await chip.focus()
+  app.question("que_chip")
+  await armed(page, said)
+  await expect(chip).toBeFocused()
+})
+
+test("an ask beside the code editor leaves the keyboard with someone who writes code", async ({ page }) => {
+  const app = await open(page, { ...busy }, { readme: true })
+  const editor = await openEditor(page)
+  await editor.locator(".view-line", { hasText: "Hello" }).click()
+  const line = editor.locator(".view-line").filter({ hasText: "Hello" })
+  await page.keyboard.type(" one")
+  await expect(line).toContainText("one")
+  app.question("que_code")
+  await armed(page, "Which branch should the fix go on?")
+  await page.keyboard.type(" two")
+  await expect(line).toContainText("two")
+  app.replied("que_code")
+  await expect(page.locator("[data-vxs-ask]")).toHaveCount(0)
+  app.ask("per_code", commandAsk)
+  await armed(page, commandAsk.patterns[0]!)
+  await page.keyboard.type(" three")
+  await expect(line).toContainText("three")
+  expect(app.answers()).toEqual([])
+})
+
+test("an ask nobody can see, as with the editor's agent column closed, leaves the focus where it is", async ({
+  page,
+}) => {
   const app = await open(page, { ...busy })
   await app.editor.click()
   await page.keyboard.type("/codespace")
   await expect(page.getByRole("listbox")).toBeVisible()
   await page.keyboard.press("Enter")
-  // The Codespace keeps the conversation beside the files until it is hidden.
   await page.getByRole("button", { name: "Hide Vector Agent" }).click()
   await expect(app.editor).not.toBeInViewport()
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part } from "@vectordevai/sdk/v2/client"
 import { RECALL } from "@vectordevai/session-ui/knowledge-citations"
-import { contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
+import { compactsAt, contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
 
 const text = (tokens: number, rest: Record<string, unknown> = {}) =>
   ({ type: "text", text: "word".repeat(tokens), ...rest }) as Part
@@ -36,6 +36,17 @@ describe("contextFill", () => {
     const sizes = fill({ a: [text(3_000)], b: [tool("read", 2_000), tool("grep", 1_000)] }, 600)
     expect(Object.values(sizes).reduce((sum, size) => sum + size, 0)).toBe(600)
     expect(sizes).toEqual({ system: 0, memory: 0, conversation: 300, files: 200, output: 100 })
+  })
+
+  test("what an estimate that was too high leaves over is not the system's size", () => {
+    const check = (size: number) => {
+      const sizes = fill({ a: [text(size)], b: [text(size), tool("read", size)] }, 1_000)
+      expect(Object.values(sizes).reduce((sum, value) => sum + value, 0)).toBe(1_000)
+      return sizes.system
+    }
+    expect(check(700)).toBe(0)
+    expect(check(332)).toBe(0)
+    expect(check(300)).toBe(100)
   })
 
   test("leaves out ignored text and tool results that were cleared", () => {
@@ -114,4 +125,31 @@ describe("wholePercents", () => {
   test("nothing in use is nothing", () => {
     expect(wholePercents([0, 0], 0, 0)).toEqual([0, 0])
   })
+})
+
+const tier = (size: number) => ({ tier: { size } })
+const large = { context: 1_000_000, output: 64_000 }
+const input = { context: 400_000, input: 272_000, output: 128_000 }
+
+// Each last number is what `usable()` in packages/engine/src/session/overflow.ts gives for the same model.
+test.each([
+  [{ context: 200_000, output: 64_000 }, {}, undefined, 168_000],
+  [{ context: 200_000, output: 8_000 }, {}, undefined, 192_000],
+  [large, {}, undefined, 180_000],
+  [large, {}, { max_context: 0 }, 968_000],
+  [large, {}, { max_context: 950_000 }, 930_000],
+  [large, {}, { reserved: 30_000 }, 968_000],
+  [large, { tiers: [tier(32_000), tier(272_000)] }, undefined, 252_000],
+  [{ context: 400_000 }, { experimentalOver200K: {} }, undefined, 180_000],
+  [{ context: 400_000 }, { tiers: [tier(128_000)], experimentalOver200K: {} }, undefined, 368_000],
+  [input, {}, undefined, 252_000],
+  [input, {}, { reserved: 30_000 }, 242_000],
+  [{ context: 200_000, output: 64_000 }, {}, { reserved: 100_000 }, 100_000],
+  [{ context: 200_000, output: 64_000 }, {}, { max_context: 300_000 }, 168_000],
+  [{ context: 60_000, output: 8_000 }, {}, { max_context: 50_000 }, 52_000],
+  [{ context: 32_000 }, {}, undefined, 24_000],
+  [{ context: 32_000, output: 8_000 }, {}, { reserved: 40_000 }, 0],
+  [{ context: 0 }, {}, undefined, 0],
+])("a model of %o that costs %o, with %o, is compacted where the engine does it", (limit, cost, config, at) => {
+  expect(compactsAt({ limit, cost }, config)).toBe(at)
 })

@@ -32,23 +32,28 @@ html[data-shell="signature"] [data-vxs-composer="ask"] {
 }
 
 /* Bars and pills are 7 px round on this board, whatever their height. */
-html[data-shell="signature"] :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="interrupted"])
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="interrupted"])
   [data-component="vxs-button"]:is([data-kind="secondary"], [data-kind="primary"]) {
   border-radius: 7px;
 }
-html[data-shell="signature"] :is([data-vxs-composer="question"], [data-vxs-composer="interrupted"])
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="interrupted"])
   [data-component="vxs-button"][data-kind="ghost"] {
   padding: 0 8px;
 }
 
 /* The chevron of a dock that opens and closes. */
-html[data-shell="signature"] :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="todo"])
-  [data-component="vxs-icon-button"] > svg,
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="todo"])
+  [data-component="vxs-icon-button"]
+  > svg,
 html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="chevron"] > svg,
 html[data-shell="signature"] [data-vxs-composer="todo"] [data-action="session-todo-toggle-button"] > svg {
   transition: transform 140ms var(--vxs-ease);
 }
-html[data-shell="signature"] :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="todo"])
+html[data-shell="signature"]
+  :is([data-vxs-composer="question"], [data-vxs-composer="revert"], [data-vxs-composer="todo"])
   [data-turned]
   > svg {
   transform: rotate(180deg);
@@ -132,10 +137,14 @@ html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.38);
 }
-html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-progress-segment"][data-answered="true"]::after {
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="question-progress-segment"][data-answered="true"]::after {
   background: rgba(182, 159, 247, 0.6);
 }
-html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-progress-segment"][data-active="true"]::after {
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="question-progress-segment"][data-active="true"]::after {
   background: var(--vxs-accent-text);
 }
 
@@ -188,7 +197,9 @@ html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question
   text-align: left;
   transition: background-color 120ms var(--vxs-ease);
 }
-html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-option"]:is(:hover, [data-picked="true"]) {
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="question-option"]:is(:hover, [data-picked="true"]) {
   background: var(--vxs-row-hover);
 }
 html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="question-option"]:active {
@@ -213,7 +224,9 @@ html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"][d
 html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"][data-picked="true"] {
   border-color: var(--vxs-accent-text);
 }
-html[data-shell="signature"] [data-vxs-composer="question"] [data-slot="mark"][data-type="checkbox"][data-picked="true"] {
+html[data-shell="signature"]
+  [data-vxs-composer="question"]
+  [data-slot="mark"][data-type="checkbox"][data-picked="true"] {
   border-color: var(--vxs-accent-strong);
   background: var(--vxs-accent-strong);
 }
@@ -377,7 +390,9 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-pa
   flex: 0 0 100%;
   margin-top: 0;
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] :is([data-slot="permission-statement"], [data-component="connect-permission-patch"]) {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  :is([data-slot="permission-statement"], [data-component="connect-permission-patch"]) {
   gap: 4px;
   margin-top: 8px;
 }
@@ -418,12 +433,18 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow
   font-weight: 500;
   color: var(--vxs-text);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-component="workflow-plan"] [data-slot="workflow-plan-ceilings"] {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-component="workflow-plan"]
+  [data-slot="workflow-plan-ceilings"] {
   color: var(--vxs-text-3);
 }
 
 /* The ask's buttons are the old shell's, drawn as the recipes draw theirs (ui/signature/recipes/button.css). */
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-component="button"] {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-component="button"] {
   height: 28px;
   padding: 0 10px;
   border: 1px solid transparent;
@@ -439,30 +460,51 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-fo
   border-width: 0;
   color: var(--vxs-text-2);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-variant="ghost"]:hover {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="ghost"]:hover {
   background: var(--vxs-row-hover);
   color: var(--vxs-text);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-variant="secondary"] {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="secondary"] {
   border-color: var(--vxs-hairline-strong);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-variant="secondary"]:hover {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="secondary"]:hover {
   background: var(--vxs-row-hover);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-variant="primary"] {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="primary"] {
   padding: 0 12px;
   border-width: 0;
   background: var(--vxs-text);
   font-weight: 600;
   color: var(--vxs-main);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-variant="primary"]:hover {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-variant="primary"]:hover {
   background: #ffffff;
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] :is([data-variant="ghost"], [data-variant="secondary"]):active {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  :is([data-variant="ghost"], [data-variant="secondary"]):active {
   background: var(--vxs-row-pressed);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-footer-actions"] [data-component="button"]:disabled {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="permission-footer-actions"]
+  [data-component="button"]:disabled {
   opacity: 0.4;
   pointer-events: none;
 }
@@ -478,7 +520,10 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="computer-perm
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
-html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="computer-permission-details"] [data-variant="warning"] {
+html[data-shell="signature"]
+  [data-vxs-composer="ask"]
+  [data-slot="computer-permission-details"]
+  [data-variant="warning"] {
   color: var(--vxs-needs);
 }
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="computer-permission-details"] [data-variant="hint"] {
@@ -532,7 +577,10 @@ html[data-shell="signature"] [data-vxs-composer="todo"] [data-action="session-to
   border-radius: 6px;
   color: var(--vxs-icon);
 }
-html[data-shell="signature"] [data-vxs-composer="todo"] [data-action="session-todo-toggle"]:hover [data-action="session-todo-toggle-button"] {
+html[data-shell="signature"]
+  [data-vxs-composer="todo"]
+  [data-action="session-todo-toggle"]:hover
+  [data-action="session-todo-toggle-button"] {
   background: var(--vxs-row-hover);
 }
 html[data-shell="signature"] [data-vxs-composer="todo"] [data-slot="session-todo-list"] {
@@ -565,7 +613,6 @@ html[data-shell="signature"] [data-vxs-composer="todo"] li > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-html[data-shell="signature"] [data-vxs-ask] > [data-slot="said"],
 html[data-shell="signature"] [data-vxs-composer="todo"] li [data-slot="state"] {
   position: absolute;
   width: 1px;
@@ -755,4 +802,25 @@ html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="su
 html[data-shell="signature"]:has([data-vxs-ask]) [data-vxs="toast-region"] {
   top: 56px;
   bottom: auto;
+}
+
+/* ---------- The end of a turn that a denied step stopped ---------- */
+
+html[data-shell="signature"] [data-vxs-denied] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 4px 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-denied]::before,
+html[data-shell="signature"] [data-vxs-denied]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--vxs-hairline);
 }

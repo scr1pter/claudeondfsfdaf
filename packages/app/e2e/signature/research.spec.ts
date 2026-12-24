@@ -96,6 +96,7 @@ const refused: ZdrStatus = {
   unreadable: [],
   legacy: [],
   review: { privacy: "standard", attested: [] },
+  log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
   models: [
     {
       providerID: "vector-plan",
@@ -133,6 +134,8 @@ test.describe("the plan", () => {
     // The card says it, so neither a tool row nor "Thinking" says it again.
     await expect(page.locator('[data-timeline-row="Thinking"]')).toBeHidden()
     await expect(page.locator('[data-vxs-research="row"]')).toHaveCount(0)
+    // No press counts in an ask's first moment, so that none is given by accident.
+    await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
     await plan(page).getByRole("button", { name: "Start research" }).click()
     await expect.poll(() => sent).toEqual(reply("Start"))
   })

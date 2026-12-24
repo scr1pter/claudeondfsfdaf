@@ -31,6 +31,7 @@ type Message = {
   readonly info: {
     readonly id: string
     readonly role: "user" | "assistant"
+    readonly agent?: string
     readonly time: { readonly created: number }
   }
   readonly parts: readonly Part[]
@@ -211,7 +212,10 @@ export function describeEdit(before: SessionPlan.Plan, after: SessionPlan.Plan) 
   return parts.length ? `Edited the plan: ${parts.join(", ")}.` : "Edited the plan."
 }
 
-function visible(messages: readonly Message[], revert: { messageID: string; partID?: string } | undefined) {
+/** What an undo leaves: nothing from the message it starts at on, or that message up to the part it starts at. */
+export function visible<
+  Item extends { readonly info: { readonly id: string }; readonly parts: readonly { readonly id: string }[] },
+>(messages: readonly Item[], revert: { messageID: string; partID?: string } | undefined): readonly Item[] {
   if (!revert) return messages
   return messages.flatMap((message) => {
     if (message.info.id < revert.messageID) return [message]
@@ -227,7 +231,9 @@ function user(state: Run, message: Message): Run {
   const messageID = message.info.id
   if (!op) {
     if (!spoken(message.parts)) return state
-    return { ...state, drafting: false, typed: undefined }
+    // A quick "thanks", or a file for the plan agent, leaves the plan it is writing to be written.
+    const beside = message.info.agent === "plan" || message.info.agent === "quick"
+    return { ...state, drafting: state.drafting && beside, typed: undefined }
   }
   if (op.op === "request") return { ...state, drafting: true, typed: undefined, request: messageID }
   if (op.op === "discard") return NOTHING

@@ -119,20 +119,28 @@ export function setCursorPosition(parent: HTMLElement, position: number) {
   fallbackSelection?.addRange(fallbackRange)
 }
 
-/** A click on a pill puts the caret into it, where every letter is lost: it goes behind the pill, or before it from its
-    very start. */
-export function leavePill(parent: HTMLElement) {
+/**
+ * A press on a pill's name puts the caret into the name, where the browser drops what is typed: it goes beside the pill
+ * instead: behind it, or in front from its very start. `typing`: words are about to replace a selection inside one name, so that goes as well.
+ */
+export function leavePill(parent: HTMLElement, typing = false) {
   const selection = window.getSelection()
-  const node = selection?.anchorNode
-  if (!selection?.isCollapsed || !node || !parent.contains(node)) return
-  const pill = (node instanceof Element ? node : node.parentElement)?.closest('[data-type][contenteditable="false"]')
+  if (!selection || selection.rangeCount === 0 || (!selection.isCollapsed && !typing)) return
+  const range = selection.getRangeAt(0)
+  const pill = Array.from(parent.children).find(
+    (node) =>
+      node.hasAttribute("data-type") && node.contains(range.startContainer) && node.contains(range.endContainer),
+  )
   if (!pill) return
-  const range = document.createRange()
-  if (selection.anchorOffset === 0) range.setStartBefore(pill)
-  if (selection.anchorOffset > 0) range.setStartAfter(pill)
-  range.collapse(true)
+  const before = document.createRange()
+  before.selectNodeContents(pill)
+  before.setEnd(range.endContainer, range.endOffset)
+  const beside = document.createRange()
+  if (getTextLength(before.cloneContents()) === 0) beside.setStartBefore(pill)
+  else beside.setStartAfter(pill)
+  beside.collapse(true)
   selection.removeAllRanges()
-  selection.addRange(range)
+  selection.addRange(beside)
 }
 
 export function setRangeEdge(parent: HTMLElement, range: Range, edge: "start" | "end", offset: number) {

@@ -10,7 +10,8 @@ import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
-import { focusFree } from "./docks-session"
+import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
+import { giveFocus } from "./docks-session"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
 const NAME = "\u0001"
@@ -45,12 +46,8 @@ export function SignatureCommandDock(props: {
   const language = useLanguage()
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
   let root: HTMLElement | undefined
-  // The dock's first button takes the focus when the dock appears (FRAME 7.1.2), unless the message box has it.
   // SignatureAsk, around it, gives the focus back to the message box.
-  onMount(() => {
-    const first = root?.querySelector("button")
-    if (focusFree(first)) first?.focus({ preventScroll: true })
-  })
+  onMount(() => giveFocus(root?.querySelector("button")))
   return (
     <section
       ref={root}
@@ -230,10 +227,10 @@ export function SignatureChildNotice(props: {
   const params = useParams()
   const child = () => (params.id ? sync().session.get(params.id) : undefined)
   // The buttons' hover texts name the two sessions, once their titles are known.
-  const name = () => child()?.title
+  const name = () => stripSubagentSuffix(child()?.title)
   const main = () => {
     const id = child()?.parentID
-    return id ? sync().session.get(id)?.title : undefined
+    return stripSubagentSuffix(id ? sync().session.get(id)?.title : undefined)
   }
   return (
     <div ref={props.ref} role="note" data-component="session-child-notice" data-vxs-composer="child">

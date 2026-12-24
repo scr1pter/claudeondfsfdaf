@@ -50,6 +50,10 @@ async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?
     .getByRole("menuitemradio", { name: input.pane ?? "Browser" })
     .click()
   await expect(input.pane ? page.locator('#review-panel [data-vxs-part="panel-strip"]') : browser(page)).toBeVisible()
+  // The menu takes the focus to its button as it goes, which is after the panel is there: a test that types before
+  // that loses what it typed.
+  await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)))
   return { posts }
 }
 
@@ -946,7 +950,10 @@ test("clearing site data names the site and asks first", async ({ page }) => {
 test("Browser settings leads to Settings", async ({ page }) => {
   await open(page, { browser: "idle" })
   await more(page, "Browser settings")
-  await expect(page.getByRole("dialog").or(page.locator("[data-vxs-settings]")).first()).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/settings\/browser$/)
+  await expect(page.locator('[data-vxs-settings="content"]')).toHaveAttribute("data-page", "browser")
+  await expect(page.locator('[data-vxs-settings="content"]').getByRole("heading", { level: 1 })).toHaveText("Browser")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 
 test("flag off: today's preview panel is the one that opens", async ({ page }) => {
@@ -1589,6 +1596,29 @@ test("a session on another computer starts its dev server there, and offers no p
   await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
 })
 
+/** The dev server's row in the Browser pane. */
+async function serverRow(page: Page) {
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  return browser(page).locator('[data-slot="card"]')
+}
+/** Its terminal there is gone, and nothing told this window. */
+const endStudioServer = (page: Page) =>
+  page.route(/\/pty\/pty_site(?:\?|$)/, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" })
+      : route.fallback(),
+  )
+
+test("a dev server on another computer that stops at once is said not to have started", async ({ page }) => {
+  await onStudio(page)
+  await endStudioServer(page)
+  const card = await serverRow(page)
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(page.getByText(/^Could(?:n[’']t| not) start vector-web/).first()).toBeVisible()
+  await expect(card.getByRole("button", { name: "Start vector-web", exact: true })).toBeVisible()
+})
+
 test("Settings says where a dev server on another computer is, not that it runs here", async ({ page }) => {
   const probes = await onStudio(page)
   await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
@@ -1599,4 +1629,19 @@ test("Settings says where a dev server on another computer is, not that it runs 
   await expect(servers).toContainText("On studio.test:4096")
   await page.waitForTimeout(2_500)
   expect(probes).toEqual([])
+})
+
+test("Settings forgets a dev server on another computer that ended", async ({ page }) => {
+  await onStudio(page)
+  const card = await serverRow(page)
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  await expect(card.getByRole("button", { name: "Stop vector-web" })).toBeVisible()
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
+  await settings.locator('[data-vxs-settings="nav"]').getByText("Browser", { exact: true }).click()
+  const servers = settings.getByRole("list", { name: "Local servers" })
+  await expect(servers).toContainText("Started on studio.test:4096")
+  await endStudioServer(page)
+  await expect(servers).toContainText("On studio.test:4096")
+  await expect(servers.getByRole("button", { name: "Stop vector-web" })).toHaveCount(0)
 })

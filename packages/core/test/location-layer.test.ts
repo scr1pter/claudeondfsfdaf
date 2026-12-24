@@ -65,6 +65,36 @@ describe("LocationServiceMap", () => {
     ),
   )
 
+  it.live("closes a location without announcing changes to the others", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((dir) =>
+        Effect.gen(function* () {
+          const locations = yield* LocationServiceMap.Service
+          const events = yield* EventV2.Service
+          const ref = Location.Ref.make({ directory: AbsolutePath.make(dir.path) })
+          yield* PluginInternal.Service.use((plugins) => plugins.ready).pipe(
+            Effect.provide(LocationServiceMap.Service.get(ref)),
+          )
+
+          // Every other open location rebuilds its model catalog when one of these arrives.
+          const announced: string[] = []
+          const unsubscribe = yield* events.listen((event) =>
+            Effect.sync(() => {
+              if (event.type === Integration.Event.Updated.type || event.type === Catalog.Event.Updated.type)
+                announced.push(event.type)
+            }),
+          )
+          yield* locations.invalidate(ref)
+          yield* unsubscribe
+          expect(announced).toEqual([])
+        }),
+      ),
+    ),
+  )
+
   it.live("isolates location state while sharing location policy with catalog", () =>
     Effect.acquireRelease(
       Effect.promise(() => Promise.all([tmpdir(), tmpdir()])),

@@ -162,6 +162,49 @@ test.describe("Remote", () => {
       await expect(root(page).getByRole("status").filter({ hasText: words })).toBeVisible()
     })
 
+  test("the switch turns Remote off at once, whatever else is on its way", async ({ page }) => {
+    await open(page, "remote", { phones: 2, holds: ["unpair"] })
+    const remote = root(page).getByRole("switch", { name: "Vector Remote" })
+    await button(page, "Remove Work phone").click()
+    await expect.poll(() => calls(page, "unpair")).toEqual([["phone-2"]])
+    await remote.press("Space")
+    await expect(remote).not.toBeChecked()
+    await expect(root(page).getByText("Remote is off on this computer.")).toBeVisible()
+    expect(await calls(page, "setEnabled")).toEqual([[false]])
+    // Turning it on waits for the phone that is being removed, and shows that it waits.
+    await expect(remote).toBeDisabled()
+    await fake(page, (fake) => fake.release("unpair"))
+    await expect(page.getByText("Work phone was removed.")).toBeVisible()
+    await expect(remote).toBeEnabled()
+    await expect(remote).toBeFocused()
+    await page.keyboard.press("Space")
+    await expect(remote).toBeChecked()
+    expect(await calls(page, "setEnabled")).toEqual([[false], [true]])
+  })
+
+  test("Remote goes off while a code that was given up is still being made", async ({ page }) => {
+    await open(page, "remote", { holds: ["startPairing"] })
+    await button(page, "Pair a phone").click()
+    await expect.poll(() => calls(page, "startPairing")).toHaveLength(1)
+    await page.keyboard.press("Escape")
+    await expect(dialog(page)).toHaveCount(0)
+    await root(page).getByRole("switch", { name: "Vector Remote" }).press("Space")
+    await expect(root(page).getByText("Remote is off on this computer.")).toBeVisible()
+    expect(await calls(page, "setEnabled")).toEqual([[false]])
+  })
+
+  test("a switch the desktop refuses says why, both ways", async ({ page }) => {
+    await open(page, "remote", { fails: { setEnabled: { message: "The keys could not be read." } } })
+    const remote = root(page).getByRole("switch", { name: "Vector Remote" })
+    await remote.press("Space")
+    await expect(root(page).getByRole("alert")).toHaveText("The keys could not be read.")
+    await expect(remote).toBeChecked()
+    await fake(page, (fake) => fake.release("setEnabled"))
+    await remote.press("Space")
+    await expect(remote).not.toBeChecked()
+    await expect(root(page).getByRole("alert")).toHaveCount(0)
+  })
+
   test("the desktop's own sentence about a problem wins", async ({ page }) => {
     await open(page, "remote", { remote: "unavailable", message: "Vector could not reach vectordev.ai." })
     await expect(root(page).getByText("Vector could not reach vectordev.ai.")).toBeVisible()
@@ -932,6 +975,19 @@ test.describe("today's pages", () => {
     expect(await calls(page, "unpair")).toEqual([["phone-1"]])
     await remove.first().press("Enter")
     await expect(remove).toHaveCount(1)
+  })
+
+  test("Remote goes off at once, whatever else is on its way", async ({ page }) => {
+    await openToday(page, "Remote", { phones: 2, holds: ["unpair"] })
+    const remote = page.locator(".settings-v2-row-modern").filter({ hasText: "Vector Remote" }).getByRole("switch")
+    await page.locator(".settings-remote-phone").getByRole("button", { name: "Remove" }).first().click()
+    await expect.poll(async () => (await calls(page, "unpair")).length).toBe(1)
+    await remote.press("Space")
+    await expect(remote).not.toBeChecked()
+    expect(await calls(page, "setEnabled")).toEqual([[false]])
+    await expect(remote).toBeDisabled()
+    await fake(page, (fake) => fake.release("unpair"))
+    await expect(remote).toBeEnabled()
   })
 
   test("a card that cannot be read leaves the page up", async ({ page }) => {

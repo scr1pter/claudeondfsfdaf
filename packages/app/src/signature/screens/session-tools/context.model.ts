@@ -59,13 +59,16 @@ export function contextFill(input: { messages: readonly Message[]; parts: Parts;
     )
   }
   const words = sum(all, "user", "assistant")
+  const other = sum(all, "other")
+  // An estimate that comes to the total, or within 1% of it, was too high: what is left then is not the system's size.
+  const over = sum(sizes, "system", "user", "assistant", "tool") >= input.total * 0.99
   const tools = sum(all, "tool")
   const memory = share(words, ["user", "assistant"], (part) => recallOf(part) !== undefined)
   const files = share(tools, ["tool"], (part) => part.type === "tool" && part.tool === "read")
   return [
-    { key: "system", tokens: sum(all, "system", "other") },
+    { key: "system", tokens: sum(all, "system") + (over ? 0 : other) },
     { key: "memory", tokens: memory },
-    { key: "conversation", tokens: words - memory },
+    { key: "conversation", tokens: words - memory + (over ? other : 0) },
     { key: "files", tokens: files },
     { key: "output", tokens: tools - files },
   ]
@@ -87,4 +90,39 @@ export function wholePercents(sizes: readonly number[], whole: number, total: nu
     .slice(0, Math.max(0, rest))
     .map((item) => item.index)
   return exact.map((value, index) => Math.floor(value) + (raised.includes(index) ? 1 : 0))
+}
+
+type Model = {
+  limit: { context: number; input?: number; output?: number }
+  cost?: { tiers?: { tier: { size: number } }[]; experimentalOver200K?: unknown }
+}
+
+/**
+ * The size at which the engine compacts a session on this model. This is `usable()` in engine/src/session/overflow.ts,
+ * which the app cannot import; context.test.ts holds the numbers that one gives. Change them together.
+ */
+export function compactsAt(model: Model, config: { reserved?: number; max_context?: number } = {}) {
+  const context = model.limit.context
+  if (context === 0) return 0
+  const output = Math.min(model.limit.output || Math.max(1, Math.floor(context / 4)), 32_000)
+  const buffer = Math.min(20_000, output)
+  const window = model.limit.input
+    ? model.limit.input - (config.reserved ?? buffer)
+    : context - Math.max(output, config.reserved ?? 0)
+  return Math.max(0, Math.min(window, ceiling(model, config) - buffer))
+}
+
+/** The most context the engine lets a session keep, whatever the model takes. 0 in the configuration turns it off. */
+function ceiling(model: Model, config: { reserved?: number; max_context?: number }) {
+  if (config.max_context === 0) return Infinity
+  if (config.max_context !== undefined) return Math.max(config.max_context, 64_000)
+  if (config.reserved !== undefined) return Infinity
+  const tiers = model.cost?.tiers?.length
+    ? model.cost.tiers.map((item) => item.tier.size)
+    : model.cost?.experimentalOver200K
+      ? [200_000]
+      : []
+  const long = tiers.filter((size) => size >= 200_000)
+  if (long.length > 0) return Math.min(...long)
+  return model.limit.context >= 500_000 ? 200_000 : Infinity
 }

@@ -528,6 +528,13 @@ function resolveTarget(target: PersistTarget, platform: Platform): PersistTarget
   }
 }
 
+/** Where a target is kept, for a value that is read and written at once instead of held in a store. */
+export function storageOf(target: PersistTarget, platform: Pick<Platform, "platform" | "storage">) {
+  if (platform.platform === "desktop" && platform.storage) return platform.storage(target.storage)
+  if (!target.storage) return localStorageDirect()
+  return localStorageWithPrefix(target.storage)
+}
+
 export function removePersisted(
   target: { storage?: string; legacyStorageNames?: string[]; key: string },
   platform?: Platform,
@@ -565,11 +572,7 @@ export function persisted<T>(
 
   const isDesktop = platform.platform === "desktop" && !!platform.storage
 
-  const currentStorage = (() => {
-    if (isDesktop) return platform.storage?.(config.storage)
-    if (!config.storage) return localStorageDirect()
-    return localStorageWithPrefix(config.storage)
-  })()
+  const currentStorage = storageOf(config, platform)
 
   const legacyStorage = (() => {
     if (!isDesktop) return localStorageDirect()

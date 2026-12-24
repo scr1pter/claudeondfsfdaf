@@ -34,11 +34,11 @@ import {
   SignatureInterruptedDock,
   SignatureQuestionDock,
   SignatureRevertDock,
+  SignatureSaid,
   SignatureTodoDock,
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
 import { useSignature } from "@/signature/flag"
-import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
 import { PlanDock } from "@/signature/screens/plan/plan-dock"
 import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
@@ -136,6 +136,10 @@ export function SessionComposerRegion(props: {
     const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
     return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
   }
+  const questioned = () =>
+    [language.t("vxs.composer.question.title"), controller.state.questionRequest()?.questions[0]?.question]
+      .filter(Boolean)
+      .join(": ")
   // Signature keeps the box under a permission ask and under a question, a research plan's too, as the boards draw them.
   const boxed = () => signature() && (!!controller.state.permissionRequest() || !!controller.state.questionRequest())
   const planned = () => {
@@ -175,11 +179,14 @@ export function SessionComposerRegion(props: {
           <div role="status" class="sr-only">
             {spoken()}
           </div>
-          {/* The turn stands still until a permission ask is answered. Its dock takes the focus only from someone who
-              is not writing, so it is said as well. */}
+          {/* The turn stands still until an ask is answered. Its dock takes the focus only from someone who is not doing
+              anything else, so it is said as well: here, and nowhere else. */}
           <div role="alert" class="sr-only">
+            <Show when={controller.state.questionRequest()?.id} keyed>
+              <SignatureSaid>{questioned()}</SignatureSaid>
+            </Show>
             <Show when={controller.state.permissionRequest()?.id} keyed>
-              <span>{asked()}</span>
+              <SignatureSaid>{asked()}</SignatureSaid>
             </Show>
           </div>
         </Show>
@@ -232,13 +239,7 @@ export function SessionComposerRegion(props: {
                 fallback={
                   <div>
                     <Dynamic
-                      component={
-                        !signature()
-                          ? SessionPermissionDock
-                          : request().permission === PermissionPolicy.PROMPT_SOURCE
-                            ? SignaturePromptSourceAsk
-                            : SignatureToolAsk
-                      }
+                      component={signature() ? SignatureToolAsk : SessionPermissionDock}
                       request={request()}
                       responding={controller.state.permissionResponding()}
                       onDecide={decide}

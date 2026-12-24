@@ -661,15 +661,27 @@ const layer = Layer.effect(
                               error: "This operation was not executed when the session was imported.",
                               time: { start: message.info.time.created, end: message.info.time.created },
                             }
-                          : part.state.status === "completed" && part.state.attachments
+                          : part.state.status === "completed"
                             ? {
                                 ...part.state,
-                                attachments: part.state.attachments.map((attachment) => ({
-                                  ...attachment,
-                                  id: SessionV1.PartID.ascending(),
-                                  sessionID,
-                                  messageID: id,
-                                })),
+                                // The file a plan was copied to stays the original's; the next plan gets its own.
+                                ...(part.tool === "plan_write"
+                                  ? {
+                                      metadata: Object.fromEntries(
+                                        Object.entries(part.state.metadata).filter(([key]) => key !== "file"),
+                                      ),
+                                    }
+                                  : {}),
+                                ...(part.state.attachments
+                                  ? {
+                                      attachments: part.state.attachments.map((attachment) => ({
+                                        ...attachment,
+                                        id: SessionV1.PartID.ascending(),
+                                        sessionID,
+                                        messageID: id,
+                                      })),
+                                    }
+                                  : {}),
                               }
                             : part.state,
                     }

@@ -352,14 +352,13 @@ export function createAskMirror(input: {
         if (request.value.permission === PermissionPolicy.COMPUTER_APP) {
           const metadata = decodeApp(request.value.metadata)
           if (Option.isNone(metadata)) return
-          const app = Computer.clean(metadata.value.target.appName, 256)
-          if (!app) return
-          show("asking", { ...base, kind: "app", title: line(ComputerMainCopy.askApp({ app })) })
+          const title = ComputerMainCopy.askApp({ app: metadata.value.target.appName })
+          if (!title) return
+          show("asking", { ...base, kind: "app", title: line(title) })
           return
         }
         const metadata = decodeSensitive(request.value.metadata)
         if (Option.isNone(metadata)) return
-        const app = Computer.clean(metadata.value.target.appName, 256) || "the app"
         show("asking", {
           ...base,
           kind: "sensitive",
@@ -367,7 +366,7 @@ export function createAskMirror(input: {
             ComputerMainCopy.askSensitive({
               action: metadata.value.action,
               why: metadata.value.why,
-              app,
+              app: metadata.value.target.appName,
               label: metadata.value.targetName,
             }),
           ),

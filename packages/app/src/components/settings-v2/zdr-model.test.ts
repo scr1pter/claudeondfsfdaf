@@ -6,6 +6,8 @@ import {
   agreementEntry,
   agreementForm,
   legacyText,
+  logCardText,
+  logCounts,
   pickerGroupLabel,
   pickerRows,
   preview,
@@ -65,6 +67,7 @@ function status(input: Partial<ZdrStatus> = {}): ZdrStatus {
     legacy: [],
     review: { privacy: "zdr", attested: [] },
     models: [ready("ollama", "llama"), ready("ollama", "qwen"), free, claude],
+    log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
     ...input,
   }
 }
@@ -126,6 +129,29 @@ describe("zero data retention settings", () => {
     )
     expect(admitted[0]).toMatchObject({ tag: "ready", reason: "Your agreement, added 2026-12-04.", agreement: false })
     expect(admitted[0]!.attested?.id).toBe("192.168.1.50")
+  })
+
+  test("the network log's card says what it holds, for how long, and what it does not list", () => {
+    const text = logCardText(30)
+    expect(text).toContain("Kept for 30 days on this computer.")
+    expect(text).toContain("It doesn't list connections that commands, MCP servers and other programs")
+    expect(text).toContain("or a message the composer stops before it is sent.")
+    expect(text).not.toMatch(/\bproves?\b/i)
+  })
+
+  test("the composer's popover counts what the session sent and what was not sent", () => {
+    const allow = { decision: "allow" } as const
+    const block = { decision: "block" } as const
+    expect(logCounts([allow, block, allow], true)).toBe(
+      "Network log for this session, its subagents and helpers: 2 requests sent, 1 not sent.",
+    )
+    expect(logCounts([allow], false)).toBe("Network log: 1 request sent, 0 not sent.")
+    // It speaks of the log: a session can have sent requests before the log was cleared, or before the setting was on.
+    expect(logCounts([], true)).toBe("Network log for this session, its subagents and helpers: no requests.")
+    expect(logCounts([block, ...Array.from({ length: 1_999 }, () => allow)], false)).toBe(
+      "Network log: 1,999 requests sent, 1 not sent of the latest 2,000.",
+    )
+    expect(logCounts(undefined, true)).toBe("Vector could not read the network log.")
   })
 
   test("the legacy card counts the review agreements it would copy", () => {

@@ -40,12 +40,14 @@ import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
+import { importSignins } from "./import-signins"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { settingsRemote } from "./settings-remote"
 import { settingsServers } from "./settings-servers"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
+import { context } from "./context"
 import { startup } from "./startup"
 import { settingsAbout } from "./settings-about"
 import { settingsAccessibility } from "./settings-accessibility"
@@ -55,7 +57,6 @@ import { settingsShortcuts } from "./settings-shortcuts"
 import { hands } from "./hands"
 import { settingsModels } from "./settings-models"
 import { brain } from "./brain"
-import { context } from "./context"
 import { brainSession } from "./brain-session"
 
 export const signature = {
@@ -96,6 +97,7 @@ export const signature = {
   ...settingsEverywhere,
   ...settingsReview,
   ...tasks,
+  ...importSignins,
   ...workflowReview,
   ...workflowRuns,
   ...settingsRemote,
@@ -103,6 +105,7 @@ export const signature = {
   ...palette,
   ...newSession,
   ...artifacts,
+  ...context,
   ...settingsHands,
   ...settingsLocal,
   ...startup,
@@ -115,7 +118,6 @@ export const signature = {
   ...hands,
   ...settingsModels,
   ...brain,
-  ...context,
   ...brainSession,
 }
 

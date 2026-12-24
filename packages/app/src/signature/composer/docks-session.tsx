@@ -59,7 +59,6 @@ export function SignatureAsk(props: {
   page?: number
   children: JSX.Element
 }) {
-  const language = useLanguage()
   const [armed, setArmed] = createSignal(false)
   let root!: HTMLDivElement
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -68,6 +67,8 @@ export function SignatureAsk(props: {
   // The press under way began before the ask could be answered.
   let early = false
   let held = false
+  // A Tab is on its way: the focus that comes with it was moved by the person.
+  let tab = false
   // What the answer under way came from.
   let answer: HTMLElement | undefined
   let place: number[] | undefined
@@ -108,7 +109,8 @@ export function SignatureAsk(props: {
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
-    if (press && answers(event)) early = !keys()
+    // Space turns the page for someone who reads. On a button that got the focus by itself it was meant for that.
+    if (press && answers(event)) early = !keys() || (event.key === " " && event.target === given)
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
       return
@@ -143,6 +145,13 @@ export function SignatureAsk(props: {
   makeEventListener(window, "focus", () => (back = performance.now()))
   makeEventListener(
     window,
+    "keydown",
+    (event) => (tab = event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey),
+    { capture: true },
+  )
+  makeEventListener(window, "keyup", () => (tab = false), { capture: true })
+  makeEventListener(
+    window,
     "pointerdown",
     (event) => {
       if (event.target instanceof Node && root.contains(event.target)) return
@@ -158,7 +167,10 @@ export function SignatureAsk(props: {
     root.addEventListener("keydown", onKey, true)
     root.addEventListener("pointerdown", onPress, true)
     root.addEventListener("click", onClick, true)
-    root.addEventListener("focusin", () => (held = true))
+    root.addEventListener("focusin", () => {
+      held = true
+      if (tab) given = undefined
+    })
     root.addEventListener("focusout", (event) => {
       // While an answer is sent, the button or the field it came from is disabled and drops the focus: that is not
       // the person leaving.
@@ -192,54 +204,43 @@ export function SignatureAsk(props: {
   return (
     <div ref={root} data-vxs-ask={props.kind} data-armed={armed() ? "" : undefined}>
       {props.children}
-      {/* The focus may stay where it is, so a screen reader is told that something waits. */}
-      <span role="alert" data-slot="said">
-        {language.t(props.kind === "question" ? "vxs.composer.question.title" : "notification.permission.title")}
-      </span>
     </div>
   )
 }
 
 /**
- * Whether an ask that comes up may take the focus to `button`, its first one. Not from someone with a draft in a field,
- * inside a dialog, a menu or the Help drawer, or answering another ask, and not while that button is out of sight, as it is beside the
- * Codespace: there an Enter would answer what nobody sees. A button that answers does not take it from an empty message
- * box either, where the next message may be about to start.
+ * Whether an ask that comes up may take the focus to `button`, its first one. Never from anything in use: a control,
+ * code, the terminal, a page. And not while that button is out of sight, as it is with the editor's agent column
+ * closed: there an Enter would answer what nobody sees. A permission ask takes it only from nobody, not from the
+ * transcript, where a person reads by the keyboard. A question, whose first button only picks an answer, also takes it from
+ * the transcript and from an empty message box. The region around the docks says every ask to a screen reader.
  */
 export function focusFree(button: Element | null | undefined) {
   const rect = button?.getBoundingClientRect()
-  if (!rect) return false
+  if (!button || !rect) return false
   const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
   // While the app starts, its splash screen lies over everything.
-  if (!button?.contains(top) && !top?.closest("#vector-launch")) return false
+  if (!button.contains(top) && !top?.closest("#vector-launch")) return false
   const active = document.activeElement
-  if (
-    active?.closest(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-vxs-help], [data-vxs-ask]',
-    )
-  )
-    return false
-  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return false
-  if (!(active instanceof HTMLElement) || !active.isContentEditable) return true
-  if (button?.matches(ANSWERS.permission)) return false
+  if (!active || active === document.body) return true
+  if (button.matches(ANSWERS.permission)) return false
+  if (active.matches("[data-vector-session-conversation] .scroll-view__viewport")) return true
   // Attached files are a draft too.
   return (
+    active.matches('[data-component="prompt-input"]') &&
     !active.textContent?.trim() &&
     !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]')
   )
 }
 
-/**
- * Whether nothing outside the docks is in use. A question takes the place of the message box, and its focus, but never
- * the focus of a control elsewhere: the Tasks button after Escape, a row of the sidebar. The transcript itself is no
- * such control: only reading happens there.
- */
-function unused() {
-  const active = document.activeElement
-  if (!(active instanceof HTMLElement) || active === document.body || active.isContentEditable) return true
-  return !!active.closest(
-    '[data-component="session-prompt-dock"], [data-vector-session-conversation] .scroll-view__viewport:focus',
-  )
+/** The button an ask put the focus on by itself, until the person has gone to the ask with Tab. */
+let given: Element | undefined
+
+/** Puts the focus on an ask's first button when nobody has it (FRAME 7.1.2). */
+export function giveFocus(button: HTMLElement | null | undefined) {
+  if (!focusFree(button)) return
+  button?.focus({ preventScroll: true })
+  given = button ?? undefined
 }
 
 /** The round or square mark in front of an answer. */
@@ -270,6 +271,24 @@ function Mark(props: { multi: boolean; picked: boolean; onClick?: (event: MouseE
   )
 }
 
+/** An ask in words, inside the region's alert. An open menu or dialog hides the page from a screen reader: then after it. */
+export function SignatureSaid(props: { children: JSX.Element }) {
+  const [heard, setHeard] = createSignal(false)
+  let root!: HTMLSpanElement
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const say = () => {
+    if (!root.closest('[aria-hidden="true"], [inert]')) return setHeard(true)
+    timer = setTimeout(say, 250)
+  }
+  onMount(say)
+  onCleanup(() => clearTimeout(timer))
+  return (
+    <span ref={root}>
+      <Show when={heard()}>{props.children}</Show>
+    </span>
+  )
+}
+
 /** Vector asks something: its questions one page at a time, answers to pick or type, then Submit or Dismiss. */
 export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuestionDock>) {
   const language = useLanguage()
@@ -278,22 +297,8 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
       return props.request
     },
     onSubmit: () => props.onSubmit(),
-    focusFirst: () => {
-      if (unused() && focusFree(root?.querySelector('[data-slot="question-option"]'))) return true
-      // Said once the line stands on the page: a screen reader does not read what a new line came with.
-      waiting = setTimeout(announce)
-      return false
-    },
+    focusFirst: () => focusFree(root?.querySelector('[data-slot="question-option"]')),
   })
-  // What a screen reader hears of a question that left the focus where it was.
-  const [heard, setHeard] = createSignal("")
-  let waiting: ReturnType<typeof setTimeout> | undefined
-  // An open menu or dialog hides the page from a screen reader, so the question is said once that is over.
-  const announce = () => {
-    if (!root?.closest('[aria-hidden="true"]')) return setHeard(dock.question()?.question ?? "")
-    waiting = setTimeout(announce, 250)
-  }
-  onCleanup(() => clearTimeout(waiting))
   const store = dock.store
   const textID = createUniqueId()
   const role = () => (dock.multi() ? "checkbox" : "radio")
@@ -313,9 +318,6 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
         aria-label={language.t("vxs.composer.question.title")}
         onKeyDown={dock.nav}
       >
-        <span class="sr-only" role="status">
-          {heard() === dock.question()?.question ? heard() : ""}
-        </span>
         <div data-slot="head">
           <DiamondGlyph />
           <span data-slot="title">{dock.summary()}</span>
@@ -474,11 +476,9 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
   const language = useLanguage()
   const computer = PermissionPolicy.handsAsk(props.request.permission)
   let root!: HTMLElement
-  // The first button takes the focus (FRAME 7.1.2). An ask to use the computer never does: it may come up while Vector
-  // is typing into another app.
+  // An ask to use the computer never takes the focus: it may come up while Vector is typing into another app.
   onMount(() => {
-    const first = root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button')
-    if (!computer && focusFree(first)) first?.focus({ preventScroll: true })
+    if (!computer) giveFocus(root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button'))
   })
   return (
     <SignatureAsk kind={computer ? "computer" : "permission"}>
@@ -504,9 +504,12 @@ const STATES = {
 const isState = (status: string): status is keyof typeof STATES => status in STATES
 
 /** The agent's todo list: how far it is and what it is on, then the list, which the head opens and closes. */
-export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoDock>, "dockProgress">) {
+export function SignatureTodoDock(props: ComponentProps<typeof SessionTodoDock>) {
   const language = useLanguage()
   const summary = createTodoSummary(() => props.todos)
+  const progress = () => language.t("session.todo.progress", { done: summary.done(), total: summary.total() })
+  // The words fade while the region slides the dock open or shut.
+  const fade = () => ({ opacity: Math.max(0, Math.min(1, props.dockProgress)) })
   return (
     <div data-component="session-todo-dock" data-vxs-composer="todo">
       <section data-vxs-dock="" aria-label={language.t("session.todo.title")}>
@@ -517,10 +520,12 @@ export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoD
           title={props.collapsed ? props.expandLabel : props.collapseLabel}
           onClick={() => props.onToggle()}
         >
-          <span data-slot="count">
-            {language.t("session.todo.progress", { done: summary.done(), total: summary.total() })}
+          <span data-slot="count" aria-label={progress()} style={fade()}>
+            {progress()}
           </span>
-          <span data-slot="session-todo-preview">{summary.active()?.content}</span>
+          <span data-slot="session-todo-preview" style={fade()}>
+            {summary.active()?.content}
+          </span>
           <span
             data-action="session-todo-toggle-button"
             data-collapsed={props.collapsed ? "true" : "false"}
@@ -530,7 +535,7 @@ export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoD
           </span>
         </button>
         <Show when={!props.collapsed}>
-          <ul data-slot="session-todo-list">
+          <ul data-slot="session-todo-list" style={fade()}>
             <For each={props.todos}>
               {(todo) => (
                 <li data-state={todo.status} aria-current={todo.status === "in_progress" ? "step" : undefined}>

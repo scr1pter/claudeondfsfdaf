@@ -13,6 +13,7 @@ import type {
   LocalUpdate,
   ProviderListResponse,
 } from "@vectordevai/sdk/v2/client"
+import { EgressLine } from "@vectordevai/core/local-mode/line"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import type { LocalProbe } from "@vectordevai/core/local-mode/probe"
@@ -527,6 +528,26 @@ export type LogFilter = {
   readonly result: "all" | "allowed" | "blocked"
   readonly session?: string
   readonly text: string
+  /** Only what this setting decided (EgressEvent.decidedBy). */
+  readonly setting?: Setting
+}
+
+type Setting = NonNullable<EgressEvent["settings"]>[number]
+
+export const SETTINGS: Record<Setting, string> = { local: NAME, zdr: "Zero data retention" }
+
+/** What the log cannot list, said wherever it is shown for zero data retention. */
+export const NOT_LOGGED =
+  "Commands an agent runs, MCP servers and other programs on this computer make their own connections. Vector doesn't see those, so they aren't listed here."
+export const ZDR_GUEST = "The network log is visible to the owner of this Vector."
+
+// What a model call was for, by the agent that made it. The log names the agent only while zero data retention is on.
+const TASKS: Record<string, string> = {
+  title: "Conversation title",
+  summary: "Conversation summary",
+  compaction: "Compaction",
+  distill: "Learning from your runs",
+  autocomplete: "Autocomplete",
 }
 
 export const RESULTS: Record<EgressEvent["decision"], string> = { allow: "Allowed", ask: "Asked", block: "Blocked" }
@@ -558,6 +579,17 @@ export type LogRow = {
   readonly carried?: string
   /** For a blocked request no part of Vector labelled: the code that made it, as the backstop saw it. */
   readonly code?: string
+  /** For a model call made while zero data retention was on: what it was for. */
+  readonly task?: string
+  /** What zero data retention said about a request both settings let go. */
+  readonly also?: string
+  readonly decidedBy: string
+}
+
+/** The settings whose requests are in the log, which shows who decided each one only when it holds both's. */
+export function logSettings(events: readonly EgressEvent[]): Setting[] {
+  const found = new Set(events.flatMap((event) => EgressLine.settings(event)))
+  return (["local", "zdr"] as const).filter((setting) => found.has(setting))
 }
 
 /** The network log's rows, newest first, as the table shows them. */
@@ -571,19 +603,29 @@ export function logRows(
       if (input.filter.result === "allowed" && event.decision !== "allow") return false
       if (input.filter.result === "blocked" && event.decision === "allow") return false
       if (input.filter.session && (event.root_session_id ?? event.session_id) !== input.filter.session) return false
+      if (input.filter.setting && !EgressLine.decidedBy(event).includes(input.filter.setting)) return false
       if (!text) return true
-      return [event.origin, event.source, sourceName(event.source, input.sources), event.purpose, event.reason].some(
-        (value) => value.toLowerCase().includes(text),
-      )
+      return [
+        event.origin,
+        event.source,
+        requestName(event, input.sources),
+        event.purpose,
+        event.reason,
+        event.provider ?? "",
+        taskText(event.agent) ?? "",
+      ].some((value) => value.toLowerCase().includes(text))
     })
     .toSorted((a, b) => b.time - a.time || b.id.localeCompare(a.id))
     .map(
       (event): LogRow => ({
         id: event.id,
         time: timeText(event.time),
-        what: `${sourceName(event.source, input.sources)}${event.resource === "subresource" ? " (loaded by a page)" : ""}`,
-        host: hostOf(event.origin),
-        where: classLabel(event.class),
+        what: `${requestName(event, input.sources)}${event.resource === "subresource" ? " (loaded by a page)" : ""}`,
+        // Zero data retention can refuse a request before its address is known, such as a web search.
+        host: event.zdr && event.origin === "unknown" ? "Not known" : hostOf(event.origin),
+        where: [event.provider, event.zdr && event.origin === "unknown" ? undefined : classLabel(event.class)]
+          .filter((item) => item !== undefined)
+          .join(" · "),
         ...(event.root_session_id || event.session_id ? { session: event.root_session_id ?? event.session_id } : {}),
         sent: bytes(event.bytes_out),
         received: bytes(event.bytes_in),
@@ -593,8 +635,36 @@ export function logRows(
         reason: event.reason,
         ...carriedText(event.carried),
         ...(event.frame ? { code: `Made by ${event.frame}` } : {}),
+        ...(event.agent ? { task: taskText(event.agent) } : {}),
+        ...(event.decision === "allow" && event.zdr && event.zdr.reason !== event.reason
+          ? { also: `${SETTINGS.zdr}: ${event.zdr.reason}` }
+          : {}),
+        decidedBy:
+          EgressLine.decidedBy(event)
+            .map((setting) => SETTINGS[setting])
+            .join(", ") || "Vector",
       }),
     )
+}
+
+const MODEL_SERVERS: Record<EgressEvent["class"], string> = {
+  "this-computer": "Model servers on this computer",
+  "your-network": "Model servers on your network",
+  listed: "Model servers on your list",
+  internet: "Model servers on the internet",
+}
+
+// What made a request, in the words the "Off in Vector Local" labels use. With Vector Local off there is no list, so a
+// model server is named by where it runs.
+function requestName(event: EgressEvent, sources: readonly LocalSource[] | undefined) {
+  if (event.source !== "local-inference" || EgressLine.settings(event).includes("local"))
+    return sourceName(event.source, sources)
+  return MODEL_SERVERS[event.class]
+}
+
+function taskText(agent: string | undefined) {
+  if (!agent) return undefined
+  return Object.hasOwn(TASKS, agent) ? TASKS[agent] : `Agent: ${agent}`
 }
 
 function carriedText(carried: EgressEvent["carried"]) {
@@ -619,13 +689,22 @@ export function bytes(value: number | undefined) {
   return `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
-// How many requests GET /local/egress answers with: the engine's in-memory ring (EgressLogStore.RING_SIZE, which reads
-// files, so the app does not import it). Older requests are only in the files on disk and in an export.
+// The most requests GET /local/egress answers with: the size of the engine's in-memory ring (EgressLogStore.RING_SIZE,
+// whose module reads files, so the app does not import it). Older requests are only in the files on disk and an export.
 export const LOG_HELD = 2_000
 
-/** What the network log view shows: the requests the engine holds in memory, which Export goes beyond. */
-export function logDescription(days: number) {
-  return `The latest ${LOG_HELD.toLocaleString("en-US")} requests Vector decided while Vector Local was on: where each went, never what it said. Export includes every request kept on this computer. ${retention(days)}`
+/** What the network log view shows: the latest requests, which Export goes beyond. */
+export function logDescription(days: number, settings: readonly Setting[] = ["local"]) {
+  const went = settings.includes("zdr") ? "where each went or would have gone" : "where each went"
+  return `The latest ${LOG_HELD.toLocaleString("en-US")} requests Vector decided while ${settingNames(settings)} was on: ${went}, never what it said. Export includes every request kept on this computer. ${retention(days)}`
+}
+
+export function logEmpty(settings: readonly Setting[] = ["local"]) {
+  return `Nothing yet. The log records requests while ${settingNames(settings)} is on.`
+}
+
+function settingNames(settings: readonly Setting[]) {
+  return settings.map((setting) => (setting === "zdr" ? "zero data retention" : NAME)).join(" or ")
 }
 
 /** The file an export of the network log is saved as. */

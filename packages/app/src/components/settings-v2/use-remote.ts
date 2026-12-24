@@ -55,6 +55,15 @@ export function useRemote() {
     }
   }
 
+  /** The switch. Off waits for no other action: this computer has to stop being reachable at once. */
+  const turn = async (on: boolean) => {
+    if (!remote) return
+    if (on) return act(() => remote.setEnabled(true))
+    setProblem(undefined)
+    setNotice(undefined)
+    await remote.setEnabled(false).then(setStatus, (cause: unknown) => setProblem(remoteProblem(cause)))
+  }
+
   const pairing = (): RemoteStatus["pairing"] => status()?.pairing ?? { state: "idle" }
   const qr = createMemo(() => {
     const current = pairing()
@@ -84,6 +93,9 @@ export function useRemote() {
     setNotice,
     busy,
     act,
+    turn,
+    /** Remote is off and something is on its way, so it cannot be turned on yet. */
+    held: () => busy() && !status()?.enabled,
     pairing,
     qr,
     left,

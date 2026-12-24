@@ -9,7 +9,7 @@ import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import { Billing } from "@vectordevai/schema/billing"
-import type { Message } from "@vectordevai/sdk/v2/client"
+import type { AssistantMessage, Message } from "@vectordevai/sdk/v2/client"
 import {
   createEffect,
   createMemo,
@@ -36,9 +36,9 @@ import { categorizeTask } from "@/features/economics/task-categorizer"
 import { useProviders } from "@/hooks/use-providers"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { same } from "@/utils/same"
-import { formatSessionCost, legacyCodium, sessionSpend, sessionTokens } from "@/utils/session-cost"
+import { formatSessionCost, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { getRelativeTime } from "@/utils/time"
-import { contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
+import { compactsAt, contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
 
 const none: Message[] = []
 // The length of the ring's circle (radius 27).
@@ -46,6 +46,9 @@ const ROUND = 169.6
 
 // Whether Session details is open. It stays as it was while the pane is closed or another tab is in front.
 const [details, setDetails] = createSignal(false)
+// The compactions asked for here, by session: the newest message at the press, and whether the request failed. One goes
+// when its request ends well. The engine can take seconds to report that it started.
+const [asked, setAsked] = createSignal<Record<string, { after: string; failed: boolean } | undefined>>({})
 
 /** The open session as today's Context tab reads it. */
 function createReading() {
@@ -57,7 +60,13 @@ function createReading() {
 
   const info = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
   const messages = createMemo(() => (params.id && sync().data.message[params.id]) || none, none, { equals: same })
-  const context = createMemo(() => getSessionContext(messages(), [...providers.all().values()]))
+  // A compaction's reply carries the size of the request that wrote it: neither the old context nor the new one.
+  const context = createMemo(() =>
+    getSessionContext(
+      messages().filter((message) => message.role !== "assistant" || !message.summary),
+      [...providers.all().values()],
+    ),
+  )
   const delegated = createDelegatedSpend(info, undefined, messages)
   const children = () => [
     ...delegated().sessions,
@@ -83,7 +92,6 @@ function createReading() {
     context,
     delegated,
     codium: () => spend().codiumSteps,
-    legacy: createMemo(() => legacyCodium(info(), messages(), children())),
     tokens,
     cost,
     usd: (value: number) => usd().format(value),
@@ -92,10 +100,15 @@ function createReading() {
     directory: () => sdk().directory,
     older: () => (params.id ? sync().session.history.more(params.id) : false),
     working: () => (params.id ? sync().data.session_working(params.id) : false),
+    /** Replies came, and none says how large its request was. */
+    unsized: () => !context() && messages().some((message) => message.role === "assistant" && answered(message)),
   }
 }
 
 type Reading = ReturnType<typeof createReading>
+
+/** A reply of the model. A command the person ran themselves (`!`) leaves a message too, without a finish. */
+const answered = (message: AssistantMessage) => !!message.finish && !message.error
 
 export function ContextPane() {
   const sync = useSync()
@@ -134,8 +147,8 @@ export function ContextPane() {
       ...fill
         .map((part, index) => ({ ...part, percent: percents[index] ?? 0 }))
         // What the system prompt holds of memory cannot be told apart here, so memory is only listed when a message
-        // carried some: "0%" would not be true.
-        .filter((part) => part.key !== "memory" || part.tokens > 0)
+        // carried some, and the system only when the messages leave room for it: "0%" would not be true.
+        .filter((part) => (part.key !== "memory" && part.key !== "system") || part.tokens > 0)
         .map((part) => ({
           key: part.key,
           label: language.t(
@@ -158,34 +171,81 @@ export function ContextPane() {
     ]
   })
 
+  // The last compaction, as long as no reply was measured after it: until then every size here is the old one.
+  const compacted = createMemo(() => {
+    const summary = reading.messages().findLast(isSummary)
+    const measured = context()?.message.id
+    return summary && (!measured || summary.id > measured) ? summary : undefined
+  })
+
   const title = () => {
-    if (!context()) return language.t("vxs.context.empty")
+    if (!context()) return language.t(compacted() ? "vxs.context.compactedEmpty" : "vxs.context.empty")
+    if (!context()?.model) return language.t("vxs.context.unknownLimit")
     if (usage() === null) return language.t("vxs.context.noLimit")
     return language.t("vxs.context.used", { percent: percent(usage()) })
   }
-  // Nothing was sent since the last compaction.
-  const compacted = createMemo(() => {
-    const last = reading.messages().at(-1)
-    return !reading.working() && isSummary(last) ? last.time.completed : undefined
-  })
   const subtitle = () => {
-    const at = compacted()
-    if (at !== undefined)
-      return now() - at < 60_000
-        ? language.t("vxs.context.compactedNow")
-        : language.t("vxs.context.compactedAgo", { ago: getRelativeTime(new Date(at).toISOString(), language.t) })
-    if (!context()) return language.t("vxs.context.emptyNote")
+    const summary = compacted()
+    if (summary) {
+      const at = summary.time.completed ?? now()
+      const unsized = replies(summary.id).some(answered)
+      return [
+        now() - at < 60_000
+          ? language.t("vxs.context.compactedNow")
+          : language.t("vxs.context.compactedAgo", { ago: getRelativeTime(new Date(at).toISOString(), language.t) }),
+        language.t(unsized ? "vxs.context.compactedUnsized" : "vxs.context.compactedNext"),
+      ].join(" ")
+    }
+    if (!context()) return language.t(reading.unsized() ? "vxs.context.unsizedNote" : "vxs.context.emptyNote")
     if (usage() === null) return language.t("vxs.context.noLimitNote")
-    return language.t(sync().data.config.compaction?.auto === false ? "vxs.context.autoOff" : "vxs.context.auto")
+    if (sync().data.config.compaction?.auto === false) return language.t("vxs.context.autoOff")
+    return language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto")
+  }
+  // Many models are compacted long before the ring is full, so "nears the limit" is only said when that is so.
+  const early = () => {
+    const reply = context()?.message
+    const model = reply && reading.providers().get(reply.providerID)?.models[reply.modelID]
+    return !!model && compactsAt(model, sync().data.config.compaction) < model.limit.context * 0.8
   }
 
+  const ask = () => asked()[reading.info()?.id ?? ""]
+  const replies = (after: string) =>
+    reading
+      .messages()
+      .filter((message): message is AssistantMessage => message.role === "assistant" && message.id > after)
   const compacting = createMemo(() => {
+    const open = ask()
+    // Once its summary began the session itself says how it goes: the request ends only with the whole run.
+    if (open && !open.failed && !replies(open.after).some((message) => message.summary)) return true
     const last = reading.messages().findLast((message) => message.role === "assistant")
     return reading.working() && last?.summary === true && last.time.completed === undefined
   })
   // Today's command: the ⌘K row and /compact run the same one.
   const compact = () => command.options.find((option) => option.id === "session.compact")
-  const blocked = () => !compact() || compact()?.disabled || reading.working() || compacted() !== undefined
+  const blocked = () =>
+    !compact() || compact()?.disabled || reading.working() || compacting() || isSummary(reading.messages().at(-1))
+  // A reply since then, a summary too, means that the engine did start. Why it failed is the engine's own notice.
+  const failed = () => {
+    const open = ask()
+    return !!open?.failed && !reading.working() && replies(open.after).length === 0
+  }
+  const start = () => {
+    const id = reading.info()?.id
+    if (!id || blocked()) return
+    const after = reading.messages().at(-1)?.id ?? ""
+    setAsked({ ...asked(), [id]: { after, failed: false } })
+    // Run here and not through command.trigger, which drops the answer: a request that failed has to be said.
+    void Promise.resolve(compact()?.onSelect?.()).then(
+      () => setAsked({ ...asked(), [id]: undefined }),
+      () => setAsked({ ...asked(), [id]: { after, failed: true } }),
+    )
+  }
+  // For a screen reader: what happened while the pane is open, and not what it found.
+  const opened = Date.now()
+  const news = () => {
+    if (failed()) return language.t("vxs.context.compactFailed")
+    return (compacted()?.time.completed ?? 0) > opened ? language.t("vxs.context.compacted") : ""
+  }
 
   const restore = () => {
     const saved = view().scroll("context")
@@ -265,11 +325,16 @@ export function ContextPane() {
             <div data-slot="words">
               <div data-slot="title">{title()}</div>
               <div data-slot="subtitle">{subtitle()}</div>
+              <span role="status" data-slot="said">
+                {news()}
+              </span>
             </div>
           </div>
 
           <Show when={rows().length > 0}>
-            <h3 data-slot="heading">{language.t("vxs.context.fill")}</h3>
+            <h3 data-slot="heading" title={language.t("vxs.context.details.estimate")}>
+              {language.t("vxs.context.fill")}
+            </h3>
             <div role="list" aria-label={language.t("vxs.context.fill.list")} data-slot="fill">
               {/* By place, so a bar moves to its new length and is not drawn anew. */}
               <Index each={rows()}>
@@ -299,9 +364,7 @@ export function ContextPane() {
               // It stays in the tab order while it waits, so the reason beside it can be read from the keyboard too.
               aria-disabled={blocked() ? "true" : undefined}
               aria-describedby={`${region}-compact`}
-              onClick={() => {
-                if (!blocked()) command.trigger("session.compact")
-              }}
+              onClick={start}
             >
               {language.t(compacting() ? "vxs.context.compacting" : "vxs.context.compact")}
             </VxsButton>
@@ -311,7 +374,11 @@ export function ContextPane() {
                   ? "vxs.context.compactBusy"
                   : reading.messages().length === 0
                     ? "vxs.context.compactEmpty"
-                    : "vxs.context.compactNote",
+                    : failed()
+                      ? "vxs.context.compactFailed"
+                      : isSummary(reading.messages().at(-1))
+                        ? "vxs.context.compactDone"
+                        : "vxs.context.compactNote",
               )}
             </span>
           </div>
@@ -371,9 +438,16 @@ function Details(props: { reading: Reading }) {
   const info = reading.info
   const codium = reading.codium
   const number = (value: number | null | undefined) => reading.format().number(value)
-  const said = (role: Message["role"]) => reading.messages().filter((message) => message.role === role).length
-  // Without trusted own-only totals the mix falls back to the latest measured turn's.
+  // Only the newest messages of a long session are loaded.
+  const said = (role: Message["role"]) =>
+    `${number(reading.messages().filter((message) => message.role === role).length)}${reading.older() ? "+" : ""}`
   const own = () => (info()?.tokensOwnOnly === true ? info()?.tokens : undefined)
+  // Without trusted own-only totals, or with none recorded, the mix is the latest measured turn's.
+  const recorded = createMemo(() => {
+    const used = own()
+    if (!used) return undefined
+    return used.input + used.output + used.reasoning + used.cache.read + used.cache.write > 0 ? used : undefined
+  })
 
   const rows = createMemo(() => [
     {
@@ -382,11 +456,15 @@ function Details(props: { reading: Reading }) {
     },
     {
       label: language.t("vxs.context.details.provider"),
-      value: reading.context()?.providerLabel ?? language.t("vxs.context.details.noProvider"),
+      value:
+        reading.context()?.providerLabel ??
+        language.t(reading.unsized() ? "vxs.context.details.unavailable" : "vxs.context.details.noProvider"),
     },
     {
       label: language.t("vxs.context.details.model"),
-      value: reading.context()?.modelLabel ?? language.t("vxs.context.details.noModel"),
+      value:
+        reading.context()?.modelLabel ??
+        language.t(reading.unsized() ? "vxs.context.details.unavailable" : "vxs.context.details.noModel"),
     },
     ...(reading.context()?.codium
       ? []
@@ -415,8 +493,8 @@ function Details(props: { reading: Reading }) {
             value: `${number(own()?.cache.read)} / ${number(own()?.cache.write)}`,
           },
         ].map((row) => ({ ...row, value: CodiumUsage.withCodium(row.value, codium()) }))),
-    { label: language.t("vxs.context.details.userMessages"), value: number(said("user")) },
-    { label: language.t("vxs.context.details.assistantMessages"), value: number(said("assistant")) },
+    { label: language.t("vxs.context.details.userMessages"), value: said("user") },
+    { label: language.t("vxs.context.details.assistantMessages"), value: said("assistant") },
     // Work Vector ran for this session under the hood, by helper, then its subagents; both are in the cost above.
     ...[
       ...reading.delegated().helpers,
@@ -455,7 +533,7 @@ function Details(props: { reading: Reading }) {
 
   // The numbers of a Codium turn stay in here: only their shares are shown.
   const mix = createMemo(() => {
-    const used = own() ?? reading.context()?.message.tokens
+    const used = recorded() ?? reading.context()?.message.tokens
     const parts = [
       { key: "input" as const, tokens: used?.input ?? 0 },
       { key: "output" as const, tokens: used?.output ?? 0 },
@@ -534,33 +612,35 @@ function Details(props: { reading: Reading }) {
       </p>
       <Facts rows={rows()} />
 
-      <h3 data-slot="heading">{language.t("context.scope.breakdownTitle")}</h3>
-      <p data-slot="text">{language.t(own() ? "context.scope.breakdownNote" : "vxs.context.mix.latest")}</p>
-      <div data-slot="mix" aria-hidden="true">
-        <For each={mix()}>
-          {(part) => (
-            <span
-              data-part={part.key}
-              style={{ width: `${part.share}%` }}
-              title={
-                reading.context()?.codium || !own()
-                  ? language.t("vxs.context.mix.share", { part: part.name, percent: `${part.share.toFixed(1)}%` })
-                  : language.t("vxs.context.mix.tokens", { part: part.name, count: number(part.tokens) })
-              }
-            />
-          )}
-        </For>
-      </div>
-      <ul data-slot="legend">
-        <For each={mix()}>
-          {(part) => (
-            <li>
-              <i data-part={part.key} aria-hidden="true" />
-              {part.name} {part.share.toFixed(1)}%
-            </li>
-          )}
-        </For>
-      </ul>
+      <Show when={recorded() || reading.context()}>
+        <h3 data-slot="heading">{language.t("context.scope.breakdownTitle")}</h3>
+        <p data-slot="text">{language.t(recorded() ? "context.scope.breakdownNote" : "vxs.context.mix.latest")}</p>
+        <div data-slot="mix" aria-hidden="true">
+          <For each={mix()}>
+            {(part) => (
+              <span
+                data-part={part.key}
+                style={{ width: `${part.share}%` }}
+                title={
+                  reading.context()?.codium || !recorded()
+                    ? language.t("vxs.context.mix.share", { part: part.name, percent: `${part.share.toFixed(1)}%` })
+                    : language.t("vxs.context.mix.tokens", { part: part.name, count: number(part.tokens) })
+                }
+              />
+            )}
+          </For>
+        </div>
+        <ul data-slot="legend">
+          <For each={mix()}>
+            {(part) => (
+              <li>
+                <i data-part={part.key} aria-hidden="true" />
+                {part.name} {part.share.toFixed(1)}%
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
 
       <h3 data-slot="heading">
         {language.t("vxs.context.models")} <VxsBadge>{category()}</VxsBadge>

@@ -1,10 +1,13 @@
 import { describe, expect } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Deferred, Effect } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import { BackgroundJob } from "@/background/job"
-import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
+import { registerDisposer } from "@/effect/instance-registry"
+import { InstanceStore } from "@/project/instance-store"
+import { disposeAllInstancesAndEmitGlobalDisposed, GlobalLifecycle } from "@/server/global-lifecycle"
 import { SessionID } from "@/session/schema"
 import { SessionStatus } from "@/session/status"
+import { TestInstance } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 
 const it = testEffect(LayerNode.compile(LayerNode.group([BackgroundJob.node, SessionStatus.node])))
@@ -136,4 +139,73 @@ describe("global reload", () => {
       expect(yield* jobs.get(marker.id)).toBeUndefined()
     }),
   )
+
+  // Two quick changes in Settings: state read between them, while the folder closes, would keep the first one's value.
+  it.instance("closes a folder again when settings change while it is closing", () =>
+    Effect.gen(function* () {
+      const folder = yield* closing()
+      const first = yield* disposeAllInstancesAndEmitGlobalDisposed().pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      yield* folder.started
+      const second = yield* disposeAllInstancesAndEmitGlobalDisposed().pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      folder.release()
+      yield* Fiber.join(first)
+      yield* Fiber.join(second)
+      expect(folder.passes()).toBe(2)
+    }),
+  )
+
+  it.instance("new work waits for its folder's one reload, however much of it starts", () =>
+    Effect.gen(function* () {
+      const store = yield* InstanceStore.Service
+      const folder = yield* closing()
+      expect(yield* GlobalLifecycle.current(store, folder.ctx)).toBe(folder.ctx)
+      yield* store.outdate()
+      const started = yield* Effect.all(
+        [GlobalLifecycle.current(store, folder.ctx), GlobalLifecycle.current(store, folder.ctx)],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* folder.started
+      folder.release()
+      const [one, two] = yield* Fiber.join(started)
+      expect(folder.passes()).toBe(1)
+      expect(one).not.toBe(folder.ctx)
+      expect(two).toBe(one)
+      expect(yield* store.outdated(one)).toBe(false)
+    }),
+  )
+})
+
+/** The test's folder, whose first disposal waits for `release`; `passes` counts the disposals. */
+const closing = Effect.fnUntraced(function* () {
+  const store = yield* InstanceStore.Service
+  const ctx = yield* store.load({ directory: (yield* TestInstance).directory })
+  const gate = Promise.withResolvers<void>()
+  const seen: string[] = []
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      registerDisposer((directory) => {
+        if (directory !== ctx.directory) return Promise.resolve()
+        seen.push(directory)
+        return gate.promise
+      }),
+    ),
+    (unregister) =>
+      Effect.sync(() => {
+        gate.resolve()
+        unregister()
+      }),
+  )
+  return {
+    ctx,
+    passes: () => seen.length,
+    release: () => gate.resolve(),
+    started: pollWithTimeout(
+      Effect.sync(() => (seen.length ? true : undefined)),
+      "the folder never started closing",
+    ),
+  }
 })

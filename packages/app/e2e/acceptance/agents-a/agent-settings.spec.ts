@@ -198,13 +198,7 @@ test("At once in Settings > Agents makes a second subagent wait for a free slot"
   await expectAtOnce(card, "8")
 })
 
-// Repro: with budget.subagents.running 1, launch two subagents in one task call and read
-// GET /experimental/session/<root>/tasks while the second waits. Expected: the waiting task carries queuedReason
-// "Waiting for a free subagent slot", which Task.Info defines and `vector tasks` prints for a queued task. Actual: status
-// is "queued" with no queuedReason; TaskManager's observe() never maps the record's slotReason onto it (only the task
-// tool's part metadata carries it, which is where the app's pane reads it).
 test("the task list says why a subagent waits for a slot", async ({ page, model }) => {
-  test.fail(true, "bug: GET /experimental/session/:id/tasks leaves queuedReason out for a slot-queued subagent")
   await concurrentEngine({ budget: { subagents: { running: 1 } } })
   const project = await newProject("agent-queued-reason")
   const ask = token("reason")
@@ -239,10 +233,16 @@ test("the task list says why a subagent waits for a slot", async ({ page, model 
   await expect
     .poll(async () => (await taskList(root, project)).tasks.map((task) => task.status), { timeout: 40_000 })
     .toEqual(["completed", "completed"])
+  // Each helper's report reaches the main agent once: in one message when the second ends while the first's is held.
+  const helpers = (await taskList(root, project)).tasks.map((task) => task.id).sort()
   await expect
-    .poll(
-      async () => (await model.chats()).filter((hit) => lastUserText(hit.body).includes("<task-notification")).length,
+    .poll(async () =>
+      (await model.chats())
+        .flatMap((hit) =>
+          [...lastUserText(hit.body).matchAll(/<task-notification id="([^"]+)"/g)].map((note) => note[1]),
+        )
+        .sort(),
     )
-    .toBe(2)
+    .toEqual(helpers)
   await waitForReply(page, "Reported.")
 })

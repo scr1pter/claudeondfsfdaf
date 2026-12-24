@@ -1,11 +1,16 @@
 // SessionTools board states (docs/vector/design/signature/canvas/SessionTools.dc.html): the session views no other
 // board draws. The app is shot at the board's window size, 1520 x 900, with the Signature flag on.
 //
+// Accepted, not faults, in the button check: the board's status chip opens the server configurations, in the app only
+// with Settings > "Server status" on, which is off by default (standing decision). And the board's Search opens with
+// "evidenceState" typed in, the app's with an empty field: with the same word typed both list the same lines.
+//
 // U34B: view=editor (the board's default) and view=terminal. U34A: view=notfound and view=child. U34C the docks, U35 the overlays:
 // each adds its own values to `tweaks` and its own data to signature-scenarios/session-tools.ts or a file that wraps it.
-// The default state needs U34B's session-tools.ts; the docks bring their own data (session-docks.ts).
+// The docks bring their own data (session-docks.ts), as does U34A (session-context.ts).
 
 import { cloudHost, liveSample } from "./More"
+import type { WantedControl } from "../signature-controls"
 import { overlays } from "./session-overlays"
 import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
 
@@ -16,24 +21,6 @@ const sample = JSON.stringify({
   live: liveSample,
   tree: { hosts: [cloudHost] },
 })
-
-const row = (path: string) => `[data-vxs-code-editor] [role="treeitem"][title="${path}"]`
-const COMPONENTS = "packages/app/src/components"
-const FEATURE = "packages/app/src/features/pull-requests"
-
-/** Opens the editor on the file Vector edits, then the board's two other tabs, and comes back to the first. */
-const openEditor: Action[] = [
-  { do: "click", selector: '[data-vxs-part="sidebar-chrome"] button[aria-label="Editor"]' },
-  { do: "wait", selector: row(`${FEATURE}/ai-review.ts`) },
-  { do: "click", selector: row(`${FEATURE}/pull-requests.tsx`) },
-  { do: "click", selector: row(COMPONENTS) },
-  { do: "click", selector: row(`${COMPONENTS}/menu.tsx`) },
-  { do: "click", selector: row(COMPONENTS) },
-  { do: "click", selector: '[data-vxs-code-editor] [role="tab"]:has-text("ai-review.ts")' },
-  { do: "wait", selector: "[data-vxs-code-editor] .vector-agent-cursor-label" },
-  // The board has no pointer over its tabs.
-  { do: "hover", selector: '[data-vxs-part="editor-path"]' },
-]
 
 // U34C. The composer and what stands above it are the gate's part of these two views: the transcript over them is the
 // session page's (U13). `docks` is y 425 to 900 of the window, `docks2` y 590 to 900 (--region).
@@ -84,7 +71,8 @@ const docks2: StatePatch = {
   ],
 }
 
-// U34A. The gate's part of this view is the pane under its strip (--region 865,87,655,813).
+// U34A. The gate's part of these views is the pane under its strip (--region 865,87,655,813), the stage beside the
+// sidebar (383,0,1137,900) and the notice above where the composer would be (592,836,720,48).
 const context: StatePatch = {
   scenario: "session-context",
   scenarioOptions: { header: true },
@@ -94,6 +82,24 @@ const context: StatePatch = {
     { do: "hover", selector: "[data-vxs-header]" },
   ],
 }
+const row = (path: string) => `[data-vxs-code-editor] [role="treeitem"][title="${path}"]`
+const COMPONENTS = "packages/app/src/components"
+const FEATURE = "packages/app/src/features/pull-requests"
+
+/** Opens the editor on the file Vector edits, then the board's two other tabs, and comes back to the first. */
+const openEditor: Action[] = [
+  { do: "click", selector: '[data-vxs-part="sidebar-chrome"] button[aria-label="Editor"]' },
+  { do: "wait", selector: row(`${FEATURE}/ai-review.ts`) },
+  { do: "click", selector: row(`${FEATURE}/pull-requests.tsx`) },
+  { do: "click", selector: row(COMPONENTS) },
+  { do: "click", selector: row(`${COMPONENTS}/menu.tsx`) },
+  { do: "click", selector: row(COMPONENTS) },
+  { do: "click", selector: '[data-vxs-code-editor] [role="tab"]:has-text("ai-review.ts")' },
+  { do: "wait", selector: "[data-vxs-code-editor] .vector-agent-cursor-label" },
+  // The board has no pointer over its tabs.
+  { do: "hover", selector: '[data-vxs-part="editor-path"]' },
+]
+
 const states: BoardStates = {
   board: "SessionTools",
   viewport: { width: 1520, height: 900 },
@@ -107,6 +113,9 @@ const states: BoardStates = {
   },
   tweaks: {
     view: {
+      docks,
+      docks2,
+      context,
       editor: { scenarioOptions: { status: "busy" }, actions: openEditor },
       terminal: {
         scenarioOptions: { terminals: true },
@@ -117,9 +126,6 @@ const states: BoardStates = {
           { do: "hover", selector: '[data-vxs-part="terminal-body"]' },
         ],
       },
-      docks,
-      docks2,
-      context,
       notfound: { scenario: "session-views", scenarioOptions: { view: "missing" } },
       child: { scenario: "session-views", scenarioOptions: { view: "child" } },
     },
@@ -128,7 +134,7 @@ const states: BoardStates = {
 }
 
 /** What the button check (signature-controls.ts) may find on one side only. */
-export const controls = [
+export const controls: WantedControl[] = [
   {
     problem: "extra",
     role: "button",
@@ -136,6 +142,20 @@ export const controls = [
     state: "view=context",
     reason: "what today's Context tab lists and the board leaves out (the ledger, the token mix, model economics)",
   },
-] as const
+  {
+    problem: "different",
+    role: "button",
+    name: "Send",
+    state: "view=docks",
+    reason: "the suggestion needs text in the box, and with text the button sends while a turn runs, as today",
+  },
+  {
+    problem: "different",
+    role: "button",
+    name: "Send",
+    state: "view=docks2",
+    reason: "the suggestion needs text in the box, and with text the button can send",
+  },
+]
 
 export default states

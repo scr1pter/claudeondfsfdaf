@@ -112,8 +112,10 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
   const steps = () => edit()?.steps ?? []
   // A plan is only edited while it waits. An edit stays open while Vector writes the next version.
   const editing = () => (["ready", "drafting"].includes(plan.view().state) ? edit() : undefined)
+  // While it is being saved the edit stands still: what came after the press would be lost with the closed edit.
   const change = (next: readonly SessionPlan.Step[]) =>
     batch(() => {
+      if (actions.pending()) return
       setEdits(session, "problem", undefined)
       setEdits(session, "steps", [...next])
     })
@@ -183,6 +185,7 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
 
     editing,
     problem: () => edit()?.problem,
+    saving: actions.pending,
     newer: () => !!edit()?.newer,
     start() {
       const held = plan.view().plan
@@ -194,12 +197,14 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
     cancel: close,
     write: (step: string, text: { title?: string; description?: string }) =>
       batch(() => {
+        if (actions.pending()) return
         setEdits(session, "problem", undefined)
         setEdits(session, "steps", (item) => item.id === step, text)
       }),
     move: (from: number, to: number) => change(moveStep(steps(), from, to)),
     remove: (step: string) => change(steps().filter((item) => item.id !== step)),
     add() {
+      if (actions.pending()) return undefined
       if (steps().length >= SessionPlan.LIMITS.steps) {
         setEdits(session, "problem", {
           text: ctx.t("vxs.plan.edit.stepsFull", { count: SessionPlan.LIMITS.steps }),

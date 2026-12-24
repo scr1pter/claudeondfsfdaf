@@ -26,7 +26,10 @@ export default defineSettingsPage({
     },
     { section: "vxs.settings.hands.always", keywords: ["always allow"] },
     { section: "vxs.settings.hands.company", keywords: ["allowed apps", "denied apps", "policy"] },
-    { section: "vxs.settings.hands.blocked", keywords: ["block an app", "unblock"] },
+    {
+      section: "vxs.settings.hands.blocked",
+      keywords: ["built-in blocks", "blocked by default", "your blocked apps", "block an app", "unblock"],
+    },
     {
       section: "vxs.settings.hands.screenshots",
       keywords: ["keep screenshots for", "delete all screenshots", "retention"],

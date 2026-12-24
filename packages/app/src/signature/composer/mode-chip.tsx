@@ -40,10 +40,11 @@ export function ModeChip(props: {
       <VxsMenuContent data-vxs-chips="mode" width={248} label={language.t("vxs.composer.mode.heading")}>
         <VxsMenuRadioGroup value={props.mode.value()} onChange={(value) => props.mode.set(value as ComposerMode)}>
           <VxsMenuHeading data-row="described">{language.t("vxs.composer.mode.heading")}</VxsMenuHeading>
-          <For each={props.mode.options}>
+          <For each={props.mode.options()}>
             {(option) => (
               <ChipMenuRadioItem
                 value={option.id}
+                disabled={option.disabled}
                 data-row="described"
                 icon={<span data-slot="dot" style={{ "--vxs-chip-dot": option.dot }} />}
               >

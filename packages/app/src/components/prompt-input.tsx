@@ -61,6 +61,7 @@ import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { Hands } from "@vectordevai/schema/hands"
+import { findCovers } from "@vectordevai/session-ui/pierre/find-cover"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { supportsImageInput } from "@/utils/task-intelligence"
 import { ACCEPTED_FILE_TYPES, pickAttachmentFiles } from "./prompt-input/files"
@@ -124,6 +125,15 @@ import { SignatureDocuments } from "@/signature/screens/brain/in-session"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
 import { SignatureWhere } from "@/signature/composer/where-chips"
+import { useSearchParams } from "@solidjs/router"
+import { same } from "@/components/prompt-input/submission-state"
+import {
+  cloudDraft,
+  cloudSession,
+  setCloudDraft,
+  setCloudSession,
+  type CloudPlace,
+} from "@/signature/composer/cloud-place"
 import { SignatureZdrCard, zdrNote } from "@/signature/composer/zdr"
 import { AT_ROWS, atOptionID, slashOptionID } from "@/signature/composer/popover"
 import { slashCatalogue } from "@/signature/commands/slash-catalogue"
@@ -191,6 +201,8 @@ export type PromptInputSubmission = {
   abort: (scope?: StopScope) => Promise<void> | void
   /** `alternate`: Alt+Enter flips Steer and Queue for this one message. */
   handleSubmit: (event: Event, options?: { alternate?: boolean }) => Promise<void> | void
+  /** Makes the draft's session with its words in the box, and sends nothing. */
+  openUnsent?: (made: (sessionID: string) => void) => Promise<void>
   /** The first message of a new session is on its way: Send is busy and takes no other. */
   sending?: () => boolean
 }
@@ -286,7 +298,7 @@ export interface PromptInputProps {
   onSubmit?: () => void
   toolbar?: JSX.Element
   /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
-  where?: JSX.Element
+  where?: JSX.Element | ((cloud: CloudPlace) => JSX.Element)
   /** Signature: no where group, for a composer that sits where the host and project are already named. */
   compact?: boolean
   /**
@@ -913,14 +925,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           time: item.commentID ? (byID.get(`${item.path}\n${item.commentID}`)?.time ?? Date.now()) : Date.now(),
           origin: item.commentOrigin,
           preview: item.preview,
+          diff: item.diff,
         } satisfies PromptHistoryComment,
       ]
     })
   }
 
   const applyHistoryComments = (items: PromptHistoryComment[]) => {
+    const noted = items.filter((item) => !item.diff)
     comments.replace(
-      items.map((item) => ({
+      noted.map((item) => ({
         id: item.id,
         file: item.path,
         selection: { ...item.selection },
@@ -934,9 +948,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         path: item.path,
         selection: selectionFromLines(item.selection),
         comment: item.comment,
-        commentID: item.id,
+        commentID: item.diff ? undefined : item.id,
         commentOrigin: item.origin,
         preview: item.preview,
+        diff: item.diff,
       })),
     )
   }
@@ -1243,17 +1258,41 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       local?.policy.enabled === true
         ? offInLocal(local).find((item) => item.source.id === "cloud-computer" && ["off", "never"].includes(item.state))
         : undefined
-    return { computeragent: hands(), cloud: cloud && { text: OFF_STATE[cloud.state], blocked: true } }
+    return { hands: hands(), cloud: cloud && { text: OFF_STATE[cloud.state], blocked: true } }
   })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
-    ? (target?: ComputerSendGate.SetupTarget) =>
+    ? (
+        target?: ComputerSendGate.SetupTarget,
+        options: Pick<NonNullable<Parameters<typeof openComputerSetup>[2]>, "active" | "next"> = {},
+      ) =>
         void openComputerSetup(dialog, computer, {
           target,
           active: () => !computerDisposed,
           onFinished: () => void mentionLookup?.refresh(),
+          ...options,
         })
     : undefined
+
+  let handsPicks = 0
+  /**
+   * After Hands was picked in the new design: opens only what is missing, while the draft stays, or runs `send`. What
+   * setup cannot fix keeps the row's sentence, and the send gate refuses with it.
+   */
+  const afterHands = (send?: () => void) => {
+    const pick = ++handsPicks
+    const target = prompt.capture()
+    const covers = findCovers()
+    // Another session may be open when the answer comes: neither setup nor the message belongs to it.
+    const here = () => !computerDisposed && prompt.capture() === target
+    // Only the newest pick opens setup, and never over what was opened since: it would replace a dialog and its words.
+    const free = () => here() && pick === handsPicks && findCovers().every((cover) => covers.includes(cover))
+    void ComputerSendGate.readiness(computer, { permissions: "consented" }).then((readiness) => {
+      if (!here()) return
+      if (!ComputerSendGate.needsSetup(readiness)) return send?.()
+      if (free()) setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
+    })
+  }
 
   const handleAtSelect = (option: AtOption | undefined) => {
     if (!option) return
@@ -1267,13 +1306,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         end: 0,
         ...(option.type === "app" ? { app: { key: option.key, name: option.name } } : {}),
       })
+      if (signature()) return afterHands()
       // A pill is a hint, never permission. When onboarding can make Hands ready, it opens and the draft stays; what it
       // cannot fix keeps the row's sentence, and the send gate refuses with it.
-      const target = prompt.capture()
-      void mentionLookup?.refresh().then(async (readiness) => {
-        if (!ComputerSendGate.needsSetup(readiness)) return
-        const step = await ComputerSendGate.setupTarget(computer, readiness)
-        if (!computerDisposed && prompt.capture() === target) setupComputer?.(step)
+      void mentionLookup?.refresh().then((readiness) => {
+        if (ComputerSendGate.needsSetup(readiness) && !computerDisposed) setupComputer?.()
       })
       return
     }
@@ -1361,6 +1398,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     key: atKey,
     // App rows and readiness land after the files; they never move a row the user already arrowed or pointed to.
     keepActive: true,
+    limit: AT_ROWS,
     filterKeys: ["display", "search"],
     skipFilter: (item) => item.type === "file" && !item.recent,
     groupBy: (item) => {
@@ -1465,18 +1503,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return true
   }
 
-  let cloudAsked = false
+  const [cloudAsked, setCloudAsked] = createSignal(false)
   /** Runs `open` once zero data retention allows the cloud computer, if this is still the conversation it was asked in. */
   const whenCloudOpen = async (open: () => void) => {
-    if (cloudAsked) return
-    cloudAsked = true
+    if (cloudAsked()) return
+    setCloudAsked(true)
     const target = prompt.capture()
     const here = () => !computerDisposed && prompt.capture() === target
     const again = () => {
       if (here()) void whenCloudOpen(open)
     }
     const shut = (await cloudShut(again)) || (await cloudInLocal(serverSDK(), again))
-    cloudAsked = false
+    setCloudAsked(false)
     if (!shut && here()) open()
   }
 
@@ -1500,37 +1538,110 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     ))
   }
 
-  const openCloud = (text: string, started?: (cut: boolean) => void) => {
+  /** Only a draft that went out whole goes. Its attachments were not part of the job. */
+  const cloudTook = (target: ReturnType<typeof prompt.capture>, own: Prompt, kept: boolean) => {
+    if (kept || !same(target.current(), own)) return
+    target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
+  }
+
+  /** Done once the form is open, or was refused. `text` is read as the form opens. */
+  const openCloud = async (text: () => string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
-    void whenCloudOpen(() => {
+    await whenCloudOpen(() => {
       const held = zdrHeld()
       if (held) return void showZdrRefusal(held, zdrSend())
-      showCloud(text, started)
+      showCloud(text(), started)
     })
   }
 
+  const [search] = useSearchParams<{ draftId?: string }>()
+  /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
+  const cloudPlace: CloudPlace = {
+    shown: () => cloudComputer.shown() && !localMode.guest(),
+    blocked: () => {
+      const note = slashNotes().cloud
+      if (note?.blocked) return note.text
+      const retention = zdr.status()
+      return (retention?.enabled || zdrSticky()) && !retention?.web ? language.t("vxs.commands.cloud.zdr") : undefined
+    },
+    chosen: () => signature() && !props.controls.session.id && cloudDraft(search.draftId),
+    choose: (cloud) => {
+      if (props.controls.session.id) return cloud ? void openCloud(delegationPromptText) : undefined
+      if (search.draftId) setCloudDraft(search.draftId, cloud)
+    },
+  }
+  // Each composer reads the plan anew. One that never answers holds nothing up for good.
+  const [planLate, setPlanLate] = createSignal(false)
+  const planLimit = setTimeout(() => setPlanLate(true), 10_000)
+  onCleanup(() => clearTimeout(planLimit))
+  const planRead = () => cloudComputer.shown() || cloudComputer.settled() || planLate()
+  const cloudGone = () =>
+    cloudPlace.shown() ? false : !!showToast({ title: language.t("vxs.composer.host.cloud.gone"), variant: "error" })
+  // Send of a draft for the cloud computer. It never runs here, whatever is not known or not allowed.
+  const [cloudWaits, setCloudWaits] = createSignal<string>()
+  const sendToCloud = () => {
+    // The job is a task in words; as one, a terminal command would come out as a message.
+    if (store.mode === "shell")
+      return void showToast({ title: language.t("vxs.composer.host.cloud.shell"), variant: "error" })
+    if (!planRead()) return void setCloudWaits(search.draftId)
+    if (cloudGone()) return
+    const note = slashNotes().cloud
+    if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
+    // Asked before the conversation is made, so a refusal leaves no empty one behind.
+    void whenCloudOpen(() => {
+      if (!cloudPlace.chosen() || send.blank()) return
+      void submission.openUnsent?.((sessionID) => setCloudSession(sessionID, true))
+    })
+  }
+  createEffect(() => {
+    const draft = cloudWaits()
+    const left = draft !== search.draftId
+    if (!draft || (!left && cloudPlace.chosen() && !planRead())) return
+    untrack(() => {
+      setCloudWaits(undefined)
+      if (left)
+        return void showToast({
+          title: language.t("prompt.toast.promptSendFailed.title"),
+          description: "You went to another page before it was sent. It is still in its message box.",
+        })
+      if (cloudPlace.chosen() && !send.blank()) sendToCloud()
+    })
+  })
+  // The conversation such a draft made: its words stand in the box, and nothing goes out before Start in the form.
+  const [cloudOpening, setCloudOpening] = createSignal(false)
+  createEffect(() => {
+    const sessionID = props.controls.session.id
+    if (!sessionID || !cloudSession(sessionID) || !planRead() || !prompt.ready()) return
+    // Another conversation's check, or a /cloud, is still running in this composer: this one comes after it.
+    if (cloudOpening() || cloudAsked()) return
+    untrack(async () => {
+      setCloudOpening(true)
+      const target = prompt.capture()
+      const words = { sent: target.current() }
+      if (!cloudGone())
+        await openCloud(
+          () => {
+            words.sent = target.current()
+            return delegationPromptText()
+          },
+          (cut) => cloudTook(target, words.sent, cut),
+        )
+      // Left meanwhile, the form is still to open when the conversation is.
+      if (!computerDisposed && prompt.capture() === target) setCloudSession(sessionID, false)
+      setCloudOpening(false)
+    })
+  })
+
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
   const insertHands = (draft: Prompt, send?: () => void) => {
-    const note = slashNotes().computeragent
+    const note = slashNotes().hands
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
     setDraft(draft)
     restoreFocus()
-    const target = prompt.capture()
     const own = prompt.current()
-    // A send checks the system's permissions too; picking the row never probes them.
-    const check = send ? ComputerSendGate.readiness(computer, { permissions: true }) : mentionLookup?.refresh()
-    void check?.then(async (readiness) => {
-      // Another session is open now: neither setup nor the message belongs to it.
-      if (computerDisposed || prompt.capture() !== target) return
-      if (ComputerSendGate.needsSetup(readiness)) {
-        const step = send ? (readiness.only ?? "setup") : await ComputerSendGate.setupTarget(computer, readiness)
-        if (computerDisposed || prompt.capture() !== target) return
-        return setupComputer?.(step)
-      }
-      // Edited since: that is not the message that was sent.
-      if (prompt.current() === own) send?.()
-    })
+    // Edited since: that is not the message that was sent.
+    afterHands(send && (() => prompt.current() === own && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
@@ -1542,11 +1653,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const target = prompt.capture()
       const own = target.current()
       if (!text) setDraft(rest)
-      return openCloud(text, (cut) => {
-        // Only a draft that went out whole goes. Its attachments were not part of the job.
-        if (cut || !text || target.current() !== own) return
-        target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
-      })
+      return void openCloud(
+        () => text,
+        (cut) => cloudTook(target, own, cut || !text),
+      )
     }
     // A command that takes no words was the whole draft, a title of several words included.
     setDraft(row.text === "stays" ? [...DEFAULT_PROMPT, ...rest.filter((part) => part.type === "image")] : rest)
@@ -1600,7 +1710,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (held) return void showZdrRefusal(held, zdrSend())
     if (sent.kind === "run")
       return runSlash(sent.row, sent.text, sent.text ? () => void sendDraft(event, options) : undefined)
-    if (sent.why === "absent" && sent.trigger === "computeragent")
+    if (sent.why === "absent" && sent.trigger === "hands")
       return void showToast({ title: language.t("computer.availability.desktop", { name: Hands.NAME }) })
     showToast({
       title: language.t(sent.why === "text" ? "vxs.commands.stays.text" : "vxs.commands.stays.absent", {
@@ -1625,7 +1735,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           access.set("plan")
           restoreFocus()
         },
-        openCloud: (text) => openCloud(text ?? delegationPromptText()),
+        openCloud: (text) => void openCloud(() => text ?? delegationPromptText()),
         insertCommand: (trigger) => {
           normal()
           setDraft(releadPrompt(prompt.current(), { lead: `/${trigger} ` }))
@@ -1948,6 +2058,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // learns from it.
   const paste = (event: ClipboardEvent) => {
     rememberPaste(prompt.capture(), event.clipboardData?.getData("text/plain") ?? "")
+    leavePill(editorRef, true)
     return handlePaste(event)
   }
   // A message brought back whole (from history, by Undo, by a fork or from the queue) marks what was pasted into it
@@ -2058,12 +2169,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     accepting,
     toggleAccepting: () => {
       const id = props.controls.session.id
-      if (id) return permission.toggleAutoAccept(id, sdk().directory)
+      if (id) return void permission.toggleAutoAccept(id, sdk().directory)
       const next = !accepting()
       setAcceptOnce(undefined)
       if (permission.isAutoAcceptingDirectory(sdk().directory) !== next)
         permission.toggleAutoAcceptDirectory(sdk().directory)
     },
+    asks: permission.manualAsks,
   })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
@@ -2156,6 +2268,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
       zdr: zdrSend,
+      elsewhere: cloudPlace.chosen,
       unsized: (key) => {
         const model = lacking(key)
         if (!model) return false
@@ -2198,7 +2311,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  const sending = () => waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
+  const sending = () =>
+    waitingFirst() ||
+    !!cloudWaits() ||
+    cloudSession(props.controls.session.id) ||
+    (!!props.keptSettings && !props.needs) ||
+    submission.sending?.() === true
   const chips = {
     controls: () => props.controls,
     shell: () => store.mode === "shell",
@@ -2213,6 +2331,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setDepth: setResearchDepth,
     scope: researchScope,
     setScope: setResearchScope,
+    cloud: cloudPlace.chosen,
   }
   const composerGone = { value: false }
   onCleanup(() => {
@@ -2223,6 +2342,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const needs = props.needs
     if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && waitingFirst()) return event.preventDefault()
+    if (cloudWaits() || cloudSession(props.controls.session.id)) return event.preventDefault()
+    if (!needs && cloudPlace.chosen() && !send.blank()) {
+      event.preventDefault()
+      return sendToCloud()
+    }
     const before = needs || send.blank() ? undefined : props.before?.()
     if (before) {
       event.preventDefault()
@@ -2303,6 +2427,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   })
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    leavePill(editorRef, !event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.key === "Enter"))
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "u") {
       event.preventDefault()
       if (store.mode !== "normal") return
@@ -2753,11 +2878,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     autocomplete="off"
                     onInput={handleInput}
                     onPaste={paste}
+                    onClick={() => leavePill(editorRef)}
                     onCompositionStart={handleCompositionStart}
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
                     onBlur={handleBlur}
-                    onClick={() => leavePill(editorRef)}
                     onKeyDown={handleKeyDown}
                   />
                   {/* Drawn from the attribute, as a field's placeholder is: it is a hint, not text on the page. It goes
@@ -2843,9 +2968,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             terminal={store.mode === "shell"}
             compact={props.compact}
             where={
-              props.where ?? (
-                <SignatureWhere computer={cloudComputer} runOnCloud={() => openCloud(delegationPromptText())} />
-              )
+              typeof props.where === "function"
+                ? props.where(cloudPlace)
+                : (props.where ?? <SignatureWhere cloud={cloudPlace} />)
             }
           />
         </Match>
@@ -2913,6 +3038,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     autocomplete="off"
                     onInput={handleInput}
                     onPaste={paste}
+                    onClick={() => leavePill(editorRef)}
                     onCompositionStart={handleCompositionStart}
                     onCompositionEnd={handleCompositionEnd}
                     onFocus={handleFocus}
@@ -2984,10 +3110,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       <MenuV2.Content>
                         <div class="w-[266px] p-1" role="group" aria-label="Mode">
                           <div class="px-2 pb-1 pt-1 text-[11px] font-medium text-v2-text-text-faint">Mode</div>
-                          {access.options.map((mode) => (
+                          {access.options().map((mode) => (
                             <button
                               type="button"
-                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                              disabled={mode.disabled}
+                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06] disabled:pointer-events-none disabled:opacity-60"
                               onClick={() => {
                                 access.set(mode.id)
                                 setComposerModeMenuOpen(false)
@@ -3181,7 +3308,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => openZdrSettings()}
+                      reader={zdr}
+                      sessionID={props.controls.session.id}
+                      sessionTitle={sessionTitle}
+                      onSettings={() => openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -3353,6 +3483,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   autocomplete="off"
                   onInput={handleInput}
                   onPaste={paste}
+                  onClick={() => leavePill(editorRef)}
                   onCompositionStart={handleCompositionStart}
                   onCompositionEnd={handleCompositionEnd}
                   onFocus={handleFocus}
@@ -3624,7 +3755,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => openZdrSettings()}
+                          reader={zdr}
+                          sessionID={props.controls.session.id}
+                          sessionTitle={sessionTitle}
+                          onSettings={() => openZdrSettings()}
                         />
                       </Show>
                     </Show>

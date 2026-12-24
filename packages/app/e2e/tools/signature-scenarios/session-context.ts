@@ -17,17 +17,24 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
    * reply is long, so the chat is full and does not ask on its own.
    */
   paged?: boolean
-  /** The model is one the person connected themselves, with a price; `unlimited` lists no context size. */
-  own?: "limited" | "unlimited"
+  /**
+   * The model is one the person connected themselves, with a price; `unlimited` lists no context size, `large` has
+   * 1,000,000 tokens, `wide` and `tiered` have 400,000, `tiered` with a higher price past 200,000, and `removed` is no
+   * longer in the list of models.
+   */
+  own?: "limited" | "unlimited" | "large" | "wide" | "tiered" | "removed"
   /** The conversation was compacted this many minutes ago and nothing was sent since; with `status: "busy"` it still is. */
   compacted?: number
-  /** Auto-compact is turned off in the configuration. */
-  manual?: boolean
+  /** With `compacted`: what came after it. A prompt no reply has answered yet, with a reply of 30,000 tokens or none
+   * said, or a command the person ran themselves. */
+  after?: "prompt" | "reply" | "unsized" | "shell"
+  /** The configuration's own word on auto-compact. */
+  compaction?: { auto?: boolean; max_context?: number; reserved?: number }
   /** The session's title. */
   title?: string
   /** The latest request's own system prompt. */
   system?: string
-  /** The latest reply's tokens, in place of the 76,000. */
+  /** The latest reply's tokens, in place of the 76,000. 0: no reply says its size. */
   tokens?: number
 }
 
@@ -105,7 +112,11 @@ function conversation(options: Options) {
       agent: "build",
       path: { cwd: directory, root: directory },
       cost: options.own ? 0.03 : 0,
-      tokens: { input: total - 2_000, output: 200, reasoning: 0, cache: { read: 1_800, write: 0 } },
+      tokens:
+        total === 0
+          ? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+          : { input: total - 2_000, output: 200, reasoning: 0, cache: { read: 1_800, write: 0 } },
+      finish: "stop",
       ...rest,
     },
     parts,
@@ -140,19 +151,50 @@ function conversation(options: Options) {
   })
   if (options.compacted === undefined) return said
   const at = minutes(options.compacted)
+  const running = options.status === "busy" && !options.after
   return [
     ...said,
     {
       ...user(count, [part(count, "compaction", { type: "compaction", auto: false })]),
       info: { ...user(count, []).info, time: { created: at - 9_000 } },
     },
-    assistant(count + 1, [part(count + 1, "text", { type: "text", text: "The evidence check is in place." })], {
-      summary: true,
-      mode: "compaction",
-      agent: "compaction",
-      time: { created: at - 8_000, ...(options.status === "busy" ? {} : { completed: at }) },
-      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    }),
+    assistant(
+      count + 1,
+      [
+        part(count + 1, "text", {
+          type: "text",
+          text: `The evidence check is in place.${options.paged ? "\n\nNothing else changed.".repeat(60) : ""}`,
+        }),
+      ],
+      {
+        summary: true,
+        mode: "compaction",
+        agent: "compaction",
+        time: { created: at - 8_000, ...(running ? {} : { completed: at }) },
+        // The engine writes the size of the request that made the summary on it once it is done.
+        tokens: {
+          input: running ? 0 : 21_000,
+          output: running ? 0 : 900,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+      },
+    ),
+    ...(options.after
+      ? [user(count + 2, [part(count + 2, "text", { type: "text", text: "Go on with the next step." })])]
+      : []),
+    ...(options.after && options.after !== "prompt"
+      ? [
+          assistant(count + 3, [part(count + 3, "text", { type: "text", text: "The next step is done." })], {
+            tokens:
+              options.after === "reply"
+                ? { input: 29_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }
+                : { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            // The engine writes a command's output into a reply that no model finished.
+            ...(options.after === "shell" ? { finish: undefined } : {}),
+          }),
+        ]
+      : []),
   ]
 }
 
@@ -176,7 +218,8 @@ export default function scenario(options: Options = {}): Scenario {
               }
             : {}),
         }
-      : row,
+      : // The engine ends a subagent's title with its kind.
+        { ...row, ...(row.id === "ses_swarm2" ? { title: `${row.title} (@explore subagent)` } : {}) },
   )
   return {
     ...inner,
@@ -192,16 +235,34 @@ export default function scenario(options: Options = {}): Scenario {
                   id: OWN.providerID,
                   name: "OpenRouter",
                   source: "api",
-                  models: {
-                    [OWN.modelID]: {
-                      id: OWN.modelID,
-                      name: OWN.name,
-                      providerID: OWN.providerID,
-                      limit: { context: options.own === "limited" ? 200_000 : 0 },
-                      cost: { input: 1, output: 2, cache: { read: 0.1, write: 0 } },
-                      variants: { low: {}, medium: {}, high: {} },
-                    },
-                  },
+                  models:
+                    options.own === "removed"
+                      ? {}
+                      : {
+                          [OWN.modelID]: {
+                            id: OWN.modelID,
+                            name: OWN.name,
+                            providerID: OWN.providerID,
+                            limit: {
+                              context: {
+                                limited: 200_000,
+                                large: 1_000_000,
+                                wide: 400_000,
+                                tiered: 400_000,
+                                unlimited: 0,
+                              }[options.own],
+                            },
+                            cost: {
+                              input: 1,
+                              output: 2,
+                              cache: { read: 0.1, write: 0 },
+                              ...(options.own === "tiered"
+                                ? { experimentalOver200K: { input: 2, output: 4, cache: { read: 0.2, write: 0 } } }
+                                : {}),
+                            },
+                            variants: { low: {}, medium: {}, high: {} },
+                          },
+                        },
                 },
               ],
               connected: [...provider.connected, OWN.providerID],
@@ -209,6 +270,13 @@ export default function scenario(options: Options = {}): Scenario {
           }
         : {}),
       sessions,
+      // The sidebar announces the subagents' sessions as it knows them.
+      events: () => [
+        ...(inner.mock.events?.() ?? []),
+        ...sessions
+          .filter((row) => row.id === "ses_swarm2")
+          .map((info) => ({ directory, payload: { type: "session.updated", properties: { info } } })),
+      ],
       pageMessages: (sessionID, limit, before) => {
         if (sessionID !== WARN_ID) return inner.mock.pageMessages(sessionID, limit, before)
         if (!options.paged) return { items: said }
@@ -228,9 +296,9 @@ export default function scenario(options: Options = {}): Scenario {
           sessions.filter((row) => !("parentID" in row) && (!wanted || row.directory === wanted)),
         )
       })
-      if (!options.manual) return
+      if (!options.compaction) return
       await page.route(/\/config(?:\?|$)/, (route) =>
-        data(route) ? json(route, { compaction: { auto: false } }) : route.fallback(),
+        data(route) ? json(route, { compaction: options.compaction }) : route.fallback(),
       )
     },
   }
