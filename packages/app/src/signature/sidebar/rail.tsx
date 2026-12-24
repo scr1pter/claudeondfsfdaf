@@ -85,7 +85,7 @@ export function SidebarRail(props: { tree: Tree }) {
           <SearchGlyph />
         </button>
         <Show when={tree.live.show()}>
-          <RailLive tree={tree} onReview={() => ctx.bridge.open.vectorscope()} />
+          <RailLive tree={tree} />
         </Show>
         <button
           type="button"

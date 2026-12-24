@@ -6,6 +6,7 @@ import { createFakeComputer } from "@/features/computer/fake-platform"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { ServerScope } from "@/utils/server-scope"
 import { isLocalSessionNotFoundError, sessionNotFoundError } from "@/utils/server-errors"
+import { stopWaits } from "@/utils/stop-signal"
 import { enqueue, pause, resume, type FollowupItem, type PauseReason } from "./followup-model"
 import type { DrainEnv, FollowupDrain } from "./followup-queue"
 import { createFollowupStore, KEEP, memoryBackend, type FollowupLocks, type FollowupStore } from "./followup-store"
@@ -195,7 +196,7 @@ function engine(
       optimisticBusy: true,
     })
   // What the app's drainer sends with: `sendQueued`, which reads the session's status itself.
-  const sendQueued = (item: FollowupItem, messageID: string, scope = ServerScope.local) =>
+  const sendQueued = (item: FollowupItem, messageID: string, scope = ServerScope.local, stop?: AbortSignal) =>
     queue.sendQueued({
       client: client as unknown as SendInput["client"],
       scope,
@@ -204,6 +205,7 @@ function engine(
       serverSync: serverSync as unknown as SendInput["serverSync"],
       item,
       messageID,
+      stop,
       t: (key) => key,
       settle: async () => {
         state.told++
@@ -480,7 +482,7 @@ describe("follow-up drainer", () => {
       store,
       showing: new Set([SESSION]),
       env: fakeEnv({
-        send: async (entry, id, running) =>
+        send: async (entry, id, _stop, running) =>
           (await new Promise<boolean>((resolve) => asked.push(resolve))) &&
           (await running()) &&
           (await fake.send(entry, id)),
@@ -506,6 +508,51 @@ describe("follow-up drainer", () => {
     expect(await resumed).toBe("sent")
     expect(fake.prompts).toHaveLength(1)
   })
+
+  for (const [when, busy] of [
+    ["its session is loaded", true],
+    ["the engine is asked for the last time", true],
+    ["the engine is asked for the last time", false],
+  ] as const)
+    test(`a ${busy ? "steered" : "drained"} message does not go once its session is stopped while ${when}`, async () => {
+      const store = createFollowupStore({ backend: memoryBackend() })
+      const fake = engine()
+      const gate = Promise.withResolvers<void>()
+      const reached = Promise.withResolvers<void>()
+      const wait = (at: string) => {
+        if (at !== when) return Promise.resolve()
+        reached.resolve()
+        return gate.promise
+      }
+      if (busy) fake.statuses[SESSION] = "busy"
+      const { drain } = drainer({
+        store,
+        showing: new Set([SESSION]),
+        env: fakeEnv({
+          sync: () => wait("its session is loaded"),
+          send: async (entry, id, stop) => {
+            await wait("the engine is asked for the last time")
+            return fake.sendQueued(entry, id, ServerScope.local, stop)
+          },
+        }),
+      })
+      await add(store, queue.queuedItem(draft("ship it"), "item_1"))
+      const sending = busy ? drain.send(SESSION, "item_1") : drain.attempt(SESSION).then((result) => result === "sent")
+      await reached.promise
+      stopWaits(SESSION)
+      const paused = store.update(SERVER, SESSION, (current) => pause(current, "aborted", 2) ?? KEEP)
+      gate.resolve()
+      await paused
+      expect(await sending).toBe(false)
+      expect(fake.prompts).toEqual([])
+      const left = await store.read(SERVER, SESSION)
+      expect(left?.paused).toEqual({ reason: "aborted", at: 2 })
+      expect(left?.items.map((item) => [item.id, item.claim])).toEqual([["item_1", undefined]])
+      expect(fake.statuses[SESSION] ?? "idle").toBe(busy ? "busy" : "idle")
+      // Send now sends it all the same.
+      expect(await drain.send(SESSION, "item_1")).toBe(true)
+      expect(fake.prompts).toHaveLength(1)
+    })
 
   test("a queued /review waits for the commands to load and is sent as a command", async () => {
     const store = createFollowupStore({ backend: memoryBackend() })

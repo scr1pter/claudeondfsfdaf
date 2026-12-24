@@ -7,6 +7,11 @@ export const conversation = {
   "vxs.chatPlace.unsent.changed":
     "The message or its approval mode changed while its conversation was loading. Send it again.",
   "vxs.chatPlace.unsent.left": "Its conversation was still loading. It is still in its message box.",
+  "vxs.chatPlace.unsent.research": "This conversation runs Deep research. Send it again to start one.",
+  "vxs.unsent.files.left": "A file with it was still being added. It is still in its message box.",
+  "vxs.unsent.files.changed": "The message or its approval mode changed while a file was being added. Send it again.",
+  "vxs.unsent.files.failed": "A file with it could not be added. It is still in the message box.",
+  "vxs.unsent.before": "The message before it is still being sent. Send this one after it.",
   "vxs.work.waiting": "Waiting for {{model}} on this computer: it answers another request first",
   "vxs.work.waiting.host": "Waiting for {{model}} on {{host}}: it answers another request first",
   "vxs.work.editing": "Editing {{target}}",

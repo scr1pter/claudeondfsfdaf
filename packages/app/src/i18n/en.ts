@@ -349,9 +349,6 @@ export const dict = {
     "This engine is older than 1.99.100, so a message you send while Vector works is sent when the turn ends. Update the engine to steer the running turn instead.",
   "prompt.toast.pasteUnsupported.title": "Unsupported attachment",
   "prompt.toast.pasteUnsupported.description": "Only images, PDFs, or text files can be attached here.",
-  "prompt.toast.filesComing.title": "Your message was not sent",
-  "prompt.toast.filesComing.missing": "A file could not be added to it. It is still in its message box.",
-  "prompt.toast.filesComing.held": "A file was still being added to it. It is still in its message box.",
   "prompt.toast.modelAgentRequired.title": "Select an agent and model",
   "prompt.toast.modelAgentRequired.description": "Choose an agent and model before sending a prompt.",
   "prompt.zdr.waiting":
