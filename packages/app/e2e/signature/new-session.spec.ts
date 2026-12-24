@@ -1469,6 +1469,48 @@ for (const on of [true, false]) {
   })
 }
 
+test("a terminal command typed but not sent is still one after a visit to another session", async ({ page }) => {
+  await page.setViewportSize({ width: 1360, height: 860 })
+  const setup = base()
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+  const ran: string[] = []
+  await page.route(/\/session\/[^/]+\/(?:shell|prompt_async)(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const url = new URL(route.request().url())
+    const body = route.request().postData() ?? ""
+    ran.push(`${url.pathname.split("/").at(-1)} ${["npm publish", "Say hello"].find((words) => body.includes(words))}`)
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
+  })
+  const row = (title: string) => page.locator("[data-vxs-sidebar]").getByText(title, { exact: true }).first()
+  const first = page.url()
+  await box.click()
+  await page.keyboard.type("!npm publish")
+  await expect(box).toHaveText("npm publish")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByText(/^Show \d+ more$/)
+    .first()
+    .click()
+  await row("Shorten Windows installer progress copy").click()
+  await expect(page).not.toHaveURL(first)
+  // The other session's box is a message box.
+  await expect(box).toHaveText("")
+  await box.click()
+  await page.keyboard.type("Say hello")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => ran).toEqual(["prompt_async Say hello"])
+  await page.goBack()
+  await expect(page).toHaveURL(first)
+  await expect(box).toHaveText("npm publish")
+  await box.click()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => ran).toEqual(["prompt_async Say hello", "shell npm publish"])
+})
+
 test("a message waiting for its models is sent once after switching session and back", async ({ page }) => {
   const held = Promise.withResolvers<void>()
   const prompts: string[] = []

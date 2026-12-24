@@ -832,8 +832,11 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
-/** Whether what is typed into this box now goes to the terminal. */
-export const terminalBox = (box: object) => !!shown.get(box)?.some((mode) => mode() === "shell")
+/** Boxes that were left with a terminal command in them. A box itself does not say what its words are. */
+export const leftTerminals = new WeakSet<object>()
+/** Whether what is typed into this box goes to the terminal. */
+export const terminalBox = (box: object) =>
+  leftTerminals.has(box) || !!shown.get(box)?.some((mode) => mode() === "shell")
 // Boxes still shown after their first message went out, with what gives their session the words written there since.
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()

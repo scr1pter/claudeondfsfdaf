@@ -76,6 +76,7 @@ import {
 import {
   createPromptSubmit,
   isCommand,
+  leftTerminals,
   pastedIn,
   queues,
   rememberPaste,
@@ -2311,6 +2312,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setScope: setResearchScope,
     cloud: cloudPlace.chosen,
   }
+  // Signature: each session's box keeps being a terminal or a message box. This composer can stay while the page goes
+  // from one to another; it comes after the submission, whose hand-over still asks what the box was.
+  createEffect<object | undefined>((before) => {
+    if (!signature()) return undefined
+    const box = prompt.capture()
+    const terminal = leftTerminals.delete(box)
+    if (terminal || (before && before !== box)) setStore("mode", terminal ? "shell" : "normal")
+    onCleanup(() => {
+      if (store.mode === "shell" && box.dirty()) leftTerminals.add(box)
+    })
+    return box
+  })
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
