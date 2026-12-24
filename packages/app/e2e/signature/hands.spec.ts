@@ -321,6 +321,34 @@ test("a stopped run says so and how long it took", async ({ page }) => {
   await expect(run(page).getByRole("button", { name: /^Vector Hands/ })).toHaveText(/Vector Hands\s*Stopped\s*1m 48s/)
 })
 
+test("the header says Paused while this conversation's run waits for the person", async ({ page }) => {
+  await open(page, { status: "busy", run: "screen" })
+  const status = page.locator('[data-vxs-part="header-status"]')
+  await expect(status).toHaveText("Agent working")
+  await pushState(page, computerState("paused"))
+  await expect(status).toHaveText("Paused")
+  await pushState(page, { ...computerState("paused"), phase: "handoff", pause: undefined })
+  await expect(status).toHaveText("Paused")
+  // Another conversation's pause is not this one's.
+  const other = computerState("paused")
+  await pushState(page, { ...other, holder: { ...other.holder!, sessionID: "ses_other" as never } })
+  await expect(status).toHaveText("Agent working")
+})
+
+test("the header says Stopped after a stopped run, with no dot, until the person writes again", async ({ page }) => {
+  await open(page, { run: "stopped" })
+  const status = page.locator('[data-vxs-part="header-status"]')
+  await expect(status).toHaveText("Stopped")
+  await expect(status.locator('[data-vxs-part="header-status-dot"]')).toHaveCount(0)
+  // The desktop forgets the run; the conversation does not.
+  await pushState(page, { ...computerState("stopped"), phase: "ready", holder: undefined })
+  await expect(status).toHaveText("Stopped")
+  await editor(page).click()
+  await page.keyboard.type("thanks")
+  await page.keyboard.press("Enter")
+  await expect(status).not.toHaveText("Stopped")
+})
+
 for (const way of ["mouse", "keyboard"] as const)
   test(`a step the model could not see offers to choose another model, by ${way}`, async ({ page }) => {
     await open(page, { status: "busy", run: "screen", blind: true })
