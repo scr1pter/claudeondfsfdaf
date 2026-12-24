@@ -1575,6 +1575,18 @@ test("the suggested model is taken with Use, and says what it rests on", async (
   await expect(page.locator('[data-component="vxs-chip-row"]')).toContainText(TRIED.name)
 })
 
+for (const on of [true, false]) {
+  test(`flag ${on ? "on" : "off"}: a suggested free model that may train on prompts says so before Use`, async ({
+    page,
+  }) => {
+    const app = await open(page, { header: true, tried: "may-train" }, { on })
+    await app.editor.click()
+    await page.keyboard.type("Fix the crash on start")
+    const use = page.getByRole("button", { name: "Use", exact: true })
+    await expect(use.locator("..")).toContainText("May train on your prompts")
+  })
+}
+
 test("the run that stopped at its step limit goes on with a new one", async ({ page }) => {
   const app = await open(page, { header: true, budget: true })
   const card = page.locator("[data-budget-stop]")

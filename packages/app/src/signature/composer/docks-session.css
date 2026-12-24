@@ -762,6 +762,11 @@ html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="text"]
 html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="choice"] {
   color: var(--vxs-text);
 }
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-slot="caution"] {
+  flex: none;
+  white-space: nowrap;
+  color: var(--vxs-needs);
+}
 /* 20 px to look at, 24 px to hit. */
 html[data-shell="signature"] [data-vxs-composer="suggestion"] > button {
   position: relative;

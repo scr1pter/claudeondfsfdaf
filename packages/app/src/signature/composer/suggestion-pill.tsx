@@ -3,7 +3,7 @@
 // "Not now" remembers is components/prompt-input.tsx, as in the old shell; these only draw. Their look is in
 // docks-session.css.
 
-import type { JSX } from "solid-js"
+import { Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { modelVariantLabel } from "@/context/model-variant"
 import type { TaskCategory } from "@/features/economics/economics-types"
@@ -15,6 +15,8 @@ function Pill(props: {
   /** The whole sentence, for a window too narrow to show it, and what it rests on. */
   title: string
   action: string
+  /** What must be known before the action, in the yellow of the model picker's label. */
+  caution?: string
   onUse: () => void
   onDismiss: () => void
   children: JSX.Element
@@ -38,6 +40,7 @@ function Pill(props: {
       <span data-slot="text" title={props.title}>
         {props.children}
       </span>
+      <Show when={props.caution}>{(caution) => <span data-slot="caution">{caution()}</span>}</Show>
       <button type="button" data-action="suggestion-use" onClick={() => props.onUse()}>
         {props.action}
       </button>
@@ -82,6 +85,8 @@ export function SignatureModelPill(props: {
   model: string
   variant: string
   evidence: string
+  /** The label of a free model that may train on prompts. */
+  training?: string
   onUse: () => void
   onDismiss: () => void
 }) {
@@ -95,6 +100,7 @@ export function SignatureModelPill(props: {
       kind="model"
       title={`${lead()} ${choice()}. ${props.evidence}`}
       action={language.t("vxs.composer.suggestion.model.use")}
+      caution={props.training}
       onUse={props.onUse}
       onDismiss={props.onDismiss}
       glyph={<path d="M12 4l1.9 5.1L19 11l-5.1 1.9L12 18l-1.9-5.1L5 11l5.1-1.9z" />}

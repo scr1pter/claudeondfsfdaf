@@ -32,7 +32,7 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   /** The agent's todo list, the first `done` of its five finished. */
   todos?: { done: number }
   /** Three finished bug fixes with one model: what the model suggestion over the box rests on. */
-  tried?: boolean
+  tried?: boolean | "may-train"
 }
 
 type Message = { info: { id: string; role?: string } & Record<string, unknown>; parts: unknown[] }
@@ -159,6 +159,9 @@ export default function scenario(options: Options = {}): Scenario {
                       limit: { context: 200_000 },
                       cost: { input: 1, output: 2 },
                       variants: { low: {}, medium: {}, high: {} },
+                      ...(options.tried === "may-train"
+                        ? { freeModel: { source: "openrouter", dataPolicy: "may-train" } }
+                        : {}),
                     },
                   },
                 },

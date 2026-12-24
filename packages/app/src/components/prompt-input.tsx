@@ -766,6 +766,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const modelRecommendation = createMemo(() =>
     recommendModel(economicsOutcomes() ?? [], taskCategory(), 3, recommendationModels()),
   )
+  const recommendedModel = () => {
+    const rec = modelRecommendation()
+    return props.controls.model.selection
+      .list()
+      .find((model) => model.provider.id === rec?.provider && model.id === rec?.model)
+  }
+  const recommendedTraining = () => {
+    const model = recommendedModel()
+    return model && freeModelTrainingLabel(model)
+  }
   const [recommendationDismissedFor, setRecommendationDismissedFor] = createSignal("")
   const recommendationDiffersFromCurrent = createMemo(() => {
     const rec = modelRecommendation()
@@ -2828,11 +2838,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         {(rec) => (
           <SignatureModelPill
             category={taskCategory()}
-            model={
-              props.controls.model.selection
-                .list()
-                .find((model) => model.provider.id === rec().provider && model.id === rec().model)?.name ?? rec().model
-            }
+            model={recommendedModel()?.name ?? rec().model}
+            training={recommendedTraining()}
             variant={rec().variant}
             evidence={`${rec().evidence[0]} · ${rec().pricedSamples}/${rec().sampleSize} priced`}
             onUse={useRecommendedModel}
@@ -2875,6 +2882,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             effort — {modelRecommendation()?.evidence[0]} · {modelRecommendation()?.pricedSamples}/
             {modelRecommendation()?.sampleSize} priced
           </span>
+          <Show when={recommendedTraining()}>
+            {(label) => <span class="shrink-0 text-[color:var(--vx-amber)]">{label()}</span>}
+          </Show>
           <button
             type="button"
             class="shrink-0 rounded-full bg-[#9374ec] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110"
