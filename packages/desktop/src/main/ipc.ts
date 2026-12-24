@@ -18,7 +18,14 @@ import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
-import type { BrowserAgentBounds, BrowserAgentInput, BrowserStepPill, FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
+import type {
+  BrowserAgentBounds,
+  BrowserAgentInput,
+  BrowserStepPill,
+  FatalRendererError,
+  ServerReadyData,
+  TitlebarTheme,
+} from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
@@ -210,7 +217,9 @@ import {
   runParallelWorkspace,
   setParallelWorkspaceRuntimeModel,
   stopParallelWorkspace,
+  useWorkspaceEngine,
   type CreateParallelWorkspaceInput,
+  type ExpectedMerge,
 } from "./parallel-workspaces"
 import {
   createSwarmRun,
@@ -308,6 +317,7 @@ export function registerIpcHandlers(deps: Deps) {
   initializeVectorAccount(deps.awaitInitialization)
   // Pull requests, reviews and commits Vector makes are checked against the owner's memory by the engine first.
   usePostingEngine(deps.awaitInitialization)
+  useWorkspaceEngine(deps.awaitInitialization)
   app.once("will-quit", initTaskRelay(deps.awaitInitialization))
   handle("vector-account-status", () => vectorAccount.status())
   handle("vector-account-start", () => vectorAccount.start())
@@ -682,19 +692,24 @@ export function registerIpcHandlers(deps: Deps) {
   handle("parallel-workspaces-stop", (_event: IpcMainInvokeEvent, id: string) => stopParallelWorkspace(id))
   handle(
     "parallel-workspaces-merge",
-    (_event: IpcMainInvokeEvent, id: string, force?: boolean, commit?: { message: string }) =>
-      mergeParallelWorkspace(id, Boolean(force), commit),
+    (_event: IpcMainInvokeEvent, id: string, force?: boolean, commit?: { message: string }, expected?: ExpectedMerge) =>
+      mergeParallelWorkspace(id, Boolean(force), commit, expected),
   )
   handle("parallel-workspaces-main-diff", (_event: IpcMainInvokeEvent, sourcePath: string) =>
     mainWorkingTreeDiff(sourcePath),
   )
-  handle("parallel-workspaces-pull-request", (_event: IpcMainInvokeEvent, id: string) =>
-    openParallelWorkspacePullRequest(id),
+  handle("parallel-workspaces-pull-request", (_event: IpcMainInvokeEvent, id: string, expected?: ExpectedMerge) =>
+    openParallelWorkspacePullRequest(id, expected),
   )
   handle(
     "parallel-workspaces-merge-selection",
-    (_event: IpcMainInvokeEvent, id: string, selection: { hunkIds?: string[]; files?: string[] }, force?: boolean) =>
-      mergeParallelWorkspaceSelection(id, selection, Boolean(force)),
+    (
+      _event: IpcMainInvokeEvent,
+      id: string,
+      selection: { hunkIds?: string[]; files?: string[] },
+      force?: boolean,
+      expected?: ExpectedMerge,
+    ) => mergeParallelWorkspaceSelection(id, selection, Boolean(force), expected),
   )
   handle("parallel-workspaces-discard", (_event: IpcMainInvokeEvent, id: string) => discardParallelWorkspace(id))
   handle("parallel-workspaces-remove", (_event: IpcMainInvokeEvent, id: string) => removeParallelWorkspaceRecord(id))
@@ -710,13 +725,20 @@ export function registerIpcHandlers(deps: Deps) {
     return resumeSwarmRun(id, engine)
   })
   handle("swarm-runs-stop", (_event: IpcMainInvokeEvent, id: string) => stopSwarmRun(id))
-  handle("swarm-runs-merge", (_event: IpcMainInvokeEvent, id: string, force?: boolean) =>
-    mergeSwarmRun(id, Boolean(force)),
+  handle(
+    "swarm-runs-merge",
+    (_event: IpcMainInvokeEvent, id: string, force?: boolean, expected?: { branch?: string }) =>
+      mergeSwarmRun(id, Boolean(force), expected),
   )
   handle(
     "swarm-runs-merge-selection",
-    (_event: IpcMainInvokeEvent, id: string, selection: { hunkIds?: string[]; files?: string[] }, force?: boolean) =>
-      mergeSwarmRunSelection(id, selection, Boolean(force)),
+    (
+      _event: IpcMainInvokeEvent,
+      id: string,
+      selection: { hunkIds?: string[]; files?: string[] },
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => mergeSwarmRunSelection(id, selection, Boolean(force), expected),
   )
   handle("swarm-runs-discard", (_event: IpcMainInvokeEvent, id: string) => discardSwarmRun(id))
   initScheduledAgents(() => deps.awaitInitialization())

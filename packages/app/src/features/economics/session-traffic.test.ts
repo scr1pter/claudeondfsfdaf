@@ -84,6 +84,7 @@ function directoryState() {
     path: { state: "", config: "", worktree: directory, directory, home: "/home" },
     session: [],
     sessionTotal: 0,
+    sessionCount: 0,
     session_status: {},
     session_working(id: string) {
       return this.session_status[id]?.type !== "idle"

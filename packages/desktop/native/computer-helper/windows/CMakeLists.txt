@@ -144,5 +144,17 @@ foreach(TARGET IN LISTS VECTOR_COMPUTER_TARGETS)
   endif()
 endforeach()
 
+# Almost every source of these two targets reads the same Windows, C++/WinRT and standard headers, which cost far more
+# to parse than the source itself, so each target reads them once. <unknwn.h> stays before the first WinRT header:
+# C++/WinRT supports classic COM interfaces only when it has seen IUnknown. The one-file targets gain nothing and have
+# none. Only system headers belong here.
+set(VECTOR_COMPUTER_SHARED_HEADERS
+  <windows.h> <unknwn.h>
+  <winrt/Windows.Foundation.h> <winrt/Windows.Foundation.Collections.h> <winrt/Windows.Data.Json.h>
+  <algorithm> <array> <atomic> <chrono> <condition_variable> <functional> <map> <memory> <mutex> <optional> <set>
+  <span> <stdexcept> <string> <string_view> <thread> <utility> <vector>)
+target_precompile_headers(computer-core PRIVATE ${VECTOR_COMPUTER_SHARED_HEADERS})
+target_precompile_headers(vector-computer-tests PRIVATE ${VECTOR_COMPUTER_SHARED_HEADERS})
+
 enable_testing()
 add_test(NAME computer-helper-unit COMMAND vector-computer-tests)

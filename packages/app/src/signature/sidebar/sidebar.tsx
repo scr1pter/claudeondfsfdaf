@@ -11,12 +11,14 @@ import { SidebarRail } from "./rail"
 import { SidebarResizeHandle } from "./resize-handle"
 import { SidebarTop } from "./top"
 import { SidebarTree } from "./tree"
+import { useCatchUp } from "./tree/catch-up"
 import { followFocus } from "./tree/focus"
 import { useTree } from "./tree/use-tree"
 
 export function SignatureSidebar() {
   const sidebar = useShellSidebar()
   const language = useLanguage()
+  useCatchUp()
   // Read once and for as long as the sidebar is there: the rail and back would start it from nothing.
   const cloud = useCloudHost()
 

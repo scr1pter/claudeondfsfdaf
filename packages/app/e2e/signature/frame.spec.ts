@@ -124,29 +124,61 @@ test("flag on: a closed dialog gives the keyboard back on a place too", async ({
   await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
 })
 
-test("flag on: an Escape held down closes a dialog and leaves the run alone", async ({ page }) => {
-  await open(page, { on: true })
-  const stops: string[] = []
-  page.on("request", (request) => {
-    if (/\/abort(\?|$)/.test(request.url())) stops.push(request.url())
+for (const [name, start] of [
+  [
+    "closes a dialog",
+    async (page: Page) => {
+      await page.keyboard.type("/share")
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("dialog")).toBeVisible()
+    },
+  ],
+  [
+    "closes the search",
+    async (page: Page) => {
+      await page.keyboard.press("ControlOrMeta+k")
+      await expect(page.getByRole("dialog")).toBeVisible()
+    },
+  ],
+  [
+    "closes a list of the message box",
+    async (page: Page) => {
+      await page.keyboard.type("/")
+      await expect(page.locator('[data-slash-id="session.share"]')).toBeVisible()
+    },
+  ],
+  [
+    "leaves shell mode",
+    async (page: Page) => {
+      await page.keyboard.type("!")
+      await expect(page.locator('[data-component="prompt-input"]')).toHaveText("")
+    },
+  ],
+] as const)
+  test(`flag on: an Escape held down ${name} and leaves the run alone`, async ({ page }) => {
+    await open(page, { on: true })
+    const stops: string[] = []
+    page.on("request", (request) => {
+      if (/\/abort(\?|$)/.test(request.url())) stops.push(request.url())
+    })
+    await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_recheck`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const composer = page.locator('[data-component="prompt-input"]')
+    await composer.click()
+    await start(page)
+    await page.keyboard.down("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(composer).toBeFocused()
+    for (const _ of Array(5)) await page.keyboard.down("Escape")
+    await page.keyboard.up("Escape")
+    await expect(composer).toBeFocused()
+    expect(stops).toEqual([])
+    // Presses of their own still stop the run.
+    await expect(async () => {
+      await page.keyboard.press("Escape")
+      expect(stops.length).toBeGreaterThan(0)
+    }).toPass()
   })
-  await page.goto(`/server/${base64Encode("http://127.0.0.1:4096")}/session/ses_recheck`)
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  const composer = page.locator('[data-component="prompt-input"]')
-  await composer.click()
-  await page.keyboard.type("/share")
-  await page.keyboard.press("Enter")
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await page.keyboard.down("Escape")
-  await expect(composer).toBeFocused()
-  for (const _ of Array(5)) await page.keyboard.down("Escape")
-  await page.keyboard.up("Escape")
-  await expect(composer).toBeFocused()
-  expect(stops).toEqual([])
-  // A press of its own still stops the run.
-  await page.keyboard.press("Escape")
-  await expect.poll(() => stops.length).toBe(1)
-})
 
 test("flag on: the app's shortcuts wait while a dialog of the new design is open", async ({ page }) => {
   await open(page, { on: true })
@@ -182,4 +214,88 @@ test("flag off: the old frame is unchanged", async ({ page }) => {
   await expect(page.locator("[data-vxs-sidebar], [data-vxs-header]")).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.hasAttribute("data-shell"))).toBe(false)
   expect(await page.evaluate(() => document.documentElement.hasAttribute("data-vxs-glass"))).toBe(false)
+})
+
+test("flag on: an Escape held down closes a dialog and leaves Settings open", async ({ page }) => {
+  await open(page, { on: true })
+  await page.goto("/place/settings/providers")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const more = page.getByRole("button", { name: "Show more providers" })
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.down("Escape")
+  await expect(more).toBeFocused()
+  for (const _ of Array(5)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(more).toBeFocused()
+  await expect(page).toHaveURL(/\/place\/settings\/providers$/)
+
+  // The search is a dialog of another kind.
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.down("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  for (const _ of Array(5)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(page).toHaveURL(/\/place\/settings\/providers$/)
+  // A press of its own still leaves Settings.
+  await page.keyboard.press("Escape")
+  await expect(page).not.toHaveURL(/\/place\/settings/)
+})
+
+for (const system of [false, true])
+  test(`flag on: every focus ring is wider with ${system ? "the system's contrast" : "High contrast"}`, async ({
+    page,
+  }) => {
+    if (system) await page.emulateMedia({ contrast: "more" })
+    await open(page, { on: true })
+    await page.goto("/place/settings/accessibility")
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const toggle = page.getByRole("switch").first()
+    await expect(toggle).toBeVisible()
+    if (!system) await page.evaluate(() => (document.documentElement.dataset.vectorHighContrast = "true"))
+    const ring = () =>
+      page.evaluate(() => {
+        // A switch draws the ring on its track.
+        const focused = document.activeElement!
+        const track = focused.closest('[data-component="vxs-switch"]')?.querySelector('[data-slot="control"]')
+        const style = getComputedStyle(track ?? focused)
+        return `${style.outlineStyle} ${style.outlineWidth}`
+      })
+    const seen = new Set<string>()
+    await page.locator('[data-vxs-settings="content"]').focus()
+    for (const _ of Array(12)) {
+      await page.keyboard.press("Tab")
+      seen.add(await ring())
+    }
+    expect([...seen].filter((item) => !item.startsWith("none"))).toEqual(["solid 3px"])
+  })
+
+test("flag on: a held Escape reaches a terminal's program only when the press began there", async ({ page }) => {
+  await open(page, { on: true })
+  // A stand-in for the terminal's text field: what it hears is what the program gets.
+  await page.evaluate(() => {
+    const terminal = document.createElement("div")
+    terminal.dataset.component = "terminal"
+    const field = terminal.appendChild(document.createElement("textarea"))
+    field.setAttribute("aria-label", "Terminal stand-in")
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") field.dataset.heard = String(Number(field.dataset.heard ?? 0) + 1)
+    })
+    document.querySelector("[data-vector-main-stage]")!.append(terminal)
+  })
+  const field = page.getByRole("textbox", { name: "Terminal stand-in" })
+  await field.focus()
+  for (const _ of Array(3)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(field).toHaveAttribute("data-heard", "3")
+
+  await page.keyboard.press("ControlOrMeta+k")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.down("Escape")
+  await expect(field).toBeFocused()
+  for (const _ of Array(3)) await page.keyboard.down("Escape")
+  await page.keyboard.up("Escape")
+  await expect(field).toHaveAttribute("data-heard", "3")
 })

@@ -86,6 +86,8 @@ function NotificationsPage() {
   onCleanup(platform.remote?.onChange((status) => mutate(status)) ?? (() => {}))
   const paired = () => (remote.latest?.phones.length ?? 0) > 0
   const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))
+  // Without the other end's time: from and until the same time is no range.
+  const timesBut = (other: string) => times.filter((time) => time.value !== other)
   return (
     <SettingsPage
       eyebrow={ctx.t("vxs.settings.notifications.eyebrow")}
@@ -176,7 +178,7 @@ function NotificationsPage() {
                     {(row) => (
                       <SettingsSelect
                         {...row}
-                        options={times}
+                        options={timesBut(hours().end)}
                         menuWidth={160}
                         value={hours().start}
                         onChange={(start) => settings.notifications.setQuietHours({ ...hours(), start })}
@@ -187,7 +189,7 @@ function NotificationsPage() {
                     {(row) => (
                       <SettingsSelect
                         {...row}
-                        options={times}
+                        options={timesBut(hours().start)}
                         menuWidth={160}
                         value={hours().end}
                         onChange={(end) => settings.notifications.setQuietHours({ ...hours(), end })}

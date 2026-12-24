@@ -428,7 +428,7 @@ function createServerNotificationState(input: {
         session: sessionID ?? "global",
         error,
       })
-      const href = sessionID ? `/${base64Encode(directory)}/session/${sessionID}` : `/${base64Encode(directory)}`
+      const href = `/${base64Encode(directory)}/session${sessionID ? `/${sessionID}` : ""}`
       if (
         // The main window tells it: the browser's own copies stand over the page or the chat.
         !platform.surface &&

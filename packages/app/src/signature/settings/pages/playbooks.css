@@ -168,3 +168,8 @@ html[data-shell="signature"] [data-vxs-playbooks] [data-part="error"] {
 html[data-shell="signature"] [data-vxs-playbooks] [data-component="vxs-button"][data-kind="ghost"][data-size="24"] {
   padding: 0 8px;
 }
+
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="limits"] > [data-part="line"] {
+  padding: 12px 0 0;
+  text-align: right;
+}

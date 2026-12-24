@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test"
 import { signature } from "../i18n"
 import type { VxsKey } from "../registry/common"
-import { defineSettingsPage } from "../registry/settings-pages"
+import { defineSettingsPage, type SettingsSearchEntry } from "../registry/settings-pages"
 import {
   filterSettingsRows,
   parseSettingsRest,
@@ -16,7 +16,7 @@ import {
 } from "./search-index"
 
 const t = (key: VxsKey) => signature[key]
-const page = (id: Parameters<typeof settingsEntry>[0], search: { section: VxsKey; keywords: string[] }[] = []) =>
+const page = (id: Parameters<typeof settingsEntry>[0], search: SettingsSearchEntry[] = []) =>
   defineSettingsPage({ ...settingsEntry(id), component: () => null, search })
 const every = settingsRows([], () => true)
 const ids = (query: string, pages: Parameters<typeof filterSettingsRows>[1] = []) =>
@@ -115,6 +115,8 @@ describe("settings search", () => {
     const section = "vxs.settings.search" as const
     expect(ids("zebra", [page("about", [{ section, keywords: ["zebra"] }])])).toEqual(["about"])
     expect(ids("zebra", [page("playbooks", [{ section, keywords: ["zebra"] }])])).toEqual(["subagents"])
+    const row = "vxs.settings.general.routing" as const
+    expect(ids("automatic", [page("about", [{ section, row, keywords: [] }])])).toEqual(["about"])
   })
 })
 

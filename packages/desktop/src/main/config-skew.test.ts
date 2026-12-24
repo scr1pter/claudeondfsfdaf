@@ -36,7 +36,7 @@ function parse(file: string) {
   return ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true)
 }
 
-function keys(object: ts.ObjectLiteralExpression) {
+function keys(object: ts.ObjectLiteralExpression, source?: ts.SourceFile): string[] {
   return object.properties.flatMap((property): string[] => {
     if (ts.isSpreadAssignment(property)) {
       const value = ts.isParenthesizedExpression(property.expression)
@@ -48,6 +48,7 @@ function keys(object: ts.ObjectLiteralExpression) {
         ts.isObjectLiteralExpression(value.whenFalse)
       )
         return [...keys(value.whenTrue), ...keys(value.whenFalse)]
+      if (source && isProducer(value)) return payloadKeys(value, source)
       throw new Error("A config spread needs a compatibility check of its actual patch producer.")
     }
     if (!property.name || ts.isComputedPropertyName(property.name))
@@ -63,21 +64,39 @@ function producerKeys(file: string, name: string) {
       ts.isFunctionDeclaration(statement) && statement.name?.text === name,
   )
   if (!declaration?.body) throw new Error(`The config producer ${name} needs a compatibility check.`)
-  const returned = declaration.body.statements.filter(ts.isReturnStatement)
-  if (returned.length !== 1 || !returned[0]!.expression || !ts.isObjectLiteralExpression(returned[0]!.expression))
-    throw new Error(`The config producer ${name} must expose every returned top-level key.`)
-  return keys(returned[0]!.expression)
+  // Every return of the producer itself, also one inside a condition; not those of the functions within it.
+  const returned: (ts.Expression | undefined)[] = []
+  const walk = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return
+    if (ts.isReturnStatement(node)) returned.push(node.expression)
+    ts.forEachChild(node, walk)
+  }
+  walk(declaration.body)
+  if (returned.length === 0) throw new Error(`The config producer ${name} must expose every returned top-level key.`)
+  return returned.flatMap((expression) => {
+    if (!expression || !ts.isObjectLiteralExpression(expression))
+      throw new Error(`The config producer ${name} must expose every returned top-level key.`)
+    return keys(expression)
+  })
+}
+
+// What Vector Local's pages save: the models of its roles, and the context sizes of the models.
+const LOCAL_PRODUCERS = ["rolesPatch", "sizePatch"]
+
+function isProducer(expression: ts.Expression): expression is ts.CallExpression & { expression: ts.Identifier } {
+  return (
+    ts.isCallExpression(expression) &&
+    ts.isIdentifier(expression.expression) &&
+    LOCAL_PRODUCERS.includes(expression.expression.text)
+  )
 }
 
 function payloadKeys(expression: ts.Expression, source: ts.SourceFile): string[] {
   if (ts.isParenthesizedExpression(expression)) return payloadKeys(expression.expression, source)
-  if (ts.isObjectLiteralExpression(expression)) return keys(expression)
-  if (
-    ts.isCallExpression(expression) &&
-    ts.isIdentifier(expression.expression) &&
-    expression.expression.text === "rolesPatch"
-  ) {
-    // Both the Local role picker and setup wizard use this imported producer. Check its actual returned object,
+  if (ts.isObjectLiteralExpression(expression)) return keys(expression, source)
+  if (isProducer(expression)) {
+    const name = expression.expression.text
+    // The Local role picker, the context size dialog and the setup wizard import these. Check the actual returned object,
     // including each conditional spread, rather than approving the call merely because its name is familiar.
     const imported = source.statements.some(
       (statement) =>
@@ -90,11 +109,11 @@ function payloadKeys(expression: ts.Expression, source: ts.SourceFile): string[]
         statement.importClause?.namedBindings &&
         ts.isNamedImports(statement.importClause.namedBindings) &&
         statement.importClause.namedBindings.elements.some(
-          (element) => element.name.text === "rolesPatch" && !element.propertyName,
+          (element) => element.name.text === name && !element.propertyName,
         ),
     )
-    if (!imported) throw new Error("The role config producer import changed; review its compatibility.")
-    return producerKeys("packages/app/src/features/local/local-model.ts", "rolesPatch")
+    if (!imported) throw new Error(`The import of the config producer ${name} changed; review its compatibility.`)
+    return producerKeys("packages/app/src/features/local/local-model.ts", name)
   }
   if (ts.isIdentifier(expression)) {
     const initializers: ts.Expression[] = []
@@ -109,7 +128,8 @@ function payloadKeys(expression: ts.Expression, source: ts.SourceFile): string[]
       ts.forEachChild(node, walk)
     }
     walk(source)
-    if (initializers.length === 1) return payloadKeys(initializers[0]!, source)
+    // Functions of one file may each have a variable of this name: then every one of them is checked.
+    if (initializers.length > 0) return initializers.flatMap((item) => payloadKeys(item, source))
   }
   throw new Error("An opaque config write needs a compatibility check of its actual patch producer.")
 }
