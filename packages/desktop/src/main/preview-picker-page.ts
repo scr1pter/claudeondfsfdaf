@@ -989,7 +989,8 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         )
       }
       const walk = (within: Document | ShadowRoot) => {
-        for (const node of Array.from(call<NodeListOf<Element>>(within, "querySelectorAll", "*")).slice(0, 50_000)) {
+        // Every element, however many: a page that takes too long over it gets no picture (ANSWER_MS).
+        for (const node of Array.from(call<NodeListOf<Element>>(within, "querySelectorAll", "*"))) {
           const inside = get<ShadowRoot | null>(node, "shadowRoot")
           if (inside) walk(inside)
           const tag = tagOf(node)
