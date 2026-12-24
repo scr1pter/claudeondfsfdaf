@@ -333,9 +333,13 @@ export function MessageTimeline(props: {
   }
   // The timeline is drawn anew for another session.
   const session = untrack(sessionID)
-  const findings = session
-    ? createSessionFindings({ sessionID: session, root: () => repositoryRoot() ?? sdk().directory, reviews })
-    : undefined
+  const findings = createMemo(
+    on(vxs, (signature) =>
+      signature && session
+        ? createSessionFindings({ sessionID: session, root: () => repositoryRoot() ?? sdk().directory, reviews })
+        : undefined,
+    ),
+  )
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -1199,7 +1203,7 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={reviewRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <TimelineReviewRow review={reviewRow()} findings={findings} onOpenFile={props.onReviewChanges} />
+              <TimelineReviewRow review={reviewRow()} findings={findings()} onOpenFile={props.onReviewChanges} />
             </div>
           </TimelineRowFrame>
         )

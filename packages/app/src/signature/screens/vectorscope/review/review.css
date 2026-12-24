@@ -1237,6 +1237,9 @@ html[data-shell="signature"] [data-slot="vxs-review-findings"] {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+  /* As wide as the conversation, never as wide as what it holds. */
+  width: 100%;
+  min-width: 0;
   margin-top: 16px;
 }
 html[data-shell="signature"] [data-slot="vxs-review-findings"] > article[data-vxs-part="vr-finding"] {

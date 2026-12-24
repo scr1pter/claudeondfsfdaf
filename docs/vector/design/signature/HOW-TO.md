@@ -53,6 +53,7 @@ gh pr create --draft --base redesign --title "[U18] Changes panel states" --body
 5. Never edit old CSS: `index.css`, `vector-premium.css`, `product-suite.css`, `packages/ui/src/{components,v2,theme}`. Every selector you write starts with `html[data-shell="signature"]`.
 6. When you rebuild a control, keep today's `data-` attributes and accessible names. That keeps most of the existing browser tests working.
 7. Commit and push at least every two hours. Unpushed work does not exist.
+8. Escape closes a place by one shared rule (`signature/places/escape.ts`): draw the Close button with `VxsRouteHeader` and `onClose`, call `preventDefault` when the place uses the key itself, and put `data-vxs-step` on a form that Escape leaves first.
 
 ## Prove it
 

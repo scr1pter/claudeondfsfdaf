@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { ReviewRun } from "@vectordevai/schema/review-run"
-import { sessionReviews, summaryFact, type ReviewFact } from "./session-reviews-model"
+import { quotedFix } from "@/features/pull-requests/ai-review"
+import { resultFact, sessionReviews, summaryFact, type ReviewFact } from "./session-reviews-model"
 
 const fact = (runID: string, startedAt: number, input: Partial<ReviewFact> = {}): ReviewFact => ({
   runID,
@@ -60,5 +61,74 @@ describe("session reviews", () => {
     expect(run("completed")).toBe("unfinished")
     expect(run("cancelled")).toBe("stopped")
     expect(run("unknown")).toBeUndefined()
+  })
+
+  type Finding = Parameters<typeof quotedFix>[0]
+  const finding = (id: string, input: Partial<Finding> = {}): Finding => ({
+    id,
+    path: "src/a.ts",
+    line: 3,
+    side: "RIGHT",
+    severity: "concern",
+    category: "bug",
+    title: id,
+    body: "It breaks.",
+    confidence: 0.9,
+    source: "review",
+    ...input,
+  })
+
+  test("what a review found is listed gravest first, with a fix only where the replaced lines are quoted", () => {
+    const quotes = [{ path: "src/a.ts", side: "RIGHT" as const, line: 3, code: "const a = 1\n" }]
+    const anchor = { path: "src/a.ts", line: 3, side: "RIGHT" as const }
+    const outcome = {
+      report: { files: [{ path: "src/a.ts" }] },
+      selection: {
+        inline: [
+          { ...finding("nit", { severity: "nit" }), anchor },
+          { ...finding("quoted", { suggestion: "const a = 2", quotes }), anchor },
+        ],
+        outsideDiff: [finding("unquoted", { suggestion: "const a = 2" })],
+        elsewhere: [finding("grave", { severity: "blocking" })],
+        nits: [],
+        overflow: [],
+      },
+    }
+    const decoded = (verdict: string) =>
+      ({ result: { outcome }, verdict: { verdict } }) as unknown as Parameters<typeof resultFact>[1]
+    const done = resultFact(fact("a", 1, { state: "unfinished" }), decoded("findings"))
+    expect(done.state).toBe("done")
+    expect(done.findings).toBe(4)
+    expect(done.issues.map((issue) => [issue.id, !!issue.apply])).toEqual([
+      ["grave", false],
+      ["quoted", true],
+      ["unquoted", false],
+      ["nit", false],
+    ])
+    // A result that does not verify adds nothing.
+    const unread = fact("a", 1, { state: "unfinished" })
+    expect(resultFact(unread, decoded("incomplete"))).toEqual(unread)
+  })
+
+  test("a quoted fix replaces exactly the quoted lines, and is none when one of them is missing", () => {
+    const path = "src/a.ts"
+    const code = "zero\r\none\r\ntwo\r\n"
+    expect(
+      quotedFix(finding("a", { endLine: 4, suggestion: "new", quotes: [{ path, side: "RIGHT", line: 2, code }] })),
+    ).toEqual({
+      path: "src/a.ts",
+      line: 3,
+      endLine: 4,
+      above: ["zero"],
+      before: ["one", "two"],
+      below: [],
+      after: ["new"],
+    })
+    const none = (input: Partial<Finding>) => quotedFix(finding("a", { suggestion: "new", ...input }))
+    expect(none({ endLine: 5, quotes: [{ path, side: "RIGHT", line: 2, code }] })).toBeUndefined()
+    // The old side of the change, or another file, is not what the suggestion replaces.
+    expect(none({ quotes: [{ path, side: "LEFT", line: 2, code }] })).toBeUndefined()
+    expect(none({ quotes: [{ path: "src/b.ts", side: "RIGHT", line: 2, code }] })).toBeUndefined()
+    expect(none({})).toBeUndefined()
   })
 })
