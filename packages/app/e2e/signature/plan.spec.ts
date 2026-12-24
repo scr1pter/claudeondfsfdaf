@@ -165,7 +165,8 @@ test("ready: the engine has the run's mode before the approval, and no approval 
   await footer(page).getByRole("button", { name: "Approve and run", exact: true }).click()
   const message = await only(sent)
   expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "approve", version: "plan_1", mode: "full" })
-  expect(told).toEqual(["full", "full"])
+  // Refused, and back to Manual; then the approval's own and, as before every message, once more.
+  expect(told).toEqual(["full", "manual", "full", "full"])
   await expect(mode(page)).toHaveAccessibleName("Mode: Full access")
 })
 
