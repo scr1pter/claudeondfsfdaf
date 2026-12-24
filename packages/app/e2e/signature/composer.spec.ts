@@ -789,6 +789,31 @@ test("flag on: a click on a file in the text puts the letters typed next beside 
   await expect(chip).toHaveText(file)
 })
 
+/** Keeps this copy of the app and the other ones on the same drafts, as the desktop does (renderer/surface.ts). */
+async function secondCopies(page: Page) {
+  await page.addInitScript(() => {
+    const channel = new BroadcastChannel("drafts")
+    const sync = (storage = "", key: string) =>
+      key.endsWith("prompt")
+        ? [
+            (listen: (data: { key: string; newValue: string }) => void) =>
+              channel.addEventListener("message", (event) => {
+                if (event.data.id === storage + key) listen({ key, newValue: event.data.value })
+              }),
+            (_key: string, value: string) => channel.postMessage({ id: storage + key, value }),
+          ]
+        : undefined
+    Object.defineProperty(Object.prototype, "syncStore", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? sync : undefined
+      },
+    })
+    // Only the copy in use has the focus, as in the desktop's window; Playwright gives it to every page.
+    document.hasFocus = () => !document.documentElement.hasAttribute("data-behind")
+  })
+}
+
 test("flag on: a text pasted while the last one is being remembered keeps its own offer", async ({ page }) => {
   await open(page)
   const gate = Promise.withResolvers<void>()
@@ -878,6 +903,87 @@ test("flag off: a file dropped beside the open code editor stands in the message
   await page.keyboard.type("look")
   await expect(box).toHaveText(/^@README\.md\s+look$/)
 })
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: the browser's chat card and the main window's message box hold the same draft`, async ({
+    page,
+    context,
+  }) => {
+    const setup = searchScenario()
+    const start = async (page: Page) => {
+      await secondCopies(page)
+      if (on) return open(page, {}, setup)
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const card = await context.newPage()
+    const sent: string[] = []
+    for (const copy of [page, card])
+      copy.on("request", (request) => {
+        if (request.method() === "POST" && request.url().includes("/prompt_async")) sent.push(request.postData() ?? "")
+      })
+    const use = async (copy: Page) => {
+      for (const other of [page, card])
+        await other.evaluate(
+          (behind) => document.documentElement.toggleAttribute("data-behind", behind),
+          other !== copy,
+        )
+    }
+    await start(page)
+    const main = page.locator('[data-component="prompt-input"]').first()
+    await main.click()
+    await page.keyboard.type("fix the login page")
+    await start(card)
+    const other = card.locator('[data-component="prompt-input"]').first()
+    await expect(other).toHaveText("fix the login page")
+
+    // Sent there, it is gone here, and Enter here sends nothing.
+    await use(card)
+    await other.click()
+    await card.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(1)
+    await expect(other).toHaveText("")
+    await expect(main).toHaveText("")
+    await use(page)
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("next")
+    await expect(other).toHaveText("next")
+    expect(sent).toHaveLength(1)
+
+    // Words, a file's pill and a picture written there stand here, and the caret is behind them.
+    await use(card)
+    await card.keyboard.press("ControlOrMeta+End")
+    await card.keyboard.type(" see @model")
+    await expect(card.getByText("model-evidence.ts").first()).toBeVisible()
+    await card.keyboard.press("Enter")
+    await expect(other.locator('[data-type="file"]')).toHaveCount(1)
+    await card.keyboard.type("first")
+    await card
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({
+        name: "panel.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+          "base64",
+        ),
+      })
+    await expect(page.locator('[data-type="file"]')).toHaveCount(1)
+    await expect(main).toHaveText(await other.innerText())
+    await expect(page.locator(on ? '[data-slot="tile"]' : 'img[alt="panel.png"]')).toHaveCount(1)
+    await use(page)
+    await page.keyboard.type(" please")
+    await expect(main).toContainText(/first please$/)
+    await expect(other).toContainText(/first please$/)
+
+    // What is typed here is not drawn again: the browser's own undo and an input method need the same text to stay.
+    await main.evaluate((el) => Object.assign(el.lastChild!, { kept: true }))
+    await page.keyboard.type(", twice")
+    await expect(other).toContainText(/first please, twice$/)
+    expect(await main.evaluate((el) => "kept" in el.lastChild!)).toBe(true)
+  })
 
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
   await open(page, {}, searchScenario())
