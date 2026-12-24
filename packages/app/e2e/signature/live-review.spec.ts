@@ -3,12 +3,26 @@
 // person stays until they leave the session and come back, or send something in it.
 // Run: bunx playwright test e2e/signature/live-review.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
+import research from "../tools/signature-scenarios/research"
 import docks from "../tools/signature-scenarios/session-docks"
+import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
-async function open(page: Page, options: Parameters<typeof docks>[0], sidebar: "expanded" | "rail" | "hidden") {
-  const setup = docks(options)
+type Options = Parameters<typeof docks>[0]
+type Sidebar = "expanded" | "rail" | "hidden"
+
+const open = (page: Page, options: Options, sidebar: Sidebar) => start(page, docks(options), sidebar)
+
+async function start(page: Page, setup: Scenario, sidebar: Sidebar) {
+  const pending: unknown[] = []
+  setup.mock.events = () => pending.splice(0)
+  setup.mock.eventRetry = 50
+  const answers: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/(permissions?|question)\//.test(path)) answers.push(path)
+  })
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) =>
@@ -20,7 +34,12 @@ async function open(page: Page, options: Parameters<typeof docks>[0], sidebar: "
   })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(editor(page).or(question(page)).first()).toBeVisible()
+  await expect(editor(page).or(page.locator("[data-vxs-ask]")).first()).toBeVisible()
+  return {
+    answers,
+    push: (type: string, properties: Record<string, unknown>) =>
+      pending.push({ directory: setup.mock.directory, payload: { type, properties } }),
+  }
 }
 
 const TITLE = "Warn on review model evidence"
@@ -72,6 +91,81 @@ for (const mode of ["expanded", "rail", "hidden"] as const)
     await expect(first).toBeFocused()
     await expect(editor(page)).toHaveText("Half a thought")
   })
+
+const command = {
+  permission: "bash",
+  patterns: ["pnpm test"],
+  always: ["pnpm *"],
+  metadata: {},
+}
+
+test("a second press on Review answers nothing: the ask waits again", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: command }, "expanded")
+  await expect(page.locator('[data-vxs-ask="permission"][data-armed]')).toBeVisible()
+  await page.getByRole("button", { name: `Review ${TITLE}` }).focus()
+  // The wait after the window itself got the focus is over: only Review's own is left.
+  await page.waitForTimeout(1000)
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name: "Deny" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Space")
+  await page.waitForTimeout(1000)
+  expect(app.answers).toEqual([])
+  // Then it is an answer, a Space too: the person went to the ask.
+  await page.keyboard.press("Space")
+  await expect.poll(() => app.answers.length).toBe(1)
+})
+
+test("Review opens the editor's agent column, where the ask is", async ({ page }) => {
+  await start(page, withReadme(docks({ ...busy, ask: command })), "expanded")
+  await openEditor(page)
+  await page.getByRole("button", { name: "Hide Vector Agent" }).click()
+  await expect(page.getByRole("button", { name: "Deny" })).toBeHidden()
+  await review.expanded(page)
+  await expect(page.getByRole("button", { name: "Deny" })).toBeFocused()
+})
+
+test("Review goes to the question of a research plan, not to a button that takes a part of it away", async ({
+  page,
+}) => {
+  await start(page, research({ phase: "plan" }), "expanded")
+  const plan = page.getByRole("region", { name: "Research plan" })
+  await expect(plan).toBeVisible()
+  await page.locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]').click()
+  await expect(plan.getByRole("textbox", { name: "Question", exact: true })).toBeFocused()
+})
+
+test("Review from another page goes to the session", async ({ page }) => {
+  await open(page, { ...busy, question: true }, "expanded")
+  const session = page.url()
+  await page.locator('[data-vxs-part="sidebar-slot"]').getByRole("button", { name: "Automations", exact: true }).click()
+  await expect(page).toHaveURL(/\/place\/automations/)
+  await review.expanded(page)
+  await expect(page).toHaveURL(session)
+  await expect(question(page)).toBeVisible()
+})
+
+test("the rail's tile and Live in Search bring the ask up too", async ({ page }) => {
+  await open(page, { ...busy, question: true }, "rail")
+  const minimize = async () => {
+    await question(page).getByRole("button", { name: "Minimize question" }).click()
+    await expect(question(page).getByRole("radio")).toHaveCount(0)
+  }
+  await minimize()
+  await page.locator('[data-vxs-rail-tile][data-kind="needs"][aria-current="page"]').click()
+  await expect(question(page).getByRole("radio").first()).toBeFocused()
+
+  await minimize()
+  await page.keyboard.press("Meta+k")
+  await expect(page.getByRole("dialog").getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("Warn on")
+  await page
+    .getByRole("dialog")
+    .getByRole("option", { name: new RegExp(TITLE) })
+    .first()
+    .click()
+  await expect(question(page).getByRole("radio").first()).toBeFocused()
+})
 
 const row = (page: Page, title = TITLE) => page.locator('[data-vxs-part="tree-row"]', { hasText: title }).first()
 const name = (page: Page, title = TITLE) => row(page, title).locator('[data-component="vxs-tree-row"]')

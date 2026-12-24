@@ -165,10 +165,10 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
                       ),
                     )}
                     onClick={() => {
-                      picked = item().state === "needs" ? item().session : undefined
+                      const href = item().href
+                      picked = item().state === "needs" ? href : undefined
                       setOpen(false)
                       // A review or a cloud run has no page of its own yet: its row only closes the list.
-                      const href = item().href
                       if (href) navigate(href)
                     }}
                   >

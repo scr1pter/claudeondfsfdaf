@@ -2,6 +2,7 @@
 // Vectorscope, then one tile per session that needs you, runs or is unread, and the account and Settings at the foot.
 // The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
 import { Match, Show, Switch } from "solid-js"
+import { showAsk } from "../composer/ask-on-screen"
 import { sidebarFacts } from "../data/sidebar-facts"
 import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
@@ -103,6 +104,7 @@ export function SidebarRail(props: { tree: Tree }) {
                 title={ctx.t("vxs.tree.rail.tileTip", { title: tile().title, project: tile().project })}
                 onClick={() => {
                   const href = tile().href
+                  if (tile().kind === "needs" && showAsk(href)) return
                   if (href) ctx.navigate(href)
                 }}
               >

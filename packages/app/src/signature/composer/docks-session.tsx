@@ -31,7 +31,10 @@ import { createTodoSummary, type SessionTodoDock } from "@/pages/session/compose
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
-import { provideAsk } from "./ask-on-screen"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
+import { sessionHref } from "@/utils/session-route"
+import { openChat, provideAsk } from "./ask-on-screen"
 
 /** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
 const WAIT_MS = 700
@@ -57,7 +60,7 @@ const ANSWERS = {
  */
 export function SignatureAsk(props: {
   kind: keyof typeof ANSWERS
-  /** Brings it back when it is folded, and puts the focus where its answer starts. Without it: on its first button. */
+  /** Brings it back when it is folded, and puts the focus where its answer starts. Without it the ask finds the place. */
   onShow?: () => void
   /** The page of a question: the next one's button stands where this one's was. */
   page?: number
@@ -145,15 +148,22 @@ export function SignatureAsk(props: {
   }
 
   const params = useParams()
-  const first = () =>
-    root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button:enabled') ??
-    root.querySelector<HTMLElement>("button:enabled")
-  provideAsk((session) => {
+  const serverSDK = useServerSDK()
+  // A research plan is read from its question on. In the others the first button is the one that allows nothing.
+  const start = () =>
+    props.kind === "question"
+      ? root.querySelector<HTMLElement>("textarea")
+      : [...root.querySelectorAll<HTMLElement>(ANSWERS.permission)].find((button) => button.matches(":enabled"))
+  provideAsk((href) => {
+    if (!params.id || href !== sessionHref(ServerConnection.key(serverSDK().server), params.id)) return false
+    openChat()
     // The ask has no box of its own (docks-session.css), what is in it has.
-    if (session !== params.id || !root.firstElementChild?.checkVisibility()) return false
-    // The person went to it, so a Space there is an answer.
+    if (!root.firstElementChild?.checkVisibility({ visibilityProperty: true })) return false
+    // What asked for it may be pressed twice, and the second press lands here. After the wait the person has gone to
+    // the ask, so a Space there is an answer.
+    wait()
     given = undefined
-    const show = props.onShow ?? (() => first()?.focus({ preventScroll: true }))
+    const show = props.onShow ?? (() => start()?.focus({ preventScroll: true }))
     show()
     return true
   })

@@ -915,6 +915,20 @@ test("a question brings the shrunk chat back to be answered in", async ({ page }
     .toBe(true)
 })
 
+test("Review in the sidebar brings the shrunk chat back too", async ({ page }) => {
+  await open(page, { browser: "waiting", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await header(page).getByRole("button", { name: "Minimize chat" }).click()
+  await expect(header(page)).toHaveCount(0)
+  await page
+    .locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]')
+    .click()
+  await expect(header(page)).toBeVisible()
+  await expect(
+    card(page).locator('[data-component="dock-prompt"][data-kind="permission"] button:focus'),
+  ).toHaveCount(1)
+})
+
 test("the browser goes to a window of its own, and its tabs come back", async ({ page }) => {
   await open(page, { browser: "driving" })
   const count = await browser(page).getByRole("tab").count()

@@ -136,8 +136,9 @@ const test = base.extend<{ box: Fake; second: Fake }>({
   },
 })
 
-async function open(page: Page, servers: Fake[], storage: Record<string, string> = {}) {
+async function open(page: Page, servers: Fake[], storage: Record<string, string> = {}, permissions?: unknown[]) {
   const setup = scenario()
+  if (permissions) setup.mock.permissions = permissions
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   for (const server of servers) await page.route(`${server.url}/**`, (route) => route.continue())
@@ -304,6 +305,23 @@ test("a server that comes back shows what changed meanwhile", async ({ page, box
   await box.back()
   await expect(row(page, box.name, "Made while away, Done")).toBeVisible({ timeout: 30_000 })
   await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+})
+
+test("Review goes to this computer's session while another server's session of the same id is open", async ({
+  page,
+  box,
+}) => {
+  const both = { ...ask, sessionID: "ses_warn" }
+  box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
+  box.permissions = [both]
+  await open(page, [box], {}, [{ ...both, id: "per_mine", patterns: ["make here"] }])
+  const mine = page.url()
+  await row(page, box.name, /^Warn, on the box/).click()
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box.url)}/session/ses_warn$`))
+  await expect(page.locator('[data-vxs-ask="permission"]')).toContainText("make sign")
+  await page.getByRole("button", { name: "Review Warn on review model evidence" }).click()
+  await expect(page).toHaveURL(mine)
+  await expect(page.locator('[data-vxs-ask="permission"]')).toContainText("make here")
 })
 
 test("a row opens on its own server, and this computer's rows keep their marks, pins and links", async ({

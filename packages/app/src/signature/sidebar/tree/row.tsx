@@ -20,7 +20,7 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
   const density = () => (props.strip ? "default" : props.tree.view().density)
   const trunk = () => connector(props.row.pos, rowHeight(density(), props.row.line2 ? 2 : 1))
   const pick = () => {
-    if (props.row.live?.review && showAsk(props.row.id)) return
+    if (props.row.live?.review && showAsk(props.row.href)) return
     if (props.row.href) ctx.navigate(props.row.href)
   }
   const menu = (value: boolean) => {

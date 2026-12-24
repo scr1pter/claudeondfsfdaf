@@ -25,9 +25,9 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
   const [button, setButton] = createSignal<HTMLElement>()
   const live = () => props.tree.live.summary()
   // Its session's ask takes the focus once the list has closed, or the list would give it back to its button.
-  let picked: LiveItem | undefined
+  let picked: string | undefined
   const pick = (item: LiveItem) => {
-    picked = item.review ? item : undefined
+    picked = item.review ? item.href : undefined
     setOpen(false)
     if (item.href) return ctx.navigate(item.href)
     // A review is no session: its row opens Vectorscope.
@@ -88,7 +88,7 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
         data-vxs-live-popover
         data-vxs-rail-live
         onCloseAutoFocus={(event: Event) => {
-          if (showAsk(picked?.session)) event.preventDefault()
+          if (showAsk(picked)) event.preventDefault()
           picked = undefined
         }}
       >
