@@ -11,6 +11,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Location } from "@vectordevai/core/location"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "../request-owner"
 import { SessionAudienceHttp } from "../session-audience"
@@ -107,12 +108,15 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     })
     const refuseHeld = Effect.fn("SessionHttpApi.refuseHeld")(function* (sessionID: SessionV2.ID) {
       const refusal = yield* heldRefusal(sessionID)
-      if (!refusal) return
-      // Its line on the network log while zero data retention is on. No model was chosen yet, so it names no place.
-      EgressAttribution.run({ sessionID }, () =>
-        Egress.refused({ source: "cloud-inference", method: "POST" }, { reason: refusal.message }),
-      )
-      return yield* new ForbiddenError({ message: refusal.message })
+      if (refusal) {
+        // Its line on the network log while zero data retention is on. No model was chosen yet, so it names no place.
+        EgressAttribution.run({ sessionID }, () =>
+          Egress.refused({ source: "cloud-inference", method: "POST" }, { reason: refusal.message }),
+        )
+        return yield* new ForbiddenError({ message: refusal.message })
+      }
+      const planning = yield* PlanHold.refusal(database.db, sessionID)
+      if (planning) return yield* new ForbiddenError({ message: planning })
     })
     // A share link stores the conversation on Vector's servers, so a session zero data retention holds is not shared.
     // A review session's own policy leaves sharing as it was, but a review that has sent under zero data retention

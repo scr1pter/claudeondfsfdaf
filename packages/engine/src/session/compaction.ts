@@ -24,6 +24,8 @@ import { ZdrLog } from "@/zdr/log"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
 import { buildPrompt } from "@vectordevai/core/session/compaction"
+import { Plan } from "@vectordevai/core/session/plan"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionCompactionEvent } from "@vectordevai/schema/session-compaction-event"
 import { SessionCodiumAuto } from "./codium-auto"
 
@@ -611,10 +613,14 @@ const layer = Layer.effect(
         },
       }
       yield* session.updateMessage(msg)
+      const planning =
+        PlanHold.held((yield* session.get(input.sessionID).pipe(Effect.orDie)).permission) ||
+        Plan.planning(yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie))
       const processor = yield* processors.create({
         assistantMessage: msg,
         sessionID: input.sessionID,
         model,
+        planning,
       })
       const result = yield* processor.process({
         user: { ...userMessage, model: { ...userMessage.model, variant } },
@@ -655,12 +661,16 @@ const layer = Layer.effect(
       if (result === "continue" && input.auto) {
         if (replay) {
           const original = replay.info
+          // The person may have asked for a plan while the summary was written; the message put back must not end that.
+          const planning =
+            original.agent !== "plan" &&
+            Plan.planning(yield* session.messages({ sessionID: input.sessionID }).pipe(Effect.orDie))
           const replayMsg = yield* session.updateMessage({
             id: MessageID.ascending(),
             role: "user",
             sessionID: input.sessionID,
             time: { created: Date.now() },
-            agent: original.agent,
+            agent: planning ? "plan" : original.agent,
             model: original.model,
             ...(original.selected ? { selected: original.selected } : {}),
             format: original.format,

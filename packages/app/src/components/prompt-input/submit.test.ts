@@ -3526,3 +3526,114 @@ describe("the abort scope", () => {
     expect(stops.map((stop) => stop.route)).toEqual(["experimental.session.stop"])
   })
 })
+
+describe("the plan", () => {
+  const KEY = "vector.plan"
+  const cleared: string[] = []
+  const composer = (input: { signature: boolean; onQueue?: (draft: unknown) => void }) =>
+    createPromptSubmit({
+      prompt,
+      info: () => ({ id: "session-1" }),
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      signature: () => input.signature,
+      ...(input.onQueue ? { shouldQueue: () => true, queueWhileBlocked: () => true, onQueue: input.onQueue } : {}),
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => cleared.push("history"),
+      resetHistoryNavigation: () => undefined,
+      setMode: () => cleared.push("mode"),
+      setPopover: () => undefined,
+      onSubmit: () => undefined,
+    })
+  const event = { preventDefault: () => undefined } as unknown as Event
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const first = () => (sentPrompts.at(-1)?.input as unknown as { parts: { text: string; metadata?: object }[] }).parts[0]
+
+  test("a message sent in Plan mode asks for a plan, only in the Signature shell", async () => {
+    params = { id: "session-1" }
+    planEnabled = true
+    promptValue = typed("warn when the evidence is missing in findings.ts")
+    await composer({ signature: true }).handleSubmit(event)
+    await settle()
+    expect(first()?.metadata).toEqual({ [KEY]: { op: "request" } })
+    await composer({ signature: false }).handleSubmit(event)
+    await settle()
+    expect(sentPrompts).toHaveLength(2)
+    expect(first()?.metadata ?? {}).not.toHaveProperty(KEY)
+    planEnabled = false
+    await composer({ signature: true }).handleSubmit(event)
+    await settle()
+    expect(sentPrompts).toHaveLength(3)
+    expect(first()?.metadata ?? {}).not.toHaveProperty(KEY)
+  })
+
+  test("a custom command sent in Plan mode asks for one too", async () => {
+    params = { id: "session-1" }
+    commands = [{ name: "review" }]
+    promptValue = typed("/review src")
+    planEnabled = true
+    await composer({ signature: true }).handleSubmit(event)
+    planEnabled = false
+    await composer({ signature: true }).handleSubmit(event)
+    await settle()
+    expect(sentCommands.map((input) => input.plan)).toEqual([true, undefined])
+  })
+
+  test("the pane's approval is sent as the plan's own message and leaves the draft alone", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    promptValue = typed("a draft I am still writing")
+    composer({ signature: true })
+    cleared.length = 0
+    const op = { op: "approve" as const, version: "part-1", mode: "manual" as const }
+    const plan = { step: "s3", number: 3, title: "Show a note" }
+    const sent = await planComposer("session-1")?.send({
+      text: "Approved the plan. Run it in Manual.",
+      op,
+      context: [{ key: "k", type: "file", path: "Plan · Step 3", comment: "Say ‘stale’", plan }],
+    })
+    expect(sent).toBe(true)
+    expect(sentPrompts).toHaveLength(1)
+    expect(first()).toMatchObject({ text: "Approved the plan. Run it in Manual.", metadata: { [KEY]: op } })
+    expect(sentPrompts[0]?.input).toMatchObject({ agent: "agent", executionMode: "normal" })
+    expect(JSON.stringify(sentPrompts[0]?.input)).toContain("step 3 of the plan (id s3")
+    expect(JSON.stringify(sentPrompts[0]?.input)).not.toContain("a draft I am still writing")
+    expect(promptResetCount).toBe(0)
+    expect(cleared).toEqual([])
+  })
+
+  test("an approval is sent at once where a typed message would wait in the queue", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    promptValue = typed("a typed message")
+    const queued: unknown[] = []
+    const submit = composer({ signature: true, onQueue: (draft) => queued.push(draft) })
+    await submit.handleSubmit(event)
+    expect(queued).toHaveLength(1)
+    const op = { op: "approve" as const, version: "part-1", mode: "manual" as const }
+    expect(await planComposer("session-1")?.send({ text: "Approved the plan.", op, context: [] })).toBe(true)
+    expect(queued).toHaveLength(1)
+    expect(sentPrompts).toHaveLength(1)
+    expect(first()?.metadata).toEqual({ [KEY]: op })
+  })
+
+  test("a plan message that could not be sent says so to its caller", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    composer({ signature: true })
+    promptError = new Error("offline")
+    expect(
+      await planComposer("session-1")?.send({
+        text: "Continue the plan from step 3",
+        op: { op: "continue", step: "s3" },
+        context: [],
+      }),
+    ).toBe(false)
+    expect(sentPrompts).toHaveLength(0)
+  })
+})

@@ -4667,7 +4667,11 @@ export function SessionSidePanel(props: {
       if (target.closest("#terminal-panel")) return
       if (activeTab() === "codespace" && target.closest("[data-vector-session-conversation]")) return
     }
-    if (target instanceof Element && target.closest('[data-component="file-search"], .vector-bg-tasks')) return
+    if (
+      target instanceof Element &&
+      target.closest('[data-component="file-search"], .vector-bg-tasks, [data-vxs-screen="plan"][data-editing]')
+    )
+      return
     if (escapeInPreview(target)) return
     if (
       target instanceof HTMLElement &&

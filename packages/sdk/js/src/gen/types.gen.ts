@@ -21730,6 +21730,7 @@ export type SessionCommandData = {
     judge?: TaskJudgeMode
     secondOpinion?: boolean
     codeReview?: boolean
+    plan?: boolean
     parts?: Array<{
       id?: string
       type: "file"

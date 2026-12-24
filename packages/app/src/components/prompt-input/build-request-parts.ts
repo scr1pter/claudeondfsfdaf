@@ -2,10 +2,10 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { type AgentPartInput, type FilePartInput, type Part, type TextPartInput } from "@vectordevai/sdk/v2/client"
 import type { FileSelection } from "@/context/file"
 import { encodeFilePath } from "@/context/file/path"
-import type { AgentPart, FileAttachmentPart, ImageAttachmentPart, Prompt } from "@/context/prompt"
+import type { AgentPart, FileAttachmentPart, ImageAttachmentPart, PlanStepRef, Prompt } from "@/context/prompt"
 import { ComputerMention } from "@/features/computer/mention"
 import { Identifier } from "@/utils/id"
-import { createCommentMetadata, formatCommentNote, formatRedoNote } from "@/utils/comment-note"
+import { createCommentMetadata, formatCommentNote, formatPlanNote, formatRedoNote } from "@/utils/comment-note"
 import { marker, modeFor } from "./remember"
 
 type PromptRequestPart = (TextPartInput | FilePartInput | AgentPartInput) & { id: string }
@@ -20,6 +20,7 @@ type ContextFile = {
   commentOrigin?: "review" | "file"
   preview?: string
   diff?: string
+  plan?: PlanStepRef
 }
 
 type BuildRequestPartsInput = {
@@ -163,6 +164,20 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
 
   const used = new Set(files.map((part) => part.url))
   const context = input.context.flatMap((item) => {
+    // A comment on a step of the plan names no file.
+    if (item.plan) {
+      const comment = item.comment?.trim()
+      if (!comment) return []
+      return [
+        {
+          id: Identifier.ascending("part"),
+          type: "text",
+          text: formatPlanNote({ plan: item.plan, comment }),
+          synthetic: true,
+          metadata: createCommentMetadata({ path: item.path, comment, plan: item.plan }),
+        } satisfies PromptRequestPart,
+      ]
+    }
     const path = absolute(input.sessionDirectory, item.path)
     const url = `file://${encodeFilePath(path)}${fileQuery(item.selection)}`
     const comment = item.comment?.trim()

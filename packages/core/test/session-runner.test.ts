@@ -30,6 +30,9 @@ import { Snapshot } from "@vectordevai/core/snapshot"
 import { ContextSnapshotDecodeError } from "@vectordevai/core/session/error"
 import { SessionEvent } from "@vectordevai/core/session/event"
 import { SessionInput } from "@vectordevai/core/session/input"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
+import { SessionV1 } from "@vectordevai/core/v1/session"
 import { SessionMessage } from "@vectordevai/core/session/message"
 import { Prompt } from "@vectordevai/core/session/prompt"
 import { SessionProjector } from "@vectordevai/core/session/projector"
@@ -49,6 +52,8 @@ import { Tool } from "@vectordevai/core/tool/tool"
 import {
   SessionContextEpochTable,
   SessionInputTable,
+  MessageTable,
+  PartTable,
   SessionMessageTable,
   SessionTable,
 } from "@vectordevai/core/session/sql"
@@ -963,6 +968,70 @@ describe("SessionRunnerLLM", () => {
       expect(yield* session.messages({ sessionID })).toMatchObject([
         { id: message.id, type: "user", text: "Run automatically" },
       ])
+    }),
+  )
+
+  // Only the engine's own loop holds a planning turn to reading, so this runner must not start one.
+  it.effect("runs nothing for a session that is planning, and leaves its input waiting", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const { db } = yield* Database.Service
+      const session = yield* SessionV2.Service
+      const set = (values: Partial<typeof SessionTable.$inferInsert>) =>
+        db.update(SessionTable).set(values).where(eq(SessionTable.id, sessionID)).run().pipe(Effect.orDie)
+      const held = { permission: "plan_mode", pattern: "*", action: "deny" } as const
+      const cases = [
+        { metadata: { plan: { state: "drafting" } } },
+        { metadata: { plan: { state: "ready" } } },
+        { metadata: null, permission: [held] },
+      ]
+      for (const [index, values] of cases.entries()) {
+        yield* set(values)
+        yield* session.prompt({ sessionID, prompt: Prompt.make({ text: `Go ${index}` }) })
+        yield* session.resume(sessionID)
+        expect([values, requests.length]).toEqual([values, 0])
+        expect(yield* PlanHold.refusal(db, sessionID)).toContain("Nothing was sent.")
+      }
+      expect(yield* SessionInput.hasPending(db, sessionID, "steer")).toBe(true)
+
+      // Its plan discarded, but what the person wrote last still went to the plan agent.
+      const wrote = (id: string, agent: string, created: number) =>
+        Effect.gen(function* () {
+          yield* db
+            .insert(MessageTable)
+            .values({
+              id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              time_created: created,
+              data: { role: "user", agent, time: { created }, model: { providerID: "p", modelID: "m" } } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+          yield* db
+            .insert(PartTable)
+            .values({
+              id: SessionV1.PartID.make(`prt_${id}`),
+              message_id: SessionV1.MessageID.make(id),
+              session_id: sessionID,
+              data: {
+                type: "text",
+                text: "Go",
+                ...(agent === "plan" ? { metadata: { [SessionPlan.KEY]: { op: "request" } } } : {}),
+              } as never,
+            })
+            .run()
+            .pipe(Effect.orDie)
+        })
+      yield* set({ metadata: null, permission: null })
+      yield* wrote("msg_1", "plan", 1)
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(0)
+      expect(yield* PlanHold.refusal(db, sessionID)).toContain("This conversation is still in Plan mode.")
+
+      yield* wrote("msg_2", "build", 2)
+      expect(yield* PlanHold.refusal(db, sessionID)).toBeUndefined()
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
     }),
   )
 

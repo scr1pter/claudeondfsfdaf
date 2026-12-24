@@ -67,6 +67,8 @@ export interface ImageAttachmentPart {
 export type ContentPart = TextPart | FileAttachmentPart | AgentPart | ComputerPart | ImageAttachmentPart
 export type Prompt = ContentPart[]
 
+export type PlanStepRef = { step: string; number: number; title: string }
+
 export type FileContextItem = {
   type: "file"
   path: string
@@ -77,6 +79,8 @@ export type FileContextItem = {
   preview?: string
   /** The changed lines the user asks to have written again; the comment is then only their label. */
   diff?: string
+  /** A comment on a step of the plan, not on a file: `path` is then only its label ("Plan · Step 3"). */
+  plan?: PlanStepRef
 }
 
 export type ContextItem = FileContextItem
