@@ -9,6 +9,11 @@ import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useShellBridge } from "../../frame/shell-bridge"
 
+/** Also a merged agent whose folder the merge had to keep: nothing else in the redesign leads to that folder. */
+export const canRemove = (bridge: ReturnType<typeof useShellBridge>, id: string) =>
+  bridge.workspaceItems().some((item) => item.id === id && item.removable) ||
+  bridge.parallelRecords().some((record) => record.id === id && record.folderKept)
+
 export function AgentMenu(props: { id: string; name: string; onReview?: () => void; onRemove?: () => void }) {
   const language = useLanguage()
   // The menu closes and gives the focus back first: what opens next remembers the button, not a row that is gone.
@@ -73,14 +78,14 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
     )
   onMount(() => void read().then(setCheck))
   const item = () => bridge.workspaceItems().find((item) => item.id === props.id)
-  const removable = () => item()?.removable === true
+  const removable = () => canRemove(bridge, props.id)
   const record = () => bridge.parallelRecords().find((item) => item.id === props.id)
   const shared = () => Boolean(record()?.teamId) || record()?.isolatedPath === record()?.sourcePath
   const count = () => record()?.changedFilesCount ?? 0
   const finding = () => {
     if (question()) return question()
     // It just left the list.
-    if (busy() && !item()) return undefined
+    if (busy() && !record()) return undefined
     if (check() === "reading") return language.t("vxs.agents.remove.checking")
     if (!removable() && item() && ["needs review", "complete"].includes(record()?.status ?? "") && count())
       return count() === 1
@@ -88,7 +93,8 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
         : language.t("vxs.agents.remove.review.other", { count: count() })
     if (!removable()) return language.t("vxs.agents.remove.blocked")
     if (check() === "failed") return language.t("vxs.agents.remove.unknown")
-    if (!count()) return undefined
+    // What it changed is merged; only its folder is left.
+    if (!count() || record()?.folderKept) return undefined
     return count() === 1
       ? language.t("vxs.agents.remove.unmerged.one")
       : language.t("vxs.agents.remove.unmerged.other", { count: count() })

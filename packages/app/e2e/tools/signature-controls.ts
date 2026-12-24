@@ -2523,7 +2523,11 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       if (run.effects.some((item) => item.kind === "route" && item.text.startsWith("loads "))) return
       const nowhere = () => page.evaluate(() => window.__controls!.nowhere()).catch(() => false)
       // A closing menu can hold the focus while it fades, and hand it back after that.
-      const adrift = (await nowhere()) && (await page.waitForTimeout(500).then(nowhere))
+      // Another page, such as the session that follows an archived one, takes the focus only once it is drawn.
+      const adrift = await Array.from({ length: 5 }).reduce<Promise<boolean>>(
+        async (before) => (await before) && (await page.waitForTimeout(500).then(nowhere)),
+        nowhere(),
+      )
       const said = [
         silent &&
           "the arrow keys light a row, but the field that keeps the focus does not say so (aria-activedescendant)",

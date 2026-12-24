@@ -19,6 +19,7 @@ import { MessageV2 } from "@/session/message-v2"
 import { MessageID, SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SessionStatus } from "@/session/status"
+import { SessionSummary } from "@/session/summary"
 import { UndoNotes } from "@/session/undo-notes"
 import { Snapshot } from "@/snapshot"
 import { FileLock } from "@/tool/file-lock"
@@ -404,6 +405,11 @@ const layer = Layer.effect(
       yield* sessions.updateMessage({
         ...message.value,
         summary: { ...message.value.summary, diffs: update(message.value.summary?.diffs ?? []) },
+      })
+      const messages = yield* sessions.messages({ sessionID: input.sessionID }).pipe(Effect.orElseSucceed(() => []))
+      yield* SessionSummary.publish(sessions, events, {
+        sessionID: input.sessionID,
+        requests: SessionSummary.requests(messages),
       })
     })
     const entry = (input: Turn, after: readonly string[]): Snapshot.FileDiff[] => {
