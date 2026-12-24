@@ -33,7 +33,29 @@ export const pages = (tabs: readonly BrowserAgentTab[]) =>
 export function tabTitle(tab: { title: string; url: string }) {
   const host = URL.canParse(tab.url) ? new URL(tab.url).host : tab.url
   const title = tab.title.trim()
-  return title && title !== tab.url ? `${title} · ${host}` : host
+  // A page that did not load is titled with its address, as Chromium writes it: no protocol, no "www.".
+  const scheme = tab.url.split("//")[0]
+  const named = URL.canParse(`${scheme}//${title}`) ? new URL(`${scheme}//${title}`).href : title
+  return title && title !== tab.url && bare(named) !== bare(tab.url) ? `${title} · ${host}` : host
+}
+
+const bare = (url: string) => url.replace(/^(\w+:\/\/)www\./, "$1").replace(/\/$/, "")
+
+/** Why a page did not load, from Chromium's code for it (net_error_list.h). */
+export function failure(code: number) {
+  if (code === -106) return "vxs.browser.failed.offline"
+  if (code === -105 || code === -137) return "vxs.browser.failed.name"
+  if (code === -7 || code === -118) return "vxs.browser.failed.slow"
+  if (code === -130 || code === -120 || code === -121) return "vxs.browser.failed.proxy"
+  if ([-100, -101, -102, -104, -109, -324].includes(code)) return "vxs.browser.failed.silent"
+  if (code <= -200 && code > -300) return "vxs.browser.failed.unsafe"
+  return "vxs.browser.failed.other"
+}
+
+/** The code in what the desktop answers when an address gave no page: `… ERR_TIMED_OUT (-7) loading …`. */
+export function failureCode(error: string) {
+  const code = error.match(/\bERR_[A-Z_]+ \((-\d+)\)/)?.[1]
+  return code ? Number(code) : undefined
 }
 
 /** The address as the field draws it at rest: the host stands out, the path does not. */

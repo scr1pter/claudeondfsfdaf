@@ -177,9 +177,13 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   )
   createEffect(
     on(
-      [browser.phase, browser.blank, () => browser.tabs().length, browser.giving],
+      [browser.phase, browser.blank, () => browser.tabs().length, browser.giving, browser.back, browser.forward],
       () => {
         const frame = requestAnimationFrame(() => {
+          // Going back to the first page ends Go back, and going on to the last one Go forward: the other one is left.
+          const history = pressed instanceof HTMLButtonElement && pressed.disabled && pressed.closest("[data-history]")
+          if (history && [pressed, document.body].includes(document.activeElement ?? document.body))
+            return section?.querySelector<HTMLElement>("[data-history]:not(:disabled)")?.focus({ preventScroll: true })
           if (!pressed || document.activeElement !== document.body) return
           // Off while the page changes hands, which drops the focus: it stays with the button if that comes back.
           if (pressed instanceof HTMLButtonElement && pressed.isConnected) {
@@ -363,6 +367,8 @@ function Tool(props: {
   slot?: string
   disabled?: boolean
   off?: boolean
+  /** Go back or Go forward. */
+  history?: boolean
   onClick?(): void
   children: JSX.Element
 }) {
@@ -371,6 +377,7 @@ function Tool(props: {
       type="button"
       data-slot={props.slot ?? "tool"}
       data-hover={props.off ? undefined : ""}
+      data-history={props.history ? "" : undefined}
       aria-label={props.label}
       title={props.title ?? props.label}
       disabled={props.disabled}
@@ -383,6 +390,9 @@ function Tool(props: {
 }
 
 // ---- Row 1: the pages ----
+
+/** A tab is no wider than this (browser.css). */
+const TAB_MOST = 200
 
 function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: PanelContext; onClose(): void }) {
   const t = props.browser.t
@@ -408,18 +418,19 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
   const several = () => props.browser.tabs().length + (props.browser.showBlank() ? 1 : 0) > 1
 
   // A narrow panel can cut the front tab down to a letter: the row then scrolls to it. A tab that shows half of itself
-  // or more stays where it is, so the row does not jump under the pointer.
+  // or more stays where it is, so the row does not jump under the pointer; only a row with no room for more than one
+  // tab always has it whole, with its close button.
   let list: HTMLDivElement | undefined
   const reveal = () => {
     const tab = list?.querySelector<HTMLElement>("[data-selected]")
     if (!list || !tab) return
     const [row, box] = [list.getBoundingClientRect(), tab.getBoundingClientRect()]
     const seen = Math.min(row.right, box.right) - Math.max(row.left, box.left)
-    if (seen >= box.width / 2) return
+    if (seen >= (row.width < TAB_MOST ? box.width - 1 : box.width / 2)) return
     list.scrollLeft += box.left < row.left ? box.left - row.left : Math.min(box.right - row.right, box.left - row.left)
   }
   createEffect(
-    on([props.browser.front, props.browser.blank], () => {
+    on([props.browser.front, props.browser.blank, () => props.browser.front()?.title], () => {
       const frame = requestAnimationFrame(reveal)
       onCleanup(() => cancelAnimationFrame(frame))
     }),
@@ -758,11 +769,7 @@ function MoreMenu(props: {
     </>
   )
   return (
-    <VxsMenuContent
-      width={stands() ? 260 : 248}
-      label={t("vxs.browser.options")}
-      onCloseAutoFocus={after.closed}
-    >
+    <VxsMenuContent width={stands() ? 260 : 248} label={t("vxs.browser.options")} onCloseAutoFocus={after.closed}>
       <Show when={!stands()} fallback={stage()}>
         <ShotItem browser={props.browser}>{t("vxs.browser.menu.shot")}</ShotItem>
         {/* The plain page's row 2 has no place for Inspect's button (board Browser A), so it is turned on here. */}
@@ -947,6 +954,7 @@ function ControlRow(props: { browser: BrowserController; inspect: Inspect; tools
       <Tool
         slot="back"
         label={t("vxs.browser.back")}
+        history
         disabled={none() || !props.browser.back()}
         onClick={props.browser.goBack}
       >
@@ -954,6 +962,7 @@ function ControlRow(props: { browser: BrowserController; inspect: Inspect; tools
       </Tool>
       <Tool
         label={t("vxs.browser.forward")}
+        history
         disabled={none() || !props.browser.forward()}
         onClick={props.browser.goForward}
       >

@@ -22,6 +22,8 @@ app.commandLine.appendSwitch(
 )
 app.commandLine.appendSwitch("proxy-server", "http://127.0.0.1:9")
 app.commandLine.appendSwitch("proxy-bypass-list", "127.0.0.1;localhost;*.web.test")
+// A page that asks for a camera finds one, as on a person's computer: without one it is told so before Vector is asked.
+app.commandLine.appendSwitch("use-fake-device-for-media-stream")
 app.setPath("userData", path.join(process.env.HOME ?? process.cwd(), "user-data"))
 // The agent's park window and the stand-in window close and open as the specs go: the process stays until /quit.
 app.on("window-all-closed", () => undefined)
