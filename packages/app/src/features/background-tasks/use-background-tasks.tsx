@@ -1,5 +1,6 @@
 import { createContext, useContext, type Accessor, type ParentProps } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
+import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
@@ -31,6 +32,7 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
   const prompt = usePrompt()
   const language = useLanguage()
   const platform = usePlatform()
+  const permission = usePermission()
   const serverSDK = useServerSDK()
   const open = (sessionID: string) =>
     navigate(
@@ -53,6 +55,7 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
     sessionID: props.sessionID,
     sync: useSync(),
     client: () => sdk().client,
+    settle: (sessionID) => permission.settle(sessionID, sdk().directory),
     reconnects: () => serverSync().reconnects(),
     pin: (sessionID) => serverSync().session.pin(sessionID),
     unpin: (sessionID) => serverSync().session.unpin(sessionID),

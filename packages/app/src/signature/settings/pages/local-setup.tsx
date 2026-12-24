@@ -26,7 +26,7 @@ import type { LocalStatusReader } from "@/features/local/use-local"
 import { STEPS, useLocalSetup } from "@/features/local/use-local-setup"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsSelect } from "../parts"
-import { curly } from "./local-dialogs"
+import { curly } from "../curly"
 
 /** "This computer", or the host a server answers at ("gpu-box"). */
 export function useServerWords() {

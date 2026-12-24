@@ -25,6 +25,7 @@ import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { useSettleMode } from "@/context/settle-mode"
 import { useSync } from "@/context/sync"
 import {
   browserAgentApi,
@@ -33,6 +34,7 @@ import {
   isLocalBrowserUrl,
   type BrowserAutomationRun,
 } from "@/features/browser-agent/types"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { setOnboardingFlag } from "@/features/onboarding/onboarding-progress"
 import {
   openPanels,
@@ -95,6 +97,7 @@ export function createBrowserController(input: {
   const sdk = useSDK()
   const sync = useSync()
   const permission = usePermission()
+  const settle = useSettleMode()
   const prompt = usePrompt()
   const location = useLocation()
   const dialog = useDialog()
@@ -392,20 +395,21 @@ export function createBrowserController(input: {
   }
 
   // ---- Control ----
-  const abort = () =>
-    sessionID
-      ? sdk()
-          .client.session.abort({ sessionID })
-          .then((result) => {
-            if (!result.error) return true
-            failed("vxs.browser.stop.failed", result.error)
-            return false
-          })
-          .catch((error: unknown) => {
-            failed("vxs.browser.stop.failed", error)
-            return false
-          })
-      : Promise.resolve(false)
+  const abort = () => {
+    if (!sessionID) return Promise.resolve(false)
+    stopComputer(platform, sessionID)
+    return sdk()
+      .client.session.abort({ sessionID })
+      .then((result) => {
+        if (!result.error) return true
+        failed("vxs.browser.stop.failed", result.error)
+        return false
+      })
+      .catch((error: unknown) => {
+        failed("vxs.browser.stop.failed", error)
+        return false
+      })
+  }
 
   // The engine has no pause: taking over stops the run and keeps the page, and "Give back" starts Vector again from
   // the page as the user leaves it.
@@ -488,10 +492,13 @@ export function createBrowserController(input: {
     setGiving(true)
     const question = handoff()
     const user = turn().user
+    const client = sdk().client
+    // An answer goes to a run that has its mode; without a question a new one starts.
+    if (!question && sessionID && user && !(await settle(sessionID))) return setGiving(false)
     const answer = question
-      ? sdk().client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
+      ? client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
       : sessionID && user
-        ? sdk().client.session.promptAsync({
+        ? client.session.promptAsync({
             sessionID,
             agent: user.agent,
             model: { providerID: user.model.providerID, modelID: user.model.modelID },

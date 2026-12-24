@@ -123,6 +123,24 @@ for (const [name, files] of [
     await expect(box).toBeFocused()
   })
 
+test("a second Enter on Revert message does not send the message it brought back", async ({ page }) => {
+  await open(page, undefined, 1)
+  const sent: string[] = []
+  page.on("request", (request) => request.method() === "POST" && sent.push(new URL(request.url()).pathname))
+  await page.getByRole("button", { name: "Revert message", exact: true }).first().press("Enter")
+  const box = page.locator('[data-component="prompt-input"]').first()
+  await expect(box).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  expect(sent.filter((path) => /\/(prompt_async|message|command|shell)$/.test(path))).toEqual([])
+  await expect(box).toContainText("Warn in the Vectorscope review panel")
+  // Enter pressed on purpose, a moment later, still sends it.
+  await page.waitForTimeout(800)
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.filter((path) => path.endsWith("/prompt_async")).length).toBe(1)
+})
+
 test("one edited file has its Rewind and Review once the pointer or the keyboard is on its row", async ({ page }) => {
   await open(page, undefined, 1)
   const actions = card(page).locator('[data-slot="vxs-edited-actions"]')

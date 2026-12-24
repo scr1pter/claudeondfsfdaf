@@ -6,7 +6,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import { safeLabel } from "../../context/permission-policy"
 import type { Prompt } from "../../context/prompt"
 import type { dict } from "../../i18n/en"
-import type { ComputerOnboarding } from "./onboarding-model"
+import type { ComputerSendGate } from "./send-gate"
 
 type App = Awaited<ReturnType<Computer.ComputerPlatform["apps"]>>[number]
 type Policy = Readonly<Pick<Computer.ComputerPolicy, "enabled" | "defaultAccess" | "apps">>
@@ -19,7 +19,7 @@ export type FeatureOption = {
   type: "computer"
   display: string
   /** Localization key; the popover resolves it in the active language, with the feature's name. */
-  description: CopyKey | ComputerOnboarding.BlockedKey
+  description: CopyKey | ComputerSendGate.RefusalKey | "computer.availability.guest"
   search: string
   ready: boolean
 }
@@ -38,12 +38,12 @@ export type AppOption = {
 
 /**
  * The @Hands row. Not ready reads "Off — set it up" when onboarding can fix it; `blocked` is the fixed sentence of a
- * situation setup cannot fix (company off, administrator, macOS version), which the row shows instead.
+ * situation setup cannot fix (company off, administrator, macOS version, a guest), which the row shows instead.
  */
 export function featureOption(input: {
   ready: boolean
   supported: boolean
-  blocked?: ComputerOnboarding.BlockedKey
+  blocked?: FeatureOption["description"]
 }): FeatureOption | undefined {
   if (!input.supported) return
   return {

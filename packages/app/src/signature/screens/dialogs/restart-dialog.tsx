@@ -8,7 +8,8 @@ import { BoardDialog, BoardDialogFooter } from "./board-dialog"
 
 export function RestartDialog(props: { version: string; stopping: number; onClose(): void; onRestart(): void }) {
   const ctx = useFrameContext()
-  // What opens by itself waits until this is answered; a dialog that cannot wait takes its place, and Update stays.
+  // What opens by itself waits until this is answered. One of today's dialogs that cannot wait takes its place, and
+  // Update stays.
   useDialog().hold(props.onClose)
   return (
     <BoardDialog name="update" width={440} role="alertdialog" onClose={props.onClose}>

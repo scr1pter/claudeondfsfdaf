@@ -7,8 +7,10 @@ import { planComposer } from "@/components/prompt-input/plan-send"
 import { useLanguage } from "@/context/language"
 import { usePermission } from "@/context/permission"
 import { usePlanMode } from "@/context/plan-mode"
+import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { showToast } from "@/utils/toast"
 import type { PlanSession, UsePlan } from "./use-plan"
 import { planUnsaved } from "./use-plan-drafts"
@@ -24,6 +26,7 @@ export function usePlanActions(plan: UsePlan) {
   const planMode = usePlanMode()
   const permission = usePermission()
   const prompt = usePrompt()
+  const platform = usePlatform()
 
   const mode = (): SessionPlan.Mode => {
     const held = chosen()
@@ -178,12 +181,15 @@ export function usePlanActions(plan: UsePlan) {
         if (!session) return false
         const busy = ["running", "drafting"].includes(plan.view().state)
         const client = sdk().client
-        const stop = () =>
-          composer()?.stop() ??
-          client.session.abort({ sessionID: session.id }).then(
+        const stop = () => {
+          const box = composer()
+          if (box) return box.stop()
+          stopComputer(platform, session.id)
+          return client.session.abort({ sessionID: session.id }).then(
             () => true,
             () => false,
           )
+        }
         if (busy && !(await stop())) {
           failed()
           return false

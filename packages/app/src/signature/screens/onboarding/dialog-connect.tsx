@@ -8,6 +8,7 @@ import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipe
 import { createMemo, createSignal, For, Show, type Accessor, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
+import { useLocalStatus } from "@/features/local/use-local"
 import { popularProviders, useProviders } from "@/hooks/use-providers"
 import { brandProviderName, isHiddenProvider } from "@/utils/provider-brand"
 import { useHostName } from "../../composer/where-chips"
@@ -59,7 +60,11 @@ export function DialogConnectModel(props: { directory?: Accessor<string | undefi
   }
   const local = async () => {
     const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
-    void dialog.show(() => <DialogLocalSetup />)
+    // The server this dialog was opened for, which need not be the one selected in the app.
+    void dialog.show(() => {
+      const reader = useLocalStatus({ sdk: serverSDK })
+      return <DialogLocalSetup reader={reader} />
+    })
   }
 
   const Providers = (list: { items: { id: string; name: string }[] }) => (

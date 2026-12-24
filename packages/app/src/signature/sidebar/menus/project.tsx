@@ -15,7 +15,7 @@ import { useGlobal } from "@/context/global"
 import { useLayout, type LocalProject } from "@/context/layout"
 import { useNotification } from "@/context/notification"
 import { useProjectTrust } from "@/context/project-trust"
-import { projectTrustPrompt, projectTrustStatus } from "@/context/project-trust-policy"
+import { projectTrustPrompt, projectTrustQuestion, projectTrustStatus } from "@/context/project-trust-policy"
 import { ServerConnection, useServer } from "@/context/server"
 import { useTabs } from "@/context/tabs"
 import { useFrameContext } from "../../frame/frame-context"
@@ -152,7 +152,7 @@ export function ProjectActions(props: {
                     ...where,
                     workspace: current().workspace,
                     // Opened by hand, so it asks the first-time question unless the repository was trusted before.
-                    prompt: trust.answer(where.scope, current().workspace) === "trusted" ? "changed" : "ask",
+                    prompt: projectTrustQuestion(current(), trust.answer(where.scope, current().workspace)),
                   })
                 }}
               >

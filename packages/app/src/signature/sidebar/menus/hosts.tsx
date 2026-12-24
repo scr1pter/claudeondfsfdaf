@@ -13,6 +13,7 @@ import {
 import { Show, type JSX } from "solid-js"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
+import { handFocus } from "../../frame/hand-focus"
 import { settingsShown } from "../../settings/facts"
 import { CloudGlyph, DiamondGlyph } from "../glyphs"
 import { LaptopGlyph, RunningMark, ServerGlyph } from "../tree/glyphs"
@@ -58,7 +59,13 @@ export function HostsMenu(props: {
         {props.children}
       </VxsMenuTrigger>
       <VxsMenuContent width={280} label={ctx.t("vxs.tree.hosts")} data-vxs-sidebar-menu="hosts">
-        <VxsMenuRadioGroup value={props.tree.hostChoice()} onChange={(key) => props.tree.setHost(key)}>
+        <VxsMenuRadioGroup
+          value={props.tree.hostChoice()}
+          onChange={(key) =>
+            // Another host has a row of its own, so the one this menu closes back to is gone.
+            handFocus(() => props.tree.setHost(key), ['[data-component="vxs-tree-host"][aria-haspopup]'], true)
+          }
+        >
           <Keyed each={props.tree.hosts()} by={(host) => host.key}>
             {(host) => (
               <VxsMenuRadioItem

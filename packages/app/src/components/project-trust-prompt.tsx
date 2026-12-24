@@ -13,6 +13,7 @@ import {
   projectTrustJobCheckout,
   projectTrustParent,
   projectTrustPrompt,
+  projectTrustQuestion,
   projectTrustRecord,
   projectTrustStatus,
   type ProjectTrustPrompt,
@@ -127,7 +128,7 @@ export function ProjectTrustMenuItem(props: { server: ServerConnection.Any; dire
               ...target(),
               workspace: current().workspace,
               // Opened by hand, so it asks the first-time question unless the project was trusted before.
-              prompt: trust.answer(target().scope, current().workspace) === "trusted" ? "changed" : "ask",
+              prompt: projectTrustQuestion(current(), trust.answer(target().scope, current().workspace)),
             })
           }
         >

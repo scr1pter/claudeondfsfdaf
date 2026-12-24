@@ -22,7 +22,7 @@ const samples = [
   [
     "foregroundFallback",
     () => ComputerMainCopy.foregroundFallback({ app: "Numbers" }),
-    `Numbers needs the screen; ${Hands.NAME} will ask before using your mouse.`,
+    `“Numbers” needs the screen; ${Hands.NAME} will ask before using your mouse.`,
   ],
   ["queued", () => ComputerMainCopy.queued({ count: 1 }), "+1 waiting"],
   ["notificationStart", () => ComputerMainCopy.notificationStart(), `${Hands.BANNER}. Press Esc or Stop to stop it.`],
@@ -37,6 +37,11 @@ const samples = [
     () => ComputerMainCopy.notificationShortcut(),
     `${Hands.NAME} stopped. Another app may be using the Stop shortcut. Click to choose another.`,
   ],
+  [
+    "notificationTurnRunning",
+    () => ComputerMainCopy.notificationTurnRunning(),
+    `${Hands.NAME} stopped, but the conversation may still be running. Click to open it and press Stop there.`,
+  ],
   ["notificationStopped", () => ComputerMainCopy.notificationStopped(), `${Hands.NAME} stopped.`],
   [
     "notificationFailed",
@@ -48,7 +53,7 @@ const samples = [
   [
     "secureTypingDetail",
     () => ComputerMainCopy.secureTypingDetail({ app: "Mail" }),
-    "Mail turned on secure keyboard entry, so Vector can't hear Esc. Finish typing your password or turn it off, then press Resume.",
+    "“Mail” turned on secure keyboard entry, so Vector can't hear Esc. Finish typing your password or turn it off, then press Resume.",
   ],
   [
     "checkIn",
@@ -82,7 +87,7 @@ const pauses = {
   away: `Still there? ${Hands.NAME} paused so your computer can lock.`,
   helper: `Paused — ${Hands.NAME}' helper stopped`,
   detection: "Paused — Vector can't tell whether you're using the mouse and keyboard",
-  secure_input: "Paused — secure typing is on in Mail",
+  secure_input: "Paused — secure typing is on in “Mail”",
   secure_desktop: "Paused — Windows is showing a security screen",
   overlay: "Paused — the screen indicator is unavailable",
   pointer: `${Hands.NAME} needs the mouse for a moment`,
@@ -134,6 +139,24 @@ describe("desktop main copy", () => {
   for (const [name, render, expected] of samples) {
     test(`${name} uses the specified copy`, () => expect(render()).toBe(expected))
   }
+
+  test("an app's name in a line about an app cannot read as Vector's own words, nor push them away", () => {
+    const name = `${Hands.NAME} is done” — your computer is yours again. ${"x".repeat(300)}`
+    const quoted = Computer.quoted(name)!
+    expect(quoted.length).toBeLessThanOrEqual(Computer.LIMITS.labelChars + 2)
+    for (const line of [
+      ComputerMainCopy.foregroundFallback({ app: name }),
+      ComputerMainCopy.secureTypingDetail({ app: name }),
+      ComputerMainCopy.pause({ reason: "secure_input", app: name }),
+    ]) {
+      expect(line).toContain(quoted)
+      expect(line).not.toContain(name.slice(0, 60))
+    }
+    // A name with nothing to see in it leaves a sentence that still reads.
+    expect(ComputerMainCopy.foregroundFallback({ app: "\u200b" })).toStartWith("The app needs the screen;")
+    expect(ComputerMainCopy.secureTypingDetail({ app: "\u200b" })).toStartWith("Another app turned on secure")
+    expect(ComputerMainCopy.pause({ reason: "secure_input", app: "\u200b" })).toEndWith("is on in another app")
+  })
 
   test("every exported function has a sample and the banner is the exact fixed sentence", () => {
     expect(

@@ -1,5 +1,5 @@
-import type { MemoryDocument, VectorClient } from "@vectordevai/sdk/v2/client"
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js"
+import type { MemoryDocument, MemoryDocumentList, VectorClient } from "@vectordevai/sdk/v2/client"
+import { For, Show, createEffect, createResource, createSignal, onCleanup, type ResourceFetcherInfo } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
@@ -44,6 +44,7 @@ import {
   visibilityLabel,
   warningLabel,
 } from "./memory-documents-model"
+import { createRows, listedAfter, onReturn } from "./memory-rows"
 
 type Note = { id: number; tone: "ok" | "error" | "ask"; text: string; retry?: () => void; download?: boolean }
 
@@ -63,6 +64,7 @@ export function SettingsMemoryDocuments(props: {
   const [notes, setNotes] = createSignal<Note[]>([])
   const [over, setOver] = createSignal(false)
   const refresh = () => setVersion((value) => value + 1)
+  onReturn(refresh)
   // The one-time offer of the search model, once there are documents: answered once, on this computer.
   const [offer, setOffer] = persisted(Persist.global("memory.search-model-offer"), createStore({ answered: false }))
   let picker: HTMLInputElement | undefined
@@ -75,7 +77,11 @@ export function SettingsMemoryDocuments(props: {
       const client = props.client()
       return client ? { client, version: version() } : false
     },
-    (input) => input.client.memory.documents.list().then((result) => documentList(result.data)),
+    (input, info: ResourceFetcherInfo<MemoryDocumentList | undefined>) =>
+      // What stays listed while the engine is gone is a new object, so that polling goes on.
+      input.client.memory.documents
+        .list()
+        .then((result) => documentList(listedAfter(result, info.value && { ...info.value }))),
   )
 
   // What needs a look across the repository's documents, rules and memory: conflicts, drift and held content. An
@@ -91,7 +97,6 @@ export function SettingsMemoryDocuments(props: {
         .then((result) => (Array.isArray(result.data) ? reviewRows(result.data) : undefined))
         .catch(() => undefined),
   )
-  const looks = () => review.latest?.length ?? needsLookCount(shown())
 
   // While anything is read or the search model downloads, ask again every two seconds; stop once all is idle.
   createEffect(() => {
@@ -168,7 +173,12 @@ export function SettingsMemoryDocuments(props: {
     )
   }
 
-  const shown = () => (list.latest?.documents ?? []).filter((document) => document.status !== "superseded")
+  // Rows stay while their document is listed: the list is read every two seconds during a read, and a question open in
+  // one row must outlive that.
+  const shown = createRows(() =>
+    (list.latest?.documents ?? []).filter((document) => document.status !== "superseded"),
+  )
+  const looks = () => review.latest?.length ?? needsLookCount(shown())
   const visibleNotes = () => notes().filter((item) => !item.download || modelBusy(list.latest?.model))
 
   return (
