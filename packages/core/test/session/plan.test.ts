@@ -262,6 +262,16 @@ describe("Plan.summary", () => {
     expect(Plan.summary(fold([]))).toBeUndefined()
   })
 
+  test("drafting over a plan that waits names that plan, and over an approved one only its message", () => {
+    const again = { ...request, info: { ...request.info, id: "m9" } }
+    const over = Plan.summary(fold([...ready, again], true))
+    expect(over).toMatchObject({ state: "drafting", version: "v1", messageID: "m2" })
+    expect(fold([...ready, again]).state).toBe("ready")
+    const after = Plan.summary(fold([...approved, again], true))
+    expect(after).toMatchObject({ state: "drafting", messageID: "m2" })
+    expect(after?.version).toBeUndefined()
+  })
+
   test("every summary passes its own schema", () => {
     for (const view of [fold([request], true), fold(ready), fold(approved)])
       expect(SessionPlan.decodeSummary(Plan.summary(view))._tag).toBe("Some")

@@ -41,6 +41,8 @@ function AboutPage() {
   const [notices] = createResource(
     () => open() || undefined,
     () => import("../../../../../../THIRD_PARTY_NOTICES.md?raw").then((module) => module.default),
+    // With a first value `latest` never holds the page back while the file loads.
+    { initialValue: "" },
   )
   const sample = signatureSample().updater
   const state = () => sample?.state ?? platform.updater?.state()

@@ -11,6 +11,7 @@ export const plan = {
   "vxs.plan.chip.stopped": "Stopped",
   "vxs.plan.open.file": "Open plan file",
   "vxs.plan.open.fileAt": "Open plan file · {{file}}",
+  "vxs.plan.open.fileLater": "Open plan file · saved once the plan is written",
   "vxs.plan.more": "Plan options",
   "vxs.plan.more.copy": "Copy as Markdown",
   "vxs.plan.more.editor": "Open in editor",

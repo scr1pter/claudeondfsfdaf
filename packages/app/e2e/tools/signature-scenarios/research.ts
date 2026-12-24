@@ -68,7 +68,7 @@ const CARD = {
   offline: false,
 }
 // The board's clock reads 11:14 when the plan starts and 11:23 when the report is written.
-const at = (time: string) => Date.parse(`2026-12-08T${time}:00.000Z`)
+const clock = (time: string) => Date.parse(`2026-12-08T${time}:00.000Z`)
 
 const SOURCES = [
   { title: "Does unused Codium carry over to next month?", site: "github.com", notes: ["Asks whether a share left on renewal day moves to the next month.", "Replies ask where to see what is left before renewal."] },
@@ -96,7 +96,7 @@ const NOTES = SOURCES.flatMap((source, index) => source.notes.map((claim) => ({ 
     stance: "supports",
     support: true,
     verdict: "supported",
-    created_at: at("11:20"),
+    created_at: clock("11:20"),
   }),
 )
 const cite = (...sources: number[]) =>
@@ -132,6 +132,8 @@ const data = (route: Route) =>
 export function withResearch(inner: Scenario, options: ResearchOptions = {}): Scenario {
   const phase = options.phase ?? "running"
   const working = phase === "running" && !options.stopped && !options.broken
+  // The finished run is today's: the report's pane names the time alone, as the board does.
+  const at = (time: string) => clock(time) + (phase === "report" ? 24 * 60 * 60_000 : 0)
   const plan = { ...PLAN, ...options.plan }
   const model = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
   const row = (id: string, title: string, rest: Record<string, unknown> = {}) => ({
@@ -239,6 +241,7 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
           ? [
               lead("prt_faq_5report", "research_report", {
                 status: "completed",
+                title: "What people ask about Codium",
                 input: {
                   title: "What people ask about Codium",
                   answer: "Most questions are about what the monthly percentage means, which models each plan includes, and what happens when Codium runs out [N3].",

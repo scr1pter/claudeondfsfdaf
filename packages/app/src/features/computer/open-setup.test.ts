@@ -24,6 +24,7 @@ test("Change shortcut opens the new Settings at Hands and leaves no dialog over 
   })
   await openComputerShortcut({
     active: undefined,
+    hold: () => {},
     close: () => void seen.push("closed"),
     show: async () => void seen.push("today"),
     push: async () => void seen.push("today"),

@@ -1499,7 +1499,11 @@ export function pageProbe() {
       const now = active()
       return !now || now === document.body || now === document.documentElement || !now.checkVisibility()
     },
-    stop: (index) => (items[index]!.element as HTMLElement).tabIndex >= 0,
+    stop: (index) => {
+      const element = items[index]!.element as HTMLElement
+      // Text that can be edited is a stop by itself, though its tab index reads -1.
+      return element.tabIndex >= 0 || (element.isContentEditable && !element.hasAttribute("tabindex"))
+    },
     composite: (index) => {
       const group = groupOf(items[index]!.element)
       if (!group) return null
@@ -1754,6 +1758,8 @@ export function judge(input: {
   decoy?: Effect[]
   errors?: string[]
   crashed?: boolean
+  /** The addresses that answered `{}` meanwhile. */
+  empty?: string[]
 }): Verdict {
   const effects = input.effects.filter((item) => !isKnown(item, input.known ?? { noise: [], closing: [] }))
   const decoy = new Set((input.decoy ?? []).map((item) => item.sig))
@@ -1769,6 +1775,11 @@ export function judge(input: {
       .slice(0, 3)
       .join("; ")
   const error = input.errors?.[0]
+  if (input.crashed && input.empty?.length)
+    return {
+      verdict: "unsure",
+      why: `the app shows its error page, after the test server answered {} for ${input.empty.join(", ")}, as it does for all it does not know: try it with a real answer`,
+    }
   if (input.crashed) return { verdict: "dead", why: `the app shows its error page${error ? `: ${error}` : ""}` }
   if (own.length && error)
     return { verdict: "unsure", why: `it does something (${words(own)}), but the page also reports an error: ${error}` }
@@ -1860,6 +1871,8 @@ function handing(
 
 /** Every request a page has sent since it opened. */
 const asked = new WeakMap<Page, Set<string>>()
+/** The addresses that answered `{}`: what the test server says to everything it does not know. */
+const empty = new WeakMap<Page, string[]>()
 
 /** The probe, and no way out: nothing on this machine but the page's own server can be reached. */
 async function prepare(context: BrowserContext, base?: string) {
@@ -1869,6 +1882,13 @@ async function prepare(context: BrowserContext, base?: string) {
     const sent = new Set<string>()
     asked.set(page, sent)
     page.on("request", (request) => sent.add(requestText(request.method(), request.url())))
+    const blank: string[] = []
+    empty.set(page, blank)
+    page.on("response", async (response) => {
+      if (!["fetch", "xhr"].includes(response.request().resourceType())) return
+      if (response.headers()["content-length"]?.length !== 1) return
+      if ((await response.text().catch(() => "")) === "{}") blank.push(new URL(response.url()).pathname)
+    })
   })
   if (!base) return
   const origin = new URL(base).host
@@ -2051,6 +2071,7 @@ type Outcome =
       opened: Control[]
       errors: string[]
       crashed: boolean
+      empty?: string[]
       layerOutside: boolean
       siblings: Key[]
       focus?: string
@@ -2078,6 +2099,7 @@ async function record(
   const errors: string[] = []
   const passing: Effect[] = []
   const state = { left: false }
+  const before = empty.get(page)?.length ?? 0
   const history = new Set([...(asked.get(page) ?? []), ...(known.startup ?? [])])
   const push = (kind: Effect["kind"], text: string) =>
     effects.push({ kind, sig: `${kind}:${text}`, place: `${kind}:${text}`, text })
@@ -2097,6 +2119,8 @@ async function record(
     )
       return push("log", `sends ${text}`)
     if (!["fetch", "xhr", "eventsource"].includes(type)) return
+    // The app's own line to its server, which it opens again every few seconds, says nothing about a control.
+    if (history.has(text) && /\/event$/.test(text)) return push("log", `sends ${text}`)
     push(history.has(text) ? "refetch" : "request", `sends ${text}`)
   }
   const onError = (error: Error) =>
@@ -2158,6 +2182,7 @@ async function record(
       effects: [...last, ...passing.filter((item) => !last.some((other) => other.sig === item.sig))],
       opened: inside.opened,
       crashed: inside.crashed,
+      empty: inside.crashed ? (empty.get(page) ?? []).slice(before) : [],
       errors,
     }
   } catch (error) {
@@ -2341,6 +2366,7 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
     const typed =
       FIELDS.has(control.role) && !["button", "checkbox", "radio", "range", "file", "color"].includes(field.kind)
     const resting: Effect[] = []
+    const shown: Control[] = []
     const done = (result: Awaited<ReturnType<typeof record>>) => {
       // A field's job is to take text. It does it when the text stays and something on the page listens.
       const takes =
@@ -2362,16 +2388,27 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       const known = new Set(
         resting.filter((item) => !["self-text", "self-state", "focus"].includes(item.kind)).map((item) => item.sig),
       )
+      // The row of a submenu opens it as soon as the pointer rests there: the click that follows has nothing to add.
+      const submenu =
+        how === "mouse" &&
+        !input.decoy &&
+        control.role.startsWith("menuitem") &&
+        resting.some((item) => item.kind === "self-expanded")
+          ? resting.filter((item) => item.kind === "layer")
+          : []
       outcome = {
         ...result,
-        effects: effects.filter(
-          (item) =>
-            !known.has(item.sig) &&
-            !byItself.has(item.sig) &&
-            !(
-              item.sig.startsWith("dom:remove ") &&
-              (cards.has(item.place) || cards.has(item.sig.replace("dom:remove ", "dom:add ")))
-            ),
+        opened: submenu.length ? [...shown, ...result.opened] : result.opened,
+        effects: submenu.concat(
+          effects.filter(
+            (item) =>
+              !known.has(item.sig) &&
+              !byItself.has(item.sig) &&
+              !(
+                item.sig.startsWith("dom:remove ") &&
+                (cards.has(item.place) || cards.has(item.sig.replace("dom:remove ", "dom:add ")))
+              ),
+          ),
         ),
         layerOutside,
         siblings,
@@ -2384,7 +2421,9 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       await arrive()
       await page.waitForTimeout(REST)
       await still(page, 200, 1000)
-      resting.push(...(await page.evaluate(() => window.__controls!.read(true))).effects)
+      const run = await page.evaluate(() => window.__controls!.read(true))
+      resting.push(...run.effects)
+      shown.push(...run.opened)
     }
     const type = async () => {
       if (field.kind === "select") return void (await page.keyboard.press("ArrowDown"))
@@ -2634,7 +2673,8 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   if (!app.controls.length && !board?.controls.length)
     throw nothing("no control in this region, on the board or in the app")
   if (input.names?.length && !chosen.length) throw nothing(`no control with ${input.names.join(" or ")} in its name`)
-  // The same control: its role, name and state, what it is in the code, and what brought it up.
+  // The same control: its role, name and state, and what it is in the code. In a menu or dialog also what brought it
+  // up: "Rename" of a session and "Rename" of a workspace can look the same from here.
   const sameAs = (item: { control: Listed; from?: string }) =>
     [
       item.control.role,
@@ -2642,7 +2682,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       item.control.kind,
       item.control.path.replace(/:\d+/g, ""),
       item.control.chosen,
-      item.from ?? "",
+      item.control.layer ? (item.from ?? "") : "",
     ].join("|")
   if (input.listOnly && input.before)
     for (const control of chosen) if (!control.disabled) input.before.set(sameAs({ control }), input.id)
@@ -2665,7 +2705,9 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       input.before
         ? list.filter((item) => {
             const place = input.before!.get(sameAs(item))
-            if (place === undefined || place === input.id || item.control.disabled) return true
+            if (place === undefined || item.control.disabled) return true
+            // On the page itself, and there before the button was used too: that button only drew it again.
+            if (place === input.id && (!item.from || item.control.layer)) return true
             again.set(place, (again.get(place) ?? 0) + 1)
             return false
           })
@@ -2759,7 +2801,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       }
       wave = first(next)
     }
-    for (const [place, count] of again) notes.push(`${count} controls were used in ${place}: not again here.`)
+    for (const [place, count] of again) notes.push(`${count} controls were used in ${place === input.id ? "this state already" : place}: not again here.`)
     if (screens.length)
       notes.push(
         `${screens.length} controls go to another address. The screens there were not followed, check them on their own boards: ${screens.join(", ")}`,
@@ -2806,7 +2848,10 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   const byControl = new Map<Listed, Result[]>()
   for (const result of results.filter((item) => !idle.has(item.control)))
     byControl.set(result.control, [...(byControl.get(result.control) ?? []), result])
-  for (const [control, list] of byControl)
+  for (const [control, all] of byControl) {
+    // An area that only listens for clicks, with nothing to show for one, owes the keyboard nothing.
+    const area = control.vague && !all.some((item) => item.how === "mouse" && item.verdict === "works")
+    const list = area ? all.filter((item) => item.how === "mouse") : all
     for (const verdict of ["dead", "unsure"] as const) {
       const bad = list.filter((item) => item.verdict === verdict)
       if (!bad.length) continue
@@ -2815,6 +2860,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       if (same) problems.push({ problem: verdict, control, how: "mouse and keyboard", why: bad[0]!.why + where })
       else for (const item of bad) problems.push({ problem: verdict, control, how: item.how, why: item.why + where })
     }
+  }
   for (const item of results)
     if (item.focus)
       problems.push({
@@ -2992,6 +3038,7 @@ async function settle(
         decoy: decoy?.effects,
         errors: outcome.errors,
         crashed: outcome.crashed,
+        empty: outcome.empty,
       }),
     }
   }

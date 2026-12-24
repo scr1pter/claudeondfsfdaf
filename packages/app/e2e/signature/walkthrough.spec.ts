@@ -225,7 +225,10 @@ test("does not start under the Editor, and does back in the session", async ({ p
   )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
   const editor = page.locator("[data-vxs-code-editor]").first()
-  await editor.getByText("README.md", { exact: true }).first().click()
+  await editor
+    .getByRole("treeitem", { name: /README\.md/ })
+    .first()
+    .click()
   await expect(page.locator("[data-vxs-prompt]")).toBeVisible()
   // Its toast must not be what keeps the tour away.
   const toasts = page.locator('[data-vxs="toast"]')
@@ -234,7 +237,7 @@ test("does not start under the Editor, and does back in the session", async ({ p
   await wait(page)
   await expect(card(page)).toHaveCount(0)
 
-  await page.getByRole("button", { name: /^Back to / }).click()
+  await page.getByRole("button", { name: /^Back to Vector Agent/ }).click()
   await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
   await session.work()
   await session.finish()
@@ -257,8 +260,16 @@ test("comes in a session that was reached by going back from another one's Edito
 
 test("a toast over the message box does not keep it away", async ({ page }) => {
   const session = await open(page)
+  // The Editor's file list cannot be read, and says so in a toast.
+  await page.route(/\/file(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 500,
+      json: { name: "UnknownError", data: { message: "This folder could not be read. ".repeat(8) } },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await page.getByRole("button", { name: /^Back to / }).click()
+  await page.getByRole("button", { name: /^Back to Vector Agent/ }).click()
   await expect(page.locator("[data-vxs-code-editor]")).toHaveCount(0)
   // A toast stands clear of the box by itself, so this one is put over it. Held under the pointer, it stays for the
   // whole test.

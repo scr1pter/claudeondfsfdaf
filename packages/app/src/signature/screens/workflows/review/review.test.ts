@@ -11,15 +11,18 @@ import {
   pendingStep,
   reviewNote,
   reviewRecord,
+  watchReview,
 } from "./actions"
 import {
   approvalCount,
   approvalOf,
   approvedSelection,
+  checksOf,
   comparable,
   costLabel,
   diffStats,
   reviewFiles,
+  unquotePath,
   webLink,
 } from "./model"
 
@@ -43,6 +46,9 @@ const fresh = (path: string, line: string) =>
     `+${line}`,
   ].join("\n")
 const DIFF = [hunk("src/a.ts", "one"), fresh("src/new.ts", "two")].join("\n")
+
+/** By its diff alone, as most of these cases need no more. */
+const files = (diff: string, changedFiles: string[] = []) => reviewFiles({ diff, changedFiles })
 
 let next = 0
 const record = (patch: Partial<ParallelWorkspaceRecord> = {}): ParallelWorkspaceRecord => ({
@@ -80,6 +86,9 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     records: [start],
     error: "",
     refreshError: "",
+    branch: "main" as string | undefined,
+    /** A list that fails while an action runs: its error is shared, and the records are gone until the next list. */
+    pollFails: false,
     /** What an action answers: a changed record, or an error the bridge keeps. */
     answer: {} as Partial<ParallelWorkspaceRecord>,
     fails: "",
@@ -93,6 +102,11 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     await state.gate
     if (state.fails) state.error = state.fails
     if (!state.fails) update(state.answer)
+    if (!state.pollFails) return
+    const records = state.records
+    state.records = []
+    state.error = "The list could not be read."
+    setTimeout(() => (state.records = records), 150)
   }
   const workspaces = {
     error: () => state.error,
@@ -102,6 +116,7 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
       if (state.refreshError) state.error = state.refreshError
       if (!state.refreshError) update(disk)
     },
+    branch: async () => state.branch,
     merge: (id: string) => act(`merge ${id}`),
     mergeSelection: (id: string, selection: MergeSelection) => act(`selection ${id} ${JSON.stringify(selection)}`),
     pullRequest: (id: string) => act(`pullRequest ${id}`),
@@ -118,7 +133,7 @@ const merged = { status: "merged", mergeState: "merged" } as const
 
 describe("what is on screen", () => {
   test("a changed file is approved by hunk, a new one whole, and the counts are today's", () => {
-    const [changed, added] = reviewFiles(DIFF)
+    const [changed, added] = files(DIFF)
     expect([changed!.dir, changed!.name, changed!.whole, changed!.added, changed!.removed]).toEqual([
       "src/",
       "a.ts",
@@ -135,25 +150,111 @@ describe("what is on screen", () => {
   })
 
   test("a file with two hunks can be partly approved, and then changes are counted", () => {
-    const files = reviewFiles(`${hunk("a.ts", "one")}\n@@ -9,1 +9,1 @@\n-x\n+y`)
-    const approved = new Set([files[0]!.keys[1]!])
-    expect(approvalOf(files[0]!, approved)).toBe("partly")
-    expect(approvalCount(files, approved)).toEqual({ unit: "changes", approved: 1, total: 2 })
+    const list = files(`${hunk("a.ts", "one")}\n@@ -9,1 +9,1 @@\n-x\n+y`)
+    const approved = new Set([list[0]!.keys[1]!])
+    expect(approvalOf(list[0]!, approved)).toBe("partly")
+    expect(approvalCount(list, approved)).toEqual({ unit: "changes", approved: 1, total: 2 })
   })
 
   test("an approval of a whole file ends when its content changes", () => {
-    const approved = new Set(reviewFiles(fresh("n.ts", "one"))[0]!.keys)
-    expect(approvedSelection(reviewFiles(fresh("n.ts", "one")), approved).files).toEqual(["n.ts"])
-    expect(approvedSelection(reviewFiles(fresh("n.ts", "two")), approved).files).toEqual([])
+    const approved = new Set(files(fresh("n.ts", "one"))[0]!.keys)
+    expect(approvedSelection(files(fresh("n.ts", "one")), approved).files).toEqual(["n.ts"])
+    expect(approvedSelection(files(fresh("n.ts", "two")), approved).files).toEqual([])
   })
 
   test("a managed copy shows the lines it has, and is approved whole", () => {
-    const [file] = reviewFiles("diff --vector a/n.md b/n.md\n--- a/n.md\n+++ b/n.md\n@@\n- <missing>\n+ Hello\n+ there")
-    expect([file!.whole, file!.preview]).toEqual([true, true])
+    const [file] = files("diff --vector a/n.md b/n.md\n--- a/n.md\n+++ b/n.md\n@@\n- <missing>\n+ Hello\n+ there")
+    expect([file!.whole, file!.preview]).toEqual([true, false])
     expect(file!.parts[0]!.rows.map((row) => [row.oldText, row.newLine, row.newText])).toEqual([
       [undefined, 1, "Hello"],
       [undefined, 2, "there"],
     ])
+  })
+
+  test("a new file of a worktree, which the desktop writes itself, shows every letter and says when it is cut", () => {
+    const block = (lines: string[]) =>
+      ["diff --git a/n.ts b/n.ts", "new file mode 100644", "--- /dev/null", "+++ b/n.ts", "@@", ...lines].join("\n")
+    const [short] = files(block(["+import x", "+", "+  y"]))
+    expect(short!.parts[0]!.rows.map((row) => row.newText)).toEqual(["import x", "", "  y"])
+    expect([short!.whole, short!.preview]).toEqual([true, false])
+    expect(files(block(Array.from({ length: 300 }, () => "+z")))[0]!.preview).toBe(true)
+  })
+
+  test("the same line reads the same in a worktree's block and in a managed copy's", () => {
+    const rows = (kind: string, line: string) => {
+      const [file] = files(`diff --${kind} a/n.ts b/n.ts\nnew file mode 100644\n--- /dev/null\n+++ b/n.ts\n@@\n${line}`)
+      return [file!.parts[0]!.rows.map((row) => row.newText), file!.preview]
+    }
+    expect(rows("git", "+import { a }")).toEqual([["import { a }"], false])
+    expect(rows("vector", "+ import { a }")).toEqual([["import { a }"], false])
+  })
+
+  test("an approval of a file that is not shown ends when its hash changes", () => {
+    const block = (hash: string) =>
+      files(
+        `diff --git a/x.png b/x.png\nnew file mode 100644\nBinary files /dev/null and b/x.png differ\nNot shown: 9 bytes, sha256 ${hash}`,
+        ["x.png"],
+      )
+    const approved = new Set(block("aa")[0]!.keys)
+    expect([block("aa").length, block("aa")[0]!.binary, block("aa")[0]!.whole]).toEqual([1, true, true])
+    expect(approvedSelection(block("aa"), approved).files).toEqual(["x.png"])
+    expect(approvedSelection(block("bb"), approved).files).toEqual([])
+  })
+
+  test("a changed file the diff leaves out is listed, and approved whole", () => {
+    const list = files(DIFF, ["src/a.ts", "src/new.ts", "art/logo.png"])
+    expect(list.map((file) => [file.path, file.unseen])).toEqual([
+      ["src/a.ts", false],
+      ["src/new.ts", false],
+      ["art/logo.png", true],
+    ])
+    expect(approvedSelection(list, new Set(list[2]!.keys))).toEqual({ hunkIds: [], files: ["art/logo.png"] })
+  })
+
+  test("lines are counted inside hunks alone, whatever they look like", () => {
+    const diff = [
+      "diff --git a/q.sql b/q.sql",
+      "--- a/q.sql",
+      "+++ b/q.sql",
+      "@@ -1,3 +1,2 @@",
+      "--- a note",
+      "-- list",
+      "+++ counter",
+      " same",
+      "diff --git a/p.png b/p.png",
+      "GIT binary patch",
+      "literal 4",
+      "+cmZQzWB>sG000",
+    ].join("\n")
+    expect(diffStats(diff)).toEqual({ added: 1, removed: 2 })
+    expect(files(diff).map((file) => [file.added, file.removed])).toEqual([
+      [1, 2],
+      [0, 0],
+    ])
+    const made = "diff --vector a/n.md b/n.md\n--- a/n.md\n+++ b/n.md\n@@\n- <missing>\n+ Hello"
+    expect(diffStats(made)).toEqual({ added: 1, removed: 0 })
+  })
+
+  test("Git's quoted names are read, shown once, and sent as the desktop looks them up", () => {
+    expect(['"my file.bin"', '"a\\"b\\\\c\\t.ts"', '"caf\\303\\251.png"', "plain.ts"].map(unquotePath)).toEqual([
+      "my file.bin",
+      'a"b\\c\t.ts',
+      "café.png",
+      "plain.ts",
+    ])
+    // The desktop's list has the names as they are, even one that is in quotes itself.
+    const [plain] = files("", ['"my file.bin"'])
+    expect([plain!.name, plain!.unseen]).toEqual(['"my file.bin"', true])
+    expect(approvedSelection([plain!], new Set(plain!.keys)).files).toEqual(['"my file.bin"'])
+    const quoted = 'diff --git "a/x\\"y.ts" "b/x\\"y.ts"\n--- "a/x\\"y.ts"\n+++ "b/x\\"y.ts"\n@@ -1 +1 @@\n-a\n+b'
+    expect(files(quoted, ['x"y.ts']).map((file) => file.path)).toEqual(['x"y.ts'])
+  })
+
+  test("checks that never ran did not pass", () => {
+    const report = { startedAt: "", completedAt: "", passed: true, checks: [], failureSummary: "" }
+    const of = (hadChecks: boolean) => record({ validationPassed: true, validationReport: { ...report, hadChecks } })
+    expect([checksOf(of(false)), checksOf(of(true)), checksOf(record())]).toEqual(["undetected", "passed", "none"])
+    expect(checksOf(record({ validationPassed: false }))).toBe("failed")
   })
 
   test("Codium has no price, links are web links, and a run's staging is no result to compare", () => {
@@ -181,10 +282,17 @@ describe("Merge all, Open PR and Discard", () => {
     test(`${name}: nothing is sent when the agent changed after the person looked`, async () => {
       const agent = record()
       const fake = fakeBridge(agent, { diff: `${DIFF}\n${hunk("src/late.ts", "sneaky")}` })
-      expect(await act(fake.bridge, agent.id, agent.diff)).toBe(false)
+      expect(await act(fake.bridge, agent.id, agent)).toBe(false)
       expect(fake.calls).toEqual(["refresh"])
       expect(keyOf(agent.id)).toBe(name === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
     })
+
+  test("a new file that the diff cannot show also stops the merge", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent, { changedFiles: [...agent.changedFiles, "late.bin"] })
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
+    expect(fake.calls).toEqual(["refresh"])
+  })
 
   test("a second press while the first is under way does nothing", async () => {
     const agent = record()
@@ -192,10 +300,10 @@ describe("Merge all, Open PR and Discard", () => {
     const gate = Promise.withResolvers<void>()
     fake.state.gate = gate.promise
     fake.state.answer = merged
-    const first = mergeAll(fake.bridge, agent.id, agent.diff)
+    const first = mergeAll(fake.bridge, agent.id, agent)
     expect(pendingStep(agent.id)).toBe("merge")
-    expect(await mergeAll(fake.bridge, agent.id, agent.diff)).toBe(false)
-    expect(await discardAll(fake.bridge, agent.id, agent.diff)).toBe(false)
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
+    expect(await discardAll(fake.bridge, agent.id, agent)).toBe(false)
     gate.resolve()
     expect(await first).toBe(true)
     expect(fake.calls).toEqual(["refresh", `merge ${agent.id}`])
@@ -206,7 +314,7 @@ describe("Merge all, Open PR and Discard", () => {
     const agent = record()
     const fake = fakeBridge(agent)
     fake.state.answer = merged
-    expect(await mergeAll(fake.bridge, agent.id, agent.diff)).toBe(true)
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(true)
     fake.state.records = [agent]
     expect(reviewRecord(fake.bridge, agent.id)?.mergeState).toBe("merged")
   })
@@ -215,10 +323,10 @@ describe("Merge all, Open PR and Discard", () => {
     const agent = record()
     const fake = fakeBridge(agent)
     fake.state.answer = { status: "failed", error: "a.ts conflicts with the repository." }
-    expect(await mergeAll(fake.bridge, agent.id, agent.diff)).toBe(false)
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
     expect(keyOf(agent.id)).toBe("a.ts conflicts with the repository.")
     fake.state.answer = merged
-    expect(await mergeAll(fake.bridge, agent.id, agent.diff)).toBe(true)
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(true)
     expect(keyOf(agent.id)).toBeUndefined()
   })
 
@@ -226,48 +334,105 @@ describe("Merge all, Open PR and Discard", () => {
     const agent = record()
     const fake = fakeBridge(agent)
     fake.state.fails = "Checks failed: typecheck"
-    expect(await openPullRequest(fake.bridge, agent.id, agent.diff)).toBe(false)
+    expect(await openPullRequest(fake.bridge, agent.id, agent)).toBe(false)
     expect(keyOf(agent.id)).toBe("Checks failed: typecheck")
+  })
+
+  for (const [name, act, answer] of [
+    ["merge", mergeAll, merged],
+    ["pull request", openPullRequest, { pullRequestUrl: "https://example.com/pull/1" }],
+    ["discard", discardAll, { status: "discarded", mergeState: "discarded" }],
+  ] as const)
+    test(`a list that fails during a ${name} that worked does not make it a failure`, async () => {
+      const agent = record()
+      const fake = fakeBridge(agent)
+      fake.state.answer = answer
+      fake.state.pollFails = true
+      expect(await act(fake.bridge, agent.id, agent)).toBe(true)
+      expect(keyOf(agent.id)).toBeUndefined()
+    })
+
+  test("what one review said is gone when it is opened again, but not what nobody has read", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    const fail = async (words: string) => {
+      fake.state.fails = words
+      await mergeAll(fake.bridge, agent.id, agent)
+    }
+    const close = watchReview(agent.id)
+    await fail("Read.")
+    expect(keyOf(agent.id)).toBe("Read.")
+    close()
+    watchReview(agent.id)()
+    expect(keyOf(agent.id)).toBeUndefined()
+    await fail("Missed.")
+    const closeAgain = watchReview(agent.id)
+    expect(keyOf(agent.id)).toBe("Missed.")
+    closeAgain()
+    watchReview(agent.id)()
+    expect(keyOf(agent.id)).toBeUndefined()
   })
 
   test("an agent that works, is closed or is gone is left alone", async () => {
     const cases = [
       [{ status: "editing" }, "vxs.review.stillWorking"],
+      // Sent more work in its own chat: the record still says "needs review".
+      [{ live: "running" }, "vxs.review.stillWorking"],
+      [{ live: "waiting for approval" }, "vxs.review.stillWorking"],
       [merged, "vxs.review.alreadyClosed"],
       [{ id: "another" }, "vxs.review.missing"],
     ] as const
     for (const [disk, key] of cases) {
       const agent = record()
       const fake = fakeBridge(agent, disk)
-      expect(await mergeAll(fake.bridge, agent.id, agent.diff)).toBe(false)
+      expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
       expect(fake.calls).toEqual(["refresh"])
       expect(keyOf(agent.id)).toBe(key)
     }
+  })
+
+  test("a merge stops when another branch is checked out than the one named", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    fake.state.answer = merged
+    fake.state.branch = "feature"
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "main" })).toBe(false)
+    expect(fake.calls).toEqual(["refresh"])
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    // One that nobody can read is not called another one.
+    const read = fake.bridge.workspaces.branch
+    fake.bridge.workspaces.branch = () => Promise.reject(new Error("No answer."))
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "feature" })).toBe(false)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchUnread")
+    fake.bridge.workspaces.branch = read
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "feature" })).toBe(true)
   })
 
   test("without a current state nothing merges, but a broken workspace can be discarded", async () => {
     const agent = record()
     const fake = fakeBridge(agent)
     fake.state.refreshError = "The folder cannot be read."
-    expect(await mergeAll(fake.bridge, agent.id, agent.diff)).toBe(false)
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
     expect(fake.calls).toEqual(["refresh"])
     expect(keyOf(agent.id)).toBe("The folder cannot be read.")
     fake.state.answer = { status: "discarded", mergeState: "discarded" }
-    expect(await discardAll(fake.bridge, agent.id, agent.diff)).toBe(true)
+    expect(await discardAll(fake.bridge, agent.id, agent)).toBe(true)
   })
 })
 
 describe("Merge approved", () => {
   const approve = (diff: string, index: number) => {
-    const files = reviewFiles(diff)
-    const keys = files[index]!.keys
-    return { keys, selection: approvedSelection(files, new Set(keys)) }
+    const list = files(diff)
+    const keys = list[index]!.keys
+    return { keys, selection: approvedSelection(list, new Set(keys)) }
   }
 
   test("sends the approved parts alone, also when another file changed meanwhile", async () => {
     const agent = record()
     const fake = fakeBridge(agent, { diff: DIFF.replace("+two", "+later") })
     const chosen = approve(DIFF, 0)
+    // As the desktop answers: what was merged has left the diff.
+    fake.state.answer = { diff: fresh("src/new.ts", "later"), changedFiles: ["src/new.ts"] }
     expect(await mergeApproved(fake.bridge, agent.id, chosen.selection, chosen.keys)).toBe(true)
     expect(fake.calls).toEqual(["refresh", `selection ${agent.id} ${JSON.stringify(chosen.selection)}`])
   })
@@ -291,10 +456,29 @@ describe("Merge approved", () => {
     expect(keyOf(agent.id)).toContain("no longer match")
   })
 
+  test("a list that fails meanwhile changes nothing, a call that threw is a failure, and what stayed is not merged", async () => {
+    const chosen = approve(DIFF, 0)
+    const send = async (state: Partial<ReturnType<typeof fakeBridge>["state"]>) => {
+      const agent = record()
+      const fake = fakeBridge(agent)
+      Object.assign(fake.state, state)
+      return [await mergeApproved(fake.bridge, agent.id, chosen.selection, chosen.keys), keyOf(agent.id)]
+    }
+    const answer = { diff: fresh("src/new.ts", "two"), changedFiles: ["src/new.ts"] }
+    expect(await send({ answer, pollFails: true })).toEqual([true, undefined])
+    expect(await send({ fails: "Refused." })).toEqual([false, "Refused."])
+    expect(await send({})).toEqual([false, "vxs.review.failed"])
+  })
+
   test("a run merges once, only while it waits for review, and reports its own error", async () => {
-    const run = { id: "run-1", status: "needs review", diff: DIFF } as SwarmRunRecord
+    const run = {
+      id: "run-1",
+      status: "needs review",
+      diff: DIFF,
+      changedFiles: ["src/a.ts", "src/new.ts"],
+    } as SwarmRunRecord
     const calls: string[] = []
-    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord }
+    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord, error: "" }
     const bridge = {
       swarmRuns: () => [state.run],
       runs: {
@@ -303,7 +487,7 @@ describe("Merge approved", () => {
           state.run = state.after
         },
       },
-      workspaces: { error: () => "", clearError: () => {} },
+      workspaces: { error: () => state.error, clearError: () => {} },
     }
     const chosen = approve(DIFF, 0)
     const send = () => mergeRunApproved(bridge, run.id, chosen.selection, chosen.keys)
@@ -311,6 +495,8 @@ describe("Merge approved", () => {
     expect(keyOf(run.id)).toBe("Blocked.")
     state.run = run
     state.after = { ...run, status: "merged" }
+    // Another list failed meanwhile, and shares its error.
+    state.error = "The list could not be read."
     const both = await Promise.all([send(), send()])
     expect(both).toEqual([true, false])
     expect(calls).toEqual(["run-1", "run-1"])
