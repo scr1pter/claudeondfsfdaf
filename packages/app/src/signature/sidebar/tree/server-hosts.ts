@@ -11,7 +11,7 @@
 // menus act on the current server, so they stay away from these.
 import { getFilename } from "@vectordevai/core/util/path"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
-import { batch, createEffect, createMemo, mapArray, onCleanup, untrack } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, mapArray, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { SESSION_RECENT_LIMIT } from "@/context/global-sync/types"
 import { useGlobal, type ServerCtx } from "@/context/global"
@@ -66,6 +66,8 @@ export function useServerHosts(input: {
     project.worktree,
     ...(project.sandboxes ?? []),
   ]
+  /** The checkouts that are being read for "Show more", by their key in `lists`. */
+  const [opening, setOpening] = createSignal<string[]>([])
 
   // Reads a server's checkouts and follows its events, until it leaves the list or becomes the current one.
   const follow = (key: ServerConnection.Key, ctx: ServerCtx) => {
@@ -315,7 +317,8 @@ export function useServerHosts(input: {
         }
       }
       const groups = ctx.projects.list().map((project): TreeGroup => {
-        const held = checkouts(project).flatMap((directory) => lists[onServer(key, pathKey(directory))] ?? [])
+        const ids = checkouts(project).map((directory) => onServer(key, pathKey(directory)))
+        const held = ids.flatMap((id) => lists[id] ?? [])
         const known = new Map(held.flatMap((list) => list.sessions.map((session) => [session.id, session])))
         const id = onServer(key, project.worktree)
         return {
@@ -323,7 +326,7 @@ export function useServerHosts(input: {
           name: project.name || getFilename(project.worktree),
           expanded: input.expanded(id),
           // The server says that there are older ones, not how many.
-          uncounted: held.some((list) => list.more),
+          uncounted: ids.some((id) => lists[id]?.more && !opening().includes(id)),
           sessions: held.flatMap((list) => list.sessions.filter(shown).map((session) => row(session, known))),
         }
       })
@@ -351,8 +354,9 @@ export function useServerHosts(input: {
   return {
     hosts,
     /**
-     * "Show N more" of another server's repository: reads its older sessions, all at once as the current server's are.
-     * Undefined when the group is not one of these; false when the read failed.
+     * "Show more" of another server's repository: reads the older sessions of each folder that has them, all at once.
+     * Undefined when the group is not one of these; false when not one folder is right. When only some could not be
+     * read, the line stays for those.
      */
     unfold: (group: TreeGroup) => {
       const found = [...followed()].flatMap(([key, server]) => {
@@ -366,14 +370,16 @@ export function useServerHosts(input: {
       })[0]
       if (!found) return
       return Promise.all(
-        found.directories
-          .filter((directory) => lists[onServer(found.key, pathKey(directory))]?.more)
-          .map(async (directory) => {
-            const done = await found.server.read(directory, true)
-            if (done) whole.add(onServer(found.key, pathKey(directory)))
-            return done
-          }),
-      ).then((results) => results.every(Boolean))
+        found.directories.map(async (directory) => {
+          const id = onServer(found.key, pathKey(directory))
+          if (!lists[id]?.more) return true
+          setOpening((list) => [...list, id])
+          const done = await found.server.read(directory, true)
+          if (done) whole.add(id)
+          setOpening((list) => list.filter((item) => item !== id))
+          return done
+        }),
+      ).then((results) => results.some(Boolean))
     },
   }
 }

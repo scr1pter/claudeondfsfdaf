@@ -733,16 +733,13 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     },
     /** The rows a repository lists, and N of its "Show N more"; `uncounted` when the server may have more than N. */
     list: (group: TreeGroup) => {
-      const all = unfolded().includes(group.key)
       const list = listRows(group.sessions, {
         ...rowInput(),
         live: inLive(),
         archived: view().archived,
         restored: restored(),
-        all,
+        all: unfolded().includes(group.key),
       })
-      // Another server's older sessions come in one read. Here the line stays for a folder that could not be read.
-      if (all && !group.project) return { ...list, more: 0, uncounted: false }
       return { ...list, more: list.more + (group.beyond ?? 0), uncounted: group.uncounted === true }
     },
     /** The same sessions under "Group by" Status or Recent; none while they are grouped by project. */
