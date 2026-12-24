@@ -279,6 +279,34 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   await expect(root(page).getByText("Model calls: none yet")).toBeVisible()
 })
 
+test("the network log says what the last Clear did, and nothing of the one before", async ({ page }) => {
+  await open(page)
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  const clear = async () => {
+    await log.getByRole("button", { name: "Clear" }).click()
+    await page
+      .getByRole("alertdialog", { name: "Erase the network log?" })
+      .getByRole("button", { name: "Erase" })
+      .click()
+  }
+  const failing = { value: true }
+  await page.route(/\/local\/egress$/, (route) =>
+    failing.value && route.request().method() === "DELETE" ? route.abort() : route.fallback(),
+  )
+  await clear()
+  await expect(log.getByRole("alert")).toBeVisible()
+  await expect(log.getByRole("row")).toHaveCount(7)
+  failing.value = false
+  await clear()
+  await expect(log.getByText("The network log is erased.")).toBeVisible()
+  await expect(log.getByRole("alert")).toHaveCount(0)
+  failing.value = true
+  await clear()
+  await expect(log.getByRole("alert")).toBeVisible()
+  await expect(log.getByText("The network log is erased.")).toHaveCount(0)
+})
+
 test("a log erased in another window leaves the keyboard in the dialog", async ({ page }) => {
   await open(page)
   await root(page).getByRole("button", { name: "Open", exact: true }).click()
