@@ -41,6 +41,7 @@ import { Plugin } from "../plugin"
 import { MAX_STEPS_PROMPT } from "@vectordevai/core/session/runner/max-steps"
 import { ToolRegistry } from "@/tool/registry"
 import { ComputerAvailability } from "@/computer/availability"
+import { ComputerSession } from "@/computer/session"
 import { ComputerScale } from "@/computer/scale"
 import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
@@ -493,6 +494,7 @@ const layer = Layer.effect(
     const lsp = yield* LSP.Service
     const registry = yield* ToolRegistry.Service
     const computer = yield* ComputerAvailability.Service
+    const computerSessions = yield* ComputerSession.Service
     const truncate = yield* Truncate.Service
     const image = yield* Image.Service
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -707,6 +709,7 @@ const layer = Layer.effect(
       )
     const cancelHere = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* Effect.logInfo("cancel", { "session.id": sessionID })
+      yield* computerSessions.halt(sessionID)
       yield* state.cancel(sessionID)
       // A tool waiting on the user runs outside the stopped loop, so its request is answered here: rejecting it ends
       // the wait, stops the tool from running if approved later, and tells every client to drop the prompt.
@@ -4853,12 +4856,13 @@ const layer = Layer.effect(
       const place = yield* instruction.place()
       // What the request touches seeds recall over code links: the files of the last messages and the working tree's
       // changes, read once for the request. Not while planning: git runs the filters a repository names for that.
-      const changed = input.screenedRequest || input.planning
-        ? []
-        : yield* git.status(place.root).pipe(
-            Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
-            Effect.catchCause(() => Effect.succeed([] as string[])),
-          )
+      const changed =
+        input.screenedRequest || input.planning
+          ? []
+          : yield* git.status(place.root).pipe(
+              Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
+              Effect.catchCause(() => Effect.succeed([] as string[])),
+            )
       const result = yield* knowledge.recall(place, {
         query,
         files: SessionMemory.files(message),
@@ -6512,6 +6516,7 @@ export const node = LayerNode.make({
     LSP.node,
     ToolRegistry.node,
     ComputerAvailability.node,
+    ComputerSession.node,
     Truncate.node,
     Image.node,
     CrossSpawnSpawner.node,

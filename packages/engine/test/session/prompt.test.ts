@@ -8,6 +8,7 @@ import { FreeModels } from "@vectordevai/core/free-models"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerAvailability } from "@/computer/availability"
+import { ComputerSession } from "@/computer/session"
 import { ModelPlans } from "@vectordevai/core/model-plans"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { FREE_MODEL_FALLBACKS } from "@vectordevai/schema/free-model"
@@ -220,6 +221,7 @@ const promptRoot = LayerNode.group([
   Brain.node,
   BrainKnowledge.node,
   FreeModelGuests.node,
+  ComputerSession.node,
   SessionPrompt.node,
   Session.node,
   SessionProjector.node,
@@ -2549,6 +2551,27 @@ it.instance("one prompt task signal spans provider requests and ends before the 
     expect(seen[0]!.taskAbort).toBe(seen[1]!.taskAbort)
     expect(seen.every((value) => value.abort.aborted && value.taskAbort?.aborted)).toBe(true)
     expect(yield* setup.llm.pending).toBe(0)
+  }),
+)
+
+it.instance("Stop is remembered for the computer, the end of a run is not", () =>
+  Effect.gen(function* () {
+    const setup = yield* useServerConfig(providerCfg)
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const computer = yield* ComputerSession.Service
+    const session = yield* sessions.create({ title: "Stop", permission: [] })
+    yield* setup.llm.text("Done.")
+    const answer = yield* prompt.prompt({
+      sessionID: session.id,
+      model: ref,
+      agent: "build",
+      parts: [{ type: "text", text: "Say when you are done." }],
+    })
+    expect(yield* computer.haltedAt(session.id)).toBeUndefined()
+    // Between two answers, so no message carries a mark of it.
+    yield* prompt.cancel(session.id)
+    expect(yield* computer.haltedAt(session.id)).toBeGreaterThanOrEqual(answer.info.time.created)
   }),
 )
 
