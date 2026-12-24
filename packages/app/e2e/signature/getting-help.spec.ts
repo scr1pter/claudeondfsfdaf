@@ -33,6 +33,8 @@ type Input = {
   before?: (page: Page) => Promise<unknown>
   /** A second server in the app's list, with the same repository. */
   other?: { url: string; name: string }
+  /** Shortcuts the person changed, or freed with "none". */
+  keys?: Record<string, string>
   /** Vector drives its browser, beside the chat. */
   driving?: boolean
   /** Events the engine sends: what is put in goes out once. */
@@ -81,6 +83,7 @@ async function open(page: Page, input: Input = {}) {
     on: input.on ?? true,
     // The flags below say for each test what is known of the tour.
     tour: true,
+    settings: { keybinds: input.keys ?? {} },
     storage: {
       ...setup.storage,
       ...(input.other ? { [SERVER_KEY]: withServer(setup.storage[SERVER_KEY]!, input.other) } : {}),
@@ -218,6 +221,38 @@ test.describe("Getting started", () => {
     await expect(launcher).toHaveCount(0)
     await page.keyboard.press(words.endsWith("⇧⌘W") ? "Meta+Shift+KeyW" : "Control+Shift+KeyW")
     await expect(launcher).toBeVisible()
+  })
+
+  test("the guide, the documentation and the tour name the person's own keys", async ({ page }) => {
+    const keys = {
+      "workspace.new": "mod+shift+u",
+      "terminal.toggle": "none",
+      "settings.open": "mod+j",
+      "file.open": "mod+i",
+    }
+    await open(page, { keys })
+    await openStarting(page)
+    const place = (name: string) =>
+      starting(page).getByRole("listitem").filter({ hasText: name }).locator('[data-part="place"]')
+    await expect(place("Several agents at once")).toHaveText(
+      /^Repository … › New workspace, or (?:⇧⌘U|Ctrl\+Shift\+U)$/,
+    )
+    await expect(place("Terminal").last()).toHaveText("Terminal in the header")
+    await expect(place("Review changes")).toHaveText(/^Changes in the header, or (?:⇧⌘R|Ctrl\+Shift\+R)$/)
+    await page.keyboard.press("Escape")
+
+    await openHelp(page)
+    await help(page).getByRole("tab", { name: "Documentation" }).click()
+    await expect(help(page)).toContainText(/The gear at the foot of the sidebar, or (?:⌘J|Ctrl\+J)/)
+    await page.keyboard.press("Escape")
+
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Take the tour" }).click()
+    for (const step of ["Start", "Next", "Next", "Next"])
+      await page.getByRole("dialog", { name: /^Tour/ }).getByRole("button", { name: step, exact: true }).click()
+    await expect(page.getByRole("dialog", { name: "Tour, step 4 of 4" })).toContainText(
+      /Press (?:⌘I|Ctrl\+I) to search/,
+    )
   })
 
   test("Close, Escape and the scrim leave it, and the focus goes back to More", async ({ page }) => {

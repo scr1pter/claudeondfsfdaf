@@ -5,13 +5,13 @@
 import { findRelevantDocs, helpDocs, renderDocsContext, type HelpDoc } from "@/features/help/help-retrieval"
 import type { VxsKey } from "../../i18n"
 import type { FrameContext } from "../../registry/context"
-import { shortcut } from "../../sidebar/keys"
-import { spotPlace, spotThere, type Spot } from "../getting-started/where"
+import type { OwnKeys } from "../getting-started/own-keys"
+import { spotPlace, spotThere, withKeys, type Spot } from "../getting-started/where"
 
 type Entry = {
   /** Today's entry. */
   id: string
-  at: Spot | ((ctx: FrameContext) => string)
+  at: Spot | ((ctx: FrameContext, ownKeys: OwnKeys) => string)
   title?: VxsKey
   /** Only where today's text describes a control that moved. */
   body?: VxsKey
@@ -33,11 +33,11 @@ export const ENTRIES: Entry[] = [
   { id: "Everyday flow::Vector Local", at: "host", title: "vxs.where.host" },
   {
     id: "Everyday flow::Settings",
-    at: (ctx) => ctx.t("vxs.where.settings.at", { keys: shortcut(ctx, "⌘,", "Ctrl+,") }),
+    at: (ctx, ownKeys) => withKeys(ctx, ctx.t("vxs.where.settings.at"), ownKeys("settings.open", "mod+comma")),
   },
 ]
 
-export function drawerDocs(ctx: FrameContext): HelpDoc[] {
+export function drawerDocs(ctx: FrameContext, ownKeys: OwnKeys): HelpDoc[] {
   return ENTRIES.flatMap((entry) => {
     const doc = helpDocs.find((item) => item.id === entry.id)
     if (!doc || (typeof entry.at === "string" && !spotThere(entry.at))) return []
@@ -45,7 +45,7 @@ export function drawerDocs(ctx: FrameContext): HelpDoc[] {
       {
         ...doc,
         title: entry.title ? ctx.t(entry.title) : doc.title,
-        where: typeof entry.at === "function" ? entry.at(ctx) : spotPlace(ctx, entry.at),
+        where: typeof entry.at === "function" ? entry.at(ctx, ownKeys) : spotPlace(ctx, entry.at, ownKeys),
         body: entry.body ? ctx.t(entry.body) : doc.body,
       },
     ]

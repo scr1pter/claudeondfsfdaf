@@ -11,13 +11,13 @@ import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { useShellSidebar } from "../frame/stores"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
+import { useOwnKeys } from "../screens/getting-started/own-keys"
 import { holeFor, placeCoach, type Placement, type Target } from "../screens/walkthrough/geometry"
 import { dropHeldKey, tourKey } from "../screens/walkthrough/keys"
 import { markTourSeen } from "../screens/walkthrough/seen"
 import { borrowSidebar, returnSidebar } from "../screens/walkthrough/sidebar-loan"
 import { nextStop, previousStop, STOPS, type StopId } from "../screens/walkthrough/stops"
 import { findTarget } from "../screens/walkthrough/targets"
-import { shortcut } from "../sidebar/keys"
 
 const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
 
@@ -36,6 +36,9 @@ type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "started
 function Walkthrough(props: WalkthroughProps) {
   const ctx = useFrameContext()
   const command = useCommand()
+  const ownKeys = useOwnKeys()
+  // Search also has a second default, which the tour does not name.
+  const searchKeys = () => ownKeys("file.open", "mod+k")
   const dialog = useDialog()
   const sidebar = useShellSidebar()
   const live = useLiveItems()
@@ -307,7 +310,9 @@ function Walkthrough(props: WalkthroughProps) {
               <>
                 <h2 id={`${id}-title`}>{ctx.t(item.title)}</h2>
                 <p id={`${id}-body`} data-part="body">
-                  {ctx.t(item.body, { keys: shortcut(ctx, "⌘K", "Ctrl+K") })}
+                  {ctx.t(item.id === 4 && !searchKeys() ? "vxs.walkthrough.find.noKeys" : item.body, {
+                    keys: searchKeys(),
+                  })}
                 </p>
                 <div data-part="footer">
                   <div data-part="dots" role="group" aria-label={ctx.t("vxs.walkthrough.steps")}>

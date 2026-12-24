@@ -10,6 +10,7 @@ import { useFrameContext } from "../frame/frame-context"
 import { closeSignatureOverlay } from "../frame/overlays"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { hideBrowserPages, returnFocus, takeFocus } from "../screens/dialogs/borrow"
+import { useOwnKeys } from "../screens/getting-started/own-keys"
 import { askHelp, conversation, retentionHold, setHelpDraft } from "../screens/help-drawer/conversation"
 import { contextFor, drawerDocs } from "../screens/help-drawer/docs"
 import { FreeModels } from "../screens/help-drawer/free-models"
@@ -39,7 +40,8 @@ function HelpDrawer(props: OverlayProps) {
   const platform = usePlatform()
   const engines = useEngines()
   const id = createUniqueId()
-  const docs = createMemo(() => drawerDocs(ctx))
+  const ownKeys = useOwnKeys()
+  const docs = createMemo(() => drawerDocs(ctx, ownKeys))
   const [opened, setOpened] = createSignal<string>()
   let drawer: HTMLElement | undefined
   let field: HTMLTextAreaElement | undefined

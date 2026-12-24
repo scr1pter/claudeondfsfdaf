@@ -18,11 +18,13 @@ import { panels } from "../registry/load.glob"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog } from "../screens/dialogs/board-dialog"
 import { isFirstStart, markFirstStartSeen } from "../screens/getting-started/first-start"
+import { useOwnKeys } from "../screens/getting-started/own-keys"
 import { SPOTS, spotPlace, spotThere, spotTitle } from "../screens/getting-started/where"
 import { useAccountRow } from "../sidebar/footer/account"
 
 function GettingStarted(props: OverlayProps) {
   const ctx = useFrameContext()
+  const ownKeys = useOwnKeys()
   const dialog = useDialog()
   const server = useServer()
   const tabs = useTabs()
@@ -53,8 +55,7 @@ function GettingStarted(props: OverlayProps) {
   const detail = (step: ProgressStep) => {
     if (step.id === "task") return ctx.t(step.done ? "vxs.gettingStarted.task.done" : "vxs.gettingStarted.task.detail")
     if (!step.done) return step.detail
-    if (step.id === "project")
-      return ctx.t("vxs.gettingStarted.project.done", { name: ctx.bridge.projectName() ?? "" })
+    if (step.id === "project") return ctx.t("vxs.gettingStarted.project.done", { name: ctx.bridge.projectName() ?? "" })
     const name = plan()
     if (name) return ctx.t("vxs.gettingStarted.provider.codium", { plan: name })
     return ctx.t("vxs.gettingStarted.provider.done")
@@ -205,7 +206,10 @@ function GettingStarted(props: OverlayProps) {
           </For>
         </div>
         <div data-part="actions">
-          <VxsButton title={ctx.t("vxs.gettingStarted.tourTip")} onClick={() => leave(() => openDoor("walkthrough", { source: "started" }))}>
+          <VxsButton
+            title={ctx.t("vxs.gettingStarted.tourTip")}
+            onClick={() => leave(() => openDoor("walkthrough", { source: "started" }))}
+          >
             {ctx.t("vxs.gettingStarted.tour")}
           </VxsButton>
           <VxsButton
@@ -227,7 +231,7 @@ function GettingStarted(props: OverlayProps) {
             {(spot) => (
               <div role="listitem" data-part="where">
                 <span data-part="what">{spotTitle(ctx, spot, panels.get("plan") !== undefined)}</span>
-                <span data-part="place">{spotPlace(ctx, spot)}</span>
+                <span data-part="place">{spotPlace(ctx, spot, ownKeys)}</span>
               </div>
             )}
           </For>

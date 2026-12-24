@@ -23,4 +23,6 @@ export const walkthrough = {
   "vxs.walkthrough.find.title": "Find anything",
   "vxs.walkthrough.find.body":
     "Press {{keys}} to search sessions, files and settings. Type / in the chat for commands.",
+  "vxs.walkthrough.find.noKeys":
+    "Search looks through sessions, files and settings. Type / in the chat for commands.",
 }
