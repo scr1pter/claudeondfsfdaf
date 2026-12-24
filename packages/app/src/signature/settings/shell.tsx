@@ -13,6 +13,7 @@ import { visibleSettingsPages } from "../registry/settings-pages"
 import { canBack, historyBack } from "../sidebar/top/history"
 import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
+import { keepFocus } from "./pages/keep-focus"
 import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue } from "./search-index"
 
@@ -172,7 +173,17 @@ export function SettingsShell(props: { rest: string }) {
       />
       <div data-vxs-settings="body">
         <SettingsNav page={page()} onPick={pick} />
-        <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent} onScroll={hairline.onScroll}>
+        <div
+          data-vxs-settings="content"
+          data-page={page()}
+          tabIndex={-1}
+          ref={(element) => {
+            setContent(element)
+            // Sign out, and a button that opens another page, take themselves away: the keyboard stays on the page.
+            keepFocus(element)
+          }}
+          onScroll={hairline.onScroll}
+        >
           {/* A page nobody has built yet shows its title (development builds only: elsewhere its row opens today's dialog). */}
           <Show
             when={definition()}
