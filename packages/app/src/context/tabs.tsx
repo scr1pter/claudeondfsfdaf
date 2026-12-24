@@ -4,7 +4,7 @@ import { createStore, produce } from "solid-js/store"
 import { Persist, persisted, removePersisted, draftPersistedKeys } from "@/utils/persist"
 import { ServerConnection, useServer } from "./server"
 import { createEffect, getOwner, onCleanup, startTransition } from "solid-js"
-import { useLocation, useNavigate, useParams } from "@solidjs/router"
+import { useBeforeLeave, useIsRouting, useLocation, useNavigate, useParams } from "@solidjs/router"
 import { usePlatform } from "./platform"
 import { useWslServers } from "@/wsl/context"
 import { uuid } from "@/utils/uuid"
@@ -12,6 +12,7 @@ import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
 import { sameRepository, updatedDraft } from "./draft-tab"
 import { createTabMemory } from "./tab-memory"
+import { leaveFor, movesAlone } from "@/utils/type-behind"
 
 export type SessionTab = {
   type: "session"
@@ -71,6 +72,8 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
     const navigate = useNavigate()
     const location = useLocation()
     const memory = createTabMemory(getOwner())
+    const routing = useIsRouting()
+    useBeforeLeave((event) => leaveFor(event.to, { path: () => location.pathname + location.search, routing }))
 
     let recentWrite = 0
     let recentValue: string | undefined
@@ -238,7 +241,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
             }),
           )
           if (recent.key === `draft:${draftID}`) setRecentKey(tabKey(next))
-          if (active) navigateTab(next)
+          if (active) movesAlone(() => navigateTab(next))
         })
         memory.remove(`draft:${draftID}`)
         removeDraftPersisted(draftID)

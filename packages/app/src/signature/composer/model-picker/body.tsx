@@ -53,6 +53,7 @@ import {
   type PickerModel,
 } from "@/utils/provider-brand"
 import { showToast } from "@/utils/toast"
+import { useShellBridge } from "../../frame/shell-bridge"
 import type { VxsKey } from "../../i18n"
 import { usePickerAccount } from "./account"
 import { CheckGlyph, ChevronGlyph, ClearGlyph, NoticeGlyph, PlusGlyph, SearchGlyph, SlidersGlyph } from "./glyphs"
@@ -250,6 +251,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const plans = () => props.leave(() => void codiumPlans())
   const signIn = () =>
     props.leave(() => {
+      // One that waits in the browser is shown where it waits; starting again would end it.
+      if (account().signing) return useShellBridge().open.account()
       void platform.vectorAccount?.start().catch(() =>
         showToast({
           variant: "error",

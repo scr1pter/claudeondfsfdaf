@@ -133,6 +133,7 @@ import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
+import { useTypeBehind } from "@/utils/type-behind"
 import { same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
@@ -1707,7 +1708,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  const [search] = useSearchParams<{ draftId?: string }>()
+  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
   const openTabs = useTabs()
   /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
   const cloudPlace: CloudPlace = {
@@ -2695,6 +2696,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (text === true ? send.blank() : !holdsHandoff(prompt.current(), text)) return
       void sendDraft(new Event("submit"))
     })
+  })
+
+  useTypeBehind({
+    editor: () => editorRef,
+    box: () => prompt.capture(),
+    // A message that came with the page goes out first, without these words.
+    ready: () => prompt.ready() && !props.autoSubmit && !search.prompt,
   })
 
   const handleKeyDown = (event: KeyboardEvent) => {
