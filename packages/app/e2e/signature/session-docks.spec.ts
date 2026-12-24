@@ -548,8 +548,10 @@ for (const press of ["Space", "finger"])
     await armed(page, "https://example.com/docs")
     const dock = page.getByRole("region", { name: "Permission required" })
     await dock.getByRole("button", { name: "Allow once" }).evaluate((el) => (el as HTMLElement).click())
-    // The next press is a new one, and the only answer.
-    await dock.getByRole("button", { name: "Deny" }).focus()
+    // The next press is a new one, by someone who went to the button, and the only answer.
+    await dock.getByRole("button", { name: "Allow always" }).focus()
+    await page.keyboard.press("Shift+Tab")
+    await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
     await page.keyboard.press("Space")
     await expect
       .poll(app.answers)

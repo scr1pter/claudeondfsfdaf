@@ -110,8 +110,7 @@ export function SignatureAsk(props: {
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
     // Space turns the page for someone who reads. On a button that took the focus by itself it was meant for that.
-    if (event.key === " " && !entered && answers(event)) return stop(event)
-    if (press && answers(event)) early = !keys()
+    if (press && answers(event)) early = !keys() || (event.key === " " && !entered)
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
       return
