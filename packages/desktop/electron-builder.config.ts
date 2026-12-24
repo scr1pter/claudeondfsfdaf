@@ -194,6 +194,9 @@ const getBase = (appId: string, executableName: string): Configuration => ({
     schemes: ["vector"],
   },
   win: {
+    // The Vector Hands helper serves only the program in its own install folder that is called this, and refuses the
+    // name the product gives by default ("Vector Beta.exe"). The published app keeps the name its installs have.
+    executableName: channel === "prod" ? undefined : executableName,
     extraResources: windowsComputerHelper?.extraResources ?? [],
     // The helper manifest/pin describe its final bytes; release signing happens before the desktop build.
     signExts: ["!vector-computer.exe"],

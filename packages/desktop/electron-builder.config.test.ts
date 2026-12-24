@@ -104,6 +104,25 @@ test("installs every channel in a folder of its own, and the published app where
     expect(new Set(channels.map((item) => names[item.channel]![kind]))).toHaveProperty("size", channels.length)
 })
 
+test("names the Windows program of a beta or dev build as its Vector Hands helper expects", async () => {
+  const require = createRequire(import.meta.url)
+  const builderRequire = createRequire(require.resolve("electron-builder/package.json"))
+  const { AppInfo } = await import(builderRequire.resolve("app-builder-lib/out/appInfo.js"))
+  const metadata = await Bun.file(path.join(import.meta.dirname, "package.json")).json()
+  const previous = process.env.VECTOR_CHANNEL
+  for (const item of channels.filter((item) => item.channel !== "prod")) {
+    process.env.VECTOR_CHANNEL = item.channel
+    const config = (await import(`./electron-builder.config.ts?program=${item.channel}`)).default as Configuration
+    // As WinPackager.js names the program it packs and NsisTarget.js the one it installs. The helper refuses a parent
+    // with another name (same_install_parent in native/computer-helper/windows/src/parent_identity.cpp).
+    const info = new AppInfo({ metadata: { ...metadata, ...config.extraMetadata }, config }, "1.0.0", config.win)
+    expect(info.productFilename).toBe(item.executableName)
+    expect(info.productName).toBe(config.productName)
+  }
+  if (previous === undefined) delete process.env.VECTOR_CHANNEL
+  else process.env.VECTOR_CHANNEL = previous
+})
+
 test("ships the branded Vector Linux launcher", async () => {
   const previous = process.env.VECTOR_CHANNEL
   process.env.VECTOR_CHANNEL = "prod"
