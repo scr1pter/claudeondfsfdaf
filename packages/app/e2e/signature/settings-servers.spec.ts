@@ -2,6 +2,7 @@
 // setting outlives a reload, and that a server's password is never on the page. The servers, the keychain, WSL and the
 // spend ledger are fakes (signature-scenarios/settings-servers.ts). F9 opens Settings.
 // Needs a development server. Run: bunx playwright test e2e/signature/settings-servers.spec.ts (CI only).
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { expect, test, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
@@ -878,6 +879,26 @@ test.describe("what the review found", () => {
     await expect(row(page, "spare")).toHaveCount(0)
     await expect(page).toHaveURL(/\/place\/settings\/servers/)
     await expect(page.locator("[data-server]:focus")).toHaveCount(1)
+  })
+
+  test("closing Settings over a chat of a deleted server ends at Home", async ({ page }) => {
+    await open(page)
+    // The chat behind Settings is build-box's.
+    await page.evaluate(
+      (path) => {
+        history.pushState({}, "", path)
+        dispatchEvent(new PopStateEvent("popstate"))
+      },
+      `/server/${base64Encode(BUILD_BOX)}/session/ses_other`,
+    )
+    await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+    await page.keyboard.press("F9")
+    await pick(page, "build-box", "Delete")
+    await expect(row(page, "build-box")).toHaveCount(0)
+    await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Close Settings" }).click()
+    await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
+    await expect.poll(() => new URL(page.url()).pathname).not.toMatch(/^\/server\//)
+    await expect(page.getByText(/not in your server list/)).toHaveCount(0)
   })
 
   test("a typed password waits for the whole address", async ({ page }) => {
