@@ -15,14 +15,21 @@ import {
   workerName,
   type Phrase,
 } from "./model"
+import { onePress } from "../review/parts"
 import { FailedGlyph, Keyed, RunGlyph, useRunAction } from "./parts"
 
 const CONFIRM = 3500
+/** The shortest time that counts as a second press, not a double click. */
+const SECOND_PRESS = 400
 
 export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: () => void }) {
   const ctx = useFrameContext()
   const action = useRunAction(() => props.run.id)
   const say = (phrase: Phrase) => ctx.t(phrase.key, phrase.params)
+  const reason = () =>
+    ["failed", "interrupted"].includes(props.run.status)
+      ? props.run.error || (props.run.status === "failed" ? props.run.summary : undefined)
+      : undefined
   const line = () => {
     const when = runWhen(props.run)
     const progress = runProgress(props.run)
@@ -37,6 +44,9 @@ export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: (
           <span data-part="run-word">{ctx.t(runStatus(props.run).word)}</span> · {line()}
         </span>
       </div>
+      <Show when={reason()}>
+        <p data-part="reason">{reason()}</p>
+      </Show>
       <p data-part="objective">{props.run.objective}</p>
       <div
         role="progressbar"
@@ -119,6 +129,7 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   const runs = () => ctx.bridge.runs
   const [armed, setArmed] = createSignal<"discard" | "merge">()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let since = 0
   const disarm = () => {
     clearTimeout(timer)
     setArmed(undefined)
@@ -134,15 +145,31 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   // One thing at a time for a run. Not `disabled`: a disabled button drops the keyboard, and the page behind the drawer
   // would take it.
   const busy = () => stopping() || Boolean(action.now())
+  // Resume and Discard delete the folders of the run's workers, also of one that was sent more work in its own chat.
+  const occupied = createMemo(
+    () =>
+      props.run.tasks.some((task) =>
+        ctx.bridge
+          .parallelRecords()
+          .some(
+            (record) =>
+              record.id === task.workspaceId &&
+              (record.live === "running" || (!!record.live && !runWorking(props.run))),
+          ),
+      ),
+  )
+  createEffect(on(occupied, disarm, { defer: true }))
   const twice = (name: "discard" | "merge", run: () => void) => {
-    if (busy()) return
+    if (busy() || (name === "discard" && occupied())) return
     if (armed() === name) {
+      if (Date.now() - since < SECOND_PRESS) return
       disarm()
       run()
       return
     }
     disarm()
     setArmed(name)
+    since = Date.now()
     timer = setTimeout(disarm, CONFIRM)
   }
   const discardLabel = () => {
@@ -168,18 +195,24 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
       </Show>
       <Show when={runResumable(props.run)}>
         <VxsButton
-          aria-disabled={busy()}
+          aria-disabled={busy() || occupied()}
           aria-busy={action.now() === "resume"}
-          onClick={() => !busy() && void action.act("resume", runs().resume)}
+          onClick={() => !busy() && !occupied() && void action.act("resume", runs().resume)}
         >
           {ctx.t(action.now() === "resume" ? "vxs.runs.resuming" : "vxs.runs.resume")}
         </VxsButton>
       </Show>
       <span data-part="space" />
+      <Show when={occupied()}>
+        <span data-part="occupied" role="status">
+          {ctx.t("vxs.runs.occupied")}
+        </span>
+      </Show>
       <VxsButton
         kind={armed() === "discard" ? "danger" : "ghost"}
-        aria-disabled={busy()}
+        aria-disabled={busy() || occupied()}
         aria-busy={action.now() === "discard"}
+        onKeyDown={onePress}
         onClick={() => twice("discard", () => void action.act("discard", runs().discard).then(props.onGone))}
       >
         {discardLabel()}
@@ -191,6 +224,7 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
             disabled={!review()}
             aria-disabled={busy() || !review()}
             aria-busy={action.now() === "merge"}
+            onKeyDown={onePress}
             onClick={() => twice("merge", () => void action.act("merge", runs().merge))}
           >
             {mergeLabel()}
