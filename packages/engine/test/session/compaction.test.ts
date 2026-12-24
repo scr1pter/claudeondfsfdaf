@@ -1449,6 +1449,21 @@ describe("session.compaction.process", () => {
       expect(
         last?.parts.some((part) => part.type === "text" && part.text.includes("Attached image/png: cat.png")),
       ).toBe(true)
+
+      // Every text names the message it repeats, for Share. The model is sent the same as without it.
+      expect(last?.parts.map((part) => part.type === "text" && part.metadata?.compaction_replay)).toEqual([
+        replay.id,
+        replay.id,
+      ])
+      if (!last) return
+      const plain = {
+        ...last,
+        parts: last.parts.map((part) => (part.type === "text" ? { ...part, metadata: undefined } : part)),
+      }
+      const model = createModel({ context: 100_000, output: 32_000 })
+      const sent = yield* MessageV2.toModelMessagesEffect([last], model)
+      expect(sent).toEqual(yield* MessageV2.toModelMessagesEffect([plain], model))
+      expect(JSON.stringify(sent)).not.toContain("compaction_replay")
     }),
   )
 
@@ -2057,18 +2072,21 @@ describe("SessionNs.getUsage", () => {
     expect(result.tokens).toMatchObject({ input: 1_000, output: 100 })
   })
 
-  test.each([0, 0.0005])("keeps the provider-reported OpenRouter cost of $%s when token counters are missing", (cost) => {
-    const result = SessionNs.getUsage({
-      model: createModel({
-        context: 100_000,
-        output: 32_000,
-        cost: { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } },
-      }),
-      usage: usage({}),
-      metadata: { openrouter: { usage: { cost } } },
-    })
-    expect(result).toMatchObject({ cost, billed: true, unpriced: true })
-  })
+  test.each([0, 0.0005])(
+    "keeps the provider-reported OpenRouter cost of $%s when token counters are missing",
+    (cost) => {
+      const result = SessionNs.getUsage({
+        model: createModel({
+          context: 100_000,
+          output: 32_000,
+          cost: { input: 2, output: 10, cache: { read: 0.1, write: 2.5 } },
+        }),
+        usage: usage({}),
+        metadata: { openrouter: { usage: { cost } } },
+      })
+      expect(result).toMatchObject({ cost, billed: true, unpriced: true })
+    },
+  )
 
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY, "0.0005", null, undefined])(
     "falls back to catalog rates for invalid OpenRouter reported cost %s",

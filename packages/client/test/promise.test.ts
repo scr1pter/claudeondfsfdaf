@@ -35,7 +35,7 @@ test("exposes every standard HTTP API group", () => {
     "attemptCancel",
   ])
   expect(Object.keys(client.files)).toEqual(["list", "find"])
-  expect(Object.keys(client.ptys)).toEqual(["list", "create", "get", "update", "remove"])
+  expect(Object.keys(client.ptys)).toEqual(["list", "create", "get", "update", "failure", "remove"])
 })
 
 test("sessions.get returns the wire projection", async () => {

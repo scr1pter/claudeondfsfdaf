@@ -391,6 +391,8 @@ export interface Interface {
   readonly branch: () => Effect.Effect<string | undefined>
   readonly defaultBranch: () => Effect.Effect<string | undefined>
   readonly status: () => Effect.Effect<FileStatus[]>
+  /** The commit `mode` compares the files with, none before the first commit; undefined when it compares nothing. */
+  readonly base: (mode: Mode) => Effect.Effect<{ readonly ref?: string } | undefined>
   readonly diff: (mode: Mode, options?: DiffOptions) => Effect.Effect<FileDiff[]>
   readonly diffRaw: () => Effect.Effect<string>
   readonly apply: (input: ApplyInput) => Effect.Effect<ApplyResult, PatchApplyError>
@@ -445,7 +447,19 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
       }),
     )
 
+    const base = Effect.fn("Vcs.base")(function* (mode: Mode) {
+      const value = yield* InstanceState.get(state)
+      const ctx = yield* InstanceState.context
+      if (ctx.project.vcs !== "git") return
+      if (mode === "git") return (yield* git.hasHead(ctx.directory)) ? { ref: "HEAD" } : {}
+      if (!value.root) return
+      if (value.current && value.current === value.root.name) return
+      const ref = yield* git.mergeBase(ctx.directory, value.root.ref)
+      return ref ? { ref } : undefined
+    })
+
     return Service.of({
+      base,
       init: Effect.fn("Vcs.init")(function* () {
         yield* InstanceState.get(state)
       }),
@@ -481,18 +495,9 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
         )
       }),
       diff: Effect.fn("Vcs.diff")(function* (mode: Mode, options?: DiffOptions) {
-        const value = yield* InstanceState.get(state)
-        const ctx = yield* InstanceState.context
-        if (ctx.project.vcs !== "git") return []
-        if (mode === "git") {
-          return yield* track(git, ctx.directory, (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined, options)
-        }
-
-        if (!value.root) return []
-        if (value.current && value.current === value.root.name) return []
-        const ref = yield* git.mergeBase(ctx.directory, value.root.ref)
-        if (!ref) return []
-        return yield* diffAgainstRef(git, ctx.directory, ref, options)
+        const against = yield* base(mode)
+        if (!against) return []
+        return yield* track(git, (yield* InstanceState.context).directory, against.ref, options)
       }),
       diffRaw: Effect.fn("Vcs.diffRaw")(function* () {
         const ctx = yield* InstanceState.context

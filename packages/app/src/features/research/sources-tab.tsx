@@ -106,9 +106,12 @@ function LegacySources(props: ResearchSourcesProps) {
     if (!result) showToast({ title: "Could not ask for the report", variant: "error" })
   }
 
+  // Until the first answers are here the pane says so, and has nothing else. Later reads leave it as it is.
+  const opened = createMemo((before: boolean) => before || (!research.listing() && !research.loading()), false)
+
   return (
     <Show
-      when={!research.first()}
+      when={opened()}
       fallback={
         <div role="status" class="p-4 text-13-regular text-text-weak">
           Reading sources…
@@ -284,8 +287,7 @@ function ResearchBrowsers(props: { runs: readonly string[]; lead: string }) {
     () => props.runs,
     () => props.lead,
   )
-  const toggle = (chip: BrowserChip) =>
-    browsers.select(browsers.selected()?.id === chip.id ? undefined : chip.id)
+  const toggle = (chip: BrowserChip) => browsers.select(browsers.selected()?.id === chip.id ? undefined : chip.id)
 
   return (
     <Show when={browsers.chips().length > 0}>
@@ -313,7 +315,12 @@ function ResearchBrowsers(props: { runs: readonly string[]; lead: string }) {
                 <span data-slot="research-muted" style={{ flex: "1 1 auto" }}>
                   {VIEW_ONLY}
                 </span>
-                <button type="button" data-slot="research-button" data-variant="danger" onClick={() => void browsers.stop(chip())}>
+                <button
+                  type="button"
+                  data-slot="research-button"
+                  data-variant="danger"
+                  onClick={() => void browsers.stop(chip())}
+                >
                   {chip().sessionID === props.lead ? "Stop browsing" : "Stop researcher"}
                 </button>
               </div>

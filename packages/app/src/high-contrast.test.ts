@@ -459,6 +459,22 @@ describe("High contrast mode in the Signature shell", () => {
     expect(read("--vxs-menu-active-shadow")).toBe(read("--vxs-row-selected-shadow"))
   })
 
+  test("every list that the arrow keys walk draws that line", async () => {
+    const drawn = await Promise.all(
+      [
+        ["../ui/src/signature/recipes/menu.css", /box-shadow: var\(--vxs-menu-active-shadow\)/],
+        ["src/signature/header/header.css", /branch-create"\]\[data-active\] \{[^}]*var\(--vxs-menu-active-shadow\)/],
+        [
+          "src/signature/composer/model-picker/model-picker.css",
+          /\[data-nav="key"\][^{]*\[data-active\] \{[^}]*var\(--vxs-menu-active-shadow\)/,
+        ],
+      ].map(async ([file, rule]) =>
+        new RegExp(rule!).test(await Bun.file(path.join(SOURCE, "..", String(file))).text()),
+      ),
+    )
+    expect(drawn).toEqual([true, true, true])
+  })
+
   test("a system that asks for more contrast gets the same values", async () => {
     const css = (await Bun.file(tokens).text()).replace(/\/\*[\s\S]*?\*\//g, "")
     const values = (pattern: RegExp) =>

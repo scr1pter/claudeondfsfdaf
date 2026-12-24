@@ -95,19 +95,27 @@ import { WorkflowPart, worktreeChip } from "./workflow-part"
 async function writeClipboard(text: string): Promise<boolean> {
   const body = typeof document === "undefined" ? undefined : document.body
   if (body) {
+    // The text field takes the focus and the selection, so both go back to where they were: the button that was
+    // pressed, or the caret in the message box.
+    const focused = document.activeElement
+    const selection = document.getSelection()
+    const ranges = Array.from({ length: selection?.rangeCount ?? 0 }, (_, index) => selection!.getRangeAt(index))
     const textarea = document.createElement("textarea")
     textarea.value = text
     textarea.setAttribute("readonly", "")
     textarea.style.position = "fixed"
     textarea.style.opacity = "0"
     textarea.style.pointerEvents = "none"
-    const focused = document.activeElement
     body.appendChild(textarea)
     textarea.select()
     const copied = document.execCommand("copy")
     body.removeChild(textarea)
-    // The box took the keyboard from the button that was pressed.
-    if (focused instanceof HTMLElement && focused !== body) focused.focus({ preventScroll: true })
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+    // A text field keeps its own caret, and a selection of the page would take it away.
+    if (!(focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+      selection?.removeAllRanges()
+      ranges.forEach((range) => selection?.addRange(range))
+    }
     if (copied) return true
   }
 
@@ -1329,6 +1337,14 @@ export function UserMessageDisplay(props: {
                   title={type === "file" ? name : undefined}
                   onClick={() => {
                     if (type === "image") openImagePreview(file.url, name)
+                  }}
+                  role={vxs() && type === "image" ? "button" : undefined}
+                  tabIndex={vxs() && type === "image" ? 0 : undefined}
+                  aria-label={vxs() && type === "image" ? name : undefined}
+                  onKeyDown={(event) => {
+                    if (!vxs() || type !== "image" || (event.key !== "Enter" && event.key !== " ")) return
+                    event.preventDefault()
+                    openImagePreview(file.url, name)
                   }}
                 >
                   <Show

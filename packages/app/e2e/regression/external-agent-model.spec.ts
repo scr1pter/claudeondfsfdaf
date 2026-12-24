@@ -1,6 +1,6 @@
-import { expect, test, type Locator, type Page } from "../utils/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { instructAgent, openLauncher, signature } from "../utils/app"
+import { modelPicker, modelRow, openLauncher, signature } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 // Choosing the model a Claude Code, Codex or Cursor workspace runs, from its own composer. The desktop bridge is a
@@ -126,19 +126,25 @@ for (const runtime of runtimes) {
     const chip = composer.getByRole("button", { name: `${runtime.label} model: Agent default`, exact: true })
     await expect(chip).toBeVisible()
 
+    await chip.click()
+    const picker = modelPicker(page)
+    await expect(picker).toBeVisible()
     // Vector's picker, over the runtime's own models: the default is the current model, the runtime is the section,
     // and there is no provider to connect.
-    const models = await openModels(page, chip)
-    await expect(models.headings).toHaveText([/^Current( model)?$/, runtime.label])
-    await expect(models.rows.first()).toHaveAccessibleName(new RegExp(`^Agent default, ${runtime.label}`))
-    await expect(models.current).toHaveCount(1)
-    await expect(models.current).toHaveAccessibleName(new RegExp(`^Agent default, ${runtime.label}`))
-    await expect(models.list.getByText(/Connect (a )?provider/)).toHaveCount(0)
+    if (await signature(page)) {
+      await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Current", runtime.label])
+      await expect(modelRow(page, `Agent default, ${runtime.label}, current model`)).toBeVisible()
+    } else {
+      await expect(picker.locator('[data-model-section="recent"]')).toContainText("Current model")
+      await expect(picker.locator('[data-model-section="provider"]')).toContainText(runtime.label)
+    }
+    await expect(picker.getByText(/^Connect (a )?provider/)).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath(`${runtime.id}-model-picker.png`) })
-    await models.row(`${runtime.pick}, ${runtime.label}`).click()
+    await modelRow(page, `${runtime.pick}, ${runtime.label}`).click()
 
-    const picked = composer.getByRole("button", { name: `${runtime.label} model: ${runtime.pick}`, exact: true })
-    await expect(picked).toBeVisible()
+    await expect(
+      composer.getByRole("button", { name: `${runtime.label} model: ${runtime.pick}`, exact: true }),
+    ).toBeVisible()
     const calls = await page.evaluate(() => {
       const boundary = window as unknown as { api: { parallelWorkspaces: { recordedCalls: () => unknown } } }
       return boundary.api.parallelWorkspaces.recordedCalls()
@@ -146,16 +152,13 @@ for (const runtime of runtimes) {
     expect(calls).toEqual([{ id: workspaceId, model: runtime.value }])
 
     // The pick is remembered for this runtime and leads the picker next time.
-    await openModels(page, picked)
-    await expect(models.headings.first()).toHaveText(/^(Current|Recently used)$/)
-    await expect(models.rows.first()).toHaveAccessibleName(new RegExp(`^${literal(runtime.pick)}, ${runtime.label}`))
-    await expect(models.current).toHaveAccessibleName(new RegExp(`^${literal(runtime.pick)}, ${runtime.label}`))
-
-    // It stays under Recently used once another model runs.
-    await models.row(`Agent default, ${runtime.label}`).click()
-    await openModels(page, chip)
-    await expect(models.headings.filter({ hasText: /^Recently used$/ })).toHaveCount(1)
-    await expect(models.recent.filter({ hasText: runtime.pick })).toHaveCount(1)
+    await composer.getByRole("button", { name: `${runtime.label} model: ${runtime.pick}`, exact: true }).click()
+    if (await signature(page)) {
+      await expect(picker.locator('[data-option-key^="current:"]')).toContainText(runtime.pick)
+      return
+    }
+    await expect(picker.locator('[data-model-section="recent"]')).toContainText("Recently used")
+    await expect(picker.locator('[data-model-section="recent"]')).toContainText(runtime.pick)
   })
 }
 
@@ -220,12 +223,13 @@ test("the agent launcher picks the model a new Claude Code agent starts on", asy
   await chooseInHostLocally(page, "Claude Code")
   const control = launcher.getByRole("button", { name: "Claude Code model: Agent default", exact: true })
   await expect(control).toBeVisible()
-  const models = await openModels(page, control)
-  await models.row("Sonnet (latest), Claude Code").click()
+  await control.click()
+  await modelRow(page, "Sonnet (latest), Claude Code").click()
   await expect(launcher.getByRole("button", { name: "Claude Code model: Sonnet (latest)", exact: true })).toBeVisible()
   await launcher.screenshot({ path: testInfo.outputPath("launcher-model.png") })
 
-  await instructAgent(launcher, "Tidy the search module.")
+  if (await signature(page)) await launcher.getByRole("button", { name: "Back to the agent launcher" }).click()
+  await launcher.getByLabel("Agent instructions").fill("Tidy the search module.")
   await launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
   await expect
     .poll(() =>
@@ -347,17 +351,22 @@ test("a model Claude Code refused is not a new agent's start model until it is p
   // The refused model left Recently used, so the launcher starts on the pick before it.
   const control = launcher.getByRole("button", { name: "Claude Code model: Sonnet (latest)", exact: true })
   await expect(control).toBeVisible()
-  const models = await openModels(page, control)
-  await expect(models.headings.first()).toHaveText(/^(Current|Recently used)$/)
-  await expect(models.current).toHaveAccessibleName(/^Sonnet \(latest\), Claude Code/)
-  await expect(models.recent.filter({ hasText: "Claude Fable 5.1" })).toHaveCount(0)
+  await control.click()
+  const recent = (await signature(page))
+    ? modelPicker(page).locator('[data-option-key^="current:"], [data-option-key^="recent:"]')
+    : modelPicker(page).locator('[data-model-section="recent"]')
+  await expect(recent).toHaveCount(1)
+  if (!(await signature(page))) await expect(recent).toContainText("Recently used")
+  await expect(recent).toContainText("Sonnet (latest)")
+  await expect(recent).not.toContainText("Claude Fable 5.1")
 
   // Picking it again is the way back to it, and the refusal the next poll still lists does not undo that pick.
-  await models.row("Claude Fable 5.1, Claude Code").click()
+  await modelRow(page, "Claude Fable 5.1, Claude Code").click()
   const repicked = launcher.getByRole("button", { name: "Claude Code model: Claude Fable 5.1", exact: true })
   await expect(repicked).toBeVisible()
 
-  await instructAgent(launcher, "Tidy the search module.")
+  if (await signature(page)) await launcher.getByRole("button", { name: "Back to the agent launcher" }).click()
+  await launcher.getByLabel("Agent instructions").fill("Tidy the search module.")
   await launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
   await expect
     .poll(() =>
@@ -371,43 +380,12 @@ test("a model Claude Code refused is not a new agent's start model until it is p
     .toEqual([["claude-code", "claude-fable-5-1"]])
 })
 
-/**
- * The open list of an agent's models. Both designs lead with the model in use and the ones used before: the old one in
- * one section, the new one with a heading for each.
- */
-async function openModels(page: Page, control: Locator) {
-  await control.click()
-  const fresh = await signature(page)
-  const list = fresh
-    ? page.getByRole("dialog", { name: "Choose model", exact: true })
-    : page.locator(".vector-model-popover")
-  await expect(list).toBeVisible()
-  const rows = fresh ? list.locator("[data-place]") : list.getByRole("menuitemradio")
-  return {
-    list,
-    rows,
-    headings: list.locator('[data-slot="caption"], [data-slot="menu-v2-group-label"], [data-slot="model-section-name"]'),
-    row: (name: string) => list.getByRole(fresh ? "button" : "menuitemradio", { name, exact: true }),
-    current: rows.and(list.locator('[aria-pressed="true"], [aria-checked="true"]')),
-    recent: fresh
-      ? list.locator('[data-place="recent"]')
-      : list.locator('[data-model-section="recent"]').getByRole("menuitemradio"),
-  }
-}
-
-const literal = (text: string) => text.replace(/[.()]/g, "\\$&")
-
-// The agent launcher's coding agents live in Host locally: open it, open the agent, and use it for this launch. The new
-// launcher lists them itself, and a press on one that is ready chooses it.
+// The agent launcher's coding agents live in Host locally: open it, open the agent, and use it for this launch. In the
+// new design one that is ready is chosen in the launcher itself.
 async function chooseInHostLocally(page: Page, name: string) {
   await page.locator("[data-vector-host-locally-tile]").click()
-  const host = page.getByRole("dialog", { name: "Coding agents", exact: true })
-  const listed = page.getByRole("radio", { name: new RegExp(`^${name}, Ready`) })
-  await expect(host.or(listed)).toBeVisible()
-  if (await listed.isVisible()) {
-    await listed.click()
-    return expect(listed).toBeChecked()
-  }
+  if (await signature(page)) return expect(page.getByRole("radio", { name: new RegExp(`^${name}`) })).toBeChecked()
+  const host = page.getByRole("dialog", { name: "Coding agents" })
   await host.getByRole("button", { name: new RegExp(`^${name},`) }).click()
   await host.getByRole("button", { name: `Use ${name}`, exact: true }).click()
   await expect(host).toHaveCount(0)

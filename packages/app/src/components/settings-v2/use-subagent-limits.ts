@@ -4,6 +4,7 @@ import { createStore } from "solid-js/store"
 import type { Config } from "@vectordevai/sdk/v2/client"
 import {
   SUBAGENT_LIMIT_DEFAULTS,
+  SUBAGENT_LIMIT_FIELDS,
   parseSubagentLimit,
   parseSubagentLimits,
   readSubagentLimits,
@@ -12,7 +13,10 @@ import {
   subagentLimitsPatch,
   subagentLimitsResetPatch,
   type SubagentLimitKey,
+  type SubagentLimits,
 } from "./subagent-limits"
+
+const KEYS = SUBAGENT_LIMIT_FIELDS.map((field) => field.key)
 
 export function useSubagentLimits(props: {
   config: Config
@@ -24,10 +28,19 @@ export function useSubagentLimits(props: {
   const [draft, setDraft] = createStore<Record<SubagentLimitKey, string>>({ running: "", perRequest: "", usd: "" })
   const [error, setError] = createSignal<string>()
   const [saving, setSaving] = createSignal(false)
+  const show = (limits: SubagentLimits, keys: readonly SubagentLimitKey[]) =>
+    setDraft(Object.fromEntries(keys.map((key) => [key, String(limits[key])])))
   createEffect(
-    on(saved, (limits) =>
-      setDraft({ running: String(limits.running), perRequest: String(limits.perRequest), usd: String(limits.usd) }),
-    ),
+    on(saved, (limits, before) => {
+      // A field follows its saved value while it shows the last one, or once what is typed there was saved. Anything
+      // else is still being typed, whatever else in the config changed.
+      const follows = (key: SubagentLimitKey) => {
+        if (!before || draft[key] === String(before[key])) return true
+        const parsed = parseSubagentLimit(key, draft[key])
+        return parsed.ok && parsed.value === limits[key]
+      }
+      show(limits, KEYS.filter(follows))
+    }),
   )
   const apply = async (patch: Config) => {
     setSaving(true)
@@ -37,13 +50,17 @@ export function useSubagentLimits(props: {
     const parsed = parseSubagentLimits(draft)
     if (!parsed.ok) return setError(parsed.message)
     setError(undefined)
-    if (!subagentLimitsChanged(props.config, parsed.limits)) return
+    if (!subagentLimitsChanged(props.config, parsed.limits)) return show(saved(), KEYS)
     props.confirm("Save subagent limits?", () => void apply(subagentLimitsPatch(parsed.limits)))
   }
   const reset = () => {
     setError(undefined)
-    if (!subagentLimitsChanged(props.config, { ...SUBAGENT_LIMIT_DEFAULTS })) return
-    props.confirm("Reset subagent limits?", () => void apply(subagentLimitsResetPatch()))
+    if (!subagentLimitsChanged(props.config, { ...SUBAGENT_LIMIT_DEFAULTS })) return show(saved(), KEYS)
+    props.confirm("Reset subagent limits?", () => {
+      // What is typed goes too.
+      show(saved(), KEYS)
+      void apply(subagentLimitsResetPatch())
+    })
   }
   // One after the other: two updates at once can overwrite each other in the engine's config file.
   let last = Promise.resolve()

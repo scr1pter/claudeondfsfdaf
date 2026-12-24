@@ -1,0 +1,259 @@
+// A chat on another server than the one selected in the app: what its own engine says holds for it, in both directions.
+// `build-box.test` is a second server answered here and never reached; the cloud computer is a stand-in.
+import { expect, test, type Page, type Route } from "@playwright/test"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
+import { installScenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
+
+// https: the app's security policy allows plain http to this computer only.
+const box = "https://build-box.test"
+const here = "http://127.0.0.1:4096"
+const directory = "/home/you/vector"
+
+/**
+ * What each engine answers for Vector Local. "allowed, no web": the cloud computer is allowed and Web access is None, so
+ * the engine's rule still keeps it off. "old" has no Vector Local and sends its web page; "gone" is a proxy in its place.
+ */
+type Local = "on" | "off" | "fails" | "allowed, no web" | "old" | "gone"
+const local = (state: Local) => ({
+  policy: {
+    ...LocalPolicy.OFF,
+    enabled: state !== "off",
+    ...(state === "allowed, no web"
+      ? { web: "none", allow: [{ source: "cloud-computer", reason: "Night builds", added_at: 1, added_by: "app" }] }
+      : {}),
+  },
+  locked: [],
+  log: { directory: "/home/you/.local/share/vector/local", retain_days: 30 },
+  agent: false,
+  sources: LocalSources.SOURCES.map((source) => ({ ...source, hosts: [...source.hosts], where: [...source.where] })),
+})
+
+/** This computer is selected in the app; a chat of the build box is on screen. */
+async function open(
+  page: Page,
+  said: { here: Local; box: Local; held?: Promise<void>; zdr?: object; agreed?: unknown[]; overnight?: boolean },
+  on = true,
+) {
+  const setup = scenario({ cloud: {} })
+  const session = {
+    id: "ses_box",
+    slug: "ses_box",
+    projectID: "proj_box",
+    directory,
+    title: "Sign the nightly build",
+    version: "dev",
+    time: { created: Date.now(), updated: Date.now() },
+  }
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  const say = async (route: Route, state: Local) => {
+    await said.held
+    if (state === "fails") return route.fulfill({ status: 500, json: { message: "Not now" }, headers })
+    if (state === "old") return route.fulfill({ contentType: "text/html", body: "<!doctype html>", headers })
+    if (state === "gone") return route.fulfill({ status: 404, contentType: "text/plain", body: "Not here", headers })
+    return route.fulfill({ json: local(state), headers })
+  }
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(/127\.0\.0\.1:4096\/local(?:\?|$)/, (route) => say(route, said.here))
+  await page.route(`${box}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === "/global/health" && said.box === "gone") return route.fulfill({ status: 502, body: "", headers })
+    if (path === "/zdr/attestations" && route.request().method() === "POST")
+      said.agreed?.push(route.request().postDataJSON())
+    if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+    if (path === "/local") return say(route, said.box)
+    const answers: Record<string, unknown> = {
+      "/global/health": { healthy: true, version: "2.0.0" },
+      "/session": [session],
+      "/session/ses_box": session,
+      "/session/status": {},
+      "/global/config": {},
+      "/config": {},
+      "/provider/auth": {},
+      "/mcp": {},
+      "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
+      "/zdr": said.zdr,
+      "/provider": { all: [], connected: [], default: {} },
+    }
+    return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
+  })
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
+  await seedSignature(page, {
+    on,
+    storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
+  })
+  if (said.overnight) await overnight(page)
+  await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+}
+
+/** The plan has Done by Morning too. */
+const overnight = (page: Page) =>
+  page.addInitScript(() => {
+    const account = (window as unknown as { __hostedPlatform: { vectorAccount: { codium(): Promise<object> } } })
+      .__hostedPlatform.vectorAccount
+    const codium = account.codium
+    account.codium = async () => {
+      const plan = (await codium()) as { entitlements: object }
+      const night = { perNight: 3, atOnce: 1, recurringPerDay: 5 }
+      return { ...plan, listed: ["computer", "overnight"], entitlements: { ...plan.entitlements, overnight: night } }
+    }
+  })
+
+const editor = (page: Page) => page.locator('[data-component="prompt-input"]')
+const pill = (page: Page) => page.locator('[data-action="prompt-local-pill"]')
+const sent = async (page: Page) =>
+  (await hostedCalls(page)).filter((call) => ["start", "queue"].includes(call.kind)).map((call) => call.prompt)
+const start = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+const words = "run the slow tests"
+
+for (const on of [true, false]) {
+  const design = on ? "in the new design" : "with the switch off"
+  const ask = async (page: Page) => {
+    if (!on) {
+      await editor(page).click()
+      await page.keyboard.type(words)
+      return page.locator('[data-action="prompt-hosted"]').click()
+    }
+    await editor(page).click()
+    await page.keyboard.type(`/cloud ${words}`)
+    await page.keyboard.press("Enter")
+  }
+
+  test(`${design}, a chat under Vector Local on another server sends nothing to the cloud computer`, async ({
+    page,
+  }) => {
+    await open(page, { here: "off", box: "on" }, on)
+    await expect(pill(page)).toHaveText("Local on build-box.test")
+    await ask(page)
+    await expect(page.getByText(/^(Off in Vector Local|Vector Local is on for build-box.test)/).first()).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await sent(page)).toEqual([])
+  })
+
+  test(`${design}, Vector Local on this computer says nothing about a chat on another server`, async ({ page }) => {
+    await open(page, { here: "on", box: "off" }, on)
+    await ask(page)
+    await start(page).click()
+    await expect.poll(() => sent(page)).toEqual([words])
+    await expect(pill(page)).toHaveCount(0)
+  })
+
+  test(`${design}, a chat whose engine cannot say whether it is under Vector Local sends nothing`, async ({ page }) => {
+    const said: { here: Local; box: Local } = { here: "off", box: "fails" }
+    await open(page, said, on)
+    await ask(page)
+    await expect(page.getByText(/could not read Vector Local on build-box.test/)).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    said.box = "off"
+    await page.getByRole("button", { name: "Try again" }).click()
+    await expect(start(page)).toBeVisible()
+    // Turned on while the box was open, and nobody has told the app yet.
+    said.box = "on"
+    await start(page).click()
+    await expect(page.getByText(/Vector Local is on for build-box.test/)).toBeVisible()
+    await expect(page.getByRole("dialog")).toBeVisible()
+    said.box = "fails"
+    await start(page).click()
+    await expect(page.getByText(/could not read Vector Local on build-box.test/).last()).toBeVisible()
+    expect(await sent(page)).toEqual([])
+    said.box = "off"
+    await start(page).click()
+    await expect.poll(() => sent(page)).toEqual([words])
+  })
+
+  test(`${design}, an allowed cloud computer stays off where the chat's engine reaches no web`, async ({ page }) => {
+    await open(page, { here: "off", box: "allowed, no web" }, on)
+    await ask(page)
+    await expect(page.getByText(/Vector Local is on for build-box.test/)).toBeVisible()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await sent(page)).toEqual([])
+  })
+
+  test(`${design}, an engine from before Vector Local starts jobs, and what stands in its place does not`, async ({
+    page,
+  }) => {
+    const said: { here: Local; box: Local } = { here: "off", box: "old" }
+    await open(page, said, on)
+    await ask(page)
+    await expect(start(page)).toBeVisible()
+    said.box = "gone"
+    await start(page).click()
+    await expect(page.getByText(/could not read Vector Local on build-box.test/)).toBeVisible()
+    expect(await sent(page)).toEqual([])
+    said.box = "old"
+    await start(page).click()
+    await expect.poll(() => sent(page)).toEqual([words])
+  })
+
+  test(`${design}, a box closed while the chat's engine is asked starts nothing and says so`, async ({ page }) => {
+    const said: { here: Local; box: Local; held?: Promise<void> } = { here: "off", box: "off" }
+    await open(page, said, on)
+    await ask(page)
+    await expect(start(page)).toBeVisible()
+    const wait = Promise.withResolvers<void>()
+    said.held = wait.promise
+    await start(page).click()
+    await expect(page.getByText("Checking Vector Local…")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    wait.resolve()
+    await expect(page.getByText("The job was not started")).toBeVisible()
+    expect(await sent(page)).toEqual([])
+  })
+
+  test(`${design}, a job for the morning asks the chat's engine too`, async ({ page }) => {
+    const said: { here: Local; box: Local; overnight: boolean } = { here: "off", box: "off", overnight: true }
+    await open(page, said, on)
+    await ask(page)
+    await page.getByRole("dialog").getByRole("tab", { name: "Done by Morning" }).click()
+    const dialog = page.getByRole("dialog")
+    await dialog.getByLabel(/Success criteria/).fill("It builds")
+    said.box = "on"
+    await dialog.getByRole("button", { name: "Queue it" }).click()
+    await expect(page.getByText(/Vector Local is on for build-box.test/)).toBeVisible()
+    expect(await sent(page)).toEqual([])
+    said.box = "off"
+    await dialog.getByRole("button", { name: "Queue it" }).click()
+    await expect.poll(() => sent(page)).toEqual([words])
+  })
+
+  test(`${design}, agreeing in the model picker is said to the chat's server`, async ({ page }) => {
+    const agreed: unknown[] = []
+    const model = {
+      providerID: "anthropic",
+      modelID: "claude-sonnet-5-5",
+      name: "Claude Sonnet 5.5",
+      status: "needs-agreement",
+      refusal: "unattested-provider",
+    }
+    const zdr = {
+      enabled: true,
+      web: false,
+      attested: [],
+      forced: false,
+      locked: false,
+      held: [],
+      problems: [],
+      unreadable: [],
+      legacy: [],
+      review: { privacy: "standard", attested: [] },
+      models: [model],
+    }
+    await open(page, { here: "off", box: "off", zdr, agreed }, on)
+    await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
+    await page
+      .getByText(/Not zero data retention/)
+      .filter({ visible: true })
+      .last()
+      .click()
+    await page.getByText("Claude Sonnet 5.5").filter({ visible: true }).last().click()
+    await page.locator('[data-action="zdr-agreement-add"]').click()
+    await expect.poll(() => agreed.length).toBe(1)
+  })
+}

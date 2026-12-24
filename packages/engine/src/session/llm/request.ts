@@ -371,6 +371,9 @@ export function resolveTools(input: Pick<PrepareInput, "tools" | "agent" | "perm
     Object.keys(input.tools),
     Permission.merge(input.agent.permission, input.permission ?? []),
   )
+  // A request with an output schema is answered only through StructuredOutput, which acts on nothing. The runtime adds
+  // it, so no agent's rules take it away: a read-only agent denies every tool it does not list and could not answer.
+  if (input.user.format?.type === "json_schema") disabled.delete("StructuredOutput")
   const offered = Record.filter(input.tools, (_, k) => input.user.tools?.[k] !== false && !disabled.has(k))
   // A workflow launches its agents through the task tool, so it is withheld whenever task is (G.3, G.9).
   if (!Object.hasOwn(offered, "task")) delete offered.workflow

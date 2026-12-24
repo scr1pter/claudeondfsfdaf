@@ -272,6 +272,28 @@ it.instance(
 )
 
 it.instance(
+  "a run the owner resumes reports to the main agent only when it did before",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture()
+      const runs = yield* WorkflowRuns.Service
+      const jobs = yield* BackgroundJob.Service
+      const owner = { ...f.ctx, extra: { ...f.ctx.extra, [WorkflowMarkers.USER_START]: true } }
+      const quietAfterResume = Effect.fnUntraced(function* (ctx: typeof f.ctx) {
+        const started = yield* runs.launch({ ctx, input: { spec: JSON.stringify(spec) }, task: f.task })
+        yield* awaitWithTimeout(jobs.wait({ id: started.runID }), "Workflow never finished", "5 seconds")
+        const again = yield* runs.launch({ ctx: owner, input: { runID: started.runID }, task: f.task })
+        yield* awaitWithTimeout(jobs.wait({ id: again.runID }), "Resumed workflow never finished", "5 seconds")
+        const workflow = SubagentLifecycle.read(yield* f.sessions.get(SessionID.make(again.runID)))?.workflow
+        return workflow?.role === "run" && workflow.quiet === true
+      })
+      expect(yield* quietAfterResume(f.ctx)).toBe(false)
+      expect(yield* quietAfterResume(owner)).toBe(true)
+    }),
+  { trusted: true },
+)
+
+it.instance(
   "trusted owner start skips approval; concurrent starts and running resumes are refused without another ask",
   () =>
     Effect.gen(function* () {

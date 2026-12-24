@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, Show, type JSX, onCleanup } from "solid-js"
 import type { SnapshotFileDiff, VcsFileDiff } from "@vectordevai/sdk/v2"
 import { SessionReviewV2 } from "@vectordevai/session-ui/v2/session-review-v2"
+import type { SessionReviewBlockActions } from "@vectordevai/session-ui/v2/session-review-blocks-v2"
 import { useSignature } from "@/signature/flag"
 import { setChangesReader } from "@/signature/panels/changes-reader"
 import { SessionReviewFilePreviewV2 } from "@vectordevai/session-ui/v2/session-review-file-preview-v2"
@@ -38,6 +39,8 @@ export type ReviewPanelV2Props = {
   diffStyle: SessionReviewDiffStyle
   onDiffStyleChange?: (style: SessionReviewDiffStyle) => void
   state: ReviewPanelV2State
+  /** Undo and redo of single blocks, where the diffs allow it. */
+  blocks?: SessionReviewBlockActions
   onLineComment?: (comment: SessionReviewLineComment) => void
   onLineCommentUpdate?: (comment: SessionReviewCommentUpdate) => void
   onLineCommentDelete?: (comment: SessionReviewCommentDelete) => void
@@ -188,6 +191,8 @@ export function ReviewPanelV2(props: ReviewPanelV2Props) {
                   onCloseFile={props.onCloseFile}
                   onOpenFile={props.onOpenFile}
                   readFile={readFile}
+                  // The Signature reader marks a commented line by the row under it, which a block's buttons have too.
+                  blocks={signature() ? undefined : props.blocks}
                   onLineComment={props.onLineComment}
                   onLineCommentUpdate={props.onLineCommentUpdate}
                   onLineCommentDelete={props.onLineCommentDelete}

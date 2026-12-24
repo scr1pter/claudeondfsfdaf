@@ -2,7 +2,7 @@
 // desktop is the stand-in of workflow-review.ts, so nothing is merged, pushed or started.
 // Run: bunx playwright test e2e/signature/workflow-review.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, {
   RECHECK_AGENT,
   RUN,
@@ -183,6 +183,58 @@ test("Merge approved stops at another checkout too, and names it before it can b
   expect(await calls(page)).toEqual([])
   await merge.click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test("a run's selective review names the branch too, and stops at another one", async ({ page }) => {
+  const checkout = { current: "main", branches: [] }
+  const dialog = await openDialog(page, { run: RUN })
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: checkout, headers: { "access-control-allow-origin": "*" } }),
+  )
+  await dialog.locator(".vxs-rv-approve").first().click()
+  const merge = button(dialog, "Merge approved")
+  await merge.click()
+  await expect(dialog.getByRole("alert")).toContainText("Another branch is checked out now")
+  await expect(dialog.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  await expect(merge).toHaveAttribute("title", "Merges into main of vector, the branch checked out now.")
+  expect(await calls(page)).toEqual([])
+  await merge.click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test("Merge all, Merge approved and Open PR hold the desktop to what was on screen", async ({ page }) => {
+  await open(page, { agent: { swarmRole: undefined } })
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: { current: "main", branches: [] }, headers: { "access-control-allow-origin": "*" } }),
+  )
+  const sheet = await fromDrawer(page)
+  const shown = await page.evaluate(() => String(window.reviewDesk.agents[0]!.diff))
+  const expected = (name: string) => page.evaluate((name) => window.reviewDesk.expected[name], name)
+  await confirm(page, sheet, "Open PR", "Confirm GitHub PR")
+  await expect.poll(() => expected("pullRequest")).toEqual({ diff: shown })
+  await sheet.locator(".vxs-rv-approve").first().click()
+  await button(sheet, "Merge approved").click()
+  await expect.poll(() => expected("mergeSelection")).toEqual({ diff: shown, branch: "main" })
+  await expect(sheet.locator(".vxs-rv-tile").first()).toHaveText("Files2")
+  const left = await page.evaluate(() => String(window.reviewDesk.agents[0]!.diff))
+  await button(sheet, "Merge all").click()
+  await expect(sheet.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  await page.waitForTimeout(500)
+  await button(sheet, "Confirm merge").click()
+  await expect.poll(() => expected("merge")).toEqual({ diff: left, branch: "main" })
+})
+
+test("an agent that worked in the repository itself is only marked done", async ({ page }) => {
+  const sheet = await openSheet(page, {
+    agent: { swarmRole: undefined, isolatedPath: projects[0]!.directory, sourcePath: projects[0]!.directory },
+  })
+  await expect(sheet.getByText("Its changes are already there")).toBeVisible()
+  for (const name of ["Merge all", "Discard", "Open PR"]) await expect(button(sheet, name)).toHaveCount(0)
+  await sheet.locator(".vxs-rv-approve").first().click()
+  await expect(button(sheet, "Merge approved")).toHaveAttribute("aria-disabled", "true")
+  await button(sheet, "Done").click()
+  await expect(sheet).toHaveCount(0)
+  expect(await calls(page)).toEqual([`remove ${SWARM_AGENT}`])
 })
 
 test("a run's worker says that its merge does not reach the repository", async ({ page }) => {

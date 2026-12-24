@@ -95,8 +95,6 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
     guest,
     parts,
     pending,
-    /** Nothing was read yet: the runs, or the first of them, are still on their way. */
-    first: () => listed.state === "pending" || read.state === "pending",
     /** The runs the store keeps are still on their way. */
     listing: () => listed.loading,
     /** The first read of the run is still on its way. */

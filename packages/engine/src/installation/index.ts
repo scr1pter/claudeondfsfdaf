@@ -168,8 +168,8 @@ const layer: Layer.Layer<Service, never, HttpClient.HttpClient | AppProcess.Serv
         }
         // A package manager or installer Vector starts is a program of its own, which the backstop never sees, so with
         // Vector Local on an upgrade runs only once the user confirmed the check (vector upgrade) or from the company's
-        // mirror.
-        if (Egress.policy().enabled) {
+        // mirror. While only zero data retention is on, it is logged and runs.
+        if (Egress.recording()) {
           const decided = Egress.decide({ source: "updates", url: UPDATES_SITE, manual: true })
           if (decided.decision === "ask")
             return yield* new UpgradeFailedError({

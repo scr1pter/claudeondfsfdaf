@@ -277,6 +277,8 @@ export type WorkflowReviewOptions = ScenarioOptions & {
 /** What a test can read and set in the page: `window.reviewDesk`. */
 export type ReviewDesk = {
   calls: string[]
+  /** What the last merge, part merge and pull request were held to. */
+  expected: Record<string, unknown>
   agents: Record<string, unknown>[]
   /** What the list still answers when a folder changed and it has not noticed. */
   listed?: Record<string, unknown>[]
@@ -301,6 +303,7 @@ function installDesk(input: {
   const waiting: Record<string, (() => void)[]> = {}
   const desk: ReviewDesk = {
     calls: [],
+    expected: {},
     agents: input.agents,
     runs: input.runs,
     main: input.main,
@@ -390,7 +393,8 @@ function installDesk(input: {
       await enter("mainDiff")
       return desk.main
     },
-    merge: async (id: string) => {
+    merge: async (id: string, _force?: boolean, _commit?: unknown, expected?: unknown) => {
+      desk.expected.merge = expected
       await enter("merge", id)
       const words = blocked("merge")
       if (words)
@@ -412,7 +416,13 @@ function installDesk(input: {
         logs: log(id, `Merged at ${now()}. Worktree cleaned up.`),
       })
     },
-    mergeSelection: async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
+    mergeSelection: async (
+      id: string,
+      selection: { hunkIds: string[]; files: string[] },
+      _force?: boolean,
+      expected?: unknown,
+    ) => {
+      desk.expected.mergeSelection = expected
       await enter("mergeSelection", id, selection)
       const words = blocked("mergeSelection")
       if (words)
@@ -438,7 +448,8 @@ function installDesk(input: {
           : `${files(left.changedFiles.length)} remain${left.changedFiles.length === 1 ? "s" : ""} in isolated review.`,
       })
     },
-    pullRequest: async (id: string) => {
+    pullRequest: async (id: string, expected?: unknown) => {
+      desk.expected.pullRequest = expected
       await enter("pullRequest", id)
       return change(desk.agents, id, {
         pullRequestUrl: "https://example.com/pull/2191",
@@ -456,7 +467,11 @@ function installDesk(input: {
         logs: log(id, `Discarded at ${now()}.`),
       })
     },
-    remove: async () => copy(desk.agents),
+    remove: async (id: string) => {
+      await enter("remove", id)
+      desk.agents = desk.agents.filter((item) => item.id !== id)
+      return copy(desk.agents)
+    },
   }
   const swarmOrchestrator = {
     list: async () => copy(desk.runs),

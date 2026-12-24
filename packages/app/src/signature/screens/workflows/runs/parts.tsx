@@ -28,11 +28,12 @@ export function useWorkspaceError(about: () => string | undefined) {
   return {
     text: () => workspaces.error() || kept()[about() ?? ""],
     clear: () => forget(about()),
-    during: async (action: () => Promise<void>) => {
+    /** The action can also answer with why it did nothing. */
+    during: async (action: () => Promise<string | void>) => {
       const id = about()
       forget(id)
-      await action()
-      const text = workspaces.error()
+      const answer = await action()
+      const text = answer || workspaces.error()
       forget(id)
       if (id && text) setKept((all) => ({ ...all, [id]: text }))
     },
@@ -48,7 +49,7 @@ export function useRunAction(id: () => string) {
   const error = useWorkspaceError(id)
   return {
     now: () => acting()[id()],
-    act: async (name: RunAction | "stop", action: (id: string) => Promise<void>) => {
+    act: async (name: RunAction | "stop", action: (id: string) => Promise<string | void>) => {
       const run = id()
       if (acting()[run]) return
       if (name === "stop") return error.during(() => action(run))

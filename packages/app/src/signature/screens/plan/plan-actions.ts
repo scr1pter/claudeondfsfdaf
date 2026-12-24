@@ -61,15 +61,16 @@ export function usePlanActions(plan: UsePlan) {
   }
   const access = (value: SessionPlan.Mode) => {
     const session = plan.session()
-    if (!session) return
+    if (!session) return Promise.resolve(false)
     planMode.setEnabled(false)
-    if (value === "full") permission.enableAutoAccept(session.id, session.directory)
-    if (value === "manual") permission.disableAutoAccept(session.id, session.directory)
+    if (value === "full") return permission.enableAutoAccept(session.id, session.directory)
+    return permission.disableAutoAccept(session.id, session.directory)
   }
 
   return {
     /** An action is on its way; the buttons wait. */
     pending,
+    manualAsks: permission.manualAsks,
     /** "Run in", for this version of the plan. */
     mode,
     setMode(value: SessionPlan.Mode) {
@@ -84,18 +85,20 @@ export function usePlanActions(plan: UsePlan) {
         if (!held || !target || plan.view().state !== "ready") return false
         const value = mode()
         const notes = comments()
-        access(value)
-        const sent = await target.send({
-          text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
-          op: { op: "approve", version: held.version, mode: value },
-          context: notes,
-        })
+        // The run and its helpers go by the conversation's mode, so nothing is sent until the engine has it.
+        const sent =
+          (await access(value)) &&
+          (await target.send({
+            text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
+            op: { op: "approve", version: held.version, mode: value },
+            context: notes,
+          }))
         if (sent) {
           for (const item of notes) prompt.context.remove(item.key)
           return true
         }
         // Not sent: back to Plan mode, with nothing accepted on its own.
-        access("manual")
+        await access("manual")
         planMode.setEnabled(true)
         return false
       }),

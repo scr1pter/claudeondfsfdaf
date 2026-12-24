@@ -1,4 +1,4 @@
-// Context: today's context tab, opened from the ring in row 2 and from the Panels menu (no shortcut on the boards).
+// Context: the full context tab, opened from the usage pill in row 2, from the pop-up at the ring and from the Panels menu (no shortcut on the boards).
 // The icon set has no ring with an arc, so the glyph is the boards' own drawing (FRAME 4.6; Simulator 320).
 import { definePanel } from "../registry/panels"
 import { PanelSlot } from "../session/panel-slots"

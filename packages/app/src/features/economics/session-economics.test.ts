@@ -13,6 +13,7 @@ function setup(input: {
   onWrite?: () => void
   working?: () => boolean
   cached?: (id: string) => Session | undefined
+  deleted?: (id: string) => boolean
 }) {
   const state = { updated: 10, cost: 0.004, wrote: false }
   const requests: string[] = []
@@ -66,6 +67,7 @@ function setup(input: {
     client: (dir) => createVectorClient({ baseUrl: "http://engine.test", fetch, directory: dir }),
     working: input.working ?? (() => false),
     cached: input.cached ?? (() => undefined),
+    deleted: input.deleted ?? (() => false),
     save: async (sample) => {
       saved.push({ costUsd: sample.outcome?.costUsd, updatedAt: sample.updatedAt })
     },
@@ -94,6 +96,17 @@ test("a settled root reads its metadata twice around its history, not three time
   // The family walk's read is the snapshot taken before the history; one more read checks nothing changed since.
   expect(ctx.requests).toEqual(["/session/ses_root", "/session/ses_root/message", "/session/ses_root"])
   expect(ctx.saved).toEqual([{ costUsd: 0.004, updatedAt: 10 }])
+})
+
+// A turn that outlives its session's delete still ends with an idle event, when the engine has nothing left to read.
+test("a deleted session's last idle reads nothing", async () => {
+  const ctx = setup({ writeDuringHistory: false, deleted: (id) => id === "ses_root" })
+  ctx.economics.handle({ name: directory, details: idle })
+  await settle(ctx.requests)
+  ctx.economics.dispose()
+
+  expect(ctx.requests).toEqual([])
+  expect(ctx.saved).toEqual([])
 })
 
 test("a write during the history read discards that snapshot and records the newer one", async () => {

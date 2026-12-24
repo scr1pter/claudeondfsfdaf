@@ -20,6 +20,7 @@ import { isOverflow as overflow, usable } from "./overflow"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { ZdrLog } from "@/zdr/log"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
 import { buildPrompt } from "@vectordevai/core/session/compaction"
@@ -111,7 +112,7 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
 
 // These are preflight visual-token estimates; exact usage is reported by the provider after the request.
 // Unknown dimensions use the ordinary attachment limit, without fetching remote media or decoding image pixels.
-function imageTokens(model: Provider.Model, size: ImageSize = { width: 2000, height: 2000 }) {
+export function imageTokens(model: Provider.Model, size: ImageSize = { width: 2000, height: 2000 }) {
   const id = model.api.id.toLowerCase()
   const npm = model.api.npm.toLowerCase()
   if (npm.includes("anthropic") || id.includes("claude")) {
@@ -170,7 +171,7 @@ function validSize(width: number, height: number) {
 }
 
 /** Reads only a bounded header; malformed or unsupported formats fall back to saved metadata or the default estimate. */
-function imageSize(data: unknown): ImageSize | undefined {
+export function imageSize(data: unknown): ImageSize | undefined {
   const header =
     typeof data === "string"
       ? /^https?:/i.test(data)
@@ -544,7 +545,14 @@ const layer = Layer.effect(
           : SessionCodiumAuto.isAuto(agent.model)
             ? yield* autoSummary(input.sessionID, input.messages)
             : agent.model
-      const model = own ? yield* provider.getModel(own.providerID, own.modelID).pipe(Effect.orDie) : primary
+      const model = own
+        ? yield* provider
+            .getModel(own.providerID, own.modelID)
+            .pipe(
+              Effect.tapError(ZdrLog.notOffered(provider, { sessionID: input.sessionID, agent: "compaction" })),
+              Effect.orDie,
+            )
+        : primary
       // A summary gains little from the high reasoning budget a session may run at, so compaction stops at medium.
       const variant =
         ["high", "xhigh", "max"].includes(userMessage.model.variant ?? "") && model.variants?.medium
@@ -677,6 +685,16 @@ const layer = Layer.effect(
                 : part
             yield* session.updatePart({
               ...replayPart,
+              // Names the message this one repeats, so Share lists the question once. No model is sent a user text's
+              // metadata.
+              ...(replayPart.type === "text"
+                ? {
+                    metadata: {
+                      ...("metadata" in replayPart ? replayPart.metadata : {}),
+                      [MessageV2.REPLAY]: original.id,
+                    },
+                  }
+                : {}),
               id: PartID.ascending(),
               messageID: replayMsg.id,
               sessionID: input.sessionID,

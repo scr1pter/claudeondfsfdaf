@@ -499,6 +499,36 @@ test("a selected free model that may train shows only its label, under the compo
   await page.screenshot({ path: testInfo.outputPath("free-model-training-notice.png") })
 })
 
+test("a message whose question another dialog replaced is not on its way for ever", async ({ page }) => {
+  // The release notes after an update open over whatever is there.
+  const notes = Promise.withResolvers<void>()
+  await page.addInitScript(() => localStorage.setItem("highlights.v1", JSON.stringify({ version: "0.0.1" })))
+  await page.route("https://vectordev.ai/changelog.json", async (route) => {
+    await notes.promise
+    return route.fulfill({
+      json: {
+        releases: [
+          { tag: "v9.9.9", highlights: [{ source: "desktop", items: [{ title: "What's new", description: "News" }] }] },
+        ],
+      },
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
+  await setup(page, { enabled: true, mayTrain: true })
+  const editor = page.locator('[data-component="prompt-input"]').first()
+  const send = page.locator('[data-action="prompt-submit"]').first()
+  const question = page.locator('[data-component="free-model-training"]')
+  await editor.click()
+  await page.keyboard.type("Sort these files")
+  await page.keyboard.press("Enter")
+  await expect(question).toBeVisible()
+  await expect(send).toHaveAttribute("aria-busy", "true")
+  notes.resolve()
+  await expect(question).toHaveCount(0)
+  await expect(send).not.toHaveAttribute("aria-busy")
+  await expect(editor).toHaveText("Sort these files")
+})
+
 test("a no-training free model shows no training notice", async ({ page }) => {
   await setup(page, { enabled: true })
   await expect(page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()).toContainText(

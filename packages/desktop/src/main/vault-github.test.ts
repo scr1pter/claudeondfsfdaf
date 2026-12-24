@@ -219,6 +219,20 @@ describe("the desktop's GitHub backend", () => {
     expect((await git(["--version"])).exitCode).toBe(0)
   })
 
+  test("with only zero data retention on, git's requests to github.com are listed and none is blocked", async () => {
+    Egress.configure(LocalPolicy.OFF)
+    Egress.configureZdr({ enabled: true, web: false })
+    const before = Egress.events().length
+    try {
+      expect(remoteRefusal("https://github.com/octo/brain-vault.git")).toBeUndefined()
+      expect(Egress.events().slice(before)).toMatchObject([
+        { source: "git-remote", origin: "https://github.com", decision: "allow", zdr: { rule: "not-a-model-call" } },
+      ])
+    } finally {
+      Egress.configureZdr({ enabled: false, web: false })
+    }
+  })
+
   test("git gets only the person's own credentials: no token in an argument, the environment, the remote or the copy's config", async () => {
     const { dir, remote } = fresh()
     const planted = {
