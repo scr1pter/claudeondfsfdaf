@@ -205,3 +205,25 @@ describe("generated sources", () => {
       }
     }))
 })
+
+describe("the helpers' own sentences", () => {
+  // What a helper refuses with can reach the person through the agent's answer and the notices.
+  test("name the feature Vector Hands and never call it computer use", async () => {
+    const native = path.dirname(IDENTITY_FILE)
+    const files = await Array.fromAsync(new Bun.Glob("**/*.{swift,cpp,h}").scan({ cwd: native }))
+    const shipped = ["macos/Sources", "windows/src"].map((dir) =>
+      files.filter((file) => file.replaceAll("\\", "/").startsWith(`${dir}/`)),
+    )
+    for (const sources of shipped) expect(sources.length).toBeGreaterThan(10)
+    const found = await Promise.all(
+      shipped
+        .flat()
+        .map(async (file) =>
+          ((await Bun.file(path.join(native, file)).text()).match(/"[^"\n]*"/g) ?? [])
+            .filter((text) => /computer use/i.test(text))
+            .map((text) => `${file}: ${text}`),
+        ),
+    )
+    expect(found.flat()).toEqual([])
+  })
+})
