@@ -336,6 +336,17 @@ test("what stands in an editor was typed, whichever of its elements is pointed a
   expect((await picker.read()).text).toBe("Own words")
 })
 
+test("a choice of a list is left out, also when it is the choice that is picked", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<select id="many" multiple size="4"><optgroup label="Group"><option id="one">choice-private</option></optgroup></select>`,
+  )
+  expect((await picker.at(...(await centre(page, "#one"))))?.label).toBe("option#one")
+  expect(JSON.stringify(await picker.read())).not.toContain("private")
+  expect((await picker.move("parent"))?.label).toBe("optgroup")
+  expect(JSON.stringify(await picker.read())).not.toContain("private")
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {

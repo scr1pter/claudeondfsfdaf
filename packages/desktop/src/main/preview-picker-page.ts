@@ -519,7 +519,19 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   }
 
   // Elements shown without what is in them: drawings, other pages, and fields, whose choices can be the user's own.
-  const CLOSED = new Set(["svg", "iframe", "textarea", "select", "datalist", "canvas", "video", "audio", "object"])
+  const CLOSED = new Set([
+    "svg",
+    "iframe",
+    "textarea",
+    "select",
+    "optgroup",
+    "option",
+    "datalist",
+    "canvas",
+    "video",
+    "audio",
+    "object",
+  ])
   const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;")
   // The element's HTML as an outline: the attributes above, visible structure and text, and nothing anyone typed.
   const htmlOf = (element: Element) => {
@@ -545,7 +557,7 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
       if (CLOSED.has(tag) || editable(node))
         return add(
           depth,
-          `${open(node)}${["svg", "select", "datalist"].includes(tag) || editable(node) ? "…" : ""}</${tag}>`,
+          `${open(node)}${["svg", "select", "optgroup", "option", "datalist"].includes(tag) || editable(node) ? "…" : ""}</${tag}>`,
         )
       const inside = get<ShadowRoot | null>(node, "shadowRoot")
       const content = Array.from(get<NodeList>(node, "childNodes")).filter(
