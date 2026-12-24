@@ -45,7 +45,7 @@ html[data-shell="signature"] [data-vxs-settings="drag"] {
 }
 
 /* A question over the page has its buttons in those 44 px (frame/window-cover.css); the navigation's row still drags. */
-html[data-shell="signature"] [data-vxs-shell]:has(> [data-component="prompt-trust-banner"]) [data-vxs-settings="drag"] {
+html[data-shell="signature"] [data-component="prompt-trust-banner"] ~ [data-vxs-stage] [data-vxs-settings="drag"] {
   display: none;
 }
 

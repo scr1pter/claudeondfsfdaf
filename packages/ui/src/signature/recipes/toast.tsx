@@ -180,7 +180,7 @@ export const forgetToastFocus = () => {
 
 export const dismissVxsToast = (id: number) => toaster.dismiss(id)
 
-/** Mount once. Sits at the bottom of the stage; the frame sets --vxs-toast-left to the sidebar width. */
+/** Mount once. Sits at the bottom of the stage; the frame sets --vxs-stage-left on it to the sidebar width. */
 export function VxsToastRegion(props: {
   label?: string
   /** aria-label of the × on every card. */

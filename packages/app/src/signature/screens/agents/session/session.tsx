@@ -255,7 +255,7 @@ function Stage(props: {
           </div>
         }
       >
-        <div data-slot="stage">
+        <div data-slot="stage" data-beside={state.pane}>
           <div data-slot="chat">
             <section data-slot="conversation" aria-label={language.t("vxs.agentSession.conversation")}>
               <div data-slot="row2">

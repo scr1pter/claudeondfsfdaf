@@ -251,7 +251,7 @@ html[data-shell="signature"] [data-vxs="toast-region"]:has([data-vxs-workflow-st
 }
 html[data-shell="signature"] [data-vxs-workflow-started] {
   width: 440px;
-  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - var(--vxs-toast-left, 0px) - 32px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - var(--vxs-stage-left, 0px) - 32px);
   padding: 10px 10px 10px 14px;
   text-rendering: auto;
 }

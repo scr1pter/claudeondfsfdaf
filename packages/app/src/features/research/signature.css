@@ -370,10 +370,8 @@ html[data-shell="signature"]
   padding-top: 16px;
 }
 
-/* The plan above the box and the lanes already say what the turn is doing. */
-html[data-shell="signature"]
-  [data-vector-session-conversation]:has([data-vxs-research="plan"], [data-vxs-research="rows"][data-live])
-  [data-timeline-row="Thinking"] {
+/* The plan above the box and the lanes already say what the turn is doing (speaking.ts). */
+html[data-shell="signature"] [data-timeline-row="Thinking"][data-vxs-spoken-for] {
   display: none;
 }
 

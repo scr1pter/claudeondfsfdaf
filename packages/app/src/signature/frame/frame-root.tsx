@@ -22,6 +22,7 @@ import { MESSAGE_BOX } from "./toast-focus"
 import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
+import { setStageLeft, stageLeft } from "./stage-left"
 import { useShellSidebar } from "./stores"
 import { coverColumn, followQuestion, setWindowCovered, windowCovered } from "./window-cover"
 import { useWindowMaterialAttribute } from "./window-material"
@@ -176,13 +177,11 @@ export function SignatureFrame() {
   const language = useLanguage()
   const dialog = useDialog()
 
-  // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
   createEffect(() =>
-    document.documentElement.style.setProperty(
-      "--vxs-toast-left",
-      `${document.documentElement.dataset.vxsSurface ? 0 : windowCovered() ? coverColumn() : sidebar.column()}px`,
-    ),
+    setStageLeft(document.documentElement.dataset.vxsSurface ? 0 : windowCovered() ? coverColumn() : sidebar.column()),
   )
+  // The see-through material paints the window's own background from here on (window-material.css).
+  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${stageLeft()}px`))
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
   const toasts = createToastPlace()
