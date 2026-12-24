@@ -121,6 +121,7 @@ export function createComputerSession(input: {
   exclusions():
     | { vectorPids: readonly number[]; vectorWindowIds: readonly string[] }
     | Promise<{ vectorPids: readonly number[]; vectorWindowIds: readonly string[] }>
+  /** Rejects when the engine did not hear it. */
   abort(scope: SessionScope, reason: "stopped" | "timeout"): Promise<void>
   keepAwake: {
     update(state: {
@@ -171,6 +172,11 @@ export function createComputerSession(input: {
     helperEpoch: 0,
   }
   let nativeWork: Promise<void> = Promise.resolve()
+  const locks = new Set<"lock" | "sleep" | "user">()
+  /** When the person stopped each conversation. The abort may fail or come late, and a late helper can wake one. */
+  const stops = new Map<string, number>()
+  const conversation = (value: Pick<SessionScope, "rootSessionID" | "directory">) =>
+    JSON.stringify([value.directory, value.rootSessionID])
   const subscribers = new Set<(value: Computer.ComputerState) => void>()
 
   function base(): Computer.ComputerState {
@@ -191,6 +197,12 @@ export function createComputerSession(input: {
       lease: 0,
       reduceMotion: settings.prefs.reduceMotion,
     }
+  }
+
+  function lock(cause: "lock" | "sleep" | "user", on: boolean) {
+    if (on) locks.add(cause)
+    if (!on) locks.delete(cause)
+    state.locked = locks.size > 0
   }
 
   function snapshot() {
@@ -611,6 +623,9 @@ export function createComputerSession(input: {
       key.directory !== request.directory
     )
       return Promise.reject(new ComputerError("failed", "The computer request scope is invalid."))
+    const at = stops.get(conversation(request))
+    if (at !== undefined && request.asked !== undefined && request.asked <= at)
+      return Promise.reject(new ComputerError("stopped", `The user stopped ${Hands.NAME}.`))
     const active = state.run
     if (
       active &&
@@ -917,23 +932,29 @@ export function createComputerSession(input: {
       problem: undefined,
     }
     show(run)
+    // A question that is still open is shown again as soon as the run works; the next step waits for its answer.
+    if (snapshot().ask) return
     await beforeStep(run.scope)
   }
 
-  /** `problem` says why a run ended that nobody stopped; it is shown until the ended state is cleared. */
+  /**
+   * `problem` says why a run ended that nobody stopped; it is shown until the ended state is cleared. Input has
+   * stopped either way: the answer says whether the engine was told to end the turn too.
+   */
   function stop(reason: "stopped" | "timeout" = "stopped", problem?: "stop_shortcut") {
     const run = state.run
     rejectQueue(!run)
-    if (!run) return Promise.resolve()
+    if (!run) return Promise.resolve(true)
+    stops.set(conversation(run.scope), wallNow())
     detach(run)
-    const stopped = halt()
+    const halted = halt()
     void inhibit(run)
     // Native commands were invoked first. Revoke in the same JS turn; an HTTP response never retains authority.
     let abort: Promise<void>
     try {
       abort = input.abort(run.scope, reason)
-    } catch {
-      abort = Promise.resolve()
+    } catch (error) {
+      abort = Promise.reject(error)
     }
     input.grants.endTask(run.scope.rootSessionID, run.scope.directory)
     state.current = {
@@ -963,7 +984,7 @@ export function createComputerSession(input: {
         publish()
       }, Computer.LIMITS.overlayFadeMs)
     }, 2000)
-    return Promise.allSettled([stopped, abort]).then(() => {})
+    return Promise.allSettled([halted, abort]).then((ended) => ended[1].status === "fulfilled")
   }
 
   function disconnect() {
@@ -990,8 +1011,10 @@ export function createComputerSession(input: {
     if (typing) typing.revision = run.revision
     void halt()
     const inhibited = inhibit(run)
-    if (state.current.phase === "working") await beforeStep(run.scope)
-    else await inhibited
+    if (state.current.phase === "working") return beforeStep(run.scope)
+    // The banner and the Stop shortcut follow what is published, also while the run waits.
+    show(run)
+    await inhibited
   }
 
   const unlisten = input.overlay.onLost(() => {
@@ -1182,13 +1205,18 @@ export function createComputerSession(input: {
     recover,
     inputCheck,
     stop,
+    /** Whether that conversation was still waiting; one that has the computer by now is not stopped by this. */
     stopSession(sessionID: string) {
-      for (const entry of [...queue.values()])
-        if (entry.request.rootSessionID === sessionID || entry.request.sessionID === sessionID)
-          settle(entry, undefined, new ComputerError("stopped", `The user stopped ${Hands.NAME}.`))
+      const waiting = [...queue.values()].filter(
+        (entry) => entry.request.rootSessionID === sessionID || entry.request.sessionID === sessionID,
+      )
+      for (const entry of waiting) {
+        stops.set(conversation(entry.request), wallNow())
+        settle(entry, undefined, new ComputerError("stopped", `The user stopped ${Hands.NAME}.`))
+      }
       publish()
       void pump()
-      return Promise.resolve()
+      return Promise.resolve(waiting.length > 0)
     },
     transition(phase: Phase, ask?: Computer.ComputerState["ask"]) {
       const run = state.run
@@ -1272,6 +1300,7 @@ export function createComputerSession(input: {
           : undefined
         : deletion?.sessionID
       if (deletedID && event.directory) {
+        stops.delete(conversation({ rootSessionID: deletedID, directory: event.directory }))
         for (const entry of [...queue.values()])
           if (
             entry.request.directory === event.directory &&
@@ -1339,7 +1368,7 @@ export function createComputerSession(input: {
       if (state.run === run && handsReply) await updateGrants()
     },
     helperEvent(event: Computer.HelperEvent) {
-      if (event.event === "locked") state.locked = event.locked
+      if (event.event === "locked") lock("lock", event.locked)
       if (event.event === "exit") {
         state.helperEpoch++
         state.broken = false
@@ -1411,20 +1440,24 @@ export function createComputerSession(input: {
     },
     powerEvent(name: string) {
       if (["unlock-screen", "screen-saver-stopped", "screensaver-stop"].includes(name)) {
+        // Someone is there and signed in.
+        locks.clear()
         state.locked = false
         return
       }
       if (["lock-screen", "screen-saver-started", "screensaver-start"].includes(name)) {
-        state.locked = true
+        lock("lock", true)
         void pause("locked")
         return
       }
       if (name === "suspend" || name === "user-did-resign-active") {
-        state.locked = true
+        lock(name === "suspend" ? "sleep" : "user", true)
         void pause("suspend")
         return
       }
-      if (name === "resume" || name === "user-did-become-active") state.locked = false
+      // A computer that wakes is still locked until it is unlocked.
+      if (name === "resume") lock("sleep", false)
+      if (name === "user-did-become-active") lock("user", false)
     },
     engineExit: disconnect,
     disconnect,

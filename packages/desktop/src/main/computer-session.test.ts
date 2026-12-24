@@ -78,6 +78,7 @@ function fixture(
     beginWait: undefined as Promise<void> | undefined,
     endWait: undefined as Promise<void> | undefined,
     abortWait: undefined as Promise<void> | undefined,
+    abortFails: false,
     approvedWait: undefined as Promise<void> | undefined,
     exclusionsWait: undefined as Promise<void> | undefined,
     approved: [APP] as Computer.AppIdentity[],
@@ -241,6 +242,7 @@ function fixture(
       state.aborts.push({ scope, reason })
       record("abort", scope.rootSessionID)
       await state.abortWait
+      if (state.abortFails) throw new Error("The engine did not answer.")
     },
     clock: time,
     wallNow: () => 1_700_000_000_000 + time.now(),
@@ -733,6 +735,61 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.session.state().queue).toEqual([])
   })
 
+  test("a stopped conversation cannot take the computer again until the person writes there", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const wrote = 1_700_000_000_000 + fake.time.now()
+    fake.time.advance(1000)
+    // The engine may not have heard the abort, or its answer comes late: the same turn then goes on.
+    fake.state.abortFails = true
+    await fake.session.stop()
+    const take = (asked: number, scope = ROOT) => {
+      const call = fake.request(scope)
+      return fake.session.acquire({ ...call.body, asked }, call.key).catch((error) => error)
+    }
+    expect(await take(wrote)).toMatchObject({ code: "stopped", message: "The user stopped Vector Hands." })
+    // Not by its next step, and not after the turn ended either: a helper that finishes late wakes it by itself.
+    await fake.session.observe(status(ROOT.rootSessionID, "busy"))
+    expect(await take(wrote)).toMatchObject({ code: "stopped" })
+    await fake.session.observe(status(ROOT.rootSessionID, "idle"))
+    expect(await take(wrote + 999)).toMatchObject({ code: "stopped" })
+    // Another conversation is not concerned, and a new message there takes the computer as always.
+    const other = await take(wrote, NEXT)
+    expect(other).toHaveProperty("lease")
+    await fake.session.release({ ...NEXT, lease: (other as { lease: number }).lease })
+    expect(await take(wrote + 1001)).toHaveProperty("lease")
+  })
+
+  for (const how of ["esc", "chord", "timeout"] as const)
+    test(`the same after ${how === "timeout" ? "thirty minutes paused" : how}`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      const asked = 1_700_000_000_000 + fake.time.now()
+      if (how === "timeout") {
+        await fake.session.pause("button")
+        await fake.advance(30 * 60_000, scope)
+      }
+      if (how !== "timeout") fake.session.helperEvent({ event: "stop", by: how })
+      await flush()
+      expect(fake.session.state().phase).toBe("stopped")
+      const call = fake.request(ROOT)
+      const again = fake.session.acquire({ ...call.body, asked }, call.key)
+      await expect(again).rejects.toMatchObject({ code: "stopped" })
+    })
+
+  test("Stop says whether the engine heard it", async () => {
+    const fake = fixture()
+    expect(await fake.session.stop()).toBe(true)
+    await fake.acquire()
+    expect(await fake.session.stop()).toBe(true)
+    await fake.acquire()
+    fake.state.abortFails = true
+    expect(await fake.session.stop()).toBe(false)
+    expect(fake.session.state().phase).toBe("stopped")
+  })
+
   test("a run that ends without its Stop shortcut keeps the reason until the ended state is cleared", async () => {
     const fake = fixture()
     await fake.acquire()
@@ -808,6 +865,25 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.state.aborts).toEqual([])
     await fake.session.stop()
     expect(await kept).toMatchObject({ code: "stopped" })
+  })
+
+  test("a waiting conversation that was stopped does not come back by itself, and a late Stop says so", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const next = fake.request(NEXT, true)
+    const asked = 1_700_000_000_000 + fake.time.now()
+    const waiting = fake.session.acquire({ ...next.body, asked }, next.key).catch((error) => error)
+    await flush()
+    fake.time.advance(10)
+    expect(await fake.session.stopSession(NEXT.rootSessionID)).toBe(true)
+    expect(await waiting).toMatchObject({ code: "stopped" })
+    const again = fake.request(NEXT, true)
+    await expect(fake.session.acquire({ ...again.body, asked }, again.key)).rejects.toMatchObject({ code: "stopped" })
+    expect(await fake.session.stopSession(NEXT.rootSessionID)).toBe(false)
+    // It keeps its own turn, and the holder keeps the computer.
+    expect(fake.state.aborts).toEqual([])
+    expect(fake.session.state()).toMatchObject({ phase: "working", holder: { sessionID: ROOT.rootSessionID } })
   })
 
   test("root idle releases the lock to the queued root; child idle does not", async () => {
@@ -1089,6 +1165,64 @@ describe("pause, physical presence and power", () => {
       expect(fake.session.state().phase).toBe("paused")
       expect(fake.state.activeBlockers.size).toBe(0)
     })
+
+  test("Resume with a question still open succeeds and shows it again, and nothing is done before the answer", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    const ask = {
+      requestID: "per_1",
+      directory: ROOT.directory,
+      kind: "app",
+      title: "Vector Hands wants to use Notes",
+      canAlways: false,
+      shownAt: 1,
+    } as const
+    fake.session.subscribe((state) => {
+      if (state.phase === "working" && !state.ask) void fake.session.transition("asking", ask).catch(() => {})
+    })
+    await fake.session.resume()
+    expect(fake.session.state()).toMatchObject({ phase: "asking", ask: { requestID: "per_1" } })
+    await expect(fake.session.beforeStep(scope)).rejects.toMatchObject({ code: "paused" })
+  })
+
+  for (const phase of ["working", "asking", "handoff", "paused"] as const)
+    test(`a changed Stop shortcut works at once while ${phase}`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      if (phase === "paused") await fake.session.pause("button")
+      if (phase === "asking" || phase === "handoff") await fake.session.transition(phase)
+      const before = fake.state.published.length
+      fake.prefs.stopChord = "Command+Shift+K"
+      await fake.session.refreshSettings()
+      // Main registers the shortcut again whenever the controller publishes a state.
+      expect(fake.state.published.slice(before).at(-1)).toMatchObject({ phase, stopChord: "Command+Shift+K" })
+      expect(fake.state.views.at(-1)).toMatchObject({ phase, stopChord: "Command+Shift+K" })
+    })
+
+  test("waking up does not count as unlocking", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    fake.session.powerEvent("lock-screen")
+    fake.session.powerEvent("suspend")
+    fake.session.powerEvent("resume")
+    await flush()
+    await expect(fake.session.resume()).rejects.toMatchObject({ code: "locked" })
+    fake.session.powerEvent("user-did-become-active")
+    await expect(fake.session.resume()).rejects.toMatchObject({ code: "locked" })
+    fake.session.powerEvent("unlock-screen")
+    await fake.session.resume()
+    expect(fake.session.state().phase).toBe("working")
+    // A computer without a password only sleeps and wakes.
+    fake.session.powerEvent("suspend")
+    await flush()
+    fake.session.powerEvent("resume")
+    await fake.session.resume()
+    expect(fake.session.state().phase).toBe("working")
+  })
 
   test("the helper's lock event pauses and its unlock does not resume", async () => {
     const fake = fixture()

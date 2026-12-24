@@ -22,7 +22,13 @@ export type AtOption =
       mime?: string
     }
   | { type: "reference"; name: string; path: string; display: string; description: string }
-  | { type: "file"; path: string; display: string; recent?: boolean }
+  | {
+      type: "file"
+      path: string
+      display: string
+      recent?: boolean
+      /** Found for the letters before. */ earlier?: boolean
+    }
 
 /** The palette command behind `/workflow`, registered by the session page (use-session-commands.tsx). */
 export const WORKFLOW_COMMAND = "workflow.open"

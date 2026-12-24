@@ -1,3 +1,4 @@
+import fuzzysort from "fuzzysort"
 import { useFilteredList } from "@vectordevai/ui/hooks"
 import { useSpring } from "@vectordevai/ui/motion-spring"
 import {
@@ -343,6 +344,9 @@ async function settled(next: () => Promise<boolean> | undefined, running = next(
   if (!running) return true
   return (await running) ? settled(next) : false
 }
+
+/** What the "@" list matches the typed letters against. */
+const AT_KEYS = ["display", "search"]
 
 const EXAMPLES = [
   "prompt.example.1",
@@ -1072,8 +1076,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   ])
 
   const closePopover = () => setStore("popover", null)
-  // One file search per @ query while the popover is open.
+  // One file search per @ query while the popover is open, the files last found, and the query the list is for.
   let fileSearch: { query: string; paths: Promise<string[]> } | undefined
+  const [filesFound, setFilesFound] = createSignal<{ query: string; paths: string[]; search: typeof fileSearch }>()
+  const listed = { typed: "", shown: "" }
 
   const resetHistoryNavigation = (force = false) => {
     if (!force && (store.historyIndex < 0 || store.applyingHistory)) return
@@ -1237,46 +1243,46 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     ),
   )
+  // The engine that would get the message can refuse Hands whatever this computer says (another computer's engine, for
+  // example). Asked when a list opens, as readiness is; no answer yet shows no state.
+  const [engineRefusal, setEngineRefusal] = createSignal<{ client: unknown; key?: ComputerSendGate.RefusalKey }>()
+  const readHandsRefusal = async () => {
+    if (!mentionLookup || !signature()) return
+    const client = sdk().client
+    const readiness = await mentionLookup.refresh()
+    const key = await ComputerSendGate[readiness.ready ? "engine" : "beyondSetup"](client)
+    const known = engineRefusal()
+    if (computerDisposed || (known?.client === client && known?.key === key)) return
+    setEngineRefusal({ client, key })
+  }
+  /** What stops Hands here and setup cannot fix. */
+  const handsRefusal = createMemo((): ComputerSendGate.RefusalKey | "computer.availability.guest" | undefined => {
+    if (localMode.guest()) return "computer.availability.guest"
+    const readiness = computerRows.readiness
+    if (!readiness) return undefined
+    if (readiness.blocked && !ComputerSendGate.needsSetup(readiness)) return readiness.blocked
+    const refusal = engineRefusal()
+    return refusal?.client === sdk().client ? refusal.key : undefined
+  })
+  const showHandsRefusal = (key: NonNullable<ReturnType<typeof handsRefusal>>) =>
+    showToast({ title: language.t(key, { name: Hands.NAME, mention: Hands.MENTION }), variant: "error" })
   // The row's label waits for this composer's first readiness read, so it never shows the wrong one. What setup cannot
   // fix shows its own sentence instead of "Off — set it up".
   const computerList = createMemo((): AtOption[] => {
     const readiness = computerRows.readiness
     if (!computer || !readiness) return []
-    const option = ComputerMention.featureOption({
-      ready: readiness.ready,
-      supported: true,
-      blocked: ComputerSendGate.needsSetup(readiness) ? undefined : readiness.blocked,
-    })
+    const blocked = handsRefusal()
+    const option = ComputerMention.featureOption({ ready: readiness.ready && !blocked, supported: true, blocked })
     return option ? [option] : []
   })
-  // The engine that would get the message can refuse Hands while this computer is ready (another computer's engine, for
-  // example). Asked when the "/" list opens, as readiness is; no answer yet shows no state.
-  const [engineRefusal, setEngineRefusal] = createSignal<{ client: unknown; key?: ComputerSendGate.RefusalKey }>()
-  const readSlashNotes = () => {
-    if (!mentionLookup || !signature()) return
-    const client = sdk().client
-    void mentionLookup.refresh().then(async (readiness) => {
-      if (!readiness.ready) return
-      const key = await ComputerSendGate.engine(client)
-      const known = engineRefusal()
-      if (computerDisposed || (known?.client === client && known?.key === key)) return
-      setEngineRefusal({ client, key })
-    })
-  }
   const slashNotes = createMemo((): Record<string, SlashNote | undefined> => {
     const local = localMode.status()
-    const blocked = (key: ComputerSendGate.RefusalKey | "computer.availability.guest") => ({
-      text: language.t(key, { name: Hands.NAME, mention: Hands.MENTION }),
-      blocked: true,
-    })
     const hands = () => {
-      if (localMode.guest()) return blocked("computer.availability.guest")
+      const refusal = handsRefusal()
+      if (refusal) return { text: language.t(refusal, { name: Hands.NAME, mention: Hands.MENTION }), blocked: true }
       const readiness = computerRows.readiness
-      if (!readiness) return undefined
-      if (ComputerSendGate.needsSetup(readiness)) return { text: language.t("computer.mention.off"), blocked: false }
-      if (readiness.blocked) return blocked(readiness.blocked)
-      const refusal = engineRefusal()
-      return refusal?.key && refusal.client === sdk().client ? blocked(refusal.key) : undefined
+      if (!readiness || !ComputerSendGate.needsSetup(readiness)) return undefined
+      return { text: language.t("computer.mention.off"), blocked: false }
     }
     const cloud =
       local?.policy.enabled === true
@@ -1300,22 +1306,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   let handsPicks = 0
   /**
-   * After Hands was picked in the new design: opens only what is missing, while the draft stays, or runs `send`. What
-   * setup cannot fix keeps the row's sentence, and the send gate refuses with it.
+   * After Hands was picked: opens what is missing, while the draft stays, or runs `send`. What setup cannot fix keeps
+   * the row's sentence, and the send gate refuses with it. Today's design reads no permissions and opens the whole
+   * setup, whatever is missing.
    */
-  const afterHands = (send?: () => void) => {
+  const afterHands = async (send?: () => void) => {
     const pick = ++handsPicks
     const target = prompt.capture()
     const covers = findCovers()
+    const client = sdk().client
+    const design = signature()
     // Another session may be open when the answer comes: neither setup nor the message belongs to it.
     const here = () => !computerDisposed && prompt.capture() === target
     // Only the newest pick opens setup, and never over what was opened since: it would replace a dialog and its words.
     const free = () => here() && pick === handsPicks && findCovers().every((cover) => covers.includes(cover))
-    void ComputerSendGate.readiness(computer, { permissions: "consented" }).then((readiness) => {
-      if (!here()) return
-      if (!ComputerSendGate.needsSetup(readiness)) return send?.()
-      if (free()) setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
-    })
+    const readiness = design
+      ? await ComputerSendGate.readiness(computer, { permissions: "consented" })
+      : await mentionLookup?.refresh()
+    if (!readiness || !here()) return
+    if (!ComputerSendGate.needsSetup(readiness)) return send?.()
+    // Someone would go through the setup only to be refused by this conversation's engine at the end.
+    const refusal = await ComputerSendGate.beyondSetup(client)
+    if (!free()) return
+    if (refusal) return void showHandsRefusal(refusal)
+    if (!design) return setupComputer?.()
+    setupComputer?.(readiness.only ?? "setup", { active: free, next: send ? "send" : "write" })
   }
 
   const handleAtSelect = (option: AtOption | undefined) => {
@@ -1323,6 +1338,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // Enter, Tab and a click all arrive here: a company-denied app is never inserted.
     if (option.type === "app" && option.disabled) return
     if (option.type === "computer" || option.type === "app") {
+      if (localMode.guest()) return void showHandsRefusal("computer.availability.guest")
+      // A pill is a hint, never permission.
       addPart({
         type: "computer",
         content: option.display,
@@ -1330,13 +1347,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         end: 0,
         ...(option.type === "app" ? { app: { key: option.key, name: option.name } } : {}),
       })
-      if (signature()) return afterHands()
-      // A pill is a hint, never permission. When onboarding can make Hands ready, it opens and the draft stays; what it
-      // cannot fix keeps the row's sentence, and the send gate refuses with it.
-      void mentionLookup?.refresh().then((readiness) => {
-        if (ComputerSendGate.needsSetup(readiness) && !computerDisposed) setupComputer?.()
-      })
-      return
+      return void afterHands()
     }
     if (option.type === "agent") {
       addPart({ type: "agent", name: option.name, content: "@" + option.name, start: 0, end: 0 })
@@ -1403,28 +1414,50 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const open = recent()
       const seen = new Set(open)
       const pinned: AtOption[] = open.map((path) => ({ type: "file", path, display: path, recent: true }))
-      if (!query.trim()) return [...references, ...agents, ...feature, ...apps, ...mcpResources, ...pinned]
+      const found = filesFound()
+      listed.typed = query
+      const rows = (paths: string[], earlier = false): AtOption[] => [
+        ...references,
+        ...agents,
+        ...feature,
+        // The popover shows ten rows and the Computer group ranks above files: while the query finds files, at most
+        // three apps show, so short queries that match many apps still leave the files in view.
+        ...(paths.length ? apps.slice(0, 3) : apps),
+        ...mcpResources,
+        ...pinned,
+        ...paths
+          .filter((path) => !seen.has(path))
+          .map((path): AtOption => ({ type: "file", path, display: path, ...(earlier ? { earlier } : {}) })),
+      ]
+      const show = (options: AtOption[]) => {
+        if (listed.typed === query) listed.shown = query
+        return options
+      }
+      if (!query.trim()) return show(rows([]))
       // That refresh reuses this query's file search instead of searching again.
-      if (fileSearch?.query !== query)
-        fileSearch = {
+      if (fileSearch?.query !== query) {
+        const search = {
           query,
           paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query),
         }
-      const paths = await fileSearch.paths
-      const fileOptions: AtOption[] = paths
-        .filter((path) => !seen.has(path))
-        .map((path) => ({ type: "file", path, display: path }))
-      // The popover shows ten rows and the Computer group ranks above files: while the query finds files, at most three
-      // apps show, so short queries that match many apps still leave the files in view.
-      const shown = paths.length ? apps.slice(0, 3) : apps
-      return [...references, ...agents, ...feature, ...shown, ...mcpResources, ...pinned, ...fileOptions]
+        fileSearch = search
+        void search.paths.then((paths) => {
+          if (fileSearch === search) setFilesFound({ query, paths, search })
+        })
+      }
+      if (found?.query === query && found.search === fileSearch) return show(rows(found.paths))
+      // What matches already shows at once, with the files of the letters before, so that Enter never takes a row that
+      // was not typed while the search is out.
+      const early = rows(found?.paths ?? [], true)
+      if (fuzzysort.go(query, early, { keys: AT_KEYS, limit: 1 }).length) return show(early)
+      return show(rows(await fileSearch.paths))
     },
     key: atKey,
     // App rows and readiness land after the files; they never move a row the user already arrowed or pointed to.
     keepActive: true,
     limit: AT_ROWS,
-    filterKeys: ["display", "search"],
-    skipFilter: (item) => item.type === "file" && !item.recent,
+    filterKeys: AT_KEYS,
+    skipFilter: (item) => item.type === "file" && !item.recent && !item.earlier,
     groupBy: (item) => {
       if (item.type === "reference") return "reference"
       if (item.type === "agent") return "agent"
@@ -1667,7 +1700,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     restoreFocus()
     const own = prompt.current()
     // Edited since: that is not the message that was sent.
-    afterHands(send && (() => prompt.current() === own && send()))
+    void afterHands(send && (() => prompt.current() === own && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
@@ -1754,7 +1787,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       registerComposerActions({
         insertHands: () => {
           normal()
-          insertHands(releadPrompt(prompt.current(), { lead: "hands" }))
+          restoreFocus()
+          const target = prompt.capture()
+          // ⌘K's row shows no state, so what stops Hands is asked before the pill goes in.
+          void readHandsRefusal().then(() => {
+            if (computerDisposed || prompt.capture() !== target) return
+            insertHands(releadPrompt(prompt.current(), { lead: "hands" }))
+          })
         },
         setPlan: () => {
           normal()
@@ -1851,7 +1890,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const selectPopoverActive = () => {
     if (store.popover === "at") {
       const items = atFlat()
-      if (items.length === 0) return
+      if (items.length === 0 || listed.typed !== listed.shown) return
       const active = atActive()
       const item = items.find((entry) => atKey(entry) === active) ?? items[0]
       handleAtSelect(item)
@@ -1935,13 +1974,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const slashMatch = rawText.match(/^\/(\S*)$/)
 
       if (atMatch) {
-        if (store.popover !== "at") mentionLookup?.open()
+        if (store.popover !== "at") {
+          mentionLookup?.open()
+          void readHandsRefusal()
+        }
         mentionLookup?.query(atMatch[1])
         atOnInput(atMatch[1])
         setStore("popover", "at")
       } else if (slashMatch) {
         if (signature() && store.popover !== "slash") {
-          readSlashNotes()
+          void readHandsRefusal()
           slashReset()
         }
         slashOnInput(slashMatch[1])
@@ -2553,7 +2595,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const ctrlNav = ctrl && (event.key === "n" || event.key === "p")
       if (nav || ctrlNav) {
         if (store.popover === "at") {
-          atOnKeyDown(event)
+          // The rows of the letters before are not what was typed.
+          if (event.key !== "Enter" || listed.typed === listed.shown) atOnKeyDown(event)
           event.preventDefault()
           return
         }

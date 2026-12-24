@@ -7,8 +7,10 @@ import { Schema } from "effect"
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
 import { Hands } from "@vectordevai/schema/hands"
+import { ComputerMainCopy } from "@vectordevai/app/computer/main-copy"
 import { createFakeHelper } from "../../test/computer/fake-helper"
 import type { HelperChannel } from "./computer-helper"
+import type { KeepAwakeEvent } from "./keep-awake"
 
 // spawnLocalServer's Electron and desktop-store edges are replaced; no process, window or OS API is used here.
 const forks: { options: { env: Record<string, string> } }[] = []
@@ -532,7 +534,15 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
   /** A verified Windows run that holds the computer, as an engine with an open event stream would have it. */
   async function holding(
     overrides: Parameters<typeof fixture>[0],
-    body: (f: ReturnType<typeof setup> & { runtime: Runtime; observe(): Promise<unknown> }) => Promise<void>,
+    body: (
+      f: ReturnType<typeof setup> & {
+        runtime: Runtime
+        observe(): Promise<unknown>
+        /** Another conversation asks for the computer. */
+        other(): Promise<unknown>
+        say(type: string, properties: Record<string, unknown>): void
+      },
+    ) => Promise<void>,
   ) {
     const f = setup(overrides)
     const runtime = await f.start()
@@ -542,11 +552,12 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     const realFetch = globalThis.fetch
     globalThis.fetch = (async () => Response.json({ paths: [], directories: [] })) as typeof fetch
     const scope = { rootSessionID: "ses_setup", sessionID: "ses_setup", directory: "/virtual/a" }
-    const call = (id: number, command: "acquire" | "listApps", extra: Record<string, unknown>) =>
+    const call = (id: number, command: "acquire" | "listApps", extra: Record<string, unknown>, from = scope) =>
       f.captured.start!.executor.run(
-        { v: 1, command, ...scope, ...extra } as never,
-        Object.freeze({ id, command, ...scope }) as never,
+        { v: 1, command, ...from, ...extra } as never,
+        Object.freeze({ id, command, ...from }) as never,
       )
+    const stream = { events: [] as KeepAwakeEvent[], wake: () => {} }
     try {
       runtime.attach({
         url: "http://127.0.0.1:4096",
@@ -554,7 +565,13 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
         source: {
           async *events(signal: AbortSignal) {
             yield { directory: scope.directory, payload: { type: "server.connected" } }
-            await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))
+            while (!signal.aborted) {
+              yield* stream.events.splice(0)
+              await new Promise<void>((resolve) => {
+                stream.wake = resolve
+                signal.addEventListener("abort", () => resolve(), { once: true })
+              })
+            }
           },
           statuses: async () => ({}),
           requests: async () => [],
@@ -564,7 +581,21 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       })
       await flush()
       const acquired = (await call(1, "acquire", { title: "Synthetic holder" })) as { lease: number }
-      await body(Object.assign(f, { runtime, observe: () => call(2, "listApps", { lease: acquired.lease }) }) as never)
+      await body(
+        Object.assign(f, {
+          runtime,
+          observe: () => call(2, "listApps", { lease: acquired.lease }),
+          other: () =>
+            call(3, "acquire", { title: "Another" }, { ...scope, rootSessionID: "ses_other", sessionID: "ses_other" }),
+          say(type: string, properties: Record<string, unknown>) {
+            stream.events.push({
+              directory: scope.directory,
+              payload: { type, properties: { sessionID: scope.sessionID, ...properties } },
+            })
+            stream.wake()
+          },
+        }) as never,
+      )
     } finally {
       globalThis.fetch = realFetch
     }
@@ -632,6 +663,66 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       expect(await overlay("check-input")).toBe(false)
     })
   })
+
+  /** The engine's answer to Stop's abort; every other request answers as before. */
+  function engineAborts(answer: (signal: AbortSignal | undefined) => Promise<Response>) {
+    const rest = globalThis.fetch
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      String(input).includes("/abort") ? answer(init?.signal ?? undefined) : rest(input, init)) as typeof fetch
+  }
+
+  test("Stop stops at once and says when the engine did not hear it, so that the card ends the turn itself", async () => {
+    const warned: string[] = []
+    await holding({ warn: (message) => void warned.push(message) }, async (f) => {
+      engineAborts(async () => new Response("", { status: 500 }))
+      const stopping = f.runtime.service.command("stop")
+      expect(f.runtime.service.state()).toMatchObject({ phase: "stopped" })
+      expect(f.runtime.service.state().holder).toBeUndefined()
+      await expect(stopping).rejects.toThrow("could not be stopped")
+      expect(warned).toEqual(["Computer stop could not abort the conversation"])
+    })
+    await holding({}, async (f) => {
+      engineAborts(async () => Response.json(true))
+      await f.runtime.service.command("stop")
+      expect(f.runtime.service.state().phase).toBe("stopped")
+      // Nothing waits any more: the card says so rather than doing nothing.
+      await expect(f.runtime.service.command("stop-session", { sessionID: "ses_setup" })).rejects.toThrow("not waiting")
+    })
+  })
+
+  test("turning Hands off holds at once, also while the engine is slow to end the turn", async () => {
+    await holding({}, async (f) => {
+      const answer = Promise.withResolvers<Response>()
+      engineAborts(() => answer.promise)
+      const saving = f.runtime.service.setPrefs({ enabled: false })
+      await flush()
+      expect(f.runtime.service.prefs().prefs.enabled).toBe(false)
+      await expect(f.other()).rejects.toMatchObject({ code: "unavailable" })
+      expect(f.runtime.service.state().holder).toBeUndefined()
+      answer.resolve(Response.json(true))
+      expect((await saving).prefs.enabled).toBe(false)
+    })
+  })
+
+  for (const [name, body] of [
+    ["MessageAbortedError", ComputerMainCopy.notificationStopped()],
+    ["APIError", ComputerMainCopy.notificationFailed({ reason: ComputerMainCopy.failure({ reason: "error" }) })],
+  ] as const)
+    test(`a turn that ends with ${name} is announced as what it was`, async () => {
+      const shown: string[] = []
+      await holding(
+        {
+          prefs: { consentedAt: 1, enabled: false, notify: true },
+          notification: (message) => void shown.push(message.body),
+        },
+        async (f) => {
+          shown.length = 0
+          f.say("session.error", { error: { name, data: { message: "Aborted" } } })
+          await settled(() => shown.length > 0)
+          expect(shown).toEqual([body])
+        },
+      )
+    })
 
   test("with no task, starting the check replaces a helper that cannot recover", async () => {
     const f = setup()
@@ -1360,6 +1451,48 @@ describe("asks mirrored in the banner (INV-T6)", () => {
     })
     await Promise.resolve()
     expect(m.transitions.at(-1)).toEqual({ phase: "working" })
+  })
+
+  test("a question the banner showed before a pause comes back after Resume, unless it was answered first", async () => {
+    const question = {
+      directory: "/virtual/a",
+      payload: {
+        type: "question.asked",
+        properties: {
+          id: "que_3",
+          sessionID: "ses_a",
+          questions: [{ header: Hands.NAME, question: "Your turn", options: [], custom: false }],
+          metadata: { computer: { kind: "handoff", app: "Notes", reason: "sign_in" } },
+        },
+      },
+    }
+    for (const [event, requestID] of [
+      [appAsk(), "per_1"],
+      [question, "que_3"],
+    ] as const)
+      for (const answered of [false, true]) {
+        const m = mirror()
+        m.view.event(event)
+        await Promise.resolve()
+        expect(m.transitions.at(-1)?.ask?.requestID).toBe(requestID)
+        // The screen locked, or the person took over; the question still waits in the conversation.
+        m.state.current = { ...m.state.current, phase: "paused", ask: undefined }
+        m.view.state(m.state.current)
+        if (answered)
+          m.view.event({
+            directory: "/virtual/a",
+            payload: { type: "question.rejected", properties: { sessionID: "ses_a", requestID } },
+          })
+        const before = m.transitions.length
+        m.state.current = { ...working }
+        m.view.state(m.state.current)
+        await Promise.resolve()
+        expect(m.transitions.slice(before).map((item) => item.ask?.requestID)).toEqual(answered ? [] : [requestID])
+        // Once only: the next working state is ordinary work.
+        m.state.current = { ...working }
+        m.view.state(m.state.current)
+        expect(m.transitions.slice(before)).toHaveLength(answered ? 0 : 1)
+      }
   })
 
   test("an ask raised while paused reaches the banner after Resume, unless it was answered first", async () => {

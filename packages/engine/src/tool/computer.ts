@@ -8,6 +8,7 @@ import { ComputerProgram } from "@vectordevai/core/computer/program"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { Plan } from "@vectordevai/core/session/plan"
 import { Global } from "@vectordevai/core/global"
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
@@ -347,6 +348,8 @@ export const ComputerTool = Tool.define(
               ? 'This model cannot see screenshots; use read_ui refs. To scroll, press the Page Down key instead: action key, keys "pagedown" ("pageup" goes back).'
               : "This model cannot see screenshots; use read_ui refs",
           })
+        const asked = ctx.messages.findLast((message) => message.info.role === "user" && Plan.spoken(message.parts))
+          ?.info.time.created
         const envelope = {
           v: Computer.PROTOCOL,
           rootSessionID: ctx.sessionID,
@@ -377,6 +380,7 @@ export const ComputerTool = Tool.define(
                       command: "acquire",
                       title: Computer.clean(session.title, 256),
                       ...(wait ? { wait } : {}),
+                      ...(asked === undefined ? {} : { asked }),
                     }),
                   ).pipe(
                     Effect.tap((reply) =>
