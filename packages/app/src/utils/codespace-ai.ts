@@ -62,6 +62,16 @@ export function boundInlineCompletionContext(
   }
 }
 
+/** What a model said in its answer. Its thinking comes as parts of their own and is left out. */
+export function answerText(parts: readonly { type: string; text?: string }[] = []) {
+  return parts.flatMap((part) => (part.type === "text" && part.text?.trim() ? [part.text] : [])).join("\n\n")
+}
+
+/** Whether an answer stopped before its end. The engine writes "unknown" for a provider that never says how it ended. */
+export function answerCutOff(finish: string | undefined) {
+  return finish !== undefined && ["length", "content-filter", "tool-calls", "error"].includes(finish)
+}
+
 export function sanitizeInlineCompletion(text: string, suffix: string) {
   const fenced = text.match(/^\s*```[^\n`]*\n([\s\S]*?)\n?```\s*$/)
   const suggestion = (fenced?.[1] ?? text).replace(/\r\n/g, "\n").replace(/^\n/, "").slice(0, 4_000)

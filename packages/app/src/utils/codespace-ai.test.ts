@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
+  answerCutOff,
+  answerText,
   applyExactReplacements,
   boundInlineCompletionContext,
   collectPatchFiles,
@@ -30,6 +32,24 @@ describe("Codespace AI", () => {
   test("cleans fenced completions and rejects duplicated suffixes", () => {
     expect(sanitizeInlineCompletion("```ts\nreturn true\n```", "")).toBe("return true")
     expect(sanitizeInlineCompletion("return true", "return true\n}")).toBeUndefined()
+  })
+
+  test("reads an answer's words without the thinking around them", () => {
+    expect(
+      answerText([
+        { type: "step-start" },
+        { type: "reasoning", text: "The user wants a rename." },
+        { type: "text", text: "  const b = 1\n" },
+        { type: "step-finish" },
+      ]),
+    ).toBe("  const b = 1\n")
+    expect(answerText([{ type: "reasoning", text: "Only thinking" }])).toBe("")
+    expect(answerText(undefined)).toBe("")
+  })
+
+  test("knows an answer that was cut off, and takes one whose provider never says how it ended", () => {
+    expect(["length", "content-filter", "tool-calls", "error"].filter(answerCutOff)).toHaveLength(4)
+    expect(["stop", "end_turn", "unknown", undefined].filter(answerCutOff)).toEqual([])
   })
 
   test("applies only unambiguous exact replacements", () => {

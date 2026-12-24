@@ -465,6 +465,7 @@ describe("the bridge over the helper handle", () => {
         "awaitTitles",
         "command",
         "currentModel",
+        "firstRequest",
         "loop",
         "resolvePromptParts",
         "resumeFreeModels",

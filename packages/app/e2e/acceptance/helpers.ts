@@ -300,6 +300,9 @@ export function newProject(name: string) {
 const newHome = (page: Page) => page.locator("[data-vxs-new-session]")
 
 export async function openHome(page: Page) {
+  // On a slow machine the new design's first start opens Getting started before the first click. A person closes it.
+  const started = page.getByRole("dialog", { name: "Getting started" })
+  await page.addLocatorHandler(started, () => started.getByRole("button", { name: /^Close/ }).click())
   await page.goto("/")
   await expect(page.locator("[data-vector-home]").or(newHome(page))).toBeVisible()
 }

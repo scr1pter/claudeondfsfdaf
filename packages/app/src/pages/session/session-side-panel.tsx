@@ -156,10 +156,11 @@ import { usePlatform } from "@/context/platform"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
-import { boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
+import { answerCutOff, answerText, boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
 import { createInlineCompletionQueue, requestInlineCompletion } from "@/utils/inline-completion-request"
 import { notifyWorkspaceFileSaved } from "@/utils/workspace-file-saved"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
+import { formatServerError } from "@/utils/server-errors"
 import type { ExternalAgent } from "@vectordevai/schema/external-agent"
 
 const DialogSelectFile = lazy(() =>
@@ -1730,60 +1731,6 @@ function previewDiffLines(before: string, after: string) {
   }))
 }
 
-function extractModelText(value: unknown, depth = 0): string {
-  if (!value || depth > 5) return ""
-  if (typeof value === "string") return value.trim()
-  if (Array.isArray(value))
-    return value
-      .map((item) => extractModelText(item, depth + 1))
-      .filter(Boolean)
-      .join("\n\n")
-      .trim()
-  if (typeof value !== "object") return ""
-
-  const candidate = value as Record<string, unknown>
-  if (candidate.type === "text" && typeof candidate.text === "string") return candidate.text.trim()
-
-  for (const key of ["text", "content", "message", "output", "output_text", "response"]) {
-    const next = candidate[key]
-    if (typeof next === "string" && next.trim()) return next.trim()
-  }
-
-  for (const key of ["parts", "content", "messages", "data", "message", "output"]) {
-    const next = candidate[key]
-    const text = extractModelText(next, depth + 1)
-    if (text) return text
-  }
-
-  return ""
-}
-
-function extractModelTextRaw(value: unknown, depth = 0): string {
-  if (!value || depth > 5) return ""
-  if (typeof value === "string") return value
-  if (Array.isArray(value))
-    return value
-      .map((item) => extractModelTextRaw(item, depth + 1))
-      .filter((item) => item.trim())
-      .join("\n\n")
-  if (typeof value !== "object") return ""
-
-  const candidate = value as Record<string, unknown>
-  if (candidate.type === "text" && typeof candidate.text === "string") return candidate.text
-
-  for (const key of ["text", "content", "message", "output", "output_text", "response"]) {
-    const next = candidate[key]
-    if (typeof next === "string" && next.trim()) return next
-  }
-
-  for (const key of ["parts", "content", "messages", "data", "message", "output"]) {
-    const text = extractModelTextRaw(candidate[key], depth + 1)
-    if (text.trim()) return text
-  }
-
-  return ""
-}
-
 function extractFirstCodeBlock(text: string) {
   const match = text.match(/```[^\n`]*\n([\s\S]*?)```/)
   return match?.[1]?.replace(/\s+$/, "")
@@ -2101,7 +2048,10 @@ export function CodespaceWorkbench(props: {
       tools: { "*": false },
       parts: [{ type: "text", text: input.prompt }],
     })
-    const text = extractModelTextRaw(result.data)
+    const info = result.data?.info
+    if (info?.error) throw new Error(formatServerError(info.error))
+    if (answerCutOff(info?.finish)) throw new Error("The model's answer was cut off. Nothing was replaced.")
+    const text = answerText(result.data?.parts)
     if (!text) throw new Error("The selected model returned an empty response.")
     return text
   }
@@ -2646,8 +2596,8 @@ export function CodespaceWorkbench(props: {
             { signal },
           ),
       }).catch(() => undefined)
-      if (active.aborted) return
-      const text = extractModelText(result?.data)
+      if (active.aborted || result?.data?.info?.error) return
+      const text = answerText(result?.data?.parts).trim()
       const suggestion = text ? sanitizeInlineCompletion(text, context.suffix) : undefined
       if (!suggestion) return
       completionCache.set(cacheKey, suggestion)

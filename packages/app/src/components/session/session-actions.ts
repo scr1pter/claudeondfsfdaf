@@ -14,6 +14,7 @@ import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
+import { useServerSync } from "@/context/server-sync"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
@@ -60,6 +61,7 @@ export function useSessionActions(
   const navigate = useNavigate()
   const sdk = useSDK()
   const sync = useSync()
+  const serverSync = useServerSync()
   const settings = useSettings()
   const tabs = useTabs()
   const dialog = useDialog()
@@ -80,8 +82,14 @@ export function useSessionActions(
 
   const link = useSessionLink(options.serverKey)
   const href = link.href
-  const visibleSessions = () =>
-    (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
+  // The app holds recent sessions only. An action on another one reads it first, and says so when that fails.
+  const read = (sessionID: string) =>
+    serverSync()
+      .session.resolve(sessionID)
+      .catch((err: unknown) => {
+        showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
+        return undefined
+      })
 
   const share = link.share
 
@@ -125,11 +133,19 @@ export function useSessionActions(
   // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
   const origin = () => ({
     sync: sync(),
+    client: sdk().client,
+    event: serverSDK().event,
     directory: sdk().directory,
     server: ServerConnection.key(serverSDK().server),
     /** The server in the address. */
     route: params.serverKey,
   })
+
+  const nextAfter = (from: ReturnType<typeof origin>, sessionID: string) =>
+    sessionAfterRemoval(
+      (from.sync.data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s)),
+      sessionID,
+    )
 
   const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
     from.sync.set(
@@ -143,13 +159,13 @@ export function useSessionActions(
 
   const deleteSession = async (sessionID: string, acknowledgePublicShares = false): Promise<DeleteSessionResult> => {
     const from = origin()
-    const session = from.sync.session.get(sessionID)
+    const session = from.sync.session.get(sessionID) ?? (await read(sessionID))
     if (!session) return false
-    const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
+    const nextSession = nextAfter(from, sessionID)
 
     from.sync.session.markDeleted(sessionID)
-    const result = await sdk()
-      .client.session.delete(
+    const result = await from.client.session
+      .delete(
         { sessionID, acknowledgePublicShares: acknowledgePublicShares ? "true" : undefined },
         { throwOnError: false },
       )
@@ -182,19 +198,19 @@ export function useSessionActions(
 
   const archive = async (sessionID: string) => {
     const from = origin()
-    const session = from.sync.session.get(sessionID)
+    const session = from.sync.session.get(sessionID) ?? (await read(sessionID))
     if (!session) return false
     // Read first: the engine's event can take the session off the list before its answer comes.
-    const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
+    const nextSession = nextAfter(from, sessionID)
     const at = Date.now()
     // What the events say of the archive until the answer is here. An agent's own update can be older than it is told.
     const told: { archived?: number; back: boolean }[] = []
-    const unlisten = serverSDK().event.listen((event) => {
+    const unlisten = from.event.listen((event) => {
       if (event.details.type !== "session.updated" || event.details.properties.info.id !== sessionID) return
       told.push({ archived: event.details.properties.info.time.archived, back: !!event.details.properties.unarchived })
     })
-    const done = await sdk()
-      .client.session.update({ sessionID, time: { archived: at } }, { throwOnError: false })
+    const done = await from.client.session
+      .update({ sessionID, time: { archived: at } }, { throwOnError: false })
       .then((result) => {
         if (result.error) throw result.error
         return true
@@ -253,14 +269,17 @@ export function useSessionActions(
   return {
     share,
     title,
-    rename: (sessionID: string) =>
+    rename: async (sessionID: string) => {
+      // The dialog starts from the session's title.
+      if (!sync().session.get(sessionID) && !(await read(sessionID))) return
       dialog.show(() =>
         createComponent(DialogRenameSession, {
           sessionID,
           onRename: (id, next) => title.mutateAsync({ id, title: next }),
           pending: () => title.isPending,
         }),
-      ),
+      )
+    },
     remove: (sessionID: string) =>
       dialog.show(() => createComponent(DialogDeleteSession, { sessionID, onDelete: deleteSession })),
     deleteSession,

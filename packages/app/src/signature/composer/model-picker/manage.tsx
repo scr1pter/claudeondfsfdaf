@@ -338,9 +338,7 @@ export function SignatureManageModels() {
         </For>
         <Show when={groups().length === 0}>
           <div data-slot="empty" role="status">
-            {searching() && whole().length > 0
-              ? language.t("vxs.manage.empty", { search: manage.search.filter().trim() })
-              : empty()}
+            {searching() && whole().length > 0 ? language.t("dialog.model.empty") : empty()}
           </div>
         </Show>
         <div data-slot="connect">
