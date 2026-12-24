@@ -4,6 +4,7 @@ import type { RemoteReviewAsk } from "../../../app/src/context/remote-review-ask
 import type { VectorAccountPlatform } from "@vectordevai/app/vector-account"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { WslServersPlatform } from "@vectordevai/app/wsl/types"
 import type { UpdaterState } from "@vectordevai/app/updater"
 import type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
@@ -141,6 +142,8 @@ export type { HostedActionResult, HostedResult } from "../main/hosted-client"
 export type HostedAPI = {
   request: (input: unknown) => Promise<HostedResult>
   liveView: (input: { id: string; mode: "view" | "control" }) => Promise<HostedActionResult>
+  /** Closes the run's window if it can type on the computer. Whether one was closed. */
+  endControl: (id: string) => Promise<boolean>
   files: (input: { id: string }) => Promise<HostedActionResult>
   open: (input: { kind: "pull-request" | "recording"; url: string }) => Promise<HostedActionResult>
   /** The live view over the Cloud computer pane (U49): the app gives a run and a rectangle, and hears its phase. */
@@ -441,6 +444,10 @@ export type FailureMemoryAPI = {
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
+/** What a main window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+/** What a page says about itself: the new design is on, and the person's "Translucent sidebar". */
+export type WindowDesign = { signature: boolean; translucent: boolean }
 export type MicrophonePermissionState = "not-determined" | "granted" | "denied" | "restricted" | "unknown"
 export type FatalRendererError = {
   error: string
@@ -1097,6 +1104,11 @@ export type ElectronAPI = {
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
   onZoomFactorChanged: (cb: (factor: number) => void) => () => void
   setTitlebar: (theme: TitlebarTheme) => Promise<void>
+  /** The system material behind the sidebar (main/window-material.ts): the page says its design and hears what it got. */
+  windowMaterial: {
+    set: (design: WindowDesign) => Promise<void>
+    onChange: (cb: (material: WindowMaterial) => void) => () => void
+  }
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   runBrowserAgent: (input: BrowserAgentInput) => Promise<BrowserAutomationRun>
@@ -1105,6 +1117,9 @@ export type ElectronAPI = {
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
+  /** Preview's own tools for the page it shows: picking an element, and the page's errors. */
+  previewInspect: (input: PreviewReport.Input) => Promise<PreviewReport.Result>
+  onPreviewInspect: (cb: (event: PreviewReport.Event) => void) => () => void
   /** The browser in a window of its own, and the chat card over the page in the full view. */
   browserWindow: {
     open: (input: { contextId: string; route: string }) => Promise<void>

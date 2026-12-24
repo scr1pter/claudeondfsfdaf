@@ -6,6 +6,8 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { FREE_MODEL_TRAINING_OWNER_ONLY } from "@vectordevai/core/free-model-choice"
 import { freeModelDataPolicy, isFreeModelRef } from "@vectordevai/core/free-model-catalog"
 import { FreeModels } from "@vectordevai/core/free-models"
+import { EgressAttribution } from "@vectordevai/core/local-mode/attribution"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Location } from "@vectordevai/core/location"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { SessionRunnerModel } from "@vectordevai/core/session/runner/model"
@@ -106,7 +108,13 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     })
     const refuseHeld = Effect.fn("SessionHttpApi.refuseHeld")(function* (sessionID: SessionV2.ID) {
       const refusal = yield* heldRefusal(sessionID)
-      if (refusal) return yield* new ForbiddenError({ message: refusal.message })
+      if (refusal) {
+        // Its line on the network log while zero data retention is on. No model was chosen yet, so it names no place.
+        EgressAttribution.run({ sessionID }, () =>
+          Egress.refused({ source: "cloud-inference", method: "POST" }, { reason: refusal.message }),
+        )
+        return yield* new ForbiddenError({ message: refusal.message })
+      }
       const planning = yield* PlanHold.refusal(database.db, sessionID)
       if (planning) return yield* new ForbiddenError({ message: planning })
     })
@@ -115,8 +123,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     // carries its mark, which holds it like any other session (PublicSessionShare.zdrHeld).
     const refuseHeldShare = Effect.fn("SessionHttpApi.refuseHeldShare")(function* (sessionID: SessionV2.ID) {
       const refusal = yield* heldRefusal(sessionID)
-      if ((refusal && !refusal.review) || (yield* PublicSessionShare.zdrHeld(database.db, sessionID)))
+      if ((refusal && !refusal.review) || (yield* PublicSessionShare.zdrHeld(database.db, sessionID))) {
+        PublicSessionShare.refusedShare(sessionID)
         return yield* new ForbiddenError({ message: ZdrCopy.SHARE })
+      }
     })
 
     // Whether the principal may open a session by its ID; a session that cannot be read is never allowed.

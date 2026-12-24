@@ -27,9 +27,7 @@ import {
   openPanels,
   PREVIEW_PROBE_PORTS,
   PREVIEW_URL_STORAGE_PREFIX,
-  previewRequest,
   probePreviewUrl,
-  setPreviewRequest,
 } from "@/pages/session/preview-panel"
 import { resolveBrowserAddress, selectUnambiguousPreviewUrl } from "@/utils/browser-address"
 import { formatServerError } from "@/utils/server-errors"
@@ -479,7 +477,7 @@ export function createBrowserController(input: {
   )
 
   // ---- The chat ----
-  const attach = (dataUrl: string) => {
+  const attach = (dataUrl: string, draft = prompt.capture()) => {
     const image: ImageAttachmentPart = {
       type: "image",
       id: uuid(),
@@ -487,16 +485,19 @@ export function createBrowserController(input: {
       mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
       dataUrl,
     }
-    prompt.set([...prompt.current(), image], prompt.cursor())
+    draft.set([...draft.current(), image], draft.cursor())
   }
-  const screenshot = () =>
-    send({ command: "takeScreenshot" })
+  const screenshot = () => {
+    // The session may change while the picture is made: it belongs to the message it was asked for.
+    const draft = prompt.capture()
+    return send({ command: "takeScreenshot" })
       .then((report) => {
         // A view that has painted nothing yet comes back as a data URL with no picture in it.
-        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl)) return attach(report.screenshotDataUrl)
+        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl)) return attach(report.screenshotDataUrl, draft)
         failed("vxs.browser.shot.failed", report?.error)
       })
       .catch((error: unknown) => failed("vxs.browser.shot.failed", error))
+  }
 
   // ---- Life ----
   const cover = (what: string, on: boolean) => setState("covers", what, on)
@@ -518,14 +519,6 @@ export function createBrowserController(input: {
 
   createEffect(on(() => state.cut, syncBounds, { defer: true }))
 
-  // A page the Sources tab opened: the user asked for it, so it may be on any site.
-  createEffect(() => {
-    const request = previewRequest()
-    if (!request || request.contextId !== input.contextId || !state.attached) return
-    setPreviewRequest(undefined)
-    void go(request.url, true, false)
-  })
-
   // The app that is running opens on its own: the page this session showed last, then the one dev server that answers.
   // Only this computer's own pages: another site opens when the user or Vector asks for it. Each address is opened once,
   // so a page that was closed, or that the desktop refused, stays closed.
@@ -536,7 +529,8 @@ export function createBrowserController(input: {
     void go(url, false, false, { auto: true })
   }
   const detect = async () => {
-    if (open().length > 0 || state.closed) return
+    // A session elsewhere has its app there: what answers here is another one.
+    if (open().length > 0 || state.closed || servers.elsewhere()) return
     const saved = readSaved(storageKey)
     const own = globalThis.location
     if (

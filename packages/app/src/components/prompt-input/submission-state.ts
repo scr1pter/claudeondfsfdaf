@@ -1,5 +1,4 @@
-import type { ContentPart, ContextItem, Prompt, usePrompt } from "@/context/prompt"
-import { isPromptEqual, promptLength } from "./history"
+import { type ContextItem, type Prompt, type usePrompt } from "@/context/prompt"
 
 type PromptTarget = ReturnType<ReturnType<typeof usePrompt>["capture"]>
 
@@ -11,77 +10,137 @@ export function createPromptSubmissionState(input: {
   const initial = input.target
   let target = input.target
   let cleared: Prompt | undefined
-  let prompt = input.prompt
+  // What the person wrote on behind the message while it was on its way, now without the message.
+  let continued: string | undefined
 
   return {
     prompt: input.prompt,
     context: input.context,
     target: () => target,
-    /** Empties the box of what was sent. What was typed behind it while it was on its way stays there, and is returned. */
-    clear() {
+    /**
+     * Takes what was sent out of the box it was written in. `left`: what was written there since Enter; it stays, or is
+     * dropped with `keep: false`. `used`: the new session's page was open already, with words in its box; they stay.
+     */
+    clear(options?: { keep?: boolean }): { left?: Prompt; used: boolean } {
       const now = initial.current()
-      const next = typedBehind(input.prompt, now)
-      if (initial !== target) initial.reset()
-      target.reset()
-      if (next) initial.set(next, promptLength(next))
-      if (next && initial === target) prompt = now
-      cleared = target.current()
-      return next
+      const behind = same(now, input.prompt) ? undefined : without(now, input.prompt)
+      const words = same(now, input.prompt) ? undefined : (behind ?? around(now, input.prompt) ?? now)
+      const left = words && !blank(words) ? words : undefined
+      const there = target.current()
+      const used = initial !== target && !blank(there) && !same(there, input.prompt)
+      const stays = options?.keep === false ? undefined : left
+      continued = stays && behind ? promptWords(behind) : undefined
+      const cursor = initial.cursor() ?? promptWords(now).length
+      if (stays) initial.set(stays, behind ? Math.max(0, cursor - promptWords(input.prompt).length) : cursor)
+      if (!stays) initial.reset()
+      if (initial !== target && !used) target.reset()
+      cleared = used || (stays && initial === target) ? undefined : target.current()
+      return { left, used }
+    },
+    /**
+     * The box a new session was started from stays on screen until the session's page is drawn. What it holds by then
+     * goes into the session's box, behind anything that is in it. False: it held no words.
+     */
+    carry() {
+      if (initial === target) return false
+      const sent = new Set(input.context.map((item) => item.key))
+      initial.context
+        .items()
+        .filter((item) => !sent.has(item.key))
+        .forEach(target.context.add)
+      if (!initial.dirty()) return false
+      const next = target.dirty() ? inFront(target.current(), initial.current()) : initial.current()
+      target.set(next, promptWords(next).length)
+      initial.reset()
+      return true
     },
     retarget(next: PromptTarget) {
       input.context.forEach(next.context.add)
       target = next
     },
     current: (value: PromptTarget) => target === value,
-    /**
-     * The box a new session was started from stays on screen until the session's page is drawn. What was written there
-     * after its message went out goes into the session's box, behind anything that is in it. False: nothing was.
-     */
-    carry() {
-      if (initial === target || !initial.dirty()) return false
-      const words = initial.current()
-      const behind = (first: Prompt): Prompt => {
-        const at = promptLength(first)
-        const line = { type: "text" as const, content: "\n", start: at, end: at + 1 }
-        return [...first, line, ...words.map((part) => moved(part, at + 1))]
-      }
-      const waiting = target.current() === cleared
-      const next = target.dirty() ? behind(target.current()) : words
-      target.set(next, promptLength(next))
-      initial.reset()
-      // The message may still fail, and then comes back in front of these words.
-      if (waiting) prompt = behind(input.prompt)
-      if (waiting) cleared = target.current()
-      return true
-    },
-    restore() {
-      if (cleared !== undefined && target.current() !== cleared) return
-      return { target, prompt, context: input.context }
+    /** What the box holds after a refusal: the message, in front of anything written since (`joined`). */
+    restore(): {
+      target: PromptTarget
+      prompt: Prompt
+      context: (ContextItem & { key: string })[]
+      joined?: boolean
+    } {
+      const now = target.current()
+      const own = { target, prompt: input.prompt, context: input.context }
+      if (same(now, input.prompt) || now === cleared || blank(now)) return own
+      if (cleared === undefined && continued === undefined && initial.current() === input.prompt) return own
+      const on = continued && promptWords(now).startsWith(continued)
+      return { ...own, prompt: inFront(input.prompt, now, on ? "" : "\n"), joined: true }
     },
   }
 }
 
-/** What `now` holds behind `sent`; nothing when what was sent was changed itself. */
-function typedBehind(sent: Prompt, now: Prompt): Prompt | undefined {
-  const written = (parts: Prompt) => parts.filter((part) => part.type !== "image")
-  const before = written(sent)
-  const after = written(now)
-  const last = before.at(-1)
-  const grown = after[before.length - 1]
-  const same = last?.type === "text" ? before.length - 1 : before.length
-  if (!isPromptEqual(before.slice(0, same), after.slice(0, same))) return
-  if (last?.type === "text" && !(grown?.type === "text" && grown.content.startsWith(last.content))) return
-  const words = last?.type === "text" && grown?.type === "text" ? grown.content.slice(last.content.length) : ""
-  const rest: ContentPart[] = [
-    ...(words ? [{ type: "text" as const, content: words, start: 0, end: words.length }] : []),
-    ...after.slice(before.length).map((part) => moved(part, -promptLength(before))),
-    ...now.filter(
-      (part) => part.type === "image" && !sent.some((item) => item.type === "image" && item.id === part.id),
-    ),
-  ]
-  if (rest.every((part) => part.type === "text" && !part.content.trim())) return
-  return rest
+/** The editor writes an equal prompt again now and then (a caret move, a redraw): that is nothing new. */
+export const same = (a: Prompt, b: Prompt) =>
+  a === b ||
+  (a.length === b.length &&
+    a.every((part, index) => {
+      const other = b[index]!
+      if (part.type === "image" || other.type === "image")
+        return part.type === "image" && other.type === "image" && part.id === other.id
+      return part.type === other.type && part.content === other.content
+    }))
+
+const blank = (prompt: Prompt) => prompt.every((part) => part.type === "text" && !part.content.trim())
+
+export const promptWords = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
+
+/** What stands behind the sent message. Undefined when the box does not start with it any more. */
+function without(newer: Prompt, sent: Prompt): Prompt | undefined {
+  if (!promptWords(newer).startsWith(promptWords(sent))) return undefined
+  return cut(newer, sent, promptWords(sent).length)
 }
 
-const moved = (part: ContentPart, by: number): ContentPart =>
-  part.type === "image" ? part : { ...part, start: part.start + by, end: part.end + by }
+/** What stands around it, where a message refused meanwhile came back on the lines in front of it. */
+function around(newer: Prompt, sent: Prompt): Prompt | undefined {
+  const words = promptWords(sent)
+  const at = words ? promptWords(newer).lastIndexOf(`\n${words}`) : -1
+  if (at < 0) return undefined
+  return cut(newer, sent, at + 1 + words.length, at)
+}
+
+/** The words before `to` and from `from` on, and the images that were not sent. */
+function cut(newer: Prompt, sent: Prompt, from: number, to = 0): Prompt {
+  const images = new Set(sent.flatMap((part) => (part.type === "image" ? [part.id] : [])))
+  let at = 0
+  const rest = newer.flatMap((part): Prompt => {
+    if (part.type === "image") return images.has(part.id) ? [] : [part]
+    const start = at
+    at += part.content.length
+    const content = part.content.slice(0, Math.max(0, to - start)) + part.content.slice(Math.max(0, from - start))
+    if (!content) return []
+    // A pill is whole or not there; only text can have been written on.
+    if (part.type !== "text" && content !== part.content) return [{ type: "text", content, start: 0, end: 0 }]
+    return [{ ...part, content }]
+  })
+  return placed(
+    rest.some((part) => part.type !== "image") ? rest : [{ type: "text", content: "", start: 0, end: 0 }, ...rest],
+  )
+}
+
+/** Two prompts in one box, by default on lines of their own. */
+export function inFront(first: Prompt, second: Prompt, between = "\n"): Prompt {
+  return placed([
+    ...first,
+    ...(between ? [{ type: "text" as const, content: between, start: 0, end: 0 }] : []),
+    ...second,
+  ])
+}
+
+/** Every part at its place in the words, and images last, as everywhere in a prompt. */
+function placed(parts: Prompt): Prompt {
+  let at = 0
+  const inline = parts.flatMap((part): Prompt => {
+    if (part.type === "image") return []
+    const start = at
+    at += part.content.length
+    return [{ ...part, start, end: at }]
+  })
+  return [...inline, ...parts.filter((part) => part.type === "image")]
+}

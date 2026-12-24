@@ -120,12 +120,28 @@ export default defineSettingsPage({
   search: [
     {
       section: "vxs.settings.accessibility.display",
-      keywords: ["scaling", "contrast", "motion", "focus", "click targets", "pinch", "zoom"],
+      keywords: ["pinch to zoom", "trackpad"],
     },
     {
       section: "vxs.settings.accessibility.display",
       row: "vxs.settings.accessibility.motion",
-      keywords: ["animation"],
+      keywords: ["reduce", "animation"],
+    },
+    {
+      section: "vxs.settings.accessibility.display",
+      row: "vxs.settings.accessibility.scale",
+      keywords: ["zoom", "text size", "font size", "bigger"],
+    },
+    { section: "vxs.settings.accessibility.display", row: "vxs.settings.accessibility.contrast", keywords: ["colors"] },
+    {
+      section: "vxs.settings.accessibility.display",
+      row: "vxs.settings.accessibility.focus",
+      keywords: ["keyboard", "outline"],
+    },
+    {
+      section: "vxs.settings.accessibility.display",
+      row: "vxs.settings.accessibility.targets",
+      keywords: ["bigger", "buttons"],
     },
   ],
 })

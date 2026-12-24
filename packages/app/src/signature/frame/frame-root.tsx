@@ -19,6 +19,7 @@ import { HiddenSidebarChrome } from "./hidden-chrome"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
+import { useWindowMaterialAttribute } from "./window-material"
 
 /** Registers every command file once, and lets `override` keybinds beat legacy ones (B12). */
 export function useSignatureCommands() {
@@ -119,6 +120,7 @@ function useSingleEscape() {
 
 export function SignatureFrame() {
   useSignatureCommands()
+  useWindowMaterialAttribute()
   useDialogFocus()
   useSingleEscape()
   const sidebar = useShellSidebar()

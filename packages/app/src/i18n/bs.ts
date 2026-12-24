@@ -311,6 +311,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector je otvorio stranicu za prijavu u vašem pregledniku. Nakon što odobrite, preglednik ide na stranicu koja se ne učitava, jer Vectorov motor radi na drugom računaru. Kopirajte punu adresu te stranice iz adresne trake i zalijepite je ovdje.",
   "mcp.signIn.field": "Adresa stranice koja se nije učitala",
+  "mcp.signIn.noBrowser":
+    "Vector nije mogao otvoriti preglednik. Otvorite ovaj link na ovom računaru da se prijavite: {{url}}",
+  "mcp.signIn.open": "Otvori stranicu za prijavu",
   "mcp.signIn.openAgain": "Ponovo otvori stranicu za prijavu",
   "mcp.signIn.finish": "Završi prijavu",
   "mcp.signIn.problem.invalid": "Ovo nije web adresa. Zalijepite punu adresu iz adresne trake preglednika.",
@@ -436,6 +439,9 @@ export const dict = {
     "Zahtjevi za dozvole se automatski odobravaju. Promjene Vector Cloud računa, osjetljive radnje u pregledniku, korištenje računara i ponovljeni pozivi alata i dalje traže dozvolu.",
   "toast.permissions.autoaccept.off.title": "Zaustavljeno automatsko prihvatanje dozvola",
   "toast.permissions.autoaccept.off.description": "Zahtjevi za dozvole će zahtijevati odobrenje",
+  "toast.permissions.mode.failed.title": "Vector nije mogao promijeniti način rada",
+  "toast.permissions.mode.refused.description":
+    "Ovaj razgovor je postavljen na Manual u drugom prozoru ili na drugom računaru. Promijenite ga tamo ili započnite novi razgovor.",
 
   "toast.model.none.title": "Nije odabran model",
   "toast.model.none.description": "Poveži provajdera da sažmeš ovu sesiju",
@@ -800,7 +806,7 @@ export const dict = {
   "settings.permissions.section.tools": "Alati",
   "settings.permissions.toast.updateFailed.title": "Neuspjelo ažuriranje dozvola",
   "settings.permissions.page.description":
-    "Pravilo svakog alata za agenta {{agent}} u ovom folderu, iz vaših postavki i zadanih vrijednosti Vectora. Da promijenite pravilo, uredite permission u datoteci postavki.",
+    "Pravilo svakog alata za agenta {{agent}} u ovom folderu, iz vaših postavki i zadanih vrijednosti Vectora. Da promijenite pravilo, uredite permission u datoteci postavki. U načinu Manual Vector pita i prije svake izmjene i naredbe koju vaša datoteka postavki ne dozvoljava.",
   "settings.permissions.approved.title": "Uvijek dozvoljeno",
   "settings.permissions.approved.description":
     "Ono za šta ste odgovorili Uvijek dozvoli u ovom folderu. Ostaje dozvoljeno dok ne zatvorite Vector. Uklonite stavku da bi vas ponovo pitao.",

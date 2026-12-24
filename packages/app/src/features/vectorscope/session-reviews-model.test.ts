@@ -38,6 +38,15 @@ describe("session reviews", () => {
     expect(rechecks([fact("a", 1, found), fact("b", 2, { read: ["b.ts"] })])[1]).toEqual(["b", false])
   })
 
+  test("no review speaks for an earlier one that nobody could read", () => {
+    const facts = [fact("a", 1, { findings: 1, found: ["a.ts"] }), fact("c", 3, { read: ["a.ts"] })]
+    const last = (unread: number[]) => sessionReviews(facts, unread).at(-1)?.recheck
+    expect(last([])).toBe(true)
+    expect(last([2])).toBe(false)
+    expect(last([0])).toBe(false)
+    expect(last([4])).toBe(true)
+  })
+
   test("a run is never called finished from its record alone, and a lost one is not shown", () => {
     const run = (status: ReviewRun.Status) =>
       summaryFact({

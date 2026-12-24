@@ -7,6 +7,7 @@ import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Redaction } from "@vectordevai/core/redaction"
 import { RequestOwner } from "@vectordevai/server/request-owner"
 import { LSP } from "@/lsp/lsp"
+import { MCP } from "@/mcp"
 import { Vcs } from "@/project/vcs"
 import { SessionStatus } from "@/session/status"
 import { Skill } from "@/skill"
@@ -15,7 +16,7 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { InstanceHttpApi } from "../api"
-import { ApiVcsApplyError, ApiVcsCommitError, ApiVcsSwitchError } from "../groups/instance"
+import { ApiVcsApplyError, ApiVcsCommitError, ApiVcsSwitchError, CommandQuery } from "../groups/instance"
 import { markInstanceForDisposal } from "../lifecycle"
 
 export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance", (handlers) =>
@@ -124,8 +125,9 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       )
     })
 
-    const getCommand = Effect.fn("InstanceHttpApi.command")(function* () {
-      return yield* command.list()
+    const getCommand = Effect.fn("InstanceHttpApi.command")(function* (ctx: { query: typeof CommandQuery.Type }) {
+      const session = (yield* RequestOwner.owner) ? ctx.query.sessionID : undefined
+      return yield* command.list().pipe(Effect.provideService(MCP.ForSession, session))
     })
 
     // Agent options come from config and can carry keys. Every client of the

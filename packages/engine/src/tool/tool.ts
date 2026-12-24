@@ -78,6 +78,8 @@ export type Context<M extends Metadata = Metadata> = {
   deniedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
   /** The patterns an `ask` for this permission would let through without a question. Never prompts. */
   allowedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
+  /** Whether the conversation is in Manual now (session/manual.ts), where every command asks. Absent: it is not. */
+  manual?(): Effect.Effect<boolean>
   /** Every deny rule that matches, from the agent, its configuration and the session. Never prompts. */
   denyRules?(permission: string, pattern: string): Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
   /**

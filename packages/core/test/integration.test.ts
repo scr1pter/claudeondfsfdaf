@@ -218,6 +218,40 @@ describe("Integration", () => {
     }),
   )
 
+  it.effect("says what to do when a saved sign-in cannot be renewed, without repeating the provider's answer", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const integrationID = Integration.ID.make("fixture-oauth")
+      const methodID = Integration.MethodID.make("fixture-sign-in")
+      yield* integrations.transform((editor) =>
+        editor.method.update({
+          integrationID,
+          method: { id: methodID, type: "oauth", label: "Fixture OAuth" },
+          authorize: () => Effect.die("unexpected sign-in"),
+          refresh: () => Effect.fail(new Error("invalid_grant for synthetic-refresh")),
+        }),
+      )
+      yield* credentials.create({
+        integrationID,
+        value: Credential.OAuth.make({
+          type: "oauth",
+          methodID,
+          access: "synthetic-access",
+          refresh: "synthetic-refresh",
+          expires: 0,
+        }),
+      })
+      const connection = yield* integrations.connection.active(integrationID)
+
+      const error = yield* integrations.connection.resolve(connection!).pipe(Effect.flip)
+
+      expect(error).toBeInstanceOf(Integration.AuthorizationError)
+      expect(error.message).toContain("sign in again")
+      expect(error.message).not.toContain("synthetic")
+    }),
+  )
+
   it.effect("keeps code attempts open when the code is missing and closes them on cancel", () =>
     Effect.gen(function* () {
       const integrations = yield* Integration.Service

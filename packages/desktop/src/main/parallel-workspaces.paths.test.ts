@@ -1,0 +1,202 @@
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
+
+// The everyday unit checks run this file on Windows too: there git writes "/" between folders and the names in a
+// managed copy have "\\". The longer review and merge tests run on Linux.
+
+let userDataPath = ""
+const store = new Map<string, Map<string, unknown>>()
+// parallel-workspaces pulls in the cloud and publish modules transitively, so
+// the stub has to cover every electron export they touch at module load.
+const electronMock = {
+  app: { isPackaged: false, getPath: () => userDataPath, getVersion: () => "test", on: () => undefined },
+  safeStorage: { isEncryptionAvailable: () => false },
+  shell: { openExternal: async () => undefined, openPath: async () => "" },
+  BrowserWindow: class {},
+  ipcMain: { handle: () => undefined, on: () => undefined },
+  Notification: class {
+    static isSupported() {
+      return false
+    }
+  },
+  dialog: {},
+  clipboard: {},
+  systemPreferences: {},
+  utilityProcess: {},
+  net: {},
+}
+mock.module("electron", () => ({ default: electronMock, ...electronMock }))
+mock.module("./store", () => ({
+  getStore: (name = "default") => {
+    if (!store.has(name)) store.set(name, new Map())
+    const bucket = store.get(name)!
+    return {
+      get: (key: string) => bucket.get(key),
+      set: (key: string, value: unknown) => bucket.set(key, value),
+      delete: (key: string) => bucket.delete(key),
+      path: join(userDataPath, `${name}.json`),
+    }
+  },
+  removeStoreFileIfEmpty: () => undefined,
+}))
+
+const {
+  createParallelWorkspace,
+  discardParallelWorkspace,
+  mergeParallelWorkspace,
+  mergeParallelWorkspaceSelection,
+  refreshParallelWorkspace,
+  removeParallelWorkspaceRecord,
+  runGit,
+  useWorkspaceEngine,
+} = await import("./parallel-workspaces")
+
+let sourcePath = ""
+// Git for Windows may write Windows line ends. These tests are about which files are touched.
+const text = async (path: string) => (await readFile(path, "utf8")).replaceAll("\r\n", "\n")
+const exists = async (path: string) => Boolean(await stat(path).catch(() => undefined))
+// A junction is the link to a folder that Windows lets everyone make. Other systems ignore the kind.
+const linkFolder = (target: string, path: string) => symlink(target, path, "junction")
+const slashes = (value: string) => value.replaceAll("\\", "/")
+const refusal = (work: Promise<unknown>) =>
+  work.then(
+    () => "",
+    (error: Error) => slashes(error.message),
+  )
+
+async function put(root: string, file: string, content: string) {
+  await mkdir(dirname(join(root, file)), { recursive: true })
+  await writeFile(join(root, file), content)
+}
+
+const idle = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ data: {} }) })
+afterAll(() => idle.stop(true))
+
+beforeEach(async () => {
+  useWorkspaceEngine(async () => ({ url: idle.url.href, username: null, password: null }))
+  userDataPath = await mkdtemp(join(tmpdir(), "vector-paths-"))
+  sourcePath = join(userDataPath, "source")
+  await mkdir(sourcePath, { recursive: true })
+  store.clear()
+})
+
+afterEach(async () => {
+  await rm(userDataPath, { recursive: true, force: true })
+})
+
+describe.each(["git-worktree", "copy"] as const)("names in folders, in a %s", (isolation) => {
+  async function agent() {
+    await put(sourcePath, ".gitignore", "*.local\n")
+    await put(sourcePath, "docs/guide/in.txt", "before\n")
+    await put(sourcePath, "docs/guide/old.txt", "old\n")
+    await runGit(["init", "-q", "-b", "main"], sourcePath)
+    await runGit(["add", "-A"], sourcePath)
+    await runGit(
+      ["-c", "user.name=Vector Test", "-c", "user.email=test@example.com", "commit", "-qm", "base"],
+      sourcePath,
+    )
+    // A repository with work that is not committed is copied.
+    if (isolation === "copy") await put(sourcePath, "open.txt", "not committed\n")
+    const record = await createParallelWorkspace({
+      name: "Edit",
+      taskPrompt: "Edit",
+      parentSessionId: "ses-1",
+      sourcePath,
+    })
+    expect(record.isolation).toBe(isolation)
+    return record
+  }
+
+  test("changed, new and deleted files arrive, and Remove then has nothing to ask", async () => {
+    const record = await agent()
+    await put(record.isolatedPath, "docs/guide/in.txt", "after\n")
+    await put(record.isolatedPath, "docs/new/deep/made.txt", "made\n")
+    await rm(join(record.isolatedPath, "docs", "guide", "old.txt"))
+    const merged = await mergeParallelWorkspace(record.id)
+    expect(merged.mergeState).toBe("merged")
+    expect(await text(join(sourcePath, "docs", "guide", "in.txt"))).toBe("after\n")
+    expect(await text(join(sourcePath, "docs", "new", "deep", "made.txt"))).toBe("made\n")
+    expect(await exists(join(sourcePath, "docs", "guide", "old.txt"))).toBe(false)
+    // What arrived counts as merged, and is not named as left behind.
+    expect(merged.finalSummary ?? "").not.toContain("Not merged")
+    await removeParallelWorkspaceRecord(record.id)
+    expect(await exists(record.isolatedPath)).toBe(false)
+    expect(await text(join(sourcePath, "docs", "new", "deep", "made.txt"))).toBe("made\n")
+  })
+
+  test("Remove keeps work that was not merged until it was asked about", async () => {
+    const record = await agent()
+    const file = join(record.isolatedPath, "docs", "guide", "keys.local")
+    await put(record.isolatedPath, "docs/guide/keys.local", "by hand\n")
+    // A copy shows ignored files in its review, so there it is unreviewed work.
+    expect(await refusal(removeParallelWorkspaceRecord(record.id))).toContain(
+      isolation === "copy" ? "unreviewed changes" : "docs/guide/keys.local",
+    )
+    expect(await text(file)).toBe("by hand\n")
+  })
+
+  test("a merge neither writes nor deletes through a folder that is a link now", async () => {
+    const record = await agent()
+    await put(record.isolatedPath, "docs/guide/in.txt", "after\n")
+    await put(record.isolatedPath, "docs/new.txt", "new\n")
+    await rm(join(record.isolatedPath, "docs", "guide", "old.txt"))
+    await rename(join(sourcePath, "docs"), join(sourcePath, "moved"))
+    await linkFolder(join(sourcePath, "moved"), join(sourcePath, "docs"))
+    const files = (await refreshParallelWorkspace(record.id)).changedFiles
+    expect(files.map(slashes).toSorted()).toEqual(["docs/guide/in.txt", "docs/guide/old.txt", "docs/new.txt"])
+    const merges = [
+      ...files.map((file) => () => mergeParallelWorkspaceSelection(record.id, { files: [file] }, true)),
+      () => mergeParallelWorkspace(record.id),
+      () => mergeParallelWorkspace(record.id, true),
+    ]
+    for (const merge of merges) {
+      const refused = await merge()
+      expect(refused.mergeState).toBe("none")
+      expect(refused.error).toContain("docs is a link to another folder now")
+    }
+    expect(await text(join(sourcePath, "moved", "guide", "in.txt"))).toBe("before\n")
+    expect(await text(join(sourcePath, "moved", "guide", "old.txt"))).toBe("old\n")
+    expect(await exists(join(sourcePath, "moved", "new.txt"))).toBe(false)
+    expect(await text(join(record.isolatedPath, "docs", "guide", "in.txt"))).toBe("after\n")
+  })
+
+  // What Vector closing during a merge leaves: begun, with the list and copies in the checkpoint. The agent deleted the
+  // file, and the merge had done the same in the repository.
+  async function interrupted() {
+    const record = await agent()
+    await rm(join(record.isolatedPath, "docs", "guide", "in.txt"))
+    await rm(join(sourcePath, "docs", "guide", "in.txt"))
+    const checkpoint = join(userDataPath, "main-checkpoints", record.id, "interrupted")
+    const files = [join("docs", "guide", "in.txt")].map((file) => (isolation === "copy" ? file : slashes(file)))
+    await put(checkpoint, "overwritten/docs/guide/in.txt", "before\n")
+    await writeFile(join(checkpoint, "merge-files.json"), JSON.stringify({ files, indexed: files }))
+    const bucket = store.get("parallel-workspaces-state")!
+    bucket.set(
+      "records",
+      (bucket.get("records") as ParallelWorkspaceRecord[]).map((item) => ({
+        ...item,
+        mergeStartedAt: new Date().toISOString(),
+        mergeCheckpointPath: join(checkpoint, "main-state.patch"),
+      })),
+    )
+    return record
+  }
+
+  test("Discard puts back what a merge that stopped half-way deleted", async () => {
+    const record = await interrupted()
+    expect((await discardParallelWorkspace(record.id)).mergeState).toBe("discarded")
+    expect(await text(join(sourcePath, "docs", "guide", "in.txt"))).toBe("before\n")
+  })
+
+  test("Discard takes back nothing through a folder that is a link now", async () => {
+    const record = await interrupted()
+    await rename(join(sourcePath, "docs"), join(sourcePath, "moved"))
+    await linkFolder(join(sourcePath, "moved"), join(sourcePath, "docs"))
+    await put(sourcePath, "moved/guide/in.txt", "the person's own words\n")
+    expect(await refusal(discardParallelWorkspace(record.id))).toContain("docs/guide/in.txt")
+    expect(await text(join(sourcePath, "moved", "guide", "in.txt"))).toBe("the person's own words\n")
+  })
+})

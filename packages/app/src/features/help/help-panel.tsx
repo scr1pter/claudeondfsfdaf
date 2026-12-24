@@ -68,7 +68,7 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
       </header>
 
       <div class="shrink-0 px-3 pt-3">
-        <FreeModelsCard />
+        <FreeModelsCard open={props.open} />
       </div>
 
       <div class="flex shrink-0 gap-1 border-b border-[color:var(--vx-line)] px-3 py-2">

@@ -91,6 +91,7 @@ export const settingsGeneral = {
   "vxs.settings.browser.remember": "Remember sign-ins between sessions",
   "vxs.settings.browser.remember.text": "Saves cookies in Vector's browser profile on this computer.",
   "vxs.settings.browser.remember.off": "What is saved now is cleared the next time Vector starts.",
+  "vxs.settings.browser.remember.unread": "Vector could not read this setting. Open this page again to try once more.",
   "vxs.settings.browser.clear": "Clear browsing data…",
   "vxs.settings.browser.clear.confirm": "Confirm clear browsing data",
   "vxs.settings.browser.clear.text":
@@ -111,6 +112,8 @@ export const settingsGeneral = {
   "vxs.settings.browser.servers.empty": "No dev servers in this repository.",
   "vxs.settings.browser.servers.running": "Running",
   "vxs.settings.browser.servers.stopped": "Stopped",
+  "vxs.settings.browser.servers.on": "On {{server}}",
+  "vxs.settings.browser.servers.startedOn": "Started on {{server}}",
   "vxs.settings.browser.servers.stop": "Stop",
   "vxs.settings.browser.servers.stopNamed": "Stop {{name}}",
   "vxs.settings.browser.servers.stopFailed": "Could not stop {{name}}",

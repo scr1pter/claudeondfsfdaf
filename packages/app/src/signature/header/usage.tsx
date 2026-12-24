@@ -1,13 +1,15 @@
 // Row 2's usage pill and context ring with their hover cards (FRAME 5.3). The figures are the ones today's readout
 // and ring show (components/session-cost-readout.tsx, session-context-usage.tsx), built from the same helpers: the
-// task's spend with its subagents and helpers, the run guard's figure while a capped run goes, and the context share
-// of the last step. A Codium session reads "Codium", never tokens or a price.
+// task's spend with its subagents and helpers, the run guard's figure while a capped run goes, and the engine's own
+// reading of the context. A Codium session reads "Codium", never tokens or a price. The pill opens the Context pane,
+// the ring the small pop-up of what fills the context (components/session/session-context-popup.tsx).
 import { Tooltip } from "@kobalte/core/tooltip"
 import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import { Billing } from "@vectordevai/schema/billing"
-import { createMemo, For, Show, type JSX } from "solid-js"
+import { createMemo, For, onCleanup, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import { getSessionContext } from "@/components/session/session-context-metrics"
+import { contextPopup } from "@/components/session/session-context-popup-state"
+import { useSessionContext } from "@/components/session/use-session-context"
 import { createDelegatedSpend } from "@/components/session-delegated-spend"
 import { useFile } from "@/context/file"
 import { useLanguage } from "@/context/language"
@@ -41,7 +43,9 @@ function Card(props: {
   rows: CardRow[]
   notes?: string[]
   onShown?(shown: boolean): void
-  onClick?(): void
+  onClick?(control: HTMLElement): void
+  /** For a control that opens a dialog: whether it is open, and the control itself as it comes. */
+  dialog?: { opened(): boolean; ref(control: HTMLElement): void }
   children: JSX.Element
 }) {
   return (
@@ -61,7 +65,10 @@ function Card(props: {
         data-vxs-part={props.part}
         data-state={props.state}
         aria-label={props.label}
-        onClick={() => props.onClick?.()}
+        aria-haspopup={props.dialog ? "dialog" : undefined}
+        aria-expanded={props.dialog?.opened()}
+        ref={(control: HTMLElement) => props.dialog?.ref(control)}
+        onClick={(event: MouseEvent & { currentTarget: HTMLElement }) => props.onClick?.(event.currentTarget)}
       >
         {props.children}
       </Tooltip.Trigger>
@@ -222,14 +229,14 @@ export function SessionUsage() {
     ]
   })
 
-  const context = createMemo(() => getSessionContext(messages(), [...providers.all().values()]))
+  const context = useSessionContext().reading
   const share = () => Math.min(1, Math.max(0, (context()?.usage ?? 0) / 100))
   const tabState = createSessionTabs({
     tabs,
     pathFromTab: file.pathFromTab,
     normalizeTab: (tab) => (tab.startsWith("file://") ? file.tab(tab) : tab),
   })
-  // The usage pill and the ring open the Context pane, and close it again when it is the pane on screen.
+  // The usage pill opens the Context pane, and closes it again when it is the pane on screen.
   const toggleContext = () => {
     if (view().reviewPanel.opened() && tabState.activeTab() === "context") {
       tabs().close("context")
@@ -273,7 +280,11 @@ export function SessionUsage() {
         label={language.t("context.usage.view")}
         rows={[
           { label: language.t("context.usage.cost"), value: pill().session },
-          { label: language.t("context.usage.usage"), value: `${context()?.usage ?? 0}%` },
+          // Null for a model that lists no window, of which nothing can be a share.
+          {
+            label: language.t("context.usage.usage"),
+            value: context()?.usage === null ? language.t("vxs.header.usage.unavailable") : `${context()?.usage ?? 0}%`,
+          },
           {
             label: language.t("context.usage.tokens"),
             value: context()?.codium
@@ -281,7 +292,8 @@ export function SessionUsage() {
               : (context()?.tokens.toLocaleString(language.intl()) ?? language.t("vxs.header.usage.unavailable")),
           },
         ]}
-        onClick={toggleContext}
+        dialog={{ opened: contextPopup.opened, ref: (ring) => onCleanup(contextPopup.watch(ring)) }}
+        onClick={contextPopup.toggle}
       >
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
           <circle data-vxs-part="ring-track" cx="7" cy="7" r="5.5" fill="none" stroke-width="1.5" />

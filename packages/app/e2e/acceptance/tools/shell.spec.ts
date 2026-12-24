@@ -11,6 +11,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
@@ -54,6 +55,7 @@ test("a foreground command runs in the project and its output reaches the card a
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Write shell-out.txt")
   await waitForReply(page, "Ran the command.")
 
@@ -73,6 +75,7 @@ test("a failing command reports its exit code to the model", async ({ page, mode
   await model.queue({ tools: [{ name: "bash", input: { command } }] }, { text: "It exited with 3." })
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Run the failing command")
   await waitForReply(page, "It exited with 3.")
 
@@ -91,6 +94,7 @@ test("a command past its timeout is ended and the model is told", async ({ page,
   await model.queue({ tools: [{ name: "bash", input: { command, timeout: 1500 } }] }, { text: "It timed out." })
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Run the slow command")
   await waitForReply(page, "It timed out.")
 
@@ -108,6 +112,7 @@ test("long output is cut for the model and saved whole to a file", async ({ page
   await model.queue({ tools: [{ name: "bash", input: { command } }] }, { text: "That was long." })
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Count to sixty thousand")
   await waitForReply(page, "That was long.")
 
@@ -134,6 +139,7 @@ test("a background command shows in Background tasks and Stop ends it", async ({
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Start a long wait in the background")
   await waitForReply(page, "Started it in the background.")
 
@@ -164,6 +170,7 @@ test("a background command that ends wakes the session with its result", async (
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Write bg.txt in the background")
   await waitForReply(page, "The background command finished.")
 

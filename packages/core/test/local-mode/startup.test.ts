@@ -4,6 +4,7 @@ import path from "node:path"
 import { ConfigManaged } from "../../src/config/managed"
 import { LocalPolicy } from "../../src/local-mode/policy"
 import { LocalStartup } from "../../src/local-mode/startup"
+import { ZdrPolicy } from "../../src/zdr/policy"
 import { tmpdir } from "../fixture/tmpdir"
 
 // Whether the backstop starts Egress pending: every source Vector Local is read from at start can turn it on, and a
@@ -415,5 +416,78 @@ describe("LocalStartup.ca", () => {
     expect(LocalStartup.ca({ ...input, ...trusted(dir.path), env: {} })).toEqual([
       path.join(input.managed[0]!, "evil.pem"),
     ])
+  })
+})
+
+describe("LocalStartup.zdr", () => {
+  const confirmedFile = (root: string, desktop = "") =>
+    path.join(
+      root,
+      "state",
+      `zdr-confirmed-${new Bun.CryptoHasher("sha256")
+        .update(JSON.stringify([path.join(root, "config"), desktop]))
+        .digest("hex")
+        .slice(0, 16)}.json`,
+    )
+  const on = { enabled: true, web: true, attested: [] }
+  const off = { enabled: false, web: false, attested: [] }
+
+  test("reads the settings in effect as the engine does", async () => {
+    // Each case: what the user's config file states, what the owner last confirmed, and VECTOR_ZDR.
+    const cases = [
+      { file: undefined, confirmed: undefined },
+      { file: on, confirmed: undefined },
+      { file: on, confirmed: on },
+      { file: { ...on, web: false }, confirmed: on },
+      { file: off, confirmed: on },
+      { file: off, confirmed: off },
+      { file: undefined, confirmed: on },
+      { file: undefined, confirmed: off },
+      { file: {}, confirmed: undefined },
+      { file: "yes", confirmed: off },
+      { file: undefined, confirmed: undefined, env: "1" },
+      { file: off, confirmed: off, env: "false" },
+      { file: off, confirmed: off, env: "yes" },
+    ]
+    const answers = await Promise.all(
+      cases.map(async (item) => {
+        await using dir = await tmpdir()
+        if (item.file !== undefined)
+          write(
+            path.join(dir.path, "config/vector.jsonc"),
+            `{ // zero data retention\n "zdr": ${JSON.stringify(item.file)}, }`,
+          )
+        if (item.confirmed) write(confirmedFile(dir.path), JSON.stringify({ zdr: item.confirmed }))
+        return LocalStartup.zdr({ ...folders(dir.path), env: { VECTOR_ZDR: item.env } })
+      }),
+    )
+    expect(answers).toEqual(
+      cases.map((item) => {
+        const policy = ZdrPolicy.effective(
+          item.confirmed && ZdrPolicy.read(item.confirmed).policy,
+          ZdrPolicy.read(item.file).policy,
+          { VECTOR_ZDR: item.env },
+        )
+        return { enabled: policy.enabled, web: policy.web }
+      }),
+    )
+  })
+
+  test("reads the desktop's own folder and copy only in the desktop, and never a repository's or another program's", async () => {
+    await using dir = await tmpdir()
+    const desktop = path.join(dir.path, "desktop")
+    write(confirmedFile(dir.path, desktop), JSON.stringify({ zdr: on }))
+    const input = folders(dir.path)
+    expect(LocalStartup.zdr({ ...input, env: {} }).enabled).toBe(false)
+    expect(LocalStartup.zdr({ ...input, env: { VECTOR_AGENT_CONFIG_DIR: desktop } }).enabled).toBe(false)
+    expect(
+      LocalStartup.zdr({ ...input, env: { VECTOR_AGENT_CONFIG_DIR: desktop, VECTOR_CLIENT: "desktop" } }).enabled,
+    ).toBe(true)
+  })
+
+  test("a copy that cannot be read was written while it was on", async () => {
+    await using dir = await tmpdir()
+    write(confirmedFile(dir.path), "{")
+    expect(LocalStartup.zdr({ ...folders(dir.path), env: {} })).toEqual({ enabled: true, web: false })
   })
 })

@@ -1397,7 +1397,8 @@ export const RunCommand = effectCmd({
           // An attached session may resolve to a different directory than the initial SDK.
           const configured = args.attach ? await client.config.providers({}, { throwOnError: true }) : available
           const unavailable = configured.data.unavailable ?? (await client.provider.list()).data?.unavailable
-          const notice = unavailable?.find((item) => item.id === requested.providerID)
+          // What zero data retention keeps off is the engine's to refuse, which also lists it on the network log.
+          const notice = unavailable?.find((item) => item.id === requested.providerID && item.reason !== "not-zdr")
           if (notice) {
             const error = {
               name: "ProviderUnavailable",

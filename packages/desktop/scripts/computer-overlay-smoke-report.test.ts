@@ -306,6 +306,18 @@ test("native proof diagnostics retain fixed boundary/result facts without changi
     stop: { ok: true },
     exitCode: 0,
   })
+  // A repeated Windows pass keeps its attempt. No other platform or outcome may name one.
+  const repeated = { ...result, stop: { ok: true, rootAttempt: "replacement" }, exitCode: 0 }
+  expect(parseComputerSmokeNativeDiagnostic(line(repeated), "win32")).toEqual(repeated)
+  for (const [value, platform] of [
+    [repeated, "darwin"],
+    [repeated, undefined],
+    [{ ...repeated, stop: { ok: true, rootAttempt: "initial" } }, "win32"],
+    [{ ...repeated, stop: { ok: true, rootWait: "exited" } }, "win32"],
+    [{ ...result, stop: { ok: false, reason: "native_failure", rootAttempt: "replacement" } }, "win32"],
+    [{ ...repeated, capture: { ok: true, rootAttempt: "replacement" } }, "win32"],
+  ] as const)
+    expect(() => parseComputerSmokeNativeDiagnostic(line(value), platform)).toThrow()
   const failed = report("darwin")
   failed.checks[16] = { name: "native-os-stop", ok: false, reason: "native_proof_invalid" }
   failed.checks[17] = { name: "native-capture-exclusion", ok: false, reason: "native_proof_invalid" }
@@ -479,7 +491,7 @@ test("Windows Stop UIA lookup failures carry only closed lookup, actor, expiry a
       ),
     ),
   )
-  expect(facts).toHaveLength(192)
+  expect(facts).toHaveLength(672)
   for (const uia of facts) {
     // A healthy actor never expired a ticket.
     if (uia.actor === "healthy" && uia.expiry !== "none") {
@@ -503,6 +515,21 @@ test("Windows Stop UIA lookup failures carry only closed lookup, actor, expiry a
       JSON.stringify(parseComputerSmokeNativeDiagnostic(line({ ...result, stop }), "win32"))
     expect(emitted.length).toBeLessThanOrEqual(512)
     expect(parseComputerSmokeNativeDiagnostic(emitted, "win32")).toEqual({ ...result, stop })
+    // So does every call of a first observation with its attempt, which a refresh never names.
+    const traced = {
+      ...uia,
+      rootAttempt: longest(COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS),
+      rootWait: longest(COMPUTER_SMOKE_DRIVER_UIA_ROOT_WAITS),
+    }
+    const receipt = line({ ...result, stop: { ...stop, uia: traced } })
+    if (uia.lookup === "refresh") {
+      expect(() => parseComputerSmokeNativeDiagnostic(receipt, "win32")).toThrow()
+      expect(() => computerSmokeDriverFailure({ ...frame, ...located, uia: traced })).toThrow()
+      continue
+    }
+    expect(computerSmokeDriverFailure({ ...frame, ...located, uia: traced })).toEqual({ ...located, uia: traced })
+    expect(receipt.length).toBeLessThanOrEqual(512)
+    expect(parseComputerSmokeNativeDiagnostic(receipt, "win32")).toEqual({ ...result, stop: { ...stop, uia: traced } })
   }
   const valid = { lookup: "first", call: "root", actor: "retired", expiry: "caller-wait", hresult: "unobserved" }
   for (const uia of [
@@ -590,6 +617,24 @@ test("only a win32 driver result frame may carry the closed failure location", (
     expect(parseComputerSmokeDriverResultFrame(frame, platform)).toBeUndefined()
     const passed = { id: 1, protocol: 1, check: "native-os-stop", ok: true }
     expect(parseComputerSmokeDriverResultFrame(passed, platform)).toBeUndefined()
+    // Only a Windows pass names the attempt that answered, and only when it was not the first one.
+    for (const rootAttempt of COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS) {
+      const repeated = { ...passed, rootAttempt }
+      if (platform !== "win32" || rootAttempt === "initial") {
+        expect(() => parseComputerSmokeDriverResultFrame(repeated, platform)).toThrow()
+        continue
+      }
+      expect(parseComputerSmokeDriverResultFrame(repeated, platform)).toEqual({ rootAttempt })
+      expect(() => parseComputerSmokeDriverResultFrame({ ...frame, rootAttempt }, platform)).toThrow()
+      expect(() => parseComputerSmokeDriverResultFrame({ ...located, rootAttempt }, platform)).toThrow()
+      expect(() =>
+        parseComputerSmokeDriverResultFrame(
+          { ...passed, ok: false, skipped: true, reason: "noninteractive_desktop", rootAttempt },
+          platform,
+        ),
+      ).toThrow()
+      expect(() => parseComputerSmokeDriverResultFrame({ ...repeated, rootWait: "exited" }, platform)).toThrow()
+    }
     expect(
       parseComputerSmokeDriverResultFrame({ ...frame, capture: { ok: false, reason: "native_failure" } }, platform),
     ).toBeUndefined()
@@ -692,9 +737,10 @@ test("Windows driver diagnostic enums match the native allowlists exactly", asyn
       ?.split(",")
       .map((name) => name.trim()),
   ).toEqual([...COMPUTER_SMOKE_DRIVER_UIA_LOOKUPS])
+  // The observer names the calls and the driver prints them, in the same order.
   expect(
-    driver
-      .match(/enum class OverlayDriverUiaCall : uint8_t \{([^}]+)\};/)?.[1]
+    uia
+      .match(/enum class WindowsUiaCall : uint8_t \{([^}]+)\};/)?.[1]
       ?.split(",")
       .map((name) => name.trim()),
   ).toEqual([...COMPUTER_SMOKE_DRIVER_UIA_CALLS])

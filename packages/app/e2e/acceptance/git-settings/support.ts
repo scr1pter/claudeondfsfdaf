@@ -209,7 +209,8 @@ export async function startSecondEngine(name: string): Promise<SecondEngine> {
     .poll(
       async () => {
         if (child.exitCode !== null) throw new Error(`The second engine exited: ${out.text}`)
-        return fetch(`${url}/global/health`)
+        // A request that reaches a server still starting can go unanswered; each try gives up after two seconds.
+        return fetch(`${url}/global/health`, { signal: AbortSignal.timeout(2_000) })
           .then((response) => response.ok)
           .catch(() => false)
       },

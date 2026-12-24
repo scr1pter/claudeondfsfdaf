@@ -194,6 +194,8 @@ function LocalData() {
                   setAsking(false)
                   settings.resetAll()
                   resetShell()
+                  // Kept outside the settings store, as the app reads it before that loads; off is its default.
+                  if (!setTelemetryEnabled(false)) return void announce(ctx.t("vxs.settings.general.crash.failed"))
                   announce(ctx.t("vxs.settings.general.data.restored"))
                 }}
               >
@@ -368,17 +370,28 @@ export default defineSettingsPage({
   ...settingsEntry("general"),
   component: GeneralPage,
   search: [
-    { section: "vxs.settings.general.working", keywords: ["steer", "queue", "follow-up", "stop"] },
-    { section: "vxs.settings.general.crash", keywords: ["crash", "diagnostics", "privacy"] },
-    { section: "vxs.settings.general.usage", keywords: ["usage", "counts", "analytics"] },
+    { section: "vxs.settings.general.working", keywords: ["follow-up behavior", "stop button", "steer", "queue"] },
+    { section: "vxs.settings.general.crash", keywords: ["privacy", "reports"] },
+    { section: "vxs.settings.general.crash", row: "vxs.settings.general.crash.share", keywords: ["privacy"] },
+    { section: "vxs.settings.general.usage", keywords: ["privacy", "analytics", "telemetry"] },
+    {
+      section: "vxs.settings.general.usage",
+      row: "vxs.settings.general.usage.share",
+      keywords: ["privacy", "analytics", "telemetry"],
+    },
     { section: "vxs.settings.general.data", keywords: ["restore", "defaults", "reset"] },
-    { section: "vxs.settings.general.verified", keywords: ["judge", "second", "opinion", "review"] },
+    { section: "vxs.settings.general.verified", keywords: ["second opinion", "code review after each task", "judge"] },
     {
       section: "vxs.settings.general.verified",
       row: "vxs.settings.general.routing",
       keywords: ["routing", "judge", "model"],
     },
-    { section: "vxs.settings.general.terminal", keywords: ["shell", "terminal"] },
-    { section: "vxs.settings.general.background", keywords: ["background", "tray", "window", "close"] },
+    { section: "vxs.settings.general.verified", row: "vxs.settings.general.judge", keywords: ["check", "verify"] },
+    { section: "vxs.settings.general.verified", row: "vxs.settings.general.scope", keywords: ["thorough"] },
+    { section: "vxs.settings.general.terminal", keywords: ["terminal shell", "bash", "zsh", "powershell"] },
+    {
+      section: "vxs.settings.general.background",
+      keywords: ["keep running in the background", "tray", "window", "close"],
+    },
   ],
 })

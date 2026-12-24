@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { omit } from "remeda"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { mergeReviewConfig } from "@vectordevai/core/review/config"
 import { readZdrAttestation } from "@vectordevai/core/review/privacy"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
@@ -35,6 +36,7 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
       const policy = ReviewRoutes.policyOf(review)
       const covered = new Set(state.policy.attested.map((entry) => JSON.stringify(omit(entry, ["attestedAt"]))))
       const routes = provider.zdrRoutes ? yield* provider.zdrRoutes() : []
+      const problem = Egress.logProblem()
       return {
         enabled: state.policy.enabled,
         web: state.policy.web,
@@ -67,6 +69,7 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
               }
             : {}),
         })),
+        log: { ...Config.localLog(), ...(problem ? { problem } : {}) },
       }
     })
 

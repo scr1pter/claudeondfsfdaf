@@ -126,6 +126,7 @@ const api: ElectronAPI = {
   hosted: {
     request: (input) => ipcRenderer.invoke("hosted-request", input),
     liveView: (input) => ipcRenderer.invoke("hosted-live-view", input),
+    endControl: (id) => ipcRenderer.invoke("hosted-control-end", id),
     files: (input) => ipcRenderer.invoke("hosted-files", input),
     open: (input) => ipcRenderer.invoke("hosted-open", input),
     pane: {
@@ -313,6 +314,14 @@ const api: ElectronAPI = {
     return () => ipcRenderer.removeListener("zoom-factor-changed", handler)
   },
   setTitlebar: (theme) => ipcRenderer.invoke("set-titlebar", theme),
+  windowMaterial: {
+    set: (design) => ipcRenderer.invoke("set-window-design", design),
+    onChange: (cb) => {
+      const handler = (_: unknown, material: Parameters<typeof cb>[0]) => cb(material)
+      ipcRenderer.on("window-material", handler)
+      return () => ipcRenderer.removeListener("window-material", handler)
+    },
+  },
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   runBrowserAgent: (input) => ipcRenderer.invoke("browser-agent-command", input),
@@ -327,6 +336,12 @@ const api: ElectronAPI = {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
     ipcRenderer.on("browser-agent-activity", handler)
     return () => ipcRenderer.removeListener("browser-agent-activity", handler)
+  },
+  previewInspect: (input) => ipcRenderer.invoke("preview-inspect-command", input),
+  onPreviewInspect: (cb) => {
+    const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
+    ipcRenderer.on("preview-inspect-event", handler)
+    return () => ipcRenderer.removeListener("preview-inspect-event", handler)
   },
   browserWindow: {
     open: (input) => ipcRenderer.invoke("browser-window-open", input),
