@@ -932,6 +932,23 @@ for (const [name, ask] of [
       .toEqual([{ path: `/session/${WARN_ID}/permissions/per_free`, body: { response: "reject" } }])
   })
 
+test("an ask does not take the keyboard from a button that its own press turned off", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const button = page.locator('[data-vxs-tool="tasks"]')
+  await button.focus()
+  // As Forward does with nothing ahead any more: the browser then says that nobody has the keyboard.
+  await button.evaluate((element: HTMLButtonElement) => (element.disabled = true))
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true)
+  app.ask("per_off", commandAsk)
+  await armed(page, commandAsk.patterns[0]!)
+  const deny = page.getByRole("button", { name: "Deny" })
+  await expect(deny).toBeVisible()
+  await expect(deny).not.toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
 for (const [name, keys] of [
   ["the search palette, with a Tab in it", ["Meta+k", "Tab", "Escape"]],
   ["a Ctrl+Tab", ["Control+Tab"]],
