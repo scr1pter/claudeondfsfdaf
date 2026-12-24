@@ -342,13 +342,15 @@ describe("hosting the agent browser", () => {
     const first = await run({ contextId: "ses_park", command: "openUrl", url: "http://localhost:3000/" })
     expect(first.ok).toBe(true)
     const view = latest()
-    // Pages keep running unseen; dialogs are answered at once; no File System Access picker opens.
+    // Pages keep running unseen; dialogs are answered at once; no File System Access picker opens; a page that goes full
+    // screen fills its own view and leaves the window it is in as it is.
     expect(view.options.webPreferences).toMatchObject({
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
       disableDialogs: true,
+      disableHtmlFullscreenWindowResize: true,
       disableBlinkFeatures: "FileSystemAccessLocal",
     })
     const host = park()!
