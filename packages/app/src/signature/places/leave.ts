@@ -34,9 +34,12 @@ export function createLeave(ctx: Pick<FrameContext, "navigate" | "trigger">, id:
   createEffect(
     on(
       () => location.pathname + location.search + location.hash,
-      () => {
-        if (leaving() && parsePlacePath(location.pathname)?.id === id) step()
-      },
+      () =>
+        // The histories follow the address in effects of their own, which can come after this one: a step taken before
+        // they have seen the last one arrive would count the page it reached as a new one.
+        queueMicrotask(() => {
+          if (leaving() && parsePlacePath(location.pathname)?.id === id) step()
+        }),
       { defer: true },
     ),
   )

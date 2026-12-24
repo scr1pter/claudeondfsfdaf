@@ -20,6 +20,7 @@ const cleanups: (() => void)[] = []
 /** What the place asks of the frame. */
 const asked: string[] = []
 const frame = { trigger: (command: string) => asked.push(command), navigate: (href: string) => asked.push(href) }
+const follows = { on: false }
 const loaded: {
   router?: typeof import("@solidjs/router")
   PlaceOutlet?: typeof import("./outlet").PlaceOutlet
@@ -72,6 +73,7 @@ afterEach(() => {
   document.body.replaceChildren()
   setReady(false)
   setOn(true)
+  follows.on = false
 })
 afterAll(() => {
   Bun.plugin.clearAll()
@@ -81,6 +83,9 @@ afterAll(() => {
 /** A place with a header of its own, as Settings and Vectorscope have it. */
 function Closing() {
   const leave = loaded.createLeave!(frame, "closing")
+  // The frame follows the address too, and its effect can come after the one of the place.
+  const location = loaded.router!.useLocation()
+  if (follows.on) solid.createEffect(() => loaded.history!.followHistory(location.pathname))
   return solid.createComponent(loaded.VxsRouteHeader!, { title: "Closing", closeLabel: "Close", onClose: leave.run })
 }
 
@@ -154,6 +159,21 @@ test("Escape presses Close, which leaves once however often it is pressed, past 
   await settle()
   escape()
   expect(asked).toEqual(["common.goBack", "common.goBack"])
+})
+
+test("Close takes its next step only after the history has seen the last one arrive", async () => {
+  setReady(true)
+  while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
+  asked.splice(0)
+  for (const path of ["/session", "/place/closing/one", "/place/closing/two"]) loaded.history!.followHistory(path)
+  follows.on = true
+  const app = open("/place/closing/two")
+  await settle()
+  escape()
+  app.go("/place/closing/one")
+  await settle()
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  expect(loaded.history!.historyPath()).toBe("/session")
 })
 
 test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
