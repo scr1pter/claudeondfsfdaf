@@ -1,6 +1,7 @@
 import { createEffect, onCleanup, onMount, untrack } from "solid-js"
 import * as monaco from "monaco-editor"
 import { TYPING_ARM_MS, typingPlan, typingSteps } from "./agent-edit-intent"
+import { keepLineEnds, lineEnd, lineFeeds, offsetOf } from "./line-ends"
 import { textMoves, type LineEdit } from "./text-moves"
 import { activeAttributions, ATTRIBUTION_TTL_MS, type AgentAttribution, type LineRange } from "./editor-attribution"
 import { useSettings } from "@/context/settings"
@@ -145,12 +146,35 @@ async function loadLocation(service: MonacoLanguageService, location: MonacoLang
   const uri = locationUri(location.uri)
   if (!monaco.editor.getModel(uri)) {
     const content = await service.readFile(uri.fsPath)
-    monaco.editor.createModel(content, undefined, uri)
+    openModel(uri, content)
   }
   return {
     uri,
     range: monacoRange(location.range),
   }
+}
+
+/** Each model's text as the file has it, with its own line ends, and the end a new line gets. */
+const written = new WeakMap<monaco.editor.ITextModel, { text: string; end: string }>()
+const plain = (model: monaco.editor.ITextModel) => model.getValue(monaco.editor.EndOfLinePreference.LF)
+
+/** The model stands for this text from outside. A file without a line end keeps the one it had, or gets "\n". */
+function given(model: monaco.editor.ITextModel, text: string) {
+  written.set(model, { text, end: lineEnd(text) ?? written.get(model)?.end ?? "\n" })
+}
+
+function openModel(uri: monaco.Uri, text: string) {
+  const model = monaco.editor.createModel(text, undefined, uri)
+  given(model, text)
+  return model
+}
+
+/** What to save: the model's text, with the line ends of the file on every line the user did not touch. */
+function fileText(model: monaco.editor.ITextModel) {
+  const last = written.get(model) ?? { text: "", end: "\n" }
+  const text = keepLineEnds(last.text, plain(model), last.end)
+  written.set(model, { text, end: last.end })
+  return text
 }
 
 /** Whole lines replaced, put in or taken out, as the edit Monaco takes. */
@@ -172,7 +196,7 @@ function lineEdit(model: monaco.editor.ITextModel, edit: LineEdit) {
 
 function syncToDisk(service: MonacoLanguageService, model: monaco.editor.ITextModel) {
   if (service.syncFile) return service.syncFile(model.uri.fsPath)
-  return service.writeFile(model.uri.fsPath, model.getValue())
+  return service.writeFile(model.uri.fsPath, fileText(model))
 }
 
 /**
@@ -197,8 +221,12 @@ async function matchDisk(service: MonacoLanguageService, edits: MonacoLanguageFi
     return false
   for (const file of files) {
     const model = monaco.editor.getModel(file.uri)
-    if (model && model.getValue() !== file.text) model.setValue(file.text)
-    if (!model) monaco.editor.createModel(file.text, undefined, file.uri)
+    if (!model) {
+      openModel(file.uri, file.text)
+      continue
+    }
+    if (plain(model) !== lineFeeds(file.text)) model.setValue(file.text)
+    given(model, file.text)
   }
   return true
 }
@@ -208,8 +236,7 @@ async function applyRenameEdits(service: MonacoLanguageService, edits: MonacoLan
   const changed = await Promise.all(
     edits.map(async (file) => {
       const uri = locationUri(file.uri)
-      const model =
-        monaco.editor.getModel(uri) ?? monaco.editor.createModel(await service.readFile(uri.fsPath), undefined, uri)
+      const model = monaco.editor.getModel(uri) ?? openModel(uri, await service.readFile(uri.fsPath))
       model.pushEditOperations(
         [],
         file.edits.map((edit) => ({
@@ -219,7 +246,7 @@ async function applyRenameEdits(service: MonacoLanguageService, edits: MonacoLan
         })),
         () => null,
       )
-      await service.writeFile(uri.fsPath, model.getValue())
+      await service.writeFile(uri.fsPath, fileText(model))
       return uri.fsPath
     }),
   )
@@ -491,11 +518,10 @@ function ensureMonacoEnvironment() {
 function modelFor(path: string, value: string) {
   const uri = monaco.Uri.file(path || "untitled.txt")
   const existing = monaco.editor.getModel(uri)
-  if (existing) {
-    if (existing.getValue() !== value) existing.setValue(value)
-    return existing
-  }
-  return monaco.editor.createModel(value, undefined, uri)
+  if (!existing) return openModel(uri, value)
+  if (plain(existing) !== lineFeeds(value)) existing.setValue(value)
+  given(existing, value)
+  return existing
 }
 
 const cssId = (value: string) => value.replace(/[^a-z0-9_-]/gi, "")
@@ -690,9 +716,9 @@ export function MonacoCodeEditor(props: {
   let editor: monaco.editor.IStandaloneCodeEditor | undefined
   let applyingExternal = false
   // The text last given from outside: while the model still has it, the user has typed nothing on top.
-  let given: string | undefined
+  let shownText: string | undefined
   // The value it came from: the same, but for a file with mixed line endings.
-  let givenFrom: string | undefined
+  let shownFrom: string | undefined
   // Text from outside comes in under the caret where the page saves only what was typed.
   const follows = () => props.look !== undefined || props.languageService?.syncFile !== undefined
   let registeredUri: string | undefined
@@ -818,22 +844,25 @@ export function MonacoCodeEditor(props: {
       const uri = editor?.getModel()?.uri.toString()
       if (uri) completionRequests.get(uri)?.abort()
       if (applyingExternal) return
-      props.onChange(editor!.getValue())
+      props.onChange(fileText(editor!.getModel()!))
       scheduleDiagnostics()
     })
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      props.onSave?.(editor!.getValue())
+      props.onSave?.(fileText(editor!.getModel()!))
     })
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, () => {
       const selection = editor?.getSelection()
       const model = editor?.getModel()
       if (!selection || !model) return
+      const text = fileText(model)
+      const startOffset = offsetOf(text, selection.getStartPosition())
+      const endOffset = offsetOf(text, selection.getEndPosition())
       props.onInlineEdit?.({
-        startOffset: model.getOffsetAt(selection.getStartPosition()),
-        endOffset: model.getOffsetAt(selection.getEndPosition()),
+        startOffset,
+        endOffset,
         startLine: selection.startLineNumber,
         endLine: selection.endLineNumber,
-        text: model.getValueInRange(selection),
+        text: text.slice(startOffset, endOffset),
       })
     })
     syncCompletion()
@@ -857,14 +886,13 @@ export function MonacoCodeEditor(props: {
   // marks on the others stay, and every caret stays with its line.
   const applyExternal = (model: monaco.editor.ITextModel, value: string) => {
     if (!editor) return
-    // Read back from the model: Monaco makes a file's line endings all the same.
-    if (model.getValue() === value) {
-      given = givenFrom = value
-      return
-    }
-    if (follows() && value === givenFrom && model.getValue() === given) return
-    givenFrom = value
-    const moves = textMoves(model.getValue(monaco.editor.EndOfLinePreference.LF), value.replace(/\r\n|\r/g, "\n"))
+    if (follows() && value === shownFrom && plain(model) === shownText) return
+    // Only the line ends can differ, and the next save must have the new ones.
+    given(model, value)
+    shownFrom = value
+    shownText = lineFeeds(value)
+    if (plain(model) === shownText) return
+    const moves = textMoves(plain(model), shownText)
     const selections = editor.getSelections()
     const moved = selections?.map((selection) => {
       const start = moves.place({ line: selection.startLineNumber, column: selection.startColumn })
@@ -890,7 +918,6 @@ export function MonacoCodeEditor(props: {
     applyingExternal = false
     // Monaco keeps a caret's offset in a rewritten block, which can be another line.
     if (moved) editor.setSelections(moved)
-    given = model.getValue()
     lookPainted = undefined
   }
 
@@ -915,7 +942,7 @@ export function MonacoCodeEditor(props: {
   // language-server churn), and the whole replay is one undo step.
   const playTyping = (model: monaco.editor.ITextModel, after: string, typing: MonacoTyping) => {
     if (!editor) return false
-    const plan = typingPlan(model.getValue(), after)
+    const plan = typingPlan(model.getValue(), lineFeeds(after).replaceAll("\n", model.getEOL()))
     const steps = plan ? typingSteps(plan.insert) : []
     if (!plan || !steps.length) return false
     const selections = editor.getSelections()
@@ -946,8 +973,9 @@ export function MonacoCodeEditor(props: {
       // Land whatever is left in one edit, so the model always ends on the agent's text.
       if (typed < plan.insert.length) insert(plan.insert.slice(typed))
       model.pushStackElement()
-      given = model.getValue()
-      givenFrom = after
+      given(model, after)
+      shownText = plain(model)
+      shownFrom = after
       animation = undefined
       typingCaret = undefined
       if (editor?.getModel() === model) paintAttributions(model)
@@ -1015,8 +1043,8 @@ export function MonacoCodeEditor(props: {
       remember()
       const next = modelFor(path, value)
       editor.setModel(next)
-      given = next.getValue()
-      givenFrom = value
+      shownText = plain(next)
+      shownFrom = value
       const left = props.look?.memory.files.get(nextUri.toString())
       if (left?.view) editor.restoreViewState(left.view)
       applyingExternal = false
@@ -1035,14 +1063,14 @@ export function MonacoCodeEditor(props: {
     // Sync the agent's text in BEFORE painting: applyExternal replaces the lines
     // that differ, which drags every decoration inside them to the end of the
     // edit. Painting first would collapse the stripes onto one line.
-    const untouched = follows() && current.getValue() === given
+    const untouched = follows() && plain(current) === shownText
     if (!editor.hasTextFocus() || untouched) {
       const replay =
         !editor.hasTextFocus() &&
         typing !== undefined &&
         typing.token !== consumedTyping &&
         Date.now() - typing.token < TYPING_ARM_MS &&
-        current.getValue() !== value &&
+        plain(current) !== lineFeeds(value) &&
         !prefersReducedMotion()
       if (replay) {
         consumedTyping = typing.token
@@ -1051,7 +1079,10 @@ export function MonacoCodeEditor(props: {
       applyExternal(current, value)
     }
     // What was typed has come back as the value: from here it counts as given.
-    if (current.getValue() === value) given = givenFrom = value
+    if (plain(current) === lineFeeds(value)) {
+      shownText = plain(current)
+      shownFrom = value
+    }
     paintAttributions(current)
   })
 

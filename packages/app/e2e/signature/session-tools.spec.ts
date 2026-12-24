@@ -367,8 +367,8 @@ test("an edit saves by itself, and one made just before the editor closes is not
     await page.keyboard.type(`${word} `)
     await page.waitForTimeout(word.length % 2 ? 700 : 350)
   }
-  // On Windows the editor gives a file without line ends those of the computer.
-  const content = () => sent.at(-1)?.content.replaceAll("\r\n", "\n")
+  // Also on Windows, which this browser says it runs on: a file without line ends gets "\n".
+  const content = () => sent.at(-1)?.content
   await expect.poll(content).toBe("hello\none two three four five six ")
   await page.keyboard.type("again")
   await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
@@ -378,6 +378,63 @@ test("an edit saves by itself, and one made just before the editor closes is not
   expect(sent.filter((item) => item.path !== "README.md")).toEqual([])
   await expect(page.getByText("Workspace file changed")).toHaveCount(0)
 })
+
+for (const computer of ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64"])
+  test.describe(`line ends on ${computer.split(" ")[0]}`, () => {
+    test.use({
+      userAgent: `Mozilla/5.0 (${computer}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36`,
+    })
+
+    test("a save changes what was typed, and no line end or space of another line", async ({ page }) => {
+      const events: unknown[] = []
+      await openEditor(page, { busy: false, events })
+      const outside = async (content: string) => {
+        await page.evaluate(
+          (body) => fetch("http://127.0.0.1:4096/file/write", { method: "POST", body: JSON.stringify(body) }),
+          { path: "README.md", content },
+        )
+        events.push({
+          directory: "/Users/you/vector",
+          payload: { type: "file.watcher.updated", properties: { file: "README.md", event: "change" } },
+        })
+      }
+      const lines = editor(page).locator(".monaco-editor .view-line")
+      const sent = writes(page)
+      const saved = () => sent.at(-1)?.content
+      await row(page, "README.md").click()
+      await lines.first().click()
+      await expect.poll(() => codeFocused(page)).toBe(true)
+      // The caret goes to the end of the first line, and a word and a new line are typed there.
+      const type = async (text: string, last: string) => {
+        await outside(text)
+        await expect(lines.filter({ hasText: last })).toBeVisible()
+        await page.keyboard.press("ControlOrMeta+Home")
+        await page.keyboard.press("End")
+        await page.keyboard.type("!")
+        await page.keyboard.press("Enter")
+        await page.keyboard.type("new")
+      }
+      await type("a  \nb\t\n\nlf", "lf")
+      await expect.poll(saved).toBe("a  !\nnew\nb\t\n\nlf")
+      await type("a  \r\nb\t\r\n\r\ncrlf\r\n", "crlf")
+      await expect.poll(saved).toBe("a  !\r\nnew\r\nb\t\r\n\r\ncrlf\r\n")
+      await type("a\nb\r\nc\nmixed\r\n\r\n", "mixed")
+      await expect.poll(saved).toBe("a!\nnew\r\nb\r\nc\nmixed\r\n\r\n")
+      // The same words with other line ends, as git writes them: the next save has the new ones.
+      await outside("a!\nnew\nb\nc\nmixed\n\n")
+      await page.waitForTimeout(1500)
+      await page.keyboard.type("er")
+      await expect.poll(saved).toBe("a!\nnewer\nb\nc\nmixed\n\n")
+      // Everything deleted and taken back: the file as it was.
+      await outside("one\r\ntwo\r\nback")
+      await expect(lines.filter({ hasText: "back" })).toBeVisible()
+      await page.keyboard.press("ControlOrMeta+a")
+      await page.keyboard.press("Delete")
+      await expect.poll(saved).toBe("")
+      await page.keyboard.press("ControlOrMeta+z")
+      await expect.poll(saved).toBe("one\r\ntwo\r\nback")
+    })
+  })
 
 test("what another program writes is shown, and never written over unseen", async ({ page }) => {
   const events: unknown[] = []
