@@ -13,7 +13,11 @@ const PACKAGING_ID = "ses_packaging"
 const context = (count: number) => Array.from({ length: count }, (_, index) => ` // line ${index + 1}`)
 /** A later hunk a row only counts ("⋯ 2 more hunks"). */
 const later = (count: number): Hunk[] =>
-  Array.from({ length: count }, (_, index) => ({ old: 500 + index * 40, new: 520 + index * 40, lines: [`+// ${index}`] }))
+  Array.from({ length: count }, (_, index) => ({
+    old: 500 + index * 40,
+    new: 520 + index * 40,
+    lines: [`+// ${index}`],
+  }))
 
 const SHOWN = "export function evidenceState(finding: Finding, ctx: ReviewContext)"
 

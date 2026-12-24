@@ -158,7 +158,9 @@ export const screens: Record<string, Pick<StatePatch, "scenarioOptions"> & { act
       { do: "click", selector: '[data-slot="session-review-v2-file-row"]:has-text("evidence-state.ts")' },
     ],
   },
-  "069": { actions: [tool("terminal"), { do: "click", selector: '#terminal-panel [role="tab"]:has-text("typecheck")' }] },
+  "069": {
+    actions: [tool("terminal"), { do: "click", selector: '#terminal-panel [role="tab"]:has-text("typecheck")' }],
+  },
   "074": {
     scenarioOptions: { speech: true },
     actions: [
