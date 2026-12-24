@@ -1247,6 +1247,79 @@ test("the rolled back messages come back one at a time", async ({ page }) => {
   await expect(dock.getByRole("button", { name: "1 rolled back message" })).toBeVisible()
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: words that were not sent stay in the box when a message is restored or taken back`, async ({
+    page,
+  }) => {
+    await open(page, { header: true, revert: true }, { on })
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    const dock = page.locator('[data-component="session-revert-dock"]')
+    const restore = async (count: string) => {
+      // Flag off, the list closes whenever it changes.
+      if (!on) await dock.getByText(count).click()
+      await dock
+        .getByRole("button", { name: /^Restore message/ })
+        .first()
+        .click()
+    }
+    await box.click()
+    await page.keyboard.type("And the docs.")
+    await restore("2 rolled back messages")
+    await expect(box).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+    await restore("1 rolled back message")
+    await expect(dock).toHaveCount(0)
+    await expect(box).toHaveText("And the docs.")
+    await page.getByRole("button", { name: "Revert message", exact: true }).last().press("Enter")
+    await expect(box).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+  })
+
+test("Rewind and Move rewind forward keep words that were not sent", async ({ page }) => {
+  const app = await open(page, { header: true, revert: true })
+  const run = async (name: string) => {
+    await page.keyboard.press("Meta+k")
+    await expect(page.getByRole("dialog", { name: "Search" }).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type(name)
+    await page.getByRole("option", { name }).first().click()
+  }
+  await app.editor.click()
+  await page.keyboard.type("And the docs.")
+  await run("Rewind code + chat")
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/revert")).length).toBe(1)
+  await expect(app.editor).toHaveText(/\S\s*And the docs\.$/)
+  await page
+    .getByRole("button", { name: /^Restore message/ })
+    .first()
+    .click()
+  await expect(app.editor).toHaveText(/^Then update the tests to match\.\s*And the docs\.$/)
+  await run("Move rewind forward")
+  await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/unrevert")).length).toBe(1)
+  await expect(app.editor).toHaveText("And the docs.")
+})
+
+test("words written while a message is restored stay when that fails", async ({ page }) => {
+  const app = await open(page, { header: true, revert: true })
+  const answer = Promise.withResolvers<void>()
+  await page.route(/\/session\/[^/]+\/revert(?:\?|$)/, async (route) => {
+    await answer.promise
+    return route.fulfill({
+      status: 500,
+      headers: { "access-control-allow-origin": "*" },
+      json: { name: "UnknownError", data: { message: "No room" } },
+    })
+  })
+  await page
+    .getByRole("button", { name: /^Restore message/ })
+    .first()
+    .click()
+  await expect(app.editor).toHaveText("Then update the tests to match.")
+  await app.editor.click()
+  await page.keyboard.press("Control+End")
+  await page.keyboard.type(" And the docs.")
+  answer.resolve()
+  await expect(page.getByText("No room").first()).toBeVisible()
+  await expect(app.editor).toHaveText("Then update the tests to match. And the docs.")
+})
+
 for (const fails of [true, false])
   test(`a terminal command in the box ${fails ? "is still one after a message could not be restored" : "gives way to a restored message, which is no command"}`, async ({
     page,
