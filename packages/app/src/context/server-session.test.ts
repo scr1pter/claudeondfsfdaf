@@ -209,8 +209,29 @@ describe("server session", () => {
     expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2"])
   })
 
+  test("a long conversation is not read in ever larger pages, step after step", async () => {
+    const history = Array.from({ length: 100 }, (_, index) => ({ info: userMessage(`msg_${100 + index}`), parts: [] }))
+    const limits: number[] = []
+    const store = createServerSession({
+      session: {
+        get: async () => ({ data: session("child") }),
+        messages: async (input: { limit: number }) => {
+          limits.push(input.limit)
+          return response(history.slice(-input.limit), "cursor")
+        },
+      },
+    } as unknown as VectorClient)
+    await store.sync("child")
+    for (const read of [2, 3, 4]) {
+      store.apply({ type: "session.next.tool.called", properties: { sessionID: "child" } })
+      while (limits.length < read) await Promise.resolve()
+      await store.sync("child")
+    }
+    expect(limits).toEqual([2, 22, 22, 22])
+  })
+
   test.each([
-    ["a step the V2 engine records", 21, { type: "session.next.step.ended", properties: { sessionID: "child" } }],
+    ["a step the V2 engine records", 22, { type: "session.next.step.ended", properties: { sessionID: "child" } }],
     ["a reconnect", 2, undefined],
   ])("what came while an older page loads is read after it: %s", async (_, limit, step) => {
     const [first, second, third] = ["msg_1", "msg_2", "msg_3"].map((id) => ({ info: userMessage(id), parts: [] }))

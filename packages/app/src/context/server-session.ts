@@ -807,9 +807,10 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       .then(() => {
         rereads.delete(sessionID)
         if (data.message[sessionID] === undefined) return
-        return runInflight(inflight, sessionID, () =>
-          loadMessages(sessionID, (meta.limit[sessionID] ?? initialMessagePageSize) + 20),
-        )
+        const loaded = meta.limit[sessionID] ?? initialMessagePageSize
+        // With older ones left to load the page is always full, and room added each time would only bring more of those.
+        const limit = meta.complete[sessionID] ? loaded + 20 : Math.max(loaded, initialMessagePageSize + 20)
+        return runInflight(inflight, sessionID, () => loadMessages(sessionID, limit))
       })
       .catch(() => {})
   }
