@@ -1091,7 +1091,8 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
     page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
   await expect.poll(catalog).toContain("Agent or Editor")
   await seedSignature(page, { on: false })
-  await page.reload()
+  // The same start as above: the new shell skips the first layout, whose commands today's list remembers.
+  await page.goto(scenario().paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   expect(await shortcuts(page)).toEqual(never)
   const settings = page.locator(".settings-v2-workspace")
