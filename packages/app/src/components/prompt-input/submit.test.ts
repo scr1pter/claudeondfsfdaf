@@ -23,6 +23,8 @@ const settled: Array<{ sessionID: string; directory: string; sent: number }> = [
 let modeTaken: boolean | Promise<boolean> = true
 // A mode picked since, until the engine has taken it.
 let modeChanging: Promise<boolean> | undefined
+// Whether the window has read its stored Full access settings.
+let settingsRead = true
 const optimistic: Array<{
   directory?: string
   sessionID?: string
@@ -267,7 +269,8 @@ beforeAll(async () => {
 
   mock.module("@/context/permission", () => ({
     usePermission: () => ({
-      wantsAutoAccept: (_sessionID: string, directory: string) => fullAccess.has(directory),
+      ready: () => settingsRead,
+      wantsAutoAccept: (_sessionID: string, directory: string) => settingsRead && fullAccess.has(directory),
       startWith(sessionID: string, directory: string, accept: boolean) {
         ;(accept ? enabledAutoAccept : disabledAutoAccept).push({ sessionID, directory })
       },
@@ -433,6 +436,7 @@ beforeEach(() => {
   settled.length = 0
   modeTaken = true
   modeChanging = undefined
+  settingsRead = true
   optimistic.length = 0
   optimisticSeeded.length = 0
   promoted.length = 0
@@ -3345,6 +3349,14 @@ describe("the first send of a draft", () => {
     expect(createdSessions).toHaveLength(1)
     expect(enabledAutoAccept).toEqual([])
     expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: createdSessions[0]! }])
+  })
+
+  test("a first message sent as Manual before the stored settings are read stays Manual", async () => {
+    selected = "/repo/worktree-a"
+    fullAccess.add("/repo/worktree-a")
+    settingsRead = false
+    await composer().handleSubmit(enter)
+    expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/worktree-a" }])
   })
 
   test("a chosen worktree is kept when the session cannot be made in it", async () => {

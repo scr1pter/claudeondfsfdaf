@@ -1353,10 +1353,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     seed(directory, session)
     if (box.full && !box.plan) permission.startWith(session.id, directory, true)
     // Manual when it was sent, or chosen since. The folder it starts in may be another one than the box spoke for, with
-    // Full access of its own, or have got that since.
+    // Full access of its own, or have got that since, or have it in stored settings that are not read yet.
     const manual = !box.full || !input.autoAccept()
-    if (input.askInSession?.() || (manual && permission.wantsAutoAccept(session.id, directory)))
-      permission.startWith(session.id, directory, false)
+    const full = !permission.ready() || permission.wantsAutoAccept(session.id, directory)
+    if (input.askInSession?.() || (manual && full)) permission.startWith(session.id, directory, false)
     local.session.promote(directory, session.id, model)
     input.onBegin?.(session.id)
     layout.handoff.setTabs(base64Encode(directory), session.id)
