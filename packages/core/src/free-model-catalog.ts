@@ -183,8 +183,12 @@ export function sendsToOpenRouterFree(model: {
   readonly destinations: readonly unknown[]
   readonly price: { readonly input: number; readonly output: number } | undefined
 }) {
-  if (!sendsToOpenRouter(model)) return false
-  return [model.id, model.apiID].some((id) => typeof id === "string" && isOpenRouterFreeModel(id, model.price))
+  // The names and the price rule out nearly every model of a catalog at a fraction of what reading its URLs costs, so
+  // they are looked at first. Neither check has an effect of its own, so the order never changes the answer.
+  return (
+    [model.id, model.apiID].some((id) => typeof id === "string" && isOpenRouterFreeModel(id, model.price)) &&
+    sendsToOpenRouter(model)
+  )
 }
 
 /** Whether a model's requests go to OpenRouter: the openrouter provider, or any provider pointed at openrouter.ai. */
