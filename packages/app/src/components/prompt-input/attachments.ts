@@ -55,6 +55,11 @@ type PromptAttachmentsInput = {
   onProse?: (text: string) => void
 }
 
+// The files on their way into each box, and how many could not be added to it so far. Not the composer's own: it can be
+// drawn again before a file is there.
+const reading = new Map<Promise<unknown>, PromptTarget | undefined>()
+const refused = new WeakMap<PromptTarget, number>()
+
 export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
   const capture = (): AttachmentTarget | undefined => {
     const prompt = input.capture()
@@ -63,9 +68,6 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     return { prompt, cursor: prompt.cursor() ?? getCursorPosition(editor) }
   }
 
-  // The files on their way into each box, and how many could not be added so far.
-  const reading = new Map<Promise<unknown>, PromptTarget | undefined>()
-  const refused = { count: 0 }
   const hold = <T>(work: Promise<T>, target: AttachmentTarget | undefined) => {
     reading.set(work, target?.prompt)
     const done = () => void reading.delete(work)
@@ -78,15 +80,15 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     const box = input.capture()
     const own = [...reading].flatMap(([work, prompt]) => (prompt === box ? [work] : []))
     if (!own.length) return undefined
-    const before = refused.count
-    return Promise.allSettled(own).then(() => refused.count === before)
+    const before = refused.get(box)
+    return Promise.allSettled(own).then(() => refused.get(box) === before)
   }
 
   // `seen` holds the prepared data URLs already attached by the same paste.
   const add = async (file: File, toast = true, target = capture(), seen?: Set<string>) => {
     if (!target) return false
     const added = await attach(file, toast, target, seen)
-    if (!added) refused.count++
+    if (!added) refused.set(target.prompt, (refused.get(target.prompt) ?? 0) + 1)
     return added
   }
 
