@@ -205,7 +205,7 @@ export function usePlanActions(plan: ReturnType<typeof usePlan>): {
 ## 5. Safety
 
 - The plan agent still cannot edit; `plan_write` writes only its one file. Check the real path is inside `.vector/plans` and refuse symlinks.
-- Approve never widens access quietly: "Run in" starts at Manual, both buttons say when it is Full access, and Full access uses today's switch and its rules. Today Manual still allows edits and most commands; `walkthrough.md` section 9 asks the owner about that.
+- Approve never widens access quietly: "Run in" starts at Manual, both buttons say when it is Full access, and Full access uses today's switch and its rules. Manual asks before every edit and command since 24 December (`status/manual.md`); the run of an approved plan asks as the approval's mode says, its helpers too.
 - Approval applies to one `version`. If a newer one exists, send nothing and show the new plan.
 - Model text is drawn as plain text, never HTML. A step's path opens only inside the project.
 - The engine enforces the guest rule: `edit`, `approve` and `discard` from a non-owner are refused (`RequestOwner.owner`).

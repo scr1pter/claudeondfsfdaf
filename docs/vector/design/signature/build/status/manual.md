@@ -1,0 +1,71 @@
+# Manual asks
+
+Claimed by Claude, cloud machine, 2026-12-24. Branch `manual-asks`, started from `redesign-batch-four`. Built; waiting for
+the lead to merge.
+
+**The owner's decision:** the message box said "Ask before editing files or running commands" while nothing asked. Now
+Manual asks, in both designs.
+
+**Line for the release notes:** Manual is the mode a new conversation starts in, so from this version on Vector asks
+before it edits a file or runs a command, until you choose Full access or Always allow.
+
+## What was built
+
+The rule is in one file, `packages/engine/src/session/manual.ts`; its first comment holds the design. In short:
+
+- **Where the mode is.** One mark in the conversation's metadata, `vector.mode`: the mode, and the hash of the window's
+  key. It is in the database, so it survives a reload and a restart and reaches every window. No mark means that nobody
+  sent from a message box: automations, `vector run`, the terminal agent, the SDK, reviews, old conversations. They run as
+  before.
+- **When it is read.** At every question, from the database. A change counts from the next edit or command, also mid-turn.
+- **Helpers** have no mark and follow the nearest conversation above them. A fork copies the mark. Vector's own runs
+  (`internal`) have none. A planning step keeps the Plan rules as its last word.
+- **Who sets it.** Only `POST /session/:id/mode`, for the server's owner. Manual can be loosened only with the key of the
+  window that set it. Every other write of the metadata (PATCH, create, replay, a plugin) leaves the mark as it is; that is
+  enforced where events are stored (`packages/core/src/session/mode.ts`).
+- **The window** tells the engine before every message it sends, and at once when the mode changes in a conversation that
+  has one. If the engine does not take it, nothing is sent and the text stays.
+
+| File | What it holds |
+| --- | --- |
+| `packages/schema/src/permission-mode.ts` | The mark, and how a mode is found from a conversation and those above it |
+| `packages/core/src/session/mode.ts` | Reading it from the database, and keeping other writers off it |
+| `packages/engine/src/session/manual.ts` | The rule, and setting the mode |
+| `packages/engine/src/session/tools.ts`, `prompt.ts` | One call each, where a tool's question and a slash command's shell line are asked |
+| `packages/app/src/context/permission-mode.ts`, `permission.tsx` | The window's key, and telling the engine |
+
+## Decisions
+
+1. **Every command asks**, `ls` and `cd` too. "Always allow" works as before: a command's pattern, or every edit in the
+   folder, until Vector quits.
+2. **The person's own words win.** An allow in their own global settings file and an answered "Always allow" are honoured.
+   An allow from Vector's defaults, a repository or the session becomes a question; a deny or an ask stays. Agent files in
+   the global folder and `VECTOR_PERMISSION` do not count as their own words.
+3. **Tools from plugins and MCP servers ask too**, because Vector cannot see what they do. Only a tool that a server in the
+   person's own settings marks as read-only does not.
+4. **If the person's own settings allow every edit and command,** the box shows Full access and Manual cannot be chosen;
+   its row says why.
+5. **An engine that does not know the mode** (an older server, or one where this person is a guest): the message is sent,
+   and Manual says "Ask only where your permission settings say so". This was the smaller change; refusing to send would
+   have locked people out of older servers.
+6. **Another window or computer cannot loosen Manual.** It gets a message that says so. This is the price of the key that
+   keeps agents and other programs out: any of them may hold the server's password.
+7. **The V2 runner** refuses edits and commands in a conversation that is in Manual instead of asking, because no window
+   shows its questions yet. Swarms and automations have no mode, so nothing changes for them.
+8. **The edit question shows the diff,** and a shell command that writes a file shows the command. Before, the question
+   named only the file.
+9. **The tour's first stop** says the board's words again: "By default, Vector asks before changing files."
+
+Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
+already run in the background, and agents of other makers started from Host locally.
+
+## A person must try
+
+- A new conversation in Manual with a real model: an edit shows its diff, a command shows itself, and Always allow makes
+  the rest of the work bearable.
+- Full access while a question waits: it is answered and the work goes on. Back to Manual while it works: the next edit
+  asks.
+- Close the window while a question waits, wait, and open it again: the question is there.
+- A paired phone starts a turn in a Manual conversation: the question comes to the computer and to the phone.
+- A plan approved in Manual asks at each edit, its helpers too; one approved in Full access asks nothing.
+- The desktop app with a second, older server in the sidebar: the Mode menu there says that only the settings ask.
