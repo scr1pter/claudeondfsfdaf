@@ -690,6 +690,56 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     })
   })
 
+  for (const how of ["the banner", "the tray", "turning Hands off"] as const)
+    test(`${how}: a Stop that the engine did not hear is said in words`, async () => {
+      const shown: string[] = []
+      const prefs = { consentedAt: 1, enabled: false, notify: true }
+      await holding({ prefs, notification: (message) => void shown.push(message.body) }, async (f) => {
+        engineAborts(async () => new Response("", { status: 500 }))
+        if (how === "the banner") expect(await overlay("stop")).toBe(true)
+        if (how === "the tray") f.runtime.trayCommand("stop")
+        if (how === "turning Hands off") await f.runtime.service.setPrefs({ enabled: false })
+        await settled(() => shown.at(-1) === ComputerMainCopy.notificationTurnRunning())
+      })
+    })
+
+  test("an engine that exits before it answered a Stop leaves no turn to warn about", async () => {
+    const shown: string[] = []
+    const prefs = { consentedAt: 1, enabled: false, notify: true }
+    await holding({ prefs, notification: (message) => void shown.push(message.body) }, async (f) => {
+      const answer = Promise.withResolvers<Response>()
+      engineAborts(() => answer.promise)
+      f.runtime.trayCommand("stop")
+      f.runtime.engineExit()
+      answer.reject(new Error("The connection closed."))
+      await flush()
+      await flush()
+      expect(shown).not.toContain(ComputerMainCopy.notificationTurnRunning())
+      expect(f.runtime.service.state().problem).toBeUndefined()
+    })
+  })
+
+  test("Stop in Vector's window leaves the words to the window, and stops only the conversation it names", async () => {
+    await holding({}, async (f) => {
+      const aborts: string[] = []
+      engineAborts(async () => {
+        aborts.push("abort")
+        return new Response("", { status: 500 })
+      })
+      await f.runtime.service.command("stop", { sessionID: "ses_other" })
+      expect(f.runtime.service.state().holder?.sessionID).toBe("ses_setup")
+      await f.runtime.service.command("stop", { sessionID: "ses_setup" })
+      expect(f.runtime.service.state().holder).toBeUndefined()
+      // The window sends the abort itself.
+      expect(aborts).toEqual([])
+    })
+    await holding({}, async (f) => {
+      engineAborts(async () => new Response("", { status: 500 }))
+      await expect(f.runtime.service.command("stop")).rejects.toThrow("could not be stopped")
+      expect(f.runtime.service.state().problem).toBeUndefined()
+    })
+  })
+
   test("turning Hands off holds at once, also while the engine is slow to end the turn", async () => {
     await holding({}, async (f) => {
       const answer = Promise.withResolvers<Response>()

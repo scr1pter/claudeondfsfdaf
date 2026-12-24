@@ -54153,7 +54153,7 @@
           },
           "problem": {
             "type": "string",
-            "enum": ["helper_restart", "input_check", "stop_shortcut"]
+            "enum": ["helper_restart", "input_check", "stop_shortcut", "turn_running"]
           },
           "ask": {
             "type": "object",

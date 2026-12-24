@@ -769,6 +769,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     overlay,
     settings,
     grants,
+    unheard: (scope) => notify.unheard({ sessionID: scope.rootSessionID, directory: scope.directory }),
     async approved(scope) {
       const current = grants.grants(scope)
       return (await backend.apps())
@@ -1226,8 +1227,10 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
         return
       }
       if (command === "stop") {
+        // A conversation's own Stop ends its turn by itself, and says so when that fails.
+        if (arg?.sessionID) return controller.stopConversation(arg.sessionID)
         // Input has stopped. The Tasks card ends the turn itself when this fails.
-        if (!(await controller.stop())) throw new Error("The conversation could not be stopped.")
+        if (!(await controller.end())) throw new Error("The conversation could not be stopped.")
         return
       }
       if (command === "hand-over" || command === "not-now") {
@@ -1460,6 +1463,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       connection.abort?.abort()
       connection.drain?.close()
       lost()
+      // No turn is left that a failed abort could warn about.
+      controller.engineExit()
     },
     stop() {
       if (connection.closing) return connection.closing

@@ -52,6 +52,7 @@ import { BrainSchema } from "@vectordevai/core/brain/schema"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSendGate } from "@/features/computer/send-gate"
+import { stopComputer } from "@/features/computer/stop-computer"
 import type { FollowupPreference } from "@/context/settings"
 import { withoutShots, withShots } from "@/features/preview-inspect/preview-inspect-model"
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
@@ -1098,13 +1099,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   /**
    * Stops the open session. Without a scope it uses the Stop button setting, so Esc, Ctrl+G and Stop agree. The main
    * turn alone is the unchanged abort; after it, a toast says how many helpers still work and offers to stop them too.
+   * `answered` leaves a failure's words to the caller.
    */
-  const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
+  const abort = async (scope: StopScope = input.stopScope?.() ?? "turn", answered = false) => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
     // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
     const todos = serverSync().session
+    stopComputer(platform, sessionID)
     // What waits in the queue is held first. After a plan closes the turn goes on to its end by itself.
     input.onAbort?.()
     // A second Stop while the plan is closing goes straight to the abort.
@@ -1137,6 +1140,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         () => true,
         () => false,
       )
+    if (!stopped && !answered)
+      showToast({
+        variant: "error",
+        title: language.t("prompt.toast.stopFailed.title"),
+        description: language.t("prompt.toast.stopFailed.description"),
+      })
     const left = target.targets.count
     if (left === 0) return stopped
     showToast({
@@ -2137,7 +2146,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
     submit: () => outcome(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
-    stop: async () => (await abort("turn")) !== false,
+    stop: async () => (await abort("turn", true)) !== false,
   })
 
   return {

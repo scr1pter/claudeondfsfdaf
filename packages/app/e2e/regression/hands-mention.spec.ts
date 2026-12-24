@@ -1,4 +1,4 @@
-import { followups } from "../utils/app"
+import { followups, signature } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -46,7 +46,7 @@ const capable = { backgroundSubagents: false, computer: { available: true, proto
 test("@han finds the feature row, @Num finds Numbers with its icon, and never-listed apps never appear", async ({
   page,
 }) => {
-  const { composer } = await openComposer(page, ready)
+  const { composer } = await openComposer(page, ready, capable)
   await composer.pressSequentially("@han")
   const feature = page.locator('[data-computer-row="feature"]')
   await expect(feature).toContainText(`@${Hands.MENTION}`)
@@ -117,7 +117,7 @@ test("a model that cannot see images shows the screen-reader note under the comp
   page,
 }) => {
   // The fixture's only model reads text alone (capabilities.input.image false).
-  const { composer } = await openComposer(page, ready)
+  const { composer } = await openComposer(page, ready, capable)
   const note = page.locator('[data-component="computer-reader-notice"]')
   await composer.pressSequentially("put the receipts in a table ")
   await expect(note).toHaveCount(0)
@@ -169,7 +169,10 @@ test("when Hands is not set up, the pill opens onboarding and sending shows Set 
 test("an engine without the computer capability refuses the send and keeps the draft", async ({ page }) => {
   const { composer, prompts } = await openComposer(page, ready)
   await composer.pressSequentially("@han")
-  await expect(page.locator('[data-computer-row="feature"]')).toContainText("Let Vector use apps on your computer")
+  // The new design asks the engine as the list opens, so its row says it before anything is written.
+  await expect(page.locator('[data-computer-row="feature"]')).toContainText(
+    (await signature(page)) ? `${Hands.NAME} is not available on this engine` : "Let Vector use apps on your computer",
+  )
   await page.keyboard.press("Enter")
   await composer.pressSequentially("open my receipts")
   await page.keyboard.press("Enter")

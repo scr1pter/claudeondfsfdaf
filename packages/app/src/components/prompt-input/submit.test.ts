@@ -82,6 +82,7 @@ const toasts: Array<{
 }> = []
 // The desktop's computer platform and what the destination engine reports about it.
 let platformComputer: Computer.ComputerPlatform | undefined
+let abortError: Error | undefined
 const capable = { backgroundSubagents: false, computer: { available: true, protocol: 1 } }
 let capabilities: () => Promise<unknown> = async () => ({ data: capable })
 const capabilityCalls: string[] = []
@@ -176,6 +177,7 @@ const clientFor = (directory: string) => {
       },
       abort: async (input: { sessionID: string }) => {
         stops.push({ route: "session.abort", input })
+        if (abortError) throw abortError
         return { data: true }
       },
     },
@@ -447,6 +449,7 @@ beforeEach(() => {
   vectorAccount = {}
   toasts.length = 0
   platformComputer = undefined
+  abortError = undefined
   capabilities = async () => ({ data: capable })
   capabilityCalls.length = 0
   commands = []
@@ -4312,6 +4315,46 @@ describe("the abort scope", () => {
       helpers: () => (typeof input.helpers === "function" ? input.helpers() : (input.helpers ?? none)),
       capabilities: () => capabilities(input.sessionStop ?? true),
     })
+
+  for (const scope of ["turn", "all"] as const)
+    test(`Stop (${scope}) stops this computer's input for this conversation before it asks the engine`, async () => {
+      params = { id: "session-1" }
+      const computer = createFakeComputer()
+      platformComputer = computer
+      const stopping = stopper({ scope }).abort()
+      expect(computer.calls).toEqual([{ method: "command", command: "stop", arg: { sessionID: "session-1" } }])
+      await stopping
+      expect(stops).toHaveLength(1)
+      expect(toasts).toEqual([])
+    })
+
+  test("a waiting plan does not hold the computer's stop back", async () => {
+    params = { id: "session-1" }
+    const computer = createFakeComputer()
+    platformComputer = computer
+    const closing = Promise.withResolvers<boolean>()
+    const stopping = stopper({ scope: "turn", plan: { waiting: () => true, close: () => closing.promise } }).abort()
+    expect(computer.calls).toEqual([{ method: "command", command: "stop", arg: { sessionID: "session-1" } }])
+    closing.resolve(true)
+    await stopping
+    expect(stops).toEqual([])
+  })
+
+  test("a desktop that cannot stop the computer does not keep the turn from being aborted", async () => {
+    params = { id: "session-1" }
+    platformComputer = { ...createFakeComputer(), command: () => Promise.reject(new Error("The helper is gone.")) }
+    await stopper({ scope: "turn" }).abort()
+    expect(stops).toEqual([{ route: "session.abort", input: { sessionID: "session-1" } }])
+  })
+
+  test("a Stop that the engine did not hear is said in words", async () => {
+    params = { id: "session-1" }
+    abortError = new Error("Failed to fetch")
+    expect(await stopper({ scope: "turn" }).abort()).toBe(false)
+    expect(toasts.map((toast) => [toast.variant, toast.title, toast.description])).toEqual([
+      ["error", "prompt.toast.stopFailed.title", "prompt.toast.stopFailed.description"],
+    ])
+  })
 
   test("Stop on a waiting research plan holds the queue, closes the plan and aborts nothing", async () => {
     params = { id: "session-1" }

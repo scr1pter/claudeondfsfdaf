@@ -32,10 +32,12 @@ import { createSessionOwnership } from "./session-ownership"
 import { undoDescriptionKey } from "./undo-scope"
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { makeEventListener } from "@solid-primitives/event-listener"
+import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { ServerConnection } from "@/context/server"
 import { useFollowups } from "@/features/followup/followup-queue"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { helperTargets, stopSession } from "@/features/background-tasks/stop-helpers"
 import { isLive } from "@/features/background-tasks/subagent-model"
 import {
@@ -722,6 +724,7 @@ export const useSessionTaskCommands = () => {
   const sync = useSync()
   const followups = useFollowups()
   const tasks = useBackgroundTasks()
+  const platform = usePlatform()
   const params = useParams()
   const sessionCommand = withCategory(language.t("command.category.session"))
 
@@ -757,6 +760,7 @@ export const useSessionTaskCommands = () => {
   const stopAll = async () => {
     const sessionID = tasks?.rootID() ?? params.id
     if (!sessionID || !tasks) return
+    stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
     void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
     const result = await stopSession({
