@@ -62,6 +62,8 @@ let commands: Array<{ name: string; model?: string }> = []
 const sentCommands: Array<Record<string, unknown>> = []
 
 let params: { id?: string } = {}
+/** Every page the composer went to. */
+const visited: string[] = []
 let listing: Promise<void> | undefined
 let search: { draftId?: string } = {}
 let selected = "/repo/worktree-a"
@@ -223,7 +225,7 @@ beforeAll(async () => {
   const rootClient = clientFor("/repo/main")
 
   mock.module("@solidjs/router", () => ({
-    useNavigate: () => () => undefined,
+    useNavigate: () => (href: string) => void visited.push(href),
     // The route answers for the session open now, as the router's own params do.
     useParams: () => new Proxy(params, { get: (_, key) => (key === "id" ? params.id : undefined) }),
     useLocation: () => ({}),
@@ -2660,12 +2662,39 @@ describe("the first send of a draft", () => {
       expect(toasts.map((item) => item.description)).toEqual([
         "You went to another page before it was sent. It is still in its message box.",
       ])
-      // Back in its own session it goes out.
+      // The notice leads back to it, and there it goes out.
+      visited.length = 0
+      toasts.flatMap((item) => item.actions ?? []).forEach((item) => item.onClick !== "dismiss" && item.onClick())
+      expect(visited).toEqual(["//repo/main/session/session-1"])
       params.id = "session-1"
       await composer(over).handleSubmit(enter)
       await until(() => sentPrompts.length + sentCommands.length + sentShell.length === 1)
       expect(seen).toEqual(["session-1"])
     })
+
+  test("other words sent while a message is on its way stay in the box and say so; the same ones, or none, do not", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<boolean>()
+    modeTaken = gate.promise
+    const box = written("fix this")
+    const submit = composer({ prompt: box, info: () => ({ id: "session-1" }) })
+    const first = submit.handleSubmit(enter)
+    await until(() => settled.length === 1)
+    await submit.handleSubmit(enter)
+    box.set(typed(""))
+    await submit.handleSubmit(enter)
+    expect(toasts).toEqual([])
+    box.set(typed("fix that too"))
+    await submit.handleSubmit(enter)
+    expect(toasts.map((item) => item.description)).toEqual(["vxs.unsent.before"])
+    gate.resolve(true)
+    await first
+    await until(() => sentPrompts.length === 1)
+    expect(box.text()).toBe("fix that too")
+    await submit.handleSubmit(enter)
+    await until(() => sentPrompts.length === 2)
+    expect(box.text()).toBe("")
+  })
 
   for (const mode of ["normal", "shell"] as const)
     test(`a command stays in its box when another session is opened during the last question to the engine, ${mode}`, async () => {
@@ -5074,6 +5103,7 @@ describe("a message sent before the engine has said what zero data retention all
   const elsewhere = {
     title: "prompt.toast.promptSendFailed.title",
     description: "You went to another page before it was sent. It is still in its message box.",
+    actions: [{ label: "followup.toast.openSession", onClick: expect.any(Function) }],
   }
   const nothingLeft = () => {
     expect(createdSessions).toHaveLength(0)

@@ -1467,7 +1467,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const send = (event: Event, options?: { alternate?: boolean; prepared?: PlanMessage }) => {
     event.preventDefault()
     // The composer's own message on its way does not hold back a plan's button.
-    if (!options?.prepared && sending()) return Promise.resolve(undefined)
+    if (!options?.prepared && sending()) {
+      const before = onWay.get(place())
+      const mode = planMode.enabled() ? "normal" : input.mode()
+      // The same words are the same send, and an emptied box asks for nothing. Others wait for this one to go.
+      if (before && prompt.dirty() && !before.same(prompt.current(), mode)) notSent(language.t("vxs.unsent.before"))
+      return Promise.resolve(undefined)
+    }
     // Or it went, and this page is about to be the session's.
     if (firstSending() || started.has(prompt.capture())) return Promise.resolve(undefined)
     const key = firstSendKey()
@@ -1592,6 +1598,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
       directory: destination.directory,
     }
+    const route = params.serverKey ? `server/${params.serverKey}` : base64Encode(destination.directory)
+    const page = sessionID && `/${route}/session/${sessionID}`
     const draftTab = () => tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
     const elsewhere = () => sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID
     // "Use {model}" can be clicked after another session was opened: it is not that one's model to change.
@@ -1617,6 +1625,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           : rebased()
             ? "Its repository changed before it was sent. It is still in the message box."
             : "You went to another page before it was sent. It is still in its message box.",
+        ...(page && !prepared
+          ? { actions: [{ label: language.t("followup.toast.openSession"), onClick: () => navigate(page) }] }
+          : {}),
       })
       return true
     }
