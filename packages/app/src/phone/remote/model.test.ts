@@ -307,6 +307,38 @@ describe("approvals", () => {
     })
   })
 
+  test("a command names the folder it runs in and the folders and files it reaches, as on the computer", () => {
+    const ask = (permission: string, patterns: string[], metadata: Record<string, unknown>) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns, metadata }, "/repo")!
+    const away = { command: "rm -rf build", workdir: "/home/me/other" }
+    expect(ask("bash", ["rm -rf build"], away)).toEqual({
+      id: "per_1",
+      sessionID: "ses_1",
+      directory: "/repo",
+      title: "Run a command",
+      detail: "(in /home/me/other) rm -rf build",
+    })
+    expect(ask("bash", ["rm -rf build"], { ...away, workdir: "packages/live" }).detail).toBe(
+      "(in packages/live) rm -rf build",
+    )
+    expect(ask("bash", ["ls"], { command: `ls ${"a".repeat(1_990)}`, workdir: "packages/live" })).toMatchObject({
+      note: "Too long to show here. Allow it on your computer.",
+      denyOnly: true,
+    })
+    expect(ask("external_directory", ["/home/me/other/*"], { command: "rm -rf build" })).toMatchObject({
+      title: "Work outside the repository",
+      detail: "/home/me/other/*\n\nrm -rf build",
+    })
+    expect(ask("read", [".env", "keys/a.pem"], { command: "sort .[e]nv keys/a.pem" })).toMatchObject({
+      title: "Read a file",
+      detail: ".env\nkeys/a.pem\n\nsort .[e]nv keys/a.pem",
+    })
+    expect(ask("read", [".env"], {}).detail).toBe(".env")
+    expect(
+      ask("bash", ["make", "after-screen-command make"], { command: "make", reason: " Ask again\u200B. " }),
+    ).toMatchObject({ detail: "make", note: "Ask again\\u{200b}." })
+  })
+
   test("typing in a terminal shows what would be typed, and is allowed only then", () => {
     const ask = (permission: string, metadata: Record<string, unknown>) =>
       permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns: ["other:pty_1"], metadata }, "/repo")!

@@ -197,6 +197,23 @@ describe("local memory", () => {
     },
   )
 
+  // Another program holds the file against writing: from the start, once it is open, or once half of it is written.
+  test.each([
+    ["held", "- Use Bun\n"],
+    ["never", "- Use Bun\n"],
+    ["part", "* Use pnpm"],
+  ] as const)("a save that failed is not carried out later (%s), unless it left a mixture", async (at, later) => {
+    const other = join(scratch, "dotfiles.md")
+    await writeFile(other, "- Use Bun\n")
+    await link(other, localMemoryPath())
+    const run = apart(`write("* Use pnpm", ${JSON.stringify("- Use Bun\n")})`, { at })
+    expect(run.exitCode, run.stderr.toString()).toBe(3)
+    expect(run.stderr.toString()).toContain("EBUSY")
+    expect((await readLocalMemory()).content).toBe(later)
+    expect(await readFile(other, "utf8")).toBe(later)
+    expect((await readdir(scratch)).toSorted()).toEqual(["MEMORY.md", "dotfiles.md"])
+  })
+
   test("what the person does with the file after such a kill stands", async () => {
     const other = join(scratch, "dotfiles.md")
     const kill = async () => {
@@ -345,9 +362,19 @@ function saveApart(content: string, expected: string, wrap: string[]) {
   return apart(`write(await Bun.stdin.text(), ${JSON.stringify(expected)})`, { stdin: content, wrap })
 }
 
-/** A call in a process of its own, which is killed `at` a point of writing over the file when given. */
-function apart(call: string, input: { stdin?: string; wrap?: string[]; at?: "first" | "half" | "rest" }) {
+type At = "first" | "half" | "rest" | "held" | "never" | "part"
+
+/**
+ * A call in a process of its own, which is killed `at` a point of writing over the file when given ("first", "half",
+ * "rest"), or cannot open it to write ("held"), or can and then writes nothing ("never") or half of the text ("part").
+ */
+function apart(call: string, input: { stdin?: string; wrap?: string[]; at?: At }) {
   const script = `
+    const at = ${JSON.stringify(input.at ?? "")}
+    const busy = () => Promise.reject(Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }))
+    const files = process.getBuiltinModule("node:fs/promises")
+    const opened = files.open
+    if (at === "held") files.open = (file, flags) => (flags === "r+" ? busy() : opened(file, flags))
     const { open } = await import("node:fs/promises")
     const probe = await open(process.execPath)
     const kind = Object.getPrototypeOf(probe)
@@ -356,7 +383,12 @@ function apart(call: string, input: { stdin?: string; wrap?: string[]; at?: "fir
       process.kill(process.pid, "SIGKILL")
       return new Promise(() => {})
     }
-    const at = ${JSON.stringify(input.at ?? "")}
+    if (at === "never") kind.writeFile = busy
+    if (at === "part")
+      kind.writeFile = async function (bytes) {
+        if (bytes.toString() === "* Use pnpm") await this.write(bytes, 0, bytes.byteLength >> 1, 0)
+        return busy()
+      }
     if (at === "first") kind.writeFile = die
     if (at === "half")
       kind.writeFile = async function (bytes) {

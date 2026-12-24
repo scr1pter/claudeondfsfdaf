@@ -2098,6 +2098,57 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  // PowerShell has functions named `cd..` and `cd\`, and cmd ends the name of its own commands at such a character.
+  it.live("asks for external_directory permission where a command's name and its folder are one word", () =>
+    Effect.gen(function* () {
+      for (const [name, commands] of [
+        ["pwsh", ["cd ..; Get-Content notes.txt", "cd..; Get-Content notes.txt", "CD..; Get-Content notes.txt"]],
+        [
+          "cmd",
+          [
+            "cd .. && type notes.txt",
+            "cd.. && type notes.txt",
+            "chdir..&&type notes.txt",
+            "cd/d .. && type notes.txt",
+            "pushd.. && type notes.txt",
+            "rd/s/q ../sub",
+          ],
+        ],
+      ] as const)
+        for (const item of yield* scanShells(name))
+          for (const command of commands)
+            yield* withShell(
+              item,
+              Effect.gen(function* () {
+                const tmp = yield* tmpdirScoped({ git: true })
+                yield* runIn(
+                  tmp,
+                  Effect.gen(function* () {
+                    const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                    const ask = (request: (typeof requests)[number]) =>
+                      Effect.sync(() => {
+                        requests.push(request)
+                        if (request.permission === "bash") throw new Error("stop after permission")
+                      })
+                    yield* fail({ command }, { ...ctx, ask })
+                    expect([
+                      name,
+                      command,
+                      requests.find((request) => request.permission === "external_directory")?.patterns,
+                    ]).toEqual([name, command, [glob(path.join(path.dirname(tmp), "*"))]])
+                    // One word names a program where a file of that name is there, so its own question stays.
+                    if (!/^cd /.test(command))
+                      expect([command, requests.at(-1)?.patterns]).toEqual([
+                        command,
+                        expect.arrayContaining([command.split(/;| ?&&/)[0]]),
+                      ])
+                  }),
+                )
+              }),
+            )
+    }),
+  )
+
   each("a question names the folder a command runs in, where it is not the conversation's own", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
