@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { WebAuthn } from "@vectordevai/core/webauthn/verify"
 import { Connect } from "@vectordevai/schema/connect"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { fromBase64url } from "./remote-crypto"
 import { APPROVAL_TTL_MS, createPasskeyApprovals } from "./remote-passkey"
 import { softPasskey } from "./remote-phone.fixture"
@@ -36,11 +37,23 @@ async function setup() {
   // The engine's capabilities answer (no answer: the read throws), and how it answers a review start.
   const capabilities: { answer?: EngineAnswer } = { answer: { status: 200, body: { connections: true } } }
   const starts = { gate: Promise.resolve(), refuse: false }
+  // How the engine answers for the mode of a session made here; undefined: no answer.
+  const modes: { answer?: EngineAnswer } = {
+    answer: {
+      status: 200,
+      body: { id: "ses_new", metadata: { [PermissionMode.KEY]: { mode: "manual", by: PermissionMode.STARTED } } },
+    },
+  }
   const engine = async (request: EngineRequest) => {
     calls.push(request)
     marksAtCall.push(turns.has(["ses_1"]))
     if (request.path === "/project") return { status: 200, body: PROJECTS }
     if (request.path === "/permission") return { status: 200, body: pending }
+    if (request.path === "/session" && request.method === "POST") return { status: 200, body: { id: "ses_new" } }
+    if (request.path === "/session/ses_new/mode") {
+      if (!modes.answer) throw new DOMException("The operation was aborted due to timeout", "TimeoutError")
+      return modes.answer
+    }
     if (request.path === "/session/ses_fail/prompt_async") return { status: 400, body: { error: "bad" } }
     if (request.path === "/experimental/capabilities") {
       if (!capabilities.answer) throw new Error("engine down")
@@ -94,6 +107,7 @@ async function setup() {
     approvals,
     capabilities,
     starts,
+    modes,
   }
 }
 
@@ -293,15 +307,85 @@ describe("route allowlist", () => {
       )
   })
 
-  test("a session a phone creates carries only a title", async () => {
-    const { ask, calls } = await setup()
-    await ask({
+  test("a session a phone creates carries only a title, and reaches the phone once it is in Manual", async () => {
+    const { ask, calls, modes } = await setup()
+    const answer = await ask({
       method: "POST",
       path: "/session",
       directory: "/repo",
-      body: { title: "From my phone", permission: [{ permission: "*", pattern: "*", action: "allow" }], parentID: "x" },
+      body: {
+        title: "From my phone",
+        permission: [{ permission: "*", pattern: "*", action: "allow" }],
+        parentID: "x",
+        mode: "full",
+        metadata: { [PermissionMode.KEY]: { mode: "full", by: "x" } },
+      },
     })
-    expect(calls.at(-1)?.body).toEqual({ title: "From my phone" })
+    expect(answer).toEqual(modes.answer!)
+    expect(calls).toEqual([
+      { method: "POST", path: "/session", query: { directory: "/repo" }, body: { title: "From my phone" } },
+      { method: "POST", path: "/session/ses_new/mode", query: { directory: "/repo" }, body: { mode: "manual" } },
+    ])
+  })
+
+  test("a session the engine does not start in Manual is deleted, and the phone gets an error in its place", async () => {
+    const { ask, calls, modes } = await setup()
+    for (const answer of [
+      undefined,
+      { status: 404, body: { message: "Not found" } },
+      { status: 403, body: { message: "Only the server owner can set a conversation's mode." } },
+      { status: 500, body: null },
+      { status: 200, body: null },
+      { status: 200, body: { id: "ses_new" } },
+      { status: 200, body: { id: "ses_new", metadata: { [PermissionMode.KEY]: { mode: "full", by: "window" } } } },
+    ]) {
+      modes.answer = answer
+      const told = await ask({ method: "POST", path: "/session", directory: "/repo", body: { title: "From my phone" } })
+      expect({ answer, status: told.status, code: code(told) }).toEqual({
+        answer,
+        status: 502,
+        code: "REMOTE_MODE_UNSET",
+      })
+      expect(JSON.stringify(told)).not.toContain("ses_new")
+      expect(calls.at(-1)).toEqual({ method: "DELETE", path: "/session/ses_new", query: { directory: "/repo" } })
+    }
+  })
+
+  test("a message follows the check that its session asks first, and stays behind when that fails", async () => {
+    const { ask, calls, modes, turns } = await setup()
+    const say = () =>
+      ask({
+        method: "POST",
+        path: "/session/ses_new/prompt_async",
+        directory: "/repo",
+        body: { parts: [{ type: "text", text: "Go" }] },
+      })
+    expect((await say()).status).toBe(200)
+    expect(calls.map((call) => [call.method, call.path, call.body])).toEqual([
+      ["POST", "/session/ses_new/mode", { mode: "manual" }],
+      ["POST", "/session/ses_new/prompt_async", { parts: [{ type: "text", text: "Go" }] }],
+    ])
+    turns.observe({ type: "session.idle", properties: { sessionID: "ses_new" } })
+    for (const answer of [undefined, { status: 404, body: null }, { status: 500, body: null }]) {
+      modes.answer = answer
+      const sent = calls.filter((call) => call.path.endsWith("/prompt_async")).length
+      expect(code(await say())).toBe("REMOTE_MODE_UNSET")
+      expect(calls.filter((call) => call.path.endsWith("/prompt_async")).length).toBe(sent)
+      // Nothing started, so nothing is held for the phone.
+      expect(turns.size).toBe(0)
+    }
+  })
+
+  test("a phone cannot set a mode itself", async () => {
+    const { ask, engineCalls } = await setup()
+    for (const body of [{ mode: "manual" }, { mode: "full" }, { mode: "full", key: "k".repeat(43) }])
+      expect(code(await ask({ method: "POST", path: "/session/ses_1/mode", directory: "/repo", body }))).toBe(
+        "REMOTE_ROUTE_REFUSED",
+      )
+    expect(code(await ask({ method: "DELETE", path: "/session/ses_1", directory: "/repo" }))).toBe(
+      "REMOTE_REQUEST_INVALID",
+    )
+    expect(engineCalls()).toEqual([])
   })
 
   test("question answers pass as labels only", async () => {

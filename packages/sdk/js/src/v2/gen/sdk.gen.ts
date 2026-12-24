@@ -10179,7 +10179,7 @@ export class Session2 extends HeyApiClient {
   /**
    * Set the mode
    *
-   * Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again.
+   * Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again. Without a key, a session that has no mode and in which no agent has answered starts in manual, which the first window to set a mode takes over; any other session stays as it is.
    */
   public mode<ThrowOnError extends boolean = false>(
     parameters: {

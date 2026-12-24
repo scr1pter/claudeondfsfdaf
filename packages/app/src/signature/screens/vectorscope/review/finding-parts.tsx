@@ -68,6 +68,8 @@ export function FindingActionRow(props: {
   onApply: () => void
   /** "off": there, but not for this finding. */
   ask: "on" | "off" | undefined
+  /** The box it opens: its id while it is open for this finding, else "closed". Without it, pressing sends at once. */
+  askBox?: string
   onAsk: () => void
   onWorkspace: (() => void) | undefined
   /** "Don't flag this again" can save its rule. */
@@ -125,6 +127,8 @@ export function FindingActionRow(props: {
             <VxsButton
               data-vxs-part="vr-ask"
               aria-disabled={can() === "off" ? "true" : undefined}
+              aria-expanded={props.askBox && can() === "on" ? props.askBox !== "closed" : undefined}
+              aria-controls={props.askBox && props.askBox !== "closed" ? props.askBox : undefined}
               title={language.t(
                 can() === "off" ? "vxs.vectorscope.finding.ask.off" : "vxs.vectorscope.finding.ask.tip",
               )}

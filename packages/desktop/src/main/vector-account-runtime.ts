@@ -1,3 +1,4 @@
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { BrowserWindow, shell } from "electron"
 import { focusBillingWindow, isBillingWindow, openBillingWindow } from "./billing-window"
@@ -60,7 +61,7 @@ export const vectorAccount = createVectorAccount({
     return opened.text
   },
   openBrowser: (url) => shell.openExternal(url),
-  fetch: (url, init) => fetch(url, init),
+  fetch: (url, init) => Egress.fetch("vector-account", url, init),
   sync: async (token) => {
     if (!engine.ready) throw new Error("The local server is not ready.")
     const ready = engine.ready

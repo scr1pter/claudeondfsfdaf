@@ -50,6 +50,8 @@ async function fakeServer() {
     sessions: [nightly()] as ReturnType<typeof session>[],
     status: {} as Record<string, unknown>,
     permissions: [] as unknown[],
+    /** How often reading one session is refused. */
+    refuse: 0,
     /** The repository's worktrees. */
     sandboxes: [] as string[],
     /** The session list answers with an error: always, or for this folder. */
@@ -98,6 +100,10 @@ async function fakeServer() {
       ])
     const found = state.sessions.find((item) => url.pathname === `/session/${item.id}`)
     if (found && request.method === "PATCH") await state.held
+    if (found && request.method === "GET" && state.refuse) {
+      state.refuse--
+      return json({ name: "UnknownError" }, 500)
+    }
     if (found) return json(found)
     if (url.pathname === "/provider") return json({ all: [], connected: [], default: {} })
     if (["/global/config", "/config", "/provider/auth", "/mcp"].includes(url.pathname)) return json({})
@@ -137,6 +143,9 @@ const test = base.extend<{ box: Fake; second: Fake }>({
   },
 })
 
+/** A server that has been taken off the list. */
+const GONE = "http://127.0.0.1:9"
+
 async function open(page: Page, servers: Fake[], storage: Record<string, string> = {}, permissions?: unknown[]) {
   const setup = scenario()
   if (permissions) setup.mock.permissions = permissions
@@ -153,6 +162,7 @@ async function open(page: Page, servers: Fake[], storage: Record<string, string>
         list: servers.map((server) => server.url),
         projects: {
           ...saved.projects,
+          [GONE]: saved.projects.local,
           ...Object.fromEntries(servers.map((server) => [server.url, [{ worktree: directory, expanded: true }]])),
         },
       }),
@@ -372,6 +382,8 @@ test("a session of another server that is pinned stands in Pinned, says where it
 }) => {
   // The older one is in none of its server's lists; the last one is gone from that server.
   box.sessions = [nightly(), ...old(), session("ses_far", "Far back", 300 * DAY)]
+  // A server that is busy for a moment: it is asked again.
+  box.refuse = 1
   const pin = (server: string, id: string) => `${server}::${id}`
   const pinned = page.locator('[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
   const names = () => pinned.evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")))
@@ -404,6 +416,34 @@ test("a session of another server that is pinned stands in Pinned, says where it
   await expect(own).toHaveCount(0)
   await expect(pinned).toHaveCount(2)
 })
+
+const pinHere = async (page: Page, box: Fake, storage?: Record<string, string>) => {
+  await open(page, [box], storage)
+  // A page whose address names no server.
+  await page.goto("/")
+  const pinned = page.locator('[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
+  const mine = page.locator('[data-vxs-part="tree-host"] [data-vxs-key="ses_warn"]')
+  await page.getByRole("button", { name: /^Show \d+ more$/ }).click()
+  await mine.hover()
+  await mine.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  await expect(pinned).toHaveText([/^Warn on review model evidence/])
+  await page.addInitScript((url) => localStorage.setItem("vector.settings.dat:defaultServerUrl", url), box.url)
+  await page.reload()
+  // The box is "This computer" now, as a server on this machine that is selected.
+  await expect(host(page, "This computer").getByRole("button", { name: "packaging" })).toBeVisible()
+  await expect(pinned).toHaveText([/^Warn on review model evidence/])
+  await pinned.click()
+  await expect(page).toHaveURL(/\/server\/[^/]+\/session\/ses_warn$/)
+  await expect(page).not.toHaveURL(new RegExp(base64Encode(box.url)))
+}
+
+test("a session pinned in the sidebar keeps its pin when another server is selected", ({ page, box }) =>
+  pinHere(page, box))
+
+test("it does too when the server selected last was no longer in the list", ({ page, box }) =>
+  // The app uses the first one of the list then.
+  pinHere(page, box, { "vector.settings.dat:defaultServerUrl": GONE }))
 
 /** The open tabs, as "server session". */
 const tabs = (page: Page) =>

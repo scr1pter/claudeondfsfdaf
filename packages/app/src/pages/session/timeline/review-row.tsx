@@ -5,6 +5,7 @@ import { Orbit, StoppedGlyph } from "@vectordevai/session-ui/signature/tool-glyp
 import { useLanguage } from "@/context/language"
 import type { SessionFindings } from "@/features/vectorscope/session-findings"
 import type { SessionReview } from "@/features/vectorscope/session-reviews-model"
+import { passToBox } from "@/signature/composer/keep-keyboard"
 import { useShellBridge } from "@/signature/frame/shell-bridge"
 import { ChatFinding } from "@/signature/screens/vectorscope/chat-finding"
 
@@ -95,7 +96,10 @@ export function TimelineReviewRow(props: {
                       finding={finding}
                       actions={findings().of(props.review.runID)}
                       onOpen={props.onOpenFile}
-                      onAsk={() => findings().ask(finding)}
+                      onAsk={() => {
+                        findings().ask(finding)
+                        passToBox(document.activeElement ?? undefined)
+                      }}
                       onWorkspace={findings().canFix() ? () => findings().fix(finding) : undefined}
                     />
                   )}

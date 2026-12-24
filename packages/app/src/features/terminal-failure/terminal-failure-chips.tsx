@@ -1,4 +1,4 @@
-import { createMemo, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
@@ -38,7 +38,8 @@ function Chip(props: { report: FailureReport; onRemove: () => void }) {
         aria-haspopup="dialog"
         aria-label={language.t("terminal.failure.open", { command: name(), code: props.report.exitCode })}
         onClick={() =>
-          dialog.show(() => <DialogTerminalFailure report={props.report} name={name()} onRemove={props.onRemove} />)
+          // Pushed, so closing it gives the keyboard back to this button.
+          dialog.push(() => <DialogTerminalFailure report={props.report} name={name()} onRemove={props.onRemove} />)
         }
       >
         <Icon name="terminal" size="small" />
@@ -62,6 +63,11 @@ function Chip(props: { report: FailureReport; onRemove: () => void }) {
 function DialogTerminalFailure(props: { report: FailureReport; name: string; onRemove: () => void }) {
   const dialog = useDialog()
   const language = useLanguage()
+  const [removing, setRemoving] = createSignal(false)
+  // Once the dialog is gone: removing moves the keyboard to the message's text, and an open dialog would keep it.
+  onCleanup(() => {
+    if (removing()) props.onRemove()
+  })
   return (
     <DialogV2 fit class="vector-terminal-failure-dialog">
       <DialogHeader closeLabel={language.t("common.close")}>
@@ -100,7 +106,7 @@ function DialogTerminalFailure(props: { report: FailureReport; name: string; onR
         <ButtonV2
           variant="ghost"
           onClick={() => {
-            props.onRemove()
+            setRemoving(true)
             dialog.close()
           }}
         >

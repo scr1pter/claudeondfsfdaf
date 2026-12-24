@@ -1,12 +1,12 @@
-// The network log opened from the composer's Vector Local pill, by keyboard, in both designs: closing it gives the
-// keyboard back to the pill. The Local API is answered from memory (signature-scenarios/settings-local.ts).
+// The network log and Settings opened from the composer's Vector Local pill, by keyboard, in both designs: closing them
+// gives the keyboard back. The Local API is answered from memory (signature-scenarios/settings-local.ts).
 import { expect, test } from "@playwright/test"
 import { seedSignature } from "../signature/flag"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/settings-local"
 
 for (const on of [true, false])
-  test(`${on ? "new" : "old"} design: the network log gives the keyboard back to the pill`, async ({ page }) => {
+  test(`${on ? "new" : "old"} design: the network log and Settings give the keyboard back`, async ({ page }) => {
     const setup = scenario()
     await page.setViewportSize({ width: 1360, height: 860 })
     await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -24,4 +24,13 @@ for (const on of [true, false])
     await page.keyboard.press("Escape")
     await expect(log).toHaveCount(0)
     await expect(pill).toBeFocused()
+
+    await page.keyboard.press("Enter")
+    await page.locator('[data-component="local-popover"]').getByRole("button", { name: "Settings" }).press("Enter")
+    const settings = page.locator('.settings-v2-workspace, [data-vxs-settings="root"]')
+    await expect(settings).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(settings).toHaveCount(0)
+    // The new design's Settings takes the session's place, and a session that comes back has the message box ready.
+    await expect(on ? page.locator('[data-component="prompt-input"]') : pill).toBeFocused()
   })

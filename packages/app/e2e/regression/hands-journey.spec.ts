@@ -485,7 +485,7 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
   await expect(card).toHaveAttribute("data-timeline-part-ids", "prt_journey_11,prt_journey_12")
   // The aborted step's interrupted marker follows the run card, which holds the completed step before it too.
   const divider = page.locator('[data-timeline-row="TurnDivider"]')
-  await expect(divider).toContainText("Interrupted")
+  await expect(divider).toContainText(signature ? "This turn was stopped" : "Interrupted")
   const cardBox = await card.boundingBox()
   const dividerBox = await divider.boundingBox()
   expect(cardBox).not.toBeNull()

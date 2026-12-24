@@ -115,7 +115,7 @@ beforeAll(async () => {
   mock.module("@/context/language", () => ({
     useLanguage: () => ({ t: (key: string) => key, intl: () => "en-US" }),
   }))
-  mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => unused() }))
+  mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => unused(), useLayersAbove: () => undefined }))
   mock.module("@/hooks/use-providers", () => ({ useProviders: () => ({ connected: () => [{ id: "openrouter" }] }) }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: (typeof toasts)[number]) => void toasts.push(toast) }))
   mock.module("@/context/command", () => ({

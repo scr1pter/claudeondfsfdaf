@@ -230,6 +230,13 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     !(inspect.element && textField(inspect.element))
   )
     return ask("delete")
+  // An event, a note or a mail on a page, chosen in its list. In a table the key only empties a cell.
+  if (
+    (key?.key === "delete" || key?.key === "backspace") &&
+    inspect.element &&
+    /^(?:AX)?(?:row|list|listitem|treeitem|outline|tree)$/i.test(inspect.element.role)
+  )
+    return ask("delete")
   if (
     (key &&
       ((key.key === "q" && key.modifiers.includes("meta")) || (key.key === "f4" && key.modifiers.includes("alt")))) ||
@@ -290,11 +297,13 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     /\t[^]*[^\S\t]/.test(step.text)
   )
     return ask("unclear")
-  // A page's field can send on Enter whatever the page is: a web chat, a comment, a form.
+  // A page's field can send on Enter whatever the page is: a web chat, a comment, a form. An app that Vector does not
+  // know can be a chat too, and then only the name of the field says so.
   if (
-    inspect.category === "browser" &&
     (key?.key === "enter" || (step.kind === "type" && /[\r\n]/.test(step.text))) &&
-    takesText(inspect.element)
+    takesText(inspect.element) &&
+    (inspect.category === "browser" ||
+      (inspect.category === "general" && ComputerWords.says("message", inspect.element?.label ?? "", Infinity)))
   )
     return ask("unclear")
   return undefined

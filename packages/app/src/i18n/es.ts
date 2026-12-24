@@ -449,6 +449,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Se dejó de aceptar permisos automáticamente",
   "toast.permissions.autoaccept.off.description": "Las solicitudes de permisos requerirán aprobación",
   "toast.permissions.mode.failed.title": "Vector no pudo cambiar el modo",
+  "toast.permissions.mode.unknown.description":
+    "Vector no pudo comprobar si aquí se pregunta antes de editar y ejecutar comandos. No se envió ni cambió nada. Inténtalo de nuevo.",
   "toast.permissions.mode.refused.description":
     "Esta conversación se puso en Manual en otra ventana o en otro ordenador. Cámbialo allí o empieza una conversación nueva.",
 

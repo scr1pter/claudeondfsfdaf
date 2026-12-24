@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { blockReferenceDiff, blockRefusal, fileFromFolder } from "./review-blocks-model"
+import { blockReferenceDiff, blockRefusal, blockUnanswered, fileFromFolder } from "./review-blocks-model"
 
 describe("blockRefusal", () => {
   test("words the refusals a user can act on and leaves the rest to the engine", () => {
@@ -19,6 +19,14 @@ describe("blockRefusal", () => {
     const changed = { name: "FileUndoError", data: { message: "Nothing was changed.", reason: "changed" } }
     expect(blockRefusal(changed, "turn")).toBe("session.review.block.refused.changedTurn")
     expect(blockRefusal(changed, "git")).toBe("session.review.block.refused.changed")
+  })
+})
+
+describe("blockUnanswered", () => {
+  test("only a request that got no answer leaves open whether the file changed", () => {
+    expect(blockUnanswered(new TypeError("Failed to fetch"))).toBe(true)
+    expect(blockUnanswered(new Error("Not found", { cause: { body: {}, status: 404 } }))).toBe(false)
+    expect(blockUnanswered({ name: "FileUndoError", data: { message: "busy", reason: "busy" } })).toBe(false)
   })
 })
 

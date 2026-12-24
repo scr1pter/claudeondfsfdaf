@@ -601,6 +601,13 @@ html[data-shell="signature"] [data-onboarding="folder"] [data-slot="field"] inpu
 }
 
 /* Open from GitHub. */
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="off-in-local"] {
+  padding: 0 16px 12px;
+}
+html[data-shell="signature"] [data-onboarding="clone"] [data-slot="off-in-local"]:empty {
+  display: none;
+}
+
 html[data-shell="signature"] [data-onboarding="clone"] [data-slot="line"] {
   display: flex;
   align-items: center;

@@ -76,8 +76,10 @@ export function SignatureManageModels() {
   const groups = createMemo(() => {
     if (!searching()) return whole()
     const term = manage.search.filter().trim().toLowerCase()
-    const kept = refused().filter((model) => matchRank(model, term, now) !== undefined)
-    return list(new Set([...manage.search.flat(), ...kept].map(pickerModelKey)))
+    const kept = refused().filter((model) => matchRank(model, term, now, pickerModelName(model)) !== undefined)
+    // Today's search knows a model by its own name only, which is not always the one its row shows ("Auto (free)").
+    const shown = manage.list().filter((model) => pickerModelName(model).toLowerCase().includes(term))
+    return list(new Set([...manage.search.flat(), ...shown, ...kept].map(pickerModelKey)))
   })
   const byID = createMemo(() => new Map(groups().map((group) => [group.id, group])))
   // The first section opens by itself; what the person opens or closes stands above that. A search opens all it finds.

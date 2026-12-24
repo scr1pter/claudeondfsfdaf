@@ -12,6 +12,7 @@ import scenario, {
 } from "../tools/signature-scenarios/artifacts"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
+import { typeBehind } from "./type-behind"
 
 type Options = Parameters<typeof scenario>[0] & { on?: boolean; kept?: boolean; events?: () => unknown[] }
 
@@ -237,6 +238,16 @@ for (const old of [
     ).toBeVisible()
     await expect(page.getByRole("dialog")).toHaveCount(0)
     expect(await page.evaluate(() => Reflect.get(window, "copied"))).toBeUndefined()
+  })
+
+for (const how of ["Enter", "click"] as const)
+  test(`letters typed right behind Rename are in the title, by ${how}`, async ({ page }) => {
+    await open(page, { kept: true })
+    await openPane(page)
+    await row(page, /^Document: Tablet check notes/).click()
+    await pane(page).getByRole("button", { name: "More actions" }).click()
+    await typeBehind(page, page.getByRole("menuitem", { name: "Rename…" }), how, "Pin Down it")
+    await expect(page.getByRole("dialog").getByRole("textbox", { name: "Title" })).toHaveValue("Pin Down it")
   })
 
 test("Rename and Delete change this list only, and last over a reload", async ({ page }) => {
