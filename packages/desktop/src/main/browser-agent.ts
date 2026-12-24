@@ -79,9 +79,9 @@ export type BrowserTab = {
   /** tab_N: never used twice in its context. */
   id: string
   view: WebContentsView
-  /** Its web contents' id, kept for the request log, which names a page by it. */
   /** Its page. Held here: `view.webContents` is undefined once the page is gone, where this still says so. */
   contents: WebContents
+  /** Its web contents' id, kept for the request log, which names a page by it. */
   contentsId: number
   /** The window that holds the view: the Preview's, or the park window. */
   window?: BrowserWindow
