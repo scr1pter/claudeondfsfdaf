@@ -518,7 +518,7 @@ describe("Instruction.systemPaths global config", () => {
           // A scoped rule binds an edit, a write or a patch as much as a read, so every request carries it.
           const digest = yield* brain.digest(place, { personal: true, index: true })
           expect(digest.text).toContain("Keep handlers thin (applies to src/routes/**)")
-          yield* brain.propose(place, {
+          const lesson = yield* brain.propose(place, {
             kind: "lesson",
             text: "Route handlers validate input with the shared schema helpers.",
             scope: "repository",
@@ -527,9 +527,11 @@ describe("Instruction.systemPaths global config", () => {
           })
           const first = yield* svc.resolve([], path.join(dir, "src", "routes", "user.ts"), MessageID.make("msg_memory-1"))
           const attached = first.map((item) => item.content).join("\n")
-          expect(attached).toContain("shared schema helpers")
-          // The rule is already in the digest, so a read never repeats it.
-          expect(attached).not.toContain("Keep handlers thin")
+          // It names the lesson alone; each request says what it says (memory-tokens.test.ts). The rule is already in the
+          // digest, so a read never repeats it.
+          expect(attached.split("\n").slice(1)).toEqual([
+            `- [${lesson.type === "refused" ? "" : lesson.entry.id}] (repository memory)`,
+          ])
           // The same message reading the file again gets nothing more.
           expect(yield* svc.resolve([], path.join(dir, "src", "routes", "user.ts"), MessageID.make("msg_memory-1"))).toEqual(
             [],
@@ -582,7 +584,7 @@ describe("Instruction.systemPaths global config", () => {
           expect(owner.map((item) => item.content).join("\n")).toContain(
             "Vector's memory for src/billing/retry.ts (rules bind; the rest is advisory):\n",
           )
-          expect(owner.map((item) => item.content).join("\n")).toContain("back off with jitter")
+          expect(owner.map((item) => item.content).join("\n")).toMatch(/^- \[m\w+\] \(repository memory\)$/m)
         }),
     ),
   )

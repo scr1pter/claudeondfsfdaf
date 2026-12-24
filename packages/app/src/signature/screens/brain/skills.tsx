@@ -20,7 +20,6 @@ import {
   weight,
   why,
 } from "@/components/settings-v2/memory-skills-model"
-import { SettingsRow } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { days, shortDate, typographic } from "./format"
 import {
@@ -33,6 +32,7 @@ import {
   Gate,
   Meter,
   More,
+  OwnerRow,
   Tag,
   Unseen,
   useReturn,
@@ -69,7 +69,7 @@ export default function SkillsTab() {
 
   return (
     <>
-      <SettingsRow title={t("vxs.brain.skills.learning")} description={t(LEARNING_DONE[learning()])}>
+      <OwnerRow title={t("vxs.brain.skills.learning")} description={t(LEARNING_DONE[learning()])}>
         <Choice<MemorySettings["skills"]>
           label={t("vxs.brain.skills.learning")}
           value={learning()}
@@ -78,8 +78,8 @@ export default function SkillsTab() {
           disabled={brain.settingsState() !== "ready"}
           onChange={(skills) => void brain.configure({ skills }, t(LEARNING_DONE[skills]))}
         />
-      </SettingsRow>
-      <SettingsRow title={t("vxs.brain.skills.drafter")} description={t(DRAFTER_DONE[drafter()])}>
+      </OwnerRow>
+      <OwnerRow title={t("vxs.brain.skills.drafter")} description={t(DRAFTER_DONE[drafter()])}>
         <Choice<MemorySettings["skillDrafter"]>
           label={t("vxs.brain.skills.drafter")}
           value={drafter()}
@@ -96,7 +96,7 @@ export default function SkillsTab() {
           disabled={brain.settingsState() !== "ready"}
           onChange={(skillDrafter) => void brain.configure({ skillDrafter }, t(DRAFTER_DONE[skillDrafter]))}
         />
-      </SettingsRow>
+      </OwnerRow>
       <p data-brain="note">{typographic(SKILLS.shares)}</p>
 
       <Show

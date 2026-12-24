@@ -1,11 +1,16 @@
 // What the person is writing in the Plan pane and has not saved: an edit of the plan, or comments on its steps. Kept
-// per session outside the pane, so another pane, another session or a new version of the plan does not lose it.
+// per session outside the pane, so another pane, another session or a new version of the plan does not lose it, and on
+// disk, so a reload or a restart does not either.
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
+import { Option, Schema } from "effect"
 import { batch, createEffect, createMemo, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
+import { useServerSDK } from "@/context/server-sdk"
+import { Persist, storageOf } from "@/utils/persist"
 import { useFrameContext } from "../../frame/frame-context"
 import type { PlanActions } from "./plan-actions"
 import { addFile, finishEdit, moveStep, placeOf, sameSteps } from "./plan-model"
@@ -28,6 +33,41 @@ const [notes, setNotes] = createStore<Record<string, Notes | undefined>>({})
 /** Comments that went with their steps when this version arrived, until the person has seen it said. */
 const [gone, setGone] = createStore<Record<string, { version: string; count: number } | undefined>>({})
 
+/** The sessions whose entry on disk is read; what is on its way for the others. */
+const [read, setRead] = createStore<Record<string, true | undefined>>({})
+const reading = new Map<string, Promise<void>>()
+/** What stands on disk for a session now. */
+const stored = new Map<string, string>()
+
+// A step under edit may have no title yet, or one too long to save, so it is not a `SessionPlan.Step`.
+const decodeKept = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      edit: Schema.optional(
+        Schema.Struct({
+          base: SessionPlan.Plan,
+          steps: Schema.Array(
+            Schema.Struct({
+              id: Schema.String,
+              title: Schema.String,
+              description: Schema.String,
+              files: Schema.Array(Schema.Struct({ path: Schema.String, isNew: Schema.Boolean })),
+              substeps: Schema.Array(SessionPlan.Substep),
+            }),
+          ),
+          paths: Schema.Record(Schema.String, Schema.String),
+        }),
+      ),
+      notes: Schema.optional(
+        Schema.Struct({
+          open: Schema.optional(Schema.String),
+          texts: Schema.Record(Schema.String, Schema.String),
+        }),
+      ),
+    }),
+  ),
+)
+
 const copy = (step: SessionPlan.Step): SessionPlan.Step => ({
   ...step,
   files: step.files.map((file) => ({ ...file })),
@@ -41,16 +81,77 @@ export function planUnsaved(session: string | undefined) {
   return !sameSteps(edit.base.steps, edit.steps) || Object.values(edit.paths).some((path) => !!path?.text.trim())
 }
 
+/** What was kept of this session is on its way from disk: whether an edit is open is not known before. */
+export const planReading = (session: string) => reading.get(session)
+
+/** Reads what this session kept, once, and keeps on disk what is being written now. */
+function usePlanKept(plan: UsePlan) {
+  const platform = usePlatform()
+  const serverSDK = useServerSDK()
+  const place = createMemo(() => {
+    const session = plan.session()
+    if (!session) return undefined
+    const target = Persist.serverSession(serverSDK().scope, base64Encode(session.directory), session.id, "plan-drafts")
+    return { id: session.id, key: target.key, storage: storageOf(target, platform) }
+  })
+  createEffect(() => {
+    const at = place()
+    if (!at || untrack(() => read[at.id]) || reading.has(at.id)) return
+    const take = (value: string | null | undefined) =>
+      batch(() => {
+        reading.delete(at.id)
+        if (value) stored.set(at.id, value)
+        const kept = Option.getOrUndefined(decodeKept(value))
+        if (kept?.edit && !edits[at.id])
+          setEdits(at.id, {
+            base: kept.edit.base,
+            steps: kept.edit.steps.map(copy),
+            paths: Object.fromEntries(Object.entries(kept.edit.paths).map(([step, text]) => [step, { text }])),
+          })
+        if (kept?.notes && !notes[at.id]) setNotes(at.id, { open: kept.notes.open, texts: { ...kept.notes.texts } })
+        setRead(at.id, true)
+      })
+    const value = at.storage.getItem(at.key)
+    if (!(value instanceof Promise)) return untrack(() => take(value))
+    reading.set(
+      at.id,
+      value.then(take, () => take(undefined)),
+    )
+  })
+  createEffect(() => {
+    const at = place()
+    if (!at || !read[at.id]) return
+    const edit = edits[at.id]
+    const texts = Object.fromEntries(
+      Object.entries(notes[at.id]?.texts ?? {}).flatMap(([step, text]) => (text?.trim() ? [[step, text]] : [])),
+    )
+    const open = notes[at.id]?.open
+    const paths = Object.entries(edit?.paths ?? {}).flatMap(([step, path]) => (path ? [[step, path.text]] : []))
+    const value =
+      edit || Object.keys(texts).length > 0
+        ? JSON.stringify({
+            edit: edit && { base: edit.base, steps: edit.steps, paths: Object.fromEntries(paths) },
+            notes: { open: open && texts[open] ? open : undefined, texts },
+          })
+        : undefined
+    if (value === stored.get(at.id)) return
+    if (value) stored.set(at.id, value)
+    if (!value) stored.delete(at.id)
+    void (value ? at.storage.setItem(at.key, value) : at.storage.removeItem(at.key))
+  })
+}
+
 /**
  * Keeps what waits for the plan true to the plan, wherever it changes: a plan that is gone takes its drafts and
  * comments along, and a new version renumbers the comments and drops those whose step it no longer has.
  */
 export function usePlanTidy(plan: UsePlan) {
+  usePlanKept(plan)
   const waiting = usePlanComments(plan)
   const language = useLanguage()
   createEffect(() => {
     const session = plan.session()?.id
-    if (!session || plan.loading() || plan.failed()) return
+    if (!session || !read[session] || plan.loading() || plan.failed()) return
     const view = plan.view()
     const comments = waiting()
     if (!comments) return

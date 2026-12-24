@@ -228,22 +228,26 @@ export function ShareDialog(props: { sessionID: string }) {
                 >
                   {language.t("vxs.dialogs.share.review.updates")}
                 </Check>
-                <Check
-                  checked={share.state.remember}
-                  disabled={share.state.busy || !share.state.updates}
-                  note={
-                    <Switch>
-                      <Match when={!share.state.updates}>{language.t("vxs.dialogs.share.review.rememberNeeds")}</Match>
-                      <Match when={share.state.remember}>
-                        {language.t("vxs.dialogs.share.review.rememberNote")}{" "}
-                        {language.t("computer.share.automatic", { name: Hands.NAME })}
-                      </Match>
-                    </Switch>
-                  }
-                  onChange={(value) => share.setState("remember", share.state.updates && value)}
-                >
-                  {language.t("vxs.dialogs.share.review.remember")}
-                </Check>
+                <Show when={!share.state.automatic}>
+                  <Check
+                    checked={share.state.remember}
+                    disabled={share.state.busy || !share.state.updates}
+                    note={
+                      <Switch>
+                        <Match when={!share.state.updates}>
+                          {language.t("vxs.dialogs.share.review.rememberNeeds")}
+                        </Match>
+                        <Match when={share.state.remember}>
+                          {language.t("vxs.dialogs.share.review.rememberNote")}{" "}
+                          {language.t("computer.share.automatic", { name: Hands.NAME })}
+                        </Match>
+                      </Switch>
+                    }
+                    onChange={(value) => share.setState("remember", share.state.updates && value)}
+                  >
+                    {language.t("vxs.dialogs.share.review.remember")}
+                  </Check>
+                </Show>
               </Show>
               <Check
                 checked={share.state.acknowledged}
@@ -366,6 +370,14 @@ export function ShareDialog(props: { sessionID: string }) {
             <p data-part="note">{language.t("vxs.dialogs.share.warning")}</p>
           </Match>
         </Switch>
+        <Show when={share.state.automatic}>
+          <div data-part="label-row">
+            <p data-part="note">{language.t("vxs.dialogs.share.automatic")}</p>
+            <VxsButton size={24} disabled={share.state.busy} onClick={() => void share.stopAutomatic()}>
+              {language.t("vxs.dialogs.share.automatic.stop")}
+            </VxsButton>
+          </div>
+        </Show>
         <Show when={share.state.error}>
           <div data-part="error-row">
             <p role="alert" data-part="error">

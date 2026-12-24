@@ -211,6 +211,8 @@ const archiveShare = Effect.fn("AgentCodiumTest.archiveShare")(function* () {
     unshare: unused,
     removeTree: unused,
     auto: unused,
+    automatic: unused,
+    stopAutomatic: unused,
     read: unused,
   })
 })
@@ -1645,6 +1647,8 @@ describe("the conversation save (V27, BT05)", () => {
           unshare: unused,
           removeTree: unused,
           auto: unused,
+          automatic: unused,
+          stopAutomatic: unused,
           read: unused,
         })
         yield* fresh(test)

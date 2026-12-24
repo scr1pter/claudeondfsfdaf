@@ -875,7 +875,9 @@ test("a task whose repository's folder is gone leaves the screen without one, ne
   await expect(screen(page).getByText(/^vector · /)).toHaveCount(0)
 })
 
-test("over a draft for another server the tools are that server's, and this computer is asked nothing about it", async ({ page }) => {
+test("over a draft for another server the tools are that server's, and this computer is asked nothing about it", async ({
+  page,
+}) => {
   await open(page, {
     path: "/new-session?draftId=away",
     storage: {
@@ -1195,7 +1197,9 @@ const WAITS: [string, Pick<Setup, "questions" | "permissions">][] = [
   ],
 ]
 for (const [what, waits] of WAITS)
-  test(`findings for a conversation that waits for ${what} say that, and are not sent after it`, async ({ page }) => {
+  test(`findings for a conversation that waits for ${what} queue behind it, and are not sent before`, async ({
+    page,
+  }) => {
     const sent = messages(page)
     await open(page, {
       path: "/place/connections",
@@ -1205,7 +1209,10 @@ for (const [what, waits] of WAITS)
     })
     await screen(page).locator('[data-part="runs"]').getByRole("button", { name: "Fix", exact: true }).click()
     await expect(page).toHaveURL(/\/session\/ses_warn/)
-    await expect(page.getByText(/^This conversation is waiting for you/)).toBeVisible()
+    // The message box stays beside the question, so they wait where a typed message would, and can be taken back.
+    const queue = page.getByRole("region", { name: "Follow-up queue" })
+    await expect(queue).toContainText("fix findings")
+    await expect(queue.getByRole("button", { name: "Remove from queue" })).toBeVisible()
     expect(sent).toEqual([])
   })
 

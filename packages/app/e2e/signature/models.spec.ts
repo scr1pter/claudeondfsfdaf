@@ -624,6 +624,46 @@ test("flag on: with zero data retention on, the models it refuses are a closed g
   await expect(picker).toHaveCount(0)
 })
 
+/** What the engine says of these two, whether zero data retention is on or off. */
+const DECIDED: ModelsOptions["zdr"] = [
+  {
+    providerID: "anthropic",
+    modelID: "claude-sonnet-5-5",
+    name: "Claude Sonnet 5.5",
+    status: "needs-agreement",
+    refusal: "unattested-provider",
+  },
+  { providerID: "gpu-box", modelID: "coder-medium", name: "coder-medium", status: "ready" },
+]
+
+for (const started of [true, false]) {
+  const name = started
+    ? "a chat that began under zero data retention is offered no model it may not use once that is off, and is told why"
+    : "a chat that began without zero data retention is offered every model"
+  test(`flag on: ${name}`, async ({ page }) => {
+    // Its last model is the refused one.
+    await open(page, { account: "keys", zdr: DECIDED, zdrOff: true, zdrStarted: started })
+    const picker = await openPicker(page)
+    const refused = picker.locator('[data-slot="row"]:not([data-off])').filter({ hasText: "Claude Sonnet 5.5" })
+    const allowed = picker.locator('[data-slot="row"]:not([data-off])').filter({ hasText: "coder-medium" })
+    if (!started) {
+      await expect(refused).not.toHaveCount(0)
+      await expect(headOf(picker, "zdr")).toHaveCount(0)
+      return
+    }
+    const head = headOf(picker, "zdr")
+    await expect(head).toHaveAccessibleName("Not zero data retention (1)")
+    await expect(refused).toHaveCount(0)
+    await searchOf(picker).fill("coder")
+    await expect(allowed).toHaveCount(1)
+    await searchOf(picker).fill("")
+    await head.click()
+    const row = picker.locator('[data-slot="row"][data-off]')
+    await expect(row).toContainText("Claude Sonnet 5.5")
+    await expect(row).toContainText("Needs your agreement")
+  })
+}
+
 test("flag on: opening the picker does not wait for the engine, and the chat behind it stays", async ({ page }) => {
   await open(page, { zdr: [] })
   await chipOf(page).waitFor()

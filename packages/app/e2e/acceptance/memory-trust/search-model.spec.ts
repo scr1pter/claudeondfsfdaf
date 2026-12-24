@@ -5,8 +5,7 @@ import type { Locator, Page } from "@playwright/test"
 import { BrainEmbedManifest } from "@vectordevai/core/brain/embed-manifest"
 import { expect, harness, newProject, newSession, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
 import { modelHosts, missing, send, sendPart, startOf } from "./model-hosts"
-import { closeSettings, dataDir, memory, openMemory } from "./support-b"
-import { openPanel } from "./panel"
+import { card, closeSettings, dataDir, memory, memoryPage, openMemory } from "./support-b"
 import { forgetZdr } from "../zdr/support"
 
 // The search model's download (feature 60), from Settings > Memory > Search model, by an engine that asks the real
@@ -45,14 +44,14 @@ test.afterAll(async () => {
   await hosts().close()
 })
 
+const search = (panel: Locator) => card(panel, "Search by meaning")
 const headline = (panel: Locator) =>
-  panel.locator('[data-component="settings-memory-model-headline"], [data-section="vxs.brain.section.search"] > h2 + p')
+  search(panel).locator('[data-component="settings-memory-model-headline"], h2[tabindex] + p')
 const row = (panel: Locator) =>
-  panel.locator(`:is([data-component="settings-memory-model"], [data-brain="model"])[data-model="${model.id}"]`)
+  search(panel).locator(`:is([data-component="settings-memory-model"], [data-brain="model"])[data-model="${model.id}"]`)
 const download = (panel: Locator) =>
   row(panel).getByRole("button", { name: `Download (${BrainEmbedManifest.megabytes(total)})`, exact: true })
-// The new design keeps an empty alert ready for what a change of the page's own does.
-const problem = (panel: Locator) => panel.getByRole("alert").filter({ hasText: /\S/ })
+const problem = (panel: Locator) => search(panel).getByRole("alert")
 
 async function status(project: string) {
   return (await memory(project, "/model")).json() as { state: string; error?: string; bytes?: number }
@@ -92,7 +91,7 @@ test("a cut download goes on from where it was, and a file with the wrong bytes 
     sendPart(response, wrong, half)
   })
   await download(panel).click()
-  const bar = panel.getByRole("progressbar")
+  const bar = search(panel).getByRole("progressbar")
   await expect(bar).toHaveAttribute("aria-valuenow", String(Math.round((half / total) * 100)))
   await expect(headline(panel)).toContainText(/Downloading 4\d% of 24 MB/)
   await expect(download(panel)).toHaveCount(0)
@@ -101,8 +100,8 @@ test("a cut download goes on from where it was, and a file with the wrong bytes 
   const again = await memory(project, "/model", { method: "POST", body: { action: "download" } })
   expect(again.json()).toMatchObject({ state: "downloading" })
   await page.reload()
-  const reloaded = await openPanel(page, "Search model")
-  await expect(reloaded.getByRole("progressbar")).toBeVisible()
+  const reloaded = await memoryPage(page, "Search model")
+  await expect(search(reloaded).getByRole("progressbar")).toBeVisible()
   expect(hosts().asked).toHaveLength(1)
 
   held.response!.destroy()
@@ -159,7 +158,7 @@ test("a download an engine restart cuts short goes on from the same byte when as
     sendPart(response, wrong, third)
   })
   await download(panel).click()
-  await expect(panel.getByRole("progressbar")).toBeVisible()
+  await expect(search(panel).getByRole("progressbar")).toBeVisible()
   const size = () =>
     stat(part()).then(
       (file) => file.size,
@@ -170,7 +169,7 @@ test("a download an engine restart cuts short goes on from the same byte when as
 
   expect(await size()).toBe(third)
   await page.reload()
-  const after = await openPanel(page, "Search model")
+  const after = await memoryPage(page, "Search model")
   // Half a file is not a model.
   await expect(headline(after)).toContainText("Searching by keywords and code links")
   hosts().answer((asked, response) => {
@@ -302,6 +301,7 @@ test("zero data retention leaves the download as it is: it sends nothing of the 
       expect(JSON.stringify(asked)).not.toContain(project)
     }
   } finally {
+    // The confirmed state outlives a restart, which would leave every later engine of the run under it.
     await forgetZdr()
   }
 })

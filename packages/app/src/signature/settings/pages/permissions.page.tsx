@@ -12,6 +12,7 @@ import { defineSettingsPage } from "../../registry/settings-pages"
 import { useSettingsFolder } from "../page-data"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsRow, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
+import { onePress } from "./one-press"
 
 function PermissionsPage() {
   const global = useGlobal()
@@ -129,7 +130,7 @@ function FolderPermissions(props: { client: VectorClient; folder: string }) {
                           permission: title(rule.permission),
                           pattern: rule.pattern,
                         })}
-                        onClick={() => void remove(rule)}
+                        onClick={onePress(() => void remove(rule))}
                       >
                         {language.t("settings.permissions.approved.remove")}
                       </VxsButton>

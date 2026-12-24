@@ -486,8 +486,11 @@ function createFollowups() {
     },
     remove: (server: string, session: string, id: string) =>
       store.update(server, session, (current) => remove(current, id)).catch(() => undefined),
-    pause: (server: string, session: string, reason: PauseReason) =>
-      store.update(server, session, (current) => pause(current, reason, Date.now()) ?? KEEP).catch(() => undefined),
+    /** `working`: a run is going on, which is what stops. */
+    pause: (server: string, session: string, reason: PauseReason, working: boolean) =>
+      store
+        .update(server, session, (current) => pause(current, reason, Date.now(), !working) ?? KEEP)
+        .catch(() => undefined),
     resume: (server: string, session: string, lastRunID?: string) =>
       store.update(server, session, (current) => resume(current, lastRunID) ?? KEEP).catch(() => undefined),
     /** Send now or Retry from the dock. False when nothing went out (no drainer, the item gone, another send). */
