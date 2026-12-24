@@ -176,7 +176,7 @@ Each has one file with its states, data, safety rules and tests. Read it before 
 
 | Feature | What a person gets | To see it on Jan 1 |
 |---|---|---|
-| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/hands` lets Vector take over your computer (`/computer` works too), `/cloud` runs work on the cloud computer, `/browser` opens the browser, `/plan` asks for a plan first. Once you type, "/" also finds every other command. Computer use is a command, not a button. | Nothing extra. `/computeragent` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
+| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/hands` lets Vector take over your computer (`/computer` works too), `/cloud` runs work on the cloud computer, `/browser` opens the browser, `/plan` asks for a plan first. Once you type, "/" also finds every other command. Vector Hands is a command, not a button. | Nothing extra. `/hands` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
 | [Plan](build/features/plan-pane.md) | Vector writes numbered steps and changes nothing until you approve. You can edit or comment on a step, then watch each one run. | Nothing extra |
 | [Artifacts](build/features/artifacts.md) | One pane with everything Vector made that you can look at: pages, documents, diagrams, reports, screenshots. | Nothing extra |
 | [Walkthrough](build/features/walkthrough.md) | A 30-second tour of four places after the first reply. | Nothing extra |
