@@ -654,6 +654,7 @@ export const dict = {
   "context.parts.compacting": "Compacting",
   "context.parts.compactNote": "Replaces the conversation so far with a summary.",
   "context.parts.compactBusy": "Available when the run is done.",
+  "context.parts.compactUndone": "Available when no messages are rolled back.",
   "context.parts.compactedAgo": "Compacted {{ago}}.",
   "context.parts.compactedNow": "Compacted just now.",
   "context.parts.measured": "Part sizes are estimates.",

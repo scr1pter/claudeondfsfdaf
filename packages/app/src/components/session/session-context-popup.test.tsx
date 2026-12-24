@@ -111,6 +111,7 @@ function setup(over: Partial<SessionContextCardProps> = {}) {
     subagent: false,
     running: false,
     compacting: false,
+    undone: false,
     onCompact: () => calls.push("compact"),
     mcp: { github: { status: "connected" } },
     switching: undefined,
@@ -286,6 +287,20 @@ describe("the context card", () => {
     view.button("Compacting")!.click()
     expect(view.calls).toEqual([])
     view.setProps({ running: false, compacting: false })
+    view.button("Compact now")!.click()
+    expect(view.calls).toEqual(["compact"])
+  })
+
+  test("Compact now waits while messages are rolled back, and says why from the keyboard too", () => {
+    const view = render({ undone: true })
+    const compact = view.button("Compact now")!
+    expect(compact.getAttribute("aria-disabled")).toBe("true")
+    expect(document.getElementById(compact.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Available when no messages are rolled back.",
+    )
+    compact.click()
+    expect(view.calls).toEqual([])
+    view.setProps("undone", false)
     view.button("Compact now")!.click()
     expect(view.calls).toEqual(["compact"])
   })

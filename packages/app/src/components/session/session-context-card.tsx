@@ -44,6 +44,8 @@ export type SessionContextCardProps = {
   subagent: boolean
   running: boolean
   compacting: boolean
+  /** An undo took messages back, which compacting would delete. */
+  undone: boolean
   onCompact: () => void
   mcp: Record<string, McpStatus | undefined>
   /** The server whose switch is being changed. */
@@ -194,7 +196,12 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
   // It is on, but the engine could not say where it runs on this model, as when the model lists no window: then nothing
   // is claimed about it.
   const unplaced = () => props.info.compact.auto && props.info.compact.at === undefined && !offered()
-  const busy = () => props.running || props.compacting
+  const busy = () => props.running || props.compacting || props.undone
+  const compactReason = () => {
+    if (props.compacting) return language.t("context.parts.compactNote")
+    if (props.running) return language.t("context.parts.compactBusy")
+    return language.t(props.undone ? "context.parts.compactUndone" : "context.parts.compactNote")
+  }
 
   const Part = (item: { colour: string; name: string; tokens: number }) => (
     <li class="vector-context-card-row">
@@ -362,12 +369,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
                 : language.t("context.parts.until", { size: size(props.info.free ?? 0) })}
           </Show>
         </span>
-        <TooltipV2
-          placement="top"
-          value={language.t(
-            props.running && !props.compacting ? "context.parts.compactBusy" : "context.parts.compactNote",
-          )}
-        >
+        <TooltipV2 placement="top" value={compactReason()}>
           {/* It stays in the tab order while it waits, so the reason can be read from the keyboard too. */}
           <ButtonV2
             size="small"
@@ -382,7 +384,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
           </ButtonV2>
         </TooltipV2>
         <span id={reason} class="sr-only">
-          {language.t(props.running && !props.compacting ? "context.parts.compactBusy" : "context.parts.compactNote")}
+          {compactReason()}
         </span>
       </div>
       <div class="vector-context-card-line vector-context-card-last">

@@ -521,7 +521,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       title: language.t("command.session.compact"),
       description: language.t("command.session.compact.description"),
       slash: "compact",
-      disabled: !params.id || visibleUserMessages().length === 0,
+      // The engine deletes what is rolled back before it compacts.
+      disabled: !params.id || visibleUserMessages().length === 0 || !!info()?.revert,
       onSelect: compact,
     }),
     sessionCommand({
