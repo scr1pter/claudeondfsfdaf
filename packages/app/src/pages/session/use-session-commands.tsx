@@ -20,7 +20,7 @@ import { showToast } from "@/utils/toast"
 import { useSignature } from "@/signature/flag"
 import { findLast } from "@vectordevai/core/util/array"
 import { createSessionTabs } from "@/pages/session/helpers"
-import { putBack } from "@/components/prompt-input/submit"
+import { putBack, stillWaits } from "@/components/prompt-input/submit"
 import { takenBack } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -366,7 +366,9 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
   /** The messages as an undo writes them into the box: one of them can stand there. */
   const takenBefore = (messages: UserMessage[]) =>
-    messages.map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
+    messages
+      .filter((item) => !stillWaits(item.id))
+      .map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
 
   const undo = async () => {
     const sessionID = params.id
@@ -377,6 +379,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const promptSession = prompt.capture()
     const revert = info()?.revert?.messageID
     const messages = userMessages()
+    // The last one has not left yet: stopped, it goes back into its box by itself.
+    if (messages.some((item) => stillWaits(item.id))) return stopWaits(sessionID)
     const message = findLast(messages, (x) => !revert || x.id < revert)
     if (!message) return
     const parts = sync().data.part[message.id]

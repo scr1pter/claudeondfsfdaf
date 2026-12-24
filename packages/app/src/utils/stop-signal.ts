@@ -11,6 +11,13 @@ export function stopSignal(sessionID: string) {
   return own.signal
 }
 
+/** Settles once the conversation is stopped, for a wait that ends then. */
+export const stopped = (stop: AbortSignal) =>
+  new Promise<undefined>((resolve) => {
+    if (stop.aborted) return resolve(undefined)
+    stop.addEventListener("abort", () => resolve(undefined), { once: true })
+  })
+
 /** Stop was pressed, or turns were taken back or restored: what waits now does not go later. */
 export function stopWaits(sessionID: string) {
   // First, so that what holds on a stop does so before anything that waited is given up.

@@ -3579,7 +3579,8 @@ describe("the first send of a draft", () => {
       expect(JSON.stringify(sentPrompts[0]?.input.parts?.[0])).toContain("vector.pasted")
     })
 
-    test("a message whose words left the box already comes back into it", async () => {
+    test("a message whose words left the box already comes back into it at once, so an undo has nothing to do", async () => {
+      const { stillWaits } = await import("./submit")
       const map = Promise.withResolvers<undefined>()
       const asked: string[] = []
       window.api = {
@@ -3594,12 +3595,20 @@ describe("the first send of a draft", () => {
         await submit.handleSubmit(enter)
         await until(() => asked.length === 1)
         expect(box.text()).toBe("")
+        const echo = () => optimistic.at(-1)!.message as unknown as { id: string }
+        expect(stillWaits(echo().id)).toBe(true)
         await submit.abort()
-        map.resolve(undefined)
         await until(() => box.text() === "rewrite the parser so that it keeps the comments")
+        expect(stillWaits(echo().id)).toBe(false)
+        map.resolve(undefined)
+        await later()
         expect(gone()).toBe(0)
         expect(box.context.items().map((item) => item.commentID)).toEqual(["c1"])
         expect(toasts).toEqual([kept])
+        // Once its words have left, it is the engine's to take back.
+        await submit.handleSubmit(enter)
+        await until(() => gone() === 1)
+        expect(stillWaits(echo().id)).toBe(false)
       } finally {
         delete window.api
       }

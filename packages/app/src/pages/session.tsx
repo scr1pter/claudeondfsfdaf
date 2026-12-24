@@ -86,6 +86,7 @@ import {
   queueEnabled,
   restorePastes,
   showComputerRefusal,
+  stillWaits,
   terminalBox,
 } from "@/components/prompt-input/submit"
 import { cameInFront, inFront, promptWords, same } from "@/components/prompt-input/submission-state"
@@ -2334,7 +2335,7 @@ export default function Page() {
     const value = message === undefined ? undefined : back(message)
     const parts = message === undefined ? undefined : target.data.part[message]
     // The messages an undo before this one can have put into the box.
-    const held = again ? userMessages().map((item) => back(item.id)) : []
+    const held = again ? userMessages().flatMap((item) => (stillWaits(item.id) ? [] : [back(item.id)])) : []
     return {
       client: sdk().client,
       target,
@@ -2414,6 +2415,8 @@ export default function Page() {
 
   const revert = async (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
+    // It has not left yet: stopped, it goes back into its box by itself.
+    if (stillWaits(input.messageID)) return stopWaits(input.sessionID)
     const focused = document.activeElement !== document.body
     const pending = !!sync().session.get(input.sessionID)?.revert
     const from = origin(input.messageID, pending)

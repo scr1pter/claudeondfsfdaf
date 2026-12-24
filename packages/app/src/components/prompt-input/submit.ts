@@ -27,7 +27,7 @@ import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
 import { ScopedKey, ServerScope } from "@/utils/server-scope"
-import { stopSignal, stopWaits } from "@/utils/stop-signal"
+import { stopped, stopSignal, stopWaits } from "@/utils/stop-signal"
 import { cameInFront, createPromptSubmissionState, inFront, ownWords, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
@@ -216,6 +216,14 @@ const attachments = (prompt: Prompt, context: readonly unknown[]) => {
 // Task preparation and the judge policy for older engines can each add one hidden instruction after the typed text.
 const SYNTHETIC_SLOTS = 2
 
+// Messages on screen whose words have not gone to the engine yet.
+const echoes = new Set<string>()
+/**
+ * Whether a message on screen still waits to go out, for its worktree or its file map. The engine has not heard of it:
+ * once its conversation is stopped, it goes back by itself to where it was sent from, so there is nothing to undo.
+ */
+export const stillWaits = (messageID: string) => echoes.has(messageID)
+
 /** Resolves false when `before` held it back or it was stopped: nothing went out, and its echo is gone. */
 export async function sendFollowupDraft(input: FollowupSendInput) {
   requireResearch(input.draft.agent === RESEARCH, input.sync.data.agent)
@@ -387,16 +395,19 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     executionMode: input.draft.executionMode,
   }
 
-  const add = () =>
+  const add = () => {
+    echoes.add(messageID)
     input.sync.session.optimistic.add({
       directory: input.draft.sessionDirectory,
       sessionID: input.draft.sessionID,
       message,
       parts: baseParts.optimisticParts,
     })
+  }
 
   const takeBack = () =>
     batch(() => {
+      echoes.delete(messageID)
       setIdle()
       input.sync.session.optimistic.remove({
         directory: input.draft.sessionDirectory,
@@ -428,7 +439,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
     const preparation =
       difficulty === "trivial" || replied || agent === RESEARCH
         ? undefined
-        : await globalThis.window?.api?.prepareAgentTask?.(input.draft.sessionDirectory, text).catch(() => undefined)
+        : await Promise.race([
+            globalThis.window?.api?.prepareAgentTask?.(input.draft.sessionDirectory, text).catch(() => undefined),
+            // The file map of a large repository takes seconds.
+            ...(input.stop ? [stopped(input.stop)] : []),
+          ])
     const syntheticText = [
       ...(preparation?.instruction ? [preparation.instruction] : []),
       ...(legacyJudge ? [completionPolicy(history, (id) => input.sync.data.part?.[id])] : []),
@@ -437,11 +452,11 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
       configured: input.sync.data.config.budget?.run,
       policy: await cachedSpendPolicy(),
     })
-    // The file map of a large repository takes seconds.
     if (input.stop?.aborted) {
       takeBack()
       return false
     }
+    echoes.delete(messageID)
     await input.client.session.promptAsync({
       sessionID: input.draft.sessionID,
       agent,
@@ -1515,15 +1530,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       slot: { key: undefined },
       back: () => undefined,
     }
-    const stopped = () => giveUp(own)
+    const stop = () => giveUp(own)
     const watch = (sessionID: string) => {
       own.stop = stopSignal(sessionID)
-      own.stop.addEventListener("abort", stopped)
+      own.stop.addEventListener("abort", stop)
     }
     const sessionID = options?.prepared?.sessionID ?? params.id
     if (sessionID) watch(sessionID)
     return submit(options, first, own, watch).finally(() => {
-      own.stop?.removeEventListener("abort", stopped)
+      own.stop?.removeEventListener("abort", stop)
       first?.release()
       releaseSlot(own.slot)
       release(own)
@@ -2308,12 +2323,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
       pending.add(pendingKey(session.id))
 
-      const stopWait = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
-        const stopped = () => resolve({ status: "failed", message: "aborted" })
-        if (stop.aborted) return stopped()
-        stop.addEventListener("abort", stopped, { once: true })
-      })
-
       const timeoutMs = 5 * 60 * 1000
       const timer = { id: undefined as number | undefined }
       const timeout = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
@@ -2325,14 +2334,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         }, timeoutMs)
       })
 
-      const result = await Promise.race([WorktreeState.wait(sdk().scope, sessionDirectory), stopWait, timeout]).finally(
-        () => {
-          if (timer.id === undefined) return
-          clearTimeout(timer.id)
-        },
-      )
+      const result = await Promise.race([
+        WorktreeState.wait(sdk().scope, sessionDirectory),
+        stopped(stop),
+        timeout,
+      ]).finally(() => {
+        if (timer.id === undefined) return
+        clearTimeout(timer.id)
+      })
       pending.delete(pendingKey(session.id))
-      if (stop.aborted) return false
+      if (!result) return false
       if (result.status === "failed") throw new Error(result.message)
       // The worktree can take minutes.
       return allowed()
