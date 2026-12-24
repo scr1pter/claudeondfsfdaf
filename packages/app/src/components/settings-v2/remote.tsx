@@ -171,7 +171,11 @@ export const SettingsRemoteV2: Component = () => {
                           <ButtonV2
                             variant="outline"
                             disabled={busy()}
-                            onClick={() => void act(() => remote!.unpair(phone.device), `${phone.name} was removed.`)}
+                            onClick={(event: MouseEvent) => {
+                              // The next phone moves under the pointer: a double click must not remove it too.
+                              if (event.detail > 1) return
+                              void act(() => remote!.unpair(phone.device), `${phone.name} was removed.`)
+                            }}
                           >
                             Remove
                           </ButtonV2>

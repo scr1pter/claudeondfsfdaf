@@ -2,6 +2,8 @@ export type BrowserAgentBounds = { x: number; y: number; width: number; height: 
 
 export type BrowserAgentPageEvent = {
   contextId: string
+  /** The tab in front, which this describes. A tab that just opened has no address yet. */
+  tabId?: string
   url: string
   title: string
   canGoBack: boolean
@@ -56,6 +58,7 @@ export type BrowserAgentCommand =
   | "switchTab"
   | "closeTab"
   | "setShared"
+  | "setHeld"
   | "readLogs"
 
 export type BrowserAgentInput = {
@@ -81,6 +84,8 @@ export type BrowserAgentInput = {
   tabId?: string
   /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
   shared?: boolean
+  /** setHeld, from the panel only: whether the user has the page now, taken over or handed to them. */
+  held?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */

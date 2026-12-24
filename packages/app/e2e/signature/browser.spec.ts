@@ -12,6 +12,7 @@ import { seedSignature } from "./flag"
 type FakeDesktop = {
   sent: FakeCommand[]
   agent(command: FakeCommand): void
+  activity(tabs: number): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
 
@@ -124,6 +125,70 @@ test("picking another tab while Vector drives takes the page over first", async 
   await expect.poll(() => posts(/\/abort$/).length).toBe(1)
   await expect.poll(() => sent(page, "switchTab")).toMatchObject([{ tabId: "tab_1" }])
   await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
+})
+
+test("the desktop is told that the user has the page, and that they have not when Vector could not be stopped", async ({
+  page,
+}) => {
+  await open(page, { browser: "driving" })
+  expect(await sent(page, "setHeld")).toEqual([])
+  const stopping = { fail: () => {} }
+  const asked = new Promise<void>((resolve) => (stopping.fail = resolve))
+  await page.route(/\/abort(\?|$)/, async (route) => {
+    await asked
+    await route.fulfill({ status: 500, contentType: "application/json", body: "{}" })
+  })
+  await run(page).getByRole("button", { name: "Take over" }).click()
+  await expect.poll(() => sent(page, "setHeld")).toMatchObject([{ held: true }])
+  stopping.fail()
+  await expect.poll(() => sent(page, "setHeld")).toMatchObject([{ held: true }, { held: false }])
+})
+
+test("Private pressed while a new tab loads is for the page on screen, not for the one before it", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
+  await page.keyboard.type("http://localhost:4321/hangs")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent(page, "openTab")).toHaveLength(1)
+  const share = browser(page).getByRole("button", { name: "Share this page with Vector" })
+  await share.click()
+  await expect.poll(() => sent(page, "setShared")).toHaveLength(1)
+  const [asked] = await sent(page, "setShared")
+  expect(asked!.tabId ?? "tab_10").toBe("tab_10")
+  await expect(share).toHaveText("Private")
+})
+
+test("the first address stays in the panel while its site has not answered", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  await browser(page).getByRole("textbox").first().fill("http://localhost:4321/hangs")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent(page, "openUrl")).toHaveLength(1)
+  await page.waitForTimeout(400)
+  await expect(browser(page).locator('[data-slot="viewport"]')).not.toHaveAttribute("data-blank")
+  await expect(browser(page).getByRole("textbox").first()).toHaveValue("http://localhost:4321/hangs")
+})
+
+test("many tab changes at once ask the desktop for its list once, and once more after", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await page.waitForTimeout(300)
+  const before = (await sent(page, "listTabs")).length
+  await page.evaluate(() =>
+    Array.from({ length: 50 }).forEach(() => (window as unknown as { __browser: FakeDesktop }).__browser.activity(9)),
+  )
+  await page.waitForTimeout(500)
+  expect((await sent(page, "listTabs")).length - before).toBeLessThanOrEqual(2)
+})
+
+test("the first address of an empty browser has its place before it is opened", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  await browser(page).getByRole("textbox").first().fill("http://localhost:4321/codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent(page, "openUrl")).toMatchObject([{ focus: true }])
+  const order = await page.evaluate(() =>
+    (window as unknown as { __browser: FakeDesktop }).__browser.sent.map((item) => item.command),
+  )
+  expect(order.indexOf("setBounds")).toBeGreaterThan(-1)
+  expect(order.indexOf("setBounds")).toBeLessThan(order.indexOf("openUrl"))
 })
 
 test("a page made private pauses Vector on it, until it is shared again", async ({ page }) => {
