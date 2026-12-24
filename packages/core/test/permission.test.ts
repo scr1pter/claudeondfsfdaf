@@ -105,19 +105,6 @@ function waitForRequest() {
 }
 
 describe("PermissionV2", () => {
-  it.effect("a waiting request can be listed when a tool left a metadata field undefined", () =>
-    Effect.gen(function* () {
-      yield* setup()
-      const service = yield* PermissionV2.Service
-      // As glob asks when the agent names no folder and no limit.
-      yield* service.ask(assertion({ action: "glob", metadata: { root: ".", path: undefined, limit: undefined } }))
-      const listed = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Array(PermissionV2.Request)))(
-        yield* service.list(),
-      )
-      expect(listed).toMatchObject([{ action: "glob", metadata: { root: "." } }])
-    }),
-  )
-
   it.effect("a conversation in Manual, or below one, runs no edit or command nobody can be asked about", () =>
     Effect.gen(function* () {
       yield* setup([{ action: "*", resource: "*", effect: "allow" }])
@@ -159,6 +146,19 @@ describe("PermissionV2", () => {
           .pipe(Effect.orDie)
         expect(yield* effects).toEqual([expected, expected])
       }
+    }),
+  )
+
+  it.effect("a waiting request can be listed when a tool left a metadata field undefined", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* PermissionV2.Service
+      // As glob asks when the agent names no folder and no limit.
+      yield* service.ask(assertion({ action: "glob", metadata: { root: ".", path: undefined, limit: undefined } }))
+      const listed = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Array(PermissionV2.Request)))(
+        yield* service.list(),
+      )
+      expect(listed).toMatchObject([{ action: "glob", metadata: { root: "." } }])
     }),
   )
 

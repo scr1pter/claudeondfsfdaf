@@ -395,7 +395,7 @@ test.describe("Remote", () => {
 
   test("without the desktop app there is no such page, and its address leads to General", async ({ page }) => {
     await open(page, "remote", { desktop: false }, { page: "General" })
-    await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+    await expect(root(page).locator('[data-settings-page="memory"]')).toBeVisible()
     await expect(root(page).getByRole("button", { name: "Remote", exact: true })).toHaveCount(0)
   })
 
@@ -764,14 +764,14 @@ test.describe("Production", () => {
   for (const plan of ["limited", "signed-out", "unreadable"] as const)
     test(`without the plan (${plan}) there is no such page, and its address leads to General`, async ({ page }) => {
       await open(page, "production", { plan }, { page: "General" })
-      await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+      await expect(root(page).locator('[data-settings-page="memory"]')).toBeVisible()
       await expect(root(page).getByRole("button", { name: "Production", exact: true })).toHaveCount(0)
       expect(await fake(page, (fake) => fake.requests)).toEqual([])
     })
 
   test("without the desktop app there is no such page either", async ({ page }) => {
     await open(page, "production", { desktop: false }, { page: "General" })
-    await expect(root(page).getByRole("button", { name: "Memory", exact: true })).toBeVisible()
+    await expect(root(page).locator('[data-settings-page="memory"]')).toBeVisible()
     await expect(root(page).getByRole("button", { name: "Production", exact: true })).toHaveCount(0)
   })
 

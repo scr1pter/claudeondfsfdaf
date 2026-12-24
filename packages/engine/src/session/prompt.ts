@@ -1782,6 +1782,8 @@ const layer = Layer.effect(
           const args = Shell.args(sh, input.command, cwd)
           let output = ""
           let aborted = false
+          // How the command ended, for its row: the exit code as the bash tool keeps it, or why there is none.
+          let ended: { exit: number } | { stopped: true } | { failed: true } | undefined
 
           const finish = Effect.uninterruptible(
             Effect.gen(function* () {
@@ -1799,7 +1801,7 @@ const layer = Layer.effect(
                   time: { ...part.state.time, end: completed },
                   input: part.state.input,
                   title: "",
-                  metadata: { output },
+                  metadata: { output, ...ended },
                   output,
                 }
                 yield* sessions.updatePart(part)
@@ -1831,13 +1833,15 @@ const layer = Layer.effect(
                   }
                 }),
               )
-              yield* handle.exitCode
+              ended = { exit: Number(yield* handle.exitCode) }
             }).pipe(Effect.scoped, Effect.orDie),
           ).pipe(Effect.exit)
 
-          if (Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !Cause.hasDies(exit.cause)) {
+          // A stop that comes after the command has ended changes nothing about how it ended.
+          if (!ended && Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause) && !Cause.hasDies(exit.cause)) {
             aborted = true
           }
+          if (Exit.isFailure(exit)) ended ??= aborted ? { stopped: true } : { failed: true }
           yield* finish
 
           if (Exit.isFailure(exit) && !aborted && !Cause.hasInterruptsOnly(exit.cause)) {

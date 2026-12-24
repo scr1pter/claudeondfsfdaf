@@ -109,11 +109,43 @@ test("a menu opened again while it closes has the keyboard", async ({ page }) =>
   await expect(menu.getByRole("menuitem").last()).toBeFocused()
 })
 
-test("one of today's dialogs opened by a shortcut above the review sheet has the keyboard until it closes", async ({
-  page,
-}) => {
+for (const by of ["Enter", "click"] as const)
+  test(`a row that has the focus while its menu still opens, by ${by}, is the one a key acts on`, async ({ page }) => {
+    await start(page, runsScenario({}))
+    // The last row takes the focus in the turn that draws it, before the menu gives its own first focus.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const row = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].at(-1)
+        if (!row) return
+        observer.disconnect()
+        row.focus()
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
+    await add(page).focus()
+    if (by === "Enter") await page.keyboard.press("Enter")
+    if (by === "click") await add(page).click()
+    const rows = page.getByRole("menu").getByRole("menuitem")
+    // The menu's own first focus has come and gone by the time it stands still.
+    for (const _ of [1, 2, 3])
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))))
+    await expect(rows.last()).toBeFocused()
+    await page.keyboard.press("ArrowUp")
+    await expect(rows.nth(-2)).toBeFocused()
+  })
+
+test("a shortcut opens nothing above the review sheet, which keeps the keyboard", async ({ page }) => {
   const setup = reviewScenario({})
   await start(page, setup, { keybinds: { "session.fork": "mod+shift+y" } })
+  const fork = page.getByRole("dialog", { name: /fork/i })
+  // The session's own commands are there once its messages are.
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+Shift+y")
+    await expect(fork).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await page.keyboard.press("Escape")
+  await expect(fork).toHaveCount(0)
+
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
   await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
   await page.getByRole("button", { name: "Review and merge Swarm worker 2" }).click()
@@ -122,10 +154,11 @@ test("one of today's dialogs opened by a shortcut above the review sheet has the
   await page.keyboard.press("Tab")
   const name = await sheet.locator(":focus").textContent()
 
+  // The fork dialog, and a new session, which would take the sheet away with what was looked at in it.
   await page.keyboard.press("ControlOrMeta+Shift+y")
-  const fork = page.getByRole("dialog", { name: "Fork from message", exact: true })
-  await types(page, fork, fork.getByRole("textbox"), "warn")
-  await page.keyboard.press("Escape")
+  await page.keyboard.press("ControlOrMeta+n")
+  // Longer than the dialog took to open above.
+  await page.waitForTimeout(500)
   await expect(fork).toHaveCount(0)
   await expect(sheet).toBeVisible()
   await expect(sheet.locator(":focus")).toHaveText(name!)

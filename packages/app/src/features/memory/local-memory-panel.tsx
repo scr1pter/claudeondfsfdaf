@@ -1,7 +1,8 @@
 import { onCleanup, onMount, Show } from "solid-js"
 import { createLocalMemoryEditor, type LocalMemoryApi } from "./local-memory-editor"
 
-function api(): LocalMemoryApi | undefined {
+/** The desktop app's bridge to this computer's memory file; undefined on the web. */
+export function localMemoryApi(): LocalMemoryApi | undefined {
   return (globalThis.window as unknown as { api?: { localMemory?: LocalMemoryApi } } | undefined)?.api?.localMemory
 }
 
@@ -18,7 +19,7 @@ export function LocalMemoryPanel(props: {
   /** The file was saved or erased, so the list beside it is read again, and Vector's own copy of it with that. */
   onChanged?: () => void
 }) {
-  const editor = createLocalMemoryEditor(api)
+  const editor = createLocalMemoryEditor(localMemoryApi)
 
   onMount(() => {
     void editor.refresh()

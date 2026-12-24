@@ -51,7 +51,8 @@ test("the board's conversation: every part where it happened, in the board's wor
   await expect(transcript(page).locator('[data-kind="tool-error-card"]')).toContainText("File not found")
   await expect(card(page, "Edited 2 files")).toContainText("+125−18")
   await expect(card(page, "Edited 1 file")).toContainText("+9−2")
-  await expect(card(page, "Edited 1 file").getByRole("button", { name: "Rewind" })).toHaveCount(0)
+  // One file is its row alone; its Rewind and Review come with the pointer (chat-controls.spec.ts).
+  await expect(card(page, "Edited 1 file").locator("header")).toHaveCount(0)
   await expect(review(page)).toHaveAttribute("title", "Vectorscope review · Ready to review · 1 finding")
   await expect(transcript(page).getByRole("note")).toHaveText("Vectorscope re-checked · no open findings")
   // Top to bottom: first card, review, its fix, the re-check.
@@ -189,6 +190,38 @@ test("a command stands on the work line as it was typed", async ({ page }) => {
       page.route(/\/experimental\/task(?:\?|$)/, (route) => route.fulfill({ json: { tasks: [], truncated: false } })),
   )
   await expect(page.locator('[data-vxs-composer="work"]')).toContainText(`Running ${command}`)
+})
+
+test("a command's row says how it ended, and nothing when that is not known", async ({ page }) => {
+  const ends: [string, Record<string, unknown>, RegExp][] = [
+    ["one", { exit: 0 }, /passed · 41s$/],
+    ["two", { exit: 3 }, /failed · 41s$/],
+    ["three", { exit: null, timedOut: true }, /timed out · 41s$/],
+    ["four", { stopped: true }, /stopped · 41s$/],
+    ["five", { exit: null, background: true }, /started in background$/],
+    ["six", {}, /six\s*41s$/],
+  ]
+  await open(
+    page,
+    withParts(conversation({ header: true }), (parts) =>
+      parts.flatMap((part) =>
+        part.tool === "bash"
+          ? ends.map(([command, metadata], index) => ({
+              ...part,
+              id: `${part.id}_${index}`,
+              callID: `${part.callID}_${index}`,
+              state: { ...(part.state as object), input: { command }, metadata: { output: "x", ...metadata } },
+            }))
+          : [part],
+      ),
+    ),
+  )
+  for (const [command, , says] of ends)
+    await expect(
+      transcript(page).getByRole("button", { name: new RegExp(`Shell\\s*${command}\\b`) }),
+    ).toHaveAccessibleName(says)
+  // A failed step says so in a word, after what went wrong.
+  await expect(transcript(page).getByRole("button", { name: /File not found/ })).toHaveAccessibleName(/Failed$/)
 })
 
 test("a search that was cut short names no number", async ({ page }) => {

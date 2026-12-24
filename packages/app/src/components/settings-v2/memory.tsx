@@ -66,7 +66,7 @@ import "@/features/research/research.css"
 
 type Scope = "repository" | "personal"
 
-const PRIVATE =
+export const PRIVATE =
   "Kept from guests and from models that may train on prompts: it was learned from a private document, or it names someone or something from what you typed."
 
 // The section the page opens on next, asked for from outside Settings: the workflow chip opens Workflow insights.
@@ -75,6 +75,13 @@ const [requested, setRequested] = createSignal<MemoryTab>()
 /** Opens Settings > Memory on `tab` the next time the page is shown. */
 export function requestMemoryTab(tab: MemoryTab) {
   setRequested(tab)
+}
+
+/** The section asked for from outside Settings, once: the next page to show reads it and clears it. */
+export function takeMemoryTab() {
+  const tab = requested()
+  setRequested(undefined)
+  return tab
 }
 
 // Settings > Memory: one place for what steers Vector. Rules people wrote and the user's MEMORY.md are shown as they
@@ -1728,7 +1735,7 @@ function TransferCard(props: {
 const IMPORTED_COPY =
   "What you import waits for your approval, so a changed file cannot put memory in use, and what you forgot is not imported again."
 
-function errorMessage(error: unknown) {
+export function errorMessage(error: unknown) {
   if (error && typeof error === "object" && "data" in error) {
     const data = (error as { data?: { message?: unknown } }).data
     if (typeof data?.message === "string") return data.message

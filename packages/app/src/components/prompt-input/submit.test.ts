@@ -116,6 +116,9 @@ const prompt = {
   current: () => promptValue,
   cursor: () => 0,
   dirty: () => true,
+  terminal: () => false,
+  shell: () => false,
+  setShell: () => undefined,
   reset: () => {
     promptResetCount++
   },
@@ -463,6 +466,33 @@ beforeEach(() => {
 })
 
 describe("prompt submit worktree selection", () => {
+  test("a draft for the cloud computer makes its session in the chosen worktree and sends nothing", async () => {
+    const made: string[] = []
+    const submit = createPromptSubmit({
+      prompt,
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: () => 0,
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => "/repo/worktree-a",
+      onNewSessionWorktreeReset: () => undefined,
+      onSubmit: () => undefined,
+    })
+    await submit.openUnsent((sessionID) => made.push(sessionID))
+    expect(createdSessions).toEqual(["/repo/worktree-a"])
+    expect(made).toHaveLength(1)
+    expect([...sentShell, ...sentPrompts]).toEqual([])
+  })
+
   test("reads the latest worktree accessor value per submit", async () => {
     const submit = createPromptSubmit({
       prompt,

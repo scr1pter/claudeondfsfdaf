@@ -534,6 +534,15 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       trigger(id: string, source?: CommandSource) {
         run(id, source)
       },
+      /**
+       * From the desktop's own menu, whose keys never reach the page. In the new design they wait behind an open dialog
+       * as the page's shortcuts do; saving the logs changes nothing there.
+       */
+      menu(id: string) {
+        const waits = settings.shell.signature() && (suspended() || !!dialog.active)
+        if (waits && id !== "logs.export") return
+        run(id)
+      },
       keybind(id: string) {
         const config = keybindConfig(id)
         if (!config) return ""

@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import {
   clearQuitRequest,
+  createWorkWatch,
   decideBackgroundMode,
   isQuitRequested,
   parseBackgroundModePreference,
   requestQuit,
+  workInProgress,
   type BackgroundModePreference,
 } from "./background-mode"
 
@@ -15,6 +17,8 @@ const decide = (input: {
   preference: BackgroundModePreference
   armedTasks: number
   inFlightRuns: number
+  agents?: number
+  agentsWaiting?: number
   everywhereWaiting?: boolean
   platform: NodeJS.Platform
   quitRequested?: boolean
@@ -23,7 +27,10 @@ const decide = (input: {
 
 test("waiting for Everywhere jobs keeps auto mode resident until the owner quits or disables background mode", () => {
   const state = { armedTasks: 0, inFlightRuns: 0, everywhereWaiting: true, platform: "linux" } as const
-  expect(decide({ ...state, preference: "auto" })).toEqual({ keepAlive: true, reason: "Waiting for Vector everywhere jobs" })
+  expect(decide({ ...state, preference: "auto" })).toEqual({
+    keepAlive: true,
+    reason: "Waiting for Vector everywhere jobs",
+  })
   expect(decide({ ...state, preference: "never" }).keepAlive).toBe(false)
   expect(decide({ ...state, preference: "auto", quitRequested: true }).keepAlive).toBe(false)
 })
@@ -209,5 +216,49 @@ describe("the preference Settings saves", () => {
     for (const value of ["ALWAYS", " never", "", "off", 1, true, null, undefined, {}, ["auto"]]) {
       expect(parseBackgroundModePreference(value)).toBeUndefined()
     }
+  })
+})
+
+describe("agents at work", () => {
+  test("closing the last window never stops one, on any platform and with every preference", () => {
+    for (const platform of PLATFORMS)
+      for (const preference of ["auto", "always", "never"] as const)
+        for (const agentsWaiting of [0, 1])
+          expect(
+            decide({ preference, armedTasks: 0, inFlightRuns: 0, agents: 1, agentsWaiting, platform }).keepAlive,
+          ).toBe(true)
+    expect(
+      decide({ preference: "auto", armedTasks: 0, inFlightRuns: 0, agents: 1, platform: "linux", quitRequested: true })
+        .keepAlive,
+    ).toBe(false)
+  })
+
+  test("says how many work and how many wait, and counts a scheduled run once", () => {
+    const line = (agents: number, agentsWaiting = 0, inFlightRuns = 0) =>
+      workInProgress({ armedTasks: 0, inFlightRuns, agents, agentsWaiting })
+    expect(line(0)).toBeUndefined()
+    expect(line(1)).toBe("1 agent working")
+    expect(line(3, 1)).toBe("3 agents working, 1 waiting for you")
+    expect(line(1, 1)).toBe("1 agent waiting for you")
+    expect(line(1, 0, 1)).toBe("1 background run in progress")
+    expect(line(2, 0, 1)).toBe("2 agents working")
+  })
+
+  test("without a window it decides again only after a pause, and never while a window is open", async () => {
+    const seen = { windows: 0, settled: 0 }
+    const changed = createWorkWatch({ windows: () => seen.windows, settle: () => seen.settled++, pauseMs: 40 })
+    changed()
+    await Bun.sleep(20)
+    changed()
+    await Bun.sleep(25)
+    expect(seen.settled).toBe(0)
+    await Bun.sleep(40)
+    expect(seen.settled).toBe(1)
+    changed()
+    seen.windows = 1
+    await Bun.sleep(60)
+    changed()
+    await Bun.sleep(60)
+    expect(seen.settled).toBe(1)
   })
 })

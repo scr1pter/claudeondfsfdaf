@@ -95,43 +95,6 @@ describe("permission approvals HttpApi", () => {
   )
 
   it.live(
-    "lists every waiting request when a tool left a metadata field undefined",
-    Effect.gen(function* () {
-      const tmp = yield* Effect.acquireRelease(
-        Effect.promise(() => tmpdir({ git: true })),
-        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
-      )
-      const request = requestIn(tmp.path)
-      // As webfetch asks when the agent names no time limit.
-      const fetched = yield* inFolder(
-        tmp.path,
-        Permission.Service.use((permission) =>
-          permission.ask({
-            sessionID: SessionID.make("ses_undefined_metadata"),
-            permission: "webfetch",
-            patterns: ["https://example.invalid/"],
-            always: [],
-            metadata: { url: "https://example.invalid/", timeout: undefined },
-            ruleset: [],
-          }),
-        ),
-      ).pipe(Effect.forkScoped({ startImmediately: true }))
-      const listed = yield* pollWithTimeout(
-        request("/permission").pipe(
-          Effect.map((answer) => (answer.status !== 200 || answer.body.length === 1 ? answer : undefined)),
-        ),
-        "the ask never reached the folder",
-      )
-      expect(listed).toMatchObject({ status: 200, body: [{ metadata: { url: "https://example.invalid/" } }] })
-      yield* request(`/permission/${listed.body[0].id}/reply`, {
-        method: "POST",
-        body: JSON.stringify({ reply: "reject" }),
-      })
-      yield* Fiber.await(fetched)
-    }),
-  )
-
-  it.live(
     "a site set to ask in Settings asks at once, also in a run that keeps its earlier rules and after Allow always",
     Effect.gen(function* () {
       const folders = yield* Effect.forEach([0, 1], () =>
@@ -219,6 +182,43 @@ describe("permission approvals HttpApi", () => {
       yield* save({ browser_external: { "*https://imported.test": "deny" } })
       yield* save({ browser_external: { "https://imported.test": "allow" } })
       expect(Exit.isFailure(yield* open(first, "https://imported.test/"))).toBe(true)
+    }),
+  )
+
+  it.live(
+    "lists every waiting request when a tool left a metadata field undefined",
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir({ git: true })),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      const request = requestIn(tmp.path)
+      // As webfetch asks when the agent names no time limit.
+      const fetched = yield* inFolder(
+        tmp.path,
+        Permission.Service.use((permission) =>
+          permission.ask({
+            sessionID: SessionID.make("ses_undefined_metadata"),
+            permission: "webfetch",
+            patterns: ["https://example.invalid/"],
+            always: [],
+            metadata: { url: "https://example.invalid/", timeout: undefined },
+            ruleset: [],
+          }),
+        ),
+      ).pipe(Effect.forkScoped({ startImmediately: true }))
+      const listed = yield* pollWithTimeout(
+        request("/permission").pipe(
+          Effect.map((answer) => (answer.status !== 200 || answer.body.length === 1 ? answer : undefined)),
+        ),
+        "the ask never reached the folder",
+      )
+      expect(listed).toMatchObject({ status: 200, body: [{ metadata: { url: "https://example.invalid/" } }] })
+      yield* request(`/permission/${listed.body[0].id}/reply`, {
+        method: "POST",
+        body: JSON.stringify({ reply: "reject" }),
+      })
+      yield* Fiber.await(fetched)
     }),
   )
 })
