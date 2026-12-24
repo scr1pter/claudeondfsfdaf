@@ -353,7 +353,9 @@ test("asked while the tour is shown, it ends the tour and has the focus", async 
   await help.click()
   await page.getByRole("menuitem", { name: "Take the tour", exact: true }).click()
   const tour = page.getByRole("dialog", { name: "Tour, welcome" })
-  await expect(tour).toBeVisible()
+  // The closing menu gives the focus to its button first; the tour takes it from there.
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(tour.getByRole("button", { name: "Start" })).toBeFocused()
   engine.resolve()
   await expect(ask(page)).toBeVisible()
   await expect(tour).toHaveCount(0)

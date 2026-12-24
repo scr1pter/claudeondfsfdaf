@@ -155,8 +155,7 @@ function Walkthrough(props: WalkthroughProps) {
       // Once the key that ended it has passed: it is no shortcut, also when the person has made one of that letter.
       setTimeout(() => command.keybinds(true))
       returnSidebar(sidebar)
-      // A dialog that took over has the focus now, or is just taking it; the frame gives it back after that one.
-      if (typeof dialog.active === "object") return
+      // A dialog that took over has the focus now.
       if (!card?.contains(document.activeElement) && document.activeElement !== document.body) return
       const drafting = back?.isContentEditable && back.textContent?.trim()
       // The question's first button takes the focus as it does without a tour (composer/docks.tsx).

@@ -434,6 +434,19 @@ test.describe("Getting started", () => {
     await expect(starting(page)).toHaveCount(0)
     await expect(page.getByText("Providers", { exact: true }).first()).toBeVisible()
   })
+
+  test("on a page without a message box, the focus is back on More after Set up", async ({ page }) => {
+    await open(page, { flags: { tour: true }, before: withoutModels })
+    await page.goto("/place/connections")
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Set up" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(moreButton(page)).toBeFocused()
+  })
 })
 
 // New session's "Get set up" card is what a first start sees (U14): Getting started never opens by itself beside it.
