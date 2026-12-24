@@ -14,22 +14,26 @@ Draft pull request #206, on U34B's branch. Boards: `Chat` (`view=session`, `view
 
 ## Gate (`signature-run`, 0.5% and exact words)
 
-| Board | Region | Before | Now | Words | Result |
-|---|---|---|---|---|---|
-| Chat view=session | transcript above the finding card `383,88,977,404` | not measured | @TOP | same | **fail**, see 1 |
-| Chat view=session | whole transcript `383,88,977,640` | 8.59% | @SES | finding card | **fail**, see 1 and 2 |
-| Chat view=running | whole transcript `383,88,977,640` | 6.55% | @RUN | same | **fail**, see 1 |
-| SessionTools | whole agent column `1182,44,338,856` | 24.45% | @ST | same | **fail**, see 1 and 3 |
+| Board             | Region                                             | Before       | Now   | Words        | Result                |
+| ----------------- | -------------------------------------------------- | ------------ | ----- | ------------ | --------------------- |
+| Chat view=session | transcript above the finding card `383,88,977,404` | not measured | 2.16% | same         | **fail**, see 1       |
+| Chat view=session | whole transcript `383,88,977,640`                  | 8.59%        | 5.08% | finding card | **fail**, see 1 and 2 |
+| Chat view=running | whole transcript `383,88,977,640`                  | 6.55%        | 2.33% | same         | **fail**, see 1       |
+| SessionTools      | whole agent column `1182,44,338,856`               | 24.45%       | 5.61% | same         | **fail**, see 1 and 3 |
 
 1. A paragraph with `code` in it is 22 px high, on the board 23, so what stands below it is 1 px off. That is Markdown's (U45), left alone as asked.
 2. The finding card inside the transcript is Vectorscope's (U27, U28). Without it the rows below stand higher.
 3. The Shell row keeps its arrow, because it opens; the board draws none there.
 
-Agents board (`AgentDashboard`): @AG
+Agents board (`AgentDashboard`): not measured. The gate has no states for that board on this branch (it is U25's), and the board does not draw these rows.
 
 Boards and app side by side, narrow column: `conversation.jpg`.
 
-**Switch off**, before and after, 1520 x 900: @OFF
+**Switch off**, before and after, 1520 x 900, against the newest `redesign-batch-two` with the same fake conversation: home (1 pixel), session, new session, editor: 0.00%. Terminal: 0.00% in 6 of 6 shots; the old code itself gives another scroll position in 1 shot of 6.
+
+**Sidebar** 228, 383 and 460 wide, at window widths 1520 and 1100: nothing in the transcript sticks out or scrolls sideways.
+
+**Button check** (`signature-controls`, Chat, the transcript): 55 controls, none dead by mouse. By keyboard it found the copy buttons dropping the focus: fixed, with a test. Two of its findings are Vectorscope's (Close and Dismiss of its panel leave the focus on nothing) and not fixed here. What it could not judge: repeated tabs, scrolling areas and plain text.
 
 ## Open conflict: the smoke test
 
@@ -40,11 +44,11 @@ Boards and app side by side, narrow column: `conversation.jpg`.
 
 ## Tests
 
-`e2e/signature/conversation.spec.ts` (@N tests: each part, and first paint at 600, 900, 1300 and widths 407, 557, 707), `rows.test.ts`, `projection.test.ts`, `session-reviews-model.test.ts`, `message-part.test.ts`. With the "stands at the bottom" rule taken out, the six height tests fail.
+`e2e/signature/conversation.spec.ts` (22 tests: each part, and first paint at 600, 900, 1300 and widths 407, 557, 707), `rows.test.ts`, `projection.test.ts`, `session-reviews-model.test.ts`, `message-part.test.ts`. With the "stands at the bottom" rule taken out, the six height tests fail.
 
 ## Review
 
-A second agent read it: 12 findings, all fixed. Four could have shown something untrue: "re-checked" after a commit in between, a review missed because the engine listed it before it knew its state, a finished review gone after one failed read, and a number for a search that was cut short. @SECOND
+A second agent read it: 12 findings, all fixed. Four could have shown something untrue: "re-checked" after a commit in between, a review missed because the engine listed it before it knew its state, a finished review gone after one failed read, and a number for a search that was cut short. A second and third reading of the fixes found five more, fixed. Left from them: a rewound turn's review moves under the turn before it once a new message is sent, and the re-check divider can be missing (it is never drawn falsely).
 
 ## Left
 

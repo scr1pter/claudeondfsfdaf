@@ -91,6 +91,30 @@ test("a file's name opens its change under it, by mouse and keyboard, and Open d
   await expect(page.locator("#review-panel")).toBeVisible()
 })
 
+test("Rewind stands on the card while its turn runs, and does nothing until the turn has ended", async ({ page }) => {
+  await open(page, conversation({ header: true, status: "busy" }))
+  const reverts: string[] = []
+  page.on("request", (request) => request.url().includes("/revert") && reverts.push(request.url()))
+  const rewind = card(page, "Edited 2 files").getByRole("button", { name: "Rewind" })
+  await expect(rewind).toHaveAttribute("aria-disabled", "true")
+  await rewind.click({ force: true })
+  await page.waitForTimeout(300)
+  expect(reverts).toEqual([])
+})
+
+test("a copy button keeps the keyboard focus", async ({ page }) => {
+  await open(page, conversation({ header: true }))
+  const copy = transcript(page).getByRole("button", { name: "Copy message" }).first()
+  await copy.focus()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(
+    transcript(page)
+      .getByRole("button", { name: /Copied|Copy message/ })
+      .first(),
+  ).toBeFocused()
+})
+
 test("a running edit names its file on its row and on the work line, without Thinking", async ({ page }) => {
   const setup = withParts(conversation({ header: true, status: "busy" }), (parts) =>
     parts.map((part) =>

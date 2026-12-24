@@ -15,6 +15,8 @@ import type { SummaryDiff } from "./rows"
 export type DiffSummaryRowProps = {
   diffs: SummaryDiff[]
   onUndo?: () => Promise<void> | void
+  /** Signature: the turn still runs. Rewind stands there, as on the board, but would pull the files from under it. */
+  working?: boolean
   /** Opens Changes. Signature rows pass the file whose "Open diff" was pressed. */
   onReview?: (file?: string) => void
   /** Signature: which files show what changed under their row. The timeline keeps it while the row is off screen. */
@@ -112,8 +114,15 @@ export function EditedFilesCard(
             <button
               type="button"
               data-slot="vxs-edited-rewind"
-              title="Rewind to before this message, with every change made since"
-              onClick={() => void props.onUndo?.()}
+              title={
+                props.working
+                  ? "Rewind is ready once this turn has ended"
+                  : "Rewind to before this message, with every change made since"
+              }
+              aria-disabled={props.working ? "true" : undefined}
+              onClick={() => {
+                if (!props.working) void props.onUndo?.()
+              }}
             >
               <svg
                 width="12"

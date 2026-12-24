@@ -95,6 +95,8 @@ import { WorkflowPart, worktreeChip } from "./workflow-part"
 async function writeClipboard(text: string): Promise<boolean> {
   const body = typeof document === "undefined" ? undefined : document.body
   if (body) {
+    // The text field takes the focus, so it goes back to the button that was pressed.
+    const focused = document.activeElement
     const textarea = document.createElement("textarea")
     textarea.value = text
     textarea.setAttribute("readonly", "")
@@ -105,6 +107,7 @@ async function writeClipboard(text: string): Promise<boolean> {
     textarea.select()
     const copied = document.execCommand("copy")
     body.removeChild(textarea)
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
     if (copied) return true
   }
 

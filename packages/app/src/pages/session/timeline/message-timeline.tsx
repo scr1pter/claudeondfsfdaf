@@ -833,7 +833,8 @@ export function MessageTimeline(props: {
         <EditedFilesCard
           files={files()}
           partIDs={parts().map((part) => part.id)}
-          onUndo={workingTurn(row().userMessageID) ? undefined : undoTurn(row().userMessageID)}
+          onUndo={undoTurn(row().userMessageID)}
+          working={workingTurn(row().userMessageID)}
           onReview={props.onReviewChanges}
           onSizeChange={onSizeChange}
           {...fileOpen(row().group.key, settings.general.editToolPartsExpanded())}
@@ -1000,10 +1001,7 @@ export function MessageTimeline(props: {
               {(message) => (
                 <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
                   <div data-slot="session-turn-message-content" aria-live="off">
-                    <PlanMessage
-                      sessionID={message().sessionID}
-                      parts={getMsgParts(userMessageRow().userMessageID)}
-                    >
+                    <PlanMessage sessionID={message().sessionID} parts={getMsgParts(userMessageRow().userMessageID)}>
                       <Message
                         message={message()}
                         parts={getMsgParts(userMessageRow().userMessageID)}

@@ -2810,6 +2810,14 @@ export function CodespaceWorkbench(props: {
   })
 
   let agentTimelineRef: HTMLDivElement | undefined
+  // A message is drawn at its full height only after the scroll below, so its end is kept in view as it grows, until the
+  // user scrolls up.
+  let atEnd = true
+  let agentTop = 0
+  const agentMessages = new ResizeObserver(() => {
+    if (atEnd && agentTimelineRef) agentTimelineRef.scrollTop = agentTimelineRef.scrollHeight
+  })
+  onCleanup(() => agentMessages.disconnect())
   createEffect(() => {
     const messages = editorMessages()
     const last = messages.at(-1)
@@ -3513,6 +3521,13 @@ export function CodespaceWorkbench(props: {
 
                                 <div
                                   ref={(element) => (agentTimelineRef = element)}
+                                  onScroll={(event) => {
+                                    const box = event.currentTarget
+                                    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40
+                                    // Only a scroll up leaves the end: text can grow before this event arrives.
+                                    if (near || box.scrollTop < agentTop) atEnd = near
+                                    agentTop = box.scrollTop
+                                  }}
                                   class="vector-editor-agent-timeline flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4"
                                 >
                                   <Show when={editorMessages().length === 0}>
@@ -3524,6 +3539,7 @@ export function CodespaceWorkbench(props: {
                                   <For each={editorMessages()}>
                                     {(message) => (
                                       <div
+                                        ref={(element) => agentMessages.observe(element)}
                                         class="min-w-0"
                                         classList={{
                                           "rounded-[9px] border border-[#303030] bg-[#1b1b1b] px-3 py-2.5":
