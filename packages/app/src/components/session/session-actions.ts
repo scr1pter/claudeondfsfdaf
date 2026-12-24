@@ -174,6 +174,12 @@ export function useSessionActions(
     const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
+    // What the events say of it until the answer is here: archived or not.
+    const told: boolean[] = []
+    const unlisten = serverSDK().event.listen((event) => {
+      if (event.details.type !== "session.updated" || event.details.properties.info.id !== sessionID) return
+      told.push(!!event.details.properties.info.time.archived)
+    })
     const done = await sdk()
       .client.session.update({ sessionID, time: { archived: Date.now() } }, { throwOnError: false })
       .then((result) => {
@@ -184,7 +190,10 @@ export function useSessionActions(
         showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
         return false
       })
+    unlisten()
     if (!done) return false
+    // Another window has taken it out of the archive again, and the events have put it back in the list.
+    if (told.includes(true) && !told.at(-1)) return true
     const data = from.sync.data
     navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(

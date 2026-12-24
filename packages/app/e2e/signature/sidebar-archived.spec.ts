@@ -661,6 +661,28 @@ test("a session archived again before Unarchive's answer arrives stays archived"
   await expect(row(page, RELEASE.id)).toHaveCount(1)
 })
 
+test("a session unarchived elsewhere before Archive's answer arrives stays open and listed", async ({ page }) => {
+  const server = archiveServer()
+  server.state.hold = true
+  await open(page, server, {})
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await row(page, WARN_ID).hover()
+  await button(page, WARN_ID, `Archive ${WARN}`).click()
+  await expect(row(page, WARN_ID)).toHaveCount(0)
+  server.unarchive(WARN_ID)
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  server.release()
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  // The next Archive counts like any other.
+  server.state.hold = false
+  await row(page, WARN_ID).hover()
+  await button(page, WARN_ID, `Archive ${WARN}`).click()
+  await expect(row(page, WARN_ID)).toHaveCount(0)
+  await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+})
+
 test("an archived list that is older than an event does not undo it", async ({ page }) => {
   const server = archiveServer()
   server.state.holdList = true
