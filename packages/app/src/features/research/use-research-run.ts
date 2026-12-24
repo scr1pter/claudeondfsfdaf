@@ -95,10 +95,10 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
     guest,
     parts,
     pending,
-    /** Nothing was read yet: the runs, or the first of them, are still on their way. */
-    first: () => listed.state === "pending" || read.state === "pending",
     /** The runs the store keeps are still on their way. */
     listing: () => listed.loading,
+    /** The run, if there is one to read, has had an answer: its details or a failure. */
+    answered: () => !runID() || guest() || ["ready", "refreshing", "errored"].includes(read.state),
     /** The first read of the run is still on its way. */
     loading: () => read.loading && !detail(),
     /** The run could not be read, for a reason other than whose it is or that it was forgotten. */
