@@ -246,6 +246,8 @@ function SkillRow(props: { entry: SkillEntry }) {
   const [open, setOpen] = createSignal<Opened>()
   const active = () => props.entry.status === "active"
   const info = () => props.entry.skill
+  // Just approved: nothing to count or weigh yet, so the row says whose word it goes by.
+  const fresh = () => active() && info().approvedBy === "user" && info().uses.loads === 0 && !props.entry.lastUsedAt
   const meta = () => {
     if (!active())
       return [
@@ -253,6 +255,7 @@ function SkillRow(props: { entry: SkillEntry }) {
         ...(info().sharedPath ? [t("vxs.brain.skills.kept")] : []),
       ].join(" · ")
     const uses = info().uses
+    if (fresh()) return `${t("vxs.brain.skills.approved.you")} · ${t("vxs.brain.skills.unloaded")}`
     return [
       t(uses.loads === 1 ? "vxs.brain.skills.loads.one" : "vxs.brain.skills.loads", { count: uses.loads }),
       t(
@@ -307,7 +310,7 @@ function SkillRow(props: { entry: SkillEntry }) {
             {meta()}
           </div>
         </div>
-        <Show when={active()}>
+        <Show when={active() && !fresh()}>
           <Meter
             width={56}
             value={weight(info().proven)}
@@ -579,6 +582,7 @@ function Share(props: { entry: SkillEntry; onClose: () => void }) {
                   path: sharePath(props.entry.skill.name),
                   next: typographic(SKILLS.shared),
                 }),
+                true,
               ),
             )
             if (!shared) return

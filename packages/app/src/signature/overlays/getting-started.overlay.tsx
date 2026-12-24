@@ -217,7 +217,7 @@ function GettingStarted(props: OverlayProps) {
             onClick={() =>
               leave(() => {
                 ctx.bridge.gettingStarted.dismiss()
-                showVxsToast({ title: ctx.t("vxs.gettingStarted.hidden") })
+                showVxsToast({ title: ctx.t("vxs.gettingStarted.hidden"), variant: "line" })
               })
             }
           >

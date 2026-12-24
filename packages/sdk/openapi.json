@@ -705,6 +705,53 @@
         ]
       }
     },
+    "/global/zdr": {
+      "get": {
+        "tags": ["global"],
+        "operationId": "global.zdr",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Whether zero data retention is on for this computer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalZdr"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Whether zero data retention is in effect on this computer, as `GET /zdr` reports it. It loads no project and lists no model, so a program can ask before every request it sends.",
+        "summary": "Get whether zero data retention is on",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.global.zdr({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/global/dispose": {
       "post": {
         "tags": ["global"],
@@ -6728,11 +6775,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6814,11 +6868,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -6878,11 +6939,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "VcsReadError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/VcsReadError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -9588,7 +9656,7 @@
             }
           }
         },
-        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.",
+        "description": "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, only that root session and the subagents that work in its folder can use the server; a subagent in an isolated folder of its own cannot. It is never saved or listed, and ends when it is removed for the session or the engine stops.",
         "summary": "Add MCP server",
         "requestBody": {
           "content": {
@@ -16505,11 +16573,18 @@
             }
           },
           "400": {
-            "description": "Bad request",
+            "description": "ProjectGitInitError | InvalidRequestError",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BadRequestError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProjectGitInitError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
                 }
               }
             }
@@ -42191,6 +42266,16 @@
         "required": ["name", "data"],
         "additionalProperties": false
       },
+      "GlobalZdr": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": ["enabled"],
+        "additionalProperties": false
+      },
       "ConsoleState": {
         "type": "object",
         "properties": {
@@ -43934,6 +44019,27 @@
         "required": ["file", "additions", "deletions", "status"],
         "additionalProperties": false
       },
+      "VcsReadError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["VcsReadError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
       "VcsFileDiff": {
         "type": "object",
         "properties": {
@@ -43972,7 +44078,7 @@
               },
               "reason": {
                 "type": "string",
-                "enum": ["non-git", "not-clean"]
+                "enum": ["non-git", "not-clean", "refused"]
               }
             },
             "required": ["message", "reason"],
@@ -43990,6 +44096,12 @@
           },
           "sha": {
             "type": "string"
+          },
+          "leftOut": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": ["committed"],
@@ -48569,6 +48681,27 @@
           }
         },
         "required": ["id", "worktree", "time", "sandboxes"],
+        "additionalProperties": false
+      },
+      "ProjectGitInitError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["ProjectGitInitError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
         "additionalProperties": false
       },
       "ProjectNotFoundError": {

@@ -5,7 +5,7 @@ import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
-import { ERASE_SESSION, UNDONE, entryText } from "@/components/settings-v2/memory-model"
+import { ERASE_SESSION, SKILL_UNDONE, UNDONE, entryText } from "@/components/settings-v2/memory-model"
 import { useSignature } from "@/signature/flag"
 import { held } from "@/utils/resource"
 import { SKILL_ID, chipLabel, learnedFrom, watchLearned } from "./learned"
@@ -248,7 +248,7 @@ export function awaits(entry: MemoryEntry) {
 
 /** What became of an entry, or nothing while it can still be acted on. */
 export function outcome(entry: MemoryEntry, done: Done | undefined) {
-  if (done === "undone") return UNDONE
+  if (done === "undone") return entry.skill ? SKILL_UNDONE : UNDONE
   if (done === "approved") return "Approved. Vector will use it."
   if (done === "rejected") return "Rejected and forgotten."
   return entry.status === "archived" ? "Undone." : undefined

@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import type { ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { FREE_MODELS_DATA_POLICY } from "@vectordevai/core/free-model-choice"
+import { surfaceNote } from "./local-model"
 import {
   STICKY,
+  SURFACE,
   agreementEntry,
   agreementForm,
   legacyText,
@@ -16,6 +18,17 @@ import {
   refusalOf,
   withheld,
 } from "./zdr-model"
+
+test("the desktop app says its switch is its own, and how to turn it on in a terminal", () => {
+  const http = { url: "http://127.0.0.1:4096" }
+  expect(surfaceNote({ desktop: true, connection: { type: "sidecar", variant: "base", http } }, SURFACE)).toBe(SURFACE)
+  // A terminal's `vector serve` reads the terminal's folders, and a browser has no desktop app to tell apart.
+  expect(surfaceNote({ desktop: true, connection: { type: "http", http } }, SURFACE)).toBeUndefined()
+  expect(
+    surfaceNote({ desktop: false, connection: { type: "sidecar", variant: "base", http } }, SURFACE),
+  ).toBeUndefined()
+  expect(SURFACE).toContain("vector zdr on turns it on there")
+})
 
 const ready = (providerID: string, modelID: string): ZdrModel => ({
   providerID,

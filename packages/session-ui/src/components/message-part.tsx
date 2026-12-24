@@ -1700,7 +1700,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               if (part().tool === "question" && cleaned.includes("dismissed this question")) {
                 return (
                   <div style="width: 100%; display: flex; justify-content: flex-end;">
-                    <span class="text-13-regular text-text-weak cursor-default">
+                    <span data-slot="questions-dismissed" class="text-13-regular text-text-weak cursor-default">
                       {i18n.t("ui.messagePart.questions.dismissed")}
                     </span>
                   </div>
@@ -1793,7 +1793,8 @@ export function MessageDivider(props: { label: string }) {
 
 PART_MAPPING["compaction"] = function CompactionPartDisplay() {
   const i18n = useI18n()
-  return <MessageDivider label={i18n.t("ui.messagePart.compaction")} />
+  const vxs = useSignatureAppearance()
+  return <MessageDivider label={vxs() ? vxsCopy.compacted : i18n.t("ui.messagePart.compaction")} />
 }
 
 /**
@@ -3143,6 +3144,7 @@ ToolRegistry.register({
     const questions = createMemo(() => (props.input.questions ?? []) as QuestionInfo[])
     const answers = createMemo(() => (props.metadata.answers ?? []) as QuestionAnswer[])
     const completed = createMemo(() => answers().length > 0)
+    const vxs = useSignatureAppearance()
 
     const subtitle = createMemo(() => {
       const count = questions().length
@@ -3154,7 +3156,9 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
-        defaultOpen={completed()}
+        // The board shows one line; the answers are behind it.
+        defaultOpen={completed() && !vxs()}
+        answered={completed()}
         icon="bubble-5"
         trigger={{
           title: i18n.t("ui.tool.questions"),

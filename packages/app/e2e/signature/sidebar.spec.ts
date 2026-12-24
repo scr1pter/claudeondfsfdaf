@@ -296,6 +296,46 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(projectMore).toBeFocused()
 })
 
+test("Save in Edit repository closes it and says so", async ({ page }) => {
+  await openTree(page)
+  const repository = page.locator('[data-vxs-part="tree-project"]').first()
+  await repository.hover()
+  await repository.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  await dialog.getByRole("button", { name: "Save" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText("Repository settings saved")
+})
+
+test("a row's menu stands beside the sidebar at one place, in Live and in the list", async ({ page }) => {
+  await openTree(page)
+  const left = async (part: string) => {
+    const row = page.locator(`[data-vxs-part="${part}"] [data-vxs-part="tree-row"]`).first()
+    await row.hover()
+    await row.locator("[aria-haspopup]").click()
+    const menu = page.locator('[data-vxs-sidebar-menu="row"]')
+    await expect(menu).toBeVisible()
+    const at = await menu.evaluate((element: HTMLElement) => element.offsetParent!.getBoundingClientRect().left)
+    await page.keyboard.press("Escape")
+    await expect(menu).toHaveCount(0)
+    return at
+  }
+  expect(await left("live")).toBe(await left("tree-host"))
+})
+
+test("the status legend opens beside its row, and only moves up as far as it has to", async ({ page }) => {
+  await openTree(page)
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.locator('[data-vxs-part="tree-host-head"]').first().hover()
+  await page.locator('[data-component="vxs-tree-view"]').first().click()
+  await page.getByRole("menuitem", { name: "Status legend" }).click()
+  const legend = page.locator('[data-vxs-sidebar-menu="legend"]')
+  await expect(legend).toBeVisible()
+  const box = () => legend.evaluate((element: HTMLElement) => element.offsetParent!.getBoundingClientRect().bottom)
+  await expect.poll(box).toBe(886)
+})
+
 test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", async ({ page }) => {
   await openTree(page)
   const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
