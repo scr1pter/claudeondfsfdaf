@@ -1,0 +1,186 @@
+// The Editor and the agent launcher, opened from a new session that was not sent yet: which server gets the session they
+// make, and what was typed. Two servers, in both directions. `build-box.test` is a second server answered here and never
+// reached; the desktop's agents are a stand-in.
+// Run: bunx playwright test e2e/signature/draft-launch.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
+import scenario, { type FakeRuns } from "../tools/signature-scenarios/workflow-runs"
+import { instructAgent, openLauncher } from "../utils/app"
+import { seedSignature } from "./flag"
+
+// https: the app's security policy allows plain http to this computer only.
+const servers = { box: "https://build-box.test", here: "http://127.0.0.1:4096" }
+type Server = keyof typeof servers
+const directory = projects[0]!.directory
+const words = "Explain the release script"
+
+/** `selected`: the server chosen in the app. `at`: the server of the draft, or of the session, on screen. */
+async function open(
+  page: Page,
+  input: { selected: Server; at: Server; on: boolean; session?: boolean; model?: string },
+) {
+  const runs = scenario({ runs: "none" })
+  const setup = { ...runs, mock: { ...runs.mock, ...(input.model ? { directoryConfig: { model: input.model } } : {}) } }
+  const made: Server[] = []
+  const session = (id: string, title: string) => ({
+    id,
+    slug: id,
+    projectID: "proj_vector",
+    directory,
+    title,
+    version: "dev",
+    time: { created: Date.now(), updated: Date.now() },
+  })
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(`${servers.box}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+    const answers: Record<string, unknown> = {
+      "/global/health": { healthy: true, version: "2.0.0" },
+      "/project": [{ id: "proj_vector", worktree: directory, vcs: "git", time: { created: 1, updated: 1 } }],
+      "/path": { state: directory, config: directory, worktree: directory, directory, home: "/Users/you" },
+      "/session": [],
+      "/session/status": {},
+      "/global/config": {},
+      "/config": {},
+      "/provider/auth": {},
+      "/mcp": {},
+      "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
+      "/provider": setup.mock.provider,
+    }
+    return route.fulfill({ json: answers[path] ?? [], headers })
+  })
+  for (const [name, url] of Object.entries(servers) as [Server, string][]) {
+    await page.route(`${url}/session{,?*}`, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      made.push(name)
+      return route.fulfill({ json: session("ses_made", "New session"), headers })
+    })
+    // Each server knows only the session that was made on it.
+    await page.route(`${url}/session/ses_made{,?*}`, (route) =>
+      made.includes(name)
+        ? route.fulfill({ json: session("ses_made", "New session"), headers })
+        : route.fulfill({ status: 404, json: { name: "NotFoundError", data: { message: "No session" } }, headers }),
+    )
+    await page.route(`${url}/session/ses_open{,?*}`, (route) =>
+      name === input.at
+        ? route.fulfill({ json: session("ses_open", "Sign the nightly build"), headers })
+        : route.fulfill({ status: 404, json: { name: "NotFoundError", data: { message: "No session" } }, headers }),
+    )
+  }
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: object }
+  await seedSignature(page, {
+    on: input.on,
+    storage: {
+      ...setup.storage,
+      ...(input.selected === "box" ? { "vector.settings.dat:defaultServerUrl": servers.box } : {}),
+      "vector.global.dat:server": JSON.stringify({
+        ...saved,
+        list: [servers.box],
+        projects: { ...saved.projects, [servers.box]: [{ worktree: directory, expanded: true }] },
+      }),
+      "vector.window.browser.dat:tabs": JSON.stringify([
+        { type: "draft", draftID: "typed", server: servers[input.at], directory },
+      ]),
+    },
+  })
+  await page.goto(
+    input.session ? `/server/${base64Encode(servers[input.at])}/session/ses_open` : "/new-session?draftId=typed",
+  )
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(box(page)).toBeVisible()
+  return made
+}
+
+const box = (page: Page) => page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+const mode = (page: Page) => page.locator('[data-vxs-part="mode-switch"], [data-vector-mode-switch]').first()
+const launched = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { workflowRuns: FakeRuns }).workflowRuns
+      .calls()
+      .filter((call) => call.method === "workspace.create")
+      .map((call) => (call.input as { parentSessionId?: string }).parentSessionId),
+  )
+const launch = async (page: Page) => {
+  const launcher = await openLauncher(page)
+  await instructAgent(launcher, "Fix the footer links")
+  await launcher.getByRole("button", { name: /^Launch/ }).click()
+  return launcher
+}
+
+for (const on of [true, false]) {
+  const design = on ? "in the new design" : "with the switch off"
+
+  for (const [selected, at] of [
+    ["here", "here"],
+    ["here", "box"],
+    ["box", "here"],
+  ] as const) {
+    const where = `${selected === "here" ? "this computer" : "another server"} selected, a draft of ${at === "here" ? "this computer" : "another server"}`
+
+    test(`${design}, ${where}: the Editor opens on the draft's server and keeps the words`, async ({ page }) => {
+      const made = await open(page, { selected, at, on })
+      await box(page).click()
+      await page.keyboard.type(words)
+      await mode(page).getByRole("button", { name: "Editor" }).click()
+      await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(servers[at])}/session/ses_made`))
+      expect(made).toEqual([at])
+      await expect(box(page)).toHaveText(words)
+      // Saved in the session's own box: a restart finds them, and the draft has left nothing behind.
+      await page.reload()
+      await expect(box(page)).toHaveText(words, { timeout: 30_000 })
+    })
+  }
+
+  test(`${design}, an agent launched from a draft keeps its words`, async ({ page }) => {
+    const made = await open(page, { selected: "here", at: "here", on })
+    await box(page).click()
+    await page.keyboard.type(words)
+    await launch(page)
+    await expect.poll(() => launched(page)).toEqual(["ses_made"])
+    expect(made).toEqual(["here"])
+    await page.goto(`/server/${base64Encode(servers.here)}/session/ses_made`)
+    await expect(box(page)).toHaveText(words, { timeout: 30_000 })
+  })
+
+  test(`${design}, an agent is not started for another server's draft, and the draft keeps its words`, async ({
+    page,
+  }) => {
+    const made = await open(page, { selected: "here", at: "box", on })
+    await box(page).click()
+    await page.keyboard.type(words)
+    const launcher = await launch(page)
+    await expect(launcher).toContainText("this session is on build-box.test")
+    await page.keyboard.press("Escape")
+    await expect(launcher).toHaveCount(0)
+    await expect(box(page)).toHaveText(words)
+    expect(made).toEqual([])
+    expect(await launched(page)).toEqual([])
+  })
+
+  test(`${design}, an agent starts for this computer's session with another server selected`, async ({ page }) => {
+    const made = await open(page, { selected: "box", at: "here", on, session: true })
+    await launch(page)
+    await expect.poll(() => launched(page)).toEqual(["ses_open"])
+    expect(made).toEqual([])
+  })
+}
+
+test("a draft's model goes with it into the session the Editor makes", async ({ page }) => {
+  // The repository's settings name a model, which a session without a choice of its own takes.
+  await open(page, { selected: "here", at: "here", on: true, model: "vector-plan/claude-haiku-5-5" })
+  const chip = page.locator('[data-chip="model"]').filter({ visible: true }).first()
+  await expect(chip).toHaveText(/Haiku 5\.5/)
+  await chip.click()
+  const models = page.getByRole("dialog", { name: "Choose model" })
+  await models.getByRole("textbox", { name: "Search models" }).fill("Sonnet 5.5")
+  await models.getByRole("button", { name: /^Claude Sonnet 5\.5/ }).click()
+  await expect(chip).toHaveText(/Sonnet 5\.5/)
+  await mode(page).getByRole("button", { name: "Editor" }).click()
+  await expect(page).toHaveURL(/ses_made/)
+  // The box beside the Editor is narrow: its model shows as a mark, with the name in its accessible name.
+  await expect(page.locator('[data-chip="model"]:visible').first()).toHaveAccessibleName(/Sonnet 5\.5/)
+})

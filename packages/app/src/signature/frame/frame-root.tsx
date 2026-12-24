@@ -59,7 +59,8 @@ export function useSignatureCommands() {
 }
 
 /** The message box, or the page of Settings, which has none. */
-const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]'
+const SETTINGS = '[data-vxs-settings="content"]'
+const FALLBACK = `[data-component="prompt-input"], ${SETTINGS}`
 
 /**
  * Nowhere the keyboard goes back to: today's dialogs, those of the new design, where a question is an alertdialog, and
@@ -86,17 +87,18 @@ function useDialogFocus() {
       : event.target
     if (place && !place.closest(PASSING)) focus.last = place
   })
-  const free = () => document.activeElement === document.body
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
-  const restore = (looks: number, wait: number) => {
+  // What was said yes to can still be saved, which disables the control that asked, or takes it away in the end. The
+  // page of Settings has the keyboard meanwhile (`resting`) and hands it on, unless the person has gone elsewhere.
+  const restore = (last: HTMLElement | undefined, looks: number, wait: number, resting?: Element) => {
     focus.timer = setTimeout(() => {
-      const last = focus.last?.isConnected ? focus.last : undefined
-      if (free()) last?.focus({ preventScroll: true })
-      // What was said yes to can still be saved, which disables the control that asked: the keyboard waits for it.
-      const saving = last?.matches(":disabled")
-      if (free() && !saving) document.querySelector<HTMLElement>(FALLBACK)?.focus({ preventScroll: true })
-      if (looks > 1) return restore(looks - 1, 50)
-      if (last && saving) giveFocusBack(last)
+      const free = () => document.activeElement === document.body || document.activeElement === resting
+      if (free() && last?.isConnected) last.focus({ preventScroll: true })
+      const fallback = document.activeElement === document.body && document.querySelector<HTMLElement>(FALLBACK)
+      if (fallback) fallback.focus({ preventScroll: true })
+      const rests = fallback && fallback.matches(SETTINGS) ? fallback : resting
+      if (looks > 1) return restore(last, looks - 1, 50, rests)
+      if (rests && last?.matches(":disabled")) giveFocusBack(last, rests)
     }, wait)
   }
   createEffect(
@@ -104,7 +106,7 @@ function useDialogFocus() {
       () => !!dialog.active,
       (open, before) => {
         clearTimeout(focus.timer)
-        if (!open && before) restore(10, 0)
+        if (!open && before) restore(focus.last, 10, 0)
       },
     ),
   )

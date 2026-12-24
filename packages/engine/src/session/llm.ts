@@ -521,7 +521,12 @@ const live: Layer.Layer<
           const held = Stream.unwrap(
             Effect.gen(function* () {
               if (line)
-                yield* slots.take({ origin: line.origin, permits: line.permits, priority: Provider.priorityOf(laned) })
+                yield* slots.take({
+                  origin: line.origin,
+                  permits: line.permits,
+                  priority: Provider.priorityOf(laned),
+                  waits: Provider.waitsOf(laned),
+                })
               // The native request is deferred. Its actual consumption can
               // follow a line/permit wait after the pure request lowerer ran.
               yield* ordinary(input.sessionID)

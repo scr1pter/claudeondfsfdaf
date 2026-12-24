@@ -140,6 +140,10 @@ type ChangeMode = "git" | "branch" | "turn"
 type VcsMode = "git" | "branch"
 
 const MIN_REVIEW_PANEL_WIDTH = 240
+// What a panel that opens at its board's width leaves the chat, while a panel this wide still fits beside it. A person
+// can drag the chat narrower.
+const MIN_OPENING_CHAT_WIDTH = 360
+const MIN_OPENING_PANEL_WIDTH = 440
 
 const sessionViewState = () => ({
   messageId: undefined as string | undefined,
@@ -153,7 +157,13 @@ function isCurrentSessionNotFoundError(error: unknown, sessionID: string | undef
 }
 
 async function runPromptRollbackMutation<T, R>(input: {
-  capturePrompt: () => { current: () => T[]; set: (value: T[]) => void; reset: () => void }
+  capturePrompt: () => {
+    current: () => T[]
+    set: (value: T[]) => void
+    reset: () => void
+    terminal: () => boolean
+    setShell: (shell: boolean) => void
+  }
   optimistic: (prompt: { set: (value: T[]) => void; reset: () => void }) => void
   request: () => Promise<R>
   complete: (result: R) => void
@@ -162,7 +172,12 @@ async function runPromptRollbackMutation<T, R>(input: {
 }) {
   const prompt = input.capturePrompt()
   const previous = prompt.current().slice()
-  batch(() => input.optimistic(prompt))
+  const terminal = prompt.terminal()
+  batch(() => {
+    input.optimistic(prompt)
+    // What comes back into the box is a message, also where a terminal command stood.
+    prompt.setShell(false)
+  })
   await input
     .request()
     .then(input.complete)
@@ -170,6 +185,7 @@ async function runPromptRollbackMutation<T, R>(input: {
       batch(() => {
         input.rollback()
         prompt.set(previous)
+        prompt.setShell(terminal)
       })
       input.fail(error)
     })
@@ -632,7 +648,7 @@ export default function Page() {
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
     // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
     if (desktopReviewOpen() && openingWidth() !== undefined)
-      return `max(280px, calc(100% - ${openingWidth()}px${less}))`
+      return `max(280px, min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less})), calc(100% - ${openingWidth()}px${less}))`
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.
