@@ -116,7 +116,8 @@ async function open(
       "/local/egress/summary": counters,
       "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
-      "/provider": said.files ? setup.mock.provider : { all: [], connected: [], default: {} },
+      // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time.
+      "/provider": setup.mock.provider,
     }
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
   })
