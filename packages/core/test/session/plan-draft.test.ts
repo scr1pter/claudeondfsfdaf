@@ -108,6 +108,19 @@ describe("a plan read while it is written", () => {
     })
   })
 
+  test("a call that never ends is read no further than a plan can go", () => {
+    const step = '{"title":"s"},'
+    const read = PlanDraft.reader(inside)
+    const seen = [...('{"title":"A","steps":[' + step.repeat(200))].flatMap((char) => read(char) ?? [])
+    expect(seen).toHaveLength(1 + SessionPlan.LIMITS.steps)
+
+    const long = PlanDraft.reader(inside)
+    expect(long('{"title":"A","goal":"')).toBeDefined()
+    expect(long("x".repeat(100_000))).toBeUndefined()
+    // What comes after the part that was not read is not joined to what came before it.
+    expect(long('","steps":[{"title":"B"}]}')).toBeUndefined()
+  })
+
   test("more than the limits is cut to them, so the app can read it", () => {
     const seen = PlanDraft.reader(inside)(
       JSON.stringify({ title: "t".repeat(500), steps: Array.from({ length: 30 }, () => ({ title: "s" })) }),

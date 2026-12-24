@@ -735,12 +735,15 @@ const layer = Layer.effect(
             yield* finishReasoning(value.id)
             return
 
-          case "tool-input-start":
+          case "tool-input-start": {
             if (ctx.assistantMessage.summary) {
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
-            yield* ensureToolCall(value)
+            const started = yield* ensureToolCall(value)
+            // A stream that is tried again can name its call as the one that broke off did.
+            started.call.draft = undefined
             return
+          }
 
           case "tool-input-delta": {
             const written = yield* ensureToolCall(value)

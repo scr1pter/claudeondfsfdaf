@@ -151,20 +151,30 @@ test("only a real change is a change", () => {
 
 describe("the plan that is being written", () => {
   const call = (id: string, status: string) => ({ id, type: "tool", tool: "plan_write", state: { status } })
-  const read = (parts: Record<string, ReturnType<typeof call>[]>, drafts: Record<string, string> = {}) =>
-    writing([{ id: "old" }, { id: "ask" }, { id: "a" }, { id: "b" }], (id) => parts[id] ?? [], drafts, "ask")
+  const said = (id: string) => ({ id, role: "user", time: { created: 0 } })
+  const wrote = (id: string, completed?: number) => ({ id, role: "assistant", time: { created: 0, completed } })
+  const drafts = { "1": "one\ntwo\n" }
 
-  test("is the newest unfinished call after the request, with its newest line", () => {
-    expect(read({ a: [call("1", "pending")] }, { "1": "one\ntwo\n" })).toEqual({ id: "1", line: "two" })
-    expect(read({ a: [call("1", "error")], b: [call("2", "running")] }, { "1": "one\n" })).toEqual({
+  test("is the newest unfinished call, with its newest line", () => {
+    const list = [said("ask"), wrote("a", 1), wrote("b")]
+    expect(writing(list, (id) => (id === "b" ? [call("1", "pending")] : []), drafts)).toEqual({ id: "1", line: "two" })
+    expect(writing(list, (id) => (id === "b" ? [call("1", "pending"), call("2", "running")] : []), drafts)).toEqual({
       id: "2",
       line: undefined,
     })
   })
 
-  test("is not a call that ended, nor one from before the request", () => {
-    expect(read({ a: [call("1", "completed")] }, { "1": "one\n" })).toBeUndefined()
-    expect(read({ a: [call("1", "pending")], b: [call("2", "error")] }, { "1": "one\n" })).toBeUndefined()
-    expect(read({ old: [call("1", "pending")] }, { "1": "one\n" })).toBeUndefined()
+  test("goes on when the person sends another request meanwhile", () => {
+    expect(
+      writing([said("ask"), wrote("a"), said("more")], (id) => (id === "a" ? [call("1", "pending")] : []), drafts),
+    ).toEqual({ id: "1", line: "two" })
+  })
+
+  test("is not a call that ended, nor one an earlier message left behind", () => {
+    const only = (status: string) => (id: string) => (id === "a" ? [call("1", status)] : [])
+    expect(writing([said("ask"), wrote("a")], only("completed"), drafts)).toBeUndefined()
+    expect(writing([said("ask"), wrote("a")], only("error"), drafts)).toBeUndefined()
+    expect(writing([said("ask"), wrote("a", 1)], only("pending"), drafts)).toBeUndefined()
+    expect(writing([wrote("a"), said("ask"), wrote("b")], only("pending"), drafts)).toBeUndefined()
   })
 })

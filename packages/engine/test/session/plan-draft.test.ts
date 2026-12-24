@@ -26,7 +26,7 @@ const call = (name: string, pieces: string[]) => [
   { choices: [{ delta: { role: "assistant" } }] },
   {
     choices: [
-      { delta: { tool_calls: [{ index: 0, id: "call_p", type: "function", function: { name, arguments: "" } }] } },
+      { delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: "" } }] } },
     ],
   },
   ...pieces.map((piece) => ({
@@ -141,29 +141,27 @@ describe("a plan while it is written", () => {
   )
 
   it.instance(
-    "a stream that breaks off and is tried again starts a new draft, and only the whole plan is saved",
+    "a stream that breaks off and is tried again under the same call id starts a new draft",
     () =>
       Effect.gen(function* () {
         const { llm } = yield* project()
-        const chat = yield* (yield* Session.Service).create({ title: "Retry" })
-        const lines = yield* watched(chat.id)
-        // The connection breaks once the first half has arrived.
-        const arrived = async (): Promise<void> => {
-          if (lines.length >= 3) return
-          await Bun.sleep(10)
-          return arrived()
+        for (const at of [text.indexOf("early"), text.indexOf("Fix it") + 2]) {
+          const chat = yield* (yield* Session.Service).create({ title: "Retry" })
+          const lines = yield* watched(chat.id)
+          yield* llm.push(
+            raw({
+              chunks: [
+                ...call("plan_write", pieces(text.slice(0, at), 9)),
+                { error: { message: "Rate limit reached", type: "rate_limit", code: "rate_limit_exceeded" } },
+              ],
+            }),
+          )
+          const plan = yield* planned(chat.id)
+          expect(plan.title).toBe("A plan")
+          const drafts = parsed(lines)
+          expect(drafts.every((item) => [PLAN.title, "A plan"].includes(item.title ?? ""))).toBe(true)
+          expect(drafts.at(-1)).toMatchObject({ title: "A plan", goal: "The goal", steps: [{}, {}] })
         }
-        yield* llm.push(
-          raw({
-            chunks: call("plan_write", pieces(text.slice(0, text.indexOf("Fix it")), 20)),
-            wait: arrived(),
-            error: new Error("connection lost"),
-          }),
-        )
-        const plan = yield* planned(chat.id)
-        expect(plan.title).toBe("A plan")
-        expect(parsed(lines).map((item) => item.title)).toContain(PLAN.title)
-        expect(parsed(lines).at(-1)).toMatchObject({ title: "A plan", goal: "The goal", steps: [{}, {}] })
       }),
     { git: true },
     60_000,

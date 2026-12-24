@@ -88,13 +88,11 @@ function SessionPlanPane(props: { id: string; directory: string }) {
   // whose last line went missing, in a reload or while the finished call is saved, keeps what was already drawn.
   const call = createMemo(
     () => {
-      const request = view().request
-      if (!drafting() || !request) return undefined
+      if (!drafting()) return undefined
       return writing(
         sync().data.message[props.id] ?? [],
         (id) => sync().data.part[id] ?? [],
         sync().data.part_text_accum_delta,
-        request,
       )
     },
     undefined,

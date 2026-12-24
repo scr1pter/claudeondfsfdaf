@@ -4,7 +4,7 @@ import { Option, Schema } from "effect"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 
 // A model that never stops writing must not make this read for ever.
-const MAX = 1_000_000
+const MAX = 100_000
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
 
@@ -14,9 +14,14 @@ const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
  * `inside` turns a path into the one the saved plan will have, or drops it.
  */
 export function reader(inside: (path: string) => string | undefined) {
-  const at = { text: "", open: "", quoted: false, escaped: false, value: false, last: "" }
+  const at = { text: "", open: "", quoted: false, escaped: false, value: false, last: "", full: false }
   return (piece: string): SessionPlan.Draft | undefined => {
-    if (at.text.length + piece.length > MAX) return undefined
+    if (at.full) return undefined
+    // Past the end it stays stopped: a later, smaller piece would follow a gap.
+    if (at.text.length + piece.length > MAX) {
+      at.full = true
+      return undefined
+    }
     const from = at.text.length
     at.text += piece
     // Where the last finished thing in this piece ends, and what closes the JSON there.
@@ -51,9 +56,12 @@ export function reader(inside: (path: string) => string | undefined) {
       at.last = char
     }
     if (!end) return undefined
-    return Option.getOrUndefined(
+    const draft = Option.getOrUndefined(
       Option.flatMap(decode(at.text.slice(0, end.at) + end.close), (value) => known(value, inside)),
     )
+    // No plan holds more steps, so there is nothing more to show.
+    at.full = draft?.steps.length === SessionPlan.LIMITS.steps
+    return draft
   }
 }
 

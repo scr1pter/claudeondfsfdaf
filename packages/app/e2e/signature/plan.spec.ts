@@ -458,6 +458,52 @@ for (const end of ["stopped", "failed"] as const) {
   })
 }
 
+test("drafting: another message meanwhile leaves the steps where they are", async ({ page }) => {
+  const events: unknown[] = []
+  const directory = { value: "" }
+  await open(page, {
+    state: "drafting",
+    tune: (mock) => {
+      directory.value = mock.directory
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  const steps = pane(page).locator('[data-component="plan-step"]:not([data-look="writing"])')
+  const draft = (count: number) => draftEvent({ title: "Warn early", steps: PLAN.steps.slice(0, count) })
+  events.push(draft(2))
+  await expect(steps).toHaveCount(2)
+  const id = "msg_1001_b"
+  const push = (type: string, properties: Record<string, unknown>) =>
+    events.push({ directory: directory.value, payload: { type, properties: { sessionID: WARN_ID, ...properties } } })
+  push("message.updated", {
+    info: {
+      id,
+      sessionID: WARN_ID,
+      role: "user",
+      agent: "plan",
+      model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+      time: { created: Date.now() },
+    },
+  })
+  push("message.part.updated", {
+    time: Date.now(),
+    part: {
+      id: "prt_msg_1001_b",
+      sessionID: WARN_ID,
+      messageID: id,
+      type: "text",
+      text: "Also cover the phone",
+      metadata: { [KEY]: { op: "request" } },
+    },
+  })
+  // The new request stands in for the goal, which is not written yet.
+  await expect(pane(page)).toContainText("Also cover the phone")
+  await expect(steps).toHaveCount(2)
+  events.push(draft(3))
+  await expect(steps).toHaveCount(3)
+})
+
 test("drafting: the file waits for the plan, and Discard stops the writing first", async ({ page }) => {
   const calls: string[] = []
   page.on("request", (request) => {
