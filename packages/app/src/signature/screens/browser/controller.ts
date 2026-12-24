@@ -7,6 +7,7 @@
 import type { PermissionRequest, QuestionRequest } from "@vectordevai/sdk/v2"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { useLocation } from "@solidjs/router"
 import { batch, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { ImageAttachmentPart } from "@/context/prompt"
@@ -39,6 +40,7 @@ import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browse
 import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOver, surface } from "./control-store"
 import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
+import { otherChat } from "./to-chat"
 import { createDevServers } from "./use-dev-servers"
 
 /** The engine's own words for the question it asks when it hands the page over (engine tool/browser.ts). */
@@ -81,6 +83,7 @@ export function createBrowserController(input: {
   const sync = useSync()
   const permission = usePermission()
   const prompt = usePrompt()
+  const location = useLocation()
   const dialog = useDialog()
   const platform = usePlatform()
   const t = input.ctx.t
@@ -477,6 +480,13 @@ export function createBrowserController(input: {
   )
 
   // ---- The chat ----
+  const chat = () =>
+    otherChat({
+      contextId: input.contextId,
+      sessionKey: input.sessionKey,
+      route: () => location.pathname,
+      failed: () => failed("vxs.browser.send.failed"),
+    })
   const attach = (dataUrl: string, draft = prompt.capture()) => {
     const image: ImageAttachmentPart = {
       type: "image",
@@ -485,7 +495,11 @@ export function createBrowserController(input: {
       mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
       dataUrl,
     }
-    draft.set([...draft.current(), image], draft.cursor())
+    const other = chat()
+    if (!other) return draft.set([...draft.current(), image], draft.cursor())
+    other.attach(image)
+    // The card is in view as it is; the main window may be behind this one.
+    if (surface() === "browser") other.focus()
   }
   const screenshot = () => {
     // The session may change while the picture is made: it belongs to the message it was asked for.
@@ -764,6 +778,7 @@ export function createBrowserController(input: {
     /** Back to the step the screenshots were opened from. */
     leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
     attach,
+    otherChat: chat,
     screenshot: () => void screenshot(),
     cover,
     /** Ends the page this far above its place's lower edge, for a toast to stand there. */

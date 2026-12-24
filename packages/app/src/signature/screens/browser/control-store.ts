@@ -5,6 +5,7 @@
 // view. Each is a second copy of the app, so what is set in one is told to the others over a channel. The main window
 // says nothing until such a copy has said it is there.
 import { createStore } from "solid-js/store"
+import type { ImageAttachmentPart } from "@/context/prompt"
 import type { OpenSources } from "@/features/research/research-model"
 
 /** `beside` the chat, `run` (the page takes the stage) and `inspect` (elements, console, network). */
@@ -34,6 +35,10 @@ export type BrowserAct =
   /** Asked again until it is answered with `linked`. After `until` the asker has opened it elsewhere. */
   | { do: "link"; id: string; url: string; until: number }
   | { do: "linked"; id: string }
+  /** A file for the message, and the keyboard to it, asked again until `handed` (to-chat.ts). */
+  | { do: "attach"; id: string; until: number; to: "card" | "window"; part: ImageAttachmentPart }
+  | { do: "write"; id: string; until: number; to: "card" | "window" }
+  | { do: "handed"; id: string }
 
 type Start = { at: number; open: boolean }
 type Snapshot = {

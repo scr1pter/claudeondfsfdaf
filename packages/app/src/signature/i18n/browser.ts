@@ -127,6 +127,7 @@ export const browser = {
   "vxs.browser.crashed.detail": "Reload it to go on.",
   "vxs.browser.popupBlocked": "Couldn’t open your browser",
   "vxs.browser.popupBlocked.detail": "Allow pop-ups and try again.",
+  "vxs.browser.send.failed": "Couldn’t reach the chat. Try again.",
   "vxs.browser.shot.failed": "Couldn’t take a screenshot",
   "vxs.browser.steps": "Steps",
   "vxs.browser.steps.resize": "Resize the steps drawer",

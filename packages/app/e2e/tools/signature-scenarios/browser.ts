@@ -6,6 +6,7 @@
 // everything else, as the native view does. The pages and the pictures are the board's own drawings. No real site is
 // ever opened: the dev server on :4321 is answered here too.
 
+import { PreviewReport } from "@vectordevai/core/preview-report"
 import type { Page, Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { stagePage } from "./browser-page"
@@ -34,6 +35,14 @@ export type BrowserOptions = ScenarioOptions & {
   /** The turn edited a file, so its reply ends with the edited-files card. */
   edited?: boolean
 }
+/** Errors of the page in front, as the desktop tells them. */
+export const PAGE_ERRORS: PreviewReport.Issue[] = [
+  { id: "issue_1", kind: "console", message: "TypeError: total is undefined", at: 1_766_500_000_000, count: 1 },
+  { id: "issue_2", kind: "request", method: "GET", url: `${CODIUM}/plans`, status: 500, at: 1_766_500_001_000, count: 2 },
+]
+/** What a page said, fenced as the desktop fences it. */
+export const pageReport = (kind: PreviewReport.Kind, said: string) =>
+  PreviewReport.text(kind, `<untrusted_web_page nonce="0a1b">\n${said}\n</untrusted_web_page nonce="0a1b">`)
 export type FakeTab = { id: string; url: string; title: string; private?: boolean }
 
 /** What the panel sends the desktop, as far as the stand-in reads it. */
@@ -253,7 +262,7 @@ const openTabs = (state: BrowserState, both: boolean): FakeTab[] => {
 // ---- The desktop ----
 
 /** Runs in the page before the app: `window.api`'s browser half, over an element that stands in for the native view. */
-function fakeDesktop(seed: { parts: boolean; card: boolean; back: boolean; redirects: string; landed: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
+function fakeDesktop(seed: { report: string; parts: boolean; card: boolean; back: boolean; redirects: string; landed: string; context: string; tabs: FakeTab[]; active: string; pages: Record<string, string> }) {
   type Listener<T> = (event: T) => void
   const pageListeners = new Set<Listener<unknown>>()
   const activityListeners = new Set<Listener<unknown>>()
@@ -410,9 +419,18 @@ function fakeDesktop(seed: { parts: boolean; card: boolean; back: boolean; redir
       },
     },
   }
+  const inspectListeners = new Set<Listener<unknown>>()
+  const inspectState = { issues: [] as unknown[] }
+  const tellInspect = (event: object) =>
+    inspectListeners.forEach((listener) => listener({ contextId: seed.context, ...event }))
   Object.assign(window, {
     __browser: {
       sent,
+      /** What the desktop says of the element being picked, or of the page's errors. */
+      inspect: (event: { type: string; issues?: unknown[] }) => {
+        if (event.issues) inspectState.issues = event.issues
+        tellInspect(event)
+      },
       /** Vector's own command: it reaches the desktop without going through the panel. */
       agent: (input: FakeCommand) => act(input, true),
       /** Another session's Vector at work in a browser of its own: every window hears of it. */
@@ -458,6 +476,21 @@ function fakeDesktop(seed: { parts: boolean; card: boolean; back: boolean; redir
               : "",
           tabs: input.command === "setVisible" ? undefined : now.tabs.map((item) => ({ ...item, active: item.id === now.active, loading: false })),
         }
+      },
+      previewInspect: async (input: { command: string; ids?: string[] }) => {
+        sent.push({ ...input, command: `inspect.${input.command}` })
+        if (input.command === "issues") tellInspect({ type: "issues", issues: inspectState.issues })
+        if (input.command === "stopPick") tellInspect({ type: "stopped", reason: "user" })
+        if (input.command === "clearIssues") {
+          inspectState.issues = []
+          tellInspect({ type: "issues", issues: [] })
+        }
+        if (input.command === "report") return { ok: true, text: seed.report }
+        return { ok: true }
+      },
+      onPreviewInspect: (listener: Listener<unknown>) => {
+        inspectListeners.add(listener)
+        return () => inspectListeners.delete(listener)
       },
       onBrowserAgentPageEvent: (listener: Listener<unknown>) => {
         pageListeners.add(listener)
@@ -568,6 +601,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       await page.addInitScript(fakeDesktop, {
         card: options.chatCard === true,
         parts: options.desktopParts !== false,
+        report: pageReport("errors", PreviewReport.errors(CODIUM, PAGE_ERRORS)),
         back: !options.stage,
         redirects: REDIRECTS,
         landed: LANDED,
