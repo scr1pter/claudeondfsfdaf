@@ -41,10 +41,18 @@ for (const name of ["Dismiss", "Stop them too"]) {
   })
 }
 
-test("Show tasks on the Stop notice gives the keyboard to the Tasks pane", async ({ page }) => {
-  const notice = await stopped(page)
-  await notice.getByRole("button", { name: "Show tasks", exact: true }).focus()
-  await page.keyboard.press("Enter")
-  await expect(notice).toHaveCount(0)
-  await expect.poll(() => page.evaluate(() => document.activeElement?.closest("#vector-bg-tasks") !== null)).toBe(true)
-})
+for (const reducedMotion of ["no-preference", "reduce"] as const)
+  test(`Show tasks on the Stop notice gives the keyboard to the Tasks pane (motion: ${reducedMotion})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion })
+    const notice = await stopped(page)
+    // From the message box, as a person comes: the notice would give the keyboard back to it.
+    await composer(page).focus()
+    await notice.getByRole("button", { name: "Show tasks", exact: true }).focus()
+    await page.keyboard.press("Enter")
+    await expect(notice).toHaveCount(0)
+    await expect
+      .poll(() => page.evaluate(() => document.activeElement?.closest("#vector-bg-tasks") !== null))
+      .toBe(true)
+  })
