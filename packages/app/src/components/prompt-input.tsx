@@ -25,6 +25,7 @@ import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { codeReviewOffered } from "./settings-v2/code-review-model"
 import { useComments } from "@/context/comments"
+import { useTabs } from "@/context/tabs"
 import { Button } from "@vectordevai/ui/button"
 import { DockShellForm, DockTray } from "@vectordevai/ui/dock-surface"
 import { Icon } from "@vectordevai/ui/icon"
@@ -76,7 +77,6 @@ import {
 import {
   createPromptSubmit,
   isCommand,
-  leftTerminals,
   pastedIn,
   queues,
   rememberPaste,
@@ -1524,6 +1524,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const [search] = useSearchParams<{ draftId?: string }>()
+  const openTabs = useTabs()
   /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
   const cloudPlace: CloudPlace = {
     shown: () => cloudComputer.shown() && !localMode.guest(),
@@ -1568,6 +1569,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!draft || (!left && cloudPlace.chosen() && !planRead())) return
     untrack(() => {
       setCloudWaits(undefined)
+      if (left && !openTabs.store.some((tab) => tab.type === "draft" && tab.draftID === draft)) return
       if (left)
         return void showToast({
           title: language.t("prompt.toast.promptSendFailed.title"),
@@ -2312,17 +2314,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setScope: setResearchScope,
     cloud: cloudPlace.chosen,
   }
-  // Signature: each session's box keeps being a terminal or a message box. This composer can stay while the page goes
-  // from one to another; it comes after the submission, whose hand-over still asks what the box was.
-  createEffect<object | undefined>((before) => {
-    if (!signature()) return undefined
+  // Each box keeps being a terminal or a message box, also over a restart. This composer can stay while the page goes from
+  // one to another; it comes after the submission, whose hand-over still asks what the box was.
+  const adopted: { box?: object } = {}
+  createEffect(() => {
+    if (!prompt.ready()) return
     const box = prompt.capture()
-    const terminal = leftTerminals.delete(box)
-    if (terminal || (before && before !== box)) setStore("mode", terminal ? "shell" : "normal")
-    onCleanup(() => {
-      if (store.mode === "shell" && box.dirty()) leftTerminals.add(box)
-    })
-    return box
+    const shell = store.mode === "shell"
+    const dirty = box.dirty()
+    if (adopted.box !== box) {
+      const terminal = untrack(box.shell)
+      const first = !adopted.box
+      adopted.box = box
+      if (terminal || !first) setStore("mode", terminal ? "shell" : "normal")
+      return
+    }
+    box.setShell(shell && dirty)
   })
   const composerGone = { value: false }
   onCleanup(() => {

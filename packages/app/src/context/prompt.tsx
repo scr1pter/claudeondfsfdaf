@@ -165,15 +165,7 @@ function isCommentItem(item: ContextItem | (ContextItem & { key: string })) {
   return item.type === "file" && !!item.comment?.trim()
 }
 
-function createPromptActions(
-  setStore: SetStoreFunction<{
-    prompt: Prompt
-    cursor?: number
-    context: {
-      items: (ContextItem & { key: string })[]
-    }
-  }>,
-) {
+function createPromptActions(setStore: SetStoreFunction<PromptStore>) {
   return {
     set(prompt: Prompt, cursorPosition?: number) {
       const next = clonePrompt(prompt)
@@ -186,6 +178,7 @@ function createPromptActions(
       batch(() => {
         setStore("prompt", clonePrompt(DEFAULT_PROMPT))
         setStore("cursor", 0)
+        setStore("shell", undefined)
       })
     },
   }
@@ -199,6 +192,8 @@ type PromptSession = ReturnType<typeof createPromptSession>
 type PromptStore = {
   prompt: Prompt
   cursor?: number
+  /** The words are a command for the terminal: kept with them, so they never come back as a message to a model. */
+  shell?: true
   context: {
     items: (ContextItem & { key: string })[]
   }
@@ -294,6 +289,8 @@ function createPromptStateValue(store: PromptStore, setStore: SetStoreFunction<P
         ])
       },
     },
+    shell: () => !!store.shell && value.dirty(),
+    setShell: (shell: boolean) => setStore("shell", shell ? true : undefined),
     set: actions.set,
     reset: actions.reset,
     capture: () => value,

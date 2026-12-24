@@ -110,6 +110,8 @@ const prompt = {
   current: () => promptValue,
   cursor: () => 0,
   dirty: () => true,
+  shell: () => false,
+  setShell: () => undefined,
   reset: () => {
     promptResetCount++
   },
