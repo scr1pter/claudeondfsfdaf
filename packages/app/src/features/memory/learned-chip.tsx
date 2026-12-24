@@ -123,6 +123,7 @@ export function createLearned(message: Accessor<AssistantMessage>) {
   const [done, setDone] = createSignal<Record<string, Done>>({})
   const [erasing, setErasing] = createSignal<"confirm" | "busy">()
   const [notice, setNotice] = createSignal("")
+  const [failed, setFailed] = createSignal(false)
 
   // A request's learning is filed under the request; a plan card's under the reply that showed it, one of the turn's.
   const replies = createMemo(() =>
@@ -130,10 +131,8 @@ export function createLearned(message: Accessor<AssistantMessage>) {
       item.role === "assistant" && item.parentID === message().parentID ? [item.id] : [],
     ),
   )
-  // The same ids are no news: every new message asks again, and an entry read anew is drawn anew under the pointer.
-  const ids = createMemo(() => learnedFrom(message().sessionID, [message().parentID, ...replies()]), [], {
-    equals: (before, after) => before.length === after.length && before.every((id, index) => id === after[index]),
-  })
+  // New with every message, so the entries are read again: one may have been answered, erased or missed since.
+  const ids = createMemo(() => learnedFrom(message().sessionID, [message().parentID, ...replies()]))
   const typed = createMemo(() => new Set(learnedFrom(message().sessionID, [message().parentID])))
 
   const [entries] = createResource(
@@ -189,6 +188,7 @@ export function createLearned(message: Accessor<AssistantMessage>) {
       .then((result) => result.data ?? 0)
       .catch(() => undefined)
     setErasing(undefined)
+    setFailed(count === undefined)
     setNotice(
       count === undefined
         ? "Vector could not erase what it learned. Try again in a moment."
@@ -197,7 +197,7 @@ export function createLearned(message: Accessor<AssistantMessage>) {
     if (count !== undefined) setVersion((value) => value + 1)
   }
 
-  return { items, typed, label, done, act, erase, erasing, setErasing, notice }
+  return { items, typed, label, done, act, erase, erasing, setErasing, notice, failed }
 }
 
 function Actions(props: {

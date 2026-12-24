@@ -18,7 +18,7 @@ import { useProviders } from "@/hooks/use-providers"
 import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { typographic } from "./format"
-import { Action, Caption, Confirm, Gate, Tag } from "./parts"
+import { Action, Caption, Confirm, Gate, Tag, Unseen } from "./parts"
 
 type Size = Exclude<WorkflowTier, "chat"> | "all"
 const MODE_NOTE = {
@@ -89,7 +89,10 @@ export default function InsightsTab() {
       <SettingsRow
         title={t("vxs.brain.insights.mode")}
         description={
-          <span title={typographic(`${WORKFLOW.intro} ${WORKFLOW.privacy}`)}>{t(MODE_NOTE[now().mode])}</span>
+          <span title={typographic(`${WORKFLOW.intro} ${WORKFLOW.privacy}`)}>
+            {t(MODE_NOTE[now().mode])}
+            <Unseen>{typographic(`${WORKFLOW.intro} ${WORKFLOW.privacy}`)}</Unseen>
+          </span>
         }
       >
         <SettingsSegmented
@@ -111,6 +114,7 @@ export default function InsightsTab() {
                   ? "vxs.brain.insights.explore.on"
                   : "vxs.brain.insights.explore.off",
             )}
+            <Unseen>{typographic(WORKFLOW.explore)}</Unseen>
           </span>
         }
       >
@@ -275,6 +279,7 @@ export default function InsightsTab() {
                             {item.passRate === undefined || item.signal <= 0
                               ? t("vxs.brain.insights.none")
                               : `${Math.round(item.passRate * 100)}%`}
+                            <Unseen>{passRate(item)}</Unseen>
                           </span>
                           <span role="cell">{Math.round(item.signal)}</span>
                           <span role="cell" data-codium={cost(item) === "Codium" ? "" : undefined}>

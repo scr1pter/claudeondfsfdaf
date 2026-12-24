@@ -1,9 +1,9 @@
 // Documents: what the user added and what Vector read of the repository's own docs, what of it needs a look, the
 // helpers that ask a model, the research kept here, and the local model that searches by meaning.
-import type { MemoryDocument } from "@vectordevai/sdk/v2/client"
+import type { MemoryDocument, VectorClient } from "@vectordevai/sdk/v2/client"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsMenuItem, VxsMenuSeparator } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import {
   addedLabel,
   approvable,
@@ -39,15 +39,17 @@ import { useBrain } from "./brain"
 import { DocumentPage } from "./document"
 import { typographic } from "./format"
 import { Helpers } from "./helpers"
-import { Action, Caption, Confirm, Diamond, Gate, Glyph, More, Tag } from "./parts"
-import { createOnce, useHandOver, usePolling } from "./read"
+import { Action, Caption, Confirm, Diamond, Gate, Glyph, More, Tag, Unseen } from "./parts"
+import { createOnce, keepFocus, lost, useHandOver, usePolling } from "./read"
 import { Research } from "./research"
 import { SearchModel } from "./search-model"
 
 /** Held parts and suggestions the engine lists at most (REVIEW in its brain/knowledge.ts). */
 const LISTED = 200
 
-type Note = { id: number; text: string; file?: File }
+/** The engine and repository something was given to: what was dropped goes there, whatever is open by then. */
+type Place = { client: VectorClient; builtin: boolean }
+type Note = { id: number; text: string; again?: { file: File; place: Place } }
 
 export default function DocumentsTab() {
   const [open, setOpen] = createSignal<{ id: string; review: boolean }>()
@@ -80,10 +82,11 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
   const [over, setOver] = createSignal(false)
   const [sending, setSending] = createSignal(0)
   const busy = () => sending() > 0
+  let root: HTMLDivElement | undefined
   const picker: {
     add?: HTMLInputElement
     replace?: HTMLInputElement
-    target?: MemoryDocument
+    target?: { document: MemoryDocument; place: Place }
     next: number
     queue: Promise<unknown>
   } = { next: 0, queue: Promise.resolve() }
@@ -117,6 +120,16 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
       count: (id: string) => documents.filter((document) => document === id).length,
     }
   })
+  // Back from a document that was forgotten or rejected: there is no row to return to, so the heading takes the focus.
+  const back = { due: !!props.from }
+  createEffect(() => {
+    if (!back.due || !list.value) return
+    back.due = false
+    if (shown().some((document) => document.id === props.from)) return
+    setTimeout(() => {
+      if (lost()) root?.querySelector<HTMLElement>('[data-section="vxs.brain.section.documents"] h2')?.focus()
+    })
+  })
   // When the review list cannot be read, the documents themselves still say what they hold.
   const unlisted = () => {
     const failed = looks.state() !== "ready" && looks.state() !== "loading"
@@ -126,17 +139,19 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
   const ready = () => brain.settingsState() === "ready"
 
   const note = (input: Omit<Note, "id">) => setNotes((all) => [{ ...input, id: ++picker.next }, ...all].slice(0, 6))
-  const send = async (file: File, replace = false) => {
+  const here = (): Place | undefined => {
     const client = brain.client()
-    if (!client) return
+    if (!client) return undefined
+    return { client, builtin: !!brain.server.current && ServerConnection.builtin(brain.server.current) }
+  }
+  const send = async (place: Place, file: File, replace = false) => {
     const refused = precheck(file)
     if (refused) return note({ text: refused })
     const path = brain.platform.getPathForFile?.(file) || undefined
-    const builtin = !!brain.server.current && ServerConnection.builtin(brain.server.current)
     const result = await (
-      uploadMode({ builtin, path }) === "path" && path
-        ? client.memory.documents.path({ path, replace }, { throwOnError: false })
-        : client.memory.documents.upload({ file, replace: replace ? "true" : "false" }, { throwOnError: false })
+      uploadMode({ builtin: place.builtin, path }) === "path" && path
+        ? place.client.memory.documents.path({ path, replace }, { throwOnError: false })
+        : place.client.memory.documents.upload({ file, replace: replace ? "true" : "false" }, { throwOnError: false })
     ).catch((cause: unknown) => ({ error: cause, data: undefined }))
     if (result.data) {
       brain.say(typographic(addedLabel(result.data, file.name)))
@@ -146,20 +161,23 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
     const why = refusal(result.error)
     note({
       text: typographic(refusalLabel(why.reason, why.message, file.name)),
-      ...(why.reason === "version" ? { file } : {}),
+      ...(why.reason === "version" ? { again: { file, place } } : {}),
     })
   }
   // One at a time, in the order they were dropped, whatever is dropped while others are on their way.
   const add = (files: readonly File[]) => {
+    const place = here()
+    if (!place) return
     setSending((count) => count + files.length)
     picker.queue = files.reduce<Promise<unknown>>(
-      (before, file) => before.then(() => send(file)).finally(() => setSending((count) => count - 1)),
+      (before, file) => before.then(() => send(place, file)).finally(() => setSending((count) => count - 1)),
       picker.queue,
     )
   }
 
   return (
     <div
+      ref={(element) => (root = element)}
       data-brain="drop"
       data-over={over() ? "" : undefined}
       onDragOver={(event) => {
@@ -217,17 +235,23 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
             event.currentTarget.value = ""
             picker.target = undefined
             // The same name keeps it in the same line of versions.
-            if (file && target) void send(new File([file], target.name, { type: file.type }), true)
+            if (file && target)
+              void send(target.place, new File([file], target.document.name, { type: file.type }), true)
           }}
         />
       </div>
       <SettingsRow
         title={<span title={typographic(REPOSITORY_DOCS)}>{t("vxs.brain.documents.repository")}</span>}
-        description={t(
-          (settings()?.repositoryDocs ?? true)
-            ? "vxs.brain.documents.repository.on"
-            : "vxs.brain.documents.repository.off",
-        )}
+        description={
+          <>
+            {t(
+              (settings()?.repositoryDocs ?? true)
+                ? "vxs.brain.documents.repository.on"
+                : "vxs.brain.documents.repository.off",
+            )}
+            <Unseen>{typographic(REPOSITORY_DOCS)}</Unseen>
+          </>
+        }
       >
         {(row) => (
           <SettingsSwitch
@@ -247,7 +271,12 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
       </SettingsRow>
       <SettingsRow
         title={<span title={KEEP_ORIGINALS}>{t("vxs.brain.documents.copies")}</span>}
-        description={t(settings()?.keepOriginals ? "vxs.brain.documents.copies.on" : "vxs.brain.documents.copies.off")}
+        description={
+          <>
+            {t(settings()?.keepOriginals ? "vxs.brain.documents.copies.on" : "vxs.brain.documents.copies.off")}
+            <Unseen>{KEEP_ORIGINALS}</Unseen>
+          </>
+        }
       >
         {(row) => (
           <SettingsSwitch
@@ -274,13 +303,13 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
           {(item) => (
             <div data-brain="failed" data-spaced="">
               <p>{item.text}</p>
-              <Show when={item.file}>
-                {(file) => (
+              <Show when={item.again}>
+                {(again) => (
                   <Action
                     onClick={() => {
-                      const again = file()
+                      const next = again()
                       setNotes((all) => all.filter((other) => other.id !== item.id))
-                      void send(again, true)
+                      void send(next.place, next.file, true)
                     }}
                   >
                     {t("vxs.brain.documents.version")}
@@ -332,8 +361,9 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
                     returned={props.from === document.id}
                     onOpen={(review) => props.onOpen(document.id, review)}
                     onReplace={() => {
-                      picker.target = document
-                      if (!picker.replace) return
+                      const place = here()
+                      if (!picker.replace || !place) return
+                      picker.target = { document, place }
                       picker.replace.accept = `.${document.name.split(".").pop() ?? ""}`
                       picker.replace.click()
                     }}
@@ -355,7 +385,7 @@ function Documents(props: { from?: string; onOpen: (id: string, review?: boolean
 /** Something held, or a disagreement between documents, code and memory, with what the user can answer. */
 function LookRow(props: { row: ReviewRow; onOpen: (id: string) => void }) {
   const brain = useBrain()
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   let root: HTMLElement | undefined
   useHandOver(() => root)
   return (
@@ -415,9 +445,12 @@ function DocumentRow(props: {
   const brain = useBrain()
   const t = brain.t
   const [forgetting, setForgetting] = createSignal(false)
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   let root: HTMLElement | undefined
   useHandOver(() => root)
+  // Approve goes away while the row stays.
+  const leaving = (element: HTMLButtonElement) =>
+    keepFocus(element, () => root?.querySelector<HTMLElement>('[data-brain="link"]'))
   const act = (action: "approve" | "reject" | "reindex" | "pause" | "resume", done: string) =>
     void once(() =>
       brain.act((client) => client.memory.documents.update({ documentID: props.document.id, action }), done),
@@ -511,10 +544,12 @@ function DocumentRow(props: {
           </VxsMenuItem>
         </More>
         <Show when={approvable(props.document)}>
-          <Action kind="ghost" onClick={() => act("reject", t("vxs.brain.memory.rejected"))}>
+          <Action ref={leaving} kind="ghost" onClick={() => act("reject", t("vxs.brain.memory.rejected"))}>
             {t("vxs.brain.reject")}
           </Action>
-          <Action onClick={() => act("approve", t("vxs.brain.documents.approved"))}>{t("vxs.brain.approve")}</Action>
+          <Action ref={leaving} onClick={() => act("approve", t("vxs.brain.documents.approved"))}>
+            {t("vxs.brain.approve")}
+          </Action>
         </Show>
         <Show when={!approvable(props.document) && props.suggestions > 0}>
           <Action kind="tint" onClick={() => props.onOpen(true)}>

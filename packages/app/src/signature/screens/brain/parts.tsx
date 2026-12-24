@@ -81,6 +81,11 @@ export function Tag(props: ParentProps<{ dot?: "needs" | "ready" | "failed"; acc
   )
 }
 
+/** What a sighted user reads in the tooltip beside it, for a screen reader. Nothing is drawn. */
+export function Unseen(props: ParentProps) {
+  return <span data-brain="hidden"> {props.children}</span>
+}
+
 /** The mark of what waits for the user. The words beside it say so too. */
 export function Diamond() {
   return (
@@ -121,7 +126,10 @@ export function useReturn(box: () => HTMLElement | undefined) {
       if (document.activeElement && document.activeElement !== document.body) return
       const place = places.find(
         (element): element is HTMLElement =>
-          element instanceof HTMLElement && element !== document.body && element.isConnected,
+          element instanceof HTMLElement &&
+          element !== document.body &&
+          element.isConnected &&
+          !element.matches(":disabled"),
       )
       place?.focus()
     }),
@@ -144,7 +152,7 @@ export function Confirm(
   const brain = useBrain()
   let root: HTMLDivElement | undefined
   let cancel: HTMLButtonElement | undefined
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   useReturn(() => root)
   onMount(() => cancel?.focus())
   return (

@@ -225,6 +225,19 @@ export function focusFree(button: Element | null | undefined) {
   )
 }
 
+/**
+ * Whether nothing outside the docks is in use. A question takes the place of the message box, and its focus, but never
+ * the focus of a control elsewhere: the Tasks button after Escape, a row of the sidebar. The transcript itself is no
+ * such control: only reading happens there.
+ */
+function unused() {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || active === document.body || active.isContentEditable) return true
+  return !!active.closest(
+    '[data-component="session-prompt-dock"], [data-vector-session-conversation] .scroll-view__viewport:focus',
+  )
+}
+
 /** The round or square mark in front of an answer. */
 function Mark(props: { multi: boolean; picked: boolean; onClick?: (event: MouseEvent) => void }) {
   return (
@@ -261,8 +274,15 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
       return props.request
     },
     onSubmit: () => props.onSubmit(),
-    focusFirst: () => focusFree(root?.querySelector('[data-slot="question-option"]')),
+    focusFirst: () => {
+      if (unused() && focusFree(root?.querySelector('[data-slot="question-option"]'))) return true
+      // Said once the line stands on the page: a screen reader does not read what a new line came with.
+      requestAnimationFrame(() => setHeard(dock.question()?.question ?? ""))
+      return false
+    },
   })
+  // What a screen reader hears of a question that left the focus where it was.
+  const [heard, setHeard] = createSignal("")
   const store = dock.store
   const textID = createUniqueId()
   const role = () => (dock.multi() ? "checkbox" : "radio")
@@ -282,6 +302,9 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
         aria-label={language.t("vxs.composer.question.title")}
         onKeyDown={dock.nav}
       >
+        <span class="sr-only" role="status">
+          {heard()}
+        </span>
         <div data-slot="head">
           <DiamondGlyph />
           <span data-slot="title">{dock.summary()}</span>

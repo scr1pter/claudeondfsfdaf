@@ -54,7 +54,11 @@ export function createRead<T>(
         })
       })
   })
-  onCleanup(() => turn.last++)
+  onCleanup(() => {
+    turn.last++
+    // Nobody waits for the answer to a question that is gone.
+    setPending(false)
+  })
   return {
     state,
     /** Whether an answer is still on its way. */
@@ -86,13 +90,23 @@ export function usePolling(busy: () => boolean, pending: () => boolean, every: n
   )
 }
 
-/** Lets one change run at a time: a second click while the first is on its way does nothing. */
-export function createOnce() {
+/**
+ * Lets one change run at a time: a second click while the first is on its way does nothing. With `settled`, a change
+ * that worked holds on until what is shown was read again, so the old row cannot send it twice.
+ */
+export function createOnce(settled?: () => Promise<unknown>) {
   const current = { busy: false }
+  const free = () => (current.busy = false)
   return async (run: () => Promise<boolean>) => {
     if (current.busy) return false
     current.busy = true
-    return run().finally(() => (current.busy = false))
+    const done = await run().catch((error: unknown) => {
+      free()
+      throw error
+    })
+    if (done && settled) void settled().finally(free)
+    if (!done || !settled) free()
+    return done
   }
 }
 
@@ -101,9 +115,9 @@ const CONTROL = "button:not(:disabled), input:not(:disabled), a[href]"
 
 /**
  * When a row leaves with the focus in it (approved, rejected, forgotten), the next row takes the focus, then the one
- * before, then the heading over the list, then the tab.
+ * before, then `after` or the heading over the list, then the tab.
  */
-export function useHandOver(row: () => HTMLElement | undefined) {
+export function useHandOver(row: () => HTMLElement | undefined, after?: () => HTMLElement | null | undefined) {
   const last: { element?: HTMLElement } = {}
   onMount(() => (last.element = row()))
   onCleanup(() => {
@@ -113,7 +127,7 @@ export function useHandOver(row: () => HTMLElement | undefined) {
     const list = element.parentElement
     const rows = [...(list?.children ?? [])].filter((item) => item.matches(ROW))
     const at = rows.indexOf(element)
-    const heading = headingOver(list)
+    const heading = after ? after() : headingOver(list)
     const places = [...rows.slice(at + 1), ...rows.slice(0, at).toReversed()]
     // After the rows are drawn again, and after a closed box gave the focus to the tab.
     setTimeout(() => {
@@ -124,6 +138,26 @@ export function useHandOver(row: () => HTMLElement | undefined) {
       place?.focus()
     })
   })
+}
+
+/**
+ * When only this part leaves with the focus in it, such as a button whose work is done, `place` takes the focus. To be
+ * called from the part's `ref`.
+ */
+export function keepFocus(part: HTMLElement, place: () => HTMLElement | null | undefined) {
+  onCleanup(() => {
+    if (!part.isConnected || !part.contains(document.activeElement)) return
+    setTimeout(() => {
+      if (!lost(part)) return
+      place()?.focus()
+    })
+  })
+}
+
+/** Whether nothing the user went to has the focus: nothing at all, a tab's own panel, or what just left. */
+export function lost(part?: HTMLElement) {
+  const active = document.activeElement
+  return !active || active === document.body || active.matches('[role="tabpanel"]') || !!part?.contains(active)
 }
 
 /** The nearest heading before a list, made ready to take the focus. */

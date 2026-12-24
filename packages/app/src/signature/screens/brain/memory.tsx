@@ -38,7 +38,7 @@ import { useBrain, type Brain } from "./brain"
 import { days, memoryGroups, memorySource, shortDate, typographic } from "./format"
 import { EraseRow, LearnAbout, MemoryFile, Transfer } from "./memory-tools"
 import { Action, Caption, Choice, Confirm, Diamond, Editor, Gate, Glyph, More, Tag } from "./parts"
-import { createOnce, useHandOver } from "./read"
+import { createOnce, useHandOver, type Answer } from "./read"
 import { ReviewMemory } from "./review-memory"
 
 export type Scope = "repository" | "personal"
@@ -63,12 +63,17 @@ export default function MemoryTab() {
   })
   const list = brain.read(
     (client) =>
-      client.memory.list(
-        { scope: scope(), filter: "all", ...(search() ? { query: search() } : {}) },
-        { throwOnError: false },
+      asked(
+        search(),
+        client.memory.list(
+          { scope: scope(), filter: "all", ...(search() ? { query: search() } : {}) },
+          { throwOnError: false },
+        ),
       ),
     { question: scope },
   )
+  // Whether what is shown answers the words now in the search field: only then can the page say that there is nothing.
+  const answered = () => list.state() === "ready" && list.value?.asked === search()
   const entries = createMemo(() =>
     (list.value?.entries ?? []).filter((entry) => entry.scope === scope() && entry.kind !== "skill"),
   )
@@ -182,7 +187,9 @@ export default function MemoryTab() {
           <Show
             when={waiting().length > 0}
             fallback={
-              <p data-brain="quiet">{t(search() ? "vxs.brain.memory.none" : "vxs.brain.memory.review.none")}</p>
+              <Show when={answered()}>
+                <p data-brain="quiet">{t(search() ? "vxs.brain.memory.none" : "vxs.brain.memory.review.none")}</p>
+              </Show>
             }
           >
             <div data-brain="list" data-strong="">
@@ -213,7 +220,7 @@ export default function MemoryTab() {
             limit={search() ? undefined : SHOWN.archived}
           />
         </Show>
-        <Show when={nothing() && filter() !== "review"}>
+        <Show when={nothing() && answered() && filter() !== "review"}>
           <p data-brain="quiet" data-first="" role="status">
             {t(
               search()
@@ -245,6 +252,12 @@ export default function MemoryTab() {
       <EraseRow />
     </>
   )
+}
+
+/** A list with the words it was asked for. */
+async function asked<T extends object>(query: string, reading: Promise<Answer<T>>) {
+  const result = await reading
+  return { ...result, data: result.data && { ...result.data, asked: query } }
 }
 
 function AddMemory(props: { scope: Scope }) {
@@ -404,7 +417,7 @@ function more(t: Brain["t"], entry: MemoryEntry) {
 
 function useEntry(entry: () => MemoryEntry) {
   const brain = useBrain()
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   return {
     update: (change: Omit<Parameters<VectorClient["memory"]["update"]>[0], "memoryID">, done: string) =>
       once(() => brain.act((client) => client.memory.update({ ...change, memoryID: entry().id }), done)),

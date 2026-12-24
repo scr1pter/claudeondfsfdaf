@@ -775,6 +775,8 @@ test("an ask nobody can see, as under the Codespace, leaves the focus where it i
   await page.keyboard.type("/codespace")
   await expect(page.getByRole("listbox")).toBeVisible()
   await page.keyboard.press("Enter")
+  // The Codespace keeps the conversation beside the files until it is hidden.
+  await page.getByRole("button", { name: "Hide Vector Agent" }).click()
   await expect(app.editor).not.toBeInViewport()
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
   for (const ask of [commandAsk, fetchAsk]) {

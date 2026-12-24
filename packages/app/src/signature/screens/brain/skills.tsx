@@ -23,7 +23,21 @@ import {
 import { SettingsRow } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { days, shortDate, typographic } from "./format"
-import { Action, Caption, Choice, Confirm, Diamond, escape, Gate, Meter, More, Tag, useReturn, Words } from "./parts"
+import {
+  Action,
+  Caption,
+  Choice,
+  Confirm,
+  Diamond,
+  escape,
+  Gate,
+  Meter,
+  More,
+  Tag,
+  Unseen,
+  useReturn,
+  Words,
+} from "./parts"
 import { createOnce, useHandOver } from "./read"
 
 type SkillEntry = MemoryEntry & { skill: MemorySkill }
@@ -120,7 +134,7 @@ export default function SkillsTab() {
 
 function useSkill(entry: () => SkillEntry) {
   const brain = useBrain()
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   return {
     update: (change: Change, done: string) =>
       once(() => brain.act((client) => client.memory.skills.update({ ...change, memoryID: entry().id }), done)),
@@ -283,6 +297,7 @@ function SkillRow(props: { entry: SkillEntry }) {
                 {(badge) => (
                   <Tag dot="needs" title={typographic(BADGE_TITLES[badge] ?? "")}>
                     {badge}
+                    <Show when={BADGE_TITLES[badge]}>{(text) => <Unseen>{typographic(text())}</Unseen>}</Show>
                   </Tag>
                 )}
               </For>
@@ -522,7 +537,7 @@ function Share(props: { entry: SkillEntry; onClose: () => void }) {
   const t = brain.t
   const [force, setForce] = createSignal(false)
   const [refusal, setRefusal] = createSignal("")
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   const file = brain.read((client) =>
     client.memory.skills.sharePreview({ memoryID: props.entry.id }, { throwOnError: false }).then((result) => {
       if (result.error) setRefusal(errorMessage(result.error))

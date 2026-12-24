@@ -2,6 +2,7 @@
 // Backups go through a fake bridge in the page; nothing leaves this machine.
 // Run: bunx playwright test e2e/signature/brain.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import type { VaultPlatform } from "../../src/context/platform"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/brain"
 import { settingsSample } from "../tools/signature-scenarios/settings"
@@ -208,6 +209,16 @@ test("memory: a file you import waits for your review, and a backup of it can be
   expect(text).toContain("Imported from a sample file")
 })
 
+/** The documents the page asks a preview for. */
+function estimates(page: Page) {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (request.method() === "GET" && url.pathname.endsWith("/distill")) asked.push(url.pathname)
+  })
+  return asked
+}
+
 test("skills: approve a draft, and the row takes its place in use", async ({ page }) => {
   await open(page, { tab: "Skills" })
   await brain(page).getByRole("button", { name: "Approve", exact: true }).click()
@@ -236,6 +247,8 @@ test("skills: what one holds and how it went can be read without changing it", a
 test("workflow insights: the mode and the reset are saved", async ({ page }) => {
   await open(page, { tab: "Workflow insights" })
   await expect(brain(page).getByRole("table")).toContainText("Balanced · solo · Codium Auto")
+  // What the tooltips say is there for a screen reader too.
+  await expect(brain(page).getByRole("cell", { name: /9 of 12/ })).toHaveCount(1)
   const saved = sends(page, /^\/memory\/settings$/)
   await brain(page).getByText("Off", { exact: true }).click()
   await expect.poll(() => saved.map((item) => item.body)).toEqual([{ workflow: "off" }])
@@ -261,6 +274,7 @@ test("documents: open one, edit a record, keep the suggestions, go back", async 
 
   await brain(page).getByRole("button", { name: "Keep all" }).click()
   await expect(brain(page).getByRole("button", { name: "Keep all" })).toHaveCount(0)
+  await expect(brain(page).getByRole("group", { name: "Kind of record" }).getByRole("button").first()).toBeFocused()
 
   await page.getByRole("tab", { name: "Pages" }).click()
   await brain(page).getByRole("spinbutton", { name: /Page/ }).fill("7")
@@ -325,20 +339,67 @@ test("documents: nothing is sent to a model before the preview and Send", async 
     if (request.method() === "POST" && request.url().includes("/distill")) sent.push(request.url())
   })
   const helper = brain(page).locator('[data-helper="documents"]')
+  const asked = estimates(page)
   await helper.getByRole("button", { name: "Prepare preview" }).click()
   const send = helper.getByRole("button", { name: "Send these documents to the model" })
-  await expect(helper).toContainText("Runs on Codium Auto (Codium).")
-  // Codium has not been allowed yet: the preview says so, and there is nothing to send.
-  await expect(helper).toContainText("Turn on “Use Codium for Brain helpers” above first")
+  // Codium has not been allowed yet: the engine says so once, and no other document is asked about.
+  await expect(helper).toContainText("Turn on Use Codium for Brain helpers in Settings > Memory first.")
   await expect(send).toBeDisabled()
+  expect(asked).toHaveLength(1)
   expect(sent).toEqual([])
 
   await brain(page).getByRole("switch", { name: "Use Codium for Brain helpers" }).press("Space")
   await says(page, "Saved in your personal Brain settings.")
   await helper.getByRole("button", { name: "Prepare the preview" }).click()
+  await expect(helper).toContainText("Runs on Codium Auto (Codium).")
+  const box = helper.getByRole("group", { name: "What a model would receive" })
+  await expect(box).toBeFocused()
   await send.click()
   await expect(helper).toContainText("Finished.")
+  // The button that was pressed is gone; the box keeps the focus.
+  await expect(box).toBeFocused()
   expect(sent.length).toBeGreaterThan(0)
+})
+
+test("documents: a preview goes past what the rules covered, and closing it stops the asking", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  await brain(page).getByRole("switch", { name: "Use Codium for Brain helpers" }).press("Space")
+  await says(page, "Saved in your personal Brain settings.")
+  const held: { release?: () => void } = {}
+  const first = { slow: false }
+  await page.route(
+    (url) => url.pathname === "/memory/documents/d4k2q7m3x/distill",
+    async (route) => {
+      if (first.slow) await new Promise<void>((resolve) => (held.release = resolve))
+      await route.fulfill({
+        json: {
+          enabled: true,
+          refused: { reason: "nothing", message: "There is nothing for a model to read." },
+          sections: 0,
+          input: 0,
+          output: 4_000,
+        },
+      })
+    },
+  )
+  const asked = estimates(page)
+  const helper = brain(page).locator('[data-helper="documents"]')
+  await helper.getByRole("button", { name: "Prepare preview" }).click()
+  await expect(helper).toContainText("Runs on Codium Auto (Codium).")
+  expect(asked).toHaveLength(2)
+
+  await helper.getByRole("button", { name: "Cancel" }).click()
+  first.slow = true
+  await helper.getByRole("button", { name: "Prepare preview" }).click()
+  await expect.poll(() => !!held.release).toBe(true)
+  await helper.getByRole("button", { name: "Cancel" }).click()
+  const answered = page.waitForResponse((response) => response.url().includes("/d4k2q7m3x/distill"))
+  held.release?.()
+  await (await answered).finished()
+  // Time enough for the next request, if the closed preview still went on.
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  await expect(helper.getByRole("button", { name: "Prepare preview" })).toHaveAttribute("aria-expanded", "false")
+  expect(asked).toHaveLength(3)
 })
 
 test("the first look at a repository is previewed, and only Send asks the model", async ({ page }) => {
@@ -368,6 +429,43 @@ test("backup: restoring asks first, over a fake vault", async ({ page }) => {
   await confirm.click()
   await says(page, /Restored/)
   expect(await restored()).toEqual(["v3"])
+})
+
+test("research: forgetting a source sends once, and the focus stays with the run", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  const sent = sends(page, /\/sources\//)
+  const run = brain(page).getByRole("article", { name: "What people ask about Codium" })
+  const link = run.getByRole("button", { name: "What people ask about Codium" })
+  await link.click()
+  await run.getByRole("listitem").getByRole("button").first().dblclick()
+  await expect(run.getByRole("listitem")).toHaveCount(0)
+  await expect(link).toBeFocused()
+  expect(sent).toHaveLength(1)
+})
+
+test("backup: a move that fails keeps the versions that were on their way", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.addEventListener("vector-test-hold", () => {
+      const vault = (window as Window & { __vectorBrainVault?: VaultPlatform }).__vectorBrainVault!
+      const versions = vault.versions
+      const waiting: (() => void)[] = []
+      Object.assign(vault, {
+        versions: () => new Promise((resolve) => waiting.push(() => resolve(versions()))),
+        configure: async () => ({ ok: false, message: "That did not work.", status: await vault.status() }),
+      })
+      window.addEventListener("vector-test-release", () => {
+        Object.assign(vault, { versions })
+        waiting.forEach((next) => next())
+      })
+    })
+  })
+  await open(page)
+  await page.evaluate(() => window.dispatchEvent(new Event("vector-test-hold")))
+  await page.getByRole("tab", { name: "Backup" }).click()
+  await brain(page).getByText("Private GitHub repository", { exact: true }).click()
+  await says(page, "That did not work.")
+  await page.evaluate(() => window.dispatchEvent(new Event("vector-test-release")))
+  await expect(brain(page).getByRole("button", { name: /^Restore/ })).toHaveCount(3)
 })
 
 test("backup: a new computer gets its memory back with the recovery code", async ({ page }) => {
@@ -412,6 +510,25 @@ test("held prompt files: review, then approve", async ({ page }) => {
   await banner.getByRole("button", { name: "Approve" }).click()
   await expect(banner).toHaveCount(0)
   await says(page, "Approved.")
+})
+
+test("memory: clearing a search never says nothing is remembered before the answer is in", async ({ page }) => {
+  await open(page)
+  const box = brain(page).getByRole("searchbox", { name: "Search memory" })
+  await box.fill("no entry has these words")
+  await expect(
+    brain(page)
+      .getByRole("status")
+      .filter({ hasText: /No|Nothing/ })
+      .first(),
+  ).toBeVisible()
+  await page.route(
+    (url) => url.pathname === "/memory" && !url.searchParams.has("query"),
+    (route) => route.fulfill({ status: 500, json: {} }),
+  )
+  await box.fill("")
+  await expect(brain(page).getByRole("alert").filter({ hasText: "could not read this" })).toBeVisible()
+  await expect(brain(page).getByText(/Nothing remembered/)).toHaveCount(0)
 })
 
 test("a guest is told whose memory it is", async ({ page }) => {

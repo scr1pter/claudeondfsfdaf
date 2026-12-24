@@ -147,8 +147,9 @@ const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<L
     },
   },
   {
+    // Half a message is a draft: the question waits above it (session-docks.spec.ts).
     from: "the message box",
-    takes: true,
+    takes: false,
     focus: async (page) => {
       const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
       await box.click()
@@ -180,9 +181,8 @@ for (const { from, takes, focus } of arrivals)
     await expect(option).toBeVisible()
     if (takes) return expect(option).toBeFocused()
     // It is said once the card has looked at the focus, so nothing takes it later.
-    await expect(page.locator('[data-component="session-prompt-dock"] [role="status"].sr-only')).toContainText(
-      "Should the list include",
-    )
+    const heard = page.locator('[data-component="session-question-dock"] [role="status"].sr-only')
+    await expect(heard).toContainText("Should the list include")
     await expect(place).toBeFocused()
   })
 

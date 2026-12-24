@@ -20,7 +20,7 @@ import { onCodiumChange } from "@/vector-account"
 import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { days, shortDate, typographic } from "./format"
-import { Action, Confirm, Head, Meter } from "./parts"
+import { Action, Confirm, Head, Meter, Unseen } from "./parts"
 
 type Listing = Extract<VaultVersions, { ok: true }>
 
@@ -59,14 +59,28 @@ function Backup(props: { vault: VaultPlatform }) {
   })
 
   // A change of place, a restore or a delete makes an answer on its way out of date.
-  const turn = { last: 0 }
+  const turn = { last: 0, reading: false }
   const load = async () => {
     const mine = ++turn.last
+    turn.reading = true
     const next = await props.vault.versions().catch(() => undefined)
     if (mine !== turn.last) return
+    turn.reading = false
     if (!next) return brain.fail(t("vxs.brain.backup.failed"))
     setVersions(next)
     setStatus(next.status)
+  }
+  /** Drops a list still on its way. A change that then fails leaves the place as it was, so `back` reads it again. */
+  const drop = () => {
+    const lost = turn.reading
+    turn.last++
+    turn.reading = false
+    return {
+      back: (done: boolean | undefined) => {
+        if (!done && lost) void load()
+        return done
+      },
+    }
   }
   const placed = (current: VaultStatus | undefined) =>
     !!current && (current.backend === "vector" ? !!offer() || current.hasVault : !!current.githubRepo)
@@ -106,7 +120,7 @@ function Backup(props: { vault: VaultPlatform }) {
   }
   const configure = (input: Parameters<VaultPlatform["configure"]>[0]) => {
     if (busy()) return
-    if (input.enabled === undefined) turn.last++
+    const dropped = input.enabled === undefined ? drop() : undefined
     return act(
       () => props.vault.configure(input),
       (result) => {
@@ -115,7 +129,7 @@ function Backup(props: { vault: VaultPlatform }) {
         // Another computer's vault may be there already: its versions are how this one gets its memory back.
         if (placed(result.status)) void load()
       },
-    )
+    ).then((done) => (dropped ? dropped.back(done) : done))
   }
   const saveRepo = () => {
     const value = repo().trim()
@@ -134,7 +148,7 @@ function Backup(props: { vault: VaultPlatform }) {
     )
   const restore = (version: string, key: string) => {
     if (busy()) return Promise.resolve(undefined)
-    turn.last++
+    const dropped = drop()
     return act(
       () =>
         props.vault
@@ -145,7 +159,7 @@ function Backup(props: { vault: VaultPlatform }) {
         void load()
         brain.refresh()
       },
-    )
+    ).then(dropped.back)
   }
 
   return (
@@ -228,6 +242,11 @@ function Backup(props: { vault: VaultPlatform }) {
                         {plan.latest?.plan
                           ? t("vxs.brain.backup.included", { plan: planName(plan.latest.plan.name) })
                           : vectorCopy(offer())}
+                        <Unseen>
+                          {[usageLine(listing()), plan.latest?.plan ? vectorCopy(offer()) : undefined]
+                            .filter(Boolean)
+                            .join(" ")}
+                        </Unseen>
                       </span>
                     }
                   >
@@ -369,7 +388,8 @@ function Backup(props: { vault: VaultPlatform }) {
                 confirm={t("vxs.brain.backup.delete.confirm")}
                 busy={busy()}
                 onConfirm={() => {
-                  turn.last++
+                  if (busy()) return undefined
+                  const dropped = drop()
                   return act(
                     () => props.vault.remove(),
                     (result) => {
@@ -377,7 +397,7 @@ function Backup(props: { vault: VaultPlatform }) {
                       setAsking(undefined)
                       setVersions(undefined)
                     },
-                  )
+                  ).then(dropped.back)
                 }}
                 onCancel={() => setAsking(undefined)}
               >
@@ -428,6 +448,7 @@ function Version(props: {
           <div data-part="meta" title={size()}>
             {t(props.mine ? "vxs.brain.backup.from.here" : "vxs.brain.backup.from.other")}
             <Show when={props.latest}> · {t("vxs.brain.backup.latest")}</Show>
+            <Show when={size()}>{(value) => <Unseen>· {value()}</Unseen>}</Show>
           </div>
         </div>
         <Action

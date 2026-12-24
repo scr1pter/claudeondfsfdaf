@@ -21,6 +21,7 @@ import { SettingsRow, SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, Choice, escape, Head, useReturn } from "./parts"
+import { keepFocus } from "./read"
 
 type Kind = "documents" | "bootstrap"
 /** What one preview may hold, the same as the engine's own (runBrainBootstrap refuses anything larger). */
@@ -57,11 +58,17 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     error: "",
     results: [],
   })
+  let part: HTMLDivElement | undefined
   const life = { alive: true, generation: 0 }
   onCleanup(() => {
     life.alive = false
     life.generation++
   })
+  const box: { element?: HTMLElement } = {}
+  // The button that was pressed is about to be replaced or switched off, so the box around it keeps the focus.
+  const hold = () => {
+    if (box.element?.contains(document.activeElement)) box.element.focus()
+  }
   const again = () => setRevision((value) => value + 1)
   onCleanup(onCodiumChange(again))
   if (brain.platform.vectorAccount) onCleanup(brain.platform.vectorAccount.onChange(again))
@@ -107,7 +114,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
       ],
       () => {
         life.generation++
-        setState({ preview: undefined, results: [], note: "", error: "" })
+        setState({ preparing: false, preview: undefined, results: [], note: "", error: "" })
       },
       { defer: true },
     ),
@@ -143,9 +150,10 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     (!codium(document.estimate) || (settings()?.codiumHelpers === "on" && offered()))
   /**
    * The next documents a model could learn something from, from `from` on: at most as many as one preview holds. Those
-   * its rules covered already take no place, unless there is nothing else to show.
+   * its rules covered already take no place, unless there is nothing else to show. Any other refusal ends the search and
+   * is shown: it is mostly about the helpers or the model, so every other document would get the same one.
    */
-  const estimate = async (client: VectorClient, model: { model?: string }, from: number) => {
+  const estimate = async (client: VectorClient, model: { model?: string }, from: number, current: () => boolean) => {
     const all = readable()
     const start = from < all.length ? from : 0
     const found: MemoryBootstrap["documents"] = []
@@ -158,6 +166,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
       const result = await client.memory.distill
         .estimate({ documentID: document.id, ...model, maxTokens: String(LIMIT.tokens) }, { throwOnError: false })
         .catch(() => ({ data: undefined }))
+      if (!current()) return undefined
       if (!result.data) {
         failed.push(document.title)
         // An engine that answers none of them is not asked about every document.
@@ -165,8 +174,10 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
         continue
       }
       const item = { id: document.id, title: document.title, estimate: result.data }
-      if (runnableEstimate(result.data)) found.push(item)
-      else empty.push(item)
+      const refused = result.data.refused && result.data.refused.reason !== "nothing"
+      const covered = !refused && !runnableEstimate(result.data)
+      ;(covered ? empty : found).push(item)
+      if (refused) break
     }
     const documents = found.length > 0 ? found : empty.slice(0, LIMIT.documents)
     if (documents.length === 0 && failed.length > 0) return undefined
@@ -183,18 +194,20 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     const client = brain.client()
     if (!client || state.preparing || state.running || !ready(kind)) return
     const generation = ++life.generation
+    const current = () => life.alive && generation === life.generation && brain.client() === client
     const model = state.model ? { model: state.model } : {}
+    hold()
     setState({ preparing: true, preview: undefined, results: [], failed: [], note: "", error: "" })
     const made = await (
       kind === "bootstrap"
         ? client.memory.bootstrap
             .prepare(model, { throwOnError: false })
             .then((result) => (result.data ? { preview: result.data, from: 0, next: 0, failed: [] } : undefined))
-        : estimate(client, model, from)
+        : estimate(client, model, from, current)
     ).catch(() => undefined)
-    if (!life.alive) return
+    // Closed, or about something else by now: whatever came after has its own state.
+    if (!current()) return
     setState("preparing", false)
-    if (generation !== life.generation || brain.client() !== client) return
     if (!made || !boundedBootstrap(made.preview)) return setState("error", t("vxs.brain.helpers.unprepared"))
     setState(made)
   }
@@ -210,6 +223,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
       generation === life.generation &&
       brain.client() === client &&
       settings()?.distillation === true
+    hold()
     setState({ running: true, error: "", note: "", results: [] })
     const result = await runBrainBootstrap(preview, {
       current: async (estimate) => {
@@ -281,6 +295,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
       <div
         ref={(element) => {
           root = element
+          box.element = element
           queueMicrotask(() => element.focus())
         }}
         data-brain="preview"
@@ -429,7 +444,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
 
   return (
     <Show when={brainControls(settings())}>
-      <div data-brain="part">
+      <div data-brain="part" ref={(element) => (part = element)}>
         <Head title="vxs.brain.section.helpers" text={t("vxs.brain.helpers.text")} />
         <div data-brain="rows">
           <Show when={offered()}>
@@ -459,7 +474,10 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
           </Show>
           <Show when={settings()?.distillation === false}>
             <SettingsRow title={t("vxs.brain.helpers.isOff")} description={t("vxs.brain.helpers.isOff.text")}>
-              <Action onClick={() => void brain.configure({ distillation: true }, t("vxs.brain.helpers.saved"))}>
+              <Action
+                ref={(element: HTMLButtonElement) => keepFocus(element, () => part?.querySelector<HTMLElement>("h2"))}
+                onClick={() => void brain.configure({ distillation: true }, t("vxs.brain.helpers.saved"))}
+              >
                 {t("vxs.brain.helpers.on")}
               </Action>
             </SettingsRow>

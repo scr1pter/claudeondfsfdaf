@@ -24,7 +24,7 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
   const [busy, setBusy] = createSignal(false)
   let root: HTMLElement | undefined
   useHandOver(() => root)
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   const update = (patch: Omit<Parameters<VectorClient["memory"]["records"]["update"]>[0], "recordID">, done: string) =>
     once(() => brain.act((client) => client.memory.records.update({ ...patch, recordID: props.record.id }), done))
   const resolve = (action: "approve" | "reject", done: string) =>

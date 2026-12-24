@@ -30,7 +30,7 @@ export function SearchModel() {
   const t = brain.t
   const [tick, setTick] = createSignal(0)
   const status = brain.read((client) => client.memory.model.get({}, { throwOnError: false }), { tick })
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   usePolling(
     createMemo(() => modelPolling(status.value)),
     status.pending,

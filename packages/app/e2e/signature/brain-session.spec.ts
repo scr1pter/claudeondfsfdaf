@@ -464,13 +464,22 @@ test("larger targets: the document's row grows with its buttons", async ({ page 
 })
 
 test("with the switch off the session draws today's chips and today's question", async ({ page }) => {
-  await open(page, { consent: true, draft: true, files: [REVIEW] }, { on: false })
+  await open(page, { consent: true, draft: true }, { on: false })
   await expect(page.locator('[data-component="dialog-v2"]')).toContainText(BRAIN_HELPERS.consent)
   await expect(page.locator("[data-brain-session]")).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(page.locator('[data-component="learned-chip"]')).toContainText("Learned 2 things")
   await expect(page.locator('[data-component="workflow-chip"]')).toContainText("Learned default")
   await expect(page.locator('[data-component="prompt-remember"]')).toContainText("Codium tiers v3.pdf")
-  await expect(page.locator('[data-kind="permission"]')).toBeVisible()
   await expect(page.locator('[data-component="knowledge-footer"]')).toHaveCount(1)
+})
+
+test("with the switch off today's ask takes the message box's place, and what was learned is still shown", async ({
+  page,
+}) => {
+  await open(page, { files: [REVIEW] }, { on: false })
+  await expect(page.locator('[data-kind="permission"]')).toBeVisible()
+  await expect(page.locator("[data-brain-session]")).toHaveCount(0)
+  // The message box started to listen for it, and left the screen for the ask.
+  await expect(page.locator('[data-component="learned-chip"]')).toContainText("Learned 2 things")
 })

@@ -1,7 +1,7 @@
 // What every tab of the Memory page shares: the engine client of the repository used last, the owner's memory
 // settings, one version number that reads everything again after a change, and the line that says what happened.
 import type { MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
-import { createContext, createEffect, createMemo, createSignal, useContext } from "solid-js"
+import { createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext } from "solid-js"
 import { errorMessage } from "@/components/settings-v2/memory"
 import { useGlobal } from "@/context/global"
 import { usePlatform, type Platform, type VaultPlatform } from "@/context/platform"
@@ -51,12 +51,24 @@ export function createBrain() {
 
   // What every read is about: another server or repository never shows the last one's answer.
   const place = createMemo(() => JSON.stringify([server.key, directory() ?? ""]))
+  const reads = new Set<() => boolean>()
+  /** Resolves when no read of this page is on its way, so what is shown is what the engine last said. */
+  const settled = () =>
+    new Promise<void>((resolve) =>
+      createRoot((dispose) =>
+        createEffect(() => {
+          if ([...reads].some((pending) => pending())) return
+          resolve()
+          dispose()
+        }),
+      ),
+    )
   /** One read of this page. `question` names what else its answer depends on, `tick` asks again without a change. */
   const readFrom = <T,>(
     call: (client: VectorClient) => Promise<Answer<T>> | undefined,
     options?: { question?: () => string; tick?: () => number },
-  ) =>
-    createRead<T>(
+  ) => {
+    const read = createRead<T>(
       () => [version(), options?.tick?.()],
       () => {
         const current = client()
@@ -64,6 +76,10 @@ export function createBrain() {
       },
       () => place() + (options?.question?.() ?? ""),
     )
+    reads.add(read.pending)
+    onCleanup(() => reads.delete(read.pending))
+    return read
+  }
 
   const settings = readFrom((current) => current.memory.settings.get({}, { throwOnError: false }))
   // What the engine answered to the last change, until the settings are read again.
@@ -104,6 +120,7 @@ export function createBrain() {
     /** Shows settings the engine just confirmed, until they are read again. */
     settle: (next: MemorySettings) => setAnswered(next),
     read: readFrom,
+    settled,
     vault: () => platform.vault ?? (import.meta.env.DEV ? window.__vectorBrainVault : undefined),
     /** The account's plan, when it can be read here. */
     plan: () =>

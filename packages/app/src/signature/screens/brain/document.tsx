@@ -45,7 +45,7 @@ import {
 import { useBrain } from "./brain"
 import { tabStep, typographic } from "./format"
 import { Action, Diamond, Gate, Glyph, Tag, useReturn } from "./parts"
-import { createOnce } from "./read"
+import { createOnce, keepFocus } from "./read"
 import { RecordCard } from "./record"
 
 const VIEWS = [
@@ -68,7 +68,7 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
     { question: () => props.documentID },
   )
   const buttons: HTMLButtonElement[] = []
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   const decide = async (action: "approve" | "reject", done: string) => {
     const kept = await once(() =>
       brain.act((client) => client.memory.documents.update({ documentID: props.documentID, action }), done),
@@ -134,7 +134,10 @@ export function DocumentPage(props: { documentID: string; review: boolean; onBac
                 <p data-brain="warning">{typographic(heldLabel(current().held, !!current().document.pages))}</p>
               </Show>
               <Show when={approvable(current().document)}>
-                <div data-brain="buttons">
+                <div
+                  ref={(element) => keepFocus(element, () => buttons[VIEWS.findIndex((item) => item.value === view())])}
+                  data-brain="buttons"
+                >
                   <Action onClick={() => void decide("approve", t("vxs.brain.documents.approved"))}>
                     {t("vxs.brain.approve")}
                   </Action>
@@ -210,7 +213,8 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
   const t = brain.t
   const [kind, setKind] = createSignal<RecordKind>()
   const [reviewing, setReviewing] = createSignal(props.review)
-  const once = createOnce()
+  const once = createOnce(brain.settled)
+  let kinds: HTMLDivElement | undefined
   const [extra, setExtra] = createSignal<{ records: MemoryRecord[]; cursor?: string }>({ records: [] })
   const held = brain.read((client) =>
     client.memory.records.list({ document: props.documentID, status: "held", limit: "100" }, { throwOnError: false }),
@@ -270,7 +274,12 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
         onDone={() => setReviewing(true)}
       />
       <Show when={suggested().length > 0}>
-        <div data-brain="list" data-strong="" data-suggestions="">
+        <div
+          ref={(element) => keepFocus(element, () => kinds?.querySelector<HTMLElement>('[aria-pressed="true"]'))}
+          data-brain="list"
+          data-strong=""
+          data-suggestions=""
+        >
           <div data-brain="row" data-height="44">
             <Diamond />
             <span data-part="title">{suggestionsLabel(suggested().length, suggestedBy(props.detail.history))}</span>
@@ -298,7 +307,13 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
           </Show>
         </div>
       </Show>
-      <div data-brain="filters" data-kinds="" role="group" aria-label={t("vxs.brain.record.kind")}>
+      <div
+        ref={(element) => (kinds = element)}
+        data-brain="filters"
+        data-kinds=""
+        role="group"
+        aria-label={t("vxs.brain.record.kind")}
+      >
         <button type="button" data-brain="filter" aria-pressed={!kind()} onClick={() => setKind(undefined)}>
           {t("vxs.brain.record.all")}
         </button>
@@ -574,7 +589,7 @@ function LinkGroup(props: {
 }) {
   const brain = useBrain()
   const t = brain.t
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   const found = brain.read(
     (client) =>
       props.record ? undefined : client.memory.records.get({ recordID: props.owner }, { throwOnError: false }),
@@ -656,7 +671,7 @@ function Forget(props: { title: string; documentID: string; onGone: () => void }
   const brain = useBrain()
   const t = brain.t
   const [asking, setAsking] = createSignal(false)
-  const once = createOnce()
+  const once = createOnce(brain.settled)
   let opener: HTMLButtonElement | undefined
   const cancel = () => {
     setAsking(false)

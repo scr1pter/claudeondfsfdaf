@@ -6,6 +6,7 @@
 // ("other" is a vault another computer made, which this one has not opened yet); `document` is unused by the engine and names the state only.
 import type { Page, Route } from "@playwright/test"
 import type {
+  MemoryDistillEstimate,
   MemoryDocument,
   MemoryDocumentDetail,
   MemoryEntry,
@@ -799,6 +800,21 @@ function engine(options: Options) {
     return { body: found }
   }
 
+  /** Codium is the only model here, so while the helpers are off the engine refuses every document alike. */
+  const estimate = (): MemoryDistillEstimate =>
+    state.settings.codiumHelpers === "on"
+      ? { enabled: true, model: "Codium Auto", sections: 4, costKind: "codium" }
+      : {
+          enabled: true,
+          refused: {
+            reason: "no-model",
+            message: "Turn on Use Codium for Brain helpers in Settings > Memory first.",
+          },
+          sections: 0,
+          input: 0,
+          output: 4_000,
+        }
+
   const documentRoute = (request: Request): Reply => {
     const [, , id, action, number] = request.path
     if (!id && request.method === "GET")
@@ -827,8 +843,9 @@ function engine(options: Options) {
     }
     const found = state.documents.find((item) => item.id === id)
     if (!found) return missing
-    if (action === "distill" && request.method === "GET")
-      return { body: { enabled: true, model: "Codium Auto", sections: 4, costKind: "codium" } }
+    if (action === "distill" && request.method === "GET") return { body: estimate() }
+    if (action === "distill" && state.settings.codiumHelpers !== "on")
+      return { body: { type: "refused", ...estimate().refused } }
     if (action === "distill") {
       const made = record(
         "r1m7d4n9s3e6x",
@@ -1133,7 +1150,7 @@ function engine(options: Options) {
           documents: state.documents.slice(0, 1).map((item) => ({
             id: item.id,
             title: item.title,
-            estimate: { enabled: true, model: "Codium Auto", sections: 4, costKind: "codium" },
+            estimate: estimate(),
           })),
         },
       }

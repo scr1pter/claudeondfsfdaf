@@ -64,13 +64,24 @@ function LearnedChip(props: { message: AssistantMessage }) {
   const learned = createLearned(() => props.message)
   const [open, setOpen] = createSignal(false)
   let surface: HTMLElement | undefined
-  const waiting = () =>
-    learned.items().filter((entry) => awaits(entry) && !outcome(entry, learned.done()[entry.id])).length
+  // A rejected entry is gone when the list is read again, perhaps before the answer to Reject is here. While the
+  // popover is open its row stays and says so.
+  const rejected = new Set<string>()
+  const rows = createMemo<MemoryEntry[]>((before) => {
+    const now = learned.items()
+    if (!open() || (learned.notice() && !learned.failed())) return now
+    const kept = before.flatMap((entry) => {
+      const found = now.find((item) => item.id === entry.id)
+      return found ?? (rejected.has(entry.id) ? entry : [])
+    })
+    return [...kept, ...now.filter((entry) => !kept.some((item) => item.id === entry.id))]
+  }, [])
+  const waiting = () => rows().filter((entry) => awaits(entry) && !outcome(entry, learned.done()[entry.id])).length
   // Erased, nothing is left to count: the chip keeps what it said until the popover that says so is closed.
-  const count = createMemo<number>((last) => learned.items().length || last, 0)
+  const count = createMemo<number>((last) => rows().length || last, 0)
   // One thing is said in full, as today; more are counted, and the dot says that some wait.
   const label = () =>
-    learned.items().length === 1
+    learned.items().length === 1 && rows().length === 1
       ? typographic(learned.label())
       : language.t(count() === 1 ? "vxs.brainSession.learned.count.one" : "vxs.brainSession.learned.count.other", {
           count: count(),
@@ -83,21 +94,24 @@ function LearnedChip(props: { message: AssistantMessage }) {
     })
   }
   // Closed before the answer came, the popover cannot say that it failed.
-  const act = (entry: MemoryEntry, action: LearnedAction) =>
-    learned.act(entry, action).then(() => {
+  const act = (entry: MemoryEntry, action: LearnedAction) => {
+    if (action === "reject") rejected.add(entry.id)
+    return learned.act(entry, action).then(() => {
       keep()
       const done = learned.done()[entry.id]
       if (open() || (done !== "failed-approve" && done !== "failed-reject" && done !== "failed-undo")) return
       showToast({ title: language.t(FAILED[done]), variant: "error" })
     })
+  }
   const erase = () =>
     learned.erase().then(() => {
       keep()
-      if (!open()) showToast({ title: learned.notice() })
+      if (open()) return
+      showToast({ title: learned.notice(), variant: learned.failed() ? "error" : undefined })
     })
   // With everything erased the chip leaves with its popover, and takes the place the focus would go back to.
   const change = (next: boolean) => {
-    if (next || learned.items().length > 0) return setOpen(next)
+    if (next || rows().length > 0) return setOpen(next)
     handFocus(() => setOpen(false), EDITOR)
   }
   const ask = (state: "confirm" | undefined) => {
@@ -106,12 +120,12 @@ function LearnedChip(props: { message: AssistantMessage }) {
   }
 
   return (
-    <Show when={learned.items().length > 0 || (open() && learned.notice())}>
+    <Show when={rows().length > 0 || (open() && learned.notice())}>
       <VxsPopover open={open()} onOpenChange={change} placement="top-start">
         <VxsPopoverTrigger
           type="button"
           data-brain-session="chip"
-          title={learned.items().length === 1 ? label() : language.t("vxs.brainSession.learned.title")}
+          title={rows().length === 1 ? label() : language.t("vxs.brainSession.learned.title")}
         >
           <VxsIcon name="brain" size={12} stroke={1.5} />
           <span data-slot="label">{label()}</span>
@@ -134,12 +148,12 @@ function LearnedChip(props: { message: AssistantMessage }) {
           data-brain-session="learned"
           aria-label={language.t("vxs.brainSession.learned.dialog")}
         >
-          <Show when={!learned.erasing() && learned.items().length > 0}>
+          <Show when={!learned.erasing() && rows().length > 0}>
             <ul>
               {/* By id: an entry read again is a new object, and its row must keep the focus. */}
-              <For each={learned.items().map((entry) => entry.id)}>
+              <For each={rows().map((entry) => entry.id)}>
                 {(id) => (
-                  <Show when={learned.items().find((entry) => entry.id === id)}>
+                  <Show when={rows().find((entry) => entry.id === id)}>
                     {(entry) => (
                       <li>
                         <Learned
@@ -156,14 +170,14 @@ function LearnedChip(props: { message: AssistantMessage }) {
               </For>
             </ul>
           </Show>
-          <div data-slot="erase" data-alone={learned.erasing() || learned.items().length === 0 ? "" : undefined}>
+          <div data-slot="erase" data-alone={learned.erasing() || rows().length === 0 ? "" : undefined}>
             <Show when={learned.notice()}>
               <p role="status">{learned.notice()}</p>
             </Show>
             <Show
               when={learned.erasing()}
               fallback={
-                <Show when={learned.items().length > 0}>
+                <Show when={rows().length > 0}>
                   <VxsButton kind="ghost" size={24} onClick={() => ask("confirm")}>
                     {ERASE_SESSION.action}
                   </VxsButton>
@@ -397,7 +411,13 @@ export function SignatureDocuments(props: {
                 data-action="prompt-remember-paste"
                 title={typographic(PASTE_HINT)}
                 disabled={paste().busy}
-                onClick={() => handFocus(props.onPasteKeep, EDITOR)}
+                // Let go at once: saving takes a while, and the offer leaves only then, with the button in it.
+                onClick={(event) =>
+                  handFocus(() => {
+                    event.currentTarget.blur()
+                    props.onPasteKeep()
+                  }, EDITOR)
+                }
               >
                 <Plus />
                 <span>{PASTE_CHIP}</span>

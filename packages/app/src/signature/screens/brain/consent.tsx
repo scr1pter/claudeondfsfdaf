@@ -31,8 +31,13 @@ export function SignatureBrainConsent(
       ;(back ?? document.querySelector<HTMLElement>('[data-component="prompt-input"]'))?.focus({ preventScroll: true })
     }),
   )
+  // When the press under way began: one that began too early does not count when it is let go later.
+  let pressed: number | undefined
+  const press = () => (pressed = performance.now())
   const choose = (choice: "on" | "off") => {
-    if (performance.now() - opened < WAIT_MS) return
+    const began = pressed ?? performance.now()
+    pressed = undefined
+    if (began - opened < WAIT_MS) return
     props.onChoose(choice)
   }
   return (
@@ -41,6 +46,8 @@ export function SignatureBrainConsent(
       data-vxs="dialog"
       data-brain-session="consent"
       tabindex={-1}
+      onPointerDown={press}
+      onKeyDown={(event: KeyboardEvent) => !event.repeat && press()}
       onOpenAutoFocus={(event: Event) => {
         event.preventDefault()
         surface.focus({ preventScroll: true })

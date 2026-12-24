@@ -19,7 +19,7 @@ import {
 import { SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { typographic } from "./format"
-import { Action, Head } from "./parts"
+import { Action, Head, Unseen } from "./parts"
 
 export function ReviewMemory() {
   const brain = useBrain()
@@ -184,7 +184,10 @@ function Verified(props: { selection: ReviewMemorySelection; listen: (retired: (
           {(entry) => (
             <li title={entry.reason}>
               <span data-part="kind">{t(KIND[entry.kind])}</span>
-              <span data-part="words">{entry.text}</span>
+              <span data-part="words">
+                {entry.text}
+                <Show when={entry.reason}>{(reason) => <Unseen>{reason()}</Unseen>}</Show>
+              </span>
               <Show when={entry.visibility === "private"}>
                 <span data-part="kind">{t("vxs.brain.review.private")}</span>
               </Show>
