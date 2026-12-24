@@ -17,7 +17,14 @@ import { seedSignature } from "./flag"
 
 type Sent = { path: string; body: unknown }
 
-async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }, chat?: number, zdr?: ZdrStatus, on = true) {
+async function open(
+  page: Page,
+  options: ResearchOptions,
+  size = { width: 1520, height: 900 },
+  chat?: number,
+  zdr?: ZdrStatus,
+  on = true,
+) {
   const setup = withReadme(scenario(options))
   const sent: Sent[] = []
   await page.setViewportSize(size)
@@ -36,18 +43,24 @@ async function open(page: Page, options: ResearchOptions, size = { width: 1520, 
         body: JSON.stringify(zdr),
       }),
     )
-  await page.route(/\/(?:question\/[^/]+\/reply|session\/[^/]+\/(?:abort|prompt_async)|memory\/research\/)/, (route) => {
-    const request = route.request()
-    if (request.method() === "GET" || request.method() === "OPTIONS") return route.fallback()
-    const text = request.postData()
-    sent.push({ path: `${request.method()} ${new URL(request.url()).pathname}`, body: text ? JSON.parse(text) : undefined })
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      headers: { "access-control-allow-origin": "*" },
-      body: "true",
-    })
-  })
+  await page.route(
+    /\/(?:question\/[^/]+\/reply|session\/[^/]+\/(?:abort|prompt_async)|memory\/research\/)/,
+    (route) => {
+      const request = route.request()
+      if (request.method() === "GET" || request.method() === "OPTIONS") return route.fallback()
+      const text = request.postData()
+      sent.push({
+        path: `${request.method()} ${new URL(request.url()).pathname}`,
+        body: text ? JSON.parse(text) : undefined,
+      })
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: "true",
+      })
+    },
+  )
   await seedSignature(page, {
     on,
     storage: {
@@ -74,9 +87,7 @@ const queued = (page: Page) =>
       .flatMap(([, value]) => (JSON.parse(value) as { items: { prompt: { content?: string }[] }[] }).items)
       .map((item) => item.prompt.map((part) => part.content ?? "").join("")),
   )
-const reply = (text: string) => [
-  { path: `POST /question/${PLAN_REQUEST}/reply`, body: { answers: [[text]] } },
-]
+const reply = (text: string) => [{ path: `POST /question/${PLAN_REQUEST}/reply`, body: { answers: [[text]] } }]
 
 async function openSources(page: Page) {
   await page.locator('[data-vxs-tool="panels"]').click()
@@ -213,11 +224,14 @@ test.describe("the plan", () => {
   test("a message with a file waits its turn and does not answer the plan", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await expect(plan(page)).toBeVisible()
-    await page.locator('input[type="file"]').first().setInputFiles({
-      name: "notes.txt",
-      mimeType: "text/plain",
-      buffer: Buffer.from("Ask about refunds."),
-    })
+    await page
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Ask about refunds."),
+      })
     await box(page).click()
     await page.keyboard.type("Use this file")
     await page.keyboard.press("Enter")
@@ -354,7 +368,9 @@ test.describe("the run", () => {
     await expect(sources(page).getByText("Its browser is closed. The research goes on.")).toBeVisible()
     await expect(sources(page).getByRole("button", { name: "Stop browsing" })).toBeDisabled()
     expect(
-      await page.evaluate(() => (window as unknown as { __researchWatch: { stopped: string[] } }).__researchWatch.stopped),
+      await page.evaluate(
+        () => (window as unknown as { __researchWatch: { stopped: string[] } }).__researchWatch.stopped,
+      ),
     ).toEqual([`${RUN_ID}:ses_faq`])
     // The run and every researcher go on, and a researcher can still be stopped.
     await expect(sources(page).getByRole("heading", { name: "Research run · 3 researchers" })).toBeVisible()
@@ -444,7 +460,9 @@ test.describe("the run", () => {
     await expect(sources(page).getByText("stopped", { exact: false })).toHaveCount(0)
     await expect(page.locator('[data-vxs-research="row"]').filter({ hasText: "Judge" })).toBeVisible()
     // Nothing woke the lead: the run did end early, and then the pane says so.
-    await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible({ timeout: 20_000 })
+    await expect(sources(page).getByRole("heading", { name: "Research run · stopped" })).toBeVisible({
+      timeout: 20_000,
+    })
   })
 
   test("a run that broke says so and does not look alive", async ({ page }) => {
@@ -508,7 +526,9 @@ test.describe("the run", () => {
 })
 
 test.describe("the report", () => {
-  test("Open shows the report in Artifacts with no Back and no pager, and a citation opens its source", async ({ page }) => {
+  test("Open shows the report in Artifacts with no Back and no pager, and a citation opens its source", async ({
+    page,
+  }) => {
     await open(page, { phase: "report" })
     await expect(card(page)).toContainText("What people ask about Codium")
     await expect(card(page)).toContainText("12 sources")
@@ -594,7 +614,9 @@ test.describe("the report", () => {
     await expect(row.locator('[data-vxs-part="pane-badge"]')).toHaveCount(0)
   })
 
-  test("what a report says cannot load anything, run anything, take the app's window away or reach back into it", async ({ page }) => {
+  test("what a report says cannot load anything, run anything, take the app's window away or reach back into it", async ({
+    page,
+  }) => {
     const reached: string[] = []
     page.on("request", (request) => request.url().includes("evil.test") && reached.push(request.url()))
     await open(page, { phase: "report" })
@@ -604,7 +626,15 @@ test.describe("the report", () => {
         contentType: "application/json",
         headers: { "access-control-allow-origin": "*" },
         body: JSON.stringify({
-          run: { id: RUN_ID, session_id: "ses_faq", question: QUESTION, status: "done", kept: true, updated_at: 1, created_at: 1 },
+          run: {
+            id: RUN_ID,
+            session_id: "ses_faq",
+            question: QUESTION,
+            status: "done",
+            kept: true,
+            updated_at: 1,
+            created_at: 1,
+          },
           sources: [],
           notes: [],
           queries: [],
@@ -628,7 +658,11 @@ test.describe("the report", () => {
     expect(page.context().pages()).toHaveLength(1)
     // A link leaves by the app's one way out, a window of its own that cannot reach back.
     await page.context().route("**/elsewhere", (route) =>
-      route.fulfill({ status: 200, contentType: "text/html", body: `<title>Away</title><link rel="icon" href="data:,">` }),
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: `<title>Away</title><link rel="icon" href="data:,">`,
+      }),
     )
     const popup = page.waitForEvent("popup")
     await article.getByText("Away").click()
@@ -657,13 +691,16 @@ test.describe("the report", () => {
   test("Back to sources and saved text hand the keyboard on", async ({ page }) => {
     await open(page, { phase: "report" })
     // The card opens Artifacts now; Sources still shows a report when it is asked for one.
-    await page.evaluate(
-      (detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })),
-      { sessionID: "ses_faq", runID: RUN_ID, view: "report" },
-    )
+    await page.evaluate((detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })), {
+      sessionID: "ses_faq",
+      runID: RUN_ID,
+      view: "report",
+    })
     await sources(page).getByRole("button", { name: "Back to sources" }).click()
     await expect(sources(page).locator('[data-slot="list"]')).toBeFocused()
-    await sources(page).getByRole("button", { name: /^Codium plans/ }).click()
+    await sources(page)
+      .getByRole("button", { name: /^Codium plans/ })
+      .click()
     await sources(page).getByRole("button", { name: "Show saved text" }).click()
     await expect(sources(page).getByRole("region", { name: "Codium plans" })).toBeFocused()
     await sources(page).getByRole("button", { name: "Back to sources" }).click()
@@ -742,6 +779,44 @@ test.describe("the report", () => {
     await expect(card(page).getByRole("article")).toHaveCount(0)
   })
 
+  test("Save to repository leaves a file with the same name and other words alone", async ({ page }) => {
+    await open(page, { phase: "report" })
+    const json = (body: unknown) => ({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify(body),
+    })
+    await page.route(/\/memory\/research\/[^/]+\/export/, (route) =>
+      route.fulfill({ ...json(""), contentType: "text/markdown", body: "# A report" }),
+    )
+    // As the engine does: a file that is not there reads as empty.
+    const files = new Map<string, string>()
+    await page.route(/\/file\/content/, (route) =>
+      route.fulfill(
+        json({ type: "text", content: files.get(new URL(route.request().url()).searchParams.get("path") ?? "") ?? "" }),
+      ),
+    )
+    await page.route(/\/file\/write/, (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback()
+      const sent = route.request().postDataJSON() as { path: string; content: string }
+      files.set(sent.path, sent.content)
+      return route.fulfill(json(true))
+    })
+    const save = async (said: RegExp) => {
+      await expect(card(page).getByRole("button", { name: "Export" })).toBeEnabled()
+      await card(page).getByRole("button", { name: "Export" }).click()
+      await page.getByRole("menuitem", { name: "Save to repository", exact: true }).click()
+      await expect(page.getByText(said).last()).toBeVisible()
+    }
+    await save(/^Saved to \.vector\/research\/.*\.md$/)
+    const [first] = files.keys()
+    files.set(first!, "# A report\n\nMy own words.")
+    const second = first!.replace(/\.md$/, "-2.md")
+    await save(/-2\.md$/)
+    expect(Object.fromEntries(files)).toEqual({ [first!]: "# A report\n\nMy own words.", [second]: "# A report" })
+  })
+
   test("every row of Export does its job", async ({ page }) => {
     const sent = await open(page, { phase: "report", kept: false })
     const writes: unknown[] = []
@@ -751,6 +826,15 @@ test.describe("the report", () => {
         contentType: "text/markdown",
         headers: { "access-control-allow-origin": "*" },
         body: "# What people ask about Codium",
+      }),
+    )
+    // As the engine answers for a file that is not there.
+    await page.route(/\/file\/content/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({ type: "text", content: "" }),
       }),
     )
     await page.route(/\/file\/write/, (route) => {
@@ -815,10 +899,16 @@ test.describe("the report", () => {
   test("a source opens its page in the browser", async ({ page }) => {
     await open(page, { phase: "report" })
     await openSources(page)
-    await sources(page).getByRole("button", { name: /^Codium plans/ }).click()
+    await sources(page)
+      .getByRole("button", { name: /^Codium plans/ })
+      .click()
     // Outside the desktop app the page opens in a tab. The address is answered here, so no test reaches a real site.
     await page.context().route("https://vectordev.ai/**", (route) =>
-      route.fulfill({ status: 200, contentType: "text/html", body: `<title>Codium plans</title><link rel="icon" href="data:,">` }),
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: `<title>Codium plans</title><link rel="icon" href="data:,">`,
+      }),
     )
     const popup = page.waitForEvent("popup")
     await sources(page).getByRole("button", { name: "Open in browser" }).click()

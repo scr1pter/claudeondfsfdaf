@@ -21,4 +21,5 @@ export default definePlace({
   ),
   sidebarSelect: "none",
   header: "none",
+  cover: "window",
 })

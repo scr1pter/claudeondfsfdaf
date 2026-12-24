@@ -21,6 +21,8 @@ export type PlaceDefinition = {
   sidebarSelect: "verb" | "more" | "none"
   /** `route` draws the ROUTE header above the place; `none` leaves the whole stage to it. */
   header: "route" | "none"
+  /** `window`: the place takes the whole window, without the sidebar (frame/window-cover.ts). It draws its own way back. */
+  cover?: "window"
   order?: number
 }
 
