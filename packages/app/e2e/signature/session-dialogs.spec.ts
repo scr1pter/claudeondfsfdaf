@@ -203,6 +203,43 @@ test("share: while the agent works the menu keeps the keyboard, and a copy holds
   await expect(share.getByText("Included transcript, 15 messages")).toBeVisible()
 })
 
+test("share: a removed copy stays gone, also when the answer it ended at has grown", async ({ page }) => {
+  const live: { say?: (text: string) => void } = {}
+  await open(page, { live })
+  await pick(page, "Share publicly…")
+  const share = dialog(page, "share")
+  await share.getByRole("radio", { name: "Up to this message" }).click()
+  await share.getByRole("button", { name: /^Last message, included with its answer/ }).click()
+  await page.getByRole("menuitemradio").nth(2).click()
+  await expect(share.getByText("The 14 messages up to 12:06, with reasoning and tool output.")).toBeVisible()
+  const create = share.getByRole("button", { name: "Create public copy" })
+  await create.click()
+  await share.getByRole("checkbox", { name: "I have reviewed the included content and want to make it public" }).check()
+  await create.click()
+  const link = share.getByRole("textbox")
+  await expect(link).toHaveValue(SHARE_URL)
+
+  live.say?.("The answer goes on.")
+  await expect(page.getByText("The answer goes on.")).toBeAttached()
+  // A look at the conversation that takes longer than the removal must not bring the old link along.
+  const slow = Promise.withResolvers<void>()
+  await page.route(/\/share\/preview(?:\?|$)/, async (route) => {
+    await slow.promise
+    return route.fallback()
+  })
+  await page.route(/\/session\/ses_warn\/share(?:\?|$)/, async (route) => {
+    await page.waitForTimeout(300)
+    return route.fallback()
+  })
+  await share.getByRole("button", { name: "Remove public copy" }).click()
+  await expect(create).toBeVisible()
+  await expect(link).toHaveCount(0)
+  slow.resolve()
+  // The new part of the answer is counted, and the link is still gone.
+  await expect(share.getByText("The 15 messages up to 12:06, with reasoning and tool output.")).toBeVisible()
+  await expect(link).toHaveCount(0)
+})
+
 test("share: an undo while the dialog is open never leaves its messages in the copy", async ({ page }) => {
   const live: { undo?: (id: string) => void } = {}
   await open(page, { live })

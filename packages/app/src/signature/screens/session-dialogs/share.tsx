@@ -91,11 +91,13 @@ export function ShareDialog(props: { sessionID: string }) {
   const current = () => share.state.screenshots === share.state.previewScreenshots
   // The answer may have grown, or an undo taken back the end that was chosen.
   const follow = () => {
+    // While a link is up there is nothing to end, and asking now could bring one back that is just being removed.
+    if (share.state.info) return
     const message = share.state.until && chosen()
     if (message && (ends().end(message.id) !== share.state.until || !current())) endAt(message.id)
   }
   // A copy under review stays the one that is read.
-  createEffect(on([undone, reviewing], () => !reviewing() && follow(), { defer: true }))
+  createEffect(on([undone, reviewing, () => share.state.info], () => !reviewing() && follow(), { defer: true }))
   const review = () => {
     follow()
     setReviewing(true)
