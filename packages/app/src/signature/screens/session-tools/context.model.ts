@@ -1,6 +1,7 @@
-// What the Context pane says fills the context. The sizes are the app's own estimate from the messages this window has
-// loaded (components/session/session-context-breakdown.ts), sorted into the board's rows; nothing is measured here.
-import type { AssistantMessage, Message, Part, UserMessage } from "@vectordevai/sdk/v2/client"
+// What the Context pane says fills the context, sorted into the board's rows. The sizes are the engine's own
+// measurement, as in the pop-up at the ring, or for an engine without one the app's estimate from the messages this
+// window has loaded (components/session/session-context-breakdown.ts).
+import type { AssistantMessage, Message, Part, SessionContext, UserMessage } from "@vectordevai/sdk/v2/client"
 import { recallOf } from "@vectordevai/session-ui/knowledge-citations"
 import { estimateSessionContextBreakdown } from "@/components/session/session-context-breakdown"
 
@@ -11,6 +12,41 @@ type Parts = Record<string, Part[] | undefined>
 
 export const isSummary = (message: Message | undefined): message is AssistantMessage =>
   message?.role === "assistant" && message.summary === true && message.time.completed !== undefined && !message.error
+
+/** The board's row for each part the engine measures. */
+const ROWS: Record<SessionContext["groups"][number]["key"], FillKey> = {
+  system: "system",
+  rules: "system",
+  skills: "system",
+  tools: "system",
+  mcp: "system",
+  unmeasured: "system",
+  notes: "system",
+  memory: "memory",
+  summary: "conversation",
+  prompts: "conversation",
+  replies: "conversation",
+  reply: "conversation",
+  files: "files",
+  results: "output",
+}
+
+/**
+ * The engine's parts in the board's rows. It measures every tool's calls and results as one, so `read`, from 0 to 1,
+ * says how much of that is files the agent read.
+ */
+export function measuredFill(info: SessionContext, read: number): FillPart[] {
+  const sum = (key: FillKey) =>
+    info.groups.reduce((tokens, group) => tokens + (ROWS[group.key] === key ? group.tokens : 0), 0)
+  const files = Math.round(sum("output") * read)
+  return [
+    { key: "system", tokens: sum("system") },
+    { key: "memory", tokens: sum("memory") },
+    { key: "conversation", tokens: sum("conversation") },
+    { key: "files", tokens: sum("files") + files },
+    { key: "output", tokens: sum("output") - files },
+  ]
+}
 
 /**
  * The loaded messages the last answered request was made of: everything up to its reply, or from the last compaction

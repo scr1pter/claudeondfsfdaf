@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import type { Message, Part } from "@vectordevai/sdk/v2/client"
+import type { Message, Part, SessionContext } from "@vectordevai/sdk/v2/client"
 import { RECALL } from "@vectordevai/session-ui/knowledge-citations"
-import { compactsAt, contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
+import { compactsAt, contextFill, isSummary, measuredFill, sentMessages, wholePercents } from "./context.model"
 
 const text = (tokens: number, rest: Record<string, unknown> = {}) =>
   ({ type: "text", text: "word".repeat(tokens), ...rest }) as Part
@@ -61,6 +61,31 @@ describe("contextFill", () => {
       conversation: 100,
     })
   })
+})
+
+test("every part the engine measures is in one of the board's rows, and none twice", () => {
+  const keys: SessionContext["groups"][number]["key"][] = [
+    ...(["system", "rules", "memory", "skills", "tools", "mcp", "unmeasured"] as const),
+    ...(["summary", "prompts", "replies", "results", "files", "notes", "reply"] as const),
+  ]
+  const info: SessionContext = {
+    state: "measured",
+    tokens: 2 ** keys.length - 1,
+    input: 0,
+    compact: { auto: true, reserved: 0 },
+    // Each a power of two, so that a sum says which parts are in it.
+    groups: keys.map((key, index) => ({ key, tokens: 2 ** index })),
+    codium: false,
+  }
+  const size = (...names: string[]) =>
+    info.groups.reduce((sum, group) => sum + (names.includes(group.key) ? group.tokens : 0), 0)
+  expect(measuredFill(info, 0.25)).toEqual([
+    { key: "system", tokens: size("system", "rules", "skills", "tools", "mcp", "unmeasured", "notes") },
+    { key: "memory", tokens: size("memory") },
+    { key: "conversation", tokens: size("summary", "prompts", "replies", "reply") },
+    { key: "files", tokens: size("files") + size("results") / 4 },
+    { key: "output", tokens: (size("results") * 3) / 4 },
+  ])
 })
 
 describe("sentMessages", () => {

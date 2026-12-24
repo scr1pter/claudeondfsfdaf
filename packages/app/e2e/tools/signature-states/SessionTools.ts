@@ -73,7 +73,9 @@ const context: StatePatch = {
   scenario: "session-context",
   scenarioOptions: { header: true },
   actions: [
-    { do: "click", selector: '[aria-label="View context usage"]' },
+    // The ring opens its pop-up; the pane is in the Panels menu too.
+    { do: "click", selector: '[data-vxs-tool="panels"]' },
+    { do: "click", selector: '[data-vxs-panels-menu] [role="menuitemradio"]:has-text("Context")' },
     { do: "wait", selector: "[data-vxs-context]" },
     { do: "hover", selector: "[data-vxs-header]" },
   ],
