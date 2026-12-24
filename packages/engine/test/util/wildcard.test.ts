@@ -36,6 +36,8 @@ test("a row of stars matches as one does, and is quick to say no", () => {
     expect(matches("https://some.other.example/with/a/longer/address", `${stars}https://a.example`)).toBe(false)
     expect(matches("src/a/b.ts", "src/**")).toBe(true)
     expect(matches("ls", "ls **")).toBe(false)
+    expect(matches("https://some.other.example/with/a/longer/address", `https://${"*?".repeat(30)}!`)).toBe(false)
+    expect(matches("https://some.other.example/with/a/longer/address", `https://${"*?".repeat(30)}s`)).toBe(true)
   }
   expect(performance.now() - started).toBeLessThan(500)
 })

@@ -7,6 +7,7 @@ import http from "node:http"
 import https from "node:https"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
+import { reloadSites } from "../src/main/browser-data"
 import { clearWithImported, electronSigninImport } from "../src/main/cookie-import/electron"
 
 const [userData, root, password, certificate] = process.argv.slice(-4)
@@ -87,8 +88,18 @@ app
     answer.resolve()
     const late = await waiting.reply
     const race = { done, named, late, names: await signins.imported(), left: (await jar()).length }
+    // A page that answered a form, such as a sign-in that failed: Electron's own reload does nothing there.
+    await page.loadURL(site.own)
+    await until(2)
+    const form = `Object.assign(document.createElement("form"), { method: "post", action: "/form" })`
+    const answered = once(page.webContents, "did-navigate")
+    await page.webContents.executeJavaScript(`document.body.appendChild(${form}).submit()`)
+    await answered
+    const sent = await until(1)
+    reloadSites(["github.com"])
+    const posted = [...sent, ...(await until(1))]
     console.log(
-      `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, scratch: existsSync(scratch) })}`,
+      `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, posted, scratch: existsSync(scratch) })}`,
     )
     app.exit(0)
   })
@@ -110,7 +121,7 @@ async function madeUpSite(certificate: string) {
       const at = new URL(request.url ?? "/", "https://github.com")
       if (at.pathname === "/favicon.ico") return answer.writeHead(404).end()
       const names = (request.headers.cookie ?? "").split("; ").map((item) => item.split("=")[0])
-      seen.push(`${at.pathname}: ${names.toSorted().join(" ")}`)
+      seen.push(`${request.method === "POST" ? "sent to " : ""}${at.pathname}: ${names.toSorted().join(" ")}`)
       answer.setHeader("content-type", "text/html")
       if (!at.search && at.pathname !== "/")
         answer.setHeader("set-cookie", "a=made-up-signed-out; Domain=github.com; Secure; SameSite=None")

@@ -23,7 +23,7 @@ const profile = {
   clearCache: async () => {},
   clearAuthCache: async () => void (state.logins = 0),
 }
-type Page = { session: unknown; url: string; reloads: number; go(url: string): void }
+type Page = { session: unknown; url: string; reloads: number; posted: boolean; go(url: string): void }
 const pages: Page[] = []
 const created: ((event: unknown, contents: unknown) => void)[] = []
 const open = (owner: unknown, first: string) => {
@@ -32,9 +32,19 @@ const open = (owner: unknown, first: string) => {
     session: owner,
     url: "",
     reloads: 0,
+    /** Whether it answers a form, which Electron does not reload. */
+    posted: false,
+    waiting: true,
     isDestroyed: () => false,
     getURL: () => page.url,
-    reload: () => void page.reloads++,
+    stop: () => void (page.waiting = false),
+    reload: () => {
+      if (page.posted) return
+      page.waiting = true
+      page.reloads++
+    },
+    isWaitingForResponse: () => page.waiting,
+    loadURL: async (url: string) => page.go(url),
     on: (_name: string, fn: (event: unknown, url: string) => void) => void heard.push(fn),
     go: (url: string) => {
       page.url = url
@@ -98,6 +108,13 @@ test("clearing a site reaches the hosts and ports that were opened, and loads it
   await data.clearBrowserData()
   expect(stored.has("browserOrigins")).toBe(false)
   expect([app.reloads, local.reloads, other.reloads, own.reloads]).toEqual([2, 2, 1, 0])
+})
+
+test("a page that answered a form is opened anew, since a reload does nothing there", async () => {
+  const page = open(profile, "https://app.google.com/login#help")
+  page.posted = true
+  await data.clearBrowserData("google.com")
+  expect([page.reloads, page.url]).toEqual([0, "https://app.google.com/login"])
 })
 
 test("refuses a site it did not list, and an empty name is not every site", async () => {

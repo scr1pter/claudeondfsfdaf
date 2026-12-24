@@ -161,6 +161,9 @@ describe.skipIf(!runs)("cookies across an update", () => {
       scratch: false,
     })
 
+    // One that answered a form is opened again, and the form is not sent twice.
+    expect(sealed.posted).toEqual(["sent to /form: ", "/form: a"])
+
     // A page of another site gets the site signed out, and cannot change its sign-in.
     expect(sealed.elsewhere.toSorted()).toEqual(["/frame: ", "/script: "])
 

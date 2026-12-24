@@ -50,6 +50,23 @@ describe("setting a site to ask", () => {
     expect(after({}, ["github.com"])).toMatchObject({ asks: true, permission: { browser_external: { "*": "ask" } } })
   })
 
+  test("a site refused by a rule for the whole browser stays refused", () => {
+    for (const rules of [
+      { "browser_*": { "*": "allow", "https://bank.test": "deny" } },
+      { "browser_*": { "https://bank.test": "deny" } },
+      { "*": { "*": "ask", "https://bank.test": "deny", "src/*": "allow" } },
+    ]) {
+      const result = after(rules, ["github.com"])
+      expect(result.asks).toBe(true)
+      for (const own of [result.permission.browser_external!, result.permission.browser_interact!]) {
+        const last = Object.entries(own).findLast(([pattern]) => Wildcard.match("https://bank.test", pattern))
+        expect(last).toEqual(["https://bank.test", "deny"])
+        // Rules that no address fits are not the browser's.
+        expect(own).not.toHaveProperty(["src/*"])
+      }
+    }
+  })
+
   test("a site or one address of it that was allowed asks again", () => {
     const result = after(
       {

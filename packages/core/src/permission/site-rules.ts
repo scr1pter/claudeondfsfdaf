@@ -13,12 +13,14 @@ export const PERMISSIONS = ["browser_external", "browser_interact"] as const
 
 /**
  * Whether a rule may name a site in Vector's browser, imported sign-ins among them: the owner's to know. One for more
- * than the browser counts where it names an address.
+ * than the browser counts where it can fit an address.
  */
 export const names = (permission: string, pattern: string) =>
   pattern !== "*" &&
   (permission.startsWith("browser") ||
-    (pattern.includes("://") && PERMISSIONS.some((name) => Wildcard.match(name, permission))))
+    (address(pattern) && PERMISSIONS.some((name) => Wildcard.match(name, permission))))
+
+const address = (pattern: string) => overlap(pattern, "http*://*")
 
 export type Action = "ask" | "allow" | "deny"
 export type Choice = readonly [pattern: string, action: Action]
@@ -98,36 +100,34 @@ export function read(permissions: readonly Record<string, unknown>[], permission
 }
 export type Rules = ReturnType<typeof read>
 
+/**
+ * A permission's rules, and what its own list has to start with where it has none yet: what other sites get today, and
+ * what a wildcard permission says of single ones. A new list comes after that one in the file, and its "*" would undo it.
+ */
+export function begin(permissions: Record<string, unknown>, permission: string): { rules: Rules; start: Choice[] } {
+  const rules = read([permissions], permission)
+  if (rules.own.size > 0) return { rules, start: [] }
+  const said = rules.list.slice(rules.list.findLastIndex((rule) => rule.pattern === "*") + 1)
+  const start: Choice[] = [
+    ["*", rules.decided("*") ?? "ask"],
+    ...said
+      .filter(
+        (rule, at) => address(rule.pattern) && !said.slice(at + 1).some((later) => later.pattern === rule.pattern),
+      )
+      .map((rule): Choice => [rule.pattern, rule.action]),
+  ]
+  return { start, rules: read([{ ...permissions, [permission]: Object.fromEntries(start) }], permission) }
+}
+
 const decide = (rules: readonly { pattern: string; action: Action }[], address: string) =>
   rules.findLast((rule) => covers(rule.pattern, address))?.action
 
 // Whether a pattern matches everything the other one does: it does when it matches its text, a "*" standing for a "*".
-// A "?" would match a "*" too, but is one character only. Read here rather than with an expression per question: a list
-// of imported sites asks it thousands of times.
-function covers(pattern: string, other: string) {
-  if (pattern === other || pattern === "*") return true
-  if (pattern.includes("?") && other.includes("*")) return false
-  if (/[\sA-Z\\]/.test(pattern)) return Wildcard.match(other, pattern)
-  // Where to go on from when what follows a "*" does not fit: the "*" takes one character more.
-  const back = { star: -1, at: 0 }
-  const now = { rule: 0, at: 0 }
-  while (now.at < other.length) {
-    if (pattern[now.rule] === "*") {
-      back.star = now.rule++
-      back.at = now.at
-      continue
-    }
-    if (pattern[now.rule] === other[now.at] || pattern[now.rule] === "?") {
-      now.rule++
-      now.at++
-      continue
-    }
-    if (back.star < 0) return false
-    now.rule = back.star + 1
-    now.at = ++back.at
-  }
-  return /^\**$/.test(pattern.slice(now.rule))
-}
+// A "?" would match a "*" too, but is one character only.
+const covers = (pattern: string, other: string) =>
+  pattern === other ||
+  pattern === "*" ||
+  (!(pattern.includes("?") && other.includes("*")) && Wildcard.match(other, pattern))
 
 // Whether some address fits both patterns.
 function overlap(a: string, b: string) {
@@ -159,8 +159,8 @@ export const schemes = (pattern: string) =>
  * for any subdomain, port or scheme.
  */
 function common(pattern: string, part: string): string[] {
-  // A row of "*" says no more than one, and would give the same answer twice.
-  const rule = pattern.replace(/\*+/g, "*")
+  // A "*" anywhere among some "?" says the same, and more than one no more than one: each would give its own answer.
+  const rule = pattern.replace(/[*?]*\*[*?]*/g, (row) => `${row.replaceAll("*", "")}*`)
   if (covers(rule, part)) return [part]
   if (!part.includes("*")) return []
   if (part.startsWith("*")) return schemes(part).flatMap((item) => common(rule, item))
@@ -283,7 +283,7 @@ export function choose(rules: Rules, host: string | undefined, patterns: readonl
   const now = near.map((rule) => (rule.own && chosen.has(rule.pattern) ? { ...rule, action } : rule))
   const meets = (rule: string, pattern: string) =>
     schemes(rule).some((a) => schemes(pattern).some((b) => overlap(a, b)))
-  const added: Said[] = patterns
+  const first: Said[] = patterns
     .filter((pattern) => {
       const last = now.findLastIndex((rule) => covers(rule.pattern, pattern))
       if (!rules.own.has(pattern) || now[last]?.action !== action) return true
@@ -297,21 +297,31 @@ export function choose(rules: Rules, host: string | undefined, patterns: readonl
         )
     })
     .map((pattern) => ({ pattern, action }))
-  const kept = host ? near.filter((rule) => !chosen.has(rule.pattern) && within(host, rule.pattern)) : []
+  const added = [...first]
+  const kept = new Set(host ? near.filter((rule) => !chosen.has(rule.pattern) && within(host, rule.pattern)) : [])
+  const changed = near.filter((rule, at) => now[at] !== rule)
+  const again = new Map<Rule, Said[]>()
   for (const rule of kept) {
-    if (kept.some((later) => later.at > rule.at && covers(later.pattern, rule.pattern))) continue
+    // Only what can reach the same host: a row for every ".com" stands over thousands.
+    const named = namedHost(rule.pattern)
+    const beside = named ? rules.reaching(named.host) : near
+    if (beside.some((later) => later.at > rule.at && kept.has(later) && covers(later.pattern, rule.pattern))) continue
     if (patterns.some((item) => schemes(item).some((a) => schemes(rule.pattern).some((b) => covers(b, a))))) continue
     // Where a later rule already said something else, this one said nothing any more.
-    const held = schemes(rule.pattern).filter((item) => decide(near, item) === rule.action)
+    const held = schemes(rule.pattern).filter((item) => decide(beside, item) === rule.action)
     const parts = held.length === schemes(rule.pattern).length ? [rule.pattern] : held
-    const changed = near.filter((item, at) => item.at > rule.at && item.action === rule.action && now[at] !== item)
-    for (const pattern of parts)
-      if (
-        [...changed.map((item) => ({ ...item, action })), ...added].some(
-          (item) => item.action !== rule.action && meets(item.pattern, pattern),
-        )
-      )
-        added.push({ pattern, action: rule.action })
+    const over: Said[] = [
+      ...changed
+        .filter((item) => item.at > rule.at && item.action === rule.action)
+        .map((item) => ({ pattern: item.pattern, action })),
+      ...first,
+      ...beside.flatMap((item) => again.get(item) ?? []),
+    ].filter((item) => item.action !== rule.action)
+    const lost = parts
+      .filter((pattern) => over.some((item) => meets(item.pattern, pattern)))
+      .map((pattern) => ({ pattern, action: rule.action }))
+    again.set(rule, lost)
+    added.push(...lost)
   }
   const used = new Set(rules.own)
   return [

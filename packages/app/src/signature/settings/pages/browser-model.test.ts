@@ -83,6 +83,20 @@ describe("browser permission rules", () => {
     })
   })
 
+  test("a first choice leaves a site refused that a rule for the whole browser refuses", () => {
+    const rules = { "browser_*": { "*": "allow", "https://bank.example": "deny" } }
+    const list = { "*": "allow", "https://bank.example": "deny" }
+    expect(sitePatch(rules, "https://a.example", "use").browser_external).toEqual({
+      ...list,
+      "https://a.example": "allow",
+    })
+    expect(sitePatch(rules, "https://bank.example", "use").browser_external).toEqual({
+      ...list,
+      "https://bank.example": "allow",
+    })
+    expect(newSitesPatch(rules, "ask").browser_external).toEqual({ ...list, "*": "ask" })
+  })
+
   test("a site that asks while new sites do not is listed, and Remove is off", () => {
     const rules = {
       browser_external: { "*": "allow", "https://a.example": "ask" },

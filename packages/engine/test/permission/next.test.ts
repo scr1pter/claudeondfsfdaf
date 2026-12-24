@@ -731,6 +731,7 @@ it.instance(
           ruleset: [
             { permission: "browser_interact", pattern: "https://imported.test", action: "allow" },
             { permission: "browser_*", pattern: "https://*.imported.test", action: "allow" },
+            { permission: "*", pattern: "*imported.test*", action: "allow" },
             { permission: "browser_interact", pattern: "https://blocked.test", action: "deny" },
           ],
         }),

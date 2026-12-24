@@ -1386,20 +1386,26 @@ describe("navigation rules", () => {
     const contextId = "ses_judged"
     await run({ contextId, command: "openUrl", url: "https://my.example.com/", allowExternal: true })
     const page = latest().webContents
-    const press = { contextId, command: "press", key: "a", expectOrigin: "https://my.example.com" } as const
-    await run({ contextId, command: "inspectDom" })
-    expect(await run(press)).toMatchObject({ ok: true })
+    const check = () => run({ contextId, command: "inspectDom" })
+    const press = (expectForgotten?: number) =>
+      run({ contextId, command: "press", key: "a", expectOrigin: "https://my.example.com", expectForgotten })
+    const first = await check()
+    expect(first.approved).toBe(true)
+    expect(await press(first.forgotten)).toMatchObject({ ok: true })
     const pressed = page.inputs.length
     // The engine read the page and asks twice; the import comes between the answers.
-    await run({ contextId, command: "inspectDom" })
+    const before = await check()
     agent.forgetApprovals((host) => host.endsWith("example.com"))
     page.title = "Secret inbox"
-    const report = await run(press)
+    // Another call that checks the page meanwhile changes nothing for this one.
+    const after = await check()
+    // Nor was the page opened for the agent since: a page handed over for research asks again.
+    expect(after.approved).toBe(false)
+    const report = await press(before.forgotten)
     expect(report).toMatchObject({ ok: false, status: 409 })
     expect(JSON.stringify(report)).not.toContain("Secret")
     expect(page.inputs).toHaveLength(pressed)
-    await run({ contextId, command: "inspectDom" })
-    expect(await run(press)).toMatchObject({ ok: true })
+    expect(await press(after.forgotten)).toMatchObject({ ok: true })
     await run({ contextId, command: "closeBrowser" })
   })
 
@@ -1408,24 +1414,56 @@ describe("navigation rules", () => {
     await run({ contextId, command: "openUrl", url: "https://accounts.example.com/", allowExternal: true })
     const page = latest().webContents
     await run({ contextId, command: "openTab", url: "http://localhost:3000/" })
-    const goes = (url: string) => {
+    const starts = (more: object = {}) =>
+      page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, ...more })
+    const redirected = (url: string) => {
       const event = preventable({ url, isMainFrame: true })
       page.emit("will-redirect", event)
       return !event.prevented()
     }
-    const starts = () => page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+    // As Electron tells it: that the page's own script starts to go somewhere comes before the question whether it may.
+    const moves = (url: string) => {
+      starts({ initiator: {} })
+      const event = preventable({})
+      page.emit("will-navigate", event, url)
+      return !event.prevented()
+    }
+    const wait = () => run({ contextId, command: "wait", milliseconds: 0 })
     agent.loadsAgain(page)
     starts()
-    expect(goes("https://my.example.com/")).toBe(true)
-    expect(goes("https://login.example.org/?login_hint=someone")).toBe(false)
-    const next = await run({ contextId, command: "wait", milliseconds: 0 })
+    for (const goes of [redirected, moves]) {
+      expect(goes("https://my.example.com/")).toBe(true)
+      expect(goes("https://login.example.org/?login_hint=someone")).toBe(false)
+    }
+    // Nor does a window of its own open.
+    expect(page.openHandler!({ url: "https://my.example.com/" })).toEqual({ action: "deny" })
+    const next = await wait()
     expect(next).toMatchObject({ ok: true })
     expect(JSON.stringify(next)).not.toContain("login_hint")
-    // Neither a window of its own nor the page's next load rides on it.
-    page.openHandler!({ url: "https://my.example.com/" })
-    expect((await run({ contextId, command: "wait", milliseconds: 0 })).error).toContain("did not follow")
+    // The next load Vector or the agent asks for does not ride on it.
     starts()
-    expect(goes("https://my.example.com/")).toBe(false)
+    expect(redirected("https://my.example.com/")).toBe(false)
+    expect((await wait()).error).toContain("did not follow")
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("what the agent or the user does in a page Vector loaded again is judged as ever", async () => {
+    const contextId = "ses_again_used"
+    await run({ contextId, command: "openUrl", url: "https://accounts.example.com/", allowExternal: true })
+    const page = latest().webContents
+    const starts = () => page.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+    // One that never started, such as where the page asked before it was left.
+    agent.loadsAgain(page)
+    const go = "https://accounts.example.com/go"
+    page.redirects.set(go, { url: "https://my.example.com/", isMainFrame: true })
+    expect(await run({ contextId, command: "openUrl", url: go, allowExternal: true })).toMatchObject({ ok: false })
+    agent.loadsAgain(page)
+    starts()
+    await run({ contextId, command: "press", key: "a" })
+    const event = preventable({})
+    page.emit("will-navigate", event, "https://my.example.com/")
+    expect(event.prevented()).toBe(true)
+    expect((await run({ contextId, command: "wait", milliseconds: 0 })).error).toContain("did not follow")
     await run({ contextId, command: "closeBrowser" })
   })
 

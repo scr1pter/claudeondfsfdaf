@@ -4,6 +4,7 @@ import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { ResearchOutbound } from "@vectordevai/core/research/outbound"
 import { ResearchProvenance } from "@vectordevai/core/research/provenance"
 import { ResearchStore } from "@vectordevai/core/research/store"
+import { Config } from "../../src/config/config"
 import { Permission } from "../../src/permission"
 import { Question } from "../../src/question"
 import { Session } from "@/session/session"
@@ -357,6 +358,74 @@ it.instance(
       yield* test.llm.text("Done.")
       yield* send({ sessionID: session.id, agent: "research", text: "Carry on." })
       expect(output((yield* calls(session.id, "browser")).at(-1))).toBe(AFTER_HANDOFF)
+    }),
+  120_000,
+)
+
+it.instance(
+  "in Deep research a page handed over asks again once its sign-in was imported, and is not read where it is blocked",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const sessions = yield* Session.Service
+      const permission = yield* Permission.Service
+      const config = yield* Config.Service
+      const session = yield* sessions.create({
+        title: "Research",
+        permission: [{ permission: "research_read", pattern: "*", action: "allow" }],
+      })
+      const paywall = web.url("paywall", "/")
+      const browser = visible("about:blank")
+      // The desktop says whether what was allowed for the page still counts, and how often it was taken back.
+      const said = { approved: true, forgotten: 0 }
+      bridge.answer((call) => ({
+        ...(browser.handler(call) as object),
+        ...(call.body.command === "inspectDom" ? said : {}),
+      }))
+      const asked = yield* answer(CONTINUE)
+      const read = () =>
+        Effect.gen(function* () {
+          const before = { asks: asked.permissions.length, calls: bridge.calls().length }
+          yield* test.llm.tool("browser", { action: "read" })
+          yield* test.llm.text("Done.")
+          yield* send({ sessionID: session.id, agent: "research", text: "Carry on." })
+          return {
+            asks: asked.permissions.slice(before.asks).map((request) => [request.permission, ...request.patterns]),
+            sent: FakeBridge.sent(bridge, before.calls).map((body) => [body.command, body.expectForgotten]),
+          }
+        })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.tool("browser", { action: "handoff", url: paywall, reason: "The article is for subscribers." })
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: session.id, agent: "research", text: `Research heat pump supply prices: ${paywall}` })
+      expect(yield* read()).toEqual({
+        asks: [],
+        sent: [
+          ["inspectDom", undefined],
+          ["readPage", 0],
+        ],
+      })
+      Object.assign(said, { approved: false, forgotten: 1 })
+      const origin = new URL(paywall).origin
+      expect(yield* read()).toEqual({
+        asks: [["browser_interact", origin]],
+        sent: [
+          ["inspectDom", undefined],
+          ["readPage", 1],
+        ],
+      })
+      // Blocked in Settings since, whatever was approved before.
+      said.approved = true
+      const settings = (action: "deny" | "ask") =>
+        Effect.gen(function* () {
+          yield* config.updateGlobal({ permission: { browser_interact: { [origin]: action } } })
+          const rules = [{ permission: "browser_interact", pattern: origin, action }]
+          yield* permission.settle(rules, rules)
+        })
+      yield* Effect.addFinalizer(() => settings("ask").pipe(Effect.ignore))
+      yield* settings("deny")
+      expect(yield* read()).toEqual({ asks: [], sent: [["inspectDom", undefined]] })
+      expect(output((yield* calls(session.id, "browser")).at(-1))).not.toContain("nine percent")
     }),
   120_000,
 )

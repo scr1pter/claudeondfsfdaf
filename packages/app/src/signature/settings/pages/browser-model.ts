@@ -15,14 +15,6 @@ type Permission = "browser" | "browser_external" | "browser_interact" | "browser
 /** The config's `permission`, in the file's order. */
 export type BrowserRules = Record<string, unknown>
 
-const matches = (key: string, permission: string) =>
-  new RegExp(
-    `^${key
-      .split("*")
-      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-      .join(".*")}$`,
-  ).test(permission)
-
 /** What the engine does for one site, or for a site no rule names ("*"). Read once for a list of sites. */
 const reader = (rules: BrowserRules, permission: Permission) => SiteRules.read([rules], permission).decided
 
@@ -39,7 +31,7 @@ function writable(rules: BrowserRules, permission: Permission) {
   const keys = Object.keys(rules)
   const own = keys.indexOf(permission)
   if (own < 0) return true
-  if (keys.slice(own + 1).some((key) => matches(key, permission))) return false
+  if (keys.slice(own + 1).some((key) => Wildcard.match(permission, key))) return false
   const value = rules[permission]
   if (typeof value !== "object" || !value) return true
   const patterns = Object.keys(value)
@@ -75,7 +67,9 @@ export const newSitesWritable = (rules: BrowserRules) =>
 
 export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
   const patch = (permission: Permission, value: Action) =>
-    typeof rules[permission] === "string" ? value : { "*": value }
+    typeof rules[permission] === "string"
+      ? value
+      : { ...Object.fromEntries(SiteRules.begin(rules, permission).start), "*": value }
   return {
     browser_external: patch("browser_external", NEW_SITES[choice][0]),
     browser_interact: patch("browser_interact", NEW_SITES[choice][1]),
@@ -206,12 +200,10 @@ export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess |
   // The row of an imported site stands for its subdomains too.
   const named = patterns(rules)
   const host = SiteRules.namedHost(key)?.host
-  const chosen = (permission: Permission, own: BrowserRules, keys: readonly string[], value: Action) =>
-    Object.fromEntries(SiteRules.choose(SiteRules.read([own], permission), host, keys, value))
-  const patch = (permission: Permission, value: Action): Record<string, Action> => ({
-    ...(rules[permission] === undefined ? { "*": action(rules, permission, "*") } : {}),
-    ...chosen(permission, rules, together(named, key), value),
-  })
+  const patch = (permission: Permission, value: Action): Record<string, Action> => {
+    const own = SiteRules.begin(rules, permission)
+    return Object.fromEntries([...own.start, ...SiteRules.choose(own.rules, host, together(named, key), value)])
+  }
   const read = rules["browser:read"]
   const keys = addresses(named, key)
   // A listed address of the site that nothing lets be read keeps it that way: it comes after what the site gets.
@@ -221,7 +213,14 @@ export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess |
       : []
   const reading: Record<string, Action> = {
     ...(read === undefined ? { "*": "deny" as const } : {}),
-    ...chosen("browser:read", { "browser:read": read ?? {} }, keys, access === "read" ? "allow" : "deny"),
+    ...Object.fromEntries(
+      SiteRules.choose(
+        SiteRules.read([{ "browser:read": read ?? {} }], "browser:read"),
+        host,
+        keys,
+        access === "read" ? "allow" : "deny",
+      ),
+    ),
     ...Object.fromEntries(others.map((item) => [item, "deny" as const])),
   }
   return {

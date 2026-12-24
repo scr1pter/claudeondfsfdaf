@@ -124,6 +124,10 @@ export type BrowserReport = {
    * run of text in it apart when there is more than one, and whether the page marks it as part of a cookie banner.
    */
   target?: { found: boolean; label: string; names?: string[]; cookieBanner?: boolean }
+  /** inspectDom: how often what was allowed here had been taken back by then, as an import of sign-ins does. */
+  forgotten?: number
+  /** inspectDom: whether the page's site is on this computer, or was opened by the user or with their approval. */
+  approved?: boolean
   diagnostics?: {
     consoleCount: number
     runtimeErrorCount: number
@@ -684,8 +688,12 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
           if (current && !current.ok) return notDone(params, judgedOnly(current))
           const targetUrl =
             params.action === "open_url" || params.action === "open_tab" ? params.url : current?.finalUrl
-          // Reading a page the user handed over asks nothing more: they chose it and pressed Continue.
-          const external = Boolean(targetUrl && !isLocalUrl(targetUrl)) && !(lead && READING.has(params.action))
+          // Reading a page the user handed over asks nothing more: they chose it and pressed Continue. An import of the
+          // site's sign-ins since takes that back, and a site that is blocked stays blocked.
+          const chosen = handed !== undefined && current?.approved !== false
+          const external =
+            Boolean(targetUrl && !isLocalUrl(targetUrl)) &&
+            (!chosen || (yield* blocked(new URL(targetUrl!).origin, ctx)))
           if (external) yield* approve(params, ctx, targetUrl!, current)
 
           const answer = yield* Effect.promise(() =>
@@ -720,6 +728,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
                       ? new URL(current.finalUrl).origin
                       : ""
                     : undefined,
+                expectForgotten: current?.forgotten,
                 // The sensitive check read the element's names apart and the page's cookie banner mark too, and
                 // another element with the same name can take a selector's first match in between.
                 ...(params.action === "click" && current?.target?.found
@@ -812,6 +821,16 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
       return ctx.deniedResources
         ? ctx.deniedResources({ permission, patterns: [pattern] }).pipe(Effect.map((found) => found.length > 0))
         : Effect.succeed(false)
+    }
+
+    // Whether nothing may be done on a site: by the rules this run began with, or by what Settings says since.
+    function blocked(origin: string, ctx: Tool.Context) {
+      return Effect.gen(function* () {
+        if (yield* denied("browser_interact", origin, ctx)) return true
+        if (!config) return false
+        const own = Permission.fromConfig((yield* config.getGlobal()).permission ?? {})
+        return Permission.evaluate("browser_interact", origin, own).action === "deny"
+      })
     }
 
     // "Read only" (Settings › Browser) refuses acting on a site and still lets the page be read and captured. It is

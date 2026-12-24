@@ -57,7 +57,10 @@ export function onReload(heard: (contents: Electron.WebContents) => void) {
   reloads.heard = heard
 }
 
-/** An open page still holds its sign-in and would write it back, so the pages of what was cleared load again. */
+/**
+ * An open page still holds its sign-in and would write it back, so the pages of what was cleared load again. One that
+ * answered a form is not reloaded, since that would send the form again: its address is opened anew.
+ */
 function reloadPages(target: Session, matches: (host: string) => boolean) {
   webContents
     .getAllWebContents()
@@ -65,7 +68,10 @@ function reloadPages(target: Session, matches: (host: string) => boolean) {
     .filter((contents) => /^https?:/.test(contents.getURL()) && matches(new URL(contents.getURL()).hostname))
     .forEach((contents) => {
       reloads.heard?.(contents)
+      contents.stop()
       contents.reload()
+      if (contents.isWaitingForResponse()) return
+      void contents.loadURL(contents.getURL().replace(/#.*$/, "")).catch(() => undefined)
     })
 }
 

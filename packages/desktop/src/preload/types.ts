@@ -537,6 +537,10 @@ export type BrowserAutomationRun = {
   page?: PageRead
   /** For observePage: the page's text and its controls, each with a ref handle clickRef takes. */
   observed?: Observed
+  /** inspectDom: how often what was allowed here had been taken back by then, as an import of sign-ins does. */
+  forgotten?: number
+  /** inspectDom: whether the page's site is on this computer, or was opened by the user or with their approval. */
+  approved?: boolean
   diagnostics?: {
     consoleCount: number
     runtimeErrorCount: number
@@ -680,6 +684,8 @@ export type BrowserAgentInput = {
   button?: "left" | "right"
   /** A driving command runs only while the active tab's page still has this origin: the one the engine checked and asked about. */
   expectOrigin?: string
+  /** Runs only while nothing allowed for the page was taken back since: `forgotten` of the check that was asked about. */
+  expectForgotten?: number
   /** A click runs only while its target still has this name (clickTargetLabel): the one the engine judged. */
   expectLabel?: string
   /** A click runs only while its target still has these names apart (inspectDom's `target.names`, none as []). */

@@ -1695,6 +1695,7 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
       browser_external: { "*": "ask", "https://imported.test": "ask" },
       "browser_*": { "https://*.imported.test": "deny" },
       browser_sensitive: { "https://imported.test:click:*": "ask" },
+      "browser*": { "*imported.test*": "deny" },
     }
     const saved = await call("/global/config", {
       method: "PATCH",
@@ -1714,7 +1715,7 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
     expect(JSON.stringify(forGuest)).not.toContain("10.0.0.5")
     // Nor the sites the owner decided on in Vector's browser: an imported sign-in is one of them.
     expect((await read(owner)).permission).toEqual(permission)
-    expect(forGuest.permission).toEqual({ edit: "ask", "browser_*": {}, browser_sensitive: {} })
+    expect(forGuest.permission).toEqual({ edit: "ask", "browser_*": {}, browser_sensitive: {}, "browser*": {} })
     for (const route of ["/global/config", "/config", "/agent", "/api/agent"]) {
       const text = async (headers: Record<string, string>) => {
         const response = await call(route, { headers: { ...headers, "x-vector-workspace": "wrk_allowed" } })

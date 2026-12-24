@@ -120,8 +120,6 @@ export type BrowserContext = {
   userTabs: number
   /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
   judged?: string
-  /** How often approvals had been taken back when it was read. */
-  judgedAt?: number
   /** Each time approvals were taken back here, such as for sites whose sign-ins were imported: for which hosts. */
   forgotten: ((host: string) => boolean)[]
 }
@@ -625,6 +623,8 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context)) {
 function wireTab(context: BrowserContext, tab: BrowserTab) {
   const contents = tab.view.webContents
   const blockNavigation = (url: string) => {
+    // What a page does by itself after Vector loaded it again is no failure of what the agent does meanwhile.
+    if (tab.again === "now") return
     const shown = redactText(url)
     const message = `Browser Agent did not follow ${shown}: ${browserOrigin(url) ?? "that address"} is not approved for this task. Open it with open_url to ask the user.`
     if (!tab.private) context.blockedNavigationError = message
@@ -648,7 +648,9 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.on("input-event", (_event, input) => {
     const before = context.intent.userInputAt
     recordPageInput(context.intent, input.type, Date.now())
-    if (context.intent.userInputAt !== before) tab.gestureAt = context.intent.userInputAt
+    if (context.intent.userInputAt === before) return
+    tab.gestureAt = context.intent.userInputAt
+    tab.again = undefined
   })
   // A popup or a link to a new tab the agent opens comes up in a tab of its own, which is then the one shown and
   // driven; with every tab open, it loads in place. One the user opens with their own click in Preview, which has no
@@ -674,6 +676,9 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   })
   const guardNavigation = (event: Electron.Event, url: string) => {
     if (allowNavigation(url)) return
+    // After an import or a clear a site may move on to another of its own addresses, such as accounts.example.com to
+    // my.example.com. The agent still has to ask before it uses that page. Any other address waits for the user.
+    if (tab.again === "now" && sameSite(contents.getURL(), url)) return
     event.preventDefault()
     blockNavigation(url)
   }
@@ -681,17 +686,13 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // A frame's own redirect is not the page's navigation: a frame's first load is never checked either, and blocking
   // its redirect would fail the command that loaded the page around it.
   contents.on("will-redirect", (details) => {
-    if (!details.isMainFrame) return
-    if (tab.again !== "now") return guardNavigation(details, details.url)
-    // After an import or a clear a site may move on to another of its own addresses, such as accounts.example.com to
-    // my.example.com. The agent still has to ask before it uses that page. Any other address waits for the user, and is
-    // no failure of what the agent does meanwhile.
-    if (sameSite(contents.getURL(), details.url) || allowNavigation(details.url)) return
-    details.preventDefault()
+    if (details.isMainFrame) guardNavigation(details, details.url)
   })
-  // The page's next load is the one Vector asked for, and any after it is not.
+  // The page's next load is the one Vector asked for, and where its own script moves on from there still belongs to
+  // it. Any later load is not, nor is anything once the agent or the user does something in the page.
   contents.on("did-start-navigation", (details) => {
-    if (details.isMainFrame && !details.isSameDocument) tab.again = tab.again === "soon" ? "now" : undefined
+    if (!details.isMainFrame || details.isSameDocument || details.initiator !== undefined) return
+    tab.again = tab.again === "soon" ? "now" : undefined
   })
   contents.on("did-navigate", () => {
     tab.consoleLogs = []
@@ -2005,9 +2006,9 @@ export async function runBrowserAgent(
   const user = event !== undefined && USER_COMMANDS.has(command)
   const automation = automationTurn(context.intent)
   const agent = event === undefined
-  // What was allowed before a sign-in was imported does not count for the signed-in page. The engine asks about an
-  // action after it read the page, sometimes twice, so that counts from there.
-  const allowedAt = (input.expectOrigin === undefined ? undefined : context.judgedAt) ?? context.forgotten.length
+  // What was allowed before a sign-in was imported does not count for the signed-in page. The engine asks after it
+  // checked the page, sometimes twice, so that counts from the check this command was asked about.
+  const allowedAt = input.expectForgotten ?? context.forgotten.length
   const stale = () => {
     if (!agent || context.forgotten.length === allowedAt) return false
     const urls = context.tabs.map((tab) => (tab.view.webContents.isDestroyed() ? "" : tab.view.webContents.getURL()))
@@ -2018,6 +2019,7 @@ export async function runBrowserAgent(
   const started: { tab?: BrowserTab } = {}
   const run = async () => {
     started.tab = activeTab(context)
+    if (started.tab && DRIVING_COMMANDS.has(command)) started.tab.again = undefined
     if (user && DRIVING_COMMANDS.has(command)) {
       context.intent.userInputAt = Date.now()
       // A page that is opened gets its own once its tab is there (openUrl).
@@ -2107,6 +2109,7 @@ async function runBrowserAgentInContext(
   let page: PageRead | undefined
   let observed: Observed | undefined
   let target: BrowserAutomationRun["target"]
+  let checked: Pick<BrowserAutomationRun, "forgotten" | "approved"> = {}
   let network: BrowserAgentRequest[] | undefined
   let settled: Settled | undefined
 
@@ -2264,7 +2267,10 @@ async function runBrowserAgentInContext(
         if (!event) {
           const context = currentContext()
           context.judged = context.active
-          context.judgedAt = context.forgotten.length
+          checked = {
+            forgotten: context.forgotten.length,
+            approved: isAllowedBrowserNavigation(currentUrl(), context.allowedExternalOrigins),
+          }
         }
         break
       default:
@@ -2338,6 +2344,7 @@ async function runBrowserAgentInContext(
     networkErrors: networkErrors.slice(-30),
     domSummary: dom,
     target,
+    ...checked,
     computedStyles,
     pageHtml,
     ...(pageHtmlTotal === undefined ? {} : { pageHtmlTotal }),

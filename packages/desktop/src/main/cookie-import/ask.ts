@@ -16,11 +16,11 @@ type Rules = Record<string, unknown>
 export function askPatch(permissions: Rules, sites: readonly string[]) {
   return Object.fromEntries(
     PERMISSIONS.map((permission) => {
-      const rules = SiteRules.read([permissions], permission)
+      const { rules, start } = SiteRules.begin(permissions, permission)
       return [
         permission,
         Object.fromEntries([
-          ...(rules.own.size === 0 ? [["*", rules.decided("*") ?? "ask"]] : []),
+          ...start,
           ...SiteRules.ask(
             rules,
             sites.map((site) => ({ site, parts: siteAddresses(site) })),
