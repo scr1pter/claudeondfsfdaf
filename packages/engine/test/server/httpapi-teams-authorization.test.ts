@@ -1,4 +1,5 @@
 import { NodeHttpServer } from "@effect/platform-node"
+import { EventV2 } from "@vectordevai/core/event"
 import { MoveSession } from "@vectordevai/core/control-plane/move-session"
 import { buildLocationServiceMap } from "@vectordevai/core/location-services"
 import { Teams } from "@vectordevai/core/teams"
@@ -56,6 +57,7 @@ const apiLayer = HttpRouter.serve(
     }),
   ),
   Layer.provide(buildLocationServiceMap()),
+  Layer.provide(Layer.mock(EventV2.Service)({})),
   Layer.provide(Layer.mock(Config.Service)({ invalidate: () => Effect.void })),
   Layer.provide(Layer.mock(Installation.Service)({})),
   Layer.provide(Layer.mock(InstanceStore.Service)({ disposeAll: () => Effect.void })),

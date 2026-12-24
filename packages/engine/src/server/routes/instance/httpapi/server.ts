@@ -132,7 +132,6 @@ import { reviewHandlers } from "./handlers/review"
 import { reviewMemoryHandlers } from "./handlers/review-memory"
 import { teamsHandlers } from "./handlers/teams"
 import { Teams } from "@vectordevai/core/teams"
-import { VectorTeams } from "@/teams"
 import { EngineLocalShell } from "@/tool/shell/local-shell"
 import { fileHandlers } from "./handlers/file"
 import { globalHandlers } from "./handlers/global"
@@ -386,7 +385,7 @@ export function createRoutes(
   attachEverywhereSession?: EverywhereSession.Attach,
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
   const locationServiceMapV2 = buildLocationServiceMap([
-    [Teams.node, VectorTeams.node],
+    ...AppNodeBuilderV1.accountReplacements,
     [LocalShell.node, EngineLocalShell.node],
   ])
 

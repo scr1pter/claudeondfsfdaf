@@ -18,17 +18,10 @@ export const Plugin = define({
         const files = (yield* config.entries()).filter(
           (entry): entry is Config.Document => entry.type === "document" && config.executable?.(entry) !== false,
         )
-        const configuredIntegrations = new Set(
-          files.flatMap((file) =>
-            Object.entries(file.info.providers ?? {}).flatMap(([id, provider]) =>
-              provider.env === undefined || config.scope?.(file) === "project" ? [] : [id],
-            ),
-          ),
-        )
         for (const file of files) {
           for (const [id, item] of Object.entries(file.info.providers ?? {})) {
+            // Named here, a provider the catalog does not know may use the key saved for it (providerCredentialAllowed).
             const integrationID = id
-            if (!configuredIntegrations.has(id) && !integrations.get(integrationID)) continue
             integrations.update(integrationID, (integration) => {
               integration.name = item.name ?? integration.name
             })

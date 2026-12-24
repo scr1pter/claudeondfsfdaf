@@ -1179,6 +1179,61 @@ describe("Config", () => {
     ),
   )
 
+  it.live("leaves out the providers the user disabled, and those a project disables", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) => {
+        const own = path.join(tmp.path, "xdg-config", "vector")
+        const project = path.join(tmp.path, "project")
+        const used = (user: object, repository: object, trusted = false) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              for (const [directory, info] of [
+                [own, user],
+                [project, repository],
+              ] as const) {
+                await fs.mkdir(directory, { recursive: true })
+                await fs.writeFile(path.join(directory, "vector.json"), JSON.stringify(info))
+              }
+            })
+            const open = <A, E>(self: Effect.Effect<A, E, Config.Service | Policy.Service>) =>
+              self.pipe(Effect.provide(testLayer(project, own)))
+            if (trusted) yield* open(Config.Service.use((config) => config.approve?.() ?? Effect.void))
+            return yield* open(
+              Policy.Service.use((policy) =>
+                Effect.filter(["openai", "anthropic", "groq"], (id) =>
+                  policy.evaluate("provider.use", id, "allow").pipe(Effect.map((effect) => effect === "allow")),
+                ),
+              ),
+            )
+          })
+        return Effect.gen(function* () {
+          expect(yield* used({ disabled_providers: ["openai"] }, {})).toEqual(["anthropic", "groq"])
+          // A repository nobody trusted can only leave out more.
+          expect(yield* used({ disabled_providers: ["openai"] }, { disabled_providers: ["groq"] })).toEqual([
+            "anthropic",
+          ])
+          expect(yield* used({ disabled_providers: ["openai"] }, { disabled_providers: [] })).toEqual([
+            "anthropic",
+            "groq",
+          ])
+          expect(yield* used({ enabled_providers: ["groq"] }, { enabled_providers: ["groq", "openai"] })).toEqual([
+            "groq",
+          ])
+          expect(yield* used({ enabled_providers: ["groq"] }, { enabled_providers: ["openai"] })).toEqual([])
+          expect(yield* used({}, { enabled_providers: ["openai"] })).toEqual(["openai"])
+          // Trusted, its lists replace the user's, as on the other engine.
+          expect(yield* used({ disabled_providers: ["openai"] }, { disabled_providers: ["groq"] }, true)).toEqual([
+            "openai",
+            "anthropic",
+          ])
+        })
+      }),
+    ),
+  )
+
   it.live("holds an agent to the permissions the user saved, however a VECTOR_AGENT_CONFIG_DIR is set", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),

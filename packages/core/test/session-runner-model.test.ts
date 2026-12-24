@@ -445,6 +445,32 @@ describe("SessionRunnerModel", () => {
     }),
   )
 
+  it.effect("completes an address with the account saved beside its key, and with nothing else", () =>
+    Effect.gen(function* () {
+      const at = (url: string) => model({ type: "aisdk", package: "@ai-sdk/openai-compatible", url })
+      const workers = at("https://api.cloudflare.example/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/v1")
+      const resolved = yield* SessionRunnerModel.fromCatalogModel(
+        workers,
+        Credential.Key.make({ type: "key", key: "secret", metadata: { accountId: "a/b", tenant: "work" } }),
+      )
+      expect(resolved.route.endpoint).toMatchObject({ baseURL: "https://api.cloudflare.example/accounts/a%2Fb/ai/v1" })
+      expect(resolved.route.defaults.http?.body).not.toHaveProperty("accountId")
+      expect(resolved.route.defaults.http?.body).toHaveProperty("tenant", "work")
+      expect(SessionRunnerModel.supported(workers)).toBe(true)
+
+      const refused = (input: ModelV2.Info) =>
+        SessionRunnerModel.fromCatalogModel(input, Credential.Key.make({ type: "key", key: "must-not-send" })).pipe(
+          Effect.flip,
+          Effect.map((failure) => failure._tag),
+        )
+      expect(yield* refused(workers)).toBe("SessionRunnerModel.UnsafeEndpointError")
+      // Whatever else an address asks for is not filled in.
+      const other = at("https://api.example.test/${HOME}/v1")
+      expect(yield* refused(other)).toBe("SessionRunnerModel.UnsafeEndpointError")
+      expect(SessionRunnerModel.supported(other)).toBe(false)
+    }),
+  )
+
   it.effect("keeps an HTTP endpoint on the user's own network, such as a LAN Ollama host", () =>
     Effect.gen(function* () {
       for (const url of ["http://192.168.1.20:11434/v1", "http://100.101.102.103:1234/v1", "http://gpu-box:8080/v1"]) {

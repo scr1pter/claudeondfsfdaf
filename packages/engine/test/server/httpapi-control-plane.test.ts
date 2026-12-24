@@ -6,6 +6,7 @@ import { describe, expect } from "bun:test"
 import { Context, Effect, Layer, Option, Ref } from "effect"
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { EventV2 } from "@vectordevai/core/event"
 import { MoveSession } from "@vectordevai/core/control-plane/move-session"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
@@ -48,6 +49,7 @@ const apiLayer = HttpRouter.serve(
   ),
   Layer.provide(Layer.mock(Teams.Service)({})),
   Layer.provide(buildLocationServiceMap()),
+  Layer.provide(Layer.mock(EventV2.Service)({})),
   Layer.provide(Layer.mock(Config.Service)({})),
   Layer.provide(Layer.mock(Installation.Service)({})),
   Layer.provide(

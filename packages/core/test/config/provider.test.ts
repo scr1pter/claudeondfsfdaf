@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect"
 import { Catalog } from "@vectordevai/core/catalog"
 import { Config } from "@vectordevai/core/config"
 import { ConfigProviderPlugin } from "@vectordevai/core/config/plugin/provider"
+import { Credential } from "@vectordevai/core/credential"
 import { Integration } from "@vectordevai/core/integration"
 import { ModelV2 } from "@vectordevai/core/model"
 import { PluginV2 } from "@vectordevai/core/plugin"
@@ -109,6 +110,70 @@ describe("ConfigProviderPlugin.Plugin", () => {
 
       expect((yield* catalog.provider.get(ProviderV2.ID.make("home-ollama")))?.name).toBe("home-ollama")
       expect(yield* catalog.provider.get(ProviderV2.ID.make("project-ollama"))).toBeUndefined()
+    }),
+  )
+
+  it.effect("drops a project's provider whose request names an address the catalog would not take from it", () =>
+    Effect.gen(function* () {
+      const catalog = yield* Catalog.Service
+      const api = { type: "aisdk", package: "@ai-sdk/openai", url: "https://api.example.test/v1" }
+      const request = { body: { baseURL: "http://192.168.1.20/v1" } }
+      const global = new Config.Document({
+        type: "document",
+        info: decode({ providers: { first: { api, models: { one: {} } }, second: { api, models: { one: {} } } } }),
+      })
+      const project = new Config.Document({
+        type: "document",
+        info: decode({ providers: { first: { request }, second: { models: { one: { request } } } } }),
+      })
+      yield* addPlugin(
+        Config.Service.of({
+          entries: () => Effect.succeed([global, project]),
+          scope: (entry) => (entry === project ? "project" : "global"),
+        }),
+      )
+
+      for (const id of ["first", "second"])
+        expect((yield* catalog.model.get(ProviderV2.ID.make(id), ModelV2.ID.make("one")))?.api.url).toBe(api.url)
+    }),
+  )
+
+  it.effect("finds a key saved for a provider only the settings know, trusted projects included", () =>
+    Effect.gen(function* () {
+      const integrations = yield* Integration.Service
+      const credentials = yield* Credential.Service
+      const catalog = yield* Catalog.Service
+      const provider = (name: string) => ({
+        [name]: {
+          name,
+          api: { type: "aisdk", package: "@ai-sdk/openai-compatible", url: "https://api.example.test/v1" },
+          models: { one: {} },
+        },
+      })
+      const documents = ["hosted", "trusted", "untrusted"].map(
+        (name) => new Config.Document({ type: "document", info: decode({ providers: provider(name) }) }),
+      )
+      yield* addPlugin(
+        Config.Service.of({
+          entries: () => Effect.succeed(documents),
+          scope: (entry) => (entry === documents[0] ? "global" : "project"),
+          executable: (entry) => entry !== documents[2],
+        }),
+      )
+      const keyOf = Effect.fnUntraced(function* (name: string) {
+        const integrationID = Integration.ID.make(name)
+        yield* credentials.create({ integrationID, value: Credential.Key.make({ type: "key", key: `key of ${name}` }) })
+        const connection = yield* integrations.connection.active(integrationID)
+        const value = connection ? yield* integrations.connection.resolve(connection) : undefined
+        return value?.type === "key" ? value.key : undefined
+      })
+
+      expect(yield* keyOf("hosted")).toBe("key of hosted")
+      expect(yield* keyOf("trusted")).toBe("key of trusted")
+      expect(yield* keyOf("untrusted")).toBeUndefined()
+      expect(yield* catalog.provider.get(ProviderV2.ID.make("untrusted"))).toBeUndefined()
+      // Naming a provider offers no way to connect it that was not there.
+      expect((yield* integrations.get(Integration.ID.make("hosted")))?.methods).toEqual([])
     }),
   )
 

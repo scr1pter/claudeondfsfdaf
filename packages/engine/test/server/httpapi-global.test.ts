@@ -11,6 +11,7 @@ import { FreeModels } from "@vectordevai/core/free-models"
 import { ModelPlans } from "@vectordevai/core/model-plans"
 import { Config } from "../../src/config/config"
 import { Installation } from "../../src/installation"
+import { EventV2 } from "@vectordevai/core/event"
 import { MoveSession } from "@vectordevai/core/control-plane/move-session"
 import { ServerAuth } from "../../src/server/auth"
 import { RootHttpApi } from "../../src/server/routes/instance/httpapi/api"
@@ -41,6 +42,7 @@ const apiLayer = (upgrade: Installation.UpgradeResult = { status: "complete" }) 
     ),
     Layer.provide(Layer.mock(Teams.Service)({})),
     Layer.provide(buildLocationServiceMap()),
+    Layer.provide(Layer.mock(EventV2.Service)({})),
     Layer.provide(Layer.mock(Config.Service)({})),
     Layer.provide(Layer.mock(MoveSession.Service)({})),
     Layer.provide(

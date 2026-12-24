@@ -7,6 +7,8 @@ import { LogInput } from "../groups/control"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { FreeModels } from "@vectordevai/core/free-models"
 import { ModelPlans } from "@vectordevai/core/model-plans"
+import { EventV2 } from "@vectordevai/core/event"
+import { Integration } from "@vectordevai/core/integration"
 import { ConflictError } from "../errors"
 
 export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (handlers) =>
@@ -14,6 +16,11 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
     const auth = yield* Auth.Service
     const credentials = yield* FreeModels.CredentialsService
     const plans = yield* ModelPlans.Service
+    const events = yield* EventV2.Service
+
+    // The second engine reads the saved keys whenever it needs one (SavedKeys). Its open folders look again at which
+    // models they have when their integrations change; without a location this reaches all of them.
+    const changed = events.publish(Integration.Event.Updated, {})
 
     const authExists = Effect.fn("ControlHttpApi.authExists")(function* (ctx: {
       params: { providerID: ProviderV2.ID }
@@ -37,6 +44,7 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
         yield* ModelPlans.credentialWritten(yield* credentials.get("vector")).pipe(
           Effect.provideService(ModelPlans.Service, plans),
         )
+      yield* changed
       return true
     })
 
@@ -44,6 +52,7 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
       params: { providerID: ProviderV2.ID }
     }) {
       yield* auth.remove(ctx.params.providerID).pipe(Effect.orDie)
+      yield* changed
       return true
     })
 

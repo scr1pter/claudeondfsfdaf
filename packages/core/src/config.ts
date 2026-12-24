@@ -130,6 +130,12 @@ export class Document extends Schema.Class<Document>("Config.Document")({
   type: Schema.Literal("document"),
   path: Schema.String.pipe(Schema.optional),
   info: Info,
+  // The older settings' enabled_providers and disabled_providers, which these settings do not have. The app writes
+  // the second one when a provider is disconnected.
+  providers: Schema.Struct({
+    enabled: Schema.String.pipe(Schema.Array, Schema.optional),
+    disabled: Schema.String.pipe(Schema.Array, Schema.optional),
+  }).pipe(Schema.optional),
 }) {}
 
 export class Directory extends Schema.Class<Directory>("Config.Directory")({
@@ -207,6 +213,7 @@ const layer = Layer.effect(
         type: "document",
         path: filepath,
         info: trusted && workspace ? bindTrustedProjectExecutables(info, trusted, filepath, workspace) : info,
+        providers: providerLists(input),
       })
     })
 
@@ -354,23 +361,41 @@ const layer = Layer.effect(
       )
     // Team defaults have the same precedence as customer-hosted configuration:
     // personal and project settings remain authoritative on this machine.
-    const teamConfig = teamInfo ? new Document({ type: "document", info: teamInfo }) : undefined
+    const teamConfig = teamInfo
+      ? new Document({ type: "document", info: teamInfo, providers: providerLists(team.active?.config) })
+      : undefined
     if (teamConfig) scopes.set(teamConfig, "global")
     const configs = [...(teamConfig ? [teamConfig] : []), ...globals.flat(), ...projectConfigs]
     // Rules use the opposite order so a user-global rule can override a
     // repository rule. Statement order inside each file stays unchanged, and
     // of two global folders the later one still wins.
-    yield* policy.load([
-      ...(teamInfo?.experimental?.policies ?? []),
-      ...[projectConfigs, ...globals]
-        .flatMap((group) => group.toReversed())
-        .filter((config): config is Document => config.type === "document")
-        .flatMap((config) => {
-          const statements = config.info.experimental?.policies ?? []
-          if (scopes.get(config) !== "project" || trustStatus.trusted) return statements
-          return statements.filter((statement) => statement.effect === "deny")
-        }),
-    ])
+    yield* policy.load(
+      [
+        ...(teamInfo?.experimental?.policies ?? []),
+        ...[projectConfigs, ...globals]
+          .flatMap((group) => group.toReversed())
+          .filter((config): config is Document => config.type === "document")
+          .flatMap((config) => {
+            const statements = config.info.experimental?.policies ?? []
+            if (scopes.get(config) !== "project" || trustStatus.trusted) return statements
+            return statements.filter((statement) => statement.effect === "deny")
+          }),
+      ],
+      // As on the other engine: a later document's lists replace an earlier one's, and those of a project nobody
+      // trusted only leave out more.
+      configs.reduce<Policy.Providers>((base, entry) => {
+        const lists = entry.type === "document" ? entry.providers : undefined
+        if (!lists) return base
+        if (executable(entry))
+          return { enabled: lists.enabled ?? base.enabled, disabled: lists.disabled ?? base.disabled }
+        const allowed = base.enabled
+        return {
+          enabled:
+            allowed && lists.enabled ? lists.enabled.filter((id) => allowed.includes(id)) : (lists.enabled ?? allowed),
+          disabled: lists.disabled ? [...(base.disabled ?? []), ...lists.disabled] : base.disabled,
+        }
+      }, {}),
+    )
 
     return Service.of({
       entries: Effect.fn("Config.entries")(function* () {
@@ -400,6 +425,19 @@ export const node = makeLocationNode({
   layer,
   deps: [FSUtil.node, Global.node, Location.node, Policy.node, EffectFlock.node, Teams.node],
 })
+
+const decodeProviderLists = Schema.decodeUnknownOption(
+  Schema.Struct({
+    enabled_providers: Schema.String.pipe(Schema.Array, Schema.optional),
+    disabled_providers: Schema.String.pipe(Schema.Array, Schema.optional),
+  }),
+)
+
+function providerLists(input: unknown) {
+  const lists = Option.getOrUndefined(decodeProviderLists(input))
+  if (!lists?.enabled_providers && !lists?.disabled_providers) return
+  return { enabled: lists.enabled_providers, disabled: lists.disabled_providers }
+}
 
 // The project's spelling of a folder that passes through it, or undefined. One that cannot be resolved is held back
 // as the project's.

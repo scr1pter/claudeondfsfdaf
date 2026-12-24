@@ -82,4 +82,32 @@ describe("Policy", () => {
       expect(yield* policy.evaluate("provider.use", "openai", "allow")).toBe("deny")
     }),
   )
+
+  it.effect("keeps to the providers the settings list, whatever a statement allows", () =>
+    Effect.gen(function* () {
+      const policy = yield* Policy.Service
+      const allow = [new Policy.Info({ effect: "allow", action: "provider.use", resource: "*" })]
+      const used = (providers?: Policy.Providers) =>
+        policy
+          .load(allow, providers)
+          .pipe(
+            Effect.andThen(
+              Effect.filter(["openai", "anthropic", "groq"], (id) =>
+                policy.evaluate("provider.use", id, "allow").pipe(Effect.map((effect) => effect === "allow")),
+              ),
+            ),
+          )
+
+      expect(yield* used()).toEqual(["openai", "anthropic", "groq"])
+      expect(yield* used({ disabled: ["groq"] })).toEqual(["openai", "anthropic"])
+      expect(yield* used({ enabled: ["openai", "groq"], disabled: ["groq"] })).toEqual(["openai"])
+      expect(yield* used({ enabled: [] })).toEqual([])
+      expect(yield* policy.evaluate("plugin.load", "openai", "allow")).toBe("allow")
+
+      yield* policy.load([], { disabled: ["groq"] })
+      expect(policy.hasStatements()).toBe(true)
+      yield* policy.load([])
+      expect(policy.hasStatements()).toBe(false)
+    }),
+  )
 })

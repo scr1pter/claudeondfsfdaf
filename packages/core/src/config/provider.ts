@@ -72,9 +72,11 @@ export class Info extends Schema.Class<Info>("ConfigV2.Provider")({
 }) {}
 
 export function endpointsAllowed(info: Info) {
-  if (info.api?.url && !WorkspaceTrust.remoteUrlAllowed(info.api.url)) return false
-  return Object.values(info.models ?? {}).every(
-    (model) => !model.api || !("url" in model.api) || !model.api.url || WorkspaceTrust.remoteUrlAllowed(model.api.url),
+  return [info, ...Object.values(info.models ?? {})].every((item) =>
+    // The catalog also takes a baseURL in the request body as the address.
+    [item.api && "url" in item.api ? item.api.url : undefined, item.request?.body?.baseURL].every(
+      (url) => typeof url !== "string" || !url || WorkspaceTrust.remoteUrlAllowed(url),
+    ),
   )
 }
 

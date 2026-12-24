@@ -9,6 +9,7 @@ import * as OpenAIResponses from "@vectordevai/llm/protocols/openai-responses"
 import { Auth, type AnyRoute } from "@vectordevai/llm/route"
 import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
 import { produce } from "immer"
+import { AgentApi } from "../../agent-api"
 import { FreeModels } from "../../free-models"
 import { FreeModelGuests } from "../../free-model-guests"
 import { freeModelMayTrain } from "../../free-model-choice"
@@ -21,7 +22,7 @@ import {
 import { ModelPlans } from "../../model-plans"
 import { freeModelRoute } from "./free-model-route"
 import { modelPlanRoute } from "./model-plan-route"
-import { Catalog } from "../../catalog"
+import { carriesKey, Catalog } from "../../catalog"
 import { Credential } from "../../credential"
 import { Integration } from "../../integration"
 import { ModelV2 } from "../../model"
@@ -394,6 +395,16 @@ const withVariant = (
   )
 }
 
+const accountNames = new Set(Object.values(AgentApi.ACCOUNT_VALUES))
+
+// An account value comes from the environment or from what was saved with the key, as the other engine's provider
+// loaders read it. No other name is filled in, so an address cannot ask for anything else in the environment.
+const withAccount = (url: string, metadata: Readonly<Record<string, unknown>> | undefined) =>
+  Object.entries(AgentApi.ACCOUNT_VALUES).reduce((result, [name, field]) => {
+    const value = process.env[name] || metadata?.[field]
+    return typeof value === "string" && value ? result.replaceAll(`\${${name}}`, encodeURIComponent(value)) : result
+  }, url)
+
 const apiName = (model: ModelV2.Info) =>
   model.api.type === "aisdk" ? `${model.api.type}:${model.api.package}` : model.api.type
 
@@ -404,11 +415,16 @@ export const fromCatalogModel = (
   mayTrain: Effect.Effect<boolean> = Effect.succeed(false),
   slots?: Slots,
 ): Effect.Effect<Model, UnsupportedApiError | UnsafeEndpointError> => {
+  const metadata = credential?.type === "key" ? credential.metadata : undefined
   const resolved =
-    credential?.type !== "key" || credential.metadata === undefined
+    metadata === undefined && !model.api.url?.includes("${")
       ? model
       : produce(model, (draft) => {
-          Object.assign(draft.request.body, credential.metadata)
+          if (draft.api.url) draft.api.url = withAccount(draft.api.url, metadata)
+          Object.assign(
+            draft.request.body,
+            Object.fromEntries(Object.entries(metadata ?? {}).filter(([name]) => !accountNames.has(name))),
+          )
         })
   const key = apiKey(resolved, credential)
   const settled = (built: Model) => {
@@ -416,7 +432,7 @@ export const fromCatalogModel = (
     if (resolved.freeModel && resolved.freeModel.dataPolicy !== "no-training") withheldScreenshots.add(built)
     return withPricing(built, resolved.cost)
   }
-  if (resolved.api.url && !WorkspaceTrust.userRemoteUrlAllowed(resolved.api.url)) {
+  if (resolved.api.url && (resolved.api.url.includes("${") || !WorkspaceTrust.userRemoteUrlAllowed(resolved.api.url))) {
     return Effect.fail(
       new UnsafeEndpointError({ providerID: resolved.providerID, modelID: resolved.id, url: resolved.api.url }),
     )
@@ -480,10 +496,7 @@ export const resolve = (
 export const supported = (model: ModelV2.Info) =>
   model.providerID === ModelPlans.PROVIDER_ID ||
   requiresFreeRoute(model) ||
-  (model.api.type === "aisdk" &&
-    (model.api.package === "@ai-sdk/openai" ||
-      model.api.package === "@ai-sdk/anthropic" ||
-      (model.api.package === "@ai-sdk/openai-compatible" && model.api.url !== undefined)))
+  (model.api.type === "aisdk" && AgentApi.callable(model.api))
 
 // A free OpenRouter model configured under another name, or under a provider of another name pointed at openrouter.ai,
 // is judged by the API ID it sends, so it takes the free route too, which refuses a model it has not reviewed.
@@ -588,7 +601,11 @@ export const locationLayer = Layer.effect(
         return yield* resolve(
           session,
           selected,
-          connection ? yield* integrations.connection.resolve(connection) : undefined,
+          // A key in the settings wins over the one saved in the app, as on the other engine.
+          connection &&
+            !(connection.type === "credential" && Credential.isAppKey(connection.id) && carriesKey(selected))
+            ? yield* integrations.connection.resolve(connection)
+            : undefined,
           // Read as each request is sent. The owner's acceptance never covers a guest's input.
           guests
             .marked(session.id)
