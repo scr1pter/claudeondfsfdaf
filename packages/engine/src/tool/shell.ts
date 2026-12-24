@@ -1595,8 +1595,9 @@ export const ShellPermission = Effect.gen(function* () {
     const input = inputs(root, ps)
     // A directory change anywhere in the command leaves unknown where git diff starts looking for its work tree.
     const moved = list.some((item) => item.cmd !== undefined && CWD.has(item.cmd))
-    // Whether all that a command prints is known to lie in the folder, links followed. A word the scan cannot place, an
-    // option that reads a whole tree or takes a file, and a changed directory count as not known.
+    // Whether all that a command prints is known to lie in the folder, links followed. A word the scan cannot place and
+    // a changed directory count as not known, and so does an option with a value joined to it or one that may read a
+    // whole tree or name a file (by its first letters, as options can be cut short). A value on its own is a word.
     const folder = {
       ...instance,
       directory: (yield* real(instance.directory)) ?? instance.directory,
@@ -1609,10 +1610,16 @@ export const ShellPermission = Effect.gen(function* () {
       const flags = words.filter((word) => word.startsWith("-"))
       const others = words.filter((word) => !word.startsWith("-"))
       const whole = ps || item.node.namedChildren.every((child) => child && WORDS.has(child.type))
-      if (moved || !whole || flags.some((flag) => !(ps ? /^-\w+$/ : /^-[\w=:,+ -]*$/).test(flag))) return false
-      if (name === "grep" && flags.some((flag) => /^--(?:$|[defr])|^-(?!-).*[defrR]/.test(flag))) return false
-      // The first word is the text to look for.
-      const files = name === "grep" || (name === "select-string" && flags.length === 0) ? others.slice(1) : others
+      const known = (flag: string) => {
+        if (ps) return /^-(?![dfrs])\w+$/i.test(flag)
+        const reaches = name === "grep" ? /^-(?!-).*[defrR]/ : /^-(?!-).*R/
+        return /^-(?!-$|-[defr])[\w:,+ -]*$/.test(flag) && !reaches.test(flag)
+      }
+      if (moved || !whole || !flags.every(known)) return false
+      // The first word is the text to look for, unless an option may take it.
+      const text =
+        name === "grep" ? !flags.some((flag) => flag.startsWith("--")) : name === "select-string" && !flags[0]
+      const files = text ? others.slice(1) : others
       if (files.some((word) => /[*?[\](){}~$`,%!]|\.\.|^=/.test(word))) return false
       const found = yield* Effect.forEach([".", ...files], (word) =>
         wordPath(word, cwd, ps, shell).pipe(Effect.flatMap(real)),

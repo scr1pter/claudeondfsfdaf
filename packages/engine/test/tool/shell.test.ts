@@ -2535,7 +2535,8 @@ describe("tool.shell what always-allow saves", () => {
       inEach(["pwsh"], () =>
         Effect.gen(function* () {
           for (const [command, always] of [
-            ["Get-ChildItem -Recurse src", ["Get-ChildItem *"]],
+            ["Get-ChildItem -Name src", ["Get-ChildItem *"]],
+            ["Get-ChildItem -Recurse src", ["Get-ChildItem -Recurse src"]],
             ["Remove-Item -Recurse tmp", ["Remove-Item -Recurse tmp"]],
             ["docker-compose up", ["docker-compose up"]],
             ["ts-node build.ts", ["ts-node build.ts"]],
@@ -2654,7 +2655,14 @@ describe("tool.shell what always-allow saves", () => {
           })
           const commands =
             name === "pwsh"
-              ? ["Get-Content", "Get-Content -Path", "Select-String KEY", "Select-String -Pattern KEY -Path"]
+              ? [
+                  "Get-Content",
+                  "Get-Content -Path",
+                  "Get-Content -LiteralPath",
+                  "Select-String KEY",
+                  "Select-String -Pattern KEY -Path",
+                  "Select-String -Pattern KEY -LiteralPath",
+                ]
               : ["cat", "head", "head -n 3", "tail", "grep KEY", "grep -n '^K.*$'", "grep -in KEY src/notes.txt"]
           const asked = Effect.fnUntraced(function* (command: string, saved: readonly string[]) {
             const requests: Request[] = []
@@ -2725,6 +2733,74 @@ describe("tool.shell what always-allow saves", () => {
           ] as const) {
             const request = (yield* asks(command)).at(-1)!
             expect([name, command, request.always]).toEqual([name, command, [...always]])
+          }
+        }),
+      ),
+    60_000,
+  )
+
+  // One line for each option that names a file, joined to it and on its own, cut short, and for those that go through a
+  // folder.
+  const reaching = [
+    "grep -f list a.txt",
+    "grep -flist a.txt",
+    "grep -nf list a.txt",
+    "grep --file=list a.txt",
+    "grep --file list a.txt",
+    "grep --fi list a.txt",
+    "grep --exclude-from=list KEY a.txt",
+    "grep --exclude-from list KEY a.txt",
+    "grep --recursive KEY src",
+    "grep --directories=recurse KEY src",
+    "grep -R KEY src",
+    "wc --files0-from=list",
+    "wc --files0-from list",
+    "wc --files0 list",
+    "ls -R src",
+    "ls -laR src",
+    "ls --recursive src",
+    // An option the scan does not know.
+    "cat --any=list",
+    "grep --any ../list KEY a.txt",
+    "head --any=../list",
+    "tail -n5 --any=/list",
+  ]
+  it.live(
+    "a command with an option that may name a file or go through a folder, only as written",
+    () =>
+      inEach(["bash", "zsh"], (name) =>
+        Effect.gen(function* () {
+          for (const command of reaching) {
+            const request = (yield* asks(command)).at(-1)!
+            expect([name, command, request.always, request.metadata.exact]).toEqual([name, command, [command], true])
+          }
+          // `grep` and `wc` without them, and options that only change how something is printed.
+          for (const command of ["grep -n -A 3 KEY a.txt", "wc -l a.txt", "cut -d: -f1 a.txt", "ls -la --all src"]) {
+            const request = (yield* asks(command)).at(-1)!
+            expect([name, command, request.always]).toEqual([name, command, [`${command.split(" ")[0]} *`]])
+          }
+        }),
+      ),
+    60_000,
+  )
+
+  it.live(
+    "under PowerShell a cmdlet with an option that may go through a folder or has its value joined, only as written",
+    () =>
+      inEach(["pwsh"], () =>
+        Effect.gen(function* () {
+          for (const command of [
+            "Get-Content -Path:../a.txt",
+            "Get-Content -LiteralPath:../a.txt",
+            "Get-Content -LiteralPath ../a.txt",
+            "Get-Content -Path ../a.txt",
+            "Get-ChildItem -rec src",
+            "Get-ChildItem -s src",
+            "Get-ChildItem -Depth 2 src",
+            "Get-ChildItem -FollowSymlink src",
+          ]) {
+            const request = (yield* asks(command)).at(-1)!
+            expect([command, request.always, request.metadata.exact]).toEqual([command, [command], true])
           }
         }),
       ),
