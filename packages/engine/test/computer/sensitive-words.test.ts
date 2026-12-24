@@ -318,7 +318,7 @@ describe("the words of every language Vector is translated into", () => {
       const window = { id: "window-1", title: words.settings }
       expect(why(click, target("Wi-Fi", { category: "system-ui", window }))).toBe("settings")
       expect(why(click, target(words.cancel, { category: "system-ui", window }))).toBeUndefined()
-      expect(why(click, menu([words.settings, "Wi-Fi"], "other"))).toBe("settings")
+      expect(why(click, menu([words.settings, "Wi-Fi"], "general"))).toBe("settings")
     })
 
     test(`${language}: ordinary controls stay quiet`, () => {
@@ -329,6 +329,222 @@ describe("the words of every language Vector is translated into", () => {
       }
     })
   }
+})
+
+// Names a second reader of the list found missing: other forms of the verb, and what the Mac and Windows really write.
+const MISSED: Record<
+  string,
+  Partial<Record<"send" | "delete" | "buy" | "submit" | "account" | "disruptive", string[]>>
+> = {
+  en: {
+    send: ["Comment", "Merge pull request"],
+    delete: ["Clear now"],
+    buy: ["Renew now", "Approve payment"],
+    account: ["Continue with Google", "Always Allow", "Yes, cancel my subscription"],
+    disruptive: ["Relaunch", "End task"],
+  },
+  ar: {
+    delete: ["الحذف نهائيًا", "تفريغ سلة المهملات", "عدم حفظ"],
+    buy: ["الشراء الآن", "تأكيد ودفع", "إكمال الشراء"],
+    account: ["الموافقة", "سجل الدخول"],
+    disruptive: ["فرض الإنهاء…", "تحديث وإعادة التشغيل", "الخروج"],
+  },
+  br: {
+    delete: ["Limpar histórico"],
+    buy: ["Compre agora", "Assine já", "Realizar pagamento"],
+    submit: ["Candidatar-se"],
+    account: ["Entrar com o Google", "Faça login", "Cadastre-se"],
+    disruptive: ["Finalizar Sessão…", "Encerrar"],
+  },
+  bs: {
+    send: ["Pošaljite", "Objavite"],
+    delete: ["Isprazni otpad", "Odbaci", "Ne čuvaj"],
+    buy: ["Kupite", "Naručite", "Izvrši plaćanje"],
+    account: ["Prihvatite", "Prijavite se"],
+    disruptive: ["Odjavite se", "Ponovno pokreni"],
+  },
+  da: {
+    delete: ["Arkiver ikke", "Kasser kladde", "Ryd browserdata"],
+    buy: ["Tegn abonnement", "Prøv gratis"],
+    submit: ["Ansøg nu"],
+    account: ["Jeg er enig", "Godkend", "Opret bruger"],
+    disruptive: ["Log Jens ud…", "Tvangsafslut"],
+  },
+  de: {
+    delete: ["In Papierkorb verschieben"],
+    buy: ["Abo abschließen", "Kostenlos testen", "Überweisung freigeben"],
+    account: ["Einverstanden", "Weiter mit Google"],
+  },
+  es: {
+    delete: ["Vaciar basurero"],
+    buy: ["Suscríbete", "Realiza tu pedido", "Prueba gratis"],
+    submit: ["Postularme"],
+    account: ["Inicia sesión", "Regístrate", "Acceder"],
+    disruptive: ["Forzar salida…", "Finalizar tarea"],
+  },
+  fr: {
+    buy: ["Je m'abonne", "J'achète", "Essai gratuit"],
+    submit: ["Postuler", "Rendre le devoir"],
+    account: ["Connectez-vous", "Inscrivez-vous"],
+    disruptive: ["Arrêter", "Fin de tâche"],
+  },
+  ja: {
+    send: ["公開"],
+    delete: ["ゴミ箱へ移動", "閲覧データをクリア"],
+    buy: ["今すぐ予約", "無料で試す"],
+    submit: ["今すぐ応募"],
+    account: ["すべて受け入れる"],
+  },
+  ko: {
+    send: ["보내고 닫기"],
+    delete: ["저장하지 않기", "초기화"],
+    buy: ["무료 체험하기", "출금하기"],
+    submit: ["지원하기", "등록"],
+    disruptive: ["재시동…", "작업 끝내기"],
+  },
+  no: {
+    buy: ["Prøv gratis", "Legg inn bud"],
+    account: ["Godkjenn", "Jeg samtykker", "Bytt passord"],
+    disruptive: ["Omstart…", "Tvangsavslutt"],
+  },
+  pl: {
+    delete: ["Wyczyść dane", "Odrzuć wersję roboczą"],
+    buy: ["Zatwierdź przelew", "Finalizuj zamówienie"],
+    submit: ["Aplikuj teraz"],
+    account: ["Pozwól", "Zawsze zezwalaj"],
+    disruptive: ["Wyłącz…", "Wymuś koniec"],
+  },
+  ru: {
+    buy: ["Оформить подписку"],
+    submit: ["Откликнуться"],
+    account: ["Вход", "Всегда разрешать"],
+    disruptive: ["Выход", "Перезагрузка", "Снять задачу"],
+  },
+  uk: {
+    delete: ["Спорожнити кошик", "Скасувати зміни", "Деінсталювати"],
+    buy: ["Підтверджую замовлення", "Оформити підписку"],
+    submit: ["Відгукнутися"],
+    account: ["Погодитися", "Завжди дозволяти"],
+    disruptive: ["Завершення роботи", "Вихід"],
+  },
+  th: {
+    delete: ["ล้างถังรีไซเคิล", "อย่าบันทึก"],
+    buy: ["สั่งสินค้า", "ยืนยันการโอน", "ยืนยันและดำเนินการชำระเงิน"],
+    submit: ["สมัครงาน"],
+    account: ["ล็อกอิน"],
+    disruptive: ["ลงชื่อออก", "บังคับออก"],
+  },
+  tr: {
+    delete: ["Tarama verilerini temizle", "Kaldır"],
+    buy: ["Hemen Al", "Sepeti onayla", "Havale yap"],
+    account: ["Oturum açın", "Kayıt ol"],
+    disruptive: ["Sistemi Kapat…", "Çıkmaya zorla"],
+  },
+  // Chinese apps often write a button of two characters with a space between them.
+  zh: {
+    send: ["发 送"],
+    delete: ["删 除", "移动到回收站", "清除浏览数据"],
+    buy: ["购 买", "立即抢购", "续费"],
+    submit: ["提 交", "投递简历"],
+    account: ["登 录", "创建新帐户"],
+  },
+  zht: {
+    delete: ["清理資源回收筒", "不要儲存", "清除瀏覽資料"],
+    buy: ["買單", "訂購"],
+    submit: ["立即申請", "我要應徵"],
+    account: ["建立新帳號", "停用帳戶"],
+  },
+}
+
+// Harmless names that hold one of the words: finished states, histories, saying no, and leaving full screen.
+const HARMLESS: Record<string, string[]> = {
+  ar: ["إرسال إلى الخلف", "عدم السماح", "تقديم سريع"],
+  br: ["Não Permitir", "Continuar sem aceitar", "Enviar para trás"],
+  bs: ["Prijava problema", "Isključi zvuk"],
+  da: ["Tillad ikke", "Afslut fuld skærm"],
+  de: ["Nicht erlauben", "Vollbildmodus beenden", "Neue Zahlen", "Mikrofon ausschalten", "Firma"],
+  es: ["No permitir", "Salir de pantalla completa", "Enviar al fondo"],
+  fr: ["Ne pas autoriser", "Continuer sans accepter", "Quitter le mode plein écran", "Connexion Wi-Fi"],
+  ja: ["許可しない", "フルスクリーンを終了", "ログイン履歴", "投稿済み", "提出期限"],
+  ko: ["허용 안 함", "전체 화면 종료", "맨 뒤로 보내기", "구매 내역", "로그인 기록"],
+  no: ["Ikke tillat", "Slå av mikrofonen"],
+  pl: ["Nie zezwalaj", "Nadaj nazwę"],
+  ru: ["Выключить микрофон", "Не разрешать"],
+  uk: ["Вимкнути звук"],
+  th: ["ไม่อนุญาต", "ผู้ส่ง", "วิธีการชำระเงิน"],
+  tr: ["En Alta Gönder", "Çıkış tarihi", "Tam ekrandan çık"],
+  zh: ["不允许", "不同意", "退出全屏", "付款方式", "已付款", "登录记录", "支付宝"],
+  zht: ["不允許", "離開全螢幕", "付款方式", "登入紀錄", "提交紀錄"],
+}
+
+describe("what a second reading of the words found", () => {
+  for (const [language, kinds] of Object.entries(MISSED))
+    test(`${language}: these buttons ask too`, () => {
+      for (const [kind, names] of Object.entries(kinds))
+        for (const name of names) expect([name, why(click, target(name))]).toEqual([name, kind])
+    })
+
+  for (const [language, names] of Object.entries(HARMLESS))
+    test(`${language}: saying no, a history or leaving full screen does not ask`, () => {
+      for (const name of names) expect([name, why(click, target(name))]).toEqual([name, undefined])
+    })
+
+  test("a settings window asks for a name that only begins with the word for Close, No or Search", () => {
+    const place = { category: "system-ui", window: { id: "window-1", title: "Settings" } } as const
+    const translated = { ...place, window: { id: "window-1", title: "Einstellungen" } }
+    // Turning the firewall off, Do Not Disturb, and what Search may read.
+    for (const name of [
+      "关闭防火墙",
+      "關閉防火牆",
+      "ปิดไฟร์วอลล์",
+      "No molestar",
+      "Nie przeszkadzać",
+      "Suche und Privatsphäre",
+    ])
+      expect([name, why(click, target(name, translated))]).toEqual([name, "settings"])
+    for (const name of ["Back Up Now", "Help Apple improve its products"])
+      expect([name, why(click, target(name, place))]).toEqual([name, "settings"])
+    for (const name of ["关闭", "關閉", "ปิด", "No", "Nie", "Abbrechen"])
+      expect([name, why(click, target(name, translated))]).toEqual([name, undefined])
+  })
+
+  test("the control panel is a settings window", () => {
+    for (const title of [
+      "Control Panel",
+      "Systemsteuerung",
+      "Panneau de configuration",
+      "控制面板",
+      "コントロール パネル",
+    ])
+      expect([
+        title,
+        why(click, target("Wi-Fi", { category: "system-ui", window: { id: "window-1", title } })),
+      ]).toEqual([title, "settings"])
+  })
+
+  test("Replace asks in a file manager, where it overwrites a file", () => {
+    for (const name of ["Replace", "Ersetzen", "Remplacer", "替换", "Заменить"])
+      expect([name, why(click, target(name, { category: "files" }))]).toEqual([name, "delete"])
+    expect(why(click, target("Ersetzen", { category: "office" }))).toBeUndefined()
+  })
+
+  test("a command is not typed into the address field of any browser", () => {
+    for (const name of [
+      "Smart Search Field",
+      "Intelligentes Suchfeld",
+      "Suche oder Websitename eingeben",
+      "搜索或输入网站名称",
+    ])
+      expect([
+        name,
+        why({ kind: "type", text: "javascript:alert(1)" }, target(name, {}, "AXTextField")),
+      ]).toEqual([name, "refuse"])
+  })
+
+  test("an ordinary click goes on in a translated code editor", () => {
+    for (const name of ["Datei hinzufügen", "Dosya ekle", "إعادة تسمية", "إعادة تحميل"])
+      expect([name, why(click, target(name, { category: "developer" }))]).toEqual([name, undefined])
+  })
 })
 
 describe("the English forms an opening verb missed", () => {
@@ -521,7 +737,7 @@ describe("when Vector cannot tell what a press does", () => {
       expect(why(click, menu(["File", "New Message"], category))).toBeUndefined()
     }
     // The rule is for apps that send. Elsewhere an unnamed button is an ordinary icon.
-    for (const category of ["office", "creative", "files", "browser", "other"] as const)
+    for (const category of ["office", "creative", "files", "browser", "general"] as const)
       expect(why(click, target(undefined, { category }))).toBeUndefined()
   })
 

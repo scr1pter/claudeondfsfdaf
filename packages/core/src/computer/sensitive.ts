@@ -436,7 +436,7 @@ function launcher(inspect: Computer.InspectResult, ctx: Context) {
     (inspect.element &&
       textField(inspect.element) &&
       (/\b(?:address|location|url|run|launcher|command)\b/i.test(inspect.element.label ?? "") ||
-        ComputerWords.says("address", inspect.element.label ?? "", BUTTON_WORDS)))
+        ComputerWords.says("address", inspect.element.label ?? "", Infinity)))
   )
 }
 
