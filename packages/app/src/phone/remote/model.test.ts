@@ -333,6 +333,20 @@ describe("approvals", () => {
     expect(refusalText({ status: 404, body: null })).toBe("That was already answered.")
     expect(refusalText({ status: 500, body: "x" })).toBe("The computer did not do that.")
   })
+
+  test("says why zero data retention kept a prompt from being sent, as the engine puts it", () => {
+    const message = "Not sent: zero data retention is on, and Vector has no record of an agreement with Acme."
+    expect(
+      refusalText({
+        status: 400,
+        body: { _tag: "InvalidRequestError", kind: "ZeroDataRetention", field: "model", message },
+      }),
+    ).toBe(message)
+    // Any other engine error stays off the phone.
+    expect(refusalText({ status: 400, body: { _tag: "InvalidRequestError", message: "/Users/me/x" } })).toBe(
+      "The computer did not do that.",
+    )
+  })
 })
 
 // CW-23c (CN-18): connected tools on the phone. A `connect` tool part only points at its run; the card shows the run
