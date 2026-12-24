@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import path from "node:path"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { hostRows } from "@/features/agents/host-locally-model"
 import {
@@ -6,6 +7,8 @@ import {
   groupName,
   hostStatus,
   memberName,
+  otherRunModels,
+  runModelNames,
   runProgress,
   runResumable,
   runWhen,
@@ -71,8 +74,60 @@ describe("runs", () => {
   })
 
   test("the app's own filled-in group names are not shown", () => {
-    expect([groupName("Agent team"), groupName("Menu pass")]).toEqual([undefined, "Menu pass"])
+    expect(["Agent group", "Agent team", "Menu pass"].map(groupName)).toEqual([undefined, undefined, "Menu pass"])
     expect([memberName("Teammate"), memberName("This agent")]).toEqual([undefined, "This agent"])
+  })
+})
+
+type Candidate = { provider: string; model: string }
+// By a computed path, as the desktop package is not part of this one's type check.
+const desktop: {
+  swarmModelPool: (chosen: Candidate, connected: (Candidate & { codium?: object })[]) => Candidate[]
+} = await import(path.join(import.meta.dir, "../../../../../../desktop/src/main/swarm-plan.ts"))
+
+describe("the models of a run", () => {
+  const model = (
+    providerID: string,
+    modelID: string,
+    codium?: { locked?: boolean; manualOnly?: boolean; auto?: boolean },
+  ) => ({
+    providerID,
+    providerName: providerID === "vector-plan" ? "Vector Codium" : providerID,
+    modelID,
+    modelName: modelID,
+    codium: codium && { locked: false, manualOnly: false, auto: false, ...codium },
+  })
+  const models = [
+    model("first", "large"),
+    model("first", "small"),
+    model("second", "large"),
+    model("vector-plan", "vector/codium-auto", { auto: true }),
+    model("vector-plan", "open", {}),
+    model("vector-plan", "locked", { locked: true }),
+    model("vector-plan", "manual", { manualOnly: true }),
+  ]
+
+  test("the ones named are the ones the desktop adds", () => {
+    models
+      .filter((chosen) => !chosen.codium?.locked)
+      .forEach((chosen) => {
+        const pool = desktop.swarmModelPool(
+          { provider: chosen.providerID, model: chosen.modelID },
+          models.map((item) => ({ provider: item.providerID, model: item.modelID, codium: item.codium })),
+        )
+        expect(otherRunModels(models, chosen).map((item) => `${item.providerID}/${item.modelID}`)).toEqual(
+          pool.slice(1).map((item) => `${item.provider}/${item.model}`),
+        )
+      })
+  })
+
+  test("a few are all named, many by the first ones and by whose the others are", () => {
+    expect(runModelNames(models.slice(0, 2))).toMatchObject({ names: "large (first), small (first)", more: 0 })
+    expect(runModelNames(models.slice(0, 5))).toMatchObject({
+      names: "large (first), small (first), large (second)",
+      more: 2,
+      providers: "Vector Codium",
+    })
   })
 })
 

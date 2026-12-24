@@ -5,6 +5,12 @@
 export const vxsCopy = {
   shellPassed: "passed",
   shellFailed: "failed",
+  editing: "Editing",
+  writing: "Writing",
+  stoppedByYou: "Stopped by you",
+  searched: "Searched",
+  searchedIn: "in",
+  results: (count: number) => `${count} ${count === 1 ? "result" : "results"}`,
   handsStopped: "Stopped",
   handsChooseModel: "Choose a model that can see",
   handsStep: (step: number, label: string) => `Step ${step} · ${label}`,

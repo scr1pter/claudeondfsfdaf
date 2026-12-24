@@ -555,7 +555,13 @@ export const SessionQuestionDock: Component<QuestionDockProps> = (props) => {
         }
         footer={
           <>
-            <Button variant="ghost" size="large" disabled={dock.sending()} onClick={dock.reject} aria-keyshortcuts="Escape">
+            <Button
+              variant="ghost"
+              size="large"
+              disabled={dock.sending()}
+              onClick={dock.reject}
+              aria-keyshortcuts="Escape"
+            >
               {language.t("ui.common.dismiss")}
             </Button>
             <div data-slot="question-footer-actions">
@@ -589,7 +595,10 @@ export const SessionQuestionDock: Component<QuestionDockProps> = (props) => {
           {dock.question()?.question}
         </div>
         <Show when={!store.minimized}>
-          <Show when={dock.multi()} fallback={<div data-slot="question-hint">{language.t("ui.question.singleHint")}</div>}>
+          <Show
+            when={dock.multi()}
+            fallback={<div data-slot="question-hint">{language.t("ui.question.singleHint")}</div>}
+          >
             <div data-slot="question-hint">{language.t("ui.question.multiHint")}</div>
           </Show>
         </Show>

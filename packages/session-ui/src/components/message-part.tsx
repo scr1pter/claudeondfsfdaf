@@ -41,6 +41,7 @@ import { type UiI18n, useI18n } from "@vectordevai/ui/context/i18n"
 import { BasicTool, GenericTool } from "./basic-tool"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { getDiagnostics, type Diagnostic } from "./message-part-diagnostics"
 import { vxsCopy, vxsDuration, vxsShellResult } from "../signature/copy"
 import { refusal, refusedTitle } from "../signature/refused"
 import { Orbit, ToolGlyph } from "../signature/tool-glyph"
@@ -157,25 +158,7 @@ function ShellSubmessage(props: { text: string; animate?: boolean }) {
   )
 }
 
-interface Diagnostic {
-  range: {
-    start: { line: number; character: number }
-    end: { line: number; character: number }
-  }
-  message: string
-  severity?: number
-}
-
-function getDiagnostics(
-  diagnosticsByFile: Record<string, Diagnostic[]> | undefined,
-  filePath: string | undefined,
-): Diagnostic[] {
-  if (!diagnosticsByFile || !filePath) return []
-  const diagnostics = diagnosticsByFile[filePath] ?? []
-  return diagnostics.filter((d) => d.severity === 1).slice(0, 3)
-}
-
-function DiagnosticsDisplay(props: { diagnostics: Diagnostic[] }): JSX.Element {
+export function DiagnosticsDisplay(props: { diagnostics: Diagnostic[] }): JSX.Element {
   const i18n = useI18n()
   return (
     <Show when={props.diagnostics.length > 0}>
@@ -846,13 +829,33 @@ function contextToolDetail(part: ToolPart): string | undefined {
   return undefined
 }
 
-function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>, signature: boolean) {
-  const by = signature ? refusal(part.state) : undefined
-  const trigger = contextToolNames(part, i18n)
-  return by ? { ...trigger, title: refusedTitle(part.tool, by) } : trigger
+type ContextTrigger = {
+  title: string
+  subtitle?: string
+  args?: string[]
+  /** Signature: the folder a search looked in ("Searched modelEvidence in packages/app/src"). */
+  place?: string
 }
 
-function contextToolNames(part: ToolPart, i18n: ReturnType<typeof useI18n>) {
+/** A step's words in Signature: a search says where it looked, and a refused step that it did not happen. */
+function signatureToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>, directory: string): ContextTrigger {
+  const by = refusal(part.state)
+  const trigger = contextToolTrigger(part, i18n)
+  if (by) return { ...trigger, title: refusedTitle(part.tool, by) }
+  if ((part.tool !== "grep" && part.tool !== "glob") || !part.state.input?.pattern) return trigger
+  return searchedTrigger(part, relativizeProjectPath(String(part.state.input.path ?? ""), directory))
+}
+
+function searchedTrigger(part: ToolPart, folder: string): ContextTrigger {
+  const include = part.state.input.include
+  return {
+    title: vxsCopy.searched,
+    subtitle: String(part.state.input.pattern),
+    place: [folder.replace(/^[/\\]+/, ""), typeof include === "string" ? include : ""].filter(Boolean).join("/"),
+  }
+}
+
+function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>): ContextTrigger {
   const input = (part.state.input ?? {}) as Record<string, unknown>
   const path = typeof input.path === "string" ? input.path : "/"
   const filePath = typeof input.filePath === "string" ? input.filePath : undefined
@@ -1076,6 +1079,7 @@ export function ContextToolGroup(props: {
 }) {
   const i18n = useI18n()
   const vxs = useSignatureAppearance()
+  const data = useData()
   const [localOpen, setLocalOpen] = createSignal(false)
   const open = () => props.open ?? localOpen()
   const pending = createMemo(
@@ -1084,11 +1088,23 @@ export function ContextToolGroup(props: {
   )
   // Signature: a step that was refused was not explored, so it is counted apart.
   const refused = createMemo(() => (vxs() ? props.parts.filter((part) => refusal(part.state)) : []))
-  const summary = createMemo(() => contextToolSummary(props.parts.filter((part) => !refused().includes(part))))
   const nothing = () => refused().length > 0 && refused().length === props.parts.length
   const only = createMemo(() =>
-    nothing() && refused().length === 1 ? contextToolTrigger(refused()[0]!, i18n, true) : undefined,
+    nothing() && refused().length === 1 ? signatureToolTrigger(refused()[0]!, i18n, data.directory) : undefined,
   )
+  const counts = createMemo(() => {
+    const summary = contextToolSummary(props.parts.filter((part) => !refused().includes(part)))
+    const item = (key: "read" | "search" | "list") => ({
+      key,
+      count: summary[key],
+      one: i18n.t(`ui.messagePart.context.${key}.one`),
+      other: i18n.t(`ui.messagePart.context.${key}.other`),
+    })
+    if (!vxs()) return [item("read"), item("search"), item("list")]
+    const denied = { key: "denied", count: only() ? 0 : refused().length, one: vxsCopy.denied, other: vxsCopy.denied }
+    // The boards count searches first: "1 search, 2 reads".
+    return [item("search"), item("read"), item("list"), denied]
+  })
   const handleOpenChange = (value: boolean) => {
     if (props.open === undefined) setLocalOpen(value)
     props.onOpenChange?.(value)
@@ -1130,31 +1146,13 @@ export function ContextToolGroup(props: {
               data-slot="context-tool-group-summary"
               class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-normal text-text-base"
             >
-              <AnimatedCountList
-                items={[
-                  {
-                    key: "read",
-                    count: summary().read,
-                    one: i18n.t("ui.messagePart.context.read.one"),
-                    other: i18n.t("ui.messagePart.context.read.other"),
-                  },
-                  {
-                    key: "search",
-                    count: summary().search,
-                    one: i18n.t("ui.messagePart.context.search.one"),
-                    other: i18n.t("ui.messagePart.context.search.other"),
-                  },
-                  {
-                    key: "list",
-                    count: summary().list,
-                    one: i18n.t("ui.messagePart.context.list.one"),
-                    other: i18n.t("ui.messagePart.context.list.other"),
-                  },
-                  { key: "denied", count: only() ? 0 : refused().length, one: vxsCopy.denied, other: vxsCopy.denied },
-                  // A count of nothing is hidden but still read out: beside a refused step only what counts is said.
-                ].filter((item) => item.count > 0 || (refused().length === 0 && item.key !== "denied"))}
-                fallback={[only()?.subtitle, ...(only()?.args ?? [])].filter(Boolean).join(" ")}
-              />
+              {/* Signature writes the counts as words on the page, not as rolling digits. */}
+              <Show when={vxs()} fallback={<AnimatedCountList items={counts()} fallback="" />}>
+                {counts()
+                  .filter((item) => item.count > 0)
+                  .map((item) => (item.count === 1 ? item.one : item.other).replace("{{count}}", String(item.count)))
+                  .join(", ") || [only()?.subtitle, ...(only()?.args ?? [])].filter(Boolean).join(" ")}
+              </Show>
             </span>
           </span>
           <Collapsible.Arrow />
@@ -1164,7 +1162,12 @@ export function ContextToolGroup(props: {
         <div data-component="context-tool-group-list">
           <Index each={props.parts}>
             {(partAccessor) => {
-              const trigger = createMemo(() => contextToolTrigger(partAccessor(), i18n, vxs()))
+              const trigger = createMemo(() =>
+                vxs()
+                  ? signatureToolTrigger(partAccessor(), i18n, data.directory)
+                  : contextToolTrigger(partAccessor(), i18n),
+              )
+              const results = createMemo(() => searchResults(partAccessor()))
               const running = createMemo(
                 () => partAccessor().state.status === "pending" || partAccessor().state.status === "running",
               )
@@ -1186,10 +1189,18 @@ export function ContextToolGroup(props: {
                         <div data-slot="basic-tool-tool-info-structured">
                           <div data-slot="basic-tool-tool-info-main">
                             <span data-slot="basic-tool-tool-title">
-                              <TextShimmer text={trigger().title} active={running()} />
+                              <TextShimmer text={trigger().title} active={running() && !vxs()} />
                             </span>
-                            <Show when={!running() && trigger().subtitle}>
+                            <Show when={(!running() || vxs()) && trigger().subtitle}>
                               <span data-slot="basic-tool-tool-subtitle">{trigger().subtitle}</span>
+                            </Show>
+                            <Show when={trigger().place}>
+                              {(place) => (
+                                <>
+                                  <span data-slot="vxs-tool-word">{vxsCopy.searchedIn}</span>
+                                  <span data-slot="basic-tool-tool-arg">{place()}</span>
+                                </>
+                              )}
                             </Show>
                             <Show when={!running() && trigger().args?.length}>
                               <For each={trigger().args}>
@@ -1200,6 +1211,9 @@ export function ContextToolGroup(props: {
                         </div>
                       </div>
                     </div>
+                    <Show when={vxs() && results()}>
+                      {(count) => <span data-slot="vxs-tool-result">{vxsCopy.results(count().total)}</span>}
+                    </Show>
                   </div>
                 </div>
               )
@@ -1209,6 +1223,14 @@ export function ContextToolGroup(props: {
       </Collapsible.Content>
     </Collapsible>
   )
+}
+
+/** The whole number of hits a finished search recorded; one that was cut short does not know it. */
+function searchResults(part: ToolPart) {
+  if (part.state.status !== "completed" || part.state.metadata.truncated === true) return
+  if (part.tool === "grep" && typeof part.state.metadata.matches === "number")
+    return { total: part.state.metadata.matches }
+  if (part.tool === "glob" && typeof part.state.metadata.count === "number") return { total: part.state.metadata.count }
 }
 
 export function UserMessageDisplay(props: {
@@ -1452,10 +1474,7 @@ function HighlightedText(props: {
   return (
     <For each={segments()}>
       {(segment) => (
-        <Show
-          when={segment.type === "computer"}
-          fallback={<span data-highlight={segment.type}>{segment.text}</span>}
-        >
+        <Show when={segment.type === "computer"} fallback={<span data-highlight={segment.type}>{segment.text}</span>}>
           <span data-highlight="computer">
             <VxsIcon name="hands" size={12} />
             <span>{segment.text.slice(1)}</span>
@@ -1635,6 +1654,13 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     return taskId()
   })
 
+  // The engine marks a call cut off with its turn; only a turn the user stopped carries the abort error.
+  const stoppedByUser = () =>
+    part().state.status === "error" &&
+    partMetadata().interrupted === true &&
+    props.message.role === "assistant" &&
+    props.message.error?.name === "MessageAbortedError"
+  const stoppedInfo = () => getToolInfo(part().tool, input(), partMetadata())
   const render = createMemo(() => ToolRegistry.render(part().tool) ?? GenericTool)
   const controlledOpen = () => (props.onToolOpenChange ? (props.toolOpen ?? props.defaultOpen) : undefined)
   const handleToolOpenChange = (open: boolean) => props.onToolOpenChange?.(open)
@@ -1643,6 +1669,15 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     <Show when={!hideQuestion()}>
       <div data-component="tool-part-wrapper" data-timeline-part-id={part().id}>
         <Switch>
+          <Match when={vxs() && part().tool !== Hands.ID && stoppedByUser()}>
+            <BasicTool
+              icon={stoppedInfo().icon}
+              trigger={{ title: stoppedInfo().title, subtitle: stoppedInfo().subtitle }}
+              result={vxsCopy.stoppedByYou}
+              stopped
+              hideDetails
+            />
+          </Match>
           {/* A computer call's raw error is never shown; its renderer labels the step instead (INV-T5). */}
           <Match
             when={
@@ -2607,7 +2642,7 @@ ToolRegistry.register({
           <div data-slot="basic-tool-tool-info-structured">
             <div data-slot="basic-tool-tool-info-main">
               <span data-slot="basic-tool-tool-title">
-                <TextShimmer text={i18n.t("ui.tool.shell")} active={pending()} />
+                <TextShimmer text={i18n.t("ui.tool.shell")} active={pending() && !vxs()} />
               </span>
               <Show when={(vxs() || (!pending() && !open())) && props.input.command}>
                 <ShellSubmessage text={props.input.command} animate={sawPending && !vxs()} />
@@ -2650,6 +2685,7 @@ ToolRegistry.register({
   name: "edit",
   render(props) {
     const i18n = useI18n()
+    const vxs = useSignatureAppearance()
     const fileComponent = useFileComponent()
     const diagnostics = createMemo(() => getDiagnostics(props.metadata.diagnostics, props.input.filePath))
     const path = createMemo(() => props.metadata?.filediff?.file || props.input.filePath || "")
@@ -2698,31 +2734,36 @@ ToolRegistry.register({
       <div data-component="edit-tool">
         <BasicTool
           {...props}
+          result={vxs() && pending() ? vxsCopy.editing : undefined}
           icon="code-lines"
           defer={props.deferContent !== false}
           trigger={
-            <div data-component="edit-trigger">
-              <div data-slot="message-part-title-area">
-                <div data-slot="message-part-title">
-                  <span data-slot="message-part-title-text">
-                    <TextShimmer text={i18n.t("ui.messagePart.title.edit")} active={pending()} />
-                  </span>
-                  <Show when={!pending()}>
-                    <span data-slot="message-part-title-filename">{filename()}</span>
+            vxs() ? (
+              { title: i18n.t("ui.messagePart.title.edit"), subtitle: filename() }
+            ) : (
+              <div data-component="edit-trigger">
+                <div data-slot="message-part-title-area">
+                  <div data-slot="message-part-title">
+                    <span data-slot="message-part-title-text">
+                      <TextShimmer text={i18n.t("ui.messagePart.title.edit")} active={pending()} />
+                    </span>
+                    <Show when={!pending()}>
+                      <span data-slot="message-part-title-filename">{filename()}</span>
+                    </Show>
+                  </div>
+                  <Show when={!pending() && props.input.filePath?.includes("/")}>
+                    <div data-slot="message-part-path">
+                      <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
+                    </div>
                   </Show>
                 </div>
-                <Show when={!pending() && props.input.filePath?.includes("/")}>
-                  <div data-slot="message-part-path">
-                    <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
-                  </div>
-                </Show>
+                <div data-slot="message-part-actions">
+                  <Show when={!pending() && props.metadata.filediff}>
+                    <DiffChanges changes={props.metadata.filediff} />
+                  </Show>
+                </div>
               </div>
-              <div data-slot="message-part-actions">
-                <Show when={!pending() && props.metadata.filediff}>
-                  <DiffChanges changes={props.metadata.filediff} />
-                </Show>
-              </div>
-            </div>
+            )
           }
         >
           <Show when={path()}>
@@ -2756,6 +2797,7 @@ ToolRegistry.register({
   name: "write",
   render(props) {
     const i18n = useI18n()
+    const vxs = useSignatureAppearance()
     const fileComponent = useFileComponent()
     const diagnostics = createMemo(() => getDiagnostics(props.metadata.diagnostics, props.input.filePath))
     const path = createMemo(() => props.input.filePath || "")
@@ -2765,27 +2807,32 @@ ToolRegistry.register({
       <div data-component="write-tool">
         <BasicTool
           {...props}
+          result={vxs() && pending() ? vxsCopy.writing : undefined}
           icon="code-lines"
           defer={props.deferContent !== false}
           trigger={
-            <div data-component="write-trigger">
-              <div data-slot="message-part-title-area">
-                <div data-slot="message-part-title">
-                  <span data-slot="message-part-title-text">
-                    <TextShimmer text={i18n.t("ui.messagePart.title.write")} active={pending()} />
-                  </span>
-                  <Show when={!pending()}>
-                    <span data-slot="message-part-title-filename">{filename()}</span>
+            vxs() ? (
+              { title: i18n.t("ui.messagePart.title.write"), subtitle: filename() }
+            ) : (
+              <div data-component="write-trigger">
+                <div data-slot="message-part-title-area">
+                  <div data-slot="message-part-title">
+                    <span data-slot="message-part-title-text">
+                      <TextShimmer text={i18n.t("ui.messagePart.title.write")} active={pending()} />
+                    </span>
+                    <Show when={!pending()}>
+                      <span data-slot="message-part-title-filename">{filename()}</span>
+                    </Show>
+                  </div>
+                  <Show when={!pending() && props.input.filePath?.includes("/")}>
+                    <div data-slot="message-part-path">
+                      <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
+                    </div>
                   </Show>
                 </div>
-                <Show when={!pending() && props.input.filePath?.includes("/")}>
-                  <div data-slot="message-part-path">
-                    <span data-slot="message-part-directory">{getDirectory(props.input.filePath!)}</span>
-                  </div>
-                </Show>
+                <div data-slot="message-part-actions">{/* <DiffChanges diff={diff} /> */}</div>
               </div>
-              <div data-slot="message-part-actions">{/* <DiffChanges diff={diff} /> */}</div>
-            </div>
+            )
           }
         >
           <Show when={props.input.content && path()}>
@@ -2816,6 +2863,7 @@ ToolRegistry.register({
   name: "apply_patch",
   render(props) {
     const i18n = useI18n()
+    const vxs = useSignatureAppearance()
     const fileComponent = useFileComponent()
     const files = createMemo(() => patchFiles(props.metadata.files))
     const pending = createMemo(() => props.status === "pending" || props.status === "running")
@@ -2849,6 +2897,7 @@ ToolRegistry.register({
             <BasicTool
               {...props}
               icon="code-lines"
+              result={vxs() && pending() ? vxsCopy.editing : undefined}
               defer={props.deferContent !== false}
               trigger={{
                 title: i18n.t("ui.tool.patch"),

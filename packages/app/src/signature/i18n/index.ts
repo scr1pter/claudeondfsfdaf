@@ -1,16 +1,23 @@
 // Signature copy, spread once into i18n/en.ts. Append-only: a new area adds one import and one spread line.
+import { agentSession } from "./agent-session"
 import { cloud } from "./cloud"
+import { codium } from "./codium"
 import { automations } from "./automations"
 import { composer } from "./composer"
+import { conversation } from "./conversation"
 import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
 import { newSession } from "./new-session"
+import { onboarding } from "./onboarding"
 import { panels } from "./panels"
+import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { connections } from "./connections"
 import { plan } from "./plan"
+import { agents } from "./agents"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
@@ -24,12 +31,12 @@ import { settingsGithub } from "./settings-github"
 import { settingsHands } from "./settings-hands"
 import { settingsLocal } from "./settings-local"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { workflows } from "./workflows"
 import { settingsUsage } from "./settings-usage"
 import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
-import { hands } from "./hands"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { settingsRemote } from "./settings-remote"
@@ -37,11 +44,13 @@ import { settingsServers } from "./settings-servers"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
 import { context } from "./context"
+import { startup } from "./startup"
 import { settingsAbout } from "./settings-about"
 import { settingsAccessibility } from "./settings-accessibility"
 import { settingsNotifications } from "./settings-notifications"
 import { settingsRoadmap } from "./settings-roadmap"
 import { settingsShortcuts } from "./settings-shortcuts"
+import { hands } from "./hands"
 import { settingsModels } from "./settings-models"
 
 export const signature = {
@@ -49,9 +58,15 @@ export const signature = {
   ...sidebar,
   ...header,
   ...composer,
+  ...conversation,
   ...panels,
   ...tree,
+  ...sessionDialogs,
+  ...connections,
   ...plan,
+  ...research,
+  ...agentSession,
+  ...agents,
   ...commands,
   ...cloud,
   ...automations,
@@ -66,28 +81,31 @@ export const signature = {
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...codium,
+  ...workflows,
   ...settingsUsage,
   ...settingsSubagents,
   ...settingsEverywhere,
   ...settingsReview,
   ...tasks,
-  ...hands,
   ...workflowReview,
   ...workflowRuns,
   ...settingsRemote,
   ...settingsServers,
   ...palette,
-  ...research,
   ...newSession,
   ...artifacts,
   ...context,
   ...settingsHands,
   ...settingsLocal,
+  ...startup,
   ...settingsAbout,
   ...settingsAccessibility,
   ...settingsNotifications,
   ...settingsRoadmap,
   ...settingsShortcuts,
+  ...onboarding,
+  ...hands,
   ...settingsModels,
 }
 

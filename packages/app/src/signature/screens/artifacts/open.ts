@@ -1,4 +1,4 @@
-import { createEffect, createRoot, createSignal } from "solid-js"
+import { createEffect, createRoot, createSignal, untrack } from "solid-js"
 import type { FrameContext } from "../../registry/context"
 
 export type ArtifactRequest = {
@@ -9,7 +9,10 @@ export type ArtifactRequest = {
   then?: SessionStep
   /** The session whose pane is to take it; whichever is open when left out. */
   sessionID?: string
+  /** The citation behind `sources`. */
+  cited?: Cited
 }
+export type Cited = { source: string; note: string }
 export type SessionStep = "open" | "chat" | "sources"
 
 const COMMAND = "panels.open.artifacts"
@@ -52,7 +55,7 @@ export function openArtifact(ctx: Pick<FrameContext, "has" | "trigger">, id: str
 /** Goes to the artifact's session, opens it in the pane there, and finishes what was asked for, if anything was. */
 export function openInSession(
   ctx: Pick<FrameContext, "has" | "trigger" | "navigate" | "pathname">,
-  input: { href: string; sessionID: string; id: string; then?: SessionStep },
+  input: { href: string; sessionID: string; id: string; then?: SessionStep; cited?: Cited },
 ) {
   waiting.stop?.()
   ctx.navigate(input.href)
@@ -66,8 +69,11 @@ export function openInSession(
     createEffect(() => {
       if (!ctx.pathname().endsWith(`/session/${input.sessionID}`) || !ctx.has(COMMAND)) return
       clearTimeout(timer)
-      ask({ id: input.id, then: input.then, sessionID: input.sessionID })
-      ctx.trigger(COMMAND)
+      // Once: what opening the pane reads on the way must not run this again.
+      untrack(() => {
+        ask({ id: input.id, then: input.then, sessionID: input.sessionID, cited: input.cited })
+        ctx.trigger(COMMAND)
+      })
       queueMicrotask(dispose)
     })
   })

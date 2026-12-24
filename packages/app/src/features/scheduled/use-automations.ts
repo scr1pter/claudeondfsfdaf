@@ -3,6 +3,7 @@
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useModels } from "@/context/models"
+import { useServerSync } from "@/context/server-sync"
 import { showToast } from "@/utils/toast"
 import { automationsApi } from "./automations-api"
 import type { AutomationInput, AutomationRecord } from "./schedule-model"
@@ -14,6 +15,7 @@ export function useAutomations(input: {
   watch?: () => void
 }) {
   const models = useModels()
+  const serverSync = useServerSync()
   const [automations, setAutomations] = createSignal<AutomationRecord[]>([])
   const [automationsError, setAutomationsError] = createSignal("")
   // Nothing scheduled and not read yet are both an empty list; a screen must not say the first for the second.
@@ -60,9 +62,22 @@ export function useAutomations(input: {
     const api = automationsApi()
     if (!api) return false
     await models.ready.promise
+    // The run happens in this project, whose own settings can close a provider the rest of the app offers.
+    await serverSync().providersSettled(input.directory)
+    const [project] = serverSync().child(input.directory, { bootstrap: false })
+    if (!project.provider_loaded) {
+      showToast({
+        variant: "error",
+        title: "Vector could not read this repository’s models",
+        description: "Nothing was scheduled. Check that the repository’s folder is still there, then try again.",
+      })
+      return false
+    }
     // A Codium model the plan no longer includes stays in recents, but every unattended run on it would be refused.
     const recent = models.recent.list().find((item) => {
-      const model = models.find(item)
+      const model = project.provider.connected.includes(item.providerID)
+        ? project.provider.all.get(item.providerID)?.models[item.modelID]
+        : undefined
       return model && !ModelPlanStatus.isLocked(model)
     })
     if (!recent) {

@@ -8,6 +8,8 @@ import { Note, PreviewPill } from "./signature-parts"
 import { useResearchRun } from "./use-research-run"
 import "./research.css"
 
+const BETWEEN_CITES = new RegExp(`(?<=\\]\\(${CITE_PREFIX}N\\d+\\)) (?=\\[[^\\]\\n]*\\]\\(${CITE_PREFIX}N\\d)`, "g")
+
 export type ResearchReportArticleProps = {
   sessionID: string
   runID: string
@@ -35,12 +37,20 @@ export function ResearchReportArticle(props: ResearchReportArticleProps) {
   )
 }
 
+/** Where no Sources pane fits, a citation goes to its line in the report's own list. */
+export function showCited(root: HTMLElement | undefined, cited: { source: string }) {
+  const line = root?.querySelector<HTMLElement>(`[data-source="${CSS.escape(cited.source)}"]`)
+  line?.focus({ preventScroll: true })
+  line?.scrollIntoView({ block: "nearest" })
+}
+
 function Article(props: ResearchReportArticleProps) {
   const language = useLanguage()
   const run = useResearchRun({ sessionID: () => props.sessionID, runID: () => props.runID })
   const report = createMemo(() => run.detail()?.report)
   const head = createMemo(() => reportHead(report() ?? ""))
-  const body = createMemo(() => reportBody(reportMarkdown(report() ?? "")))
+  // Citations that follow each other stand side by side, as the board draws them, with only their own margin between.
+  const body = createMemo(() => reportBody(reportMarkdown(report() ?? "").replace(BETWEEN_CITES, "")))
   const notes = createMemo(() => new Map((run.detail()?.notes ?? []).map((note) => [note.id, note])))
   const sources = createMemo(() => new Map((run.detail()?.sources ?? []).map((source) => [source.id, source])))
   const subtitle = () => {

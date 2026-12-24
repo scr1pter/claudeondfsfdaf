@@ -1,51 +1,15 @@
-// The Codium ring: how much of this month is left, as a share and never as an amount. It shows only for a signed-in
-// account on a Codium model. A click opens Settings, Usage.
+// The Codium ring: how much of this month is left, as a share and never as an amount. It shows for a signed-in Codium
+// subscriber whatever model the session runs on (ring.ts). A click opens Settings, Usage.
 
-import { Show, createMemo, createResource, onCleanup, type Accessor } from "solid-js"
+import { Show } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
-import { Billing } from "@vectordevai/schema/billing"
-import { usageShare } from "@/components/settings-v2/codium-usage-model"
 import { useLanguage } from "@/context/language"
-import { usePlatform } from "@/context/platform"
 import { openDoor } from "../frame/doors"
-import { onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
+import type { Ring } from "./ring"
 
 // The ring's circumference at r 5.5, as the board rounds it.
 const AROUND = 34.6
-
-// The web build has no account bridge. In development only, a board check seeds the two numbers the ring shows
-// ("<share left> <renewal time in ms>") so the chip can be compared with the board.
-const FAKE_KEY = "vector.signature.fake.codium.v1"
-
-function fakeRing() {
-  if (!import.meta.env.DEV) return undefined
-  const [left, renewsAt] = (localStorage.getItem(FAKE_KEY) ?? "").split(" ").map(Number)
-  if (left === undefined || renewsAt === undefined || !Number.isFinite(left) || !Number.isFinite(renewsAt)) return
-  return { left, renewsAt }
-}
-
-export type Ring = { left: number; renewsAt: number }
-
-/** What the ring shows, or nothing when there is no ring: signed out, no plan read yet, or not a Codium model. */
-export function useRing(providerID: Accessor<string | undefined>): Accessor<Ring | undefined> {
-  const platform = usePlatform()
-  const [status, { refetch }] = createResource(async () => {
-    const read = platform.vectorAccount?.codium
-    if (!read) return fakeRing()
-    const value = await read().catch(() => undefined)
-    if (!value?.signedIn || value.error || !value.plan) return undefined
-    return { left: value.plan.left, renewsAt: value.plan.renewsAt }
-  })
-  onCleanup(onCodiumChange(() => void refetch()))
-  onCleanup(onCodiumTurnEnd(() => void refetch()))
-  return createMemo(() => {
-    const value = status.latest
-    const share = usageShare(value?.left)
-    if (!value || !share || !Billing.isCodium(providerID())) return undefined
-    return { left: share.left, renewsAt: value.renewsAt }
-  })
-}
 
 export function RingChip(props: {
   ring: Ring

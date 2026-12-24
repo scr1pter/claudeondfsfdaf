@@ -788,6 +788,24 @@ test("a question is said once, with its words, whoever has the focus", async ({ 
   await expect(said).toHaveCount(0)
 })
 
+test("an ask that comes under an open menu is said once the menu is closed", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const more = page.getByRole("button", { name: "More options" })
+  await more.focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menuitem").first()).toBeFocused()
+  app.ask("per_live", commandAsk)
+  await armed(page, commandAsk.patterns[0]!)
+  // The menu hides the page from a screen reader, so nothing said there would be heard.
+  const said = page.locator('[role="alert"]').filter({ hasText: "Permission required" })
+  await expect(said).toHaveCount(0)
+  await expect(page.getByRole("menuitem").first()).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(said).toHaveCount(1)
+  await expect(more).toBeFocused()
+  expect(app.answers()).toEqual([])
+})
+
 for (const [name, ask] of [
   ["a command", commandAsk],
   ["a tool", fetchAsk],

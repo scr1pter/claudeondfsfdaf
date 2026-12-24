@@ -33,15 +33,22 @@ function stableId(value: string) {
 }
 
 function filePathFromBlock(lines: string[]) {
-  const target = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim()
+  const target = lines
+    .find((line) => line.startsWith("+++ "))
+    ?.slice(4)
+    .trim()
   if (target && target !== "/dev/null") return target.replace(/^b\//, "")
   const declaration = lines[0] ?? ""
   const paths = declaration.match(/^diff --(?:git|vector)\s+(?:"?a\/)?(.+?)"?\s+(?:"?b\/)?(.+?)"?$/)
   return (paths?.[2] ?? paths?.[1] ?? "unknown").replace(/^b\//, "")
 }
 
+/**
+ * Splits on "\n" alone, as the desktop does (desktop main/unified-diff.ts): a carriage return before it belongs to the
+ * file, and a hunk hashed without it gets an id the desktop refuses when it merges. `reviewRows` leaves it out.
+ */
 export function parseReviewDiff(diff: string): ReviewDiffFile[] {
-  const lines = diff.replace(/\r\n/g, "\n").split("\n")
+  const lines = diff.split("\n")
   const starts = lines.flatMap((line, index) => (/^diff --(?:git|vector) /.test(line) ? [index] : []))
 
   return starts.map((start, blockIndex) => {
@@ -92,7 +99,7 @@ export function reviewRows(hunk: ReviewDiffHunk): ReviewDiffRow[] {
   const rows: ReviewDiffRow[] = []
   let oldLine = hunk.oldStart
   let newLine = hunk.newStart
-  const lines = hunk.lines.slice(1)
+  const lines = hunk.lines.slice(1).map((line) => line.replace(/\r$/, ""))
 
   for (let index = 0; index < lines.length; ) {
     const line = lines[index] ?? ""

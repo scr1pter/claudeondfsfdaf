@@ -255,6 +255,24 @@ function Mark(props: { multi: boolean; picked: boolean; onClick?: (event: MouseE
   )
 }
 
+/** An ask in words, inside the region's alert. An open menu or dialog hides the page from a screen reader: then after it. */
+export function SignatureSaid(props: { children: JSX.Element }) {
+  const [heard, setHeard] = createSignal(false)
+  let root!: HTMLSpanElement
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const say = () => {
+    if (!root.closest('[aria-hidden="true"]')) return setHeard(true)
+    timer = setTimeout(say, 250)
+  }
+  onMount(say)
+  onCleanup(() => clearTimeout(timer))
+  return (
+    <span ref={root}>
+      <Show when={heard()}>{props.children}</Show>
+    </span>
+  )
+}
+
 /** Vector asks something: its questions one page at a time, answers to pick or type, then Submit or Dismiss. */
 export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuestionDock>) {
   const language = useLanguage()
