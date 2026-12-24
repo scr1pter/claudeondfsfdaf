@@ -55,7 +55,7 @@ describe("prompt submission state", () => {
     expect(session.current()[0]).toMatchObject({ type: "text", content: "" })
   })
 
-  test("does not restore over a prompt edited after submission", () => {
+  test("restores in front of what was written after submission, never over it", () => {
     const target = createPromptState()
     target.set([{ type: "text", content: "submitted", start: 0, end: 9 }])
     const submission = createPromptSubmissionState({
@@ -67,7 +67,12 @@ describe("prompt submission state", () => {
     submission.clear()
     target.set([{ type: "text", content: "new draft", start: 0, end: 9 }])
 
-    expect(submission.restore()).toBeUndefined()
+    expect(submission.restore()).toMatchObject({ joined: true })
+    expect(submission.restore().prompt.map((part) => ("content" in part ? part.content : ""))).toEqual([
+      "submitted",
+      "\n",
+      "new draft",
+    ])
     expect(target.current()[0]).toMatchObject({ type: "text", content: "new draft" })
   })
 
@@ -115,9 +120,9 @@ describe("prompt submission state", () => {
     submission.carry()
 
     expect(text(draft.current())).toBe("")
-    expect(text(submission.restore()!.prompt)).toBe("first prompt\nsecond")
+    expect(text(submission.restore().prompt)).toBe("first prompt\nsecond")
     session.set(words("second, changed"))
-    expect(submission.restore()).toBeUndefined()
+    expect(text(submission.restore().prompt)).toBe("first prompt\nsecond, changed")
   })
 
   test("keeps what was typed behind a message on its way, when it is sent and when it comes back", () => {
@@ -144,11 +149,11 @@ describe("prompt submission state", () => {
     ])
   })
 
-  test("clears a sent message that was changed itself", () => {
+  test("keeps a sent message that was changed itself: its new words were not sent", () => {
     const { draft, submission } = started()
     draft.set(words("another prompt"))
     submission.clear()
-    expect(text(draft.current())).toBe("")
+    expect(text(draft.current())).toBe("another prompt")
   })
 
   test("carries nothing from an empty box, or without a new session", () => {

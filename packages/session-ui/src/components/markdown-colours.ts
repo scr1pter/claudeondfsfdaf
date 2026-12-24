@@ -1,3 +1,4 @@
+import { checksum } from "@vectordevai/core/util/encode"
 import { colourElsewhere, SMALL } from "@vectordevai/ui/context/marked-code"
 import { createSignal } from "solid-js"
 import { highlightStreamingCode } from "./markdown-worker"
@@ -14,10 +15,15 @@ const LATER = "<!--colours-->"
 const kept = new Map<string, string>()
 // Code that is still being written: each step would wait for the worker again. It is shown at once instead, with the
 // colours its lines had, and its new lines have none until the worker, asked once at a time, has answered.
-type Growing = { language: string; begins: string; lines: string[]; asking: boolean; failed: boolean }
+type Ask = { answer: Promise<string | undefined>; late: boolean }
+type Growing = { language: string; begins: string; lines: string[]; asking?: string; failed: boolean }
 const MAX_GROWING = 20
 const growing: Growing[] = []
-const asked = new Map<string, { answer: Promise<string | undefined>; late: boolean }>()
+const asked = new Map<string, Ask>()
+// Code that had its answer. When that is no longer kept, drawing it again waits for the next one: asked for as late
+// colours, two large blocks that push each other out would be drawn again for ever.
+const answered = new Set<string>()
+const MAX_ANSWERED = 2_000
 const count = { id: 0, size: 0 }
 const [late, setLate] = createSignal(0)
 
@@ -56,14 +62,18 @@ colourElsewhere(async (code, language, begin) => {
   const before = kept.get(key)
   if (before !== undefined) return before || undefined
   const same = asked.get(key)
-  const grows = same
-    ? undefined
-    : growing.findLast((item) => item.language === language && code.startsWith(item.begins))
+  const grows =
+    same || answered.has(checksum(key) ?? "")
+      ? undefined
+      : growing.findLast((item) => item.language === language && code.startsWith(item.begins))
   if (grows) {
     if (grows.failed) return undefined
     grows.begins = wholeLines(code)
     if (!grows.lines.length) grows.lines = linesOf(begin()).slice(0, -1)
-    if (!grows.asking) asked.set(key, { answer: request(code, language, grows), late: true })
+    // Whoever asked first, this message is drawn again when the answer comes, and then asks for what is new.
+    const busy = grows.asking === undefined ? undefined : asked.get(grows.asking)
+    if (busy) busy.late = true
+    if (!busy) asked.set(key, { answer: request(code, language, grows), late: true })
     return LATER + uncoloured(code, grows.lines)
   }
   const ask = same ?? { answer: request(code, language, follow(code, language)), late: false }
@@ -79,7 +89,7 @@ colourElsewhere(async (code, language, begin) => {
 })
 
 function follow(code: string, language: string) {
-  const item: Growing = { language, begins: wholeLines(code), lines: [], asking: false, failed: false }
+  const item: Growing = { language, begins: wholeLines(code), lines: [], failed: false }
   growing.push(item)
   if (growing.length > MAX_GROWING) growing.shift()
   return item
@@ -103,15 +113,17 @@ function toLine(text: string) {
 }
 
 async function request(code: string, language: string, item: Growing) {
-  item.asking = true
+  const key = `${language}\n${code}`
+  item.asking = key
   const html = await highlightStreamingCode(`finished:${++count.id}`, code, language, true).then(
     (result) => toHtml(result.stable),
     () => undefined,
   )
-  const key = `${language}\n${code}`
+  answered.add(checksum(key) ?? "")
+  if (answered.size > MAX_ANSWERED) answered.delete(answered.values().next().value ?? "")
   // Whatever its size: a message drawn again for its late colours asks for all of its code again.
   keep(key, html ?? "")
-  item.asking = false
+  item.asking = undefined
   item.failed = !html
   item.lines = linesOf(html).slice(0, -1)
   const ask = asked.get(key)

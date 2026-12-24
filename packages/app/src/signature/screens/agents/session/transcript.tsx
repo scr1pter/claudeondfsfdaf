@@ -344,7 +344,7 @@ function EditedCard(props: {
           <VxsButton
             kind="ghost"
             size={24}
-            disabled={!!blocked() || rewinding()}
+            disabled={!!blocked() || rewinding() || props.host.finish.stepping(props.record.id)}
             title={blocked() ?? language.t("vxs.agentSession.rewind.tip")}
             onClick={() => props.host.confirm(key(), () => void rewind())}
           >

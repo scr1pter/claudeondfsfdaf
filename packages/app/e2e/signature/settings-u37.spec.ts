@@ -526,3 +526,25 @@ test("with an Account page the organization stands only there", async ({ page })
   await expect(page.getByRole("heading", { name: "Popular providers" })).toBeVisible()
   await expect(page.getByRole("button", { name: /^Settings from/ })).toHaveCount(0)
 })
+
+test("Browser: Remember sign-ins claims nothing when its value could not be read", async ({ page }) => {
+  await page.addInitScript(() =>
+    Object.assign(window, {
+      __vectorE2E: {
+        computer: {},
+        browserProfile: {
+          remembers: () => Promise.reject(new Error("unreadable")),
+          setRemember: () => Promise.resolve(),
+          clear: () => Promise.resolve(),
+        },
+      },
+    }),
+  )
+  await open(page, "browser")
+  const remember = toggle(page, "Remember sign-ins between sessions")
+  await expect(
+    page.getByText("Vector could not read this setting. Open this page again to try once more."),
+  ).toBeVisible()
+  await expect(remember).toBeDisabled()
+  await expect(remember).not.toBeChecked()
+})

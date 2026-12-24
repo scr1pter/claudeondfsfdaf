@@ -45,7 +45,7 @@ export function CloudPlatform(props: { children: JSX.Element }) {
   const plan = { signedIn: true, listed: ["computer", "overnight"], entitlements: { hosted: {}, overnight: {} } }
   const vectorAccount = {
     codium: () => answer(plan),
-    status: () => answer({ signedIn: true, email: "you@example.com" }),
+    status: () => answer({ authenticated: true, email: "you@example.com" }),
     onChange: () => () => undefined,
   }
   const value = { ...platform, hosted, vectorAccount } as unknown as Platform

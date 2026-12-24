@@ -220,11 +220,15 @@ test("a job the form or the service refuses says why and keeps every word", asyn
 /** Has the service take its time over a queued job, so that the form can be closed first. */
 const slowQueue = (page: Page) =>
   page.evaluate(() => {
+    Object.assign(window, { __queueing: 0 })
     const hosted = (window as unknown as { __hostedPlatform: { hosted: { request(input: object): Promise<object> } } })
       .__hostedPlatform.hosted
     const request = hosted.request
     hosted.request = async (input) => {
-      if ("kind" in input && input.kind === "queue") await new Promise((done) => setTimeout(done, 700))
+      if ("kind" in input && input.kind === "queue") {
+        Object.assign(window, { __queueing: Reflect.get(window, "__queueing") + 1 })
+        await new Promise((done) => setTimeout(done, 700))
+      }
       return request(input)
     }
   })
@@ -259,6 +263,8 @@ for (const answer of [
     await expect(form(page).getByRole("alert")).toContainText(answer.says[1]!)
     expect((await toast(page).allInnerTexts()).join()).not.toContain("queued")
     await queue.click()
+    // Closed only once it has left: before that nothing would be sent at all.
+    await page.waitForFunction(() => Reflect.get(window, "__queueing") === 2)
     await page.keyboard.press("Escape")
     await expect(form(page)).toHaveCount(0)
     for (const words of answer.says) await expect(toast(page)).toContainText(words)

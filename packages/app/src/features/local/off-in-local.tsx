@@ -1,6 +1,7 @@
 import type { LocalStatus, VectorClient } from "@vectordevai/sdk/v2/client"
 import { For, Show, createMemo, createSignal } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { useOptionalServerSDK } from "@/context/server-sdk"
 import { DialogAllowSource } from "./allow-dialog"
 import { OFF_STATE, offInLocal, type OffItem } from "./local-model"
 import { useLocalStatus } from "./use-local"
@@ -20,7 +21,8 @@ export function OffInLocal(props: {
   named?: boolean
   onChanged?: (status?: LocalStatus) => void
 }) {
-  const reader = props.status ? undefined : useLocalStatus()
+  // In a chat, the chat's own engine: Allow… would loosen another computer otherwise.
+  const reader = props.status ? undefined : useLocalStatus({ sdk: useOptionalServerSDK() })
   const status = () => props.status ?? reader?.status()
   const client = () => props.client ?? reader?.client()
   const items = createMemo(() => {
