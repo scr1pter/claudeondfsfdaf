@@ -49,14 +49,29 @@ export function addressParts(url: string) {
 }
 
 /**
- * The tabs after the desktop's page event, which describes the active tab without naming it. The event's address on
- * another tab means the front tab changed; any other address means the front tab moved on. The list from the desktop
- * replaces this when it is next read.
+ * The tabs after the desktop's page event, which describes the tab in front and names it. A tab the list does not have
+ * yet has just opened. Without a name (the panel's own guess, or an older desktop) the address on another tab means the
+ * front tab changed; any other address means the front tab moved on. The list from the desktop replaces this when it is
+ * next read.
  */
-export function applyPage(tabs: readonly BrowserAgentTab[], page: { url: string; title: string; loading: boolean }) {
+export function applyPage(
+  tabs: readonly BrowserAgentTab[],
+  page: { id?: string; url: string; title: string; loading: boolean },
+) {
   const front = tabs.find((tab) => tab.active)
-  if (!front) return [{ id: "", ...page, active: true }]
-  const other = front.url === page.url ? undefined : tabs.find((tab) => tab.url === page.url)
-  const active = other ?? front
-  return tabs.map((tab) => (tab === active ? { ...tab, ...page, active: true } : { ...tab, active: false }))
+  const named = page.id ? tabs.find((tab) => tab.id === page.id) : undefined
+  // A tab has no address until its first page has loaded: the one the user entered for it stays till then.
+  if (page.id && !named)
+    return [
+      ...tabs.filter((tab) => tab.id).map((tab) => ({ ...tab, active: false })),
+      { ...page, id: page.id, url: page.url || (tabs.find((tab) => !tab.id)?.url ?? ""), active: true },
+    ]
+  if (!named && !front) return [{ ...page, id: "", active: true }]
+  const other = front?.url === page.url ? undefined : tabs.find((tab) => tab.url === page.url)
+  const active = named ?? other ?? front
+  return tabs.map((tab) =>
+    tab === active
+      ? { ...tab, ...page, id: tab.id, url: page.url || tab.url, active: true }
+      : { ...tab, active: false },
+  )
 }
