@@ -1891,10 +1891,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     ),
   )
-  // Each design draws an editor of its own, which starts empty: what is written goes into the new one.
+  // Each design draws an editor of its own, which starts empty: what is written goes into the new one. Only when the
+  // design is really another one: the controls are new at every choice in a chip, and drawing the words again takes
+  // the focus from the chip's menu, which closes it.
+  const design = createMemo(() => `${signature()} ${props.controls.newLayoutDesigns}`)
   createEffect(
     on(
-      () => [signature(), props.controls.newLayoutDesigns],
+      design,
       () => {
         mirror.input = false
         setComposing(false)

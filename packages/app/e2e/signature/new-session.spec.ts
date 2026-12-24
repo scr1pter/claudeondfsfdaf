@@ -753,6 +753,37 @@ test("the waiting message goes out after the project's trust question, not befor
   expect(sent.created).toEqual([`${HOME}/vector-codium`])
 })
 
+test("the keyboard moves through every level of Effort, and the branches' menu keeps it when the list arrives", async ({
+  page,
+}) => {
+  await open(page)
+  await expect(editor(page)).toBeFocused()
+  await chip(page, "effort").focus()
+  await page.keyboard.press("Enter")
+  const levels = page.getByRole("dialog", { name: "Effort" }).getByRole("radio")
+  await expect(page.getByRole("radio", { name: "Balanced", exact: true })).toBeFocused()
+  for (const [key, name] of [
+    ["ArrowLeft", "Default"],
+    ["ArrowLeft", "Light"],
+    ["ArrowRight", "Default"],
+    ["ArrowRight", "Balanced"],
+    ["ArrowRight", "Extra"],
+    ["ArrowRight", "Max"],
+  ] as const) {
+    await page.keyboard.press(key)
+    await expect(levels.and(page.getByRole("radio", { name, exact: true }))).toBeFocused()
+    await expect(chip(page, "effort")).toHaveText(name)
+  }
+  await page.keyboard.press("Escape")
+  await expect(chip(page, "effort")).toBeFocused()
+
+  await chip(page, "branch").focus()
+  await page.keyboard.press("Enter")
+  const rows = page.getByRole("menuitemradio")
+  await expect(rows.filter({ hasText: "scope-evidence" })).toBeVisible()
+  await expect(rows.and(page.locator(":focus"))).toHaveText("main")
+})
+
 test("a project chosen without Send leaves the message in the composer", async ({ page }) => {
   const sent = await open(page, { home: true })
   await page.keyboard.type("Explain the release script")
