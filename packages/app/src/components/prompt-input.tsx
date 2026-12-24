@@ -167,6 +167,7 @@ import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
+import { useServerSDK } from "@/context/server-sdk"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
 import { readyNow, refusalOf } from "@/components/settings-v2/zdr-model"
@@ -780,7 +781,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const localMode = useLocalStatus()
   // Zero data retention as the engine holds it, for the chip, the banner and Send. A conversation that started under it
   // stays under it (its `vector.zdr` metadata) after it is turned off.
-  const zdr = useZdrStatus({ directory: () => sdk().directory })
+  const zdr = useZdrStatus({ directory: () => sdk().directory, sdk: useServerSDK() })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
@@ -1407,11 +1408,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       zdr.known() === "read"
         ? undefined
         : showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
-    const read = await zdr.ensure(5_000)
+    await zdr.ensure(5_000)
     if (checking !== undefined) toaster.dismiss(checking)
     // Whether this conversation began under it is not known until the conversation itself is read.
     const session = sessionID ? sync().session.get(sessionID) : undefined
-    if (!read || (sessionID && !session)) {
+    // Asked together with the status below, so nothing can change between the two.
+    if (zdr.known() !== "read" || (sessionID && !session)) {
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
