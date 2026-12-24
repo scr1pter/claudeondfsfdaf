@@ -247,16 +247,20 @@ for (const way of WAYS) {
   })
 }
 
-/** Every permission check waits; the returned function answers the oldest one that does. */
-async function holdPermissions(page: Page) {
+/** Every permission check (or status read) waits; the returned function answers the oldest one that does. */
+async function holdPermissions(page: Page, what: "permissions" | "status" = "permissions") {
   await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)
-  await page.evaluate(() => {
+  await page.evaluate((what) => {
     const control = (window as ComputerTestWindow).__vectorE2E!.computerControl!
-    const answer = control.permissions
     const held: (() => void)[] = []
     Object.assign(window, { __heldPermissions: held })
-    control.permissions = () => new Promise((resolve) => held.push(() => resolve(answer())))
-  })
+    const hold =
+      <T>(answer: () => Promise<T>) =>
+      () =>
+        new Promise<T>((resolve) => held.push(() => resolve(answer())))
+    if (what === "permissions") control.permissions = hold(control.permissions)
+    if (what === "status") control.status = hold(control.status)
+  }, what)
   const waiting = () =>
     page.evaluate(() => (window as unknown as { __heldPermissions: unknown[] }).__heldPermissions.length)
   return {
@@ -381,6 +385,26 @@ test("with the switch off, the @ row opens today's whole setup, whatever is miss
   await expect(page.locator('[data-component="computer-input-check"]')).toHaveCount(0)
 })
 
+test("with the switch off, a late setup opens over nothing that was opened meanwhile", async ({ page }) => {
+  await open(page, { hands: {}, engineHands: ENGINE_READY }, { on: false })
+  await noFiles(page)
+  await type(page, `@${Hands.MENTION}`)
+  await expect(page.locator('[data-computer-row="feature"]')).toContainText("Off — set it up")
+  const status = await holdPermissions(page, "status")
+  await page.locator('[data-computer-row="feature"]').click()
+  await expect(pill(page)).toHaveCount(1)
+  await expect.poll(status.waiting).toBe(1)
+  await page.keyboard.press("Meta+Comma")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  const before = await dialog.innerText()
+  await status.answer()
+  await page.waitForTimeout(500)
+  await expect(dialog).toHaveCount(1)
+  expect(await dialog.innerText()).toBe(before)
+  await expect(page.locator('[data-component="computer-onboarding"]')).toHaveCount(0)
+})
+
 test("/hands with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
   page,
 }) => {
@@ -482,6 +506,86 @@ test("an engine that has no Hands says so at the right, and picking the row adds
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(0)
   await expect(editor(page)).toHaveText("/hands")
+})
+
+/** Someone new, in a conversation whose engine never runs Hands: setting it up here would change nothing. */
+const ELSEWHERE = [
+  { reason: "policy", sentence: `Your company turned off ${Hands.NAME}.` },
+  { reason: "no_desktop_bridge", sentence: `${Hands.NAME} is not available on this engine` },
+]
+for (const engine of ELSEWHERE)
+  for (const way of WAYS)
+    test(`${way.name}: no setup for an engine that says ${engine.reason}`, async ({ page }) => {
+      await open(page, { hands: {}, engineHands: { available: false, reason: engine.reason } })
+      await noFiles(page)
+      const sends = watchSends(page)
+      await type(page, way.text)
+      if (way.row) await expect(page.locator(way.row)).toContainText(engine.sentence)
+      await page.keyboard.press("Enter")
+      await expect(page.locator('[data-component="toast-v2"]')).toContainText(engine.sentence)
+      await page.waitForTimeout(500)
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      await expect(editor(page)).toContainText(way.words.trim())
+      expect(sends).toEqual([])
+    })
+
+test("with the switch off, the @ row opens no setup for an engine that never runs Hands either", async ({ page }) => {
+  await open(page, { hands: {}, engineHands: { available: false, reason: "policy" } }, { on: false })
+  await noFiles(page)
+  await type(page, `@${Hands.MENTION}`)
+  await page.locator('[data-computer-row="feature"]').click()
+  await expect(page.getByText(`Your company turned off ${Hands.NAME}.`)).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+for (const reason of ["helper_missing", "bridge_unavailable"])
+  test(`setup still opens for what it can repair: the engine says ${reason}`, async ({ page }) => {
+    await open(page, {
+      hands: { status: { available: false, reason: "helper_missing" } },
+      engineHands: { available: false, reason },
+    })
+    await type(page, "/hands")
+    await expect(row(page, "hands")).toContainText("Off — set it up")
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await expect(pill(page)).toHaveCount(1)
+  })
+
+test("⌘K says what stops Hands, and adds no pill", async ({ page }) => {
+  const sentence = `Your company turned off ${Hands.NAME}.`
+  for (const [hands, engineHands] of [
+    [{ ...READY, policy: { enabled: false } }, ENGINE_READY],
+    [READY, { available: false, reason: "policy" }],
+  ] as const) {
+    await open(page, { hands, engineHands })
+    await page.keyboard.press("Meta+k")
+    await expect(page.getByRole("dialog", { name: "Search" }).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type("let vector use")
+    await expect(page.getByRole("dialog", { name: "Search" }).getByRole("option").first()).toContainText(
+      "Let Vector use your computer",
+    )
+    await page.keyboard.press("Enter")
+    await expect(page.locator('[data-component="toast-v2"]')).toContainText(sentence)
+    await expect(pill(page)).toHaveCount(0)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  }
+})
+
+test("a guest is told at @Hands too that only the owner can let Vector use the computer", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  await noFiles(page)
+  await page.route(/\/local(?:\?|$)/, (route) =>
+    route.fulfill({ status: 403, headers: { "access-control-allow-origin": "*" }, body: "{}" }),
+  )
+  await page.reload()
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await type(page, `@${Hands.MENTION}`)
+  const sentence = "Only the owner of this computer can let Vector use it."
+  await expect(page.locator('[data-computer-row="feature"]')).toContainText(sentence)
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-component="toast-v2"]')).toContainText(sentence)
+  await expect(pill(page)).toHaveCount(0)
 })
 
 test("a state that arrives late leaves the row the user moved to selected, and reopening starts at the top", async ({
@@ -970,7 +1074,9 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
     await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
     return page
       .locator("[data-keybind-id]")
-      .evaluateAll((rows) => rows.map((row) => `${row.getAttribute("data-keybind-id")}: ${row.parentElement?.textContent}`).sort())
+      .evaluateAll((rows) =>
+        rows.map((row) => `${row.getAttribute("data-keybind-id")}: ${row.parentElement?.textContent}`).sort(),
+      )
   }
   // What today's app lists where the shell was never on. One of its commands is called "Toggle sidebar" too: a session
   // link passes through the first layout, which has it.

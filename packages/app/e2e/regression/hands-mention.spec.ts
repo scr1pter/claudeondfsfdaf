@@ -290,6 +290,38 @@ test("app rows that land late keep the files in view and the row the user moved 
   await expect(page.locator('[data-computer-row="app"]')).toHaveCount(7)
 })
 
+test("Enter picks what was typed, also while the file search is still out", async ({ page }) => {
+  const { composer } = await openComposer(page, ready, capable)
+  const search = Promise.withResolvers<void>()
+  await page.route(/\/find\/file(?:\?|$)/, async (route) => {
+    const query = new URL(route.request().url()).searchParams.get("query")
+    if (query !== "o") await search.promise
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(query === "o" || query === "on" ? ["docs/overview.md", "docs/onboarding.md"] : []),
+    })
+  })
+  // Files found for the first letter stay while they match, so the list never holds what was not typed.
+  await composer.pressSequentially("@o")
+  await expect(page.locator("button", { hasText: "overview.md" })).toBeVisible()
+  await composer.pressSequentially("nb")
+  await expect(page.locator("button", { hasText: "onboarding.md" })).toBeVisible()
+  await expect(page.locator("button", { hasText: "overview.md" })).toHaveCount(0)
+  await clear(page, "@onb")
+  await composer.pressSequentially("@han")
+  await page.keyboard.press("Enter")
+  await expect(composer.locator('[data-type="computer"]')).toHaveCount(1)
+  await expect(composer.locator('[data-type="file"], [data-type="agent"]')).toHaveCount(0)
+  // Nothing known matches: Enter and Tab wait for the search instead of taking a row of the letters before.
+  await composer.pressSequentially("@hanqq")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Tab")
+  await expect(composer).toContainText("@hanqq")
+  await expect(composer.locator('[data-type="computer"]')).toHaveCount(1)
+  search.resolve()
+})
+
 test("a message sent while a queued @Hands message is checked at dispatch queues behind it", async ({ page }) => {
   const events: unknown[] = []
   let status: Record<string, unknown> = { [sessionID]: { type: "busy" } }
