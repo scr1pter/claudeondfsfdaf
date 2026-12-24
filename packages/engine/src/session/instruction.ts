@@ -145,7 +145,12 @@ export interface Interface {
    */
   readonly systemPaths: () => Effect.Effect<Set<string>, FSUtil.Error>
   /** The instruction texts for a prompt: systemPaths() without what a job's checkout holds, and remote instructions. */
-  readonly system: () => Effect.Effect<string[], FSUtil.Error>
+  readonly system: (options?: { readonly cached?: boolean }) => Effect.Effect<string[], FSUtil.Error>
+  /**
+   * The configured instruction URLs no prompt in this process has been sent the text of, leaving out the ones Vector
+   * Local would skip once on: what `system({ cached: true })` is short of.
+   */
+  readonly unread: () => Effect.Effect<string[]>
   /**
    * What system() puts in a prompt, by whose it is: the repository's own instruction files are the work; the user's
    * (their global files, configured files outside the repository, remote instructions) private. Remote instructions
@@ -469,7 +474,8 @@ const layer: Layer.Layer<
       return new Set([...paths].filter(PromptTrust.allowed))
     })
 
-    const system = Effect.fn("Instruction.system")(function* () {
+    // `cached`: for a read that must send nothing, a URL's instructions are the last text a prompt was sent, or none.
+    const system = Effect.fn("Instruction.system")(function* (options?: { readonly cached?: boolean }) {
       const config = yield* cfg.get()
       const paths = yield* admitted()
       const urls = (config.instructions ?? []).filter(
@@ -477,9 +483,11 @@ const layer: Layer.Layer<
       )
 
       const files = yield* Effect.forEach(paths, read, { concurrency: 8 })
-      const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
+      const remote = options?.cached
+        ? urls.map((url) => fetched.get(url)?.at(-1) ?? "")
+        : yield* Effect.forEach(urls, fetch, { concurrency: 4 })
       urls.forEach((url, i) => {
-        if (!remote[i]) return
+        if (options?.cached || !remote[i]) return
         const known = (fetched.get(url) ?? []).filter((text) => text !== remote[i])
         fetched.delete(url)
         fetched.set(url, [...known, remote[i]].slice(-REMOTE_VERSIONS))
@@ -490,6 +498,18 @@ const layer: Layer.Layer<
         ...paths.flatMap((item, i) => (files[i] ? [`Instructions from: ${item}\n${files[i]}`] : [])),
         ...urls.flatMap((item, i) => (remote[i] ? [`Instructions from: ${item}\n${remote[i]}`] : [])),
       ]
+    })
+
+    const unread = Effect.fn("Instruction.unread")(function* () {
+      return ((yield* cfg.get()).instructions ?? []).filter(
+        (url) =>
+          (url.startsWith("https://") || url.startsWith("http://")) &&
+          !fetched.has(url) &&
+          LocalPolicy.decide(
+            { ...Egress.policy(), enabled: true },
+            { purpose: "config-remote", url, source: "remote-config" },
+          ).decision === "allow",
+      )
     })
 
     const contents = Effect.fn("Instruction.contents")(function* () {
@@ -653,7 +673,7 @@ const layer: Layer.Layer<
       return { text: links.map((item) => linked("guard", item.file)).join("\n"), links }
     })
 
-    return Service.of({ clear, guard, place, systemPaths, system, contents, find, resolve })
+    return Service.of({ clear, guard, place, systemPaths, system, unread, contents, find, resolve })
   }),
 )
 

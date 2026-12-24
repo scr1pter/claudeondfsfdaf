@@ -3,10 +3,9 @@
 // frame/nav-order.ts, so previous and next session or project follow what is drawn, the Live strip's rows first.
 import { createSignal, For, Show } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
-import { provideNavOrder } from "../../frame/nav-order"
 import { HostGroup } from "./host"
 import { Keyed } from "./keyed"
-import { navRows } from "./live"
+import { provideTreeOrder } from "./nav"
 import type { Tree } from "./use-tree"
 
 export function SidebarTree(props: { tree: Tree }) {
@@ -14,25 +13,7 @@ export function SidebarTree(props: { tree: Tree }) {
   const tree = props.tree
   const [scrolled, setScrolled] = createSignal(false)
 
-  // A collapsed host's rows are not drawn.
-  const hosts = () => tree.shown().filter((host) => host.open)
-  provideNavOrder("session", () =>
-    navRows(
-      tree.strip.rows(),
-      hosts().flatMap((host) =>
-        tree.view().group === "project"
-          ? host.groups.filter((group) => group.label || group.expanded).flatMap((group) => tree.list(group).rows)
-          : tree.sections(host.groups.flatMap((group) => group.sessions)).flatMap((section) => section.rows),
-      ),
-    ),
-  )
-  provideNavOrder("project", () =>
-    hosts().flatMap((host) => host.groups).flatMap((group) => {
-      const href = tree.href(group)
-      if (!href) return []
-      return [{ key: group.key, href, active: ctx.pathname().startsWith(href.slice(0, -"session".length)) }]
-    }),
-  )
+  provideTreeOrder(tree)
 
   return (
     <div

@@ -184,6 +184,125 @@ test("an answer that goes on with a command is not taken for a command line of t
   expect(ends(list).end("m1")).toBe("m7")
 })
 
+// A question that no longer fit: the engine writes a summary and asks it once more itself.
+const overflow = { type: "compaction", auto: true, overflow: true } as Partial<Part>
+const summarized = (id: string, parentID: string) => ({
+  ...answer(id, parentID, words("What was said so far")),
+  summary: true,
+})
+const repeat = (id: string, of: string, ...texts: string[]) =>
+  user(id, ...texts.map((text) => ({ ...words(text), metadata: { compaction_replay: of } }) as Partial<Part>))
+const listed = (list: Parameters<typeof ends>[0]) => ends(list).questions.map((message) => message.id)
+
+test("a question the engine asked again after an overflow is listed once, and its answer is the later one", () => {
+  const list = [
+    user("m1", words("First question")),
+    answer("m2", "m1"),
+    user("m3", words("Look at this"), picture),
+    answer("m4", "m3"),
+    user("m5", overflow),
+    summarized("m6", "m5"),
+    repeat("m7", "m3", "Look at this", "[Attached image/png: a.png]"),
+    answer("m8", "m7"),
+    user("m9", words("Look at this")),
+    answer("n1", "m9"),
+  ]
+  const found = ends(list)
+  expect(listed(list)).toEqual(["m1", "m3", "m9"])
+  expect(found.end("m1")).toBe("m2")
+  expect(found.end("m3")).toBe("m8")
+  expect(found.end("m9")).toBe("n1")
+  expect(found.reading("m7")?.id).toBe("m3")
+  // It can overflow again: the second repeat is the same question too.
+  const twice = [
+    ...list.slice(0, 7),
+    user("m8", overflow),
+    summarized("m9", "m8"),
+    repeat("n1", "m7", "Look at this", "[Attached image/png: a.png]"),
+    answer("n2", "n1"),
+  ]
+  expect(listed(twice)).toEqual(["m1", "m3"])
+  expect(ends(twice).end("m3")).toBe("n2")
+})
+
+test("after an undo took the repeat back, the same words from the person are a question of their own", () => {
+  const list = [
+    user("a1", words("First question")),
+    answer("a2", "a1"),
+    user("a3", words("continue")),
+    answer("a4", "a3"),
+    user("a5", overflow),
+    summarized("a6", "a5"),
+    // The repeat, a7, was taken back here.
+    user("a9", words("Fix the login instead")),
+    answer("b1", "a9"),
+    user("b2", words("continue")),
+    answer("b3", "b2"),
+    user("b4", words("last")),
+  ]
+  expect(listed(list)).toEqual(["a1", "a3", "a9", "b2", "b4"])
+  // A copy that ends at the login must not hold the question after it.
+  expect(ends(list).end("a9")).toBe("b1")
+  expect(ends(list).end("b2")).toBe("b3")
+})
+
+test("a question sent while the engine made room stays one of its own, and never comes along", () => {
+  const list = (queued: string) => [
+    user("m1", words("First question")),
+    answer("m2", "m1"),
+    user("m3", words("Long question")),
+    answer("m4", "m3"),
+    user("m5", overflow),
+    user("m6", words(queued)),
+    summarized("m7", "m5"),
+    repeat("m8", "m3", "Long question"),
+    answer("m9", "m8"),
+  ]
+  // Also when it says the same.
+  for (const queued of ["And one more thing", "Long question"]) {
+    expect(listed(list(queued))).toEqual(["m1", "m3", "m6"])
+    expect(ends(list(queued)).end("m3") < "m6").toBe(true)
+    expect(ends(list(queued)).end("m6")).toBe("m9")
+  }
+})
+
+test("an answer to the repeat stays whole when another question waits behind it", () => {
+  const list = [
+    user("a1", words("First question")),
+    answer("a2", "a1"),
+    user("a3", words("Long question")),
+    answer("a4", "a3"),
+    user("a5", overflow),
+    summarized("a6", "a5"),
+    repeat("a7", "a3", "Long question"),
+    answer("a8", "a7"),
+    user("a9", words("Sent while it answers")),
+    answer("b1", "a7"),
+    answer("b2", "a9"),
+  ].map((item, index) => at(index, item))
+  expect(ends(list).end("a3")).toBe("b1")
+  expect(ends(list).end("a9")).toBe("b2")
+})
+
+test("a message counts as a repeat only behind the message it names and the summary in between", () => {
+  const start = [
+    user("m1", words("First question")),
+    answer("m2", "m1"),
+    user("m3", words("Go on")),
+    answer("m4", "m3"),
+  ]
+  const room = [user("m5", overflow), summarized("m6", "m5")]
+  // The one it names is gone (a fork gives new ids), stands behind it, or no room was made.
+  expect(listed([...start, ...room, repeat("m7", "gone", "Go on"), answer("m8", "m7")])).toEqual(["m1", "m3", "m7"])
+  expect(listed([...start, ...room, repeat("m7", "m9", "Go on"), user("m9", words("Go on"))])).toEqual([
+    "m1",
+    "m3",
+    "m7",
+    "m9",
+  ])
+  expect(listed([...start, repeat("m7", "m3", "Go on"), answer("m8", "m7")])).toEqual(["m1", "m3", "m7"])
+})
+
 test("a question with only a picture, asked again after an overflow, is offered with its answer", () => {
   const list = [
     user("m1", words(""), picture),
