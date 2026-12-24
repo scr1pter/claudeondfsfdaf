@@ -28,6 +28,7 @@ import {
   forgetAll,
   inUse,
   keptIn,
+  LEFT,
   memoryRow,
   memoryRows,
   memorySection,
@@ -52,6 +53,7 @@ import {
 // the `vector memory` command, the HTTP routes under /memory, and the memory tool a model calls. What a request carries
 // is read from the scripted model's requests, what is kept from brain.db.
 
+test.use({ allowedErrors: LEFT })
 test.beforeEach(() => forgetAll())
 // The specs that run after this one share its engine, and the three hundred entries would be recalled in theirs.
 test.afterAll(() => forgetAll())
@@ -140,7 +142,7 @@ test("what a person adds is kept in brain.db, found by search, and sent only wit
 
 test.describe("an edit the engine refuses", () => {
   test.use({
-    allowedErrors: { "the test saves a secret in an edit, which the engine refuses": /400\b.*\/memory\/m\w+/ },
+    allowedErrors: { ...LEFT, "the test saves a secret in an edit, which the engine refuses": /400\b.*\/memory\/m\w+/ },
   })
 
   test("an edit replaces the words in later requests, and one that is refused keeps the draft", async ({
@@ -504,7 +506,7 @@ test("the memory tool finds and adds, and can put away but not delete or touch t
 })
 
 test.describe("without the engine", () => {
-  test.use({ allowedErrors: { "the test takes the page off the network": /ERR_INTERNET_DISCONNECTED/ } })
+  test.use({ allowedErrors: { ...LEFT, "the test takes the page off the network": /ERR_INTERNET_DISCONNECTED/ } })
 
   test("an engine that cannot be reached leaves the page, the list and the typed words, and says so", async ({
     page,

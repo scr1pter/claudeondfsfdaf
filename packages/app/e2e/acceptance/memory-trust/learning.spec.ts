@@ -28,6 +28,7 @@ import {
   filesWith,
   flip,
   forgetAll,
+  LEFT,
   memorySection,
   openMemory,
   openSession,
@@ -47,7 +48,7 @@ import {
 test.use({
   allowedErrors: {
     "it asks what became of an erased item": /400\b.*\/memory\/m\w+/,
-    "the test leaves a page that still lists its terminals": /Failed to list terminals TypeError: Failed to fetch/,
+    ...LEFT,
   },
 })
 
@@ -302,10 +303,10 @@ test("under Vector Local the model learner runs on the listed server, and Off st
   page,
   model,
 }) => {
-  const server = harness().model
-  await engine("PATCH", "/local", { body: { endpoints: { add: [server] } } })
   await restartEngine({ env: { VECTOR_LOCAL: "1" } })
   try {
+    const listed = await engine("PATCH", "/local", { body: { endpoints: { add: [harness().model] }, confirm: true } })
+    expect(listed.status, listed.text).toBe(200)
     await openSession(page, "learn-local")
     await model.setHelper({ text: suggestion("Put units in every table", "put units in the tables") })
     await ask(page, model, "Show the table of queue sizes.", "Here it is.")
@@ -319,7 +320,6 @@ test("under Vector Local the model learner runs on the listed server, and Off st
     expect(await learnerRequests(model)).toHaveLength(1)
   } finally {
     await restartEngine()
-    await engine("PATCH", "/local", { body: { endpoints: { remove: [server] } } })
   }
 })
 

@@ -33,6 +33,7 @@ import {
   whose,
   type Entry,
 } from "./support-b"
+import { LEFT } from "./support-a"
 
 // Export, import, erase and backup of memory (feature 59): what goes out comes back whole on another computer, waiting
 // for the person's approval; a broken, hostile or repeated file does no harm; and what is erased is gone from the disk,
@@ -78,6 +79,7 @@ async function eraseAll(directory: string) {
   expect(erased.status, erased.text).toBe(200)
 }
 
+test.use({ allowedErrors: LEFT })
 test.afterAll(async () => {
   await eraseAll(harness().project)
 })
@@ -196,7 +198,7 @@ test("a file from somebody else puts nothing in use, and what reads as an instru
 })
 
 test.describe("a file an import cannot use", () => {
-  test.use({ allowedErrors: { "the engine refuses the file": /400|413/ } })
+  test.use({ allowedErrors: { ...LEFT, "the engine refuses the file": /400|413/ } })
 
   test("is named as cut off, newer or too large, and changes nothing", async ({ page }) => {
     const project = await newProject("memory-broken")

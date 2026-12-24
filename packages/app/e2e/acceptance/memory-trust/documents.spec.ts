@@ -24,6 +24,7 @@ import {
   focusWindow,
   forgetAll,
   keptIn,
+  LEFT,
   openMemory,
   openSession,
   secondWindow,
@@ -94,7 +95,10 @@ const documents = async (directory: string) =>
   )
 
 test.use({
-  allowedErrors: { "the engine refuses a file, or asks first, and the page says why": /400\b.*\/memory\/documents\?/ },
+  allowedErrors: {
+    ...LEFT,
+    "the engine refuses a file, or asks first, and the page says why": /400\b.*\/memory\/documents\?/,
+  },
 })
 test.beforeEach(() => forgetAll())
 // The specs that run after this one share its engine.
@@ -108,6 +112,7 @@ test("each format is read, listed, and recalled only by a request it bears on", 
   const says = (format: string) => `The ${names[format]} gateway must answer within 250 ms.`
   const memory = await openMemory(page, "Documents")
   await expect(memory.getByText("No documents for this repository yet.")).toBeVisible()
+  // Once read, a document is listed under its first heading, so each has its file's name for one.
   await upload(
     memory,
     file("Markdown spec.md", `# Markdown spec\n\n## Latency\n\n${says("markdown")}\n`),
@@ -121,19 +126,19 @@ test("each format is read, listed, and recalled only by a request it bears on", 
         pages: [
           {
             runs: [
-              { text: "Latency", x: 72, y: 720, size: 20 },
+              { text: "Printed", x: 72, y: 720, size: 20 },
               { text: says("pdf"), x: 72, y: 680 },
             ],
           },
         ],
       }),
     ),
-    file("Letter.docx", docx({ body: [p("Latency", "Heading1"), p(says("docx"))] })),
+    file("Letter.docx", docx({ body: [p("Letter", "Heading1"), p(says("docx"))] })),
     file(
       "Table.xlsx",
       xlsx([
         {
-          name: "Latency",
+          name: "Table",
           rows: [
             ["Gateway", "Rule"],
             [names.xlsx, says("xlsx")],
@@ -141,7 +146,7 @@ test("each format is read, listed, and recalled only by a request it bears on", 
         },
       ]),
     ),
-    file("Slides.pptx", pptx([{ title: "Latency", bullets: [says("pptx")] }])),
+    file("Slides.pptx", pptx([{ title: "Slides", bullets: [says("pptx")] }])),
     file("Notes.txt", `Latency\n\n${says("text")}\n`),
   )
   expect(await page.evaluate(() => "__ran" in window)).toBe(false)
@@ -349,7 +354,7 @@ test("the command line and the model's tool keep files of the repository, never 
   await symlink(outside, path.join(project, "notes/link.md"))
   const added = await vectorCli(["memory", "doc", "add", "docs/cli.md"], project)
   expect(added.code, added.stderr).toBe(0)
-  expect((await vectorCli(["memory", "doc", "search", `${name}cli`], project)).output).toContain("must retry twice")
+  expect((await vectorCli(["memory", "doc", "search", `${name}cli`], project)).stderr).toContain("must retry twice")
   const denied = await vectorCli(["memory", "doc", "add", ".env"], project)
   expect(denied.code).not.toBe(0)
 

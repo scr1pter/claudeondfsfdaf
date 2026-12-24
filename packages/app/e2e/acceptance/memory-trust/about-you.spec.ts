@@ -12,6 +12,7 @@ import {
   forget,
   forgetAll,
   keptIn,
+  LEFT,
   memoryRow,
   memoryRows,
   memorySection,
@@ -32,6 +33,8 @@ import type { Locator } from "@playwright/test"
 // It is added in Settings > Memory among what holds for every repository (or by saying it), read and changed under
 // About you (in the new design, Your memory), kept in brain.db alone, sent with the person's own requests in every
 // repository, and never where a guest is.
+
+test.use({ allowedErrors: LEFT })
 
 /** The kind an item is listed as: the group it is in, or in the new design what its own details say. */
 async function kindOf(row: Locator) {
@@ -143,7 +146,7 @@ test("an item is edited, moved to another kind and forgotten, and stays so after
 })
 
 test.describe("a conversation that learned an erased item", () => {
-  test.use({ allowedErrors: { "it asks what became of the item": /400\b.*\/memory\/m\w+/ } })
+  test.use({ allowedErrors: { ...LEFT, "it asks what became of the item": /400\b.*\/memory\/m\w+/ } })
 
   test("erasing what Vector learned about the person keeps the repository's memory", async ({ page, model }) => {
     const project = await openSession(page, "about-erase")

@@ -275,6 +275,11 @@ export async function flip(control: Locator, on: boolean) {
   await expect(control).toBeChecked({ checked: on })
 }
 
+/** For `allowedErrors`: a page logs this when a test leaves or reloads it while it lists its terminals. */
+export const LEFT = {
+  "a page is left while it lists its terminals": /Failed to list terminals TypeError: Failed to fetch/,
+}
+
 /** A word no other test uses, so what is found on disk or in a request is this test's. */
 export function word(name: string) {
   // Letters only: beside "password" or "key", a word with digits in it reads as a credential, and Vector drops it.

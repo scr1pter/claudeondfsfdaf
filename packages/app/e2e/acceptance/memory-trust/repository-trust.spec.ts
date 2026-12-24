@@ -21,7 +21,7 @@ import {
   waitForReply,
   type Hit,
 } from "../helpers"
-import { ask, engine, mode, secondWindow } from "./support-a"
+import { ask, engine, LEFT, mode, secondWindow } from "./support-a"
 
 // Feature 62, trusting a repository. A repository can bring its own settings (vector.json, .vector and skill folders),
 // and they can run code, so Vector ignores them until the owner trusts the repository. Each setting here is a trap: it
@@ -92,6 +92,8 @@ const trustCard = (settings: Locator) =>
 
 const press = (page: Page, name: string, button: string) =>
   onQuestion(page, name, (question) => question.getByRole("button", { name: button, exact: true }).click())
+
+test.use({ allowedErrors: LEFT })
 
 test("a new repository is asked about before anything of it runs, and Not now keeps all of it off", async ({
   page,

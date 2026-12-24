@@ -30,6 +30,7 @@ import {
   signature,
   whose,
 } from "./support-b"
+import { LEFT } from "./support-a"
 
 // The memory file (feature 58): MEMORY.md, which Settings > Memory > "Your memory file" opens, edits and erases in the
 // desktop app. The page is the app's own and the engine that reads the file is the run's own. The desktop's part is its
@@ -42,6 +43,7 @@ test.beforeAll(() => {
   process.env.VECTOR_AGENT_CONFIG_DIR = configDir()
   expect(localMemoryPath()).toBe(file())
 })
+test.use({ allowedErrors: LEFT })
 test.beforeEach(async () => {
   await rm(file(), { force: true, recursive: true })
   await mkdir(configDir(), { recursive: true })
