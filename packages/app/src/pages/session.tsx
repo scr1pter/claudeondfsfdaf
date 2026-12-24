@@ -756,7 +756,8 @@ export default function Page() {
   )
   onCleanup(
     onComposerPrompt((request) => {
-      const open = !isChildSession() && !composer.blocked()
+      // The new design keeps its message box beside a question; a message sent then queues, as a typed one does.
+      const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
