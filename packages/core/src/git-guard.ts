@@ -35,9 +35,10 @@ const CLOSED = ["submodule.recurse=false", "diff.submodule=short", "push.recurse
 // command can make one of any folder. So the engine compares only the commit each is at, which runs nothing in it.
 // diff-files feeds the snapshots' `git add`, which would look inside again, so there a submodule is left out. After it
 // switches, git lists the local changes the same way unless it is told to be quiet, and it still says why it failed.
-// `git add`, `git commit` with nothing to commit, `git stash` and `git describe --dirty` look inside too and take no
-// such option: with Vector Local on the engine stages with `stage` (engine git/index.ts), commits with --allow-empty
-// once it knows that something is staged, and starts neither of the others.
+// `git add`, `git rm` without -f, `git commit` with nothing to commit, `git stash` and `git describe --dirty` look inside
+// too and take no such option: with Vector Local on the engine stages with `stage` (engine git/index.ts), takes a file
+// out of the index with -f or `update-index`, commits with --allow-empty once it knows that something is staged, and
+// starts neither of the others.
 const OWN: Readonly<Record<string, string>> = {
   status: "--ignore-submodules=dirty",
   diff: "--ignore-submodules=dirty",
