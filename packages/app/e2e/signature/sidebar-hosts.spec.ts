@@ -179,7 +179,7 @@ test("a second server is a host, with what already runs and waits there", async 
   await expect(host(page, box.name).getByRole("button", { name: "packaging" })).toBeVisible()
   await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
   await expect(row(page, box.name, "Build the installer, Running")).toBeVisible()
-  await expect(row(page, box.name, /^Sign the disk image, Needs you: .*make sign/)).toBeVisible()
+  await expect(row(page, box.name, /^Sign the disk image, Needs you: Wants to run make sign/)).toBeVisible()
   // Two hosts collapse on their own; the Hosts menu starts at three.
   await expect(hostsMenu(page)).toHaveCount(0)
 })
