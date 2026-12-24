@@ -1,6 +1,6 @@
 // Every row and section title of every Settings page is found by typing it: in the navigation's filter and in the search
 // palette. The titles are read from the page files, so a row added later without words fails here.
-// Run: bun test --isolate --conditions=browser --preload ./happydom.ts src/signature/settings/search-words.test.ts
+// Run: bun test --isolate --conditions=browser --preload ./happydom.ts ./test-browser/search-words.test.ts
 import { expect, test } from "bun:test"
 import { CODE_REVIEW_TITLE } from "@/components/settings-v2/code-review-model"
 import { PHONE_ALERT_EVENTS } from "@/components/settings-v2/notifications-model"
@@ -10,10 +10,10 @@ import { SWITCH, WEB } from "@/components/settings-v2/zdr-model"
 import { ROLES } from "@/features/local/local-model"
 import { dict } from "@/i18n/en"
 import { Hands } from "@vectordevai/schema/hands"
-import { signature, type VxsKey } from "../i18n"
-import type { SettingsPageDefinition } from "../registry/settings-pages"
-import { findSettings } from "../screens/palette/model"
-import { filterSettingsRows, settingsRow, settingsRows } from "./search-index"
+import { signature, type VxsKey } from "@/signature/i18n"
+import type { SettingsPageDefinition } from "@/signature/registry/settings-pages"
+import { findSettings } from "@/signature/screens/palette/model"
+import { filterSettingsRows, settingsRow, settingsRows } from "@/signature/settings/search-index"
 
 // The pages reach the registries, which Vite fills from the file names. Nothing here needs what they hold.
 Bun.plugin({
@@ -26,7 +26,7 @@ Bun.plugin({
   },
 })
 
-const PAGES = import.meta.dir + "/pages/"
+const PAGES = import.meta.dir + "/../src/signature/settings/pages/"
 const words: Record<string, string | undefined> = { ...dict, ...signature }
 const say = (key: string) => (words[key] ?? key).replaceAll("{{name}}", Hands.NAME)
 const t = (key: VxsKey) => say(key)
