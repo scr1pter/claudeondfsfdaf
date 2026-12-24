@@ -31,7 +31,10 @@ export function useSessionHeaderState() {
   })
   const session = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
   const branch = createMemo(() => sync().data.vcs?.branch || "main")
-  const changedFiles = createMemo(() => (params.id ? (sync().data.session_diff[params.id]?.length ?? 0) : 0))
+  // The list comes with a session's next change; until then the session itself says how many files it changed.
+  const changedFiles = createMemo(() =>
+    params.id ? (sync().data.session_diff[params.id]?.length ?? session()?.summary?.files ?? 0) : 0,
+  )
   const working = createMemo(() => (params.id ? sync().data.session_working(params.id) : false))
   const testing = createMemo(() => {
     if (!params.id) return false
