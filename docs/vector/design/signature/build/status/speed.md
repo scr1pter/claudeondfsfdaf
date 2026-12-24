@@ -104,9 +104,9 @@ Settings-Account: 20 of 20 the same to the pixel. With the repairs alone, before
 Codium 6 of 6, More 15 of 15, Changes 6 of 6 the same, and Chat 12 of 15; the other three differ by 4 to 9 pixels at the
 edges of letters. Now Search, Codium, Changes, More, Chat and Research also show what the others changed: "New session" for
 "New task", a finding's card in the chat, the ring on a dialog's first field, a cloud at the message box, a narrower gap
-in the work line, the word Preview
-painted a pixel lower, with the same place and size in the page. I found nothing else in the states looked at. Codium's "morning" state was not compared the second time: its click did not land in
-the first build.
+in the work line, the word Preview painted a pixel lower with the same place and size in the page. I found nothing else in
+the states looked at. Codium's "morning" state was not compared the second time: its click did not land in the build from
+before.
 
 ## Left
 
