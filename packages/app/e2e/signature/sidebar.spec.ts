@@ -260,6 +260,8 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(dialog.getByLabel("Workspace startup script")).toHaveValue("bun install")
   // The Signature dialog has no Icon or Color field.
   await expect(dialog.getByText(/icon|color/i)).toHaveCount(0)
+  // The dialog takes the focus a moment after it is drawn; until then a key goes to the menu that is closing.
+  await expect(dialog.locator(":focus")).toHaveCount(1)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
   // The menu row that opened the dialog is gone; the repository's More button has the focus again.

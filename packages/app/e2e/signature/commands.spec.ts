@@ -490,16 +490,20 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
 
 test("⌥↑ and ⌥↓ are text keys in a message with text, and go to another session from an empty one", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
+  // The keys as they come in, before the page hears them: one it takes goes no further. Read afterwards, each says
+  // whether the page kept it from the text field it was pressed in.
+  await page.addInitScript(() => {
+    const arrows: KeyboardEvent[] = []
+    window.addEventListener("keydown", (event) => event.key.startsWith("Arrow") && arrows.push(event), true)
+    Object.assign(window, { arrows })
+  })
   await open(page)
   const session = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
   const start = await session()
-  // Whether the page kept each key from the text field it was pressed in.
-  await page.evaluate(() => {
-    const taken: boolean[] = []
-    window.addEventListener("keydown", (event) => event.key.startsWith("Arrow") && taken.push(event.defaultPrevented))
-    Object.assign(window, { taken })
-  })
-  const taken = () => page.evaluate(() => (window as unknown as { taken: boolean[] }).taken.splice(0))
+  const taken = () =>
+    page.evaluate(() =>
+      (window as unknown as { arrows: KeyboardEvent[] }).arrows.splice(0).map((event) => event.defaultPrevented),
+    )
   await type(page, "First paragraph")
   await page.keyboard.press("Shift+Enter")
   await page.keyboard.type("Second paragraph")
