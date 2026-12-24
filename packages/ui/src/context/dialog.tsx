@@ -1,9 +1,12 @@
 import {
+  type Accessor,
   createContext,
   createEffect,
+  createMemo,
   createRoot,
   createSignal,
   getOwner,
+  on,
   onCleanup,
   type Owner,
   type ParentProps,
@@ -216,11 +219,39 @@ export function DialogProvider(props: ParentProps) {
 }
 
 /**
- * Counts the calling component as an open dialog while it lives, as `useDialog().hold` does. For a part that is also
- * drawn where there is no DialogProvider: there it does nothing. A dialog of the stack that opens leaves it as it is.
+ * For a modal that is not a layer of this stack (a VxsDialog, a drawer of the new design). While a layer opened after
+ * it lies above, the modal is inert, as a covered layer is: its focus trap would keep the keyboard from the layer.
+ * When that layer is gone and nothing took the focus, it goes back to where it was. While it is open the app's shortcuts
+ * wait, as they do for a layer (`hold`). Does nothing where there is no DialogProvider.
  */
-export function holdDialog() {
-  useContext(Context)?.hold(() => undefined)
+export function useLayersAbove(input: { panel: Accessor<HTMLElement | undefined>; open?: Accessor<boolean> }) {
+  const ctx = useContext(Context)
+  if (!ctx) return
+  const open = createMemo(() => input.open?.() ?? true)
+  // It counts as an open dialog, so the app's shortcuts wait. A layer that opens over it leaves it as it is.
+  createEffect(() => open() && ctx.hold(() => undefined))
+  const before = createMemo(on(open, (value) => new Set(value ? ctx.stack().map((item) => item.id) : undefined)))
+  const covered = createMemo(() => open() && ctx.stack().some((item) => !before().has(item.id)))
+  let last: Element | null = null
+  createEffect(
+    on(
+      covered,
+      (value) => {
+        const panel = input.panel()
+        if (!panel) return
+        if (value && panel.contains(document.activeElement)) last = document.activeElement
+        panel.inert = value
+        if (value) return
+        // After the layer's own focus scope let go.
+        setTimeout(() => {
+          if (document.activeElement !== document.body) return
+          const back = last instanceof HTMLElement && last.isConnected ? last : panel
+          back.focus({ preventScroll: true })
+        })
+      },
+      { defer: true },
+    ),
+  )
 }
 
 export function useDialog() {

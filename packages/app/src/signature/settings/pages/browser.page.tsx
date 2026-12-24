@@ -246,9 +246,11 @@ function Profile() {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const profile = platform.browserProfile
-  const [remember, setRemember] = createSignal(true)
+  // Nothing is claimed before it is read, nor when it cannot be: the switch then stands off and cannot be used.
+  const [remember, setRemember] = createSignal(profile ? undefined : true)
+  const [unread, setUnread] = createSignal(false)
   const [asking, setAsking] = createSignal(false)
-  void profile?.remembers().then(setRemember)
+  void profile?.remembers().then(setRemember, () => setUnread(true))
   return (
     <Show when={profile || desktopBrowser()}>
       <SettingsSection title="vxs.settings.browser.profile" description={ctx.t("vxs.settings.browser.profile.text")}>
@@ -256,7 +258,8 @@ function Profile() {
           title={ctx.t("vxs.settings.browser.remember")}
           description={[
             ctx.t("vxs.settings.browser.remember.text"),
-            remember() ? "" : ctx.t("vxs.settings.browser.remember.off"),
+            remember() === false ? ctx.t("vxs.settings.browser.remember.off") : "",
+            unread() ? ctx.t("vxs.settings.browser.remember.unread") : "",
           ]
             .filter(Boolean)
             .join(" ")}
@@ -264,7 +267,8 @@ function Profile() {
           {(row) => (
             <SettingsSwitch
               {...row}
-              checked={remember()}
+              checked={!!remember()}
+              disabled={remember() === undefined}
               onChange={(value) => {
                 setRemember(value)
                 void profile?.setRemember(value).then(
@@ -409,9 +413,18 @@ export default defineSettingsPage({
   component: BrowserPage,
   search: [
     { section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] },
+    { section: "vxs.settings.browser.access", row: "vxs.settings.browser.use", keywords: ["allow", "turn off"] },
+    {
+      section: "vxs.settings.browser.access",
+      row: "vxs.settings.browser.new",
+      keywords: ["permission", "ask", "allow", "block"],
+    },
     { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data"] },
+    { section: "vxs.settings.browser.profile", row: "vxs.settings.browser.remember", keywords: ["cookies", "logins"] },
     { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
+    { section: "vxs.settings.browser.links", row: "vxs.settings.browser.open", keywords: ["default browser"] },
     { section: "vxs.settings.browser.checks", keywords: ["check", "verify", "errors", "page"] },
+    { section: "vxs.settings.browser.checks", row: "vxs.settings.browser.check", keywords: ["verify"] },
     { section: "vxs.settings.browser.servers", keywords: ["dev server", "localhost", "stop"] },
   ],
 })

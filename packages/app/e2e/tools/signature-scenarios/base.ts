@@ -8,6 +8,7 @@
 import type { Page, Route } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer, type MockServerConfig } from "../../utils/mock-server"
+import { answerMemory } from "./memory"
 
 /** The clock every shot runs on. Session times below are offsets from it. */
 export const NOW = Date.parse("2026-12-09T10:00:00.000Z")
@@ -326,6 +327,13 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
 
 /** Registers the fake backend and the scenario's extra routes on a page. Call before `page.goto`. */
 export async function installScenario(page: Page, scenario: Scenario, baseURL: string) {
-  await mockVectorServer(page, { ...scenario.mock, baseURL })
+  // The engine sends every agent with its rules, which Settings › Permissions reads.
+  const agents = (scenario.mock.agents ?? [{ name: "build", mode: "primary" }]).map((agent) => ({
+    permission: [{ permission: "*", pattern: "*", action: "allow" }],
+    options: {},
+    ...(agent as object),
+  }))
+  await mockVectorServer(page, { ...scenario.mock, agents, baseURL })
+  await answerMemory(page)
   await scenario.setup?.(page, baseURL)
 }

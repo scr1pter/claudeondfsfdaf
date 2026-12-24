@@ -49,6 +49,13 @@ export function settingsNav(pages: readonly SettingsPageDefinition[]): SettingsN
   return [...groups.values()]
 }
 
+/** A query's words, split as the texts are: "Always-allowed apps" is three. */
+export const searchWords = (query: string) =>
+  query
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+
 export type SettingsSearchHit = { page: string; label: VxsKey; section: VxsKey; score: number }
 
 /**
@@ -60,15 +67,14 @@ export function searchSettings(
   query: string,
   t: (key: VxsKey) => string,
 ): SettingsSearchHit[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const words = searchWords(query)
   if (!words.length) return []
   const hits: SettingsSearchHit[] = []
   for (const page of pages) {
     for (const entry of page.search) {
-      const haystack = [t(page.label), t(entry.section), entry.row ? t(entry.row) : "", ...entry.keywords]
-        .join(" ")
-        .toLowerCase()
-        .split(/[^\p{L}\p{N}]+/u)
+      const haystack = searchWords(
+        [t(page.label), t(entry.section), entry.row ? t(entry.row) : "", ...entry.keywords].join(" "),
+      )
       if (!words.every((word) => haystack.some((token) => token.startsWith(word)))) continue
       const exact = words.filter((word) => haystack.includes(word)).length
       hits.push({ page: page.id, label: page.label, section: entry.section, score: exact * 2 + words.length })

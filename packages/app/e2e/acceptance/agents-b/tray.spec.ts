@@ -1,5 +1,14 @@
+import { signature } from "../../utils/app"
 import { expect, lastUserText, newProject, openProject } from "../helpers"
-import { bridgeDesktop, desktopTest as test, nextAt, shareScriptedProvider, token } from "./support"
+import {
+  bridgeDesktop,
+  desktopTest as test,
+  nextAt,
+  openAutomations,
+  SCHEDULER,
+  shareScriptedProvider,
+  token,
+} from "./support"
 
 // Feature 39, Background mode and the tray, which only the desktop app has. The desktop stand-in runs the desktop's own
 // tray menu (tray.ts), background-mode decision (background-mode.ts) and scheduler, wired as the desktop's index.ts
@@ -66,9 +75,21 @@ test("the tray counts armed automations, pauses and resumes them all, and keeps 
     reason: "Nothing scheduled",
     quitCalls: 1,
   })
-  await bridgeDesktop(page, stand, ["/src/features/scheduled/automations.tsx"])
+  await bridgeDesktop(page, stand, SCHEDULER)
   await openProject(page, project)
-  await expect(page.locator("[data-vector-home-automations]")).toContainText("0 automations on schedule · 2 paused")
+  // Home's section counts what still runs beside what is paused; the new design's screen counts all of them.
+  const place = (await signature(page))
+    ? {
+        count: (await openAutomations(page)).locator("header"),
+        paused: "2 scheduled · 2 paused",
+        armed: /2 scheduled(?! ·)/,
+      }
+    : {
+        count: page.locator("[data-vector-home-automations]"),
+        paused: "0 automations on schedule · 2 paused",
+        armed: "2 automations on schedule",
+      }
+  await expect(place.count).toContainText(place.paused)
 
   // Resume all re-arms both.
   const resumed = await stand.call<Tray>("/tray/click", { label: "Resume all scheduled tasks" })
@@ -78,7 +99,7 @@ test("the tray counts armed automations, pauses and resumes them all, and keeps 
     false,
   ])
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-  await expect(page.locator("[data-vector-home-automations]")).toContainText("2 automations on schedule")
+  await expect(place.count).toContainText(place.armed)
 
   // The tray icon and Open Vector bring the window back.
   await stand.call("/tray/click", { label: "icon" })

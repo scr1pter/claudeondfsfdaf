@@ -1,9 +1,10 @@
 import { LocalMode } from "@vectordevai/schema/local-mode"
 import { Schema } from "effect"
 import type { LocalStatus, VectorClient } from "@vectordevai/sdk/v2/client"
-import { createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, onCleanup, type Accessor } from "solid-js"
 import { useGlobal } from "@/context/global"
-import { useServer } from "@/context/server"
+import { resolveRouteServer, ServerConnection, serverName, useServer } from "@/context/server"
+import type { ServerSDK } from "@/context/server-sdk"
 import { held } from "@/utils/resource"
 import { READ_TIMEOUT, createReadRetry, readFailure, type RetryState } from "./read-retry"
 
@@ -11,12 +12,15 @@ import { READ_TIMEOUT, createReadRetry, readFailure, type RetryState } from "./r
 // for the owner (local.updated). The routes are the owner's, so an invited guest gets 401 or 403 and is told whose they
 // are instead of seeing nothing. The policy is the engine process's, so the server's own client reads it. A read that
 // fails says what failed (`failure`); with `retry`, as Settings > Vector Local asks, a failure that may pass is read
-// again on its own after a growing wait, and `again` reads at once.
+// again on its own after a growing wait, and `again` reads at once. A chat may run on another server than the one
+// selected in the app, and its own engine's policy is what holds there: whatever belongs to a chat passes its `sdk`.
 
-export function useLocalStatus(options: { retry?: boolean } = {}) {
+export function useLocalStatus(options: { retry?: boolean; sdk?: Accessor<ServerSDK> } = {}) {
   const global = useGlobal()
   const server = useServer()
-  const sdk = createMemo(() => (server.current ? global.ensureServerCtx(server.current).sdk : undefined))
+  const sdk = createMemo(
+    () => options.sdk?.() ?? (server.current ? global.ensureServerCtx(server.current).sdk : undefined),
+  )
   const [version, setVersion] = createSignal(0)
   const refresh = () => setVersion((value) => value + 1)
 
@@ -84,7 +88,12 @@ export function useLocalStatus(options: { retry?: boolean } = {}) {
     client: (): VectorClient | undefined => sdk()?.client,
     events: () => sdk()?.event,
     /** The name of the computer the engine runs on, when it is not this one: "Local on build-box". */
-    remote: () => (server.isLocal() ? undefined : server.name),
+    remote: () => {
+      const conn = sdk()?.server
+      if (!conn || ServerConnection.local(conn)) return undefined
+      // By the name it has in the list now.
+      return serverName(resolveRouteServer(server.list, ServerConnection.key(conn)) ?? conn)
+    },
   }
 }
 
