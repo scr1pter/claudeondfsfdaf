@@ -36,6 +36,7 @@ import { ApiError } from "../../../api/_lib/http"
 import { readModelSpendDay, readModelSpendLedger } from "../../../api/_lib/codium-spend-ledger"
 import { verifiedGatewayModel, type ModelPlanCatalogOptions } from "../../../api/_lib/model-plan-catalog-policy"
 import { CODIUM_MODELS } from "../../../api/_lib/codium-catalog"
+import { swapSalesReadinessForTest } from "../../../api/_lib/codium-sales-readiness"
 import {
   modelPlanAttempts,
   modelPlanReservation,
@@ -432,7 +433,11 @@ const server = createServer((request, response) => {
   })
 })
 
+// These tests assume a plan can be served (route acceptance and the cloud computer are external facts); the sales
+// readiness tests swap the production check back in.
+let readiness: ReturnType<typeof swapSalesReadinessForTest>
 beforeAll(async () => {
+  readiness = swapSalesReadinessForTest("ready")
   if (!database)
     for (let count = 0; count < 300 && !(await stat(socket).catch(() => undefined)); count++) await Bun.sleep(10)
   expect(await redis(["PING"])).toBe("PONG")
@@ -547,6 +552,7 @@ afterAll(async () => {
     }
     process.env[key] = value
   }
+  swapSalesReadinessForTest(readiness)
 })
 
 async function paid() {

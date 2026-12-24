@@ -3173,7 +3173,7 @@ export async function modelPlanChange(
         return { scheduled: { plan: planID, at: paid.end * 1000 } }
       }
       if ((await readSwitch("sales", fetcher, { fresh: true })) !== "on") throw changeUnavailable()
-      const funding = await requireCodiumSales(fetcher, now)
+      const funding = await requireCodiumSales(fetcher, now, planID)
       const riskFields = await checkoutRiskFields(user.id, account.customer, target.price, fetcher)
       const requires3DS = "payment_method_options[card][request_three_d_secure]" in riskFields
       // WP A31: a founding membership moves to the upgrade. The server copies the token, so the new subscription keeps
@@ -3295,9 +3295,10 @@ export async function modelPlanCheckout(
     throw new ApiError(400, "MODEL_PLAN_INVALID", "Choose an available Codium subscription.")
   const priceID = plan.priceID
   requireCodiumCheckoutUser(user)
-  // Sell only credits Vector's OpenRouter balance can pay for.
+  // Sell only credits Vector's OpenRouter balance can pay for, and only a plan Vector can serve now
+  // (codium-sales-readiness.ts).
   if ((await readSwitch("sales", fetcher, { fresh: true })) !== "on") throw changeUnavailable()
-  const funding = await requireCodiumSales(fetcher, now)
+  const funding = await requireCodiumSales(fetcher, now, plan.id)
   return withAccountLease(
     user.id,
     async (verify) => {

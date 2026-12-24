@@ -18,6 +18,7 @@ import { publicModelPlans } from "../api/_lib/model-plan-config"
 import { handleModelPlanStatus } from "../api/_lib/model-plan-status"
 import topupRoute from "../api/model-plans/topup"
 import { reconcileModelPlanEvent } from "../api/model-plans/webhook"
+import { swapSalesReadinessForTest } from "../api/_lib/codium-sales-readiness"
 
 // Codium sells monthly plans only (contract WP A04, v3 item S). The old top-up route answers 410, status still sends
 // `purchased: {bought: false}` for older clients, and an account record written while top-ups existed still decodes but
@@ -75,7 +76,11 @@ const world = {
   charges: new Map<string, Record<string, unknown>>(),
 }
 
+// These tests assume a plan can be served (route acceptance and the cloud computer are external facts); the sales
+// readiness tests swap the production check back in.
+let readiness: ReturnType<typeof swapSalesReadinessForTest>
 beforeEach(() => {
+  readiness = swapSalesReadinessForTest("ready")
   world.store.clear()
   world.hashes.clear()
   world.stripe.length = 0
@@ -108,12 +113,13 @@ beforeEach(() => {
     process.env[`STRIPE_MODEL_TOPUP_${price}_PRICE_ID`] = `price_pack${price}`
   }
 })
-afterEach(() =>
+afterEach(() => {
   original.forEach((value, name) => {
     delete process.env[name]
     if (value !== undefined) process.env[name] = value
-  }),
-)
+  })
+  swapSalesReadinessForTest(readiness)
+})
 
 const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input))

@@ -1,6 +1,7 @@
 import { ENTITLEMENTS, publicEntitlements, type PerkId } from "../../packages/schema/src/codium-entitlements.js"
 import { CodiumPlan } from "../../packages/schema/src/codium-plan.js"
 import { listedPerks, type ListedPerksOptions } from "./codium-perks.js"
+import { computerListedReady, planIncludesComputer, servedPlanIds } from "./codium-sales-readiness.js"
 import { readSwitch } from "./codium-switches.js"
 import {
   planView,
@@ -55,6 +56,9 @@ export async function publicCodiumTiers(fetcher: typeof fetch = fetch, options: 
   })
   const base = publicModelPlans()
   const enabled = base.enabled && runtime?.[1] === "on" && runtime?.[2] === "on" && models.length > 0
+  // The sales readiness guard's own rules (codium-sales-readiness.ts): a plan with a served model, and for a plan with
+  // cloud computer hours a computer a new subscriber could start. Only `available` says so; no reason is public.
+  const served = servedPlanIds(runtime?.[0] ?? [], options.qualify ?? verifiedGatewayModel, now)
   return {
     ...base,
     enabled,
@@ -65,7 +69,11 @@ export async function publicCodiumTiers(fetcher: typeof fetch = fetch, options: 
       const multiple = ENTITLEMENTS[id].usageMultiple
       return {
         ...plan,
-        available: enabled && plan.available && models.some((model) => model.plans.includes(id)),
+        available:
+          enabled &&
+          plan.available &&
+          served.has(id) &&
+          (!planIncludesComputer(id) || computerListedReady(listed)),
         multiple,
         caps: publicEntitlements(id, listed),
         tasks: models.map((model) => {

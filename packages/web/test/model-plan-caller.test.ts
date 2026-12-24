@@ -24,6 +24,7 @@ import deleteAccount from "../../../api/account/delete"
 import { mintRunToken } from "../../../api/_lib/cloud-agents-run-token"
 import { bindingKey, generationKey } from "../../../api/_lib/cloud-agents-binding"
 import { liveKey } from "../../../api/_lib/cloud-agents-ledger"
+import { swapSalesReadinessForTest } from "../../../api/_lib/codium-sales-readiness"
 
 const user = { id: "22222222-2222-4222-8222-222222222222", email: "fixture@example.test" }
 const now = Date.UTC(2026, 9, 29)
@@ -144,7 +145,11 @@ const server = createServer((request, response) => {
   return void deleteAccount(request, response)
 })
 const origin = { url: "" }
+// These tests assume a plan can be served (route acceptance and the cloud computer are external facts); the sales
+// readiness tests swap the production check back in.
+let readiness: ReturnType<typeof swapSalesReadinessForTest>
 beforeAll(async () => {
+  readiness = swapSalesReadinessForTest("ready")
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   origin.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
@@ -169,6 +174,7 @@ afterAll(() => {
     delete process.env[key]
     if (value !== undefined) process.env[key] = value
   }
+  swapSalesReadinessForTest(readiness)
 })
 async function request(route: string, token?: string, headers: Record<string, string> = modern) {
   const get = ["models", "status", "profile"].includes(route)

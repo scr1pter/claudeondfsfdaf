@@ -24,6 +24,7 @@ import {
   reconcileModelPlanAccount,
 } from "../../../api/_lib/model-plan-account"
 import { verifyModelPlanWebhook } from "../../../api/_lib/model-plan-stripe"
+import { swapSalesReadinessForTest } from "../../../api/_lib/codium-sales-readiness"
 import { reconcileModelPlanEvent } from "../../../api/model-plans/webhook"
 
 // The money pipeline end to end against local fakes: Stripe, OpenRouter and Resend are one local HTTP server, and
@@ -329,7 +330,11 @@ const fetcher: typeof fetch = Object.assign(
   { preconnect: fetch.preconnect },
 )
 
+// These tests assume a plan can be served (route acceptance and the cloud computer are external facts); the sales
+// readiness tests swap the production check back in.
+let readiness: ReturnType<typeof swapSalesReadinessForTest>
 beforeAll(async () => {
+  readiness = swapSalesReadinessForTest("ready")
   for (let count = 0; count < 300 && !(await redis(["PING"]).catch(() => undefined)); count++) await Bun.sleep(10)
   expect(await redis(["PING"])).toBe("PONG")
 })
@@ -398,6 +403,7 @@ afterAll(async () => {
     delete process.env[key]
     if (value !== undefined) process.env[key] = value
   })
+  swapSalesReadinessForTest(readiness)
 })
 
 let sequence = 0

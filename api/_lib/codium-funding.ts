@@ -1,10 +1,21 @@
 import { rampOwedCents, rampVersion } from "./codium-ramp.js"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
+import { CodiumPlan, isPlanId } from "../../packages/schema/src/codium-plan.js"
 import { codiumKey, owedKeyName } from "./codium-keys.js"
 import { ApiError } from "./http.js"
 import { MODEL_PLAN_ROOT, modelPlans } from "./model-plan-config.js"
 import { notifyOwner } from "./codium-owner.js"
+import {
+  everyPlanCheckFailed,
+  expireClosedPlanCheckouts,
+  measureSalesReadiness,
+  planSellableNow,
+  readinessLines,
+  salesReadinessTimeoutMs,
+  savedPlanReadiness,
+  SalesReadiness,
+} from "./codium-sales-readiness.js"
 import { stripeRecord } from "./model-plan-stripe.js"
 import { persistentStore } from "./persistent-store.js"
 
@@ -13,16 +24,20 @@ import { persistentStore } from "./persistent-store.js"
  * sells credits only through its dashboard (its auto top-up refills the balance; there is no API to buy credits), so
  * Vector cannot fund itself. Instead this check compares the balance with what is owed and pauses new Codium sales,
  * and tells the owner, until the balance covers it again. Every amount here is in cents and private to the server and
- * the owner.
+ * the owner. The same check measures which plans Vector can serve now (codium-sales-readiness.ts) and saves that too,
+ * so a plan nobody can be served is not sold either.
  */
 const Funding = Schema.Struct({
   status: Schema.Literals(["open", "paused"]),
-  // Why sales are paused: the balance is short of what is needed, or the check could not finish.
-  reason: Schema.optional(Schema.Literals(["short", "unavailable"])),
+  // Why sales are paused (the balance is short of what is needed, the check could not finish, or no plan can be
+  // served), or, while sales are open, that some plans are closed because Vector cannot serve them now.
+  reason: Schema.optional(Schema.Literals(["short", "unavailable", "no-servable-plan", "some-plans-closed"])),
   // The failed check's error code; the amounts of a failed check are unknown.
   error: Schema.optional(Schema.String),
   checkedAt: Schema.Number,
   since: Schema.Number,
+  // When the status, the reason or which plans are closed last changed; an open notice is keyed to it.
+  changedAt: Schema.optional(Schema.Number),
   balance: Schema.NullOr(Schema.Number),
   owed: Schema.NullOr(Schema.Number),
   // Credits in checkouts opened recently, which may still be paid for (see reserveCodiumSale).
@@ -48,6 +63,9 @@ const Funding = Schema.Struct({
       overdue: Schema.Boolean,
     }),
   ),
+  // Which plans Vector can serve now, and why not (setting names only, no amounts). Lazy: this module and
+  // codium-sales-readiness.ts sit on one import cycle, so the schema is read only when a record is decoded.
+  readiness: Schema.optional(Schema.suspend(() => SalesReadiness)),
 })
 export type CodiumFunding = typeof Funding.Type
 
@@ -145,50 +163,70 @@ export async function checkCodiumFunding(fetcher: typeof fetch = fetch, now = Da
 async function measureFunding(fetcher: typeof fetch, now: number) {
   const previous = await readCodiumFunding(fetcher)
   // A check that cannot finish pauses sales at once: without a reading, selling could promise credits Vector cannot pay.
-  const reading = await fundingReading(fetcher, now, previous).then(
-    (value) => ({
-      ...value,
-      status: value.balance >= value.required ? ("open" as const) : ("paused" as const),
-      reason: value.balance >= value.required ? undefined : ("short" as const),
-      error: undefined,
-      failure: undefined,
-    }),
-    (failure: unknown) => ({
-      status: "paused" as const,
-      reason: "unavailable" as const,
-      error: failure instanceof ApiError ? failure.code : "CODIUM_FUNDING_FAILED",
-      balance: null,
-      owed: null,
-      reserved: null,
-      required: null,
-      keys: null,
-      usage: null,
-      totalCredits: null,
-      usageResetAt: previous?.usageResetAt,
-      spendPerDay: null,
-      spendPerHour: null,
-      runwayDays: null,
-      lowWater: false,
-      spike: false,
-      topupWatchdog: previous?.topupWatchdog,
-      failure,
-    }),
-  )
-  const changed = previous?.status !== reading.status || previous?.reason !== reading.reason
+  // Which plans can be served is measured beside it and never holds up the balance figures (renewals read them).
+  const [reading, measured] = await Promise.all([
+    fundingReading(fetcher, now, previous).then(
+      (value) => ({
+        ...value,
+        status: value.balance >= value.required ? ("open" as const) : ("paused" as const),
+        reason: value.balance >= value.required ? undefined : ("short" as const),
+        error: undefined,
+        failure: undefined,
+      }),
+      (failure: unknown) => ({
+        status: "paused" as const,
+        reason: "unavailable" as const,
+        error: failure instanceof ApiError ? failure.code : "CODIUM_FUNDING_FAILED",
+        balance: null,
+        owed: null,
+        reserved: null,
+        required: null,
+        keys: null,
+        usage: null,
+        totalCredits: null,
+        usageResetAt: previous?.usageResetAt,
+        spendPerDay: null,
+        spendPerHour: null,
+        runwayDays: null,
+        lowWater: false,
+        spike: false,
+        topupWatchdog: previous?.topupWatchdog,
+        failure,
+      }),
+    ),
+    boundedReadiness(fetcher, now),
+  ])
+  const readiness = keepClosedSinceReady(measured, previous?.readiness)
+  const ready = readiness.plans.filter((plan) => plan.ready).length
+  // One reason per reading (R3): unavailable > short > no-servable-plan > some-plans-closed. The figures stay as read.
+  const { status, reason } =
+    reading.reason !== undefined
+      ? { status: reading.status, reason: reading.reason }
+      : ready === 0
+        ? { status: "paused" as const, reason: "no-servable-plan" as const }
+        : ready < readiness.plans.length
+          ? { status: "open" as const, reason: "some-plans-closed" as const }
+          : { status: "open" as const, reason: undefined }
+  const changed =
+    previous?.status !== status ||
+    previous?.reason !== reason ||
+    (previous?.readiness?.signature ?? "") !== readiness.signature
   const funding: CodiumFunding = {
-    status: reading.status,
-    reason: reading.reason,
+    status,
+    reason,
     error: reading.error,
     checkedAt: now,
-    since: previous?.status === reading.status ? previous.since : now,
+    since: previous?.status === status ? previous.since : now,
+    changedAt: changed ? now : (previous?.changedAt ?? previous?.since ?? now),
     balance: reading.balance,
     owed: reading.owed,
     reserved: reading.reserved,
     required: reading.required,
     keys: reading.keys,
     notifiedAt: changed ? undefined : previous?.notifiedAt,
+    // The very first reading tells the owner of a pause and of closed plans; a healthy first reading says nothing.
     notificationPending: changed
-      ? previous !== undefined || reading.status === "paused"
+      ? previous !== undefined || status === "paused" || reason === "some-plans-closed"
       : previous?.notificationPending,
     usage: reading.usage,
     totalCredits: reading.totalCredits,
@@ -199,15 +237,25 @@ async function measureFunding(fetcher: typeof fetch, now: number) {
     lowWater: reading.lowWater,
     spike: reading.spike,
     topupWatchdog: reading.topupWatchdog,
+    readiness,
   }
   await persistentStore(["SET", FUNDING_KEY(), JSON.stringify(funding)], fetcher)
-  // Tell the owner when sales pause or the reason changes, each day they stay paused, and when they reopen.
+  // A plan that closed after it was on sale has its open checkouts closed, so nobody pays for what cannot be served
+  // (R9). A plan closed only because the check could not finish keeps them until a reading says why.
+  const closing = (readiness.closedSinceReady ?? []).filter((plan) =>
+    readiness.plans.some((entry) => entry.plan === plan && entry.problems.some((problem) => problem !== "check-failed")),
+  )
+  const checkouts = closing.length ? await expireClosedPlanCheckouts(closing, fetcher) : undefined
+  // Tell the owner when sales pause or the reason changes, each day they stay paused, and when they reopen. Plans that
+  // closed after they were on sale are a daily reminder too, since their subscribers keep renewing.
+  const remind = funding.notifiedAt === undefined || now - funding.notifiedAt >= REMINDER_MS
   const notify =
     funding.status === "paused"
-      ? funding.notifiedAt === undefined || now - funding.notifiedAt >= REMINDER_MS
-      : funding.notificationPending === true
+      ? remind
+      : funding.notificationPending === true ||
+        (funding.reason === "some-plans-closed" && (readiness.closedSinceReady?.length ?? 0) > 0 && remind)
   const alerts = await fundingAlerts(funding, fetcher)
-  const notification = notify ? await emailOwner(funding, reading.failure, fetcher, now) : undefined
+  const notification = notify ? await emailOwner(funding, reading.failure, fetcher, now, checkouts) : undefined
   const delivered = notification === "sent" || notification === "duplicate"
   if (delivered)
     await persistentStore(
@@ -224,6 +272,35 @@ async function measureFunding(fetcher: typeof fetch, now: number) {
     alerts: alerts + Number(notification === "sent"),
     ran: true,
   }
+}
+
+/**
+ * The readiness check, bounded: past its time or on any throw every plan counts as not checked, so the balance figures
+ * are always saved and nothing that waits on this check (sales, renewals' early charge) waits on readiness.
+ */
+async function boundedReadiness(fetcher: typeof fetch, now: number): Promise<SalesReadiness> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<SalesReadiness>((resolve) => {
+    timer = setTimeout(() => resolve(everyPlanCheckFailed()), salesReadinessTimeoutMs())
+  })
+  try {
+    return await Promise.race([measureSalesReadiness(fetcher, now).catch(() => everyPlanCheckFailed()), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Remembers which closed plans were on sale at an earlier reading, until each is ready again. */
+function keepClosedSinceReady(readiness: SalesReadiness, previous: SalesReadiness | undefined): SalesReadiness {
+  const closedSinceReady = readiness.plans
+    .filter(
+      (entry) =>
+        !entry.ready &&
+        (previous?.plans.some((earlier) => earlier.plan === entry.plan && earlier.ready) ||
+          previous?.closedSinceReady?.includes(entry.plan)),
+    )
+    .map((entry) => entry.plan)
+  return closedSinceReady.length ? { ...readiness, closedSinceReady } : readiness
 }
 
 /**
@@ -383,12 +460,17 @@ async function fundingAlerts(funding: CodiumFunding, fetcher: typeof fetch) {
  * what is owed. A failed check is saved as a pause, and a sale that finds the reading stale runs a check first and
  * refuses unless it succeeds: selling credits Vector may not be able to pay for is the failure to avoid. Credits
  * already bought keep working either way. A reading from after `now` must be refreshed after a clock rollback.
- * Returns the reading reserveCodiumSale measures the purchase against.
+ * New subscriptions and upgrades also need their plan servable (codium-sales-readiness.ts): the reading must say so,
+ * and a live re-check at the sale must agree. Without a plan, every plan must be servable. A current pause refuses at
+ * once; an open reading without readiness (an older record) is refreshed first. Returns the reading reserveCodiumSale
+ * measures the purchase against.
  */
-export async function requireCodiumSales(fetcher: typeof fetch = fetch, now = Date.now()) {
+export async function requireCodiumSales(fetcher: typeof fetch = fetch, now = Date.now(), plan?: string) {
   const saved = await readCodiumFunding(fetcher)
+  const fresh = saved !== undefined && saved.checkedAt <= now && now - saved.checkedAt < CODIUM_FUNDING_MAX_AGE_MS
+  if (fresh && saved.status === "paused") throw salesPaused()
   const funding =
-    saved && saved.checkedAt <= now && now - saved.checkedAt < CODIUM_FUNDING_MAX_AGE_MS
+    fresh && savedPlanReadiness(saved.readiness, plan) !== "unknown"
       ? saved
       : await checkCodiumFunding(fetcher, now).catch(() => undefined)
   if (
@@ -399,6 +481,9 @@ export async function requireCodiumSales(fetcher: typeof fetch = fetch, now = Da
     typeof funding.balance !== "number" ||
     typeof funding.owed !== "number"
   )
+    throw salesPaused()
+  if (savedPlanReadiness(funding.readiness, plan) !== "ready") throw salesPaused()
+  if (plan !== undefined && !(isPlanId(plan) && (await planSellableNow(plan, fetcher, now).catch(() => false))))
     throw salesPaused()
   return { balance: funding.balance, owed: funding.owed }
 }
@@ -530,7 +615,19 @@ function fundingMargin() {
   return { percent, cents: Math.round(dollars * 100) }
 }
 
-async function emailOwner(funding: CodiumFunding, failure: unknown, fetcher: typeof fetch, now: number) {
+/** What closing the open checkouts of plans that closed after they were on sale did, for the owner's email. */
+type CheckoutExpiry = { expired: number; left: boolean }
+
+/** The fixed sentence the readiness pause carries, so the owner does not top up OpenRouter for it. */
+const NOT_A_SHORTFALL = "This is not a funding shortfall; adding OpenRouter credits does not reopen sales."
+
+async function emailOwner(
+  funding: CodiumFunding,
+  failure: unknown,
+  fetcher: typeof fetch,
+  now: number,
+  checkouts?: CheckoutExpiry,
+) {
   const money = (cents: number | null) => (cents === null ? "unknown" : `$${(cents / 100).toFixed(2)}`)
   const amounts = [
     `OpenRouter balance: ${money(funding.balance)}`,
@@ -540,41 +637,114 @@ async function emailOwner(funding: CodiumFunding, failure: unknown, fetcher: typ
   ]
   const reopen =
     "Credits customers already bought keep working. Sales reopen by themselves at the first check that reads the balance and finds it covers what is needed; checks run every 10 minutes."
+  // Which plans Vector cannot serve now and why, by setting name; never a value or an amount.
+  const readiness = funding.readiness
+  const closed = readiness?.plans.filter((entry) => !entry.ready) ?? []
+  const open = readiness?.plans.filter((entry) => entry.ready) ?? []
+  const detail = readiness && closed.length ? readinessLines(readiness) : []
+  const names = (plans: readonly { plan: string }[]) => {
+    const words = plans.map((entry) => CodiumPlan.name(entry.plan) ?? entry.plan)
+    return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`
+  }
+  const expiry = [
+    ...(checkouts?.expired
+      ? [
+          `Closed ${checkouts.expired} open checkout${checkouts.expired === 1 ? "" : "s"} for plans that closed after they were on sale, so nobody can pay for them.`,
+        ]
+      : []),
+    ...(checkouts?.left
+      ? [
+          "Some open checkouts for those plans may still be open (Stripe could not be read or written, or there were more than one check closes). The next check tries again; until then a checkout opened before its plan closed can still be paid, for up to an hour after it opened.",
+        ]
+      : []),
+  ]
+  const subscribers = [
+    "Subscribers of a closed plan keep renewing. To stop charging only that plan's subscribers, pause payment collection on their subscriptions in Stripe (Pause payment collection, void), which Vector's renewals respect, or use Refund and end on the owner page (docs/vector/owner-actions/codium-payments.md).",
+    ...(closed.some((entry) => entry.problems.some((problem) => problem.startsWith("computer-")))
+      ? ["Subscribers of a plan closed for its cloud computer cannot start the computer either."]
+      : []),
+  ]
+  const servable =
+    "Each closed plan goes back on sale by itself at the first check that finds it servable; checks run every 10 minutes. Steps: docs/vector/owner-actions/codium-sales-readiness.md."
   const message =
-    funding.status === "open"
+    funding.status === "open" && funding.reason === "some-plans-closed"
       ? {
-          subject: "Vector Codium sales reopened",
+          subject: `Vector Codium: ${names(closed)} not on sale`,
           lines: [
-            "Vector Codium is selling subscriptions again. Vector's OpenRouter balance covers the credits customers hold or are buying, room for the largest purchase, and the safety margin.",
+            `On sale: ${names(open)}. Not on sale: ${names(closed)}. Vector refuses new subscriptions and upgrades to the closed plans, and the website shows them as not available.`,
             "",
-            ...amounts,
+            ...detail,
+            ...(expiry.length ? ["", ...expiry] : []),
+            "",
+            ...subscribers,
+            "",
+            servable,
           ],
         }
-      : funding.reason === "unavailable"
+      : funding.status === "open"
         ? {
-            subject: "Vector Codium sales paused: the funding check could not finish",
+            subject: "Vector Codium sales reopened",
             lines: [
-              `Vector Codium has paused new subscriptions because the funding check could not finish: ${failure instanceof ApiError ? failure.message : "it failed unexpectedly."}`,
-              "",
-              reopen,
-              "If this lasts, check OpenRouter's status, OPENROUTER_MANAGEMENT_KEY and the CODIUM_FUNDING_* settings.",
-            ],
-          }
-        : {
-            subject: `Vector Codium sales paused: OpenRouter is short ${money((funding.required ?? 0) - (funding.balance ?? 0))}`,
-            lines: [
-              "Vector Codium has paused new subscriptions. Vector's OpenRouter balance cannot cover the credits customers hold or are buying, room for the largest purchase, and the safety margin.",
+              "Vector Codium is selling subscriptions again. Vector's OpenRouter balance covers the credits customers hold or are buying, room for the largest purchase, and the safety margin.",
               "",
               ...amounts,
-              `Short by: ${money((funding.required ?? 0) - (funding.balance ?? 0))}`,
-              "",
-              reopen,
-              "Add credits at https://openrouter.ai/settings/credits, or raise the auto top-up threshold above the amount needed.",
             ],
           }
+        : funding.reason === "unavailable"
+          ? {
+              subject: "Vector Codium sales paused: the funding check could not finish",
+              lines: [
+                `Vector Codium has paused new subscriptions because the funding check could not finish: ${failure instanceof ApiError ? failure.message : "it failed unexpectedly."}`,
+                "",
+                reopen,
+                "If this lasts, check OpenRouter's status, OPENROUTER_MANAGEMENT_KEY and the CODIUM_FUNDING_* settings.",
+                ...(detail.length ? ["", ...detail] : []),
+              ],
+            }
+          : funding.reason === "no-servable-plan"
+            ? {
+                subject: "Vector Codium sales paused: no plan can be served",
+                lines: [
+                  "Vector Codium has paused new subscriptions and upgrades: no plan has a paid model Vector can serve now (and, for Max and Ultra, a cloud computer a new subscriber could start).",
+                  NOT_A_SHORTFALL,
+                  "",
+                  ...detail,
+                  "",
+                  ...amounts,
+                  ...(expiry.length ? ["", ...expiry] : []),
+                  "",
+                  ...subscribers,
+                  "Switching codium off on the owner page stops service for every subscriber of every plan and pauses every renewal; use it only when nobody should be served at all.",
+                  "",
+                  servable,
+                ],
+              }
+            : {
+                subject: `Vector Codium sales paused: OpenRouter is short ${money((funding.required ?? 0) - (funding.balance ?? 0))}`,
+                lines: [
+                  "Vector Codium has paused new subscriptions. Vector's OpenRouter balance cannot cover the credits customers hold or are buying, room for the largest purchase, and the safety margin.",
+                  "",
+                  ...amounts,
+                  `Short by: ${money((funding.required ?? 0) - (funding.balance ?? 0))}`,
+                  "",
+                  reopen,
+                  "Add credits at https://openrouter.ai/settings/credits, or raise the auto top-up threshold above the amount needed.",
+                  ...(detail.length ? ["", ...detail] : []),
+                ],
+              }
+  // A pause is keyed to its status's start and the day (a daily reminder). An open notice is keyed to the change that
+  // caused it, so a plan that closes, reopens and closes again in one day sends each notice. Which plans are closed is
+  // part of both keys; with every plan servable a pause's key is what it was before the readiness guard.
+  const day = Math.floor(now / REMINDER_MS)
+  const closedKey = readiness?.signature
+    ? `:${createHash("sha256").update(readiness.signature).digest("hex").slice(0, 12)}`
+    : ""
   return notifyOwner(
     {
-      kind: `funding:${funding.status}:${funding.reason ?? "healthy"}:${funding.since}:${Math.floor(now / REMINDER_MS)}`,
+      kind:
+        funding.status === "paused"
+          ? `funding:paused:${funding.reason ?? "healthy"}:${funding.since}:${day}${closedKey}`
+          : `funding:open:${funding.reason ?? "healthy"}:${funding.changedAt ?? funding.since}:${day}${closedKey}`,
       ...message,
     },
     fetcher,

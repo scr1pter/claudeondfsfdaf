@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { Option, Schema } from "effect"
 import { FOUNDING_SCRIPTS } from "../../../../api/_lib/codium-founding"
 import { FUNDING_SCRIPTS } from "../../../../api/_lib/codium-funding"
+import { swapSalesReadinessForTest } from "../../../../api/_lib/codium-sales-readiness"
 import { RAMP_SCRIPTS } from "../../../../api/_lib/codium-ramp"
 import { POOL_SCRIPTS } from "../../../../api/_lib/codium-pool"
 import { ACCOUNT_RECONCILE_SCRIPT, OUTBOX_SCRIPTS } from "../../../../api/_lib/codium-provision"
@@ -1400,6 +1401,9 @@ const ENVIRONMENT = [
  * keys not capped) and returns a function that puts the previous environment back.
  */
 export function codiumTestEnvironment(overrides: Record<string, string | undefined> = {}) {
+  // Codium fixtures assume a plan can be served: route acceptance and the cloud computer are external facts, faked here
+  // as "every plan can be served". The sales readiness tests swap the production check back in.
+  const readiness = swapSalesReadinessForTest("ready")
   const original = new Map(ENVIRONMENT.concat(Object.keys(overrides)).map((name) => [name, process.env[name]]))
   for (const name of original.keys()) delete process.env[name]
   Object.assign(process.env, {
@@ -1422,11 +1426,13 @@ export function codiumTestEnvironment(overrides: Record<string, string | undefin
     if (value === undefined) delete process.env[name]
     else process.env[name] = value
   }
-  return () =>
+  return () => {
     original.forEach((value, name) => {
       delete process.env[name]
       if (value !== undefined) process.env[name] = value
     })
+    swapSalesReadinessForTest(readiness)
+  }
 }
 
 // ── Fixtures ───────────────────────────────────────────────────────────────────────────────────────────────────
