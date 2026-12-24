@@ -31,6 +31,15 @@
 @import "./composer/model-picker/model-picker.css";
 @import "./settings/permissions.css";
 @import "./settings/zdr.css";
+@import "./screens/browser/browser.css";
+@import "./screens/dialogs/dialogs.css";
+@import "./screens/getting-started/getting-started.css";
+@import "./screens/help-drawer/help-drawer.css";
+@import "./screens/feedback/feedback.css";
+@import "./screens/release-notes/release-notes.css";
+@import "./screens/cloud-computer/cloud.css";
+@import "./settings/settings.css";
+@import "./screens/browser/browser.css";
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";

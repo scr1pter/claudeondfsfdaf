@@ -2,7 +2,6 @@
 // update is waiting (B14, with the real version), and Settings. Today's hooks stay on the parts that play the same
 // role (TESTS 2.9): the footer, the chip and its plan, Update and its spinner, Settings.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { createSignal, Match, Show, Switch } from "solid-js"
 import { createUpdateRestart } from "@/components/updater-action"
@@ -10,6 +9,7 @@ import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { AccountSignIn, useAsksToSignIn, useFirstRun } from "../../screens/onboarding/first-run"
 import { parsePlacePath } from "../../registry/places"
+import { RestartDialog } from "../../screens/dialogs/restart-dialog"
 import { SettingsGlyph, SpinnerGlyph, UpdateGlyph } from "../glyphs"
 import { shortcut } from "../keys"
 import { accountWords, useAccountRow } from "./account"
@@ -155,31 +155,17 @@ export function SidebarFooter() {
       <span data-vxs-part="update-status" role="status" aria-live="polite">
         {restart.announcement()}
       </span>
-      <VxsDialog alert open={restart.confirming()} onOpenChange={(open) => restart.setConfirming(open)} width={420}>
-        <VxsDialogHeader
-          title={ctx.t("vxs.sidebar.update.confirm", { version: pending()?.version ?? "" })}
-          closeLabel={ctx.t("vxs.sidebar.update.close")}
+      <Show when={restart.confirming()}>
+        <RestartDialog
+          version={pending()?.version ?? ""}
+          stopping={restart.stopping()}
+          onClose={() => restart.setConfirming(false)}
+          onRestart={() => {
+            restart.setConfirming(false)
+            ctx.bridge.update.install()
+          }}
         />
-        <VxsDialogBody>
-          {restart.stopping() === 1
-            ? ctx.t("vxs.sidebar.update.stopsOne")
-            : ctx.t("vxs.sidebar.update.stopsMany", { count: restart.stopping() })}
-        </VxsDialogBody>
-        <VxsDialogFooter>
-          <VxsButton kind="secondary" data-vxs-safe onClick={() => restart.setConfirming(false)}>
-            {ctx.t("vxs.sidebar.update.later")}
-          </VxsButton>
-          <VxsButton
-            kind="primary"
-            onClick={() => {
-              restart.setConfirming(false)
-              ctx.bridge.update.install()
-            }}
-          >
-            {ctx.t("vxs.sidebar.update.restart")}
-          </VxsButton>
-        </VxsDialogFooter>
-      </VxsDialog>
+      </Show>
     </div>
   )
 }

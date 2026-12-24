@@ -31,6 +31,7 @@ import { settingsGithub } from "./settings-github"
 import { settingsHands } from "./settings-hands"
 import { settingsLocal } from "./settings-local"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { gettingHelp } from "./getting-help"
 import { workflows } from "./workflows"
 import { settingsUsage } from "./settings-usage"
 import { settingsSubagents } from "./settings-subagents"
@@ -60,6 +61,8 @@ export const signature = {
   ...conversation,
   ...panels,
   ...tree,
+  ...walkthrough,
+  ...cloud,
   ...sessionDialogs,
   ...connections,
   ...plan,
@@ -80,6 +83,7 @@ export const signature = {
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...gettingHelp,
   ...codium,
   ...workflows,
   ...settingsUsage,
