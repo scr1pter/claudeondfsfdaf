@@ -117,7 +117,7 @@ export function archiveServer() {
       if (type === "question.asked") questions.push(properties)
       if (type === "session.status")
         Object.assign(setup.mock.sessionStatus ?? {}, { [properties.sessionID]: properties.status })
-      send(type, projects[0]!.directory, properties)
+      if (!state.quiet) send(type, projects[0]!.directory, properties)
     },
     /** A helper says something of itself, which puts it in the app's list. */
     helper: (id: string) => {

@@ -763,6 +763,28 @@ test("push: the chosen repository stays on show, above the others, while a searc
   }
 })
 
+test("push: the arrow keys stay on the repositories that a search found", async ({ page }) => {
+  await open(page, { github: { state: "repos" }, gitlab: true })
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  for (const host of ["GitHub", "GitLab"]) {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await palette.getByRole("combobox").fill(`Push to ${host}…`)
+    await palette.getByRole("option", { name: `Push to ${host}…` }).click()
+    const push = dialog(page, "push")
+    const row = (name: string) => push.getByRole("radio", { name })
+    await push.getByRole("searchbox").fill("vector")
+    await row("you/vector").first().click()
+    for (const name of ["you/vectordev.ai", "you/vector-hands"]) {
+      await page.keyboard.press("ArrowDown")
+      await expect(row(name)).toBeChecked()
+      await expect(row(name)).toBeFocused()
+    }
+    await page.keyboard.press("Escape")
+    await expect(push).toHaveCount(0)
+  }
+})
+
 test("an arrow key that picks a word in an input method leaves the choice below the search alone", async ({ page }) => {
   await open(page, { github: { state: "repos" } })
   const composing = { key: "ArrowUp", isComposing: true }

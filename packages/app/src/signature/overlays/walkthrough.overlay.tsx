@@ -9,9 +9,9 @@ import { useCommand } from "@/context/command"
 import { rectsDiffer } from "@/features/onboarding/spotlight-geometry"
 import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
-import { openSignatureOverlays } from "../frame/overlays"
 import { useShellSidebar } from "../frame/stores"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
+import { drawnOverlays } from "../screens/dialogs/borrow"
 import { useOwnKeys } from "../screens/getting-started/own-keys"
 import { holeFor, placeCoach, type Placement, type Target } from "../screens/walkthrough/geometry"
 import { dropHeldKey, tourKey } from "../screens/walkthrough/keys"
@@ -174,7 +174,7 @@ function Walkthrough(props: WalkthroughProps) {
   // something starts to wait for an answer: the question has to be seen and answered.
   dialog.hold(props.close)
   createEffect(() => {
-    if (openSignatureOverlays().at(-1)?.id !== "walkthrough") props.close()
+    if (drawnOverlays().at(-1)?.id !== "walkthrough") props.close()
   })
   createEffect(
     on(

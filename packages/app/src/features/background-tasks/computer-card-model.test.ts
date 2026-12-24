@@ -153,7 +153,7 @@ describe("cardModel", () => {
     const secure = cardModel(state({ phase: "paused", pause: "secure_input", secureInputHolder: "1Password" }), ROOT)
     expect(secure?.kind === "holder" && secure.pause).toEqual({
       key: "computer.pause.secureTyping",
-      app: "1Password",
+      app: "“1Password”",
       detail: "computer.pause.secureTyping.description",
     })
     // A pause reason left over in another phase is not a pause.

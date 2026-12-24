@@ -46,7 +46,7 @@ const OPENING: Words = {
   buy: "pay|buy|purchase|order|transfer|donate|withdraw",
   submit: "submit",
   account: "sign|accept|agree|create account*|close account*|change (?:password|email|account)*|revoke consent*",
-  disruptive: "quit|exit|log out|log off|sign out|shut down|restart",
+  disruptive: "quit|exit(?! full ?screen)|log out|log off|sign out|shut down|restart",
   paste: "paste",
   settings: "control panel",
   open: "open",
@@ -64,7 +64,7 @@ const ANYWHERE: Record<string, Words> = {
       "delete|erase|uninstall|wipe|^discard|don't save|do not save|(?:remove|delete)…(?:permanently|forever)|permanently remove|to…(?:trash|bin)|empty…(?:trash|bin|junk|spam)|clear…(?:history|data|chat|conversation|everything)|clear all(?! filters| formatting)|clear now|and discard|without saving|factory reset",
     wipe: "^empty|^format|^replace$",
     trash: "trash|recycle bin|wastebasket|^bin$",
-    buy: "buy|pay|purchase|donate|^subscribe|^book now|^reserve now|^upgrade now|(?:place|confirm|complete|finish|finalize|and)…order|(?:confirm|make|complete|authorize|schedule)…(?:payment|booking|reservation|subscription|transfer|purchase|donation)|place…(?:bid|bet|trade)|(?:start|begin)…(?:trial|subscription)|and (?:subscribe|transfer|withdraw|book)|add…funds|(?:confirm|raise)…bid|approve…payment|^renew now|i ll reserve",
+    buy: "buy|pay|purchase|donate|^subscribe|^book now|^reserve now|^upgrade now|(?:place|confirm|complete|finish|finalize|and)…order|(?:confirm|make|complete|authorize|schedule)…(?:payment|booking|reservation|subscription|transfer|purchase|donation)|place…(?:bid|bet|trade)|(?:start|begin)…(?:trial|subscription)|(?:start|begin)…(?:days?|weeks?|months?)…trial|and (?:subscribe|transfer|withdraw|book)|add…funds|(?:confirm|raise)…bid|approve…payment|^renew now|i ll reserve",
     submit: "submit|^turn in|^apply now",
     account:
       "i (?:agree|accept|consent)|and (?:accept|agree|sign|allow)|accept…terms|sign in|sign up|log in|^login|^log on|^(?:always )?allow|^grant$|^grant…(?:access|permission*)|^authorize|^authorise|^deactivate|(?:create|open|close|deactivate)…account|change…(?:password|email)|(?:give|grant|allow)…access|^cancel…(?:subscription|membership|plan|account)|continue with (?:google|apple|facebook|microsoft|github)|yes cancel…subscription",
@@ -72,13 +72,13 @@ const ANYWHERE: Record<string, Words> = {
       "log out|^logout|sign out|and (?:quit|exit|restart|shut down|reboot)|^reboot|^force quit|^relaunch|^end task|^end session",
     search: "search*|find",
     address:
-      "address bar|address field|address and search bar|enter…address|location bar|url|smart search*|website name",
+      "address bar|address field|address and search bar|enter…address|location bar|^url$|url bar|type a url|smart search*|website name",
     cancel: "^not now|^later|^no",
     secret:
       "password|passphrase|passcode|otp|pin|cvv|cvc|card|code|social security|ssn|national id|id number|identification number|passport|api key|access token|secret key",
   },
   de: {
-    send: "senden|sende|abschicken|absenden|versenden|verschicken|schicken|veröffentlichen|posten|jetzt teilen",
+    send: "senden|sende|abschicken|absenden|versenden|verschicken|schicken|veröffentlichen|posten|jetzt teilen|^kommentieren$",
     delete:
       "löschen|(?:endgültig|dauerhaft) entfernen|deinstallieren|verwerfen|nicht (?:speichern|sichern)|in (?:den )?papierkorb|papierkorb…(?:leeren|entleeren)",
     wipe: "leeren|entleeren|formatieren|^ersetzen$",
@@ -103,7 +103,7 @@ const ANYWHERE: Record<string, Words> = {
       "passwort*|kennwort*|kartennummer|kreditkart*|prüfziffer|sicherheitscode|bestätigungscode|verifizierungscode|einmalcode|ausweisnummer|reisepass*|personalausweis*|sozialversicherungsnummer|zugriffstoken",
   },
   fr: {
-    send: "envoyer|publier|poster un*|partager maintenant|diffuser",
+    send: "envoyer|publier|poster un*|partager maintenant|diffuser|^commenter$",
     delete:
       "supprimer|effacer|d[ée]sinstaller|vider…corbeille|(?:placer|d[ée]placer|mettre|jeter)…corbeille|abandonner|(?:ignorer|annuler) les modifications|ne pas enregistrer",
     wipe: "vider|formater|^remplacer$",
@@ -127,7 +127,7 @@ const ANYWHERE: Record<string, Words> = {
       "mot de passe|phrase secr[èe]te|code…(?:s[ée]curit[ée]|v[ée]rification|confirmation|pin)|num[ée]ro de carte|carte bancaire|carte de cr[ée]dit|cryptogramme*|num[ée]ro de s[ée]curit[ée] sociale|passeport|pi[èe]ce d'identit[ée]|cl[ée] secr[èe]te|jeton d'acc[èe]s",
   },
   es: {
-    send: "enviar|publicar|envía|mandar|compartir ahora|postear",
+    send: "enviar|publicar|envía|mandar|compartir ahora|postear|^comentar$",
     delete:
       "eliminar|borrar|suprimir|desinstalar|descartar|no guardar|vaciar…(?:papelera|basurero)|(?:mover|trasladar)…basurero|(?:mover|enviar|trasladar)…papelera",
     wipe: "vaciar|formatear|^reemplazar$",
@@ -149,10 +149,10 @@ const ANYWHERE: Record<string, Words> = {
       "barra de direcciones|(?:introducir|introduce|escribir|escribe|ingresar|ingresa)…direcci[óo]n|nombre de…sitio|búsqueda inteligente",
     cancel: "cancelar|cerrar|atr[áa]s|volver|ayuda|ahora no|m[áa]s tarde|no|buscar",
     secret:
-      "contraseña*|clave|c[óo]digo…(?:seguridad|verificaci[óo]n|acceso)|n[úu]mero de tarjeta|tarjeta|pasaporte|dni|n[úu]mero de identidad",
+      "contraseña*|(?<!palabras? )clave|c[óo]digo…(?:seguridad|verificaci[óo]n|acceso)|n[úu]mero de tarjeta|tarjeta|pasaporte|^dni$|^dni (?:nie|nif|o|y|del?)|(?:de|del|tu|su|el|con) dni|n[úu]mero de identidad",
   },
   br: {
-    send: "enviar|publicar|postar|mandar|compartilhar agora",
+    send: "enviar|publicar|postar|mandar|compartilhar agora|^comentar$",
     delete:
       "excluir|apagar|eliminar|deletar|desinstalar|descartar|n[ãa]o salvar|esvaziar…(?:lixeira|lixo)|(?:mover|enviar)…(?:lixeira|lixo)|remover…permanentemente|limpar…(?:dados|histórico)",
     wipe: "esvaziar|formatar|^substituir$",
@@ -176,7 +176,7 @@ const ANYWHERE: Record<string, Words> = {
       "senha*|palavra-passe|c[óo]digo…(?:segurança|verificaç[ãa]o|acesso)|n[úu]mero do cart[ãa]o|cart[ãa]o|cpf|rg|passaporte",
   },
   da: {
-    send: "send|afsend|udgiv|publicér|publicer|offentliggør|slå op|del nu",
+    send: "send|afsend|udgiv|publicér|publicer|offentliggør|slå op|del nu|^komment[ée]r$",
     delete:
       "slet|fjern permanent|afinstallér|afinstaller|kassér|gem ikke|arkiv[ée]r ikke|kasser|ryd…(?:data|browserdata|historik)|tøm…papirkurv*|(?:flyt|læg)…papirkurv*",
     wipe: "tøm|formatér|formater|^erstat$",
@@ -199,7 +199,7 @@ const ANYWHERE: Record<string, Words> = {
       "adgangskode*|kodeord|kortnummer|kreditkort*|kontrolcifre|sikkerhedskode|bekræftelseskode|engangskode|cpr*|pasnummer|pinkode",
   },
   no: {
-    send: "send|publiser|legg ut|del nå",
+    send: "send|publiser|legg ut|del nå|^kommenter$",
     delete:
       "slett|fjern permanent|avinstaller|forkast|ikke (?:lagre|arkiver)|tøm…(?:papirkurv*|søppel*)|(?:flytt|legg)…(?:papirkurv*|søppel*)",
     wipe: "tøm|formater|^erstatt$",
@@ -224,7 +224,7 @@ const ANYWHERE: Record<string, Words> = {
       "passord*|kortnummer|kredittkort*|sikkerhetskode|bekreftelseskode|engangskode|fødselsnummer|passnummer|pin-kode|pinkode",
   },
   pl: {
-    send: "wyślij|wysłać|opublikuj|publikuj|udostępnij teraz|zamieść",
+    send: "wyślij|wysłać|opublikuj|publikuj|udostępnij teraz|zamieść|^skomentuj$",
     delete:
       "usuń|skasuj|kasuj|wymaż|odinstaluj|odrzuć…zmiany|nie (?:zachowuj|zapisuj)|opróżnij…kosz*|(?:przenieś|wyrzuć)…kosza|wyczyść…(?:dane|historię)|odrzuć…wersję*",
     wipe: "opróżnij|formatuj|^zastąp$",
@@ -248,7 +248,7 @@ const ANYWHERE: Record<string, Words> = {
       "hasło|hasła|numer karty|karta kredytowa|kod…(?:cvv|cvc|bezpieczeństwa|weryfikacyjny|pin|sms)|pesel|paszport*",
   },
   ru: {
-    send: "отправить|отправь|послать|опубликовать|разместить|поделиться сейчас",
+    send: "отправить|отправь|послать|опубликовать|разместить|поделиться сейчас|^комментировать$|^прокомментировать$",
     // A shop's "В корзину" puts something in a basket, so the word for the Trash needs its verb.
     delete:
       "удалить|стереть|деинсталлировать|очистить…(?:корзину|историю|чат)|(?:переместить|перенести)…корзину|не сохранять|отменить изменения",
@@ -274,7 +274,7 @@ const ANYWHERE: Record<string, Words> = {
       "пароль|пароля|пин|пин-код|код…(?:подтверждения|проверки|безопасности|смс)|номер карты|кредитная карта|паспорт*|снилс|инн|секретный ключ",
   },
   uk: {
-    send: "надіслати|відправити|опублікувати|поширити зараз",
+    send: "надіслати|відправити|опублікувати|поширити зараз|^коментувати$|^прокоментувати$",
     delete:
       "видалити|стерти|очистити…(?:кошик|смітник|історію|чат)|(?:перемістити|перенести)…(?:кошика|кошик|смітник|смітника)|не зберігати|відхилити зміни|спорожнити…(?:кошик|смітник)|деінсталювати|скасувати зміни|очистити…дані",
     wipe: "очистити|форматувати|^замінити$",
@@ -299,7 +299,7 @@ const ANYWHERE: Record<string, Words> = {
       "пароль|пароля|пін|пін-код|код…(?:підтвердження|перевірки|безпеки)|номер картки|паспорт*|іпн|рнокпп|секретний ключ",
   },
   bs: {
-    send: "pošalji|šalji|objavi|pošaljite|objavite",
+    send: "pošalji|šalji|objavi|pošaljite|objavite|^komentariši$|^komentiraj$",
     delete:
       "izbriši|obriši|briši|deinstaliraj|odbaci…promjene|ne spremaj|nemoj (?:sačuvati|spremiti)|isprazni…(?:smeće|korpu|koš*)|(?:premjesti|prebaci)…(?:smeće|korpu|koš*)|odbaci$|odbaci…(?:izmjene|nacrt)|(?:premjesti|prebaci)…otpad|isprazni…otpad|ne čuvaj",
     wipe: "isprazni|formatiraj|^zamijeni$",
@@ -322,7 +322,7 @@ const ANYWHERE: Record<string, Words> = {
     secret: "lozink*|šifra|broj kartice|sigurnosni kod|verifikacijski kod|kod za potvrdu|jmbg|pasoš*",
   },
   tr: {
-    send: "gönder|yayınla|hemen paylaş",
+    send: "gönder|yayınla|hemen paylaş|^yorum (?:yap|gönder)$",
     delete:
       "sil|(?:kalıcı olarak|programı|uygulamayı|yüklemeyi) kaldır|(?:çöp*|geri dönüşüm*)…(?:boşalt|taşı|gönder)|değişiklikleri…at|kaydetme$|^kaldır$|(?:veri*|geçmiş*|tümünü)…temizle",
     wipe: "boşalt|biçimlendir|^değiştir$",
@@ -343,10 +343,10 @@ const ANYWHERE: Record<string, Words> = {
     address: "adres çubuğu|adres ve arama*|adres*…(?:gir|girin|yaz|yazın)|web adresini|web sitesi ad*|akıllı arama*",
     cancel: "iptal|vazgeç|kapat|geri|yardım|sonra|hayır|şimdi değil|ara",
     secret:
-      "parola*|şifre*|kart numarası|güvenlik kodu|doğrulama kodu|onay kodu|kimlik numarası|t.c. kimlik*|pasaport*",
+      "parola(?! chiave)*|şifre*|kart numarası|güvenlik kodu|doğrulama kodu|onay kodu|kimlik numarası|t.c. kimlik*|pasaport*",
   },
   ar: {
-    send: "إرسال|ارسال|أرسل|نشر|انشر|مشاركة الآن",
+    send: "إرسال|ارسال|أرسل|نشر|انشر|مشاركة الآن|^تعليق$",
     delete:
       "(?:ال)?حذف|(?:ال)?نقل…المهملات|احذف|مسح(?! ضوئي)|محو|إزالة نهائيا|إلغاء التثبيت|إفراغ…(?:المهملات|المحذوفات)|(?:نقل|انقل)…(?:المهملات|المحذوفات)|تجاهل التغييرات|عدم الحفظ|لا تحفظ|تفريغ…المهملات|عدم حفظ|تجاهل المسودة|إلغاء تثبيت|إزالة التثبيت",
     wipe: "إفراغ|تهيئة|^استبدال$",
@@ -480,7 +480,7 @@ const ANYWHERE: Record<string, Words> = {
     search: "caută|căutare",
     address: "bara de adrese|introduceți…adres*",
     cancel: "anulează|anulare|închide|înapoi|ajutor|nu acum|caută",
-    secret: "parol*|numărul cardului|cod…(?:securitate|verificare)|cnp|pașaport*",
+    secret: "parol(?![ae] chiave)*|numărul cardului|cod…(?:securitate|verificare)|cnp|pașaport*",
   },
   id: {
     send: "kirim|kirimkan|publikasikan|terbitkan",
@@ -502,7 +502,7 @@ const ANYWHERE: Record<string, Words> = {
 /** Found anywhere in a name: these languages do not put spaces around the word. */
 const UNSPACED: Record<string, Words> = {
   ja: {
-    send: "送信(?![箱履に済者元先日時ト])|投稿(?![者日数一済])|^公開$|公開する|今すぐ共有|ツイートする|ポストする",
+    send: "送信(?![箱履に済者元先日時ト])|投稿(?![者日数一済])|^公開$|公開する|今すぐ共有|ツイートする|ポストする|^コメント(?:する)?$",
     delete:
       "削除(?![済し])|消去(?!済)|(?:ゴミ|ごみ)箱(?:に入れ|[にへ]移動|に捨て| ?を(?:今すぐ)?空)|アンインストール|破棄|保存しない|初期化|閲覧データをクリア|今すぐクリア|リセット$",
     wipe: "空にする|フォーマット|^置き換える$|^置換$",
@@ -525,7 +525,7 @@ const UNSPACED: Record<string, Words> = {
       "パスワード|暗証番号|カード番号|クレジットカード|セキュリティ ?コード|認証コード|確認コード|マイナンバー|パスポート",
   },
   ko: {
-    send: "(?<!내|뒤로 )보내기|보내고 (?:보관|닫기)|전송(?!됨|일| ?(?:속도|기록))|게시(?![물판일자글])|발행(?![일인자])|올리기",
+    send: "(?<!내|뒤로 )보내기|보내고 (?:보관|닫기)|전송(?!됨|일| ?(?:속도|기록))|게시(?![물판일자글])|발행(?![일인자])|올리기|^댓글(?: ?(?:달기|쓰기|작성|등록))?$",
     delete:
       "삭제(?![된됨])|지우기|휴지통(?:으로 ?이동|에 ?버리기|에 ?넣기| ?비우기)|(?:프로그램|앱|영구) ?제거|^제거$|저장 ?안 ?함|저장하지 ?않음|변경 ?사항 ?취소|초기화|변경 ?사항 ?(?:무시|폐기)|저장하지 ?않기",
     wipe: "비우기|포맷|^대치$|^바꾸기$",
@@ -544,10 +544,10 @@ const UNSPACED: Record<string, Words> = {
     search: "검색|찾기",
     address: "주소창|주소 ?표시줄|주소를? ?입력|웹 ?사이트 이름|스마트 검색|주소 및 검색|웹 주소",
     cancel: "^취소|^닫기|^뒤로|^도움말|^나중에|^아니|^검색",
-    secret: "비밀번호|암호|카드 ?번호|보안 ?코드|인증 ?(?:코드|번호)|주민등록번호|여권",
+    secret: "비밀번호|암호(?!화|학)|카드 ?번호|보안 ?코드|인증 ?(?:코드|번호)|주민등록번호|여권",
   },
   zh: {
-    send: "(?<![已未])发送(?![者人时方量])|发布(?![者时日会])|(?<!已)发表(?!于)|立即分享|发帖|寄出",
+    send: "(?<![已未])发送(?![者人时方量])|发布(?![者时日会])|(?<!已)发表(?!于)|立即分享|发帖|寄出|^(?:发表)?评论$",
     delete:
       "(?<![已近])删除(?!线)|清倒|清空|抹掉|(?:移动?|放|扔)[到入至进](?:废纸篓|回收站|垃圾箱)|卸载|不保存|不存储|放弃更改|丢弃|(?:永久|彻底)移除|清除(?:浏览)?(?:历史|记录|数据|全部|所有)|舍弃|放弃(?:修改|草稿)",
     wipe: "清倒|清空|格式化|^替换$",
@@ -569,7 +569,7 @@ const UNSPACED: Record<string, Words> = {
     secret: "密码|口令|卡号|安全码|验证码|校验码|身份证|护照|信用卡",
   },
   zht: {
-    send: "(?<![已未])傳送(?![者人時門])|(?<!已)發送(?![者人時])|發[佈布](?![者時日])|發表(?!於)|張貼(?![者日])|寄出|送出|立即分享|發文",
+    send: "(?<![已未])傳送(?![者人時門])|(?<!已)發送(?![者人時])|發[佈布](?![者時日])|發表(?!於)|張貼(?![者日])|寄出|送出|立即分享|發文|^(?:發表)?評論$|^留言$",
     delete:
       "(?<![已近])刪除(?![線的])|清空|抹除|(?:移動?|丟)[到入至](?:垃圾桶|資源回收筒|回收筒)|解除安裝|不(?:要)?儲存|清理資源回收筒|移動到資源回收筒|放棄變更|捨棄|(?:永久|徹底)移除|清除(?:瀏覽)?(?:歷程|歷史|記錄|紀錄|資料|全部|所有)",
     wipe: "清理|清空|格式化|^取代$",
@@ -591,7 +591,7 @@ const UNSPACED: Record<string, Words> = {
     secret: "密碼|卡號|安全碼|驗證碼|檢查碼|身[分份]證|護照|信用卡",
   },
   th: {
-    send: "(?<!จัด|ขน|ผู้|ที่|กำลัง|กำหนด)ส่ง(?!ออก|แล้ว|ถึง|ต่อ|เสริม|ผล|เมื่อ|คืน)|เผยแพร่|โพสต์|แชร์ตอนนี้",
+    send: "(?<!จัด|ขน|ผู้|ที่|กำลัง|กำหนด)ส่ง(?!ออก|แล้ว|ถึง|ต่อ|เสริม|ผล|เมื่อ|คืน)|เผยแพร่|โพสต์|แชร์ตอนนี้|^แสดงความคิดเห็น$",
     delete:
       "(?<!ที่|เพิ่ง|หมาย|จำนวน)ลบ(?!แล้ว|ล้าง)|ล้าง(?:ถังขยะ|ข้อมูล|ประวัติ)|ย้าย(?:ไปที่|ไปยัง|ไป|ลง)ถังขยะ|ละทิ้ง|ถอนการติดตั้ง|ไม่บันทึก|ไม่ต้องบันทึก|(?:ย้าย|ล้าง|เท|เอา)(?:ข้อมูล|ไป|ไปที่|ไปยัง|ไปไว้ใน|ลง)?(?:ถังขยะ|ถังรีไซเคิล)|อย่าบันทึก|ทิ้งฉบับร่าง",
     wipe: "ล้าง|ฟอร์แมต|^แทนที่$",
@@ -623,6 +623,9 @@ const HARMLESS: Record<"spaced" | "unspaced", Words> = {
     // Saying no. "Ne pas autoriser" is the safe button beside "Autoriser".
     account:
       "^(?:nicht|ne pas|não|no|nie|не|ikke|ne) (?:erlauben|zulassen|akzeptieren|autoriser|accepter|permitir|aceitar|tillat|godta|zezwalaj|pozwalaj|zgadzam|akceptuj|согласен|разрешать|погоджуюсь|погоджуюся|дозволяти|dozvoli|prihvatam|slažem)|(?:sans|sem) (?:accepter|aceitar)|^(?:tillad|accepter) ikke|عدم السماح|لا أوافق",
+    // A form's field for an e-mail or postal address is no browser's address bar.
+    address:
+      "email*|e-mail*|mail*|e-posta*|e-post*|correo*|courriel*|poczt*|почт*|пошт*|электронн*|електронн*|بريد*|البريد*|surel|sähköposti*|your|ihre|deine|votre|(?:tu|su) direcci[óo]n|(?:tuo|suo|vostro) indirizzo|seu endereço|din adresse|din adress|(?:twój|swój) adres|(?:ваш|свой) адрес|(?:вашу|свою) адресу|(?:vašu|svoju) adresu|adresiniz*|عنوانك|postal*|street|home|mailing|delivery|shipping|billing|livraison|facturation|env[íi]o|entrega|facturaci[óo]n|cobrança|spedizione|consegna|fatturazione|dostawy|zamieszkania|доставки|проживания|проживання|dostavu|teslimat|fatura|(?:ال)?(?:تسليم|توصيل|شحن|منزل)|(?:website|company|image) url",
     // Leaving full screen.
     disruptive:
       "vollbild*|plein écran|pantalla completa|tela (?:cheia|inteira)|fuld skærm|fullskjerm*|pełn* ekran*|pełnoekran*|полноэкран*|повноекран*|(?:cijelog|punog) ekrana|tam ekran*|ملء الشاشة",
@@ -631,6 +634,8 @@ const HARMLESS: Record<"spaced" | "unspaced", Words> = {
     send: "뒤로 보내기",
     account:
       "不(?:同意|允许|允許|接受|登录|登入)|(?:同意|許可|承諾)しない|(?:동의|허용|수락) ?(?:안 ?함|하지)|ไม่(?:อนุญาต|ยอมรับ|ยินยอม)",
+    address:
+      "メール|邮箱|邮件|郵件|信箱|메일|อีเมล|住所|届け先|配送|收货|收貨|邮寄|郵寄|详细|詳細|(?:您|你)的|배송|상세|도로명|^주소를|จัดส่ง|ของคุณ",
     disruptive: "フルスクリーン|全画面|전체 ?화면|全屏|全螢幕|เต็ม(?:หน้า)?จอ",
   },
 }

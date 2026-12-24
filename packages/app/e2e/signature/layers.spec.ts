@@ -98,9 +98,17 @@ test("today's dialog lies above the launcher it was opened from", async ({ page 
   await onTop(page.getByRole("dialog", { name: "Coding agents", exact: true }))
 })
 
-test("Search opened over the runs drawer is what a press reaches", async ({ page }) => {
+// An open drawer owns the keyboard, as every dialog of the new design does: the app's shortcuts wait until it is closed.
+test("the runs drawer keeps Search's shortcut to itself, and Search is what a press reaches after it", async ({
+  page,
+}) => {
   await start(page, runsScenario({}))
   await openRuns(page)
+  await page.keyboard.press("ControlOrMeta+k")
+  await onTop(runs(page))
+  await expect(palette(page)).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(runs(page)).toHaveCount(0)
   await page.keyboard.press("ControlOrMeta+k")
   await onTop(palette(page))
 })

@@ -2,7 +2,7 @@ export * as CommandFailure from "./command-failure"
 
 import path from "node:path"
 import { BrainScan } from "../brain/scan"
-import { REDACTED } from "../review/redact"
+import { CommandSecrets } from "./command-secrets"
 import { VisibleText } from "./visible-text"
 
 // What Vector tells about a command that failed in the user's terminal: whether it did, which command it was, and the
@@ -65,11 +65,17 @@ function mirrored(command: string, exitCode: number): boolean {
  * another one when this command was not saved (a leading space). `prompt` is the output from the prompt to the
  * command's start, where the command is as it was typed: unless it shows the same command, the name is left out.
  */
-export function command(input: { command: string; sure: boolean; prompt: string; size: VisibleText.Size; env: Env }) {
+export function command(input: {
+  command: string
+  sure: boolean
+  prompt: string
+  size: VisibleText.Size
+  env: CommandSecrets.Env
+}) {
   const text = input.command.trim()
   if (!text) return ""
   if (!input.sure && !typed(text, VisibleText.lines(input.prompt, input.size))) return ""
-  return masked(BrainScan.stripHidden(text), input.env)
+  return CommandSecrets.mask(BrainScan.stripHidden(text), input.env, true)
 }
 
 function typed(command: string, screen: string[]) {
@@ -81,14 +87,13 @@ function typed(command: string, screen: string[]) {
   })
 }
 
-export type Env = Record<string, string | undefined>
 export type Output = { readonly output: string; readonly truncated: boolean }
 
 /** The end of a command's output as the terminal shows it, from the raw output between its start and its end. */
-export function output(raw: string, size: VisibleText.Size, env: Env): Output {
+export function output(raw: string, size: VisibleText.Size, env: CommandSecrets.Env): Output {
   const whole = raw.slice(0, [...raw.matchAll(ZSH_PROMPT)].at(-1)?.index)
   const lines = VisibleText.lines(tail(whole), size)
-  const scanned = masked(
+  const scanned = CommandSecrets.mask(
     lines
       .slice(-SCANNED_LINES)
       .map((line) => BrainScan.stripHidden(line).slice(0, SCANNED_LINE_CHARS))
@@ -121,60 +126,4 @@ function tail(raw: string) {
   const lines = cut.slice(cut.indexOf("\n") + 1)
   // Nothing after it: the output is one line longer than what is read.
   return lines.trim() ? lines : cut
-}
-
-// Reads the text as command output, which names keys and tokens far more often than it gives them: values that their
-// shape, their name or the terminal's own environment give away, and long mixed runs, which are as likely a key as a
-// checksum and are no use to a reader either way.
-function masked(text: string, env: Env) {
-  const named = BrainScan.named(passed(text), env, { code: true }).text
-  return BrainScan.secrets(named, {}, { code: true })
-    .map((item) => item.value)
-    .filter((value) => value.length >= 32)
-    .toSorted((a, b) => b.length - a.length)
-    .reduce((out, value) => out.replaceAll(value, REDACTED), named)
-}
-
-// Secrets as a command line or an HTTP client's log gives them, which memories and code seldom do. Of each pattern, the
-// first group is what comes before the secret and the second is the secret. An option that only some programs take a
-// secret with is read on their lines alone (`of`), a line that a backslash carries on being one with the next.
-const VALUE = String.raw`("[^"\n]*"|'[^'\n]*'|[^\s"']+)`
-const OPTION = String.raw`--?[\w-]*(?:password|passwd|passphrase|pass|pwd|secret|token|(?:api|access|secret|private)-?key)`
-const CURL = /\bcurl\b/
-const PASSED: readonly { readonly of?: RegExp; readonly secret: RegExp }[] = [
-  { secret: new RegExp(String.raw`((?:^|\s)${OPTION}(?:\s|\\\n)+)(?!-)${VALUE}`, "gi") },
-  // `curl -u name:secret`, and the same for its proxy.
-  { of: CURL, secret: /(\s(?:-[A-Za-z]*u|--user|-U|--proxy-user)(?:\s+|=)?["']?[^\s:"']+:)([^\s"']+)/g },
-  { of: CURL, secret: new RegExp(String.raw`(\s(?:-b|--cookie)(?:\s+|=)?)(?=["']?[^\s"'=]+=)${VALUE}`, "g") },
-  // `mysql -psecret`: after a space, the next word is the database.
-  { of: /\b(?:mysql|mariadb)/, secret: new RegExp(String.raw`(\s-p)(?!\d+:\d+)${VALUE}`, "g") },
-  { of: /\bsshpass\b/, secret: new RegExp(String.raw`(\bsshpass\s+-p\s*)${VALUE}`, "g") },
-  {
-    of: /^(?=.*\b(?:docker|podman|nerdctl|helm|oras)\b).*\slogin\b/s,
-    secret: new RegExp(String.raw`(\s-p\s+)${VALUE}`, "g"),
-  },
-  { of: /\bredis-cli\b/, secret: new RegExp(String.raw`(\s-a\s+)${VALUE}`, "g") },
-  // Headers, in a command or in what `curl -v` prints: a token of any length, and every cookie of the line.
-  { secret: /(\bauthorization["']?:\s*["']?(?:basic|bearer|digest|token|apikey)\s+)([^\s"']+)/gi },
-  { secret: /(\bauthorization["']?:\s*["']?)([^\s"']*\d[^\s"']*)/gi },
-  { secret: /(\bcookie["']?:\s*["']?)([^\s"'=;:]+=[^"'\n]*)/gi },
-]
-// What follows an option where nobody gave it a value: a variable, a slot to fill in, or the words of an error or a
-// usage text ("--token requires a value", "--password string").
-const NOT_GIVEN =
-  /^["']?(?:[$<%[{]|(?:a|an|and|are|argument|cannot|expects|file|flag|for|from|has|in|is|must|needs|not|on|option|or|path|requires|should|string|text|the|to|value|was|with)\W*$)/i
-
-function passed(text: string) {
-  return text
-    .split(/(?<!\\)\n/)
-    .map((line) =>
-      PASSED.filter((item) => !item.of || item.of.test(line)).reduce(
-        (out, item) =>
-          out.replace(item.secret, (match, before: string, secret: string) =>
-            NOT_GIVEN.test(secret) ? match : `${before}${REDACTED}`,
-          ),
-        line,
-      ),
-    )
-    .join("\n")
 }

@@ -448,7 +448,11 @@ function serverLine(server: {
 
 /** One line of the network log, ending in `why`: the rule that decided it, or its reason. */
 export function eventLine(event: LocalMode.Event, why: string) {
-  const time = new Date(event.time).toISOString().replace("T", " ").slice(0, 19)
+  // This computer's time, as the app shows the same line.
+  const time = new Date(event.time - new Date(event.time).getTimezoneOffset() * 60_000)
+    .toISOString()
+    .replace("T", " ")
+    .slice(0, 19)
   const mark = event.decision === "allow" ? "sent   " : event.decision === "ask" ? "asked  " : "blocked"
   const session = event.root_session_id ? `  ${event.root_session_id}` : ""
   return `${time}  ${mark}  ${event.source.padEnd(22)} ${event.origin}  ${UI.Style.TEXT_DIM}${why}${session}${UI.Style.TEXT_NORMAL}`

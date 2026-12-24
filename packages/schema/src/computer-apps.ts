@@ -282,6 +282,41 @@ const NEVER_ENTRIES = freezeAll([
     windows: { windowClass: ["VirtualConsoleClass"], binary: ["ConEmu.exe", "ConEmu64.exe", "Cmder.exe"] },
   },
   { key: "builtin:mobaxterm", name: "MobaXterm", category: "terminal", windows: { binary: ["MobaXterm.exe"] } },
+  {
+    key: "builtin:securecrt",
+    name: "SecureCRT",
+    category: "terminal",
+    macos: ["com.vandyke.SecureCRT*"],
+    windows: { binary: ["SecureCRT.exe"] },
+  },
+  {
+    key: "builtin:zoc",
+    name: "ZOC",
+    category: "terminal",
+    macos: ["com.emtec.zoc*"],
+    windows: { binary: ["zoc.exe"] },
+  },
+  { key: "builtin:prompt", name: "Prompt", category: "terminal", macos: ["com.panic.prompt*"] },
+  // The PuTTY fork, not the terminal above whose name differs only in capitals.
+  {
+    key: "builtin:kitty-ssh",
+    name: "KiTTY",
+    category: "terminal",
+    windows: { windowClass: ["KiTTY"], binary: ["kitty.exe", "kitty_portable.exe"] },
+  },
+  {
+    key: "builtin:xshell",
+    name: "Xshell",
+    category: "terminal",
+    windows: { binary: ["Xshell.exe", "XshellCore.exe"] },
+  },
+  {
+    key: "builtin:windterm",
+    name: "WindTerm",
+    category: "terminal",
+    macos: ["KingToolbox.WindTerm*"],
+    windows: { binary: ["WindTerm.exe"] },
+  },
   // The Run dialog. Its window carries this AUMID; the helpers check the window's own AUMID property (W7).
   {
     key: "builtin:run-dialog",
@@ -414,8 +449,20 @@ const NEVER_ENTRIES = freezeAll([
     macos: ["me.proton.pass.*"],
     windows: { binary: ["Proton Pass.exe"] },
   },
-  { key: "builtin:nordpass", name: "NordPass", category: "password-manager", windows: { binary: ["NordPass.exe"] } },
-  { key: "builtin:roboform", name: "RoboForm", category: "password-manager", windows: { binary: ["RoboForm.exe"] } },
+  {
+    key: "builtin:nordpass",
+    name: "NordPass",
+    category: "password-manager",
+    macos: ["com.nordsec.nordpass*"],
+    windows: { binary: ["NordPass.exe"] },
+  },
+  {
+    key: "builtin:roboform",
+    name: "RoboForm",
+    category: "password-manager",
+    macos: ["com.sibersystems.roboform*"],
+    windows: { binary: ["RoboForm.exe"] },
+  },
   { key: "builtin:strongbox", name: "Strongbox", category: "password-manager", macos: ["com.markmcguill.strongbox*"] },
   { key: "builtin:macpass", name: "MacPass", category: "password-manager", macos: ["com.hicknhacksoftware.MacPass"] },
   {

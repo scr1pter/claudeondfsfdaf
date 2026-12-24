@@ -5,7 +5,8 @@ import { ShellJobs } from "@/task/shells"
 import type { TaskPromptOps } from "./task"
 import { ToolJsonSchema } from "./json-schema"
 import { ResearchRun } from "./research-run"
-import { assertExternalDirectoryEffect } from "./external-directory"
+import { assertExternalDirectoryEffect, readPatterns } from "./external-directory"
+import { InstanceState } from "@/effect/instance-state"
 import { TaskMailbox } from "@vectordevai/core/task-mailbox"
 import { abortError, waitForAbort } from "@vectordevai/core/process"
 
@@ -115,6 +116,25 @@ export const TaskManageTool = Tool.define(
             if (screened.type === "refused") return yield* Effect.fail(new Error(screened.message))
           }
           const sessionID = context.sessionID
+          const instance = yield* InstanceState.context
+          // A patch is the text of files, so it is read by the agent's read rules, as grep's matches are: a denied file
+          // stays out, and the rest is one question where a rule asks.
+          const readable = (targets: string[]) =>
+            Effect.gen(function* () {
+              const files = targets.map((target) => ({ target, patterns: readPatterns(instance.worktree, target) }))
+              const denied = context.deniedResources
+                ? yield* context.deniedResources({ permission: "read", patterns: files.flatMap((file) => file.patterns) })
+                : []
+              const admitted = files.filter((file) => !file.patterns.some((pattern) => denied.includes(pattern)))
+              if (admitted.length)
+                yield* context.ask({
+                  permission: "read",
+                  patterns: [...new Set(admitted.flatMap((file) => file.patterns))],
+                  always: ["*"],
+                  metadata: {},
+                })
+              return admitted.map((file) => file.target)
+            })
           const by = {
             kind: "agent" as const,
             sessionID,
@@ -141,7 +161,7 @@ export const TaskManageTool = Tool.define(
                       )
               case "inspect":
                 if (input.diff)
-                  return tasks.changes({ sessionID, taskID: input.task_id, diff: true, control: true }).pipe(
+                  return tasks.changes({ sessionID, taskID: input.task_id, diff: true, control: true, readable }).pipe(
                     Effect.map((result) => ({
                       ...result,
                       ...(result.patch !== undefined

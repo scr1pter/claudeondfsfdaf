@@ -449,7 +449,7 @@ const layer = Layer.effect(
       }
       // Vector Local decides a remote MCP server by its host before connecting: one on this computer or on the list,
       // or a source the user allowed. Its requests, sign-in included, then go through the labelled fetch below.
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow")
         return {
           client: undefined as MCPClient | undefined,
@@ -1280,9 +1280,9 @@ const layer = Layer.effect(
             reads: set === s && s.mine.has(name) && item.annotations?.readOnlyHint === true,
           })),
         )
-      // Tools of two servers can come to one key. tools() offers the last of them, so only that one counts here.
-      const offered = new Map(listed.map((item) => [item.key, item.reads]))
-      return new Set(listed.flatMap((item) => (offered.get(item.key) ? [item.key] : [])))
+      // Two servers' tools can share a name (`my` + `db_read`, `my_db` + `read`), and the call reaches only one of them.
+      const others = new Set(listed.flatMap((item) => (item.reads ? [] : [item.key])))
+      return new Set(listed.flatMap((item) => (others.has(item.key) ? [] : [item.key])))
     })
 
     function collectFromConnected<T extends { name: string }>(
@@ -1416,7 +1416,7 @@ const layer = Layer.effect(
         ZdrLog.refusedMcp(url)
         throw new Error(ZdrCopy.remoteMcp(mcpName))
       }
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow") throw new Error(`MCP server ${mcpName}: off in Vector Local. ${decided.reason}`)
 
       // OAuth config is optional - if not provided, we'll use auto-discovery

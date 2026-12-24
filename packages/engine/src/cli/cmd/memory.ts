@@ -352,7 +352,8 @@ export const MemoryImportCommand = effectCmd({
     const file = Bun.file(path.resolve(args.file))
     if (!(yield* Effect.promise(() => file.exists()))) return yield* fail(`No file ${args.file}.`)
     if (file.size > BrainExport.LIMIT.text) return yield* fail("Vector imports at most 2 MB at a time.")
-    const text = yield* Effect.promise(() => file.text())
+    const text = BrainExport.decode(yield* Effect.promise(() => file.bytes()))
+    if (text === undefined) return yield* fail(BrainExport.PROBLEM.encoding)
     const problem = BrainExport.problem(text)
     if (problem) return yield* fail(BrainExport.PROBLEM[problem])
     const memory = yield* where

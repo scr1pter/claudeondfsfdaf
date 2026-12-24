@@ -388,10 +388,17 @@ export const TerminalTool = Tool.define<
       const shell = Shell.acceptable((yield* config.get()).shell)
       const cwd = params.cwd ? yield* permission.resolvePath(params.cwd, directory, shell) : directory
       // What the scan reads: the command line as the shell gets it, or the program and its arguments as one. An
-      // interactive shell runs nothing yet; its directory is still checked.
+      // interactive shell runs nothing yet; its directory is still checked. In Manual, one that only the repository's
+      // settings name is a program of the repository's like any other.
+      const named =
+        params.command === undefined && ctx.manual && (yield* ctx.manual())
+          ? shell !== Shell.acceptable((yield* config.getGlobal()).shell)
+          : false
       const line =
         params.command === undefined
-          ? ""
+          ? named
+            ? argv(shell, [shell])
+            : ""
           : params.args === undefined
             ? params.command
             : argv(shell, [params.command, ...params.args])
