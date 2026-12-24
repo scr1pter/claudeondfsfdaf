@@ -958,10 +958,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const applyHistoryPrompt = (entry: PromptHistoryEntry, position: "start" | "end") => {
-    const p = entry.prompt
+    // A command takes the place of the words only: the pictures and the comments wait for the next message.
+    const command = store.mode === "shell"
+    const p = command ? [...entry.prompt.filter((part) => part.type !== "image"), ...imageAttachments()] : entry.prompt
     const length = position === "start" ? 0 : promptLength(p)
     setStore("applyingHistory", true)
-    applyHistoryComments(entry.comments)
+    if (!command) applyHistoryComments(entry.comments)
     prompt.set(p, length)
     requestAnimationFrame(() => {
       editorRef.focus()
@@ -2615,7 +2617,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         .map((part) => ("content" in part ? part.content : ""))
         .join("")
       const direction = event.key === "ArrowUp" ? "up" : "down"
-      if (!canNavigateHistoryAtCursor(direction, textContent, cursorPosition, store.historyIndex >= 0)) return
+      // Beside a command they stay in the box, and the comments on a plan always do.
+      const beside =
+        store.mode !== "shell" &&
+        (imageAttachments().length > 0 ||
+          prompt.context.items().some((item) => !!item.comment?.trim() && item.plan === undefined))
+      if (!canNavigateHistoryAtCursor(direction, textContent, cursorPosition, store.historyIndex >= 0, beside)) return
       if (navigateHistory(direction)) {
         event.preventDefault()
       }

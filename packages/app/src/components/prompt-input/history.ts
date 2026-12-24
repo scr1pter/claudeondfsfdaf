@@ -24,12 +24,19 @@ export type PromptHistoryEntry = {
 
 export type PromptHistoryStoredEntry = Prompt | PromptHistoryEntry
 
-export function canNavigateHistoryAtCursor(direction: "up" | "down", text: string, cursor: number, inHistory = false) {
+/** `waiting`: a picture or a comment stands in the box, which a message from the history would take out of it. */
+export function canNavigateHistoryAtCursor(
+  direction: "up" | "down",
+  text: string,
+  cursor: number,
+  inHistory = false,
+  waiting = false,
+) {
   const position = Math.max(0, Math.min(cursor, text.length))
   const atStart = position === 0
   const atEnd = position === text.length
   if (inHistory) return atStart || atEnd
-  if (direction === "up") return position === 0 && text.length === 0
+  if (direction === "up") return position === 0 && text.length === 0 && !waiting
   return position === text.length
 }
 
