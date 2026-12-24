@@ -91,6 +91,17 @@ const summary: EgressSummary = {
   blocked: { updates: 2, "help-assistant": 1 },
 }
 
+const none: EgressSummary = {
+  requests: 0,
+  helper_requests: 0,
+  model_calls: {},
+  pages: 0,
+  hosts: 0,
+  searches: 0,
+  carried: { personal: 0, documents: 0, repository: 0 },
+  blocked: {},
+}
+
 const checkRows: LocalCheckResult["rows"] = [
   { layer: "switch", status: "pass", title: "Vector Local is on" },
   { layer: "policy", status: "pass", title: "Policy read from your user config and your company's policy" },
@@ -356,7 +367,7 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
       ...(sent.model ? { model: { model: sent.model, result: "works", requests: 3, checked_at: 1 } } : {}),
     }
   })
-  await answer("/local/egress/summary", () => summary)
+  await answer("/local/egress/summary", () => (state.events.length ? summary : none))
   await answer("/local/egress/export", () => "time,what\n")
   await answer("/local/egress", (route) => {
     if (route.request().method() !== "DELETE") {

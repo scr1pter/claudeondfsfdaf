@@ -273,6 +273,10 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   await expect(log.getByText("The network log is erased.")).toBeVisible()
   await expect(log.getByText("Nothing yet. The log records requests while Vector Local is on.")).toBeVisible()
   expect(asked("clear")).toHaveLength(1)
+  // The question says it erases the counters too, and the page behind it shows them.
+  await page.keyboard.press("Escape")
+  await expect(log).toHaveCount(0)
+  await expect(root(page).getByText("Model calls: none yet")).toBeVisible()
 })
 
 test("a log that zero data retention writes to as well names both settings, also before Clear", async ({ page }) => {
