@@ -55,6 +55,7 @@ export const models = {
     "Your providers’ models run on servers outside your company. Your keys stay saved in Providers & keys.",
   "vxs.models.off.why": "Why",
   "vxs.models.off.why.aria": "Why is {{name}} off",
+  "vxs.models.loading": "Loading this project’s models…",
   "vxs.models.none": "No models to show",
   "vxs.models.none.hint": "Connect a provider below to see more.",
   "vxs.models.connect": "Connect a provider…",

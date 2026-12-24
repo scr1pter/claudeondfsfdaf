@@ -238,10 +238,22 @@ export const loadReferencesQuery = (scope: ServerScope, directory: string, sdk: 
     placeholderData: [],
   })
 
+/**
+ * Whether what is loading now, or loaded a moment ago, already answers a global event. A busy engine opens the first
+ * event stream only while the first load still runs; that load is as fresh as another one would be.
+ */
+export function coveredByBootstrap(input: { connected: boolean; booting: boolean; bootedAt: number; now: number }) {
+  return (!input.connected && input.booting) || input.now - input.bootedAt < 1500
+}
+
 export async function bootstrapDirectory(input: {
   directory: string
   scope: ServerScope
   mcp: boolean
+  /** Whether anything shows this project's models. The list is the whole catalog: megabytes, and most of a second. */
+  providers?: () => boolean
+  /** Whether anything shows this project's references. */
+  references?: () => boolean
   sdk: VectorClient
   store: Store<State>
   setStore: SetStoreFunction<State>
@@ -332,7 +344,10 @@ export async function bootstrapDirectory(input: {
           }),
         ),
       input.mcp && (() => retry(() => input.sdk.command.list().then((x) => input.setStore("command", x.data ?? [])))),
-      () => fetchLatest(input.queryClient, loadReferencesQuery(input.scope, input.directory, input.sdk), restart),
+      async () => {
+        if (input.references?.() === false) return
+        await fetchLatest(input.queryClient, loadReferencesQuery(input.scope, input.directory, input.sdk), restart)
+      },
       () =>
         retry(() =>
           input.sdk.permission.list().then((x) => {
@@ -398,18 +413,22 @@ export async function bootstrapDirectory(input: {
         (() => fetchLatest(input.queryClient, loadMcpQuery(input.scope, input.directory, input.sdk), restart)),
       input.mcp &&
         (() => fetchLatest(input.queryClient, loadMcpResourcesQuery(input.scope, input.directory, input.sdk), restart)),
-      () =>
-        fetchLatest(input.queryClient, loadProvidersQuery(input.scope, input.directory, input.sdk), restart).catch(
-          (err) => {
-            if (err instanceof CancelledError) throw err
-            const project = getFilename(input.directory)
-            showToast({
-              variant: "error",
-              title: input.translate("toast.project.reloadFailed.title", { project }),
-              description: formatServerError(err, input.translate),
-            })
-          },
-        ),
+      async () => {
+        if (input.providers?.() === false) return
+        await fetchLatest(
+          input.queryClient,
+          loadProvidersQuery(input.scope, input.directory, input.sdk),
+          restart,
+        ).catch((err) => {
+          if (err instanceof CancelledError) throw err
+          const project = getFilename(input.directory)
+          showToast({
+            variant: "error",
+            title: input.translate("toast.project.reloadFailed.title", { project }),
+            description: formatServerError(err, input.translate),
+          })
+        })
+      },
     ].filter(Boolean) as (() => Promise<any>)[]
 
     await waitForPaint()

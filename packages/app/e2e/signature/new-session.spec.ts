@@ -13,13 +13,20 @@ type Sent = { created: string[]; prompts: { url: string; body: string }[] }
 async function open(
   page: Page,
   options: NewSessionOptions = {},
-  input: { path?: string; size?: [number, number]; storage?: Record<string, string> } = {},
+  input: {
+    path?: string
+    size?: [number, number]
+    storage?: Record<string, string>
+    /** Routes that come before the scenario's own. */
+    before?: () => Promise<unknown>
+  } = {},
 ): Promise<Sent> {
   const setup = scenario(options)
   const sent: Sent = { created: [], prompts: [] }
   await page.setViewportSize({ width: input.size?.[0] ?? 1360, height: input.size?.[1] ?? 860 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await input.before?.()
   // The two requests that start a session.
   await page.route(/\/session(?:\?|$)/, (route) => {
     if (route.request().method() !== "POST") return route.fallback()
@@ -542,4 +549,91 @@ test("flag off: Home and the old new session view are unchanged", async ({ page 
   await page.goto(setup.paths["new-session"])
   await expect(page.locator('[data-component="session-new-composer"]')).toBeVisible()
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+})
+
+// A project's own settings can close a provider, so the app's list never stands in for the project's while it loads.
+test("a project that closes a provider never offers it, not for one frame, and a message waits for its models", async ({
+  page,
+}) => {
+  const asked: string[] = []
+  const held = Promise.withResolvers<void>()
+  const sent = await open(
+    page,
+    {},
+    {
+      before: () =>
+        page.route(/\/provider(?:\?|$)/, async (route) => {
+          const directory = new URL(route.request().url()).searchParams.get("directory") ?? ""
+          asked.push(directory)
+          if (!directory.endsWith("vector-codium")) return route.fallback()
+          await held.promise
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify({
+              all: [
+                {
+                  id: "anthropic",
+                  name: "Anthropic",
+                  source: "api",
+                  env: [],
+                  options: {},
+                  models: {
+                    own: {
+                      id: "own",
+                      providerID: "anthropic",
+                      name: "Own Model",
+                      limit: { context: 200_000, output: 32_000 },
+                      cost: { input: 1, output: 2 },
+                      capabilities: { reasoning: false, toolcall: true },
+                      variants: {},
+                    },
+                  },
+                },
+              ],
+              connected: ["anthropic"],
+              default: { anthropic: "own" },
+            }),
+          })
+        }),
+    },
+  )
+  await expect(chip(page, "model")).toContainText("Codium Auto")
+  const own = () => asked.filter((directory) => directory.endsWith("vector-codium")).length
+  // A project that is only a row in the sidebar is not asked for its models.
+  expect(own()).toBe(0)
+
+  // From the moment the project is chosen, every frame is read for the provider it closes.
+  await page.evaluate(() => {
+    const seen: string[] = []
+    Object.assign(window, { closedSeen: seen })
+    const read = () => {
+      const dock = document.querySelector<HTMLElement>('[data-vxs-part="new-dock"]')
+      const chosen = dock?.querySelector<HTMLElement>('[data-chip="project"]')?.innerText.trim()
+      const text = [...document.querySelectorAll<HTMLElement>('[data-chip="model"], [data-slot="picker"]')]
+        .map((item) => item.innerText)
+        .join(" ")
+      if (chosen === "vector-codium" && /Codium Auto/.test(text)) seen.push(text)
+      requestAnimationFrame(read)
+    }
+    read()
+  })
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect.poll(own).toBe(1)
+  await expect(chip(page, "model")).toHaveCount(0)
+
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(500)
+  expect(sent.created).toEqual([])
+  await expect(editor(page)).toHaveText("Rename the sync helpers")
+
+  held.resolve()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(JSON.parse(sent.prompts[0]!.body)).toMatchObject({ model: { providerID: "anthropic", modelID: "own" } })
+  expect(sent.created).toHaveLength(1)
+  expect(await page.evaluate(() => (window as unknown as { closedSeen: string[] }).closedSeen)).toEqual([])
 })

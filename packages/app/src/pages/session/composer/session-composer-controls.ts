@@ -22,7 +22,7 @@ import { pathKey } from "@/utils/path-key"
 export function createPromptInputController(input: {
   sessionKey: Accessor<string>
   sessionID: Accessor<string | undefined>
-  queryOptions: Pick<QueryOptionsApi, "agents" | "providers">
+  queryOptions: Pick<QueryOptionsApi, "agents">
 }) {
   const layout = useLayout()
   const local = useLocal()
@@ -32,8 +32,6 @@ export function createPromptInputController(input: {
   const sdk = useSDK()
   const view = layout.view(input.sessionKey)
   const agentsQuery = createQuery(() => input.queryOptions.agents(pathKey(sdk().directory)))
-  const globalProvidersQuery = createQuery(() => input.queryOptions.providers(null))
-  const providersQuery = createQuery(() => input.queryOptions.providers(pathKey(sdk().directory)))
   // The agents query is the engine's current list, and the directory store's copy only stands in until it loads.
   // Merging the two kept an agent the engine had since removed, such as a specialist turned off in Settings, in the
   // @ list.
@@ -56,7 +54,7 @@ export function createPromptInputController(input: {
     model: {
       selection: local.model,
       paid: providers.paid().length > 0,
-      loading: agentsQuery.isLoading || providersQuery.isLoading || globalProvidersQuery.isLoading,
+      loading: agentsQuery.isLoading || !sync().data.provider_ready,
     },
     session: {
       id: input.sessionID(),

@@ -3,7 +3,14 @@ import { createStore } from "solid-js/store"
 import { CancelledError, QueryClient, QueryObserver } from "@tanstack/solid-query"
 import type { Config, VectorClient, Project, Session } from "@vectordevai/sdk/v2/client"
 import type { NormalizedProviderListResponse } from "@vectordevai/session-ui/context"
-import { bootstrapDirectory, fetchLatest, loadAgentsQuery, loadPathQuery, loadProvidersQuery } from "./bootstrap"
+import {
+  bootstrapDirectory,
+  coveredByBootstrap,
+  fetchLatest,
+  loadAgentsQuery,
+  loadPathQuery,
+  loadProvidersQuery,
+} from "./bootstrap"
 import type { State, VcsCache } from "./types"
 import { createServerSession } from "../server-session"
 import { ServerScope } from "@/utils/server-scope"
@@ -240,7 +247,12 @@ function heldClient(config: Config = {}) {
   return { sdk, agents, providers, started: started.promise }
 }
 
-function reload(input: { sdk: VectorClient; store: ReturnType<typeof directoryState>; queryClient: QueryClient }) {
+function reload(input: {
+  sdk: VectorClient
+  store: ReturnType<typeof directoryState>
+  queryClient: QueryClient
+  providers?: () => boolean
+}) {
   const translated: string[] = []
   void bootstrapDirectory({
     directory: "/project",
@@ -263,6 +275,7 @@ function reload(input: { sdk: VectorClient; store: ReturnType<typeof directorySt
       return key
     },
     queryClient: input.queryClient,
+    providers: input.providers,
   })
   return translated
 }
@@ -274,7 +287,30 @@ async function until(check: () => boolean) {
 
 const PROVIDERS = { data: { all: [], connected: [], default: {} } }
 
+describe("coveredByBootstrap", () => {
+  const now = 100_000
+  test("the first stream that opens while the first load runs does not load everything again", () => {
+    expect(coveredByBootstrap({ connected: false, booting: true, bootedAt: 0, now })).toBe(true)
+    expect(coveredByBootstrap({ connected: false, booting: false, bootedAt: now - 1_000, now })).toBe(true)
+  })
+  test("a stream that opens later, or again, does", () => {
+    expect(coveredByBootstrap({ connected: false, booting: false, bootedAt: now - 5_000, now })).toBe(false)
+    expect(coveredByBootstrap({ connected: true, booting: true, bootedAt: 0, now })).toBe(false)
+  })
+})
+
 describe("bootstrapDirectory reloads", () => {
+  test("does not ask for the models of a project whose models nothing shows", async () => {
+    const client = heldClient()
+    const store = directoryState()
+    reload({ sdk: client.sdk, store, queryClient: new QueryClient(), providers: () => false })
+    await until(() => client.agents.length > 0)
+    for (const list of client.agents) list.resolve({ data: [{ name: "build", mode: "primary" }] })
+    await until(() => store[0].status === "complete")
+    expect(store[0].status).toBe("complete")
+    expect(client.providers).toHaveLength(0)
+  })
+
   // Saving a Settings switch twice in a row: the second save invalidates the providers while the first save's reload
   // is still waiting on them, which used to show "Failed to reload <repository>: CancelledError".
   test("shows no toast when a newer reload supersedes its providers fetch", async () => {

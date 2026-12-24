@@ -897,6 +897,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
   // or send.
   let gate: { prompt: Prompt; settled: boolean } | undefined
+  // The message waiting for its project's models; a second Enter on it is the same send.
+  let modelWait: Prompt | undefined
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -1191,6 +1193,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
     if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+
+    // Nothing is sent with a model the project's own settings may have closed: its list comes first.
+    if (!sync().data.provider_ready) {
+      if (modelWait === currentPrompt) return
+      modelWait = currentPrompt
+      await serverSync().providersSettled?.(destination.directory)
+      modelWait = undefined
+      if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+      // Edited while it waited: the composer now holds a newer draft than this message.
+      if (target.current() !== currentPrompt) return
+    }
 
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
