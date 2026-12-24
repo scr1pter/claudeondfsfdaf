@@ -330,7 +330,7 @@ describe("views", () => {
     expect(line({ phase: "handoff" })).toBe("Your turn")
     expect(line({ phase: "paused", pause: "input" })).toBe("Paused — you have control")
     expect(line({ phase: "paused", pause: "secure_input", secureInputHolder: "Mail" })).toBe(
-      "Paused — secure typing is on in Mail",
+      "Paused — secure typing is on in “Mail”",
     )
     expect(line({ phase: "done" })).toBe("Done — your computer is yours again")
     expect(line({ phase: "stopped" })).toBe("Stopped — your computer is yours again")

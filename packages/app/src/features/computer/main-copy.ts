@@ -63,7 +63,7 @@ export function waitingForTyping(input: { app: string }) {
 }
 
 export function foregroundFallback(input: { app: string }) {
-  return `${input.app} needs the screen; ${Hands.NAME} will ask before using your mouse.`
+  return `${Computer.quoted(input.app) ?? "The app"} needs the screen; ${Hands.NAME} will ask before using your mouse.`
 }
 
 export function queued(input: { count: number }) {
@@ -151,7 +151,7 @@ export function pause(input: { reason: Computer.PauseReason; app?: string }) {
     away: `Still there? ${Hands.NAME} paused so your computer can lock.`,
     helper: `Paused — ${Hands.NAME}' helper stopped`,
     detection: "Paused — Vector can't tell whether you're using the mouse and keyboard",
-    secure_input: `Paused — secure typing is on in ${input.app || "another app"}`,
+    secure_input: `Paused — secure typing is on in ${Computer.quoted(input.app) ?? "another app"}`,
     secure_desktop: "Paused — Windows is showing a security screen",
     overlay: "Paused — the screen indicator is unavailable",
     pointer: `${Hands.NAME} needs the mouse for a moment`,
@@ -160,7 +160,7 @@ export function pause(input: { reason: Computer.PauseReason; app?: string }) {
 }
 
 export function secureTypingDetail(input: { app: string }) {
-  return `${input.app} turned on secure keyboard entry, so Vector can't hear Esc. Finish typing your password or turn it off, then press Resume.`
+  return `${Computer.quoted(input.app) ?? "Another app"} turned on secure keyboard entry, so Vector can't hear Esc. Finish typing your password or turn it off, then press Resume.`
 }
 
 export function checkIn(input: { reason: "actions" | "minutes"; count: number }) {
