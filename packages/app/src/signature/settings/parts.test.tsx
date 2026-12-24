@@ -40,6 +40,8 @@ beforeAll(async () => {
     },
   })
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  // The page's note about its server loads every place of the app through Vite; the list has no part in it.
+  mock.module("./server-scope", () => ({ SettingsServerNote: () => null }))
   Select = (await import("./parts")).SettingsSelect
 })
 
