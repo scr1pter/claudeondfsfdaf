@@ -217,7 +217,12 @@ export function slashSend(input: {
   if (!typed) return { kind: "pass" }
   const trigger = typed[1]
   const text = typed[2] ?? ""
-  const row = input.rows.find((item) => item.trigger === trigger) ?? input.rows.find((item) => item.alias === trigger)
+  // As it was typed first: a command of the person's own may differ from Vector's by a capital letter alone.
+  const lower = trigger.toLowerCase()
+  const row =
+    input.rows.find((item) => item.trigger === trigger) ??
+    input.rows.find((item) => item.alias === trigger) ??
+    input.rows.find((item) => item.trigger === lower || item.alias === lower)
   if (row?.text === "engine") return { kind: "pass" }
   // The rows of "More commands" have titles of several words, which people type as they read them. A name, and words a
   // command takes, go first.
@@ -225,10 +230,11 @@ export function slashSend(input: {
   const named = input.rows.find((item) => item.group === "more" && item.title.toLowerCase() === title)
   if (named && (!row || (row.text === "stays" && text))) return { kind: "run", row: named, text: "" }
   if (!row) {
-    const entry = input.entries.find((item) => item.trigger === trigger || item.alias === trigger)
+    const entry = input.entries.find((item) => item.trigger === lower || item.alias === lower)
     return entry ? { kind: "stays", trigger: entry.trigger, why: "absent" } : { kind: "pass" }
   }
-  if (row.text === "stays" && text) return { kind: "stays", trigger, why: "text" }
+  if (row.text === "stays" && text)
+    return { kind: "stays", trigger: row.alias === lower ? lower : row.trigger, why: "text" }
   return { kind: "run", row, text }
 }
 

@@ -28,6 +28,8 @@ export function createInlineEditorController() {
   }
 
   const editorKeyDown = (event: KeyboardEvent, callback: (next: string) => void) => {
+    // These keys accept or drop the word of an input method first.
+    if (event.isComposing) return
     if (event.key === "Enter") {
       event.preventDefault()
       saveEditor(callback)

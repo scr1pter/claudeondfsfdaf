@@ -438,6 +438,7 @@ test("the view hides under every dialog, drawer and full screen of the app's own
     const shown = page
       .getByRole("dialog", { name: surface.says })
       .or(page.getByRole("complementary", { name: surface.says }))
+      .or(page.getByRole("region", { name: surface.says, exact: true }))
     await expect(shown).toBeVisible()
     // What a press in the middle of the screen would reach is the surface's, or the shade's behind a dialog.
     await expect
@@ -615,6 +616,21 @@ test("a message for the cloud computer waits until the plan is read, and never r
   expect(sent).toEqual([])
 })
 
+test("the Editor says that a draft for the cloud computer became a session here, and keeps its words", async ({
+  page,
+}) => {
+  const { sent, host } = await draft(page)
+  await host.click()
+  await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
+  await messageBox(page).click()
+  await page.keyboard.type("Run the packaging dry run")
+  await page.locator('[data-vxs-part="mode-switch"]').getByRole("button", { name: "Editor" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_new/)
+  await expect(toast(page)).toContainText("This session is not on the cloud computer")
+  await expect(messageBox(page).first()).toHaveText("Run the packaging dry run")
+  expect(sent).toEqual([])
+})
+
 test("what is typed while the cloud computer's session opens goes along, and Enter there runs nothing", async ({
   page,
 }) => {
@@ -736,6 +752,56 @@ test("with zero data retention and the web off, the cloud computer's row says wh
   )
   await row.click({ force: true })
   await expect(page.locator('[data-chip="host"]')).toHaveAccessibleName("This Mac")
+})
+
+const LOST = { message: "Vector could not reach vectordev.ai. Check your connection and try again." }
+/** The service said yes, in words this app cannot read. */
+const GARBLED = { ok: true, body: {}, message: "" }
+for (const answer of [
+  { name: "was lost", refuse: LOST, on: true },
+  { name: "was lost", refuse: LOST, on: false },
+  { name: "cannot be read", refuse: GARBLED, on: true },
+])
+  test(`a start whose answer ${answer.name} may have started: the runs are read before Start is offered again${answer.on ? "" : ", with the redesign off"}`, async ({
+    page,
+  }) => {
+    await open(page, { runs: [], refuse: { start: answer.refuse } }, { on: answer.on })
+    if (answer.on) await page.locator('[data-chip="host"]').click()
+    if (answer.on) await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+    if (!answer.on) await page.locator('[data-action="prompt-hosted"]').click()
+    const dialog = page.getByRole("dialog")
+    const start = dialog.getByRole("button", { name: "Start", exact: true })
+    await dialog.getByRole("textbox").first().fill("Run the packaging dry run")
+    // The service has the job, and its status is slow.
+    await cloud(
+      page,
+      (cloud, run) => {
+        cloud.waits = ["status"]
+        cloud.runs.unshift(run)
+      },
+      { id: RUN, state: "running", title: "Run the packaging dry run" } satisfies FakeRun,
+    )
+    await start.click()
+    await expect(dialog).toContainText("Vector could not tell whether the job started")
+    await expect(start).toBeDisabled()
+    await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+    await expect(start).toBeEnabled()
+    const lines = answer.on ? bar(page) : page.locator('[data-component="hosted-bar"]')
+    await expect(lines).toContainText("Run the packaging dry run")
+    expect(await calls(page, "start")).toHaveLength(1)
+  })
+
+test("a job the service refuses did not start, and Start is offered at once", async ({ page }) => {
+  await open(page, { runs: [], refuse: { start: { status: 409, message: "Every cloud computer is busy." } } })
+  await page.locator('[data-chip="host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("textbox").first().fill("Run the packaging dry run")
+  await cloud(page, (cloud) => void (cloud.waits = ["status"]), undefined)
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect(dialog).toContainText("Every cloud computer is busy.")
+  await expect(dialog).not.toContainText("Vector could not tell")
+  await expect(dialog.getByRole("button", { name: "Start", exact: true })).toBeEnabled()
 })
 
 /** What the engine says of Vector Local from now on. `unread`: it answers with an error. */

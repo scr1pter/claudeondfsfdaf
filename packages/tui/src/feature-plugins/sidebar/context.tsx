@@ -99,7 +99,10 @@ function View(props: { api: TuiPluginApi; session_id: string }) {
           state().codium ? 1 : total().codium,
         )}
       </text>
-      <text fg={theme().textMuted}>{state().percent ?? 0}% of context used</text>
+      {/* Nothing can be a share of a window the model does not list. */}
+      <Show when={state().tokens === 0 || state().percent !== null}>
+        <text fg={theme().textMuted}>{state().percent ?? 0}% of context used</text>
+      </Show>
       <text fg={theme().textMuted}>{spent()}</text>
       <For each={delegated()}>{(line) => <text fg={theme().textMuted}>{line}</text>}</For>
       <Show when={spendCapLabel(spend())}>

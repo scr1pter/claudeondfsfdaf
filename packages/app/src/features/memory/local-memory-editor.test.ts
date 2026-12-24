@@ -140,7 +140,7 @@ describe("createLocalMemoryEditor", () => {
     memory.disk.content = "- Changed meanwhile"
     await withEditor(memory.api, async (editor) => {
       await editor.refresh()
-      editor.resume()
+      await editor.resume()
       expect(editor.editing()).toBe(true)
       expect(editor.draft()).toBe("- Use Bun, half typed")
       // It was typed over the older file, so that is what a save is held against.
@@ -151,20 +151,124 @@ describe("createLocalMemoryEditor", () => {
       editor.leave()
     })
     await withEditor(memory.api, async (editor) => {
-      editor.resume()
+      await editor.resume()
       expect(editor.editing()).toBe(false)
       expect(editor.draft()).toBe("")
     })
   })
 
-  test("a panel closed with nothing changed opens closed", () =>
-    withEditor(file("- Use Bun").api, async (editor) => {
+  test("a panel closed with nothing changed opens closed", async () => {
+    const memory = file("- Use Bun")
+    await withEditor(memory.api, async (editor) => {
       await editor.refresh()
       editor.edit()
       editor.leave()
-      editor.resume()
+    })
+    await withEditor(memory.api, async (editor) => {
+      await editor.resume()
       expect(editor.editing()).toBe(false)
-    }))
+    })
+  })
+
+  // The desktop's save, answered when `finish` is called.
+  const slow = (content: string) => {
+    const memory = file(content)
+    const gate = Promise.withResolvers<void>()
+    return {
+      disk: memory.disk,
+      finish: gate.resolve,
+      api: {
+        ...memory.api,
+        write: (next: string, expected: string) => gate.promise.then(() => memory.api.write(next, expected)),
+      } satisfies LocalMemoryApi,
+    }
+  }
+
+  test("a panel closed while it saves leaves nothing unsaved, and the next one shows what was saved", async () => {
+    const memory = slow("- Use Bun")
+    await withEditor(memory.api, async (editor) => {
+      await editor.refresh()
+      editor.edit()
+      editor.setDraft("- Use pnpm")
+      void editor.save()
+      editor.leave()
+    })
+    await withEditor(memory.api, async (editor) => {
+      const opened = Promise.all([editor.refresh(), editor.resume()])
+      memory.finish()
+      await opened
+      expect(memory.disk.content).toBe("- Use pnpm")
+      expect(editor.state()?.content).toBe("- Use pnpm")
+      expect(editor.editing()).toBe(false)
+      editor.edit()
+      editor.setDraft("- Use pnpm and Bun")
+      await editor.save()
+      expect(editor.error()).toBe("")
+      expect(memory.disk.content).toBe("- Use pnpm and Bun")
+    })
+  })
+
+  test("a save that fails after its panel closed is still there to try again", async () => {
+    const fails: LocalMemoryApi = {
+      read: async () => stored("- Use Bun"),
+      write: async () => {
+        throw new Error("disk is full")
+      },
+      clear: async () => empty(),
+    }
+    await withEditor(fails, async (editor) => {
+      await editor.refresh()
+      editor.edit()
+      editor.setDraft("- Use pnpm")
+      void editor.save()
+      editor.leave()
+    })
+    await withEditor(fails, async (editor) => {
+      await editor.resume()
+      expect(editor.draft()).toBe("- Use pnpm")
+      editor.cancelEdit()
+      editor.leave()
+    })
+  })
+
+  test("what is typed while a save runs stays, over the file as saved", async () => {
+    const memory = slow("- Use Bun")
+    await withEditor(memory.api, async (editor) => {
+      await editor.refresh()
+      editor.edit()
+      editor.setDraft("- Use pnpm")
+      const saved = editor.save()
+      editor.setDraft("- Use pnpm\n- And tabs")
+      memory.finish()
+      await saved
+      expect(editor.editing()).toBe(true)
+      expect(editor.draft()).toBe("- Use pnpm\n- And tabs")
+      await editor.save()
+      expect(editor.error()).toBe("")
+      expect(memory.disk.content).toBe("- Use pnpm\n- And tabs")
+      expect(editor.editing()).toBe(false)
+    })
+  })
+
+  test("cancel takes the failed save's reason with it", () =>
+    withEditor(
+      {
+        read: async () => stored("- Use Bun"),
+        write: async () => {
+          throw new Error("disk is full")
+        },
+        clear: async () => empty(),
+      },
+      async (editor) => {
+        await editor.refresh()
+        editor.edit()
+        editor.setDraft("- Use pnpm")
+        await editor.save()
+        expect(editor.error()).toContain("disk is full")
+        editor.cancelEdit()
+        expect(editor.error()).toBe("")
+      },
+    ))
 
   test("a file that could not be read is not saved over as if it were empty", () => {
     const expected: string[] = []

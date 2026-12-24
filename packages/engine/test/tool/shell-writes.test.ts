@@ -133,6 +133,11 @@ describe.skipIf(process.platform === "win32")("shell writes", () => {
         expect(yield* written("sed -i 's/a/b/' x.ts y.ts")).toEqual(["x.ts", "y.ts"])
         expect(yield* written("sed -i '' -e 's/a/b/' x.ts")).toEqual(["x.ts"])
         expect(yield* written("dd if=a.txt of=disk.img")).toEqual(["disk.img"])
+        // Git writes what it prints to the file --output names.
+        expect(yield* written("git log --output=a.log")).toEqual(["a.log"])
+        expect(yield* written("git -C out diff --output 'b c.patch' HEAD")).toEqual(["b c.patch"])
+        expect(yield* written('git show "--output=a.log"')).toEqual(["a.log"])
+        expect(yield* written("git log -1 -- --output=a.log")).toEqual([])
       }).pipe(provideInstance(dir))
     }),
   )

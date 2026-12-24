@@ -94,6 +94,26 @@ describe("the Signature conversation", () => {
     expect(rows(parts, { files: ["a.ts", "b.ts"], signature: false })).toContain("DiffSummary")
   })
 
+  test("the written files are looked through once the turn is over, not while it works", () => {
+    const read: string[] = []
+    const write = (id: string) =>
+      tool(id, "write", 10, {
+        input: {
+          filePath: `/repo/${id}.ts`,
+          get content() {
+            read.push(id)
+            return "one\n"
+          },
+        },
+        metadata: { exists: false, filepath: `/repo/${id}.ts` },
+      })
+    const parts = [write("a"), write("b")]
+    expect(rows(parts, { files: ["a.ts", "b.ts"], busy: true })).toEqual(["UserMessage", "edits:a", "Thinking"])
+    expect(read).toEqual([])
+    expect(rows(parts, { files: ["a.ts", "b.ts"] })).toEqual(["UserMessage", "edits:a"])
+    expect(read).toEqual(["a", "b"])
+  })
+
   test("Thinking shows only while no tool runs; today's design keeps it", () => {
     const running = tool("e1", "edit", 10, { status: "running", input: { filePath: "/repo/a.ts" } })
     expect(rows([running], { busy: true })).not.toContain("Thinking")

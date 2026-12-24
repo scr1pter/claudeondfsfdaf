@@ -6,6 +6,7 @@ import { Deferred, Effect, Layer, Context } from "effect"
 import os from "os"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionV2 } from "@vectordevai/core/permission"
+import { holdbackSpelling } from "@vectordevai/core/review/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { UNREAD } from "@/tool/shell/unread"
@@ -63,9 +64,15 @@ interface State {
 
 export function evaluate(permission: string, pattern: string, ...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule {
   const command = PermissionPolicy.commandPattern(permission, pattern)
+  // A rule that asks before a file is read, or refuses it, means the file in any case: `.ENV` is `.env` on some disks.
+  const folded = permission === "read" ? holdbackSpelling(command) : command
   const rule = rulesets
     .flat()
-    .findLast((rule) => Wildcard.match(permission, rule.permission) && Wildcard.match(command, rule.pattern)) ?? {
+    .findLast(
+      (rule) =>
+        Wildcard.match(permission, rule.permission) &&
+        (Wildcard.match(command, rule.pattern) || (rule.action !== "allow" && Wildcard.match(folded, rule.pattern))),
+    ) ?? {
     action: "ask" as const,
     permission,
     pattern: "*",

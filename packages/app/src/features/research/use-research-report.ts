@@ -61,12 +61,6 @@ export function useResearchReport(props: ToolProps) {
     setVersion((value) => value + 1)
   }
 
-  const exported = async (id: string, format: "markdown" | "json") => {
-    const result = await sdk().client.memory.research.export({ runID: id, format })
-    const body = result.data as unknown
-    return typeof body === "string" ? body : JSON.stringify(body, null, 2)
-  }
-
   const download = (format: ReportFormat) =>
     act(async () => {
       const id = runID()
@@ -89,23 +83,25 @@ export function useResearchReport(props: ToolProps) {
   const save = () => {
     const run = data()?.run
     if (!run) return
-    const client = sdk().client
-    const directory = sdk().directory
+    // Another repository can be opened before the export answers.
+    const from = sdk()
     const wanted = reportPath(run.question, run.created_at)
     // The same question on the same day has the same name, and the person can have edited what was saved: a file that
     // holds something else is left alone. One that is not there reads as empty.
     const free = async (content: string, turn = 1): Promise<string> => {
       const path = turn === 1 ? wanted : wanted.replace(/\.md$/, `-${turn}.md`)
-      const there = (await client.file.read({ directory, path })).data
+      const there = (await from.client.file.read({ directory: from.directory, path })).data
       if (there?.type === "text" && (!there.content || there.content === content)) return path
       if (turn === 50) throw new Error("There are too many reports with this name in .vector/research.")
       return free(content, turn + 1)
     }
     void act(
       async () => {
-        const content = await exported(run.id, "markdown")
+        const result = await from.client.memory.research.export({ runID: run.id, format: "markdown" })
+        const body: unknown = result.data
+        const content = typeof body === "string" ? body : JSON.stringify(body, null, 2)
         const path = await free(content)
-        await client.file.write({ directory, path, content })
+        await from.client.file.write({ directory: from.directory, path, content })
         return `Saved to ${path}`
       },
       (path) => path,

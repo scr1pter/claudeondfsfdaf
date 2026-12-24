@@ -8,6 +8,7 @@ import { ComputerProgram } from "@vectordevai/core/computer/program"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { Plan } from "@vectordevai/core/session/plan"
 import { Global } from "@vectordevai/core/global"
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
@@ -229,6 +230,8 @@ export const ComputerTool = Tool.define(
         reading?: string
         refs?: (string | null)[]
         native?: ComputerNativeContext.Outcome
+        /** The person stopped this run at one of its own questions, so the processor ends the turn as well. */
+        ended?: true
       } = {
         truncated: false,
         action: input.action,
@@ -345,6 +348,8 @@ export const ComputerTool = Tool.define(
               ? 'This model cannot see screenshots; use read_ui refs. To scroll, press the Page Down key instead: action key, keys "pagedown" ("pageup" goes back).'
               : "This model cannot see screenshots; use read_ui refs",
           })
+        const asked = ctx.messages.findLast((message) => message.info.role === "user" && Plan.spoken(message.parts))
+          ?.info.time.created
         const envelope = {
           v: Computer.PROTOCOL,
           rootSessionID: ctx.sessionID,
@@ -375,6 +380,7 @@ export const ComputerTool = Tool.define(
                       command: "acquire",
                       title: Computer.clean(session.title, 256),
                       ...(wait ? { wait } : {}),
+                      ...(asked === undefined ? {} : { asked }),
                     }),
                   ).pipe(
                     Effect.tap((reply) =>
@@ -482,6 +488,7 @@ export const ComputerTool = Tool.define(
             state.nextActions ??= allowance.actions
             state.nextActiveMs ??= allowance.milliseconds
             const stop = Effect.fn("ComputerTool.stop")(function* () {
+              metadata.ended = true
               yield* computer.stop(state)
               return yield* new Refusal({ code: "stopped", message: `The user stopped ${Hands.NAME}.` })
             })
@@ -2082,6 +2089,8 @@ function blockedMessage(reason: ComputerApps.BlockReason, name: string) {
       return `Your company doesn't allow ${Hands.NAME} to use ${name}.`
     case "denied":
       return deniedMessage(name)
+    case "unknown":
+      return `Vector can't tell which app this is, so ${Hands.NAME} can't use it.`
   }
 }
 

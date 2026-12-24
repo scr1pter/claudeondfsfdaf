@@ -51,6 +51,7 @@ const {
   getParallelWorkspace,
   interruptEngineSession,
   listParallelWorkspaces,
+  mainWorkingTreeDiff,
   mergeParallelWorkspace,
   mergeParallelWorkspaceSelection,
   refreshParallelWorkspace,
@@ -595,4 +596,54 @@ describe("interrupting an engine session", () => {
       "The engine confirmed the interrupt.",
     ])
   }, 15_000)
+})
+
+describe("the main working tree's own changes", () => {
+  beforeEach(async () => {
+    userDataPath = await mkdtemp(join(tmpdir(), "vector-main-"))
+  })
+  afterEach(() => rm(userDataPath, { recursive: true, force: true }))
+
+  const folder = async () => {
+    const path = join(userDataPath, "main-tree")
+    await mkdir(path, { recursive: true })
+    await writeFile(join(path, "a.txt"), "one\n")
+    return path
+  }
+
+  test("a clean tree and a folder without git have none", async () => {
+    const path = await folder()
+    expect(await mainWorkingTreeDiff(path)).toBe("")
+    await commitAll(path)
+    expect(await mainWorkingTreeDiff(path)).toBe("")
+    await writeFile(join(path, "a.txt"), "two\n")
+    expect(await mainWorkingTreeDiff(path)).toContain("+two")
+  })
+
+  test("a repository without a commit shows its staged files", async () => {
+    const path = await folder()
+    await runGit(["init", "-q"], path)
+    await runGit(["add", "."], path)
+    expect(await mainWorkingTreeDiff(path)).toContain("+one")
+  })
+
+  test("a git failure is an error, not an empty answer", async () => {
+    const path = await folder()
+    await commitAll(path)
+    await writeFile(join(path, "a.txt"), "two\n")
+    await writeFile(join(path, ".git", "index"), "broken")
+    await expect(mainWorkingTreeDiff(path)).rejects.toThrow()
+    await expect(mainWorkingTreeDiff(join(path, "gone"))).rejects.toThrow()
+    // Git calls a damaged repository "not a git repository" too.
+    await rm(join(path, ".git", "HEAD"))
+    await expect(mainWorkingTreeDiff(path)).rejects.toThrow()
+  })
+
+  test("a new file shows when a folder inside the repository is open", async () => {
+    const path = await folder()
+    await commitAll(path)
+    await mkdir(join(path, "inner"))
+    await writeFile(join(path, "inner", "new.txt"), "fresh\n")
+    expect(await mainWorkingTreeDiff(join(path, "inner"))).toContain("+fresh")
+  })
 })

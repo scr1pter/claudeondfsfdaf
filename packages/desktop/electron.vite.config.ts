@@ -80,6 +80,7 @@ export default defineConfig({
     ],
   },
   preload: {
+    define: { "import.meta.env.VECTOR_CHANNEL": JSON.stringify(channel) },
     build: {
       rollupOptions: {
         input: { index: "src/preload/index.ts", "computer-overlay": "src/preload/computer-overlay.ts" },

@@ -30,13 +30,14 @@ export function usePlanQuestion(sessionID: () => string | undefined) {
         () => false,
       )
   }
-  const researched = createMemo(() => {
+  // Not a memo: it looks through the whole chat, which only a box set to research has a use for.
+  const researched = () => {
     const id = signature() ? sessionID() : undefined
     if (!id) return false
     return (sync().data.message[id] ?? []).some((message) =>
       sync().data.part[message.id]?.some((part) => part.type === "tool" && part.tool.startsWith("research_")),
     )
-  })
+  }
   return {
     waiting: () => !!request(),
     /** This chat has a research run of its own, working or finished. */

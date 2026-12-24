@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Effect, Layer, Schema } from "effect"
 import { Config } from "@vectordevai/core/config"
@@ -10,6 +10,7 @@ import { EventV2 } from "@vectordevai/core/event"
 import { Location } from "@vectordevai/core/location"
 import { Pty } from "@vectordevai/core/pty"
 import type { PtyID } from "@vectordevai/core/pty/schema"
+import { ShellIntegration } from "@vectordevai/core/pty/shell-integration"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { which } from "@vectordevai/core/util/which"
 import { location } from "../fixture/location"
@@ -250,6 +251,38 @@ describe("shell integration", () => {
     )
   }
 
+  // As where PowerShell's policy lets no script run: loading Vector's fails, and it can take nothing away itself.
+  const pwsh = which("pwsh")
+  const withPwsh = pwsh && supported("pwsh", pwsh) ? live : live.skip
+  withPwsh(
+    "pwsh that cannot load Vector's script hands nothing of Vector's to the programs it runs",
+    () =>
+      Effect.gen(function* () {
+        const home = (yield* Effect.acquireRelease(Effect.promise(tmpdir), (dir) =>
+          Effect.promise(() => dir[Symbol.asyncDispose]()),
+        )).path
+        const launch = yield* ShellIntegration.prepare(pwsh!, ["-NoProfile"], {}, home)
+        const scripts = yield* Effect.promise(() => Array.fromAsync(new Bun.Glob("*/vector.ps1").scan(home)))
+        expect(scripts).toHaveLength(1)
+        yield* Effect.promise(() => rm(path.join(home, scripts[0])))
+        const shown = execFileSync(pwsh!, launch!.args, {
+          encoding: "utf8",
+          input: 'env\nWrite-Host "left=[$__VectorShell]"\nexit\n',
+          env: {
+            PATH: process.env.PATH,
+            HOME: home,
+            POWERSHELL_UPDATECHECK: "Off",
+            POWERSHELL_TELEMETRY_OPTOUT: "1",
+            ...launch!.env,
+          },
+        })
+        expect(shown).toContain(`HOME=${home}`)
+        expect(shown).not.toContain(launch!.nonce)
+        expect(shown).toContain("left=[]")
+      }),
+    60_000,
+  )
+
   const bash = which("bash")
   const withBash = bash && supported("bash", bash) ? live : live.skip
 
@@ -267,6 +300,34 @@ describe("shell integration", () => {
         ["ls /no-such-folder", 2],
         undefined,
         ["", 1],
+      ])
+    }),
+  )
+
+  withBash("a failure names the folder it ran in without the secret in its path", () =>
+    Effect.gen(function* () {
+      const terminal = yield* open(bash!, SHELLS.bash.files)
+      yield* waitFor("the first prompt", () => terminal.prompts() > 0)
+      yield* terminal.run(`mkdir ghp_${"a1".repeat(18)}; cd ghp_*; false`)
+      yield* terminal.run("ls /no-such-folder")
+      const failure = yield* waitFor("the failure", () => terminal.failures.at(-1))
+      expect(failure.cwd).toBe(path.join(terminal.home, "[redacted]"))
+    }),
+  )
+
+  withBash("a prompt command put before Vector's own is not taken for the command that failed", () =>
+    Effect.gen(function* () {
+      const terminal = yield* open(bash!, SHELLS.bash.files)
+      yield* waitFor("the first prompt", () => terminal.prompts() > 0)
+      // What reading ~/.bashrc again does where it has such a line.
+      yield* terminal.run(`PROMPT_COMMAND="(exit 9); $PROMPT_COMMAND"`)
+      yield* terminal.run("true")
+      yield* terminal.run("ls /no-such-folder")
+      yield* terminal.run("true")
+      yield* waitFor("the failure to clear", () => terminal.failures.length >= 2)
+      expect(terminal.failures.map((failure) => failure && [failure.command, failure.exitCode])).toEqual([
+        ["ls /no-such-folder", 2],
+        undefined,
       ])
     }),
   )

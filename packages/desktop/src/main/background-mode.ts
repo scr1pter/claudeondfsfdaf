@@ -55,8 +55,8 @@ export function workInProgress(input: BackgroundWorkState) {
   const agents = input.agents ?? 0
   const waiting = input.agentsWaiting ?? 0
   if (agents > input.inFlightRuns) {
-    if (waiting >= agents) return `${plural(agents, "agent")} waiting for you`
-    return `${plural(agents, "agent")} working${waiting > 0 ? `, ${waiting} waiting for you` : ""}`
+    if (waiting >= agents) return `${plural(agents, "agent")} waiting for an answer`
+    return `${plural(agents, "agent")} working${waiting > 0 ? `, ${waiting} waiting for an answer` : ""}`
   }
   if (input.inFlightRuns > 0) return `${plural(input.inFlightRuns, "background run")} in progress`
 }

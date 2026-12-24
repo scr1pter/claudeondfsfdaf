@@ -7,13 +7,25 @@
 import type { PermissionRequest, QuestionRequest } from "@vectordevai/sdk/v2"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { batch, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount } from "solid-js"
+import { useLocation } from "@solidjs/router"
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  on,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { ImageAttachmentPart } from "@/context/prompt"
 import { usePermission } from "@/context/permission"
 import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { useSettleMode } from "@/context/settle-mode"
 import { useSync } from "@/context/sync"
 import {
   browserAgentApi,
@@ -39,6 +51,8 @@ import { addressParts, applyPage, browserPhase, pages, tabTitle } from "./browse
 import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOver, surface } from "./control-store"
 import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
+import { addShot, takeShot } from "./shot-queue"
+import { otherChat } from "./to-chat"
 import { createDevServers } from "./use-dev-servers"
 
 /** The engine's own words for the question it asks when it hands the page over (engine tool/browser.ts). */
@@ -55,9 +69,11 @@ function readSaved(key: string) {
   }
 }
 
-function save(key: string, url: string) {
+/** Without an address it forgets the one it has. */
+function save(key: string, url: string | undefined) {
   try {
-    localStorage.setItem(key, url)
+    if (url) localStorage.setItem(key, url)
+    if (!url) localStorage.removeItem(key)
   } catch {
     // Local convenience only.
   }
@@ -80,7 +96,9 @@ export function createBrowserController(input: {
   const sdk = useSDK()
   const sync = useSync()
   const permission = usePermission()
+  const settle = useSettleMode()
   const prompt = usePrompt()
+  const location = useLocation()
   const dialog = useDialog()
   const platform = usePlatform()
   const t = input.ctx.t
@@ -142,6 +160,9 @@ export function createBrowserController(input: {
   const agentTab = createMemo(() => open().find((tab) => tab.active))
   /** The page on screen, which has no address yet while a new tab loads: what the Private switch is for. */
   const shown = createMemo(() => state.tabs.find((tab) => tab.active))
+  /** Keeps where the page is, to open there next time. That page is a shared one, so a private one's is not kept. */
+  const remember = () => save(storageKey, shown()?.private ? undefined : shown()?.url)
+  createEffect(on(() => !!shown()?.private, remember, { defer: true }))
 
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
@@ -173,6 +194,29 @@ export function createBrowserController(input: {
   const steps = () => kept.steps
   const stepLabel = (step: BrowserStep) => [t(step.verb), step.target].filter(Boolean).join(" ")
   const time = (step: BrowserStep) => (step.running ? t("vxs.browser.steps.now") : stepTime(step.at))
+
+  // ---- The screenshots at full size ----
+  const openFilm = (index: number) => {
+    // In the card there is no room for them: the window it floats in shows them.
+    if (input.watching) return askCopies(input.sessionKey, { do: "film", index })
+    if (state.film < 0) opener = document.activeElement
+    cover("film", true)
+    setState("film", index)
+  }
+  // Those pressed in the chat's own row (browser-group.tsx).
+  if (!input.watching) {
+    createEffect(() => {
+      const id = takeShot(input.sessionKey)
+      const index = id ? untrack(steps).findIndex((step) => step.id === id && step.shot) : -1
+      if (index >= 0) untrack(() => openFilm(index))
+    })
+    onCleanup(
+      onCopyAsks(input.sessionKey, (act) => {
+        if (act.do === "shot" && (surface() === "browser" || browserRuns(input.sessionKey)))
+          addShot(input.sessionKey, act.id)
+      }),
+    )
+  }
 
   /** The one sentence that says who is using the page. */
   const who = createMemo(() => {
@@ -314,7 +358,7 @@ export function createBrowserController(input: {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
       setState({ blank: false, loading: true })
     })
-    save(storageKey, url)
+    if (beside || !shown()?.private) save(storageKey, url)
     // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
     syncBounds()
     requestAnimationFrame(syncBounds)
@@ -406,22 +450,23 @@ export function createBrowserController(input: {
   }
 
   // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
-  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
-  const follow = async (url: string) => {
-    // One that cannot open here opens in the default browser, so nothing is said of it.
-    if (!(await mine(true)) || disposed) return platform.openLink(url)
+  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser, or
+  // wherever its asker says.
+  const follow = async (link: ReturnType<typeof takeLinks>[number]) => {
+    // One that cannot open here goes elsewhere, so nothing is said of it.
+    if (!(await mine(true)) || disposed) return link.elsewhere()
     batch(() => {
       setState("covers", "film", false)
       setState("film", -1)
     })
     const before = open().map((tab) => tab.id)
     // Not waited for: a site that hangs must not hold the next link.
-    void go(url, true, false, { own: true }).then((report) => {
+    void go(link.url, true, false, { own: true }).then((report) => {
       if (report?.ok) return
       // Its tab is there and in front, on a page that did not load: said here, not opened a second time.
       if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id)))
         return failed("vxs.browser.openFailed", report.error)
-      platform.openLink(url)
+      link.elsewhere()
     })
   }
   // One after the other: a second click must not open its page while the first is still stopping the run.
@@ -429,7 +474,7 @@ export function createBrowserController(input: {
   createEffect(() => {
     // Until the desktop has said which pages are open, a link would replace the one in front.
     if (!api || !(state.attached || state.blank)) return
-    takeLinks(input.contextId).forEach((url) => (line = line.then(() => follow(url))))
+    takeLinks(input.contextId).forEach((link) => (line = line.then(() => follow(link))))
   })
 
   const [giving, setGiving] = createSignal(false)
@@ -439,10 +484,13 @@ export function createBrowserController(input: {
     setGiving(true)
     const question = handoff()
     const user = turn().user
+    const client = sdk().client
+    // An answer goes to a run that has its mode; without a question a new one starts.
+    if (!question && sessionID && user && !(await settle(sessionID))) return setGiving(false)
     const answer = question
-      ? sdk().client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
+      ? client.question.reply({ requestID: question.id, answers: [[CONTINUE]] })
       : sessionID && user
-        ? sdk().client.session.promptAsync({
+        ? client.session.promptAsync({
             sessionID,
             agent: user.agent,
             model: { providerID: user.model.providerID, modelID: user.model.modelID },
@@ -477,6 +525,13 @@ export function createBrowserController(input: {
   )
 
   // ---- The chat ----
+  const chat = () =>
+    otherChat({
+      contextId: input.contextId,
+      sessionKey: input.sessionKey,
+      route: () => location.pathname,
+      failed: () => failed("vxs.browser.send.failed"),
+    })
   const attach = (dataUrl: string, draft = prompt.capture()) => {
     const image: ImageAttachmentPart = {
       type: "image",
@@ -485,7 +540,11 @@ export function createBrowserController(input: {
       mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
       dataUrl,
     }
-    draft.set([...draft.current(), image], draft.cursor())
+    const other = chat()
+    if (!other) return draft.set([...draft.current(), image], draft.cursor())
+    other.attach(image)
+    // The card is in view as it is; the main window may be behind this one.
+    if (surface() === "browser") other.focus()
   }
   const screenshot = () => {
     // The session may change while the picture is made: it belongs to the message it was asked for.
@@ -592,7 +651,7 @@ export function createBrowserController(input: {
           )
       })
       if (event.crashed && !input.watching) failed("vxs.browser.crashed", t("vxs.browser.crashed.detail"))
-      if (event.url) save(storageKey, event.url)
+      if (event.url) remember()
       requestAnimationFrame(syncBounds)
     })
     // While a blank tab is in front the page events stop, and this is how the panel hears of Vector's tabs. A report
@@ -604,6 +663,8 @@ export function createBrowserController(input: {
         // The desktop forgot this panel with the browser. Without a new attach the next page would open out of sight.
         return void attachPage()
       }
+      // Another window has the page now: a blank tab stands here, and choosing the page's tab takes it back.
+      if (event.shown && event.here === false && state.attached) setState("blank", true)
       if (event.tabs !== state.tabs.length) return void list()
       if (event.url && !state.attached)
         setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.busy }))
@@ -750,13 +811,7 @@ export function createBrowserController(input: {
     stepLabel,
     stepTime: time,
     film: () => state.film,
-    openFilm: (index: number) => {
-      // In the card there is no room for them: the window it floats in shows them.
-      if (input.watching) return askCopies(input.sessionKey, { do: "film", index })
-      if (state.film < 0) opener = document.activeElement
-      cover("film", true)
-      setState("film", index)
-    },
+    openFilm,
     closeFilm: () => {
       cover("film", false)
       setState("film", -1)
@@ -764,6 +819,7 @@ export function createBrowserController(input: {
     /** Back to the step the screenshots were opened from. */
     leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
     attach,
+    otherChat: chat,
     screenshot: () => void screenshot(),
     cover,
     /** Ends the page this far above its place's lower edge, for a toast to stand there. */

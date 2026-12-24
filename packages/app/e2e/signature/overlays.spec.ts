@@ -38,6 +38,13 @@ const css = (page: Page, selector: string, props: string[]) =>
       return Object.fromEntries(names.map((n) => [n, s.getPropertyValue(n)]))
     }, props)
 
+/** Shows a toast with the page's own function; `undo` gives it a button. */
+const toast = (page: Page, input: { title: string; undo?: boolean; [option: string]: unknown }) =>
+  page.evaluate(({ undo, ...input }) => {
+    const show = (globalThis as unknown as { showVxsToast(options: Record<string, unknown>): number }).showVxsToast
+    return show(undo ? { ...input, actions: [{ label: "Undo", onClick() {} }] } : input)
+  }, input)
+
 test.describe("signature overlays", () => {
   test("View options menu matches the More board box", async ({ page }) => {
     await open(page, "view")
@@ -216,7 +223,7 @@ test.describe("signature overlays", () => {
   test("toast: card and pill", async ({ page }) => {
     await open(page, "toast")
     const toasts = page.locator('[data-vxs="toast"]')
-    await expect(toasts).toHaveCount(2)
+    await expect(toasts).toHaveCount(1)
     const card = page.locator('[data-vxs="toast"][data-variant="card"]')
     const s = await css(page, '[data-vxs="toast"][data-variant="card"]', [
       "background-color",
@@ -227,6 +234,8 @@ test.describe("signature overlays", () => {
     expectColor(s["background-color"], "rgb(42, 41, 47)")
     expect(s["border-top-left-radius"]).toBe("10px")
     expect(s["width"]).toBe("360px")
+    expect(await card.evaluate((el) => getComputedStyle(el.closest("[data-vxs=toast-region]")!).zIndex)).toBe("60")
+    await page.goto(`${fixture("toast")}&pill`)
     const pill = (await page.locator('[data-vxs="toast"][data-variant="pill"]').boundingBox())!
     expect(pill.height).toBeCloseTo(24, 0)
     expect(
@@ -234,7 +243,92 @@ test.describe("signature overlays", () => {
         .locator('[data-vxs="toast"][data-variant="pill"]')
         .evaluate((el) => getComputedStyle(el).borderTopColor),
     ).toBe("rgba(182, 159, 247, 0.34)")
-    expect(await card.evaluate((el) => getComputedStyle(el.closest("[data-vxs=toast-region]")!).zIndex)).toBe("60")
+  })
+
+  test("toast: the boards' line, 32 tall with its check", async ({ page }) => {
+    await page.goto(`${fixture("toast")}&none`)
+    await toast(page, { title: "Link copied", variant: "line", duration: 600_000 })
+    const line = page.locator('[data-vxs="toast"][data-variant="line"]')
+    await expect(line.locator('[data-part="icon"] svg')).toBeVisible()
+    await expect(line).toHaveCSS("height", "32px")
+    await expect(line).toHaveCSS("border-radius", "8px")
+    await expect(line.locator('[data-part="title"]')).toHaveCSS("font-size", "12px")
+    await expect(line.getByRole("button")).toHaveCount(0)
+  })
+
+  test("toasts come one at a time; one that stays returns, and equal words are one toast", async ({ page }) => {
+    await page.goto(`${fixture("toast")}&none`)
+    const seen = page.locator('[data-vxs="toast"]:visible')
+    await toast(page, { title: "Permission required", persistent: true })
+    await expect(seen).toHaveText("Permission required")
+    // A card waits for the one before it; a done line makes way at once.
+    const first = await toast(page, { title: "First refusal", description: "Why", duration: 1_500 })
+    expect(await toast(page, { title: "First refusal", description: "Why", duration: 1_500 })).toBe(first)
+    await toast(page, { title: "Link copied", variant: "line", duration: 600_000 })
+    await expect(seen).toHaveCount(1)
+    await expect(seen).toContainText("First refusal")
+    await expect(seen).toHaveText("Link copied")
+    await toast(page, { title: "Second refusal", description: "Why", duration: 1_000 })
+    await expect(seen).toContainText("Second refusal")
+    await expect(seen).toHaveText("Permission required")
+    // Not from under the pointer.
+    await seen.hover()
+    await toast(page, { title: "Third refusal", description: "Why", duration: 1_000 })
+    await page.waitForTimeout(400)
+    await expect(seen).toHaveText("Permission required")
+    await page.mouse.move(5, 5)
+    await expect(seen).toContainText("Third refusal")
+    await expect(seen).toHaveText("Permission required")
+    await seen.getByRole("button", { name: "Dismiss" }).click()
+    await expect(page.locator('[data-vxs="toast"]')).toHaveCount(0)
+    // Closed under the pointer, it does not hold the next one's time.
+    await toast(page, { title: "Goes by itself", description: "Why", duration: 600 })
+    await expect(seen).toContainText("Goes by itself")
+    await page.mouse.move(5, 5)
+    await expect(seen).toHaveCount(0)
+  })
+
+  test("Tab keeps a toast that stays, and a done line that waited is seen for its time", async ({ page }) => {
+    await page.goto(`${fixture("toast")}&none`)
+    const seen = page.locator('[data-vxs="toast"]:visible')
+    await toast(page, { title: "Permission required", persistent: true, undo: true })
+    await page.getByRole("button", { name: "Undo" }).focus()
+    await toast(page, { title: "Refusal", description: "Why", duration: 5_000 })
+    await page.keyboard.press("Tab")
+    await expect(seen.getByRole("button", { name: "Dismiss" })).toBeFocused()
+    await page.waitForTimeout(300)
+    await expect(seen).toContainText("Permission required")
+    await page.keyboard.press("Enter")
+    await expect(seen).toContainText("Refusal")
+    await toast(page, { title: "Link copied", variant: "line", duration: 4_000 })
+    await toast(page, { title: "Another refusal", description: "Why", duration: 900 })
+    await expect(seen).toHaveText("Link copied")
+    await page.waitForTimeout(600)
+    await expect(seen).toHaveText("Link copied")
+    await expect(seen).toContainText("Another refusal")
+    await expect(seen).toHaveCount(0)
+  })
+
+  test("a toast with a button stays ten seconds, longer under the pointer or the focus", async ({ page }) => {
+    await page.clock.install()
+    await page.goto(`${fixture("toast")}&none`)
+    const undo = page.getByRole("button", { name: "Undo" })
+    const status = page.getByRole("status").filter({ hasText: "Archived" })
+    const show = () => toast(page, { title: "Archived", duration: 2_000, undo: true })
+    await show()
+    await expect(undo).toBeVisible()
+    await page.clock.runFor(9_000)
+    await expect(status).toHaveCount(1)
+    await undo.focus()
+    await page.clock.runFor(30_000)
+    await expect(status).toHaveCount(1)
+    await undo.blur()
+    await status.hover()
+    await page.clock.runFor(30_000)
+    await expect(status).toHaveCount(1)
+    await page.mouse.move(5, 5)
+    await page.clock.runFor(2_000)
+    await expect(status).toHaveCount(0)
   })
 
   test("cards and empty states", async ({ page }) => {
