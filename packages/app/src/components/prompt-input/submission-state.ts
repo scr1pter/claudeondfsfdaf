@@ -77,7 +77,10 @@ export function createPromptSubmissionState(input: {
     } {
       const now = target.current()
       const own = { target, prompt: input.prompt, context: input.context }
-      if (same(now, input.prompt) || now === cleared || blank(now)) return own
+      // A picture that stood beside a command stayed there, and comes back with it.
+      const pictures = new Set(input.prompt.flatMap((part) => (part.type === "image" ? [part.id] : [])))
+      const newer = now.filter((part) => part.type !== "image" || !pictures.has(part.id))
+      if (same(now, input.prompt) || now === cleared || blank(newer)) return own
       if (cleared === undefined && continued === undefined && initial.current() === input.prompt) return own
       const on = continued && promptWords(now).startsWith(continued)
       return { ...own, prompt: inFront(input.prompt, now, on ? "" : "\n"), joined: true }

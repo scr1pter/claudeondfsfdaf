@@ -1315,9 +1315,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const currentPrompt = submission.prompt
     const context = submission.context
     const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
-    const images = prepared ? [] : input.imageAttachments().slice()
     const isPlanMode = planMode.enabled()
     const mode = isPlanMode || prepared ? "normal" : input.mode()
+    // A picture is no part of a terminal command: it waits in the box for the next message.
+    const images = prepared || mode === "shell" ? [] : input.imageAttachments().slice()
+    const sent = mode === "shell" ? currentPrompt.filter((part) => part.type !== "image") : currentPrompt
     const chosenExecutionMode = input.executionMode?.() ?? "normal"
     // An approved plan is built, whichever lane the composer's next message would take.
     const requestedExecutionMode = prepared && chosenExecutionMode !== "fast" ? "normal" : chosenExecutionMode
@@ -1638,7 +1640,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (first && !first.take()) return
 
     if (!prepared) {
-      input.addToHistory(currentPrompt, mode)
+      input.addToHistory(sent, mode)
       input.resetHistoryNavigation()
     }
 
@@ -1736,7 +1738,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
-      prompt: shots ? currentPrompt : withoutShots(currentPrompt),
+      prompt: shots ? sent : withoutShots(sent),
       context,
       agent,
       model,
@@ -1781,7 +1783,13 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (here && !prepared) input.beforeClear?.()
       // The new session's box starts as a message box, where a command would go to the model. It stays in the history.
       const command = isNewSession && shellBox
+      const waiting = mode === "shell" ? target.current().filter((part) => part.type === "image") : []
       const cleared = submission.clear({ keep: !command })
+      if (waiting.length) {
+        const box = submission.target()
+        const there = new Set(box.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
+        box.set([...box.current(), ...waiting.filter((part) => !there.has(part.id))], box.cursor())
+      }
       if (cleared.left && !command) restorePastes(target, "", marks)
       if (cleared.left && command) input.addToHistory(cleared.left, "shell")
       follow()
