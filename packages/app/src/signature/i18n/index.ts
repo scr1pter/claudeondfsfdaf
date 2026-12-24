@@ -40,6 +40,7 @@ import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
+import { importSignins } from "./import-signins"
 import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { settingsRemote } from "./settings-remote"
@@ -93,6 +94,7 @@ export const signature = {
   ...settingsEverywhere,
   ...settingsReview,
   ...tasks,
+  ...importSignins,
   ...workflowReview,
   ...workflowRuns,
   ...settingsRemote,

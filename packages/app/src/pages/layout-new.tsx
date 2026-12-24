@@ -539,11 +539,12 @@ type SwarmOrchestratorApi = {
   }) => Promise<SwarmRunRecord>
   resume: (id: string) => Promise<SwarmRunRecord>
   stop: (id: string) => Promise<SwarmRunRecord>
-  merge: (id: string, force?: boolean) => Promise<SwarmRunRecord>
+  merge: (id: string, force?: boolean, expected?: { branch?: string }) => Promise<SwarmRunRecord>
   mergeSelection: (
     id: string,
     selection: { hunkIds?: string[]; files?: string[] },
     force?: boolean,
+    expected?: { branch?: string },
   ) => Promise<SwarmRunRecord>
   discard: (id: string) => Promise<SwarmRunRecord>
 }
@@ -1512,6 +1513,13 @@ export default function NewLayout(props: ParentProps) {
     // to the page you're already on. Cloud was missing here — that was the bug.
     if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute() || onPlace()) return
     setFullscreenReturnPath(path + (location.search ?? ""))
+  })
+  // A first message can become its session while a place covers the draft: from then on the place covers that session.
+  createEffect(() => {
+    const draftID = onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : undefined
+    if (!draftID || tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draftID)) return
+    const session = tabs.sentTo(draftID)
+    if (session) setFullscreenReturnPath(session)
   })
 
   const closeFullscreenWorkspace = () => {
@@ -3521,13 +3529,13 @@ export default function NewLayout(props: ParentProps) {
     logParallelTimeline("Agent swarm resumed", "running", run.currentStep)
   }
 
-  const mergeSwarm = async (id: string) => {
+  const mergeSwarm = async (id: string, expected?: Pick<Expected, "branch">) => {
     const api = swarmApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
-    const run = await api.merge(id).catch((error: unknown) => {
+    const run = await api.merge(id, false, expected).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Swarm merge blocked", description: message })
@@ -3548,13 +3556,17 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
-  const mergeSwarmSelection = async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
+  const mergeSwarmSelection = async (
+    id: string,
+    selection: { hunkIds: string[]; files: string[] },
+    expected?: Pick<Expected, "branch">,
+  ) => {
     const api = swarmApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
-    const run = await api.mergeSelection(id, selection).catch((error: unknown) => {
+    const run = await api.mergeSelection(id, selection, false, expected).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Selective merge blocked", description: message })
@@ -3797,6 +3809,7 @@ export default function NewLayout(props: ParentProps) {
     client: (directory) => serverSDK().createClient({ directory }),
     working: (sessionID) => serverSync().session.data.session_working(sessionID),
     cached: (sessionID) => serverSync().session.get(sessionID),
+    deleted: (sessionID) => serverSync().session.deleted(sessionID),
     save: recordSessionOutcome,
     activated: () => {
       setOnboardingFlag("providerVerified")

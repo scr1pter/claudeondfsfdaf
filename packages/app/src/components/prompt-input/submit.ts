@@ -53,6 +53,7 @@ import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import type { FollowupPreference } from "@/context/settings"
+import { withoutShots, withShots } from "@/features/preview-inspect/preview-inspect-model"
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/features/background-tasks/stop-helpers"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
@@ -192,7 +193,8 @@ export function isCommand(text: string, commands: readonly { name: string }[]) {
   return commands.some((item) => item.name === name)
 }
 
-const draftImages = (prompt: Prompt) => prompt.filter((part): part is ImageAttachmentPart => part.type === "image")
+const draftImages = (prompt: Prompt) =>
+  withShots(prompt.filter((part): part is ImageAttachmentPart => part.type === "image"))
 
 // What a message carries besides its text, as the engine counts it when it sizes the message: a greeting with a
 // screenshot, a file, a named subagent or a computer pill is never a bare reply.
@@ -804,6 +806,9 @@ const PLAN_CLOSE_MS = 3_000
 // First sends of a new session that are under way, by draft. Kept outside the composer: a draft that is left and opened
 // again while its worktree or its session is being made gets a new composer, and must not send a second time.
 const [firstSends, setFirstSends] = createSignal<ReadonlySet<string>>(new Set())
+/** The conversations whose engine is being told the mode before a message goes out. */
+const settling = new Set<string>()
+
 /** How many sends of each draft have ended. One that began before the last of them ended is the same send again. */
 const endedSends = new Map<string, number>()
 
@@ -1103,6 +1108,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         commentID: item.commentID,
         commentOrigin: item.commentOrigin,
         preview: item.preview,
+        diff: item.diff,
         plan: item.plan,
       })
     }
@@ -1452,6 +1458,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       modelID: routed.model.id,
       providerID: routed.model.provider.id,
     }
+    // The picture of an element picked in Preview goes only to a model that reads images, and never picks the model.
+    const shots = routeModelForImages({ current: routed.model, available: [] }).model !== undefined
     // A session can remember the hidden `plan` agent after Plan Mode is turned
     // off. Never carry that read-only agent into an ordinary build submission.
     const resolvedAgent = resolveSubmissionAgent({
@@ -1556,6 +1564,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
 
+    const upgraded = (routed.image || routed.task) && routed.model.id !== currentModel.id ? model : undefined
     let session = isNewSession ? undefined : input.info()
     let shellBox = false
     if (!session && isNewSession) {
@@ -1588,9 +1597,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         input.onNewSessionWorktreeReset?.(draftID)
         seed(sessionDirectory, created)
         session = created
-        if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
-        if (input.askInSession?.()) permission.disableAutoAccept(session.id, sessionDirectory)
-        local.session.promote(sessionDirectory, session.id)
+        if (shouldAutoAccept) void permission.enableAutoAccept(session.id, sessionDirectory)
+        if (input.askInSession?.()) void permission.disableAutoAccept(session.id, sessionDirectory)
+        local.session.promote(sessionDirectory, session.id, upgraded)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         // Read before the page changes, which starts the new session's box as a message box.
         shellBox = input.mode() === "shell"
@@ -1610,9 +1619,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // A toast disappears; the composer chip is what the user reads before every
     // subsequent prompt. Leaving it on the model they picked while sending to a
     // different one meant they could not tell what they were being billed for.
-    if ((routed.image || routed.task) && routed.model.id !== currentModel.id) {
-      local.model.set({ providerID: routed.model.provider.id, modelID: routed.model.id }, { recent: true })
-    }
+    // A new session was promoted with the model: the route is still the draft's
+    // here, so this alone would leave the session on the model they picked.
+    if (upgraded) local.model.set(upgraded, { recent: true })
     if (routed.image) {
       showToast({
         title: "Vector selected an image-capable model",
@@ -1633,7 +1642,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
-      prompt: currentPrompt,
+      prompt: shots ? currentPrompt : withoutShots(currentPrompt),
       context,
       agent,
       model,
@@ -1726,6 +1735,24 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
+    // Queued or sent, now or later: from here on the engine asks as the mode on the box says. The words are still in the
+    // box meanwhile, so a second Enter is the same message again.
+    if (settling.has(session.id)) {
+      restorePastes(target, "", marks)
+      return
+    }
+    const conversation = session.id
+    settling.add(conversation)
+    const taken = await permission
+      .settle(conversation, sessionDirectory, client)
+      .finally(() => settling.delete(conversation))
+    // The words never left their box. Those of a first message go on to the session that was made for it.
+    if (!taken) {
+      restorePastes(target, "", marks)
+      follow(mode === "shell")
+      return
+    }
+
     const slash = mode === "normal" && isCommand(text, sync().data.command)
     // The engine refuses a shell command while a plan waits, so one typed there waits in the queue as well.
     const blockedQueue = (mode === "normal" || input.plan?.waiting()) && input.queueWhileBlocked?.()
@@ -1802,7 +1829,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             ...(judge ? { judge } : {}),
             ...(secondOpinion ? { secondOpinion } : {}),
             ...(codeReview ? { codeReview } : {}),
-            parts: images.map((attachment) => ({
+            parts: (shots ? withShots(images) : images).map((attachment) => ({
               id: Identifier.ascending("part"),
               type: "file" as const,
               mime: attachment.mime,

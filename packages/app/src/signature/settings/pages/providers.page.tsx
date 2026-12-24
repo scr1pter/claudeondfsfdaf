@@ -26,6 +26,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
+import { Organization } from "./organization"
 
 type ProviderItem = ReturnType<ReturnType<typeof useProviders>["connected"]>[number]
 
@@ -43,13 +44,17 @@ const POPULAR_SHOWN = 3
 
 function ProvidersPage() {
   const ctx = useFrameContext()
+  const platform = usePlatform()
   return (
     <SettingsPage title={ctx.t("vxs.settings.providers.title")} subtitle={ctx.t("vxs.settings.providers.subtitle")}>
       <OffInLocal source={["cloud-inference", "chatgpt-signin", "vector-free-models"]} named />
       <Connected />
       <Popular />
       <Custom />
-      {/* The team choice is not on the board: it stays, under the providers. */}
+      {/* The choice stands on Account, which a browser does not have. */}
+      <Show when={!platform.vectorAccount}>
+        <Organization />
+      </Show>
     </SettingsPage>
   )
 }

@@ -10,7 +10,7 @@ export default defineSettingsPage({
     { section: "vxs.settings.local.servers", keywords: ["ollama", "vllm", "lm studio", "add server", "endpoint"] },
     { section: "vxs.settings.local.roles", keywords: ["main agent", "subagents", "vectorscope", "model"] },
     { section: "vxs.settings.local.allowed", keywords: ["let through", "company"] },
-    { section: "vxs.settings.local.off", keywords: ["blocked", "updates", "help assistant"] },
+    { section: "vxs.settings.local.off", keywords: ["blocked", "help assistant"] },
     {
       section: "vxs.settings.local.more",
       keywords: ["judge", "titles and summaries", "deep research", "memory search"],

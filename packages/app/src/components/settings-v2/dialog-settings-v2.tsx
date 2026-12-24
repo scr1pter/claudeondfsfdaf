@@ -1,3 +1,4 @@
+import { Tabs } from "@kobalte/core/tabs"
 import { Component, For, Show, Suspense, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { Dialog } from "@vectordevai/ui/v2/dialog-v2"
@@ -196,7 +197,9 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
         }}
         class="settings-v2 settings-v2--fullscreen"
       >
-        <TabsV2.List>
+        {/* The tab list holds the sections alone. It handles every key and focus inside it, so a Back button or a search
+        field in it lost its focus to the selected section, and Tab and Home did not work in them. */}
+        <div data-slot="tabs-v2-list">
           <aside class="settings-v2-nav-shell" aria-label="Settings categories">
             <div class="settings-v2-nav-topline">
               <Show when={props.onBack}>
@@ -267,7 +270,7 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
               </Show>
             </label>
 
-            <div class="settings-v2-nav-groups">
+            <Tabs.List class="settings-v2-nav-groups">
               <For each={settingsGroups}>
                 {(group) => (
                   <div
@@ -303,14 +306,14 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
                   <span>Try a feature name such as model, memory, update, or notifications.</span>
                 </div>
               </Show>
-            </div>
+            </Tabs.List>
 
             <div class="settings-v2-nav-footer">
               <span>Vector {platform.version || "Development"}</span>
               <span>{platform.platform === "desktop" ? "Desktop" : "Web"}</span>
             </div>
           </aside>
-        </TabsV2.List>
+        </div>
 
         <For each={filterSettingsGroups("").flatMap((group) => group.items)}>
           {(item) => (

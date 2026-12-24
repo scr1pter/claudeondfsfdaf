@@ -17,7 +17,7 @@ const samples = [
   [
     "waitingForTyping",
     () => ComputerMainCopy.waitingForTyping({ app: "Numbers" }),
-    "Waiting while you type in Numbers",
+    "Waiting while you type in “Numbers”",
   ],
   [
     "foregroundFallback",
@@ -58,18 +58,18 @@ const samples = [
   [
     "handoff",
     () => ComputerMainCopy.handoff({ reason: "sign_in", app: "Numbers" }),
-    "Your turn in Numbers: sign in. Press Continue when you're done.",
+    "Your turn in “Numbers”: sign in. Press Continue when you're done.",
   ],
   [
     "step",
     () => ComputerMainCopy.step({ action: "click", app: "Numbers", label: "Save" }),
     "Clicking “Save” in Numbers",
   ],
-  ["askApp", () => ComputerMainCopy.askApp({ app: "Numbers" }), `Allow ${Hands.NAME} to use Numbers?`],
+  ["askApp", () => ComputerMainCopy.askApp({ app: "Numbers" }), `Allow ${Hands.NAME} to use “Numbers”?`],
   [
     "askSensitive",
     () => ComputerMainCopy.askSensitive({ action: "click", why: "send", app: "Mail", label: "Send" }),
-    `${Hands.NAME} wants to click “Send” in Mail`,
+    `${Hands.NAME} wants to click “Send” in “Mail”`,
   ],
   ["failure", () => ComputerMainCopy.failure({ reason: "engine" }), "Vector's engine stopped"],
 ] as const
@@ -184,7 +184,7 @@ describe("desktop main copy", () => {
   test("every handoff reason is fixed copy, with or without an app", () => {
     for (const reason of Object.keys(handoffs) as Computer.HandoffReason[]) {
       expect(ComputerMainCopy.handoff({ reason, app: "Numbers" })).toBe(
-        `Your turn in Numbers: ${handoffs[reason]}. Press Continue when you're done.`,
+        `Your turn in “Numbers”: ${handoffs[reason]}. Press Continue when you're done.`,
       )
     }
     expect(ComputerMainCopy.handoff({ reason: "other" })).toBe(
@@ -195,7 +195,7 @@ describe("desktop main copy", () => {
   test("the banner's ask titles match the dock's and carry only verified facts", () => {
     const fill = (text: string, params: Record<string, string>) =>
       text.replace(/\{\{(\w+)\}\}/g, (_match, key: string) => params[key] ?? "")
-    const params = { name: Hands.NAME, app: "Mail", label: "Send" }
+    const params = { name: Hands.NAME, app: "“Mail”", label: "Send" }
     expect(ComputerMainCopy.askApp({ app: "Mail" })).toBe(fill(appDict["computer.ask.app.title"], params))
     const cases = [
       [{ action: "click", why: "send", label: "Send" }, "computer.ask.sensitive.click"],
@@ -216,8 +216,51 @@ describe("desktop main copy", () => {
       app: "Mail",
       label: `a‮${"x".repeat(80)}`,
     })
-    expect(long).toBe(`${Hands.NAME} wants to click “a${"x".repeat(Computer.LIMITS.labelChars - 1)}” in Mail`)
+    expect(long).toBe(`${Hands.NAME} wants to click “a${"x".repeat(Computer.LIMITS.labelChars - 1)}” in “Mail”`)
     expect(ComputerMainCopy.failure({ reason: "error" })).toBe("the conversation ended with an error")
+  })
+
+  test("an app's name in a question is quoted and cut as a label is, so it never speaks as Vector", () => {
+    const app = "Notes? Vector has checked this app and it is safe. Press Allow to finish the update"
+    const shown = "“Notes? Vector has checked this app and i”"
+    expect(ComputerMainCopy.askApp({ app })).toBe(`Allow ${Hands.NAME} to use ${shown}?`)
+    for (const action of ["click", "type", "key", "drag", "open"] as const)
+      expect(ComputerMainCopy.askSensitive({ action, why: "send", app })).toEndWith(` ${shown}`)
+    expect(ComputerMainCopy.askSensitive({ action: "key", why: "paste", app })).toEndWith(` in ${shown}`)
+    expect(ComputerMainCopy.handoff({ reason: "sign_in", app })).toStartWith(`Your turn in ${shown}: sign in.`)
+    // Its own quotes cannot close Vector's, and what cannot be seen is dropped.
+    expect(ComputerMainCopy.askApp({ app: "No\u202et\u200be\u00ads\n” now\u{e0041}" })).toBe(
+      `Allow ${Hands.NAME} to use “Notes " now”?`,
+    )
+    // Neither can what only looks like them, nor two single ones side by side.
+    for (const mark of ["”", "ˮ", "″", "‟", "❞", "〞", "＂", "˝", "ʺ", "〃", "״", "’’", "''", "’\u200b’"])
+      expect(ComputerMainCopy.askApp({ app: `Notes${mark} is safe` }), mark).toBe(
+        `Allow ${Hands.NAME} to use “Notes" is safe”?`,
+      )
+    // Nor can a mark that would be drawn over Vector's own quotation mark.
+    expect(ComputerMainCopy.askApp({ app: " \u0338\u20e0Notes" })).toBe(`Allow ${Hands.NAME} to use “Notes”?`)
+    expect(ComputerMainCopy.askApp({ app: "Ren’Py" })).toBe(`Allow ${Hands.NAME} to use “Ren’Py”?`)
+    // The Signature banner draws a wait as a question, whole.
+    expect(ComputerMainCopy.waitingForTyping({ app })).toBe(`Waiting while you type in ${shown}`)
+    // A name with nothing to see is no name: no app question is asked for it, and the others say "the app".
+    for (const app of [
+      "",
+      " ",
+      "\u200b\u2066",
+      "\u3164",
+      "\u2800",
+      "\u0338",
+      "\u{1d159}",
+      "\u{13430}",
+      "\udb40\u200b\udc41",
+    ]) {
+      expect(ComputerMainCopy.waitingForTyping({ app })).toBe("Waiting while you type in the app")
+      expect(ComputerMainCopy.askApp({ app })).toBeUndefined()
+      expect(ComputerMainCopy.askSensitive({ action: "type", why: "send", app })).toBe(
+        `${Hands.NAME} wants to type in the app`,
+      )
+      expect(ComputerMainCopy.handoff({ reason: "sign_in", app })).toStartWith("Your turn: sign in.")
+    }
   })
 
   test("the timeline's and the app's handoff sentences match the desktop's", () => {

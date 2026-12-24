@@ -456,10 +456,8 @@ const modelRequests = (llm: TestLLMServer["Service"]) =>
 // then fails or interrupts before completion; HTTP fixtures above cover the regular full-stream path.
 for (const reason of ["error", "abort", "reduced"] as const) {
   // Review and security run in parallel, and nothing else orders security's first admission against review's step.
-  // Once review's step settles it holds its finalize reservation until its report is decoded, and a security
-  // admission that lands in that window is refused for budget: its started, unfinished attempt never runs, adds no
-  // uncertain exposure, and verify then fits. Review's first reply waits here until security's stream is pulled,
-  // which the processor does only after admitting it, so the attempt this test is about always runs.
+  // Review's first reply waits here until security's stream is pulled, which the processor does only after admitting
+  // it, so the attempt this test is about always runs beside a review that is still working.
   const securityAdmitted = Promise.withResolvers<void>()
   const partial = testEffect(
     LayerNode.compile(root, [
@@ -566,6 +564,62 @@ for (const reason of ["error", "abort", "reduced"] as const) {
     TIMEOUT,
   )
 }
+
+// A reply that breaks off after its whole report, when only the usage its start reported is known. The HTTP fixtures
+// cannot report usage before a reply ends.
+const brokenOff = (pass: "review" | "security") =>
+  testEffect(
+    LayerNode.compile(root, [
+      ...replacements,
+      [
+        LLM.node,
+        Layer.succeed(
+          LLM.Service,
+          LLM.Service.of({
+            stream: (input) =>
+              Stream.suspend(() => {
+                const verify = JSON.stringify(input.messages.at(-1) ?? {}).includes(
+                  "You are checking candidate findings",
+                )
+                const broken = input.agent.name === pass && !verify
+                if (broken) input.started?.({ inputTokens: 30_000, outputTokens: 100, totalTokens: 30_100 })
+                return Stream.make(
+                  LLMEvent.stepStart({ index: 0 }),
+                  LLMEvent.textStart({ id: "answer" }),
+                  LLMEvent.textDelta({
+                    id: "answer",
+                    // In plain text a verify answer is read only when it names a finding.
+                    text: JSON.stringify(
+                      verify
+                        ? { results: [{ id: "other", verdict: "confirmed", reason: "" }] }
+                        : report(input.agent.name === "review" ? [finding()] : []),
+                    ),
+                  }),
+                  LLMEvent.textEnd({ id: "answer" }),
+                ).pipe(
+                  Stream.concat(
+                    broken
+                      ? Stream.fail(new Error("stream failed"))
+                      : Stream.make(
+                          LLMEvent.stepFinish({
+                            index: 0,
+                            reason: "stop",
+                            usage: new Usage(
+                              verify
+                                ? { inputTokens: 1_000, outputTokens: 100, totalTokens: 1_100 }
+                                : { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+                            ),
+                          }),
+                          LLMEvent.finish({ reason: "stop" }),
+                        ),
+                  ),
+                )
+              }),
+          }),
+        ),
+      ],
+    ]),
+  )
 
 describe("Review.run", () => {
   windowsInstance(
@@ -1253,6 +1307,126 @@ describe("Review.run", () => {
       }),
     TIMEOUT,
   )
+
+  // Review and security run at once, and until a pass that answered hands its report back, or gives up, it holds the
+  // budget of a finalizer that never runs. The other pass's first request is held here until it lands in that moment.
+  // "eos" is no standard finish reason, so the reply's usage counts as incomplete although its report is whole. The
+  // same goes for a reply that breaks off after its report ("error"), which `brokenOff` sends in place of the server.
+  for (const [first, other, answer, finish] of [
+    ["security", "review", "report", "tool_calls"],
+    ["review", "security", "report", "tool_calls"],
+    ["security", "review", "read", "tool_calls"],
+    ["security", "review", "report", "eos"],
+    ["review", "security", "report", "eos"],
+    ["security", "review", "report", "error"],
+    ["review", "security", "report", "error"],
+  ] as const)
+    (finish === "error" ? brokenOff(first) : it).instance(
+      `runs the ${other} pass and verify when the ${other} pass asks before ${first}, which answered with a ${answer} and finish reason ${finish}, is done`,
+      () =>
+        Effect.gen(function* () {
+          const { llm, directory } = yield* useServer(PRICE)
+          const events = yield* EventV2Bridge.Service
+          const settled = Promise.withResolvers<void>()
+          const asked = Promise.withResolvers<void>()
+          const passes = new Map<string, string>()
+          const ready = new Set<string>()
+          const attempts: string[] = []
+          const off = yield* events.listen((event) => {
+            if (event.type === SessionV1.Event.Created.type) {
+              const created = event.data as typeof SessionV1.Event.Created.data.Type
+              passes.set(created.sessionID, created.info.title.split(" · ").at(-1) ?? "")
+            }
+            if (event.type === SessionV1.Event.MessageUpdated.type) {
+              const updated = event.data as typeof SessionV1.Event.MessageUpdated.data.Type
+              if (updated.info.role !== "assistant") return Effect.void
+              ready.add(updated.sessionID)
+              // The first pass's reply is billed and only its report is still to be saved and handed back.
+              if (passes.get(updated.sessionID) === first && attempts.includes(`${first} settled`))
+                return Effect.promise(() => asked.promise)
+            }
+            if (event.type !== SessionStatus.Event.Status.type) return Effect.void
+            const { sessionID, status } = event.data as typeof SessionStatus.Event.Status.data.Type
+            if (status.type !== "busy" || passes.get(sessionID) !== other || !ready.has(sessionID)) return Effect.void
+            // The processor asks for the request right after this event. Nothing shows a pass that waits, so the first
+            // pass is held a moment longer; were that too short, the request would only find the budget already free.
+            return Effect.promise(() => settled.promise).pipe(
+              Effect.tap(() => Effect.sync(() => setTimeout(asked.resolve, 250))),
+            )
+          })
+          const usage = (name: string) => (name === first ? { input: 30_000, output: 100 } : { input: 0, output: 0 })
+          const reason = (name: string) => (name === first ? finish : "tool_calls")
+          yield* llm.pushMatch(
+            REVIEW,
+            reply()
+              .tool("StructuredOutput", report([finding()]))
+              .finish(reason("review"))
+              .usage(usage("review")),
+          )
+          yield* llm.pushMatch(
+            SECURITY,
+            (answer === "read"
+              ? reply().tool("read", { filePath: path.join(directory, "src/list.ts") })
+              : reply().tool("StructuredOutput", report())
+            )
+              .finish(reason("security"))
+              .usage(usage("security")),
+          )
+          yield* llm.pushMatch(
+            VERIFY,
+            reply().tool("StructuredOutput", { results: [] }).usage({ input: 1_000, output: 100 }),
+          )
+          const outcome = yield* Review.run(
+            input(directory, {
+              model: priced,
+              config: config({ maxCostUsd: 0.55, security: "always", verify: "blocking" }),
+              observe(event) {
+                if (event.type === "attempt") attempts.push(`${event.pass} ${event.admitted ? "admitted" : "refused"}`)
+                if (event.type !== "settle") return
+                attempts.push(`${event.pass} settled`)
+                if (event.pass === first) settled.resolve()
+              },
+            }),
+          ).pipe(
+            Effect.timeout("20 seconds"),
+            Effect.ensuring(
+              Effect.sync(() => {
+                settled.resolve()
+                asked.resolve()
+              }),
+            ),
+            Effect.ensuring(off),
+          )
+          expect(attempts).toEqual([
+            `${first} admitted`,
+            `${first} settled`,
+            // After its read it asks for another turn, then for its finalizer, and the budget covers neither.
+            ...(answer === "read" ? [`${first} refused`, `${first} refused`] : []),
+            `${other} admitted`,
+            `${other} settled`,
+            "verify admitted",
+            "verify settled",
+          ])
+          expect(outcome.specialists).toEqual([
+            { name: "review", status: "ok", steps: 1 },
+            answer === "read"
+              ? { name: "security", status: "stopped", steps: 1, detail: "budget" }
+              : { name: "security", status: "ok", steps: 1 },
+            { name: "verify", status: "ok", steps: 1 },
+          ])
+          expect(outcome.selection.inline).toHaveLength(1)
+          expect(outcome.cost?.costUsd).toBeCloseTo(0.312, 6)
+          expect(outcome.partial).toBe(answer === "read" ? "budget" : undefined)
+          expect(outcome.notes).toEqual(
+            finish === "tool_calls"
+              ? []
+              : [
+                  "Reported cost may be incomplete; work with uncertain usage retained its estimated budget exposure for this review.",
+                ],
+          )
+        }),
+      TIMEOUT,
+    )
 
   it.instance(
     "releases unused finalization reservations after both reports complete before admitting verification",

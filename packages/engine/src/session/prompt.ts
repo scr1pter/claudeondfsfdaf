@@ -33,6 +33,7 @@ import { reviewRequestProjection } from "./review-request-size"
 import { type Tool as AITool, tool, jsonSchema, asSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { SessionContextBreakdown } from "./context-breakdown"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
@@ -89,12 +90,14 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { eq } from "drizzle-orm"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionReminders } from "./reminders"
+import { UndoNotes } from "./undo-notes"
 import { Plan } from "@vectordevai/core/session/plan"
 import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { PlanFile } from "./plan-file"
 import { PlanGuard } from "./plan-guard"
 import { PlanShell } from "./plan-shell"
+import { Manual } from "./manual"
 import { PlanMessage } from "./plan-message"
 import { PlanSummary } from "./plan-summary"
 import { SessionMemory } from "./memory"
@@ -115,6 +118,7 @@ import { holdbackText } from "@vectordevai/core/review/holdback"
 import { holdsBack } from "@vectordevai/core/review/permission"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrLog } from "@/zdr/log"
 import { ZdrState } from "@/zdr/state"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Git } from "@/git"
@@ -326,6 +330,8 @@ const SUPPORTED_MCP_RESOURCE_ATTACHMENT_MIMES = new Set([
   "image/webp",
 ])
 
+const SHELL_MESSAGE = "The following tool was executed by the user"
+
 const STRUCTURED_OUTPUT_DESCRIPTION = `Use this tool to return your final response in the requested structured format.
 
 IMPORTANT:
@@ -474,6 +480,7 @@ const layer = Layer.effect(
     const freeCredentials = yield* FreeModels.CredentialsService
     const processor = yield* SessionProcessor.Service
     const compaction = yield* SessionCompaction.Service
+    const breakdown = yield* SessionContextBreakdown.Service
     const plugin = yield* Plugin.Service
     const commands = yield* Command.Service
     const config = yield* Config.Service
@@ -655,7 +662,11 @@ const layer = Layer.effect(
             : ReviewMcp.restrictedFamily(session, sessions.get).pipe(
                 Effect.andThen((restricted) =>
                   TaskPlace.within(sessionID)(
-                    restricted ? Effect.provideService(effect, ReviewMcp.Restricted, true) : effect,
+                    restricted
+                      ? Effect.provideService(effect, ReviewMcp.Restricted, true)
+                      : Effect.flatMap(rootSession(session), (root) =>
+                          Effect.provideService(effect, MCP.ForSession, root.id),
+                        ),
                   ),
                 ),
               ),
@@ -1018,7 +1029,14 @@ const layer = Layer.effect(
       let error: Error | undefined
       const taskAbort = new AbortController()
       const refused = input.planning
-        ? yield* PlanGuard.refusal({ kind: input.planning, tool: TaskTool.id, args: taskArgs, sessions, instance: ctx })
+        ? yield* PlanGuard.refusal({
+            kind: input.planning,
+            tool: TaskTool.id,
+            args: taskArgs,
+            sessions,
+            instance: ctx,
+            shell: Shell.acceptable((yield* config.get()).shell),
+          })
         : undefined
       const execute: typeof taskTool.execute = refused
         ? () => Effect.die(new Error(refused))
@@ -1721,7 +1739,7 @@ const layer = Layer.effect(
               id: PartID.ascending(),
               messageID: userMsg.id,
               sessionID: input.sessionID,
-              text: "The following tool was executed by the user",
+              text: SHELL_MESSAGE,
               synthetic: true,
             }
             yield* sessions.updatePart(userPart)
@@ -1836,7 +1854,9 @@ const layer = Layer.effect(
       modelID: ModelV2.ID,
       sessionID: SessionID,
     ) {
-      const exit = yield* provider.getModel(providerID, modelID).pipe(Effect.exit)
+      const exit = yield* provider
+        .getModel(providerID, modelID)
+        .pipe(Effect.tapError(ZdrLog.notOffered(provider, { sessionID })), Effect.exit)
       if (Exit.isSuccess(exit)) return exit.value
       const err = Cause.squash(exit.cause)
       if (Provider.ModelNotFoundError.isInstance(err))
@@ -1998,7 +2018,12 @@ const layer = Layer.effect(
         // A change to a plan and its discard call no model, so no route has to be allowed for them.
         const records = PlanMessage.records(PlanMessage.opOf(input.parts), input.noReply)
         if (refused && !refused.decision.allowed && !records) {
-          const message = ZdrCopy.message(refused.decision.refusal, yield* zdrContext(provider, refused.item))
+          const context = yield* zdrContext(provider, refused.item)
+          const message = ZdrCopy.message(refused.decision.refusal, context)
+          yield* ZdrLog.refusedModel(provider, refused.item, {
+            refusal: refused.decision.refusal,
+            session: { sessionID: input.sessionID, agent: ag.name },
+          })
           yield* events.publish(Session.Event.Error, {
             sessionID: input.sessionID,
             error: new NamedError.Unknown({ message }).toObject(),
@@ -2563,18 +2588,91 @@ const layer = Layer.effect(
     })
 
     /**
+     * The agent an approved plan runs on: the one its sender chose, whose rules then hold, or else the default one, but
+     * never one that cannot build. Undefined when the settings leave none.
+     */
+    const carrier = Effect.fnUntraced(function* (named: string | undefined) {
+      const able = (yield* agents.list()).filter(
+        (agent) => agent.mode !== "subagent" && agent.hidden !== true && PlanSummary.carries(agent.name),
+      )
+      const preferred = (yield* config.get()).default_agent
+      return [named, preferred, "build"]
+        .flatMap((name) => able.find((agent) => agent.name === name) ?? [])
+        .concat(able)
+        .at(0)?.name
+    })
+
+    /**
+     * The agent for words that name none, as the phone and scripts send them; the default one builds. While a plan is
+     * asked for or waits they are about it, and approving stays a press of its button. A run keeps the agent it was
+     * approved with. Undefined when no plan has a say.
+     */
+    const unnamed = Effect.fnUntraced(function* (session: Session.Info) {
+      const messages = yield* sessions.messages({ sessionID: session.id }).pipe(Effect.orDie)
+      const users = said(session, messages)
+      const op = users.map((user) => user.op).findLast((op) => op !== undefined)
+      // A plan thrown away asks for nothing more.
+      if (!op || op === "discard") return undefined
+      if (Plan.planning(users)) return "plan"
+      const view = PlanSummary.fold(session, messages)
+      if (!view.plan) {
+        // Asked for and not written yet: still asked for, unless the person has gone on to other work since.
+        const since = users.slice(users.findLastIndex((user) => user.op !== undefined) + 1)
+        return since.some((user) => Plan.spoken(user.parts) && PlanSummary.carries(user.info.agent))
+          ? undefined
+          : "plan"
+      }
+      if (!view.approved) {
+        // Work the person started themselves goes on, and words that join it are about it. The session is also busy
+        // with a command of theirs, a compaction or an answer to Vector's own note, and none of those is such work.
+        const newest = users.at(-1)
+        const work =
+          newest !== undefined &&
+          PlanSummary.carries(newest.info.agent) &&
+          !newest.parts.some(
+            (part) =>
+              (part.type === "compaction" && !part.auto) ||
+              (part.type === "text" && part.synthetic && part.text === SHELL_MESSAGE),
+          )
+        return work && (yield* status.get(session.id)).type !== "idle" ? newest.info.agent : "plan"
+      }
+      if (Plan.finished(view.plan, view.status)) return undefined
+      return yield* carrier(
+        users.findLast((user) => ["approve", "continue", "typed"].includes(user.op ?? ""))?.info.agent,
+      )
+    })
+
+    /**
      * A prompt as Vector's Plan pane needs it, before anything is saved: the sender's marker checked and the plan it is
      * about written out for the agent. Every prompt passes here, so no other caller can set a marker either.
      */
     const planMessage = Effect.fnUntraced(function* (
       session: Session.Info,
-      input: PromptInput,
+      given: PromptInput,
       options: PromptOptions | undefined,
     ): Effect.fn.Return<
       { input: PromptInput; op?: SessionPlan.Op; copy?: Parameters<typeof PlanFile.write>[0] },
       InstanceType<typeof NamedError.Unknown>
     > {
       const root = !session.parentID && !session.internal
+      const words = root && Plan.spoken(given.parts)
+      const agent = given.agent || (words ? yield* unnamed(session) : undefined)
+      // What is said while the plan is asked for is part of the request, also when its sender knows nothing of plans.
+      const asks =
+        words &&
+        agent === "plan" &&
+        given.noReply !== true &&
+        !PlanMessage.carries(given.parts) &&
+        (!given.agent ||
+          (hasPlan(session, []) &&
+            said(session, yield* sessions.messages({ sessionID: session.id }).pipe(Effect.orDie)).findLast((user) =>
+              Plan.spoken(user.parts),
+            )?.op === "request"))
+      const input: PromptInput = {
+        ...given,
+        ...(agent ? { agent } : {}),
+        ...(asks ? { parts: PlanMessage.mark(given.parts, { op: "request" }) } : {}),
+      }
       // The plan agent without its marker would be the unguarded one, so what cannot be read is not guessed at.
       if (root && input.agent === "plan" && PlanMessage.unreadable(input.parts))
         return yield* refusePlan(
@@ -2587,10 +2685,11 @@ const layer = Layer.effect(
         root &&
         !sent &&
         options?.planOwner === true &&
-        input.agent === "build" &&
+        !!input.agent &&
         input.noReply !== true &&
         session.metadata?.[PlanSummary.METADATA_KEY] !== undefined &&
-        input.parts.some((part) => part.type === "text" && !part.synthetic)
+        input.parts.some((part) => part.type === "text" && !part.synthetic) &&
+        (yield* carrier(input.agent)) === input.agent
       // An ID a guest chooses could overwrite what is stored under it.
       const ids = new Set<string>([
         ...(input.messageID ? [input.messageID] : []),
@@ -2626,18 +2725,29 @@ const layer = Layer.effect(
       const view = PlanSummary.fold(session, messages)
       const op = sent ? PlanMessage.normalized(sent, instance) : PlanMessage.straightAfter(view, messages)
       if (!op) return { input: { ...input, parts: PlanMessage.mark(input.parts, undefined) } }
-      const refused = PlanMessage.refusal({ op: sent ?? op, owner: options?.planOwner === true, view, instance })
+      const refused = PlanMessage.refusal({
+        op: sent ?? op,
+        owner: options?.planOwner === true,
+        view,
+        instance,
+        working: (yield* status.get(session.id)).type !== "idle",
+      })
       if (refused) return yield* refusePlan(session.id, refused)
       const text = PlanMessage.hidden(op, view)
       const name = PlanFile.named(view, messages)
-      const agent = PlanMessage.agentOf(op)
+      const runner = PlanMessage.plans(op) ? "plan" : yield* carrier(input.agent)
+      if (!runner)
+        return yield* refusePlan(
+          session.id,
+          "Every agent that could carry out this plan is switched off in the settings. Nothing was sent.",
+        )
       return {
         op,
         // An edit renews the copy the plan already has. Only plan_write can name a new one.
         ...(op.op === "edit" && name ? { copy: { plan: op.plan, name, instance } } : {}),
         input: {
           ...input,
-          ...(agent ? { agent } : {}),
+          agent: runner,
           parts: [
             ...PlanMessage.mark(input.parts, op),
             ...(text ? [{ type: "text" as const, text, synthetic: true }] : []),
@@ -2666,13 +2776,24 @@ const layer = Layer.effect(
       const recovered = human
         ? yield* SubagentLifecycle.recover(sessions, database, input.sessionID, messageID).pipe(Effect.orDie)
         : []
+      // What the user undid in the Changes view since the last message, which the model otherwise knows nothing of.
+      const undone = human ? UndoNotes.take(input.sessionID) : []
       // Reports recovered after a restart precede the actual human text in the same input; they cannot become
       // a newer synthetic user turn or start model execution on their own. A message refused before it was saved, such
       // as a guest's to a model that may train, gives their claims back.
       const message = yield* createUserMessage(
-        { ...input, messageID, parts: [...recovered, ...input.parts] },
+        {
+          ...input,
+          messageID,
+          parts: [
+            ...recovered,
+            ...input.parts,
+            ...(undone.length > 0 ? [{ type: "text" as const, synthetic: true, text: UndoNotes.render(undone) }] : []),
+          ],
+        },
         options,
       ).pipe(
+        Effect.onError(() => Effect.sync(() => undone.forEach((note) => UndoNotes.add([input.sessionID], note)))),
         Effect.onError(() =>
           SubagentLifecycle.releaseNotifications(
             sessions,
@@ -3458,8 +3579,8 @@ const layer = Layer.effect(
             )
           }
         }
-        // What the request carries out of the brain, for Vector Local's network log; counted only while it is on.
-        const carried = Egress.policy().enabled
+        // What the request carries out of the brain, for the network log; counted only while one is kept.
+        const carried = Egress.recording()
           ? carriedOf(msgs, personal, personal && audience === "owner", learned.length + screened.length)
           : undefined
         // What this agent may launch here: a general or specialist turned off is missing from the list, Plan mode or a
@@ -3555,7 +3676,7 @@ const layer = Layer.effect(
             !quick &&
             !session.parentID &&
             !session.internal &&
-            (planning === "plan" || (agentName === "build" && hasPlan(live, msgs)))
+            (planning === "plan" || (PlanSummary.carries(agentName) && hasPlan(live, msgs)))
               ? PlanSummary.offer({
                   agent: agentName,
                   session: live,
@@ -3939,6 +4060,19 @@ const layer = Layer.effect(
             ...(session.internal === "brain.distill" ? { purpose: "brain" as const } : {}),
             ...(pinnedReview ? { pinnedContext: true as const } : {}),
             answering: () => Deferred.doneUnsafe(answering, Effect.succeed(true)),
+            prepared: (request) =>
+              breakdown.record({
+                sessionID,
+                messageID: handle.message.id,
+                model,
+                request,
+                entries: warm?.system ?? system,
+                history:
+                  stepAgent.name === "autocomplete"
+                    ? history.filter((message) => message.info.role === "user").slice(-1)
+                    : history,
+                dropMedia,
+              }),
             // The digest in the system prompt carries the owner's rules, MEMORY.md and pinned entries too.
             carried: carried && { ...carried, personal: carried.personal + snapshot.personal },
           })
@@ -5041,7 +5175,11 @@ const layer = Layer.effect(
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
         return yield* Effect.fail(error)
       }
-      const agentName = cmd.agent ?? input.agent
+      const root = !currentSession.parentID && !currentSession.internal
+      // A command that names no agent, or the plan agent, is about the plan while there is one to approve.
+      const bound = root && (!input.agent || input.agent === "plan") ? yield* unnamed(currentSession) : undefined
+      const sender = input.agent || bound
+      const agentName = cmd.agent ?? sender
       const agent = !agentName
         ? yield* agents.defaultInfo()
         : currentSession.internal
@@ -5059,24 +5197,21 @@ const layer = Layer.effect(
       }
       const messageID = input.messageID ?? MessageID.ascending()
       const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
-      const userAgent = isSubtask ? (input.agent ?? (yield* agents.defaultInfo()).name) : agent.name
-      const requested = input.plan === true && !currentSession.parentID && !currentSession.internal
+      const userAgent = isSubtask ? (sender ?? (yield* agents.defaultInfo()).name) : agent.name
+      const requested = root && (input.plan === true || bound === "plan")
       // Before any snippet runs: a command sent in Plan mode must not leave it by running on another agent.
       if (requested && (agent.name !== "plan" || userAgent !== "plan"))
         return yield* refusePlan(input.sessionID, "This command runs on another agent. Leave Plan mode to use it.")
 
-      const prepared = prepareCommandTemplate(
-        yield* Effect.promise(async () => cmd.template),
-        input.arguments,
-        Shell.acceptable((yield* config.get()).shell),
-      )
+      const shell = Shell.acceptable((yield* config.get()).shell)
+      const prepared = prepareCommandTemplate(yield* Effect.promise(async () => cmd.template), input.arguments, shell)
       // A command from the user's own config (global, or a project they trusted) runs its snippets when they invoke
-      // it, without a prompt; only an explicit deny stops one. Snippets from an MCP prompt or a skill came from
-      // elsewhere and are asked for like any other shell command.
+      // it, without a prompt, except in Manual, where every command asks; only an explicit deny stops one. Snippets from
+      // an MCP prompt or a skill came from elsewhere and are asked for like any other shell command.
       const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
       const instance = yield* InstanceState.context
       const changes = planning
-        ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance)).find(Boolean)
+        ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance, shell)).find(Boolean)
         : undefined
       if (changes) return yield* refusePlan(input.sessionID, `/${input.command} was not sent. ${changes}`)
       const merged = Permission.merge(agent.permission, currentSession.permission ?? [])
@@ -5088,6 +5223,9 @@ const layer = Layer.effect(
               ...ruleset.map((rule) => (rule.action === "ask" ? { ...rule, action: "allow" as const } : rule)),
             ]
           : ruleset
+      const manual = planning
+        ? Effect.succeed(false)
+        : Manual.mode(sessions, currentSession).pipe(Effect.map((mode) => mode === "manual"))
 
       // Shell snippets belong to the command template: an argument never creates a new snippet, and inside one each
       // argument is a quoted literal, so it cannot become shell syntax.
@@ -5110,10 +5248,22 @@ const layer = Layer.effect(
                   messages: [],
                   ...(planning ? { extra: { [PlanShell.EXTRA]: true } } : {}),
                   metadata: () => Effect.void,
+                  manual: () => manual,
                   ask: (request) =>
-                    permission
-                      .ask({ ...request, sessionID: input.sessionID, ruleset: snippetRuleset })
-                      .pipe(Effect.orDie),
+                    (planning || !Manual.ACTS.includes(request.permission)
+                      ? Effect.succeed(snippetRuleset)
+                      : Manual.rules({
+                          sessions,
+                          config,
+                          session: currentSession,
+                          agent: agent.name,
+                          request,
+                          ruleset: snippetRuleset,
+                        })
+                    ).pipe(
+                      Effect.flatMap((ruleset) => permission.ask({ ...request, sessionID: input.sessionID, ruleset })),
+                      Effect.orDie,
+                    ),
                 },
               )
               .pipe(Effect.map((result) => result.output)),
@@ -5137,7 +5287,12 @@ const layer = Layer.effect(
           ? yield* provider.zdrRefusal(taskModel.providerID, taskModel.modelID)
           : undefined
         if (kept) {
-          const message = ZdrCopy.message(kept, yield* zdrContext(provider, taskModel))
+          const context = yield* zdrContext(provider, taskModel)
+          const message = ZdrCopy.message(kept, context)
+          yield* ZdrLog.refusedModel(provider, taskModel, {
+            refusal: kept,
+            session: { sessionID: input.sessionID, agent: agent.name },
+          })
           yield* events.publish(Session.Event.Error, {
             sessionID: input.sessionID,
             error: new NamedError.Unknown({ message }).toObject(),
@@ -5674,6 +5829,15 @@ function isFreeSelection(model: { providerID: string; modelID: string }) {
 }
 
 // Whether a session has a plan, as far as its metadata and the messages in view say.
+/** The user messages that still count, with what each says to the plan: an undo hides some before they are removed. */
+function said(session: Session.Info, messages: readonly SessionV1.WithParts[]) {
+  return Plan.visible(messages, session.revert).flatMap((message) =>
+    message.info.role === "user"
+      ? [{ info: message.info, parts: message.parts, op: Plan.opOf(message.parts)?.op }]
+      : [],
+  )
+}
+
 function hasPlan(session: Session.Info, visible: readonly SessionV1.WithParts[]) {
   return session.metadata?.[PlanSummary.METADATA_KEY] !== undefined || PlanSummary.marked(visible)
 }
@@ -6225,6 +6389,7 @@ export const node = LayerNode.make({
     FreeModels.credentialsNode,
     SessionProcessor.node,
     SessionCompaction.node,
+    SessionContextBreakdown.node,
     Plugin.node,
     Command.node,
     Config.node,

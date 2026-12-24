@@ -4,10 +4,10 @@
 import { expect, test, type Page } from "@playwright/test"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import type { ComputerTestWindow } from "../utils/fake-computer"
+import { pushInputSetup, type ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
-import { seedSignature } from "./flag"
+import { seedSignature, SETTINGS_KEY } from "./flag"
 
 type Options = NonNullable<Parameters<typeof scenario>[0]>
 
@@ -152,11 +152,11 @@ function watchSends(page: Page) {
 }
 const words = (body: { parts?: { text?: string }[] } | undefined) => body?.parts?.[0]?.text
 
-test("/computer: off, the pill and the words stay, setup opens and nothing is sent", async ({ page }) => {
+test("/hands: off, the pill and the words stay, setup opens and nothing is sent", async ({ page }) => {
   await open(page, { hands: {}, engineHands: ENGINE_READY })
   const sends = watchSends(page)
-  await type(page, "/comp")
-  await expect(row(page, "computeragent")).toContainText("Off — set it up")
+  await type(page, "/han")
+  await expect(row(page, "hands")).toContainText("Off — set it up")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(1)
   const dialog = page.getByRole("dialog")
@@ -167,7 +167,7 @@ test("/computer: off, the pill and the words stay, setup opens and nothing is se
 
   await editor(page).press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
-  await type(page, "/computer open Notes and add a line")
+  await type(page, "/hands open Notes and add a line")
   await page.keyboard.press("Enter")
   await expect(dialog).toBeVisible()
   await dialog.getByRole("button", { name: "Not now" }).click()
@@ -191,9 +191,9 @@ const WINDOWS: Options["hands"] = {
     },
   },
 }
+/** The desktop's status says ready: only its permission view knows that another app has the Stop shortcut. */
 const TAKEN: Options["hands"] = {
   ...READY,
-  status: { available: false, reason: "permissions" },
   permissions: { ...(READY!.permissions as Computer.PermissionsView), stopShortcut: "taken" },
 }
 /** The "@" list looks for files too; none are found. */
@@ -208,8 +208,8 @@ const noFiles = (page: Page) =>
   )
 /** The three ways to Hands from the box: the row or its words behind "/", and the "@" row. */
 const WAYS = [
-  { name: "the / row", text: "/computeragent", words: "", row: '[role="option"]:has-text("/computeragent")' },
-  { name: "/computeragent with words", text: "/computeragent open Notes", words: " open Notes", row: "" },
+  { name: "the / row", text: "/hands", words: "", row: '[role="option"]:has-text("/hands")' },
+  { name: "/hands with words", text: "/hands open Notes", words: " open Notes", row: "" },
   { name: "the @ row", text: `@${Hands.MENTION}`, words: "", row: '[data-computer-row="feature"]' },
 ]
 
@@ -247,26 +247,147 @@ for (const way of WAYS) {
   })
 }
 
-test("someone new gets the whole setup at once, without waiting for the permission check", async ({ page }) => {
-  await open(page, { hands: {}, engineHands: ENGINE_READY })
+/** Every permission check waits; the returned function answers the oldest one that does. */
+async function holdPermissions(page: Page) {
   await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)
-  // A permission check that never answers.
   await page.evaluate(() => {
-    ;(window as ComputerTestWindow).__vectorE2E!.computerControl!.permissions = () => new Promise(() => {})
+    const control = (window as ComputerTestWindow).__vectorE2E!.computerControl!
+    const answer = control.permissions
+    const held: (() => void)[] = []
+    Object.assign(window, { __heldPermissions: held })
+    control.permissions = () => new Promise((resolve) => held.push(() => resolve(answer())))
   })
-  await type(page, "/computeragent")
-  await expect(row(page, "computeragent")).toBeVisible()
-  await page.keyboard.press("Enter")
-  await expect(page.getByRole("dialog").getByRole("button", { name: "Not now" })).toBeVisible({ timeout: 3_000 })
+  const waiting = () =>
+    page.evaluate(() => (window as unknown as { __heldPermissions: unknown[] }).__heldPermissions.length)
+  return {
+    waiting,
+    answer: () =>
+      page.evaluate(() => (window as unknown as { __heldPermissions: (() => void)[] }).__heldPermissions.shift()!()),
+  }
+}
+
+for (const typed of ["/hands", "/hands open Notes"])
+  test(`${typed}: someone new gets the whole setup at once, before any permission check`, async ({ page }) => {
+    await open(page, { hands: {}, engineHands: ENGINE_READY })
+    const sends = watchSends(page)
+    const permissions = await holdPermissions(page)
+    await type(page, typed)
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("dialog").getByRole("button", { name: "Not now" })).toBeVisible({ timeout: 3_000 })
+    // The one read is the setup's own, once it is open.
+    expect(await permissions.waiting()).toBeLessThanOrEqual(1)
+    expect(sends).toEqual([])
+  })
+
+test("a slow answer to a pick opens nothing over what was opened meanwhile", async ({ page }) => {
+  await open(page, { hands: TAKEN, engineHands: ENGINE_READY, cloud: {} })
+  await noFiles(page)
+  const permissions = await holdPermissions(page)
+  const pick = async (count: number) => {
+    await type(page, `@${Hands.MENTION}`)
+    await page.locator('[data-computer-row="feature"]').click()
+    await expect(pill(page)).toHaveCount(count)
+    await expect.poll(permissions.waiting).toBe(1)
+  }
+  const settings = page.locator('[data-vxs-settings="content"]')
+  // Another page of Settings.
+  await pick(1)
+  await page.keyboard.press("Meta+Comma")
+  await expect(settings).toHaveAttribute("data-page", "general")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(settings).toHaveAttribute("data-page", "general")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+
+  // The search palette, with words in it.
+  await pick(2)
+  await page.keyboard.press("Meta+k")
+  const palette = page.getByRole("dialog", { name: "Search" })
+  await expect(palette.getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("slow tests")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(palette.getByRole("combobox")).toHaveValue("slow tests")
+  await expect(settings).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(palette).toHaveCount(0)
+
+  // A dialog, with words in it.
+  await pick(3)
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
+  const job = page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" })
+  await job.fill("run the slow tests")
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(job).toHaveValue("run the slow tests")
+  await expect(settings).toHaveCount(0)
 })
 
-test("/computer with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
+test("of two picks only the newest opens anything", async ({ page }) => {
+  await open(page, { hands: TAKEN, engineHands: ENGINE_READY })
+  await noFiles(page)
+  const permissions = await holdPermissions(page)
+  for (const count of [1, 2]) {
+    await type(page, `@${Hands.MENTION}`)
+    await page.locator('[data-computer-row="feature"]').click()
+    await expect(pill(page)).toHaveCount(count)
+    await expect.poll(permissions.waiting).toBe(count)
+  }
+  const settings = page.locator('[data-vxs-settings="content"]')
+  await permissions.answer()
+  await page.waitForTimeout(500)
+  await expect(settings).toHaveCount(0)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await permissions.answer()
+  await expect(settings.getByRole("heading", { level: 1, name: Hands.NAME, exact: true })).toBeVisible()
+})
+
+test("a passed mouse and keyboard check says to send again only after a send", async ({ page }) => {
+  await open(page, { hands: WINDOWS, engineHands: ENGINE_READY })
+  const done = page.locator('[data-component="toast-v2"]', { hasText: "Your mouse and keyboard work." })
+  const pass = async () => {
+    await expect(page.getByRole("dialog")).toContainText("Move your mouse, then tap Shift.")
+    await pushInputSetup(page, { state: "ready", mouse: true, keyboard: true })
+    await expect(done).toBeVisible()
+  }
+  await type(page, "/hands")
+  await expect(row(page, "hands")).toBeVisible()
+  await page.keyboard.press("Enter")
+  await pass()
+  await expect(done).not.toContainText("Send your message again.")
+  await done.getByRole("button", { name: "Dismiss" }).click()
+  await expect(done).toHaveCount(0)
+
+  await pushInputSetup(page, { state: "needs-calibration", mouse: false, keyboard: false })
+  await editor(page).press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await type(page, "/hands open Notes")
+  await page.keyboard.press("Enter")
+  await pass()
+  await expect(done).toContainText("Send your message again.")
+})
+
+test("with the switch off, the @ row opens today's whole setup, whatever is missing", async ({ page }) => {
+  await open(page, { hands: WINDOWS, engineHands: ENGINE_READY }, { on: false })
+  await noFiles(page)
+  await type(page, `@${Hands.MENTION}`)
+  await page.locator('[data-computer-row="feature"]').click()
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Not now", exact: true })).toBeVisible()
+  await expect(page.locator('[data-component="computer-input-check"]')).toHaveCount(0)
+})
+
+test("/hands with words sends them behind one pill once Hands is ready; alone it only adds the pill", async ({
   page,
 }) => {
   await open(page, { hands: READY, engineHands: ENGINE_READY })
   const sends = watchSends(page)
-  await type(page, "/computer")
-  await expect(row(page, "computeragent")).not.toContainText("Off")
+  await type(page, "/hands")
+  await expect(row(page, "hands")).not.toContainText("Off")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(1)
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -277,7 +398,7 @@ test("/computer with words sends them behind one pill once Hands is ready; alone
 
   await editor(page).press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
-  await type(page, "/computeragent open Xcode")
+  await type(page, "/hands open Xcode")
   await page.keyboard.press("Enter")
   await expect.poll(() => sends.length).toBe(1)
   expect(words(sends[0])).toBe(`@${Hands.MENTION} open Xcode`)
@@ -300,7 +421,7 @@ test("opening another session during the Hands check sends nothing and opens no 
       return answer(...input)
     }
   })
-  await type(page, "/computeragent open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await page.waitForFunction(() => (window as Window & { __handsAsked?: boolean }).__handsAsked)
   const before = page.url()
@@ -325,7 +446,7 @@ test("in Quick mode the message with the pill goes out in Normal and says so; th
   await speed.click()
   await page.getByRole("menuitemradio", { name: /^Quick/ }).click()
   await expect(speed).toHaveAttribute("data-mode", "quick")
-  await type(page, "/computeragent open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await expect(page.getByText(`${Hands.NAME} doesn’t work in Quick mode, so this message uses Normal.`)).toBeVisible()
   await expect.poll(() => sends.length).toBe(1)
@@ -344,7 +465,7 @@ test("in Plan mode the message goes and says that Vector can only look", async (
   const sends = watchSends(page)
   await type(page, "/plan")
   await page.keyboard.press("Enter")
-  await type(page, "/computer open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await expect(
     page.getByText("In Plan mode Vector can look at your apps, but not change anything in them."),
@@ -355,12 +476,12 @@ test("in Plan mode the message goes and says that Vector can only look", async (
 
 test("an engine that has no Hands says so at the right, and picking the row adds nothing", async ({ page }) => {
   await open(page, { hands: READY, engineHands: { available: false, reason: "policy" } })
-  await type(page, "/computer")
-  await expect(row(page, "computeragent")).toContainText(`Your company turned off ${Hands.NAME}.`)
-  await expect(row(page, "computeragent")).toHaveAttribute("aria-disabled", "true")
+  await type(page, "/hands")
+  await expect(row(page, "hands")).toContainText(`Your company turned off ${Hands.NAME}.`)
+  await expect(row(page, "hands")).toHaveAttribute("aria-disabled", "true")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(0)
-  await expect(editor(page)).toHaveText("/computer")
+  await expect(editor(page)).toHaveText("/hands")
 })
 
 test("a state that arrives late leaves the row the user moved to selected, and reopening starts at the top", async ({
@@ -374,18 +495,18 @@ test("a state that arrives late leaves the row the user moved to selected, and r
   })
   await type(page, "/")
   const selected = menu(page).locator('[role="option"][aria-selected="true"]')
-  await expect(selected).toContainText("/computeragent")
+  await expect(selected).toContainText("/hands")
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("ArrowDown")
   await expect(selected).toContainText("/plan")
   gate.resolve()
-  await expect(row(page, "computeragent")).toContainText("Your company turned off")
+  await expect(row(page, "hands")).toContainText("Your company turned off")
   await expect(selected).toContainText("/plan")
 
   await page.keyboard.press("Escape")
   await page.keyboard.press("Backspace")
   await page.keyboard.type("/")
-  await expect(selected).toContainText("/computeragent")
+  await expect(selected).toContainText("/hands")
 })
 
 test("a revoked permission opens setup when the words are sent, and keeps them", async ({ page }) => {
@@ -406,7 +527,7 @@ test("a revoked permission opens setup when the words are sent, and keeps them",
     engineHands: ENGINE_READY,
   })
   const sends = watchSends(page)
-  await type(page, "/computer open Notes")
+  await type(page, "/hands open Notes")
   await page.keyboard.press("Enter")
   await expect(page.getByRole("dialog")).toBeVisible()
   await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
@@ -441,7 +562,7 @@ test("a row clicked with only the slash typed does its work and leaves no slash 
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
   await expect(editor(page)).toHaveText("")
   await type(page, "/")
-  await row(page, "computeragent").click()
+  await row(page, "hands").click()
   await expect(pill(page)).toHaveCount(1)
   await expect(editor(page)).toHaveText(`@${Hands.MENTION}`)
 })
@@ -461,7 +582,7 @@ test("a command that takes no words, or is not here, sends nothing and keeps the
   const sends = watchSends(page)
   for (const [typed, says] of [
     ["/compact now", "/compact doesn’t take extra words."],
-    ["/computer run it", `${Hands.NAME} works in the Vector desktop app on macOS and Windows`],
+    ["/hands run it", `${Hands.NAME} works in the Vector desktop app on macOS and Windows`],
     ["/cloud run it", "/cloud isn’t available here."],
   ]) {
     await type(page, typed)
@@ -780,14 +901,27 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
 })
 
-test("Settings › Shortcuts sees a clash by the key pressed, and a free one works at once", async ({ page }) => {
+test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a free one works at once", async ({
+  page,
+}) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
   await open(page)
-  await page.keyboard.press("Meta+k")
-  await page.getByRole("combobox").fill("hotkeys")
-  await page.getByRole("option", { name: "Keyboard shortcuts" }).click()
-  const record = page.locator('[data-keybind-id="sidebar.toggle"]')
-  const before = await record.innerText()
+  const sidebar = page.locator("[data-vxs-sidebar]")
+  await expect(sidebar).toBeVisible()
+  const session = page.url()
+  await page.keyboard.press("Meta+Comma")
+  const settings = page.locator('[data-vxs-settings="root"]')
+  await settings
+    .getByRole("navigation", { name: "Settings pages" })
+    .getByRole("button", { name: "Keyboard shortcuts", exact: true })
+    .click()
+  await expect(page).toHaveURL(/\/place\/settings\/shortcuts$/)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  const record = settings.locator('[data-keybind-id="sidebar.toggle"]')
+  const conflict = settings.getByRole("alert")
+  const saved = (id: string) =>
+    page.evaluate(([key, id]) => JSON.parse(localStorage.getItem(key!) ?? "{}").keybinds?.[id!], [SETTINGS_KEY, id])
+  await expect(record).toHaveText("⌘B")
   await record.click()
   // Option makes this key a "™"; Browser holds it as the 2.
   await page.evaluate(() =>
@@ -795,26 +929,34 @@ test("Settings › Shortcuts sees a clash by the key pressed, and a free one wor
       new KeyboardEvent("keydown", { key: "™", code: "Digit2", metaKey: true, altKey: true, bubbles: true }),
     ),
   )
-  await expect(page.getByText("Shortcut already in use")).toBeVisible()
-  await expect(page.getByText(/is already assigned to .*Browser/)).toBeVisible()
+  await expect(conflict).toContainText("Shortcut already in use")
+  await expect(conflict).toContainText("⌥⌘2 is already assigned to Browser.")
+  await expect(record).toHaveText("Press keys")
+  expect(await saved("sidebar.toggle")).toBeUndefined()
+  // Refused, it still records. Shift makes this key a "&"; it is shown as the 7.
   await page.keyboard.press("Control+Shift+Digit7")
-  await expect(record).not.toHaveText(before)
-  await expect(record).toContainText("7")
-  await expect(record).not.toContainText("&")
+  await expect(record).toHaveText("⌃⇧7")
+  await expect(conflict).toHaveCount(0)
+  await expect.poll(() => saved("sidebar.toggle")).toBe("ctrl+shift+7,ctrl+shift+&")
 
   // The same key for another command is a clash with the one just saved.
-  await page.locator('[data-keybind-id="terminal.toggle"]').click()
+  const terminal = settings.locator('[data-keybind-id="terminal.toggle"]')
+  const before = await terminal.innerText()
+  await terminal.click()
   await page.keyboard.press("Control+Shift+Digit7")
-  await expect(page.getByText(/is already assigned to Toggle sidebar/)).toBeVisible()
-  await page.locator('[data-keybind-id="terminal.toggle"]').click()
-  await page.keyboard.press("Escape")
-  await expect(page.locator('[data-vxs-settings="content"]')).toHaveCount(0)
-  await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
-  // Shortcuts wait while Settings is still closing.
-  await expect(async () => {
-    await page.keyboard.press("Control+Shift+Digit7")
-    await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible({ timeout: 1_000 })
-  }).toPass()
+  await expect(conflict).toContainText("⌃⇧7 is already assigned to Toggle sidebar.")
+  await terminal.click()
+  await expect(conflict).toHaveCount(0)
+  await expect(terminal).toHaveText(before)
+  expect(await saved("terminal.toggle")).toBeUndefined()
+
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click()
+  await expect(settings).toHaveCount(0)
+  await expect(page).toHaveURL(session)
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press("Control+Shift+Digit7")
+  await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible()
+  await expect(sidebar).toHaveCount(0)
 })
 
 test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page }) => {

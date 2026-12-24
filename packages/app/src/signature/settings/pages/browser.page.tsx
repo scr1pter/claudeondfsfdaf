@@ -4,7 +4,7 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
 import { nothingRunning } from "@/components/settings-v2/subagent-switches"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import { useLanguage } from "@/context/language"
@@ -15,6 +15,7 @@ import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
 import { useShellLinks } from "../../frame/link-store"
 import { defineSettingsPage } from "../../registry/settings-pages"
+import { ImportSignins, refreshImported } from "../../screens/browser/import-signins"
 import {
   SettingsCard,
   SettingsCardRow,
@@ -89,7 +90,9 @@ function Access() {
     return typeof permission === "object" && permission ? (permission as BrowserRules) : {}
   }
   const on = () => browserOn(rules())
-  const list = () => sites(rules())
+  const list = createMemo(() => sites(rules()))
+  const mayChange = createMemo(() => sitesWritable(rules()))
+  const mayRemove = createMemo(() => removable(rules()))
 
   const asked = useAskedSave()
   const save = (permission: Record<string, unknown>, done: string) =>
@@ -197,9 +200,11 @@ function Access() {
                       <SettingsSelect
                         aria-label={ctx.t("vxs.settings.browser.site.access", { host: site().host })}
                         value={site().access ?? "custom"}
-                        placeholder={ctx.t("vxs.settings.browser.custom")}
+                        placeholder={ctx.t(
+                          site().asks ? "vxs.settings.browser.new.ask" : "vxs.settings.browser.custom",
+                        )}
                         // An address of this computer never asks and is never refused, so its choice would do nothing.
-                        disabled={!loaded() || !on() || site().local || !sitesWritable(rules())}
+                        disabled={!loaded() || !on() || site().local || !mayChange()}
                         menuWidth={200}
                         options={[
                           { value: "use", label: ctx.t("vxs.settings.browser.site.use") },
@@ -215,7 +220,7 @@ function Access() {
                       kind="ghost"
                       size={24}
                       aria-label={ctx.t("vxs.settings.browser.site.removeNamed", { host: site().host })}
-                      disabled={!loaded() || !removable(rules())}
+                      disabled={!loaded() || !mayRemove()}
                       onClick={() =>
                         save(
                           sitePatch(rules(), key, "removed"),
@@ -282,6 +287,7 @@ function Profile() {
             />
           )}
         </SettingsRow>
+        <ImportSignins />
         <div data-u37="actions">
           <VxsButton kind="danger" size={28} aria-expanded={asking()} onClick={() => setAsking(!asking())}>
             {ctx.t("vxs.settings.browser.clear")}
@@ -299,7 +305,10 @@ function Profile() {
                   onClick={() => {
                     setAsking(false)
                     void profile?.clear().then(
-                      () => announce(ctx.t("vxs.settings.browser.clear.done")),
+                      () => {
+                        announce(ctx.t("vxs.settings.browser.clear.done"))
+                        void refreshImported()
+                      },
                       () => announce(ctx.t("vxs.settings.browser.clear.failed")),
                     )
                   }}
@@ -421,6 +430,7 @@ export default defineSettingsPage({
     },
     { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data"] },
     { section: "vxs.settings.browser.profile", row: "vxs.settings.browser.remember", keywords: ["cookies", "logins"] },
+    { section: "vxs.settings.browser.profile", row: "vxs.browser.import", keywords: ["chrome", "cookies", "logins"] },
     { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
     { section: "vxs.settings.browser.links", row: "vxs.settings.browser.open", keywords: ["default browser"] },
     { section: "vxs.settings.browser.checks", keywords: ["check", "verify", "errors", "page"] },

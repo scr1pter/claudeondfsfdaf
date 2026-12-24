@@ -7,6 +7,7 @@ import {
   type HostedActionResult,
   type LiveViewTarget,
 } from "./hosted-client"
+import { setNativeView } from "./native-views"
 
 // The Cloud computer pane (U49.1): the live view beside the chat instead of in its own window (hosted-window.ts). The
 // app names a run and a rectangle; the main process asks for the link, places a native view over that rectangle and
@@ -232,6 +233,7 @@ export function createHostedPanes(deps: {
       returnKeyboard(pane)
       pane.owner.contentView.removeChildView(pane.screen.view)
     }
+    setNativeView(pane.screen.view, undefined)
     // Its rules stay on until the page is gone ("destroyed"), so nothing it sends as it closes goes around them.
     if (!pane.screen.contents.isDestroyed()) pane.screen.contents.close()
   }
@@ -313,7 +315,9 @@ function arrange(pane: Pane) {
   if (shown === pane.screen.shown) return
   pane.screen.shown = shown
   if (!shown) returnKeyboard(pane)
+  if (shown) setNativeView(pane.screen.view, pane.owner)
   pane.screen.view.setVisible(shown)
+  if (!shown) setNativeView(pane.screen.view, undefined)
 }
 
 // A view that goes takes the keyboard with it. Focusing the app also brings its window forward, so only when it is there.

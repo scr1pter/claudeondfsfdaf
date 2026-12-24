@@ -5,6 +5,7 @@ import {
   lastUserText,
   newProject,
   openProject,
+  pickMode,
   restartEngine,
   sendPrompt,
   test,
@@ -74,6 +75,7 @@ test("a local server added from the MCP dialog connects, its tool reaches the mo
   // The model gets the server's tool and its answer.
   await closeDialog(dialog)
   await model.tool("echo_echo", { text: word }, "The echo server answered.")
+  await pickMode(page, "Full access")
   await sendPrompt(page, `Echo ${word} through the MCP server`)
   await waitForReply(page, "The echo server answered.")
   const [ask, after] = await model.chats()
@@ -258,16 +260,7 @@ test("a server in the config offers its prompt as a slash command marked mcp, an
   }
 })
 
-// Bug: the engine builds a project's command list once per instance (engine command/index.ts `InstanceState.make`
-// around `init`, which reads `MCP.modelCatalog(...).prompts()` only then) and nothing rebuilds it when a server is
-// added, connected or toggled; the app also reads `command.list` only once per project (global-sync/bootstrap.ts) and
-// refetches only MCP status and resources after mcp.add/toggle (server-sync.tsx `refresh`). So a server added from the
-// MCP dialog never offers its prompts as slash commands, not even after a window reload, until the engine restarts.
-// Repro: open a session, add a stdio MCP server that has a prompt from the sidebar's MCP dialog, wait for "connected",
-// GET /command?directory=<project> (no "<server>:<prompt>"), reload the window and type "/<server>:" in the composer:
-// "No matching commands". The same server named in the config before the engine starts does offer it (test above).
 test("an MCP server added in the app offers its prompt as a slash command at once", async ({ page }) => {
-  test.fail(true, "bug: an MCP server added in the app never offers its prompts as slash commands until the engine restarts")
   const project = await newProject("mcp-prompts-live")
   const server = stdioServer()
   const log = server.log("prompts-live")

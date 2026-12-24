@@ -42,7 +42,7 @@ import { useRenderer, useTerminalDimensions, type JSX } from "@opentui/solid"
 import type { FilePart, UserMessage } from "@vectordevai/sdk/v2"
 import { BrainSchema } from "@vectordevai/core/brain/schema"
 import { Locale } from "../../util/locale"
-import { getSessionContext } from "../../util/session-context"
+import { useSessionContext } from "../../context/session-context"
 import { errorMessage } from "../../util/error"
 import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 import { formatDuration } from "../../util/format"
@@ -261,11 +261,15 @@ export function Prompt(props: PromptProps) {
     return messages.findLast((m): m is UserMessage => m.role === "user")
   })
 
+  const reading = useSessionContext(
+    () => props.sessionID,
+    () => (props.sessionID ? (sync.data.message[props.sessionID] ?? []) : []),
+  )
   const usage = createMemo(() => {
     if (!props.sessionID) return
     const session = sync.session.get(props.sessionID)
     const msg = sync.data.message[props.sessionID] ?? []
-    const context = getSessionContext(msg)
+    const context = reading()
     if (!context) return
 
     const tokens = context.tokens
@@ -278,7 +282,7 @@ export function Prompt(props: PromptProps) {
       sync.data.session.filter((child) => child.parentID !== undefined && child.parentID === session?.id),
     )
     return {
-      context: Locale.context(tokens, model?.limit.context, context.message),
+      context: Locale.context(tokens, context.window ?? model?.limit.context, context.message),
       cost:
         spend.cost > 0 || spend.unpriced > 0 || spend.codium > 0
           ? Locale.spend(spend.cost, spend.unpriced, spend.codium)

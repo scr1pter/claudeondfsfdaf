@@ -60,29 +60,30 @@ for (const from of ["with the panel closed", "beside another pane", "beside the 
     await expect(page.locator("[data-line]", { hasText: "const verified = ctx.verify.get(raw.id)" })).toBeVisible()
   })
 
-test("Open diff opens a file edited after Changes was last on screen", async ({ page }) => {
-  const now = { edited: false }
-  await open(page, async () => {
-    await page.route(/\/vcs\/diff(?:\?|$)/, async (route) => {
-      if (now.edited) await new Promise((resolve) => setTimeout(resolve, 400))
-      const files = CHANGED.filter((item) => now.edited || item.file !== AI_REVIEW)
-      return route.fulfill({
-        status: 200,
-        headers: { "access-control-allow-origin": "*" },
-        contentType: "application/json",
-        body: JSON.stringify(files),
+for (const beside of ["last on screen", "opened beside the chat"] as const)
+  test(`Open diff opens a file edited after Changes was ${beside}`, async ({ page }) => {
+    const now = { edited: false }
+    await open(page, async () => {
+      await page.route(/\/vcs\/diff(?:\?|$)/, async (route) => {
+        if (now.edited) await new Promise((resolve) => setTimeout(resolve, 400))
+        const files = CHANGED.filter((item) => now.edited || item.file !== AI_REVIEW)
+        return route.fulfill({
+          status: 200,
+          headers: { "access-control-allow-origin": "*" },
+          contentType: "application/json",
+          body: JSON.stringify(files),
+        })
       })
     })
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect(page.locator('[data-slot="session-review-v2-file-row"]').first()).toBeVisible()
+    if (beside === "last on screen") await pane(page, "Context")
+    now.edited = true
+    await card(page)
+      .getByRole("button", { name: `Open diff for ${AI_REVIEW}` })
+      .click()
+    await expect(chip(page, AI_REVIEW)).toBeVisible()
   })
-  await page.locator('[data-vxs-tool="changes"]').click()
-  await expect(page.locator('[data-slot="session-review-v2-file-row"]').first()).toBeVisible()
-  await pane(page, "Context")
-  now.edited = true
-  await card(page)
-    .getByRole("button", { name: `Open diff for ${AI_REVIEW}` })
-    .click()
-  await expect(chip(page, AI_REVIEW)).toBeVisible()
-})
 
 test("Review opens the list of changes, from another pane and from a file", async ({ page }) => {
   await open(page)

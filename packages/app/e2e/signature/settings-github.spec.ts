@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
-import scenario, { type GithubStep } from "../tools/signature-scenarios/settings-github"
+import scenario, { type GithubOptions, type GithubStep } from "../tools/signature-scenarios/settings-github"
 import { permissionAgents, permissionsServer, routes } from "../tools/signature-scenarios/settings-permissions"
 import { seedSignature } from "./flag"
 
@@ -19,6 +19,8 @@ async function open(
     step?: GithubStep
     working?: boolean
     old?: boolean
+    /** What the desktop answers a binding. */
+    bind?: GithubOptions["bind"]
     width?: number
     sidebar?: number
     /** The folder of the repository picked last, when it is not the open session's. */
@@ -36,6 +38,7 @@ async function open(
     github: input.step,
     working: input.working,
     old: input.old,
+    bind: input.bind,
   })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   if (input.route === "agent" || input.route === "agent-link") {
@@ -155,6 +158,14 @@ async function open(
 const permissions = permissionsServer()
 const root = (page: Page) => page.locator('[data-vxs-settings="root"]')
 const button = (page: Page, name: string) => root(page).getByRole("button", { name, exact: true })
+/** Today's settings at GitHub, with the switch off. */
+const today = async (page: Page) => {
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await page.keyboard.press(`${mac ? "Meta" : "Control"}+Comma`)
+  await page.getByRole("dialog").getByRole("tab", { name: "GitHub" }).click()
+  return page.getByRole("dialog")
+}
 const calls = (page: Page, name: string) =>
   page.evaluate(
     (name) =>
@@ -228,6 +239,55 @@ test("an unbound repository binds", async ({ page }) => {
   await button(page, "Bind repository").click()
   await expect.poll(async () => (await calls(page, "bind")).length).toBe(1)
   expect((await calls(page, "bind"))[0]).toMatchObject({ expectedRepositoryId: "1", authorityId: "authority" })
+})
+
+for (const [state, answer, says, link] of [
+  [
+    "pending",
+    { state: "pending", runUrl: "https://github.com/example/vector/actions/runs/7" },
+    "Binding is still pending. Check the Actions run, then check again.",
+    "https://github.com/example/vector/actions/runs/7",
+  ],
+  [
+    "failed",
+    { state: "failed", workflowUpdate: "https://github.com/example/vector/blob/main/vector.yml" },
+    "Binding did not complete. Check the workflow and try again.",
+    "https://github.com/example/vector/blob/main/vector.yml",
+  ],
+] as const) {
+  test(`a ${state} binding says so and keeps its link until it is checked again`, async ({ page }) => {
+    await open(page, { step: "bind", bind: answer })
+    const asked = (await calls(page, "status")).length
+    await button(page, "Bind repository").click()
+    await expect(root(page).getByRole("alert")).toHaveText(says)
+    await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", link)
+    await expect(button(page, "Bind repository")).toBeEnabled()
+    expect(await calls(page, "status")).toHaveLength(asked)
+    // The same operation again: the desktop answers it from memory and starts no second run.
+    await button(page, "Bind repository").click()
+    await expect.poll(async () => (await calls(page, "bind")).length).toBe(2)
+    const [first, second] = (await calls(page, "bind")) as { operationId: string }[]
+    expect(second!.operationId).toBe(first!.operationId)
+    await expect(root(page).getByRole("alert")).toHaveText(says)
+
+    await button(page, "Check again").click()
+    await expect(root(page).getByRole("alert")).toHaveCount(0)
+    await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toHaveCount(0)
+    await button(page, "Bind repository").click()
+    await expect.poll(async () => (await calls(page, "bind")).length).toBe(3)
+    expect(((await calls(page, "bind"))[2] as { operationId: string }).operationId).not.toBe(first!.operationId)
+  })
+}
+
+test("flag off: a pending binding says so and keeps its link too", async ({ page }) => {
+  const runUrl = "https://github.com/example/vector/actions/runs/7"
+  await open(page, { step: "bind", bind: { state: "pending", runUrl }, on: false })
+  const dialog = await today(page)
+  await dialog.getByRole("button", { name: "Bind repository" }).click()
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Binding is still pending. Check the Actions run, then check again.",
+  )
+  await expect(dialog.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", runUrl)
 })
 
 /** Every folder the desktop was asked about or changed. */
@@ -348,10 +408,7 @@ test("a page that is not built opens today's dialog at its tab, and one within a
 
 test("flag off: today's dialog over such a draft acts on the draft's repository", async ({ page }) => {
   await open(page, { step: "bind", route: "draft", last: projects[1]!.directory, on: false })
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
-  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
-  await page.keyboard.press(`${mac ? "Meta" : "Control"}+Comma`)
-  await page.getByRole("dialog").getByRole("tab", { name: "GitHub" }).click()
+  await today(page)
   await expect.poll(async () => (await folders(page)).length).toBeGreaterThan(0)
   expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
 })

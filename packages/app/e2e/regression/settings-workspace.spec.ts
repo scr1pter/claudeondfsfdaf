@@ -206,7 +206,8 @@ test.describe("the new design", () => {
     await expect(about.getByRole("heading", { name: "Updates & about", exact: true, level: 1 })).toBeVisible()
 
     await closeSettings(page)
-    await expect(page).toHaveURL(new RegExp(`/session/${sessionID}$`))
+    // The conversation under its server's address, as its tab has it.
+    await expect(page).toHaveURL(new RegExp(`/server/[^/]+/session/${sessionID}$`))
     await expectSessionTitle(page, "Settings workspace regression")
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible()
     // The web build has no updater, so there is no Update beside the gear.
@@ -226,7 +227,8 @@ test.describe("the new design", () => {
     await expect(settings).toBeVisible()
     await closeSettings(page)
     await expect(page).toHaveURL(/\/new-session\?/)
-    await page.goBack()
+    // The app's own Back: it goes past the Settings that were closed.
+    await sidebar.getByRole("button", { name: "Back", exact: true }).click()
     await expectSessionTitle(page, "Settings workspace regression")
     await page.keyboard.press(shortcut)
     await expect(settings).toBeVisible()

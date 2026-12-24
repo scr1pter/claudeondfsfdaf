@@ -33,6 +33,8 @@ type LocalOptions = {
   refused?: string[]
   /** The network log cannot be read. A spec may set it while the page is open. */
   unread?: boolean
+  /** The log also holds a request that zero data retention stopped while Vector Local was off. */
+  shared?: boolean
 }
 type Options = Parameters<typeof settingsScenario>[0] & { local?: LocalOptions; asked?: LocalRequest[] }
 
@@ -156,6 +158,14 @@ const events = [
   request("13:47:03", "webfetch", "https://docs.vectordev.ai", "listed", "allow", "ses_recheck"),
 ]
 
+const stoppedByZdr: EgressEvent = {
+  ...request("13:40:12", "websearch", "https://search.example.com", "internet", "block", "ses_recheck"),
+  rule: "zero-data-retention",
+  reason: "Agents can't use the web.",
+  zdr: { decision: "block", rule: "refused", reason: "Agents can't use the web." },
+  settings: ["zdr"],
+}
+
 const provider = (id: string, name: string, item: LocalServer) => ({
   id,
   name,
@@ -204,7 +214,7 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
       model: "gpu-box/coder-medium",
       agent: { general: { model: "gpu-box/coder-medium" } },
     } as Record<string, unknown> & { agent?: Record<string, unknown> },
-    events,
+    events: options.shared ? [...events, stoppedByZdr] : events,
   }
   const status = () => ({
     policy: state.policy,

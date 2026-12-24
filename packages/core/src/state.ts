@@ -62,6 +62,25 @@ export function batch<A, E, R>(effect: Effect.Effect<A, E, R>) {
   })
 }
 
+/**
+ * Closes scopes whose state goes away with them, as when a folder closes: their transforms are dropped and nothing is
+ * rebuilt. No one reads the rebuilt state, and announcing it would make every other open folder rebuild its own.
+ */
+export function discard<A, E, R>(close: Effect.Effect<A, E, R>) {
+  return Effect.suspend(() => {
+    const dropped: Batch = { reloads: new Set(), settled: [], open: true }
+    return close.pipe(
+      Effect.provideService(CurrentBatch, dropped),
+      Effect.ensuring(
+        Effect.suspend(() => {
+          dropped.open = false
+          return Effect.forEach(dropped.settled, (item) => item, { discard: true })
+        }),
+      ),
+    )
+  })
+}
+
 /** Runs once the current batch has ended, after its reloads when it succeeds; immediately outside a batch. */
 export function settled(effect: Effect.Effect<void>) {
   return Effect.gen(function* () {

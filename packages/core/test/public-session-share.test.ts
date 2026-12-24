@@ -416,6 +416,33 @@ it.effect("default exports remove computer screenshots while retaining ordinary 
   }),
 )
 
+it.effect("an imported plan keeps its steps and not the file the original was copied to", () =>
+  Effect.gen(function* () {
+    const archives = yield* SessionArchive.Service
+    const source = yield* screenshotSession("v1")
+    const exported = JSON.parse(JSON.stringify(yield* archives.export(source)))
+    const metadata = { plan: { version: "plan_1" }, file: ".vector/plans/2026-12-24-a-plan.md" }
+    const parts = exported.messages.flatMap((message: { parts: { type: string; tool?: string }[] }) => message.parts)
+    const tools = parts.filter((part: { type: string }) => part.type === "tool")
+    tools[0].tool = "plan_write"
+    tools[0].state.metadata = metadata
+    tools[1].state.metadata = metadata
+    const copy = yield* archives.import({
+      archive: exported,
+      location: { directory: AbsolutePath.make("/tmp") },
+    })
+    const again = JSON.parse(JSON.stringify(yield* archives.export(copy)))
+    const read = again.messages
+      .flatMap((message: { parts: { type: string; tool?: string; state?: { metadata: unknown } }[] }) => message.parts)
+      .filter((part: { type: string }) => part.type === "tool")
+      .map((part: { tool: string; state: { metadata: unknown } }) => [part.tool, part.state.metadata])
+    expect(read).toEqual([
+      ["plan_write", { plan: metadata.plan }],
+      ["read", metadata],
+    ])
+  }),
+)
+
 it.effect("explicit screenshot export and manual publication include only completed computer images", () =>
   Effect.gen(function* () {
     const archives = yield* SessionArchive.Service

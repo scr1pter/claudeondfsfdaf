@@ -1334,7 +1334,7 @@ test("a background typing wait inhibits immediately and only its newest token ca
   expect(first.scope).toEqual(scope)
   expect(fake.session.state()).toMatchObject({
     phase: "waiting",
-    step: "Waiting while you type in Notes",
+    step: "Waiting while you type in “Notes”",
     escStops: false,
   })
   expect(fake.log.slice(offset).map((entry) => entry.kind)).toContain("cancel")
