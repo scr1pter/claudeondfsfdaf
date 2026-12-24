@@ -10,6 +10,7 @@ import { panels } from "./panels"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { plan } from "./plan"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
@@ -47,6 +48,7 @@ export const signature = {
   ...composer,
   ...panels,
   ...tree,
+  ...plan,
   ...commands,
   ...cloud,
   ...automations,

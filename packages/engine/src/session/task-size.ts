@@ -1,5 +1,6 @@
 export * as SessionTaskSize from "./task-size"
 
+import { Plan } from "@vectordevai/core/session/plan"
 import { TaskSize } from "@vectordevai/core/task-size"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Computer } from "@vectordevai/schema/computer"
@@ -150,13 +151,20 @@ export function size(input: Input): Request[] {
     // The rules after each user message of the request.
     const states = group.users.reduce<{ user: SessionV1.WithParts; result: TaskSize.Result }[]>((list, user) => {
       const current = list.at(-1)?.result ?? summarised
-      const next = TaskSize.classify({
+      const op = Plan.opOf(user.parts)?.op
+      const sized = TaskSize.classify({
         ...describe(user),
         previous: current?.tier ?? prior?.tier ?? (compacted ? "standard" : undefined),
         open: current ? false : open,
-        plan: current ? false : plan,
+        // A message straight after a ready plan may be the go-ahead, also when an edit of the plan came between.
+        plan: op === "typed" || (current ? false : plan),
         auto: input.auto,
       })
+      // Planning, and carrying a plan out, need their tools whatever the words or the sender's size say.
+      const next =
+        op === "request" || op === "approve" || op === "continue"
+          ? { ...sized, tier: TaskSize.max(sized.tier, "standard") }
+          : sized
       return [...list, { user, result: current ? joined(current, next) : next }]
     }, [])
     const rules = states.at(-1)?.result ?? summarised!
