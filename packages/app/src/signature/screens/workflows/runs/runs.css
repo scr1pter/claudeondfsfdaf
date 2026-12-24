@@ -332,6 +332,14 @@ html[data-shell="signature"] .vxs-runs [data-part="dot"][data-tone="running"],
 html[data-shell="signature"] .vxs-runs [data-state="running"] [data-part="dot"] {
   animation: vxs-runs-breath 1.6s ease-in-out infinite;
 }
+html[data-shell="signature"] .vxs-runs [data-part="into"] {
+  flex: none;
+  margin: 0;
+  padding: 8px 24px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
 html[data-shell="signature"] .vxs-runs [data-part="occupied"] {
   min-width: 0;
   font-size: 12px;

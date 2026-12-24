@@ -95,7 +95,9 @@ test("shows the conversation, the edited files and the check, and copies a messa
   await shell.locator("summary").click()
   await expect(shell.locator('[data-slot="output"]')).toContainText("14 pass · 0 fail · 22s")
   await shell.getByRole("button", { name: "Copy output" }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("$ bun test installer\n14 pass · 0 fail · 22s")
+  // Windows gives lines back with its own line ends.
+  const copied = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")
+  expect(copied).toBe("$ bun test installer\n14 pass · 0 fail · 22s")
 
   await page.getByRole("button", { name: "Copy message" }).click()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.taskPrompt)
@@ -506,6 +508,7 @@ for (const [button, confirm, method] of [
     await open(page, {}, { path: PLACE, view: "changes" })
     await pane(page).getByRole("button", { name: button }).click()
     expect(await asked(page, method)).toEqual([])
+    await secondThought(page)
     await pane(page).getByRole("button", { name: confirm }).click()
     await expect.poll(async () => (await asked(page, method)).map((args) => args[0])).toEqual([boardRecord.id])
     await expect(page).toHaveURL(/\/place\/agent-dashboard$/)

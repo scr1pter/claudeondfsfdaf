@@ -22,6 +22,9 @@ export type Field<T> = { get: Accessor<T>; set(value: T): void }
 /** The parts of a diff to merge: hunk ids, and whole files. */
 export type MergeSelection = { hunkIds: string[]; files: string[] }
 
+/** What was on screen: the desktop refuses when the work, or the branch a merge goes into, is another now. */
+export type Expected = { diff?: string; branch?: string }
+
 /**
  * What a person can do with an isolated agent workspace, by its id. Every call reports its own failure (a toast, or
  * `error`) and updates `parallelRecords`. None of them asks first: the screen does, before discard, merge and remove.
@@ -39,15 +42,15 @@ export type WorkspaceActions = {
   refresh(id: string): Promise<boolean>
   stop(id: string): Promise<void>
   /** Merges into the main working tree; with a message it commits there too. */
-  merge(id: string, commitMessage?: string): Promise<void>
-  mergeSelection(id: string, selection: MergeSelection): Promise<void>
+  merge(id: string, commitMessage?: string, expected?: Expected): Promise<void>
+  mergeSelection(id: string, selection: MergeSelection, expected?: Expected): Promise<void>
   discard(id: string): Promise<void>
   /** The review sheet that `open.review` shows is on screen. Closing it leaves the page under it as it is. */
   reviewing: Accessor<boolean>
   closeReview(): void
   /** Takes a finished workspace off the list and deletes its copy. */
   remove(id: string): Promise<void>
-  pullRequest(id: string): Promise<void>
+  pullRequest(id: string, expected?: Pick<Expected, "diff">): Promise<void>
   /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
   branch(id: string): Promise<string | undefined>
   /** The main working tree's own diff, to set beside the agent's. Reads only. */
@@ -76,6 +79,8 @@ export type RunActions = {
   merge(id: string): Promise<void>
   mergeSelection(id: string, selection: MergeSelection): Promise<void>
   discard(id: string): Promise<void>
+  /** As `workspaces.branch`: where the run's merge goes. */
+  branch(id: string): Promise<string | undefined>
 }
 
 /** The agent launcher's form. `error` and `busy` are the workspaces' own. */
@@ -244,6 +249,7 @@ const empty: ShellBridge = {
     selected: () => undefined,
     select: noop,
     stopping: () => false,
+    branch: async () => undefined,
     stop: idle,
     resume: idle,
     merge: idle,

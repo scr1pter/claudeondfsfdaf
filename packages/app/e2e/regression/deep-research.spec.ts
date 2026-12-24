@@ -674,7 +674,8 @@ test("a guest never gets the owner's sources or report, in the chat or the Sourc
   await expect(reportCard(page)).toHaveCount(0)
   await showSources(page)
   const pane = sourcesPane(page)
-  await expect(pane).toHaveText("Sources are visible to the repository owner.")
+  // Today's design has the pane's title above it; nothing else may be there in either.
+  await expect(pane).toHaveText(/^(?:Sources\s*Preview\s*)?Sources are visible to the repository owner\.$/)
   await expect(pane.getByRole("listitem")).toHaveCount(0)
   await expect(pane.getByRole("link")).toHaveCount(0)
   await expect(pane.getByRole("button")).toHaveCount(0)

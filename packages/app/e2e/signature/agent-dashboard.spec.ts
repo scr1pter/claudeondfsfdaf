@@ -836,7 +836,15 @@ test.describe("a cloud session that needs the person", () => {
           },
         }
         const plan = { signedIn: true, listed: ["computer"], entitlements: { hosted: {} } }
-        Object.defineProperty(Object.prototype, "hosted", { value: hosted, writable: true })
+        // Only the platform has it: other code asks its own plain objects for a `hosted` too.
+        Object.defineProperty(Object.prototype, "hosted", {
+          get() {
+            return "openLink" in this ? hosted : undefined
+          },
+          set(value) {
+            Object.defineProperty(this, "hosted", { value, writable: true, configurable: true, enumerable: true })
+          },
+        })
         Object.defineProperty(Object.prototype, "vectorAccount", {
           value: { status: async () => ({ authenticated: false }), onChange: () => () => {}, codium: async () => plan },
           writable: true,
