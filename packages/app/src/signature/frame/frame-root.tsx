@@ -58,6 +58,9 @@ export function useSignatureCommands() {
 /** The message box, or the page of Settings, which has none. */
 const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]'
 
+/** Today's dialogs, and those of the new design; a question is an alertdialog. */
+const DIALOG = '[role="dialog"], [role="alertdialog"], [data-dialog-layer]'
+
 /**
  * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
  * opened with `dialog.show` have no trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
@@ -69,7 +72,7 @@ function useDialogFocus() {
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
   }
   makeEventListener(document, "focusin", (event) => {
-    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
+    if (!(event.target instanceof HTMLElement) || event.target.closest(DIALOG)) return
     focus.last = event.target
   })
   const free = () => document.activeElement === document.body

@@ -1,5 +1,6 @@
 import { Dialog } from "@kobalte/core/dialog"
 import { Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
+import { holdDialog } from "../../context/dialog"
 
 /**
  * Signature dialog recipe with its scrim (BLEND 7.5, SCREENS 1.7, FRAME 3.10). Kobalte Dialog
@@ -64,6 +65,7 @@ export function VxsDialog(props: VxsDialogProps) {
           style={{ width: `${local.width ?? 560}px` }}
           {...(local.alert ? alert : {})}
         >
+          <Hold />
           {local.children}
         </Dialog.Content>
       </div>
@@ -76,6 +78,12 @@ export function VxsDialog(props: VxsDialogProps) {
       </Show>
     </Dialog>
   )
+}
+
+/** While its content is on the page, the app behind takes no shortcuts and no drops, as behind today's dialogs. */
+function Hold() {
+  holdDialog()
+  return null
 }
 
 export const VxsDialogTrigger = Dialog.Trigger

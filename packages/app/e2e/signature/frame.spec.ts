@@ -148,6 +148,32 @@ test("flag on: an Escape held down closes a dialog and leaves the run alone", as
   await expect.poll(() => stops.length).toBe(1)
 })
 
+test("flag on: the app's shortcuts wait while a dialog of the new design is open", async ({ page }) => {
+  await open(page, { on: true })
+  const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+  const from = page.url()
+  // One with no hold of its own, opened from a menu.
+  const project = page.locator('[data-vxs-part="tree-project"]').first()
+  await project.locator('[data-component="vxs-tree-project"]').hover()
+  await project.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  await dialog.getByLabel("Name").click()
+  // The sidebar, the search palette, Settings and a new session: each would change the page behind the dialog.
+  for (const keys of ["b", "k", "Comma", "n"]) await page.keyboard.press(`${mod}+${keys}`)
+  // Long enough for the slowest of them to show.
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(dialog).toBeVisible()
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
+  expect(page.url()).toBe(from)
+
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press(`${mod}+b`)
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
+})
+
 test("flag off: the old frame is unchanged", async ({ page }) => {
   await open(page, { on: false })
   await expect(page.locator("[data-vector-shell]")).toHaveCount(1)
