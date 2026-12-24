@@ -2,10 +2,9 @@
 // picker, the worktree, a prompt another surface hands over) and passes it in; here are the parts only this screen
 // has: the chips under the composer, what a message still needs before it goes out, the first run's card and the
 // offline notice.
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
-import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { PromptInput, type PromptInputControls } from "@/components/prompt-input"
 import type { PromptProject, PromptProjectController } from "@/components/prompt-project-selector"
@@ -27,7 +26,9 @@ import { ONBOARDING_UPDATED_EVENT, readOnboardingFlags } from "@/features/onboar
 import { displayName } from "@/pages/layout/helpers"
 import { composerTakes, handoffPrompt } from "@/utils/composer-handoff"
 import { showToast } from "@/utils/toast"
-import { BranchChip, HostChip, homePath, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
+import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
+import { homePath } from "../composer/home-path"
+import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
@@ -38,6 +39,18 @@ import { createStartFrom } from "./start-from"
 // The draft whose message waits for a project: Send opened the picker, and the message goes out once one is chosen
 // (concept 4.7). It is kept here because choosing a project opens the draft again, in that project.
 const waiting = { draft: undefined as string | undefined }
+// What its chips showed. It outlives the wait: a draft left at the trust question has them again when it is opened,
+// but is then only sent by hand.
+const kept = {
+  draft: undefined as string | undefined,
+  settings: undefined as KeptSettings | undefined,
+  /** The message as it was when Send was pressed: another one is not sent by itself. */
+  words: "",
+}
+const rest = () => {
+  waiting.draft = undefined
+  kept.draft = undefined
+}
 
 export function SignatureNewSessionPage(props: {
   controls: PromptInputControls
@@ -91,7 +104,7 @@ export function SignatureNewSessionPage(props: {
   const projects: PromptProjectController = {
     ...props.projects,
     setOpen: (open) => {
-      waiting.draft = undefined
+      rest()
       props.projects.setOpen(open)
     },
     // Cloning runs on this computer, so it needs the desktop app and a local server; anywhere else the button says so,
@@ -109,24 +122,45 @@ export function SignatureNewSessionPage(props: {
   const fresh: PromptProjectController = {
     ...projects,
     select: (item) => {
-      waiting.draft = undefined
+      rest()
       projects.select(item)
     },
     add: (server) => {
-      waiting.draft = undefined
+      rest()
       projects.add(server)
     },
     clone: () => {
-      waiting.draft = undefined
+      rest()
       projects.clone()
     },
   }
   const [chosen, setChosen] = createSignal(false)
+  const [settings, setSettings] = createSignal<KeptSettings>()
   createEffect(() => {
     if (!project() || !waiting.draft || waiting.draft !== search.draftId) return
     waiting.draft = undefined
     setChosen(true)
   })
+  // Once for a draft on this page: after that its chips are the person's again.
+  const given = { draft: undefined as string | undefined }
+  createEffect(() => {
+    if (!project() || !kept.draft || kept.draft !== search.draftId || given.draft === kept.draft) return
+    given.draft = kept.draft
+    setSettings(() => kept.settings)
+  })
+  const settingsBack = (all: boolean) => {
+    setSettings(undefined)
+    if (!all) kept.draft = undefined
+    if (!chosen()) return
+    // Without a model it would wait here and go out whenever one is chosen.
+    const model = !!local.model.current() || noModels()
+    if (all && model) return
+    setChosen(false)
+    showToast({
+      title: language.t("vxs.new.waiting.title"),
+      description: language.t(all ? "vxs.new.need.model" : "vxs.new.waiting.detail"),
+    })
+  }
 
   // A project with settings of its own asks to be trusted first (components/project-trust-prompt.tsx): they only take
   // part in runs that start after the answer, so the waiting message waits for that too.
@@ -139,43 +173,63 @@ export function SignatureNewSessionPage(props: {
         .catch(() => undefined),
   )
   createEffect(() => {
-    if (!chosen() || status.state !== "ready" || !trust.ready()) return
+    if (!chosen() || settings() || status.state !== "ready" || !trust.ready()) return
     const current = status()
     const answer = current && projectTrustRecord(current, trust.answer(sdk().scope, current.workspace))
     if (projectTrustPrompt(current, answer)) return
     setChosen(false)
-    props.onAutoSubmit(true)
+    if (JSON.stringify(untrack(() => prompt.current())) === kept.words) props.onAutoSubmit(true)
   })
-
-  // A dialog opened from here gives the keyboard back to what opened it, or to the composer when that is gone. It is
-  // opened without a trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
-  const focus = { last: undefined as HTMLElement | undefined }
-  makeEventListener(document, "focusin", (event) => {
-    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
-    focus.last = event.target
-  })
-  createEffect(
-    on(
-      () => !!dialog.active,
-      (open, before) => {
-        if (open || !before) return
-        setTimeout(() => {
-          if (document.activeElement !== document.body) return
-          if (focus.last?.isConnected) return focus.last.focus({ preventScroll: true })
-          props.onDone()
-        }, 0)
-      },
-    ),
-  )
 
   const connect = async () => {
     const directory = sdk().directory
-    const { DialogSelectProvider } = await import("@/components/dialog-select-provider")
-    void dialog.show(() => <DialogSelectProvider directory={() => directory} />)
+    const { DialogConnectModel } = await import("../screens/onboarding/dialog-connect")
+    void dialog.show(() => <DialogConnectModel directory={() => directory} />)
   }
   const hostModels = async () => {
     const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
     void dialog.show(() => <DialogLocalSetup />)
+  }
+
+  // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a
+  // later reading fails. An agent is in the composer's list a moment before it can be chosen.
+  const unread = () => {
+    const data = sync().data
+    const models = data.provider_loaded || (data.provider_ready && data.provider.all.size > 0)
+    if (props.controls.agents.failed || (data.provider_ready && !models)) return "failed" as const
+    if (!models || props.controls.model.loading || props.controls.agents.loading) return "loading" as const
+    return data.agent.length === 0 && props.controls.agents.available.length > 0 ? ("loading" as const) : undefined
+  }
+  const waits = new Set<(read: boolean) => void>()
+  const answer = (read: boolean) => {
+    const all = [...waits]
+    waits.clear()
+    all.forEach((resolve) => resolve(read))
+  }
+  createEffect(() => {
+    const state = unread()
+    if (state === "loading") return
+    untrack(() => answer(state !== "failed"))
+  })
+  onCleanup(() => answer(false))
+  const read = () => {
+    const state = unread()
+    if (!state) return undefined
+    if (state === "loading") return new Promise<boolean>((resolve) => waits.add(resolve)).then(told)
+    // It failed before this Send: read once more. The state follows the answer a turn later.
+    return (props.controls.reload?.() ?? Promise.resolve())
+      .then(() => new Promise((resolve) => setTimeout(resolve)))
+      .then(() => told(unread() !== "failed"))
+  }
+  const left = { gone: false }
+  onCleanup(() => (left.gone = true))
+  const told = (read: boolean) => {
+    if (read || left.gone) return read
+    showToast({
+      title: language.t("vxs.new.waiting.title"),
+      description: language.t(props.controls.agents.failed ? "vxs.new.unread.agents" : "vxs.new.unread.models"),
+    })
+    return false
   }
 
   const needs = createMemo(() => {
@@ -189,9 +243,10 @@ export function SignatureNewSessionPage(props: {
       return {
         folder: true,
         tip: language.t("vxs.new.need.project"),
-        open: () => {
+        open: (settings: KeptSettings) => {
           props.projects.setOpen(true)
           waiting.draft = search.draftId
+          Object.assign(kept, { draft: search.draftId, settings, words: JSON.stringify(prompt.current()) })
         },
       }
     if (need === "server") return { tip: language.t("vxs.new.offline.title"), open: () => offline()?.onReconnect() }
@@ -206,6 +261,7 @@ export function SignatureNewSessionPage(props: {
     directory: () => (["main", "create"].includes(props.worktree) ? props.root : props.worktree),
     branch: () => props.branch,
     worktrees: () => sync().project?.sandboxes ?? [],
+    root: () => props.root,
   })
 
   const setup = createMemo(() => showsSetup(flags))
@@ -241,6 +297,7 @@ export function SignatureNewSessionPage(props: {
             model: sync().data.provider_loaded && local.model.list().length > 0,
             project: !!project(),
           })}
+          modelsRead={sync().data.provider_loaded && !props.controls.model.loading}
           project={folder()}
           host={host()}
           onOwnKey={() => void connect()}
@@ -262,8 +319,24 @@ export function SignatureNewSessionPage(props: {
           newSessionWorktree={props.worktree}
           onNewSessionWorktreeReset={props.onWorktreeUsed}
           onNewSessionWorktreeMade={props.onWorktreeMade}
-          onSubmit={() => comments.clear()}
+          onSubmit={() => {
+            rest()
+            comments.clear()
+          }}
           autoSubmit={props.autoSubmit}
+          keptSettings={settings()}
+          onSettingsBack={settingsBack}
+          onSettingsLeft={(settings) => {
+            if (kept.draft && kept.draft === given.draft) kept.settings = settings
+          }}
+          before={() => start().switching?.() ?? read()}
+          reading={unread() === "loading"}
+          onChanged={() =>
+            showToast({
+              title: language.t("vxs.new.waiting.title"),
+              description: language.t("vxs.new.waiting.changed"),
+            })
+          }
           onAutoSubmit={() => props.onAutoSubmit(undefined)}
           connect={() => void connect()}
           needs={needs()}

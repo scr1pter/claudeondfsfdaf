@@ -157,10 +157,7 @@ function ShareSession(props: { sessionID: string }) {
               <code class="break-all select-text text-12-regular" data-public-share-url>
                 {info.url}
               </code>
-              <Button
-                variant="secondary"
-                onClick={() => void copy(info.url)}
-              >
+              <Button variant="secondary" onClick={() => void copy(info.url)}>
                 Copy public link
               </Button>
               <p class="text-12-regular text-text-weak">
@@ -208,11 +205,7 @@ function ShareSession(props: { sessionID: string }) {
           </Show>
         </div>
         <Show when={state.error && signIn}>
-          <Button
-            variant="secondary"
-            disabled={state.busy}
-            onClick={() => void signIn?.()}
-          >
+          <Button variant="secondary" disabled={state.busy} onClick={() => void signIn?.()}>
             Sign in to Vector
           </Button>
         </Show>

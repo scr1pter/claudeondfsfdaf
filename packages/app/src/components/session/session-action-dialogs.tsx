@@ -37,9 +37,7 @@ export function DialogDeleteSession(props: DeleteProps) {
 function useSessionName(props: { sessionID: string }) {
   const language = useLanguage()
   const sync = useSync()
-  return createMemo(
-    () => sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new"),
-  )
+  return createMemo(() => sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new"))
 }
 
 function DeleteSession(props: DeleteProps) {

@@ -3,7 +3,7 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody } from "@vectordevai/ui/signature/recipes/dialog"
 import { Match, Show, Switch } from "solid-js"
-import { createGithubSignIn } from "@/components/github-connect"
+import { createGithubDeviceSignIn } from "@/components/github-connect"
 import { filterGithubRepos, relativeTime } from "@/components/github-connect-domain"
 import { createGithubPush } from "@/components/session/github-push"
 import { useLanguage } from "@/context/language"
@@ -78,7 +78,7 @@ export function GithubPushDialog(props: { projectPath: string }) {
 }
 
 function GithubSignIn(props: { onConnected: (login?: string) => void }) {
-  const signIn = createGithubSignIn(props)
+  const signIn = createGithubDeviceSignIn(props)
   return (
     <PushSignIn
       host="github"

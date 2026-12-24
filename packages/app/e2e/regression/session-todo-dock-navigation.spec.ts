@@ -1,5 +1,5 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -21,7 +21,7 @@ type EventPayload = {
   payload: Record<string, unknown>
 }
 
-test.use({ viewport: { width: 1440, height: 900 }, reducedMotion: "no-preference" })
+test.use({ viewport: { width: 1440, height: 900 }, contextOptions: { reducedMotion: "no-preference" } })
 
 test("animates todo lifecycle without replaying it across task switches", async ({ page }) => {
   test.setTimeout(90_000)

@@ -1,5 +1,6 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page, type TestInfo } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { modelPicker } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 const directory = "C:/Vector/FreeModels"
@@ -203,7 +204,7 @@ test("lists each copy of a free model in its own place, Vector's under Free mode
   await expect(shared.locator('[data-slot="model-row-name"]')).toHaveText("Maker Coder")
   await expect(shared).toHaveAttribute("title", /Provided by Vector/)
   await expect(page.locator('[data-model-section="free"] [data-option-key^="openrouter:"]')).toHaveCount(0)
-  const picker = page.locator(".vector-select-model-dialog")
+  const picker = modelPicker(page)
   for (const text of ["Provided by Vector", "Your OpenRouter account"]) await expect(picker).not.toContainText(text)
   await page.screenshot({ path: testInfo.outputPath("free-model-picker.png") })
   // Searching opens every section with a match, whichever copy is current: each copy is listed once, in its place.
@@ -217,7 +218,7 @@ test("lists each copy of a free model in its own place, Vector's under Free mode
   await page.unrouteAll({ behavior: "wait" })
   await setup(page, { enabled: false })
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  await expect(page.locator(".vector-select-model-dialog")).toBeVisible()
+  await expect(modelPicker(page)).toBeVisible()
   await expect(page.locator('[data-model-section="free"]')).toHaveCount(0)
   // OpenRouter is now the only section with a header. It still starts closed and opens when clicked.
   const lone = page.locator("button[data-model-section-toggle]").filter({ hasText: "OpenRouter" })
@@ -325,7 +326,7 @@ test("the composer's model button names each copy as the picker does, the user's
   const own = page.locator('[data-model-section="provider"] [data-option-key="openrouter:maker/coder:free"]')
   await expect(own.locator('[data-slot="model-row-name"]')).toHaveText("Maker Coder (free)")
   await own.click()
-  await expect(page.locator(".vector-select-model-dialog")).toHaveCount(0)
+  await expect(modelPicker(page)).toHaveCount(0)
   await expect(button).toHaveText("Maker Coder (free)")
   // The chosen copy leads Recently used and stays under OpenRouter, whose count is still all of its models.
   await button.click()
@@ -359,7 +360,24 @@ test("switching agents preserves the selected free model until an explicit paid 
   await expect(picker).toContainText("Paid Specialist")
 })
 
-test("quota recovery resumes the same failed turn without submitting a new prompt", async ({ page }, testInfo) => {
+// The old design says which agent and model a message went to; the new one says the model on its chip alone.
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("quota recovery resumes the same failed turn without submitting a new prompt", async ({ page }, testInfo) => {
+    await recoverFromQuota(page, testInfo, page.getByText("Build · Maker Coder", { exact: true }))
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("quota recovery resumes the same failed turn without submitting a new prompt", async ({ page }, testInfo) => {
+    await recoverFromQuota(page, testInfo, page.getByRole("button", { name: "Model: Maker Coder", exact: true }))
+  })
+})
+
+async function recoverFromQuota(page: Page, testInfo: TestInfo, named: Locator) {
   await setup(page, { enabled: true, limited: true })
   const posts: Array<{ path: string; data: unknown }> = []
   await page.route(`**/session/${sessionID}/free-models/resume*`, (route) => {
@@ -381,8 +399,8 @@ test("quota recovery resumes the same failed turn without submitting a new promp
   // Owner, 23 October 2026: never an allowance, and never shared with other people.
   await expect(card).not.toContainText(/allowance|\bshared\b|\bpool(?:ed)?\b/i)
   await expect(page.getByText("RAW_UPSTREAM_QUOTA_DETAILS_MUST_NOT_RENDER")).toHaveCount(0)
-  await expect(page.getByText("Build · Maker Coder:free")).toHaveCount(0)
-  await expect(page.getByText("Build · Maker Coder", { exact: true })).toBeVisible()
+  await expect(page.getByText("Maker Coder:free")).toHaveCount(0)
+  await expect(named).toBeVisible()
   // It says when the shared allowance resets and offers the user's own keys, never connecting OpenRouter.
   await expect(card).toContainText("add your own provider key in Settings → Providers")
   await expect(card.getByRole("button", { name: "Connect OpenRouter", exact: true })).toHaveCount(0)
@@ -396,7 +414,7 @@ test("quota recovery resumes the same failed turn without submitting a new promp
   await expect(page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()).toContainText(
     "Maker Coder",
   )
-})
+}
 
 test("without an OpenRouter account, the limit card offers the user's own keys and never OpenRouter", async ({
   page,

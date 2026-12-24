@@ -87,7 +87,9 @@ html[data-shell="signature"] [data-component="vxs-workflow-row"] [data-part="row
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-failed);
 }
-html[data-shell="signature"] :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"]) [data-part="more"] {
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="more"] {
   margin-top: 12px;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-3);
@@ -119,7 +121,9 @@ html[data-shell="signature"] [data-vxs-session-dialog="workflow"] [data-part="no
 }
 
 /* Problems, warnings and the plan. */
-html[data-shell="signature"] :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"]) [data-part="problems"] {
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="problems"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -128,7 +132,9 @@ html[data-shell="signature"] :is([data-vxs-session-dialog="workflow"], [data-vxs
   color: var(--vxs-failed);
   overflow-wrap: anywhere;
 }
-html[data-shell="signature"] :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"]) [data-part="warnings"] {
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="warnings"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -136,7 +142,10 @@ html[data-shell="signature"] :is([data-vxs-session-dialog="workflow"], [data-vxs
   padding: 0;
   list-style: none;
 }
-html[data-shell="signature"] :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"]) [data-part="warnings"] li {
+html[data-shell="signature"]
+  :is([data-vxs-session-dialog="workflow"], [data-vxs-session-dialog="race"])
+  [data-part="warnings"]
+  li {
   display: flex;
   gap: 8px;
   font: 400 12px/16px var(--vxs-font-ui);
@@ -226,7 +235,10 @@ html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-component="v
 html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="run"] {
   display: inline-flex;
 }
-html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="run"] > [data-component="vxs-button"]:disabled {
+html[data-shell="signature"]
+  [data-vxs-session-dialog="race"]
+  [data-part="run"]
+  > [data-component="vxs-button"]:disabled {
   opacity: 0.35;
 }
 html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="picker"]:empty {

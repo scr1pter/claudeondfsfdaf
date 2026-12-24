@@ -143,6 +143,7 @@ import { readSignatureMirror, useSignature } from "@/signature/flag"
 import { FindBar } from "@/signature/screens/session-dialogs/find-bar"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
+import { provideInstalledAgentHost } from "@/signature/screens/agents/session/host"
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { provideShellBridge, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
@@ -198,6 +199,9 @@ const ReviewMemoryConnectedPanel = lazy(() =>
   })),
 )
 
+const InstalledAgentSession = lazy(() =>
+  import("@/signature/screens/agents/session").then((module) => ({ default: module.InstalledAgentSession })),
+)
 const ExternalAgentWorkspace = lazy(() =>
   import("@/features/agents/external-agent-workspace").then((module) => ({ default: module.ExternalAgentWorkspace })),
 )
@@ -1064,8 +1068,10 @@ export default function NewLayout(props: ParentProps) {
   // wrote the task and the repository it works for into the session. Over a place it is the session the place covers.
   const routeAgentScope = () => {
     if (!signature() || contextSearch().has("parentSession")) return
-    const path = onPlace() ? fullscreenReturnPath() : location.pathname
-    const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(path)?.[1]))
+    // Not the return path itself: over an agent's workspace that is the session from before it, which is not covered.
+    const sessionID = onPlace()
+      ? returnSessionID()
+      : sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
     const scope = sessionID ? serverSync().session.get(sessionID)?.metadata?.vector : undefined
     if (!scope || typeof scope !== "object" || !("kind" in scope) || scope.kind !== "parallel-agent") return
     if (!("sourcePath" in scope) || !("parentSessionId" in scope)) return
@@ -1103,6 +1109,12 @@ export default function NewLayout(props: ParentProps) {
   // Its agents, its runs and its repository stay the ones that the place and the overlays over it act on.
   const [fullscreenReturnPath, setFullscreenReturnPath] = createSignal("/")
   const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
+  // One agent's own page in the Signature dashboard: /place/agent-dashboard/<workspace id>.
+  const agentPlaceID = () => {
+    const place = signature() ? parsePlacePath(location.pathname) : undefined
+    return place?.id === "agent-dashboard" && place.rest ? decodeRouteSegment(place.rest) : undefined
+  }
+  const parallelWorkspaceIDFromRoute = () => parallelWorkspaceIDFromPath(location.pathname) ?? agentPlaceID()
   // An agent workspace is not a return target, so a place remembers it here, with the address it had and what its record
   // said: the list of workspaces can still be loading, fail or lose it while the place is open, and nothing may fall
   // back to another folder then.
@@ -1318,15 +1330,24 @@ export default function NewLayout(props: ParentProps) {
   const parallelWorkspacesRoute = () =>
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
   const cloudRoute = () => location.pathname === "/cloud"
+  // An agent opened by its address alone names no task: its record does. In the new design that answer is kept while the
+  // agent is open, because changing the task empties the records, and without them the task would change back.
+  const routedWorkspaceScope = createMemo<{ id: string; sourcePath: string; parentSessionId?: string } | undefined>(
+    (last) => {
+      const id = parallelWorkspaceIDFromRoute()
+      if (!id) return undefined
+      return (
+        parallelRecords().find((record) => record.id === id) ?? (signature() && last?.id === id ? last : undefined)
+      )
+    },
+  )
   const activeTaskScope = (): TaskScope => {
-    const routedWorkspace = parallelRecords().find(
-      (record) => record.id === parallelWorkspaceIDFromPath(location.pathname),
-    )
+    const routedWorkspace = routedWorkspaceScope()
     return {
       projectPath:
         routeContextProjectPath() ||
-        coveredWorkspace()?.repository ||
         routedWorkspace?.sourcePath ||
+        coveredWorkspace()?.repository ||
         // Over a place the recent project is not the covered task's: none until that one is known.
         (onPlace() && taskOpen() ? (taskRepository() ?? "") : activeProjectPath()),
       taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
@@ -1404,9 +1425,6 @@ export default function NewLayout(props: ParentProps) {
       }),
     ),
   )
-  const parallelWorkspaceIDFromRoute = () => {
-    return parallelWorkspaceIDFromPath(location.pathname)
-  }
   const parallelWorkspaceViewFromRoute = (): ParallelWorkspaceView =>
     parallelWorkspaceView(new URLSearchParams(location.search).get("view"))
   const swarmRunIDFromRoute = () => {
@@ -1511,10 +1529,14 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     // Opened from the sidebar or Search after its work was merged, its conversation is there to read.
-    if (routeAgentScope() && openAgentWorkspace !== record.id) return
+    if ((routeAgentScope() || agentPlaceID()) && openAgentWorkspace !== record.id) return
     openAgentWorkspace = ""
-    // Over a place the sheet closes and the place stays.
-    if (onPlace()) return surfaces.review.hide()
+    // Over a place the sheet closes and the place stays. An agent's own page closed with its work: the dashboard is next.
+    if (onPlace()) {
+      surfaces.review.hide()
+      if (agentPlaceID()) navigate(placeHref("agent-dashboard"), { replace: true })
+      return
+    }
     void openMainAgent()
   })
   let loadedAgentTabOrderScope = ""
@@ -2259,32 +2281,34 @@ export default function NewLayout(props: ParentProps) {
     void loadParallelWorkspaces(scope)
   }
 
-  const refreshParallelWorkspace = async (id: string) => {
+  // Reads the workspace again; the desktop computes its diff here and nowhere else. False when that did not work.
+  const refreshParallelWorkspace = async (id: string, fail: (text: string) => void = setParallelError) => {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
-      return
+      return false
     }
     const scope = activeWorkspaceScope()
     const record = await api.refresh(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      fail(error instanceof Error ? error.message : String(error))
       return undefined
     })
     const routedRequest = parallelWorkspaceIDFromRoute() === id
-    if (!record || (!routedRequest && !parallelRecordMatchesScope(record, scope))) return
+    if (!record || (!routedRequest && !parallelRecordMatchesScope(record, scope))) return false
     const current = activeWorkspaceScope()
     if (
       !routedRequest &&
       taskScopeId({ projectPath: current.sourcePath, taskId: current.parentSessionId }) !==
         taskScopeId({ projectPath: scope.sourcePath, taskId: scope.parentSessionId })
     )
-      return
+      return false
     rememberPlaces([record])
     setParallelRecords((records) =>
       records.some((item) => item.id === id)
         ? records.map((item) => (item.id === id ? record : item))
         : [record, ...records],
     )
+    return true
   }
 
   onMount(() => {
@@ -2841,7 +2865,7 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks()
   }
 
-  const sendWorkspaceFollowUp = async (id: string) => {
+  const sendWorkspaceFollowUp = async (id: string, fail: (text: string) => void = setParallelError) => {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
@@ -2851,7 +2875,7 @@ export default function NewLayout(props: ParentProps) {
     if (!workspace) return
     const blocked = hostLocallyBlocked()
     if (blocked) {
-      setParallelError(blocked)
+      fail(blocked)
       return
     }
     const text = externalAgentFollowUpSubmission({
@@ -2864,7 +2888,7 @@ export default function NewLayout(props: ParentProps) {
     setParallelError("")
     setFollowUpDrafts((drafts) => withExternalAgentFollowUpDraft(drafts, id, ""))
     const record = await api.followUp(id, text).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      fail(error instanceof Error ? error.message : String(error))
       // Preserve both the refused message and anything drafted while awaiting it.
       setFollowUpDrafts((drafts) => restoreExternalAgentFollowUpDraft(drafts, id, text))
       return undefined
@@ -2877,7 +2901,7 @@ export default function NewLayout(props: ParentProps) {
 
   // Try a fix: the one click that sends a failed check to the user's own coding agent, as their message. Desktop
   // never runs the agent again on a failed check by itself.
-  const tryWorkspaceFix = async (id: string) => {
+  const tryWorkspaceFix = async (id: string, fail: (text: string) => void = setParallelError) => {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
@@ -2885,17 +2909,17 @@ export default function NewLayout(props: ParentProps) {
     }
     const blocked = hostLocallyBlocked()
     if (blocked) {
-      setParallelError(blocked)
+      fail(blocked)
       return
     }
     if (!api.repair) {
-      setParallelError("Update Vector's desktop app to send a failed check to this agent.")
+      fail("Update Vector's desktop app to send a failed check to this agent.")
       return
     }
     setFollowUpBusy(true)
     setParallelError("")
     const record = await api.repair(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      fail(error instanceof Error ? error.message : String(error))
       return undefined
     })
     setFollowUpBusy(false)
@@ -2906,7 +2930,11 @@ export default function NewLayout(props: ParentProps) {
 
   // A model picked in an external agent's composer. Desktop keeps it on the workspace and passes it to the CLI from
   // the next turn; a turn already running keeps the model it started with.
-  const setWorkspaceRuntimeModel = async (id: string, value: string | undefined) => {
+  const setWorkspaceRuntimeModel = async (
+    id: string,
+    value: string | undefined,
+    fail: (text: string) => void = setParallelError,
+  ) => {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
@@ -2915,13 +2943,13 @@ export default function NewLayout(props: ParentProps) {
     const workspace = parallelRecords().find((record) => record.id === id)
     if (!workspace || !isExternalRuntime(workspace.runtime)) return
     if (!api.setRuntimeModel) {
-      setParallelError("Update Vector to choose this agent's model.")
+      fail("Update Vector to choose this agent's model.")
       return
     }
     rememberRuntimeChoice(workspace.runtime, value)
     setParallelError("")
     const record = await api.setRuntimeModel(id, value).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      fail(error instanceof Error ? error.message : String(error))
       return undefined
     })
     if (!record) return
@@ -2981,14 +3009,14 @@ export default function NewLayout(props: ParentProps) {
     }),
   )
 
-  const stopParallelWorkspace = async (id: string) => {
+  const stopParallelWorkspace = async (id: string, fail: (text: string) => void = setParallelError) => {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
     const record = await api.stop(id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      fail(error instanceof Error ? error.message : String(error))
       return undefined
     })
     if (!record) return
@@ -2997,7 +3025,10 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks()
   }
 
-  const openWorkspacePullRequest = async (record: ParallelWorkspaceRecord) => {
+  const openWorkspacePullRequest = async (
+    record: ParallelWorkspaceRecord,
+    fail: (text: string) => void = setParallelError,
+  ) => {
     const api = parallelApi()
     if (!api?.pullRequest) {
       showToast({
@@ -3010,7 +3041,7 @@ export default function NewLayout(props: ParentProps) {
     setParallelBusy(true)
     const updated = await api.pullRequest(record.id).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
-      setParallelError(message)
+      fail(message)
       showToast({ variant: "error", title: "Pull request blocked", description: message })
       void refreshParallelWorkspace(record.id)
       return undefined
@@ -3034,6 +3065,7 @@ export default function NewLayout(props: ParentProps) {
     record: ParallelWorkspaceRecord,
     force = false,
     commit?: { message: string },
+    fail: (text: string) => void = setParallelError,
   ) => {
     const api = parallelApi()
     if (!api) {
@@ -3050,13 +3082,13 @@ export default function NewLayout(props: ParentProps) {
     if (!current.changedFilesCount) {
       setParallelBusy(false)
       const message = "There are no isolated changes to merge."
-      setParallelError(message)
+      fail(message)
       showToast({ title: "Nothing to merge", description: message })
       return
     }
     const merged = await api.merge(current.id, force, commit).catch((error: unknown) => {
       const message = error instanceof Error && error.message ? error.message : String(error)
-      setParallelError(message)
+      fail(message)
       showToast({ variant: "error", title: committing ? "Commit blocked" : "Merge blocked", description: message })
       void refreshParallelWorkspace(current.id)
       return undefined
@@ -3129,14 +3161,17 @@ export default function NewLayout(props: ParentProps) {
     void loadBackgroundTasks()
   }
 
-  const discardParallelWorkspace = async (record: ParallelWorkspaceRecord) => {
+  const discardParallelWorkspace = async (
+    record: ParallelWorkspaceRecord,
+    fail: (text: string) => void = setParallelError,
+  ) => {
     const api = parallelApi()
     if (!api) {
       reportDesktopOnlyParallel()
       return
     }
     const discarded = await api.discard(record.id).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      fail(error instanceof Error ? error.message : String(error))
       return undefined
     })
     if (!discarded) return
@@ -3940,7 +3975,7 @@ export default function NewLayout(props: ParentProps) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       // Chat search only exists on task routes; elsewhere pages own mod+f. So does
       // a find scope (the Changes reader), whose diff has its own find bar, and an open file.
-      if (!taskRoute() || findCovered(event) || fileFindShown()) return
+      if (event.defaultPrevented || !taskRoute() || findCovered(event) || fileFindShown()) return
       if (
         [document.activeElement, event.target].some(
           (node) => node instanceof Element && node.closest("[data-find-scope]"),
@@ -3961,8 +3996,16 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     const fullscreenWorkspaceOpen =
-      browserAgentOpen() || browserAgentRoute() || parallelOpen() || parallelWorkspacesRoute() || cloudRoute()
+      browserAgentOpen() ||
+      browserAgentRoute() ||
+      parallelOpen() ||
+      parallelWorkspacesRoute() ||
+      cloudRoute() ||
+      agentPlaceID() !== undefined
     if (event.key === "Escape" && (toolsOpen() || sidePanelOpen() || fullscreenWorkspaceOpen)) {
+      // Background tasks beside an agent's page closes itself, as beside a chat.
+      const inTasks = event.target instanceof Element && event.target.closest("#vector-bg-tasks")
+      if (signature() && parallelWorkspaceIDFromRoute() && inTasks) return
       // First Escape inside a form field only leaves the field so drafts
       // (mission text, browser prompts, URLs) survive; a second Escape closes.
       if (eventTargetIsEditable(event.target)) {
@@ -3971,6 +4014,7 @@ export default function NewLayout(props: ParentProps) {
         return
       }
       event.preventDefault()
+      if (agentPlaceID()) return navigate(placeHref("agent-dashboard"))
       if (fullscreenWorkspaceOpen) {
         closeFullscreenWorkspace()
         return
@@ -4339,6 +4383,80 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
+  // Signature: what an installed agent's session reads and calls (signature/screens/agents/session). The records, the
+  // polling and the desktop calls stay here, so both shells act the same way.
+  // Why the person's last action on an agent's own page was refused. The poll clears `parallelError` within a second or
+  // so; this stays until their next action.
+  const [agentProblem, setAgentProblem] = createSignal<{ id: string; text: string }>()
+  const agentFailed = (id: string) => (text: string) =>
+    setAgentProblem({ id, text: text.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "") })
+  const onAgent = <T,>(id: string, act: (fail: (text: string) => void) => T) => {
+    setAgentProblem(undefined)
+    return act(agentFailed(id))
+  }
+  provideInstalledAgentHost({
+    record: (id) => parallelRecords().find((record) => record.id === id),
+    running: isParallelWorkspaceRunning,
+    error: parallelError,
+    problem: (id) => (agentProblem()?.id === id ? agentProblem()?.text : undefined),
+    read: (id) => {
+      setParallelError("")
+      return refreshParallelWorkspace(id, (text) => {
+        setParallelError(text)
+        if (parallelRecords().some((record) => record.id === id)) agentFailed(id)(text)
+      })
+    },
+    refresh: (id) => onAgent(id, (fail) => refreshParallelWorkspace(id, fail)),
+    server: () => server.key,
+    directory: parallelWorkspaceToolDirectory,
+    view: parallelWorkspaceViewFromRoute,
+    openView: (record, view) => {
+      if (agentPlaceID())
+        return navigate(`${location.pathname}${view === "chat" ? "" : `?view=${view}`}`, { replace: true })
+      const destination = parallelWorkspaceNavigation({
+        workspaceID: record.id,
+        runtime: record.runtime,
+        agentSessionID: record.agentSessionId,
+        server: server.key,
+        scope: scopeForParallelRecord(record),
+        view,
+      })
+      if (destination.mode === "external-workspace") navigate(destination.href, { replace: true })
+    },
+    draft: (id) => externalAgentFollowUpDraft(followUpDrafts(), id),
+    setDraft: (id, value) => setFollowUpDrafts((drafts) => withExternalAgentFollowUpDraft(drafts, id, value)),
+    sending: followUpBusy,
+    send: (id) => void onAgent(id, (fail) => sendWorkspaceFollowUp(id, fail)),
+    stop: (id) => void onAgent(id, (fail) => stopParallelWorkspace(id, fail)),
+    tryFix: (id) => void onAgent(id, (fail) => tryWorkspaceFix(id, fail)),
+    recentModels: (runtime) => runtimeModels.picks[runtime],
+    refusal: hostLocallyBlocked,
+    setModel: (id, value) => {
+      const blocked = hostLocallyBlocked()
+      if (blocked) return void showToast({ title: blocked, variant: "error" })
+      void onAgent(id, (fail) => setWorkspaceRuntimeModel(id, value, fail))
+    },
+    unavailable: (record) => {
+      if (!externalOffInLocal() && !externalOffInZdr()) return undefined
+      return (
+        <>
+          <OffInLocal source="external-agents" status={localReader.status()} client={localReader.client()} named />
+          <Show when={externalOffInZdr()}>
+            {(why) => <OffInZdr why={why()} name={parallelRuntimeLabel(record.runtime)} />}
+          </Show>
+        </>
+      )
+    },
+    review: renderDiffReview,
+    finish: {
+      openPullRequest: (record) => void onAgent(record.id, (fail) => openWorkspacePullRequest(record, fail)),
+      discard: (record) => void onAgent(record.id, (fail) => discardParallelWorkspace(record, fail)),
+      merge: (record) => void onAgent(record.id, (fail) => mergeParallelWorkspace(record, false, undefined, fail)),
+      busy: parallelBusy,
+    },
+    confirm: confirmTwice,
+    armed: (key) => armedAction() === key,
+  })
   // What the Pull Requests panel is given, and what Vectorscope reads from the bridge.
   const reviewCallbacks: ShellBridge["review"] = {
     get factoryLocal() {
@@ -4471,27 +4589,31 @@ export default function NewLayout(props: ParentProps) {
         setParallelSelectedID(id)
         setSwarmSelectedID(undefined)
       },
-      refresh: refreshParallelWorkspace,
-      stop: stopParallelWorkspace,
+      refresh: (id) => refreshParallelWorkspace(id),
+      stop: (id) => stopParallelWorkspace(id),
       merge: (id, message) =>
         onWorkspace(id, (record) => mergeParallelWorkspace(record, false, message ? { message } : undefined)),
       mergeSelection: (id, selection) =>
         onWorkspace(id, (record) => mergeParallelWorkspaceSelection(record, selection)),
-      discard: (id) => onWorkspace(id, discardParallelWorkspace),
+      discard: (id) => onWorkspace(id, (record) => discardParallelWorkspace(record)),
+      reviewing: surfaces.review.open,
+      closeReview: surfaces.review.hide,
       remove: (id) => onWorkspace(id, removeParallelWorkspace),
-      pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
+      pullRequest: (id) => onWorkspace(id, (record) => openWorkspacePullRequest(record)),
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
         return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
       },
       draft: (id) => externalAgentFollowUpDraft(followUpDrafts(), id),
       setDraft: (id, text) => setFollowUpDrafts((drafts) => withExternalAgentFollowUpDraft(drafts, id, text)),
-      sendDraft: sendWorkspaceFollowUp,
-      fix: tryWorkspaceFix,
+      sendDraft: (id) => sendWorkspaceFollowUp(id),
+      fix: (id) => tryWorkspaceFix(id),
       sending: followUpBusy,
-      setModel: setWorkspaceRuntimeModel,
+      setModel: (id, model) => setWorkspaceRuntimeModel(id, model),
     },
     runs: {
+      showing: surfaces.runs.open,
+      hide: surfaces.runs.hide,
       selected: selectedSwarmRun,
       select: (id) => {
         setParallelSelectedID(undefined)
@@ -4659,11 +4781,26 @@ export default function NewLayout(props: ParentProps) {
       >
         <div class="min-h-0 w-full flex-1">
           <Show
-            when={parallelWorkspaceIDFromRoute()}
+            when={!signature() && parallelWorkspaceIDFromRoute()}
             fallback={
-              <UpdateActionContext.Provider value={updateAction}>
-                <Suspense>{props.children}</Suspense>
-              </UpdateActionContext.Provider>
+              // The page of an agent opened from the sidebar or an old link. The dashboard's own is a place, below.
+              <Show
+                when={parallelWorkspaceIDFromPath(location.pathname)}
+                fallback={
+                  <UpdateActionContext.Provider value={updateAction}>
+                    <Suspense>{props.children}</Suspense>
+                  </UpdateActionContext.Provider>
+                }
+              >
+                {(workspaceID) => (
+                  <Suspense>
+                    <InstalledAgentSession
+                      id={workspaceID()}
+                      onBack={() => navigate(placeHref("agent-dashboard"), { replace: true })}
+                    />
+                  </Suspense>
+                )}
+              </Show>
             }
           >
             {(workspaceID) => (
@@ -5587,6 +5724,8 @@ export default function NewLayout(props: ParentProps) {
                     type="button"
                     class="grid size-8 place-items-center rounded-[9px] text-white/42 transition hover:bg-white/[0.07] hover:text-white"
                     onClick={() => surfaces.review.hide()}
+                    // Opened over the dashboard, the sheet takes the focus from the card under it.
+                    ref={(element) => signature() && queueMicrotask(() => element.focus())}
                     aria-label="Close review"
                     title="Close"
                   >

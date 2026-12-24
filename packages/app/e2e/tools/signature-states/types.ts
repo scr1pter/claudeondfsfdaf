@@ -35,6 +35,8 @@ export type StatePatch = {
   actions?: Action[]
   /** Regions the comparison ignores, in window pixels. Patches add to the list. */
   masks?: Mask[]
+  /** The state is the page's own launch screen (features/launch), so the shot does not wait for it to leave. */
+  launching?: boolean
   /** The other tweaks' patches are left out: this state starts from `base`, not from what the default view sets up. */
   alone?: boolean
 }
@@ -69,6 +71,7 @@ export type State = {
   settings: Record<string, unknown>
   actions: Action[]
   masks: Mask[]
+  launching: boolean
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -124,6 +127,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     settings: {},
     actions: [],
     masks: [],
+    launching: false,
   }
   const apply = (patch: StatePatch | undefined) => {
     if (!patch) return
@@ -134,6 +138,7 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
     if (patch.settings) state.settings = merge(state.settings, patch.settings)
     if (patch.actions) state.actions = [...state.actions, ...patch.actions]
     if (patch.masks) state.masks = [...state.masks, ...patch.masks]
+    if (patch.launching !== undefined) state.launching = patch.launching
   }
   apply(def.base)
   // The board's own tweak order decides which patch wins when two touch the same field.

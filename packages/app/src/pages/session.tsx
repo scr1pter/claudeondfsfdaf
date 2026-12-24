@@ -41,6 +41,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
+import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureHeader } from "@/signature/header"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
@@ -311,7 +312,9 @@ function TargetSessionPage() {
   const serverSDK = useServerSDK()
   return (
     <Show when={`${serverSDK().scope}\0${sdk().directory}`} keyed>
-      <SessionPage />
+      <RouteStage>
+        <SessionPage />
+      </RouteStage>
     </Show>
   )
 }
@@ -2002,7 +2005,10 @@ export default function Page() {
   const queueing = {
     shouldQueue: shouldQueueFollowup,
     queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
-    onQueue: queueFollowup,
+    // Nothing sends what waits for a helper, and its chat shows no queue: there the words stay in the box.
+    get onQueue() {
+      return isChildSession() ? undefined : queueFollowup
+    },
     onAbort: () => {
       const id = params.id
       if (!id) return
@@ -2035,6 +2041,20 @@ export default function Page() {
     if (!sessionID) return
     if (followups.sending(followupServer(), sessionID) === id) return
     void followups.remove(followupServer(), sessionID, id)
+  }
+
+  const followupView = () => {
+    const sessionID = params.id
+    if (!sessionID || isChildSession()) return undefined
+    const paused = followupQueue()?.paused
+    return {
+      items: followupDock(),
+      sending: followups.sending(followupServer(), sessionID),
+      paused: paused ? pausedText(paused.reason, language.t) : undefined,
+      onSend: sendFollowup,
+      onDelete: removeFollowup,
+      onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
+    }
   }
 
   const halt = (sessionID: string) =>
@@ -2214,19 +2234,7 @@ export default function Page() {
         collapsed: () => view().todoCollapsed.get(),
         onToggle: () => view().todoCollapsed.set(!view().todoCollapsed.get()),
       },
-      followup: () => {
-        const sessionID = params.id
-        if (!sessionID || isChildSession()) return undefined
-        const paused = followupQueue()?.paused
-        return {
-          items: followupDock(),
-          sending: followups.sending(followupServer(), sessionID),
-          paused: paused ? pausedText(paused.reason, language.t) : undefined,
-          onSend: sendFollowup,
-          onDelete: removeFollowup,
-          onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
-        }
-      },
+      followup: followupView,
       revert: () =>
         rolled().length > 0
           ? {
@@ -2480,7 +2488,6 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
-            queueing={signature() ? queueing : undefined}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

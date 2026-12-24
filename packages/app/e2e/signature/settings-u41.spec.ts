@@ -38,8 +38,6 @@ test("a recorded shortcut runs its command, a cleared one does not, and Reset gi
 }) => {
   await open(page, { page: "keys" })
   const settings = page.locator('[data-vxs-settings="root"]')
-  // ⌘, opens today's dialog until the frame sends it to the Settings place.
-  const opened = page.getByRole("dialog")
   const leave = async () => {
     await page.keyboard.press("Escape")
     await expect(settings).toHaveCount(0)
@@ -56,9 +54,9 @@ test("a recorded shortcut runs its command, a cleared one does not, and Reset gi
   await expect.poll(async () => (await stored(page)).keybinds?.["settings.open"]).toBe("ctrl+shift+y")
   await leave()
   await page.keyboard.press("Control+Shift+Y")
-  await expect(opened).toBeVisible()
+  await expect(settings).toBeVisible()
   await page.keyboard.press("Escape")
-  await expect(opened).toHaveCount(0)
+  await expect(settings).toHaveCount(0)
 
   await visit()
   await key(page, "settings.open").click()
@@ -68,14 +66,14 @@ test("a recorded shortcut runs its command, a cleared one does not, and Reset gi
   await page.keyboard.press("Control+Shift+Y")
   await page.keyboard.press("Meta+Comma")
   await page.waitForTimeout(500)
-  await expect(opened).toHaveCount(0)
+  await expect(settings).toHaveCount(0)
 
   await visit()
   await content(page).getByRole("button", { name: "Reset to defaults" }).click()
   await expect(key(page, "settings.open")).toHaveText("⌘,")
   await leave()
   await page.keyboard.press("Meta+Comma")
-  await expect(opened).toBeVisible()
+  await expect(settings).toBeVisible()
 })
 
 // Fails until the frame reads the person's own keys for the commands it takes for itself (U07B, frame-root.tsx).
