@@ -14,25 +14,26 @@ async function open(page: Page, input: { on: boolean; sidebar?: number; empty?: 
   if (input.committed && Array.isArray(diff))
     setup.mock.vcsDiff = diff.filter((item) => (item as { file: string }).file !== input.committed)
   if (input.two) {
-    // The edit again on a second file: one file alone has a row and no Review.
+    // The turn changed a second file: one file alone has a row and no Review.
     const read = setup.mock.pageMessages
     setup.mock.pageMessages = (id, limit, before) => {
-      const page = read(id, limit, before) as { items: { parts: { id: string; tool?: string }[] }[] }
-      const items = page.items.map((item) => ({
-        ...item,
-        parts: item.parts.flatMap((part) =>
-          part.tool === "edit" || part.tool === "apply_patch"
-            ? [
-                part,
-                {
-                  ...JSON.parse(JSON.stringify(part).replaceAll("ai-review.ts", "pull-requests.tsx")),
-                  id: `${part.id}_two`,
-                  callID: `${part.id}_two`,
+      const page = read(id, limit, before) as { items: { info: { summary?: { diffs: { file: string }[] } } }[] }
+      const items = page.items.map((item) =>
+        item.info.summary?.diffs.length
+          ? {
+              ...item,
+              info: {
+                ...item.info,
+                summary: {
+                  diffs: item.info.summary.diffs.flatMap((diff) => [
+                    diff,
+                    { ...diff, file: diff.file.replace("ai-review.ts", "pull-requests.tsx") },
+                  ]),
                 },
-              ]
-            : [part],
-        ),
-      }))
+              },
+            }
+          : item,
+      )
       return { ...page, items }
     }
   }
