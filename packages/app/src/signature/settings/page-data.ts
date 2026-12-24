@@ -1,7 +1,7 @@
 // What a page file may import besides the parts. Page files load at start, so this file must not import the shell or
 // the navigation, which load when Settings opens.
 import type { Accessor } from "solid-js"
-import { resolveRouteServer, useServer } from "@/context/server"
+import { useServer } from "@/context/server"
 import { useFrameContext } from "../frame/frame-context"
 
 /**
@@ -12,10 +12,21 @@ export function useSettingsRepository() {
   const bridge = useFrameContext().bridge
   const server = useServer()
   return () => {
-    const key = bridge.taskServer()
-    // The task's server was removed while Settings is open: the same path on another one is another folder.
-    if (key && !resolveRouteServer(server.list, key)) return undefined
+    const elsewhere = bridge.elsewhere()
+    // Only inside that server's scope: once it was removed, the same path on the window's server is another folder.
+    if (elsewhere) return elsewhere.server === server.key ? elsewhere.repository : undefined
     return bridge.repository() ?? (bridge.taskOpen() ? undefined : bridge.lastRepository())
+  }
+}
+
+/** The folder that task runs in, on the server in use for the page; undefined with no task. */
+export function useTaskDirectory() {
+  const bridge = useFrameContext().bridge
+  const server = useServer()
+  return () => {
+    const elsewhere = bridge.elsewhere()
+    if (elsewhere) return elsewhere.server === server.key ? elsewhere.directory : undefined
+    return bridge.sessionDirectory()
   }
 }
 
@@ -26,9 +37,9 @@ export function useSettingsRepository() {
 export function useSettingsFolder() {
   const bridge = useFrameContext().bridge
   const repository = useSettingsRepository()
+  const directory = useTaskDirectory()
   return {
-    folder: () =>
-      bridge.sessionDirectoryState() === "known" ? (bridge.sessionDirectory() ?? repository()) : undefined,
+    folder: () => (bridge.sessionDirectoryState() === "known" ? (directory() ?? repository()) : undefined),
     state: bridge.sessionDirectoryState,
   }
 }

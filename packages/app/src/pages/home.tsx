@@ -396,6 +396,8 @@ export function NewHome() {
   createEffect(() => {
     const list = global.servers.list()
     if (list.some((conn) => ServerConnection.key(conn) === selection().server)) return
+    // The selected WSL server is off the list while it starts again. It comes back, and Home stays with it.
+    if (selection().server === server.key && server.key.startsWith("wsl:")) return
     const conn = list.find((conn) => ServerConnection.key(conn) === server.key) ?? list[0]
     if (conn) setSelection({ server: ServerConnection.key(conn) })
   })

@@ -159,6 +159,9 @@ class FakeWindow extends Emitter {
   isDestroyed() {
     return false
   }
+  isFocused() {
+    return true
+  }
   getContentBounds() {
     return { x: 300, y: 100, width: 1200, height: 800 }
   }
