@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "../utils/test"
+import { openSidebarEntry } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 const directory = "C:/Vector/FirstRun"
@@ -215,8 +216,8 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  // Getting started opens by itself over a first start and says how to sign in from here. The card behind it names no
-  // price, no limit and no company; its button says the same.
+  // Getting started, opened from Help, says how to sign in from here. The card of a first start names no price, no limit
+  // and no company; its button says the same.
   const signIn =
     "To use free models, sign in to Vector on the computer this page connects to: run vector login there, then restart Vector. Or use an API key you already have."
 
@@ -227,6 +228,7 @@ test.describe("the new design", () => {
     await page.goto(`/new-session?draftId=${draftID}`)
 
     const started = page.getByRole("dialog", { name: "Getting started", exact: true })
+    await openSidebarEntry(page, page.getByRole("menuitem", { name: /^Getting started/ }))
     await expect(started).toContainText("1 of 3 first steps")
     await expect(started).toContainText(signIn)
     await expect(started).not.toContainText(/allowance|\bshared\b|\bpool(?:ed)?\b/i)
@@ -294,6 +296,7 @@ test.describe("the new design", () => {
     const { state } = await setup(page, { draft: false })
     await page.goto("/")
     const started = page.getByRole("dialog", { name: "Getting started", exact: true })
+    await openSidebarEntry(page, page.getByRole("menuitem", { name: /^Getting started/ }))
     await expect(started).toContainText("0 of 3 first steps")
     await expect(started.getByText(signIn, { exact: true })).toBeVisible()
     await expect(page.getByText(/openrouter/i).filter({ visible: true })).toHaveCount(0)

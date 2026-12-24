@@ -33,12 +33,16 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  test("first run shows the checklist over the Get set up card, and putting it away persists for both", async ({
+  test("first run shows the Get set up card with the checklist one step away, and putting it away persists for both", async ({
     page,
   }) => {
     await openFirstRun(page)
+    const card = page.getByRole("region", { name: "Get set up" })
+    await expect(card).toBeVisible({ timeout: 15_000 })
+    // One card says the first steps: the checklist does not open over it by itself.
+    await staysAway(page)
     const checklist = page.getByRole("dialog", { name: "Getting started", exact: true })
-    await expect(checklist).toBeVisible({ timeout: 15_000 })
+    await openSidebarEntry(page, page.getByRole("menuitem", { name: /^Getting started/ }))
     await expect(checklist).toContainText("0 of 3 first steps")
     const steps = checklist.getByRole("list", { name: "First steps", exact: true })
     await expect(steps.getByText("Connect a model")).toBeVisible()
@@ -50,7 +54,6 @@ test.describe("the new design", () => {
     // Closed, it leaves the card, which stays until the first steps are done or put away.
     await checklist.getByRole("button", { name: "Close Getting started", exact: true }).click()
     await expect(checklist).toHaveCount(0)
-    const card = page.getByRole("region", { name: "Get set up" })
     await expect(card.getByText("Connect a model", { exact: true })).toBeVisible()
     await expect(card.getByText("Open a repository", { exact: true })).toBeVisible()
     await expect(card.getByRole("button", { name: "Use my own API key" })).toBeVisible()
