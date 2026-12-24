@@ -1098,6 +1098,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // The message each place has waiting for its project's models. Enter on the same words is the same send; Enter on
   // corrected words takes the place of the first.
   const [modelWaits, setModelWaits] = createSignal<Readonly<Record<string, Prompt>>>({})
+  const endModelWait = (lane: string) =>
+    setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== lane)))
   const place = () => JSON.stringify([sdk().scope, sdk().directory, params.id, search.draftId])
 
   // A message that waited and is not sent after all: its draft is still where it was written.
@@ -1129,7 +1131,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     release(own)
     heard(own)
     releaseSlot(own.slot)
-    setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== own.lane)))
+    endModelWait(own.lane)
     own.back()
     dropped(own)
   }
@@ -1688,6 +1690,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       // An edited draft takes the place of the one that waited here. One that waits for another conversation is given up.
       const before = onWay.get(own.lane)
       if (before) heard(before)
+      endModelWait(own.lane)
       onWay.set(own.lane, own)
       stopWaiting((other) => !other.here())
     }
@@ -1752,7 +1755,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       releaseSlot(own.slot)
       await serverSync().providersSettled?.(destination.directory)
       if (!newest(own) || modelWaits()[waiting] !== currentPrompt) return
-      setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
+      endModelWait(waiting)
       // Of a composer that left and came back, the words stand in the box.
       if (strayed() || left.gone) return
       // Edited while it waited: the composer now holds a newer draft than this message. Or Escape or "!" made a message

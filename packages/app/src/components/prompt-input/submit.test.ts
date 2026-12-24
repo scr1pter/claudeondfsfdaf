@@ -3530,6 +3530,28 @@ describe("the first send of a draft", () => {
       expect(box.text()).toBe("also check the tests")
     })
 
+    test("one that another took the place of meanwhile can be sent again", async () => {
+      providerReady = false
+      const read = Promise.withResolvers<void>()
+      providersSettled = () => read.promise
+      const box = written("fix this")
+      const submit = composer({ ...here, prompt: box })
+      const first = submit.handleSubmit(enter)
+      await later()
+      expect(submit.sending()).toBe(true)
+      // The models are there a moment before the first message hears of it.
+      providerReady = true
+      box.set(typed("fix that"))
+      await submit.handleSubmit(enter)
+      await until(() => gone() === 1)
+      read.resolve()
+      await first
+      box.set(typed("fix this"))
+      expect(submit.sending()).toBe(false)
+      await submit.handleSubmit(enter)
+      await until(() => gone() === 2)
+    })
+
     test("a plan's own message does not go either, and its pane hears so", async () => {
       const { planComposer } = await import("./plan-send")
       const gate = Promise.withResolvers<boolean>()
