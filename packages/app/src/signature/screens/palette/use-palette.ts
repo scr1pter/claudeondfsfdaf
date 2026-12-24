@@ -5,6 +5,7 @@ import { useCommand } from "@/context/command"
 import { useGlobal } from "@/context/global"
 import { useLayout } from "@/context/layout"
 import { useServer } from "@/context/server"
+import { useServerSync } from "@/context/server-sync"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { getFilename } from "@vectordevai/core/util/path"
 import { composerActions } from "../../commands/composer-actions"
@@ -52,6 +53,7 @@ export function usePalette(input: {
   const global = useGlobal()
   const layout = useLayout()
   const server = useServer()
+  const serverSync = useServerSync()
   const sessionHref = useSessionHref()
   const text = () => input.query().trim()
 
@@ -185,8 +187,13 @@ export function usePalette(input: {
     })
     const now = new Map(items.map((row) => [row.id, row]))
     const shown = new Set(before.map((row) => row.id))
+    // The tree has an ended session, unless it is old, archived or deleted. A deleted one cannot be opened.
+    const ended = (row: SessionRow): SessionRow => {
+      const info = serverSync().session.get(row.id.slice("session:".length))
+      return { ...row, state: info?.time.archived ? "archived" : "done", href: info && row.href }
+    }
     return [
-      ...before.map((row): SessionRow => now.get(row.id) ?? known.get(row.id) ?? { ...row, state: "done" }),
+      ...before.map((row) => now.get(row.id) ?? known.get(row.id) ?? ended(row)),
       ...items.filter((row) => !shown.has(row.id)),
     ]
   }, [])

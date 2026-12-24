@@ -179,6 +179,13 @@ function live() {
       gone.add(id)
       send("session.deleted", { info: { id, directory: projects[0]!.directory, title: id, parentID: "ses_recheck" } })
     },
+    /** Another window archives this session, which is at rest and no helper, or deletes it. */
+    left: (id: string, how: "archived" | "deleted") => {
+      const info = treeScenario().mock.sessions.find((item) => item.id === id)!
+      send("session.status", { sessionID: id, status: { type: "idle" } })
+      if (how === "deleted") return send("session.deleted", { info })
+      send("session.updated", { info: { ...info, time: { ...(info.time as object), archived: minutes(0) } } })
+    },
   }
 }
 
@@ -688,6 +695,30 @@ test("the rows of Search's live items stay in place while it is open", async ({ 
   await expect(picked).toHaveAttribute("aria-selected", "true")
   await page.keyboard.press("Enter")
   await expect(page).toHaveURL(/ses_installer/)
+})
+
+test("a live item of Search that another window archives or deletes says so", async ({ page }) => {
+  const server = live()
+  await openTree(page, "expanded", (setup) => server.change(fiveLive(setup)))
+  await page.getByTitle("Show every live item in Search").click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(items).toHaveCount(5)
+  await page.keyboard.press("ArrowDown")
+
+  server.left("ses_installer", "deleted")
+  server.left("ses_sim", "archived")
+  await expect(items.nth(4)).toContainText("Archived")
+  await expect(items.nth(1)).toHaveText(/^Shorten Windows installer progress copy/)
+  await expect(items.nth(1)).not.toContainText("Running")
+  await expect(items.nth(1)).toHaveAttribute("aria-selected", "true")
+  // There is no session behind it any more.
+  await expect(items.nth(1)).toHaveAttribute("aria-disabled", "true")
+  await page.keyboard.press("Enter")
+  await expect(items).toHaveCount(5)
+
+  await items.nth(4).click()
+  await expect(page).toHaveURL(/ses_sim/)
 })
 
 test("Backspace in the empty field and ⌘P leave Search's live items", async ({ page }) => {
