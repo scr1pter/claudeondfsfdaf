@@ -484,30 +484,47 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     }
     return Array.from(get<NodeList>(element, "childNodes"))
   }
+  // Whether the page draws an element. One that is only invisible counts: what is in it can be visible.
+  const drawnAt = (element: Element): boolean => {
+    const display = styleOf(element).display
+    if (display !== "contents") return call<boolean>(element, "checkVisibility", { opacityProperty: true })
+    const above = parentOf(element)
+    return !above || drawnAt(above)
+  }
+  // Whether the user sees the words that stand in an element itself.
+  const worded = (element: Element) => {
+    const style = styleOf(element)
+    return (
+      style.visibility === "visible" &&
+      style.getPropertyValue("content-visibility") !== "hidden" &&
+      !(tagOf(element) === "details" && !call<boolean>(element, "hasAttribute", "open")) &&
+      drawnAt(element)
+    )
+  }
   // What a reader sees in the element, without what anyone typed into it.
   const textOf = (element: Element) => {
     const out: string[] = []
     const budget = { left: 4_000 }
-    const walk = (node: Element | ShadowRoot) => {
-      for (const child of contentOf(node)) {
+    const walk = (within: Element) => {
+      const words = worded(within)
+      for (const child of contentOf(get<ShadowRoot | null>(within, "shadowRoot") ?? within)) {
         if (budget.left <= 0) return
         if (get<number>(child, "nodeType") === 3) {
+          if (!words) continue
           const value = get<string>(child, "nodeValue") ?? ""
           out.push(value)
           budget.left -= value.length
           continue
         }
         if (!isElement(child) || SKIPPED.has(tagOf(child)) || editable(child)) continue
-        const style = styleOf(child)
-        if (style.display === "none" || style.visibility === "hidden") continue
-        const apart = !style.display.startsWith("inline")
+        if (!drawnAt(child)) continue
+        const apart = !styleOf(child).display.startsWith("inline")
         if (apart) out.push("\n")
-        walk(get<ShadowRoot | null>(child, "shadowRoot") ?? child)
+        walk(child)
         if (apart) out.push("\n")
       }
     }
-    if (!SKIPPED.has(tagOf(element)) && !editable(element))
-      walk(get<ShadowRoot | null>(element, "shadowRoot") ?? element)
+    if (!SKIPPED.has(tagOf(element)) && !editable(element)) walk(element)
     return cut(
       out
         .join("")
@@ -555,8 +572,7 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
       if (secretField(node)) return add(depth, "<!-- a password, code or card field, left out -->")
       if (VOID.has(tag)) return add(depth, open(node))
       // What the page hides, the user cannot see they are sending.
-      const style = styleOf(node)
-      if (style.display === "none" || style.visibility === "hidden") return add(depth, `${open(node)}…</${tag}>`)
+      if (!drawnAt(node)) return add(depth, `${open(node)}…</${tag}>`)
       if (CLOSED.has(tag) || editable(node))
         return add(
           depth,
@@ -566,11 +582,17 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
       const content = Array.from(get<NodeList>(node, "childNodes")).filter(
         (child) => get<number>(child, "nodeType") === 1 || wide(get<string | null>(child, "nodeValue") ?? "") !== "",
       )
-      const words = content.every((child) => get<number>(child, "nodeType") === 3)
-      if (words && !inside)
+      const seen = worded(node)
+      // Beside a shadow root, only what one of its slots takes is drawn.
+      const wordsOf = (child: Node) =>
+        seen && (!inside || get<Element | null>(child, "assignedSlot"))
+          ? escaped(cut(wide(get<string>(child, "nodeValue") ?? ""), 300))
+          : "…"
+      if (content.length === 0 && !inside) return add(depth, `${open(node)}</${tag}>`)
+      if (content.every((child) => get<number>(child, "nodeType") === 3) && !inside)
         return add(
           depth,
-          `${open(node)}${escaped(cut(wide(content.map((child) => get<string>(child, "nodeValue")).join(" ")), 300))}</${tag}>`,
+          `${open(node)}${seen ? escaped(cut(wide(content.map((child) => get<string>(child, "nodeValue")).join(" ")), 300)) : "…"}</${tag}>`,
         )
       add(depth, open(node))
       if (inside) {
@@ -584,7 +606,7 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
           break
         }
         const type = get<number>(child, "nodeType")
-        if (type === 3) add(depth + 1, escaped(cut(wide(get<string>(child, "nodeValue") ?? ""), 300)))
+        if (type === 3) add(depth + 1, wordsOf(child))
         if (type === 1) walk(child as Element, depth + 1)
       }
       add(depth, `</${tag}>`)

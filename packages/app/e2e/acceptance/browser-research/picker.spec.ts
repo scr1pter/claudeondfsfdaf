@@ -374,6 +374,32 @@ test("what the page does not show is in the outline without its text", async ({ 
   expect(JSON.stringify(read)).not.toContain("private")
 })
 
+test("what shows inside a hidden element is kept, and the hidden element's own words are not", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<section id="box"><b id="seen">Seen</b><div id="veil">veil-private<i id="lit">Lit</i></div><p class="clear">clear-private</p><details id="more"><summary>More</summary>more-private<u>deep-private</u></details><div class="kept">kept-private</div><x-card id="card">unslotted-private</x-card></section>`,
+    {
+      head: "#veil{visibility:hidden}#lit{visibility:visible}.clear{opacity:0}.kept{content-visibility:hidden;height:20px}",
+    },
+  )
+  await page.locator("#card").evaluate((element) => {
+    element.attachShadow({ mode: "open" }).append("Card")
+  })
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const read = await picker.read()
+  expect(read.html).toContain('<i id="lit">Lit</i>')
+  expect(read.text).toContain("Lit")
+  expect(read.text).toContain("Card")
+  expect(JSON.stringify(read)).not.toContain("private")
+  // The arrow keys reach the hidden parent of what shows, and it is read by the same rule.
+  await picker.at(...(await centre(page, "#lit")))
+  expect((await picker.move("parent"))?.label).toBe("div#veil")
+  const veil = await picker.read()
+  expect(veil.text).toBe("Lit")
+  expect(JSON.stringify(veil)).not.toContain("private")
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {
