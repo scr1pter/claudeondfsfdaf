@@ -2,6 +2,9 @@
 // key first, and the focus goes back to where it was.
 // Run: bunx playwright test e2e/signature/places.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import artifacts from "../tools/signature-scenarios/artifacts"
+import { installScenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
 import { active, answer, crash, dismiss, list, open, review } from "./vectorscope-fixture"
 
 const place = (page: Page, id: string) => page.locator(`[data-vxs-place="${id}"]`)
@@ -95,6 +98,47 @@ test("in Vectorscope a menu, a question, a form and a search have the key first"
   // And then the place.
   await escape()
   await expect(place(page, "vectorscope")).toHaveCount(0)
+})
+
+test("in Settings a search is emptied first, and a longer text is kept wherever the focus is", async ({ page }) => {
+  await open(page, { review: true })
+  await page.keyboard.press("Escape")
+  const door = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true })
+  await door.click()
+  const settings = place(page, "settings")
+  const search = settings.getByRole("searchbox").or(settings.getByRole("textbox")).first()
+  await search.fill("model")
+  await page.keyboard.press("Escape")
+  await expect(search).toHaveValue("")
+  await expect(settings).toBeVisible()
+  // As the nomination in the Roadmap page has it: words of the person's own in the page, and the focus elsewhere.
+  await settings.evaluate((element) => element.append(document.createElement("textarea")))
+  await settings.locator("textarea").fill("A few sentences")
+  await settings.getByRole("button").first().focus()
+  await page.keyboard.press("Escape")
+  await page.waitForTimeout(700)
+  await expect(settings).toBeVisible()
+  await settings.locator("textarea").fill("")
+  await page.keyboard.press("Escape")
+  await expect(settings).toHaveCount(0)
+  await expect(door).toBeFocused()
+})
+
+test("in Artifacts the words of the filter do not keep the place open", async ({ page }) => {
+  const setup = artifacts()
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(verb(page, "Artifacts")).toBeVisible()
+  const from = page.url()
+  await verb(page, "Artifacts").click()
+  await place(page, "artifacts").getByRole("button", { name: "Filter artifacts" }).click()
+  await place(page, "artifacts").getByRole("textbox", { name: "Filter artifacts" }).fill("a")
+  await place(page, "artifacts").locator("[data-artifact]").first().click()
+  await page.keyboard.press("Escape")
+  await expect(place(page, "artifacts")).toHaveCount(0)
+  expect(page.url()).toBe(from)
 })
 
 test("a review that is being posted goes on when Escape closes the place", async ({ page }) => {

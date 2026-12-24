@@ -78,46 +78,95 @@ test.each(["dialog", "alertdialog", "menu", "listbox"])(
   },
 )
 
+/** The person comes to a field and types. */
+const type = (field: HTMLInputElement | HTMLTextAreaElement, words: string) => {
+  field.focus()
+  field.value = words
+  field.dispatchEvent(new InputEvent("input", { bubbles: true }))
+}
+
 test("a search with words in it is emptied first", () => {
   const closed = place('<input type="search" /><button>One</button>')
   const search = find<HTMLInputElement>("input")
-  search.value = "report"
+  type(search, "report")
   listen(() => (search.value = ""), search)
   press(search)
   expect([search.value, closed.times]).toEqual(["", 0])
   press(search)
   expect(closed.times).toBe(1)
-  // From elsewhere the words of a search hold nothing back.
-  search.value = "report"
+  // From elsewhere in the place the words of a search hold nothing back.
+  type(search, "report")
+  find("button").focus()
   press(find("button"))
   expect(closed.times).toBe(2)
+  // Words that were in it when the focus came are emptied first as well.
+  search.focus()
+  press(search)
+  expect([search.value, closed.times]).toEqual(["", 2])
 })
 
-test("text the person wrote is not thrown away, wherever the focus is", () => {
-  const closed = place('<textarea></textarea><button>One</button><button id="outside">Two</button>')
-  find<HTMLTextAreaElement>("textarea").value = "half a sentence"
-  press(find("textarea"))
-  press(find("button"))
-  press()
+test("a field the person changed keeps the key until it is as it was", () => {
+  const closed = place("<textarea></textarea>")
+  const field = find<HTMLTextAreaElement>("textarea")
+  type(field, "half a sentence")
+  press(field)
+  // Coming back to it does not make the words the page's own.
+  field.blur()
+  field.focus()
+  press(field)
   expect(closed.times).toBe(0)
-  find<HTMLTextAreaElement>("textarea").value = ""
-  press(find("textarea"))
+  type(field, "")
+  press(field)
   expect(closed.times).toBe(1)
 })
 
-test("only fields with words of their own count", () => {
-  document.body.innerHTML = `
-    <input id="plain" value="from the page" />
-    <input id="box" type="checkbox" checked />
-    <input id="range" type="range" value="3" />
-    <input id="fixed" readonly />
-    <div id="edit" contenteditable="true"></div>`
-  find<HTMLInputElement>("#range").value = "7"
-  find<HTMLInputElement>("#fixed").value = "written by the page"
-  for (const id of ["plain", "box", "range", "fixed", "edit"])
-    expect([id, holdsText(find(`#${id}`))]).toEqual([id, false])
-  find<HTMLInputElement>("#plain").value = "from the person"
+test("words the page filled in are not the person's", () => {
+  place(`<input id="time" /><input id="box" type="checkbox" /><input id="range" type="range" />
+    <div id="edit" contenteditable="true" tabindex="0"></div>`)
+  // As Solid does it: the property, and no attribute.
+  find<HTMLInputElement>("#time").value = "4:00 PM"
+  const held = (id: string) => holdsText(find(`#${id}`))
+  for (const id of ["time", "box", "range", "edit"]) {
+    find(`#${id}`).focus()
+    expect([id, held(id)]).toEqual([id, false])
+  }
+  type(find<HTMLInputElement>("#range"), "7")
+  expect(held("range")).toBe(false)
+  type(find<HTMLInputElement>("#time"), "5:00 PM")
   find("#edit").textContent = "words"
-  for (const id of ["plain", "edit"]) expect([id, holdsText(find(`#${id}`))]).toEqual([id, true])
-  expect(holdsText(null)).toBe(false)
+  expect([held("time"), held("edit"), holdsText(null)]).toEqual([true, true, false])
+})
+
+test("a line holds the key for what was typed since the focus came to it; longer words from anywhere", () => {
+  const closed = place("<input /><textarea></textarea><button>One</button>")
+  const line = find<HTMLInputElement>("input")
+  type(line, "12")
+  press(line)
+  expect(closed.times).toBe(0)
+  // Saved, and the focus comes back to it.
+  find("button").focus()
+  line.focus()
+  press(line)
+  expect(closed.times).toBe(1)
+  const text = find<HTMLTextAreaElement>("textarea")
+  type(text, "A few sentences")
+  find("button").focus()
+  press(find("button"))
+  press(document.body)
+  expect(closed.times).toBe(1)
+  text.remove()
+  press(document.body)
+  expect(closed.times).toBe(2)
+})
+
+test("with the focus beside the place a marked form stays; one that is always there does not count", () => {
+  const closed = place("<form><input /></form><form data-vxs-step><input /></form>")
+  find("#over").innerHTML = "<button>In the sidebar</button>"
+  const beside = find("#over button")
+  beside.focus()
+  press(beside)
+  expect(closed.times).toBe(0)
+  find("[data-vxs-step]").remove()
+  press(beside)
+  expect(closed.times).toBe(1)
 })

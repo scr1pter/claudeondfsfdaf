@@ -146,6 +146,7 @@ export function AutomationForm(props: {
     <form
       ref={section}
       data-vxs-auto="form"
+      data-vxs-step=""
       aria-label={props.ctx.t("vxs.automations.new")}
       onSubmit={(event) => {
         event.preventDefault()

@@ -17,7 +17,15 @@ mock.module("solid-js/web", () => web)
 const [ready, setReady] = solid.createSignal(false)
 const [on, setOn] = solid.createSignal(true)
 const cleanups: (() => void)[] = []
-const loaded: { router?: typeof import("@solidjs/router"); PlaceOutlet?: typeof import("./outlet").PlaceOutlet } = {}
+/** What the place asks of the frame. */
+const asked: string[] = []
+const frame = { trigger: (command: string) => asked.push(command), navigate: (href: string) => asked.push(href) }
+const loaded: {
+  router?: typeof import("@solidjs/router")
+  PlaceOutlet?: typeof import("./outlet").PlaceOutlet
+  /** The app's own history, which Back goes through. */
+  history?: typeof import("../sidebar/top/history")
+} = {}
 
 beforeAll(async () => {
   Bun.plugin({
@@ -42,7 +50,7 @@ beforeAll(async () => {
   mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
   mock.module("../frame/stores", () => ({ useShellSidebar: () => ({ mode: () => "expanded" }) }))
   mock.module("../header/live-popover", () => ({ LivePill: () => null }))
-  mock.module("../frame/frame-context", () => ({ useFrameContext: () => ({ trigger: () => {}, navigate: () => {} }) }))
+  mock.module("../frame/frame-context", () => ({ useFrameContext: () => frame }))
   mock.module("../registry/load.glob", () => ({
     places: new Map([
       ["example", { id: "example", header: "none", component: (props: { rest: string }) => `example ${props.rest}` }],
@@ -50,10 +58,12 @@ beforeAll(async () => {
   }))
   loaded.router = await import("@solidjs/router")
   loaded.PlaceOutlet = (await import("./outlet")).PlaceOutlet
+  loaded.history = await import("../sidebar/top/history")
 })
 
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
+  asked.splice(0)
   document.body.replaceChildren()
   setReady(false)
   setOn(true)
@@ -85,7 +95,7 @@ function open(address: string) {
       root,
     ),
   )
-  return { path: () => history.get(), text: () => root.textContent }
+  return { path: () => history.get(), text: () => root.textContent, go: (path: string) => history.set({ value: path }) }
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
@@ -113,4 +123,40 @@ test("with the switch off a place goes Home", async () => {
   setReady(true)
   await settle()
   expect([app.path(), app.text()]).toEqual(["/", "home"])
+})
+
+const escape = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+
+test("Escape leaves a place without a Close button once, however often it is pressed, past all of its pages", async () => {
+  setReady(true)
+  for (const path of ["/session", "/place/example/one", "/place/example/two"]) loaded.history!.followHistory(path)
+  const app = open("/place/example/two")
+  await settle()
+  escape()
+  escape()
+  expect(asked).toEqual(["common.goBack"])
+  // The step before was another page of the same place.
+  app.go("/place/example/one")
+  await settle()
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+  app.go("/")
+  await settle()
+  escape()
+  expect(asked).toEqual(["common.goBack", "common.goBack"])
+})
+
+test("opened by its address, Escape goes Home, and gives the focus back once the place is gone", async () => {
+  setReady(true)
+  while (loaded.history!.canBack()) loaded.history!.historyBack(() => {})
+  document.body.innerHTML = "<button>Opened it</button>"
+  const opener = document.querySelector("button")!
+  opener.focus()
+  const app = open("/place/example")
+  await settle()
+  opener.blur()
+  escape()
+  expect(asked).toEqual(["/"])
+  app.go("/")
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  expect(document.activeElement).toBe(opener)
 })

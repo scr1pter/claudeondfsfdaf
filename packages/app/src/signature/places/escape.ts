@@ -14,24 +14,42 @@ const OVER = [
   '[data-vxs="popover"]',
 ].join(", ")
 
-const FIELD = "input, textarea, [contenteditable]:not([contenteditable='false'])"
+/** Longer words, which are lost for good: they count wherever the focus is. */
+const WRITING = "textarea, [contenteditable]:not([contenteditable='false'])"
+const FIELD = `input, ${WRITING}`
 /** Inputs whose value is no text the person could lose. */
 const NO_TEXT = ["button", "checkbox", "color", "file", "image", "radio", "range", "reset", "submit"]
+/** A form that the place itself leaves on Escape, with a mark on it: with the focus in the sidebar it stays. */
+const STEP = "[data-vxs-step]"
 
-/** A field with words in it that the page did not write there itself. */
-export function holdsText(target: EventTarget | null) {
-  const field = target instanceof HTMLElement ? target.closest<HTMLElement>(FIELD) : null
-  if (field instanceof HTMLInputElement)
-    return !NO_TEXT.includes(field.type) && !field.readOnly && field.value !== field.defaultValue
-  if (field instanceof HTMLTextAreaElement) return !field.readOnly && field.value !== field.defaultValue
-  return Boolean(field?.textContent?.trim())
+/**
+ * What a field said before the person wrote in it: a page fills fields in too, and those words are not theirs. A line is
+ * read anew each time the focus comes to it, because what was typed before is saved by then or given up.
+ */
+const found = new WeakMap<Element, string>()
+const fieldOf = (target: EventTarget | null) =>
+  target instanceof HTMLElement ? (target.closest<HTMLElement>(FIELD) ?? undefined) : undefined
+const words = (field: HTMLElement) =>
+  field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.value : (field.textContent ?? "")
+const remember = (event: FocusEvent) => {
+  const field = fieldOf(event.target)
+  if (field && !(found.has(field) && field.matches(WRITING))) found.set(field, words(field))
 }
 
-/** The text of a form is kept from anywhere on the screen; that of a search only while the search has the focus. */
-const unsaved = (place: HTMLElement | undefined) =>
-  [...(place?.querySelectorAll<HTMLElement>(FIELD) ?? [])].some(
-    (field) => !(field instanceof HTMLInputElement && field.type === "search") && holdsText(field),
-  )
+/** A field the person changed the words of, and did not change back. A search has the key as long as it has words. */
+export function holdsText(target: EventTarget | null) {
+  const field = fieldOf(target)
+  if (field instanceof HTMLInputElement && NO_TEXT.includes(field.type)) return false
+  if (field instanceof HTMLInputElement && field.type === "search") return Boolean(field.value)
+  return Boolean(field && found.has(field) && found.get(field) !== words(field))
+}
+
+const holdsPlace = (place: HTMLElement | undefined) => {
+  if (!place) return false
+  if ([...place.querySelectorAll(WRITING)].some(holdsText)) return true
+  const at = document.activeElement
+  return Boolean(at && at !== document.body && !place.contains(at) && place.querySelector(STEP))
+}
 
 /** Runs `close` on an Escape that nothing else wanted. The answer stops it. */
 export function onLeftoverEscape(place: () => HTMLElement | undefined, close: () => void) {
@@ -46,11 +64,13 @@ export function onLeftoverEscape(place: () => HTMLElement | undefined, close: ()
     window.removeEventListener("keydown", last)
     if (event.key !== "Escape" || event.isComposing || event.repeat) return
     if ([...document.querySelectorAll(OVER)].some((element) => element.checkVisibility())) return
-    if (holdsText(event.target) || unsaved(place())) return
+    if (holdsText(event.target) || holdsPlace(place())) return
     window.addEventListener("keydown", last, { once: true })
   }
+  window.addEventListener("focusin", remember)
   window.addEventListener("keydown", first, { capture: true })
   return () => {
+    window.removeEventListener("focusin", remember)
     window.removeEventListener("keydown", first, { capture: true })
     window.removeEventListener("keydown", last)
   }

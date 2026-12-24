@@ -11,13 +11,14 @@ import { useAgentsStatus } from "@/features/github-agents/use-status"
 import { initial, pullRequestViews } from "@/features/pull-requests/pull-requests"
 import { useFrameContext } from "../../frame/frame-context"
 import { holdsText } from "../../places/escape"
+import { createLeave } from "../../places/leave"
 import { CREATE_FORM } from "./create"
 import { Cross, Lens, Orbit, Plus, SignOut } from "./icons"
 import { VectorscopeList } from "./list"
 import { VectorscopeOverview } from "./overview"
 import { at, refocus } from "./parts"
 import { ChangesPage, KeptPage, PullRequestPage } from "./review/pane"
-import { useVectorscope, type VectorscopeState } from "./state"
+import { PLACE, useVectorscope, type VectorscopeState } from "./state"
 import { VectorscopeStrip } from "./strip"
 
 export function VectorscopeScreen() {
@@ -26,6 +27,7 @@ export function VectorscopeScreen() {
 
 function Screen(props: { state: VectorscopeState }) {
   const ctx = useFrameContext()
+  const leave = createLeave(ctx, PLACE)
   const language = useLanguage()
   const serverSync = useServerSync()
   const state = props.state
@@ -165,7 +167,7 @@ function Screen(props: { state: VectorscopeState }) {
         scrolled={scrolled()}
         closeLabel={language.t("vxs.vectorscope.close")}
         closeTitle={language.t("vxs.vectorscope.close.tip")}
-        onClose={state.leave}
+        onClose={leave.run}
         windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       >
         <Show when={busy()}>

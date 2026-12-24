@@ -576,9 +576,11 @@ export function createVectorscope(ctx: FrameContext) {
   /** Goes on from the newest run, so only what changed since is read again. `fresh` reads everything. */
   const reviewAgain = async (fresh = false) => {
     // It was asked for, so it starts as well when the person went to the Overview while a rule was being saved.
+    // Another pull request that was chosen meanwhile comes before it.
     const about = subject()
+    const turn = settles
     if (writes.size) await until(() => !writes.size)
-    if (subject() !== about || !onScreen()) return
+    if (subject() !== about || turn !== settles || !onScreen()) return
     const latest = latestRun()
     if (latest && earlier()) showRun(latest)
     await (subject() === "changes" ? model.reviewChanges(fresh) : model.runReview(fresh))
@@ -651,8 +653,10 @@ export function createVectorscope(ctx: FrameContext) {
     setPage(to)
   }
 
+  let settles = 0
   /** An unanswered estimate is turned down before anything else opens. Other reviews are left running. */
   const settle = async () => {
+    settles++
     if (!(await mayGo())) return false
     if (!model.estimate()) return !model.reviewRun()
     const click = clicks
@@ -783,11 +787,6 @@ export function createVectorscope(ctx: FrameContext) {
     })
   }
 
-  function leave() {
-    if (canBack()) return historyBack(ctx.trigger)
-    ctx.navigate("/")
-  }
-
   // A merge that was asked for is asked for again when its page comes back, and a menu closes with its page.
   createEffect(
     on(
@@ -871,6 +870,5 @@ export function createVectorscope(ctx: FrameContext) {
     openAutomatic,
     openLocalReviews,
     toggleCreate,
-    leave,
   }
 }
