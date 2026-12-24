@@ -18,6 +18,7 @@ import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { ContextItem, ImageAttachmentPart } from "@/context/prompt"
 import { useLanguage } from "@/context/language"
 import { DEPTHS, SCOPES, scopeLabel, type Depth } from "@/features/research/research-model"
+import { PlanChip } from "../screens/plan/plan-chip"
 import { ChipMenuRadioItem } from "./chip-menu"
 
 // The board's small cross (the tile's and the chip's Remove).
@@ -137,49 +138,51 @@ export function SignatureContextChips(props: {
               </>
             )
             return (
-              <div
-                data-slot="chip"
-                data-active={props.active(item) ? "" : undefined}
-                data-comment={item.commentID ? "" : undefined}
-                title={item.path}
-                onClick={() => props.onOpen(item)}
-              >
-                <div data-slot="file">
-                  {/* A press goes up to the chip, which opens from anywhere on it. Only a comment has a place to go to. */}
-                  <Show when={item.commentID} fallback={<span data-slot="open">{label()}</span>}>
+              <Show when={!item.plan} fallback={<PlanChip item={item} onRemove={() => props.onRemove(item)} />}>
+                <div
+                  data-slot="chip"
+                  data-active={props.active(item) ? "" : undefined}
+                  data-comment={item.commentID ? "" : undefined}
+                  title={item.path}
+                  onClick={() => props.onOpen(item)}
+                >
+                  <div data-slot="file">
+                    {/* A press goes up to the chip, which opens from anywhere on it. Only a comment has a place to go to. */}
+                    <Show when={item.commentID} fallback={<span data-slot="open">{label()}</span>}>
+                      <button
+                        type="button"
+                        data-slot="open"
+                        aria-label={language.t("vxs.composer.context.open", { name: getFilename(item.path) })}
+                      >
+                        {label()}
+                      </button>
+                    </Show>
                     <button
                       type="button"
-                      data-slot="open"
-                      aria-label={language.t("vxs.composer.context.open", { name: getFilename(item.path) })}
+                      data-slot="remove"
+                      aria-label={language.t("prompt.context.removeFile")}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        props.onRemove(item)
+                      }}
                     >
-                      {label()}
+                      <svg
+                        width="10"
+                        height="10"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.5"
+                        stroke-linecap="round"
+                        aria-hidden="true"
+                      >
+                        <path d={CROSS} />
+                      </svg>
                     </button>
-                  </Show>
-                  <button
-                    type="button"
-                    data-slot="remove"
-                    aria-label={language.t("prompt.context.removeFile")}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      props.onRemove(item)
-                    }}
-                  >
-                    <svg
-                      width="10"
-                      height="10"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2.5"
-                      stroke-linecap="round"
-                      aria-hidden="true"
-                    >
-                      <path d={CROSS} />
-                    </svg>
-                  </button>
+                  </div>
+                  <Show when={item.comment}>{(comment) => <div data-slot="comment">{comment()}</div>}</Show>
                 </div>
-                <Show when={item.comment}>{(comment) => <div data-slot="comment">{comment()}</div>}</Show>
-              </div>
+              </Show>
             )
           }}
         </For>

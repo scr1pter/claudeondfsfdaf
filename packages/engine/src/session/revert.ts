@@ -16,6 +16,7 @@ import { BrainWorkflow } from "@vectordevai/core/brain/workflow"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { Instruction } from "./instruction"
 import { FileState } from "@/tool/file-state"
+import { PlanSummary } from "./plan-summary"
 import { TaskIsolation } from "@/task/isolation"
 
 export class IsolatedError extends Schema.TaggedErrorClass<IsolatedError>()("SessionRevert.IsolatedError", {
@@ -134,6 +135,7 @@ const layer = Layer.effect(
       })
       // Files went back, so what the session read or wrote is seeded again from the messages that remain.
       FileState.forget(input.sessionID)
+      yield* PlanSummary.sync(sessions, input.sessionID)
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
     })
 
@@ -146,6 +148,7 @@ const layer = Layer.effect(
       if (session.revert.snapshot) yield* snap.restore(session.revert.snapshot)
       yield* sessions.clearRevert(input.sessionID)
       FileState.forget(input.sessionID)
+      yield* PlanSummary.sync(sessions, input.sessionID)
       return yield* sessions.get(input.sessionID).pipe(Effect.orDie)
     })
 
@@ -226,6 +229,7 @@ const layer = Layer.effect(
         }
       }
       yield* sessions.clearRevert(sessionID)
+      yield* PlanSummary.sync(sessions, sessionID)
     })
 
     return Service.of({ revert, unrevert, cleanup })

@@ -3,6 +3,10 @@
 import { useShellAppearance, useShellDensity, useShellSidebar } from "../../frame/stores"
 import { useShellSessionTabs } from "../../frame/tabs-store"
 import { useShellWindowFrame } from "../../frame/window-store"
+import { useCommand } from "@/context/command"
+import { useSettings } from "@/context/settings"
+import { overrideKeymap } from "../../frame/override-keys"
+import { commands } from "../../registry/load.glob"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSegmented, SettingsSelect, SettingsSwitch } from "../parts"
@@ -10,6 +14,18 @@ import { settingsEntry } from "../search-index"
 
 function AppearancePage() {
   const ctx = useFrameContext()
+  const command = useCommand()
+  const settings = useSettings()
+  // The sidebar's key, unless the person gave it to another command (the frame then lets it go).
+  const sidebarKeys = () =>
+    [
+      ...overrideKeymap(
+        commands.overrides().map((def) => ({ id: def.id, title: def.id, keybind: def.keybind })),
+        settings.current.keybinds,
+      ).values(),
+    ].some((option) => option.id === "sidebar.toggle")
+      ? command.keybind("sidebar.toggle")
+      : ""
   const appearance = useShellAppearance()
   const view = useShellWindowFrame()
   const rows = useShellDensity()
@@ -59,7 +75,11 @@ function AppearancePage() {
       </SettingsSection>
       <SettingsSection
         title="vxs.settings.appearance.sidebar"
-        description={ctx.t("vxs.settings.appearance.sidebar.text")}
+        description={
+          sidebarKeys()
+            ? ctx.t("vxs.settings.appearance.sidebar.text", { keys: sidebarKeys() })
+            : ctx.t("vxs.settings.appearance.sidebar.noKey")
+        }
       >
         <SettingsRow
           title={ctx.t("vxs.settings.appearance.hidden")}

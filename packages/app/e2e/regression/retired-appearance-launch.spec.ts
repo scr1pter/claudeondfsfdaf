@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { openSettings } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -10,7 +11,8 @@ const project = { id: "project-retired-appearance", worktree: directory, vcs: "g
 // The computer's language. The language saved below is German; Vector follows the computer instead.
 test.use({ locale: "fr-FR", colorScheme: "light" })
 
-test("choices saved on the removed Appearance, Editor and Chat pages no longer apply", async ({ page }) => {
+/** Opens the app with choices from the removed pages saved, and checks that none applies, also after a reload. */
+async function launch(page: Page) {
   await mockVectorServer(page, {
     directory,
     project,
@@ -119,11 +121,39 @@ test("choices saved on the removed Appearance, Editor and Chat pages no longer a
   await page.reload()
   await expectSessionTitle(page, "Retired appearance")
   await expect.poll(applied).toEqual(expected)
+  return { applied, expected }
+}
 
-  // Restore default settings restores Vector's defaults, not whatever had been saved.
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  await page.locator(".settings-v2-workspace").getByRole("button", { name: "Restore default settings" }).click()
-  await expect.poll(applied).toEqual({ ...expected, reduceMotion: "false" })
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("choices saved on the removed Appearance, Editor and Chat pages no longer apply", async ({ page }) => {
+    const { applied, expected } = await launch(page)
+
+    // Restore default settings restores Vector's defaults, not whatever had been saved.
+    const settings = await openSettings(page)
+    await settings.getByRole("button", { name: "Restore default settings" }).click()
+    await expect.poll(applied).toEqual({ ...expected, reduceMotion: "false" })
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("choices saved on the removed Appearance, Editor and Chat pages no longer apply", async ({ page }) => {
+    const { applied, expected } = await launch(page)
+
+    // Restore default settings asks first, and restores Vector's defaults, not whatever had been saved.
+    const settings = await openSettings(page)
+    await settings.getByRole("button", { name: "Restore default settings", exact: true }).click()
+    const question = settings.getByRole("group", { name: "Confirm restore", exact: true })
+    await question.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(question).toHaveCount(0)
+    expect(await applied()).toEqual(expected)
+    await settings.getByRole("button", { name: "Restore default settings", exact: true }).click()
+    await question.getByRole("button", { name: "Restore", exact: true }).click()
+    await expect.poll(applied).toEqual({ ...expected, reduceMotion: "false" })
+  })
 })
 
 test("the first frame is dark before the app loads, on a light computer with a saved Light theme", async ({ page }) => {
