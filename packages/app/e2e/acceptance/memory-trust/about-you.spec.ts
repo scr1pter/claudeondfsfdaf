@@ -222,7 +222,7 @@ test("a session a guest acted in carries none of it from then on", async ({ page
 })
 
 test("a guest gets none of it from any route", async ({ page, model }) => {
-  const project = await openSession(page, "about-guest-routes")
+  const project = await openSession(page, "about-routes")
   const mine = word("pangolin")
   const kept = await remember(project, `I like ${mine} fonts in reports`, { kind: "preference", scope: "personal" })
   expect(await ask(page, model, "Which fonts do I like in reports?", "That one.")).toContain(mine)

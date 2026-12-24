@@ -242,7 +242,7 @@ test("an invitation's link lists the shared repository", async ({ browser, desig
   }
 })
 
-test("a shell command in a guest's conversation waits for the owner, whose answer the guest cannot give", async ({
+test("a shell command a guest asks for waits for the owner, whose answer the guest cannot give", async ({
   browser,
   design,
   model,
