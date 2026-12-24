@@ -726,13 +726,20 @@ export function registerIpcHandlers(deps: Deps) {
     return resumeSwarmRun(id, engine)
   })
   handle("swarm-runs-stop", (_event: IpcMainInvokeEvent, id: string) => stopSwarmRun(id))
-  handle("swarm-runs-merge", (_event: IpcMainInvokeEvent, id: string, force?: boolean) =>
-    mergeSwarmRun(id, Boolean(force)),
+  handle(
+    "swarm-runs-merge",
+    (_event: IpcMainInvokeEvent, id: string, force?: boolean, expected?: { branch?: string }) =>
+      mergeSwarmRun(id, Boolean(force), expected),
   )
   handle(
     "swarm-runs-merge-selection",
-    (_event: IpcMainInvokeEvent, id: string, selection: { hunkIds?: string[]; files?: string[] }, force?: boolean) =>
-      mergeSwarmRunSelection(id, selection, Boolean(force)),
+    (
+      _event: IpcMainInvokeEvent,
+      id: string,
+      selection: { hunkIds?: string[]; files?: string[] },
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => mergeSwarmRunSelection(id, selection, Boolean(force), expected),
   )
   handle("swarm-runs-discard", (_event: IpcMainInvokeEvent, id: string) => discardSwarmRun(id))
   initScheduledAgents(() => deps.awaitInitialization())

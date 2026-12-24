@@ -204,7 +204,7 @@ html[data-shell="signature"] [data-component="vxs-tour-dot"][aria-current="step"
 /* The board focuses Start and Next itself and rings them: the tour runs on the keyboard, however it was opened. */
 @layer base {
   html[data-shell="signature"] [data-vxs-tour] [data-tour-next]:focus {
-    outline: 2px solid var(--vxs-focus) !important;
+    outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
     outline-offset: 2px !important;
   }
 }

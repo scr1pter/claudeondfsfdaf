@@ -677,6 +677,16 @@ const layer = Layer.effect(
                 : part
             yield* session.updatePart({
               ...replayPart,
+              // Names the message this one repeats, so Share lists the question once. No model is sent a user text's
+              // metadata.
+              ...(replayPart.type === "text"
+                ? {
+                    metadata: {
+                      ...("metadata" in replayPart ? replayPart.metadata : {}),
+                      [MessageV2.REPLAY]: original.id,
+                    },
+                  }
+                : {}),
               id: PartID.ascending(),
               messageID: replayMsg.id,
               sessionID: input.sessionID,

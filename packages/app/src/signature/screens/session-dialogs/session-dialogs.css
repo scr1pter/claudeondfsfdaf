@@ -1052,6 +1052,11 @@ html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-part="step"
 }
 
 /* The status chip opens the popover; open, it is pressed. */
+html[data-shell="signature"]
+  [data-vxs-part="header-status"]:is([data-status="offline"], [data-mcp="failed"])
+  [data-vxs-part="header-status-dot"] {
+  background: var(--vxs-failed);
+}
 html[data-shell="signature"] button[data-vxs-part="header-status"] {
   cursor: default;
   transition:

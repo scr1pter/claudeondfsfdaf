@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { Computer } from "@vectordevai/schema/computer"
 import { createFakeComputer } from "./fake-platform"
-import { listenForSetup } from "./setup-requests"
+import { listenForSetup, setupListener } from "./setup-requests"
 
 function fixture(said?: { shortcut: boolean }) {
   const states = new Set<(state: Computer.ComputerState) => void>()
@@ -44,6 +44,14 @@ function fixture(said?: { shortcut: boolean }) {
   const ask = (request: Computer.SetupRequest) => [...requests].forEach((cb) => cb(request))
   return { seen, stop, push, ask, listeners: () => states.size + requests.size }
 }
+
+test("only a main window listens: not the browser's own window, nor the chat card over it", () => {
+  const computer = createFakeComputer()
+  expect(setupListener({ computer })).toBe(computer)
+  for (const surface of ["browser", "chat"] as const) expect(setupListener({ computer, surface })).toBeUndefined()
+  expect(setupListener({ computer: { ...computer, supported: false } })).toBeUndefined()
+  expect(setupListener({})).toBeUndefined()
+})
 
 test("each request opens its own place, and a run without its Stop shortcut is said once per run", () => {
   const f = fixture()
