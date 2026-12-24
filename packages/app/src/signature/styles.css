@@ -12,6 +12,8 @@
 @import "./composer/docks.css";
 @import "./screens/vectorscope/vectorscope.css";
 @import "./screens/vectorscope/review/review.css";
+@import "./screens/plan/plan-around.css";
+@import "./screens/plan/plan.css";
 @import "./screens/cloud-computer/cloud.css";
 @import "./screens/automations/automations.css";
 @import "./screens/session-tools/editor.css";

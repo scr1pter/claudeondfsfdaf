@@ -11,6 +11,7 @@ import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { vectorscope } from "./vectorscope"
+import { plan } from "./plan"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
@@ -49,6 +50,7 @@ export const signature = {
   ...panels,
   ...tree,
   ...vectorscope,
+  ...plan,
   ...commands,
   ...cloud,
   ...automations,

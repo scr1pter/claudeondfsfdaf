@@ -45,6 +45,7 @@ class FakeWindow {
   focus = () => void this.focused++
 }
 class FakeView {
+  constructor(readonly options: { webPreferences: Record<string, unknown> }) {}
   bounds?: unknown
   visible = true
   readonly listeners = new Map<string, Listener[]>()
@@ -278,4 +279,12 @@ test("crashes far apart do not add up to a card that keeps crashing", () => {
   } finally {
     Date.now = real
   }
+})
+
+test("neither the chat card nor the step over the page takes the keyboard when it loads", async () => {
+  const from = opener()
+  const bounds = { x: 0, y: 0, width: 300, height: 28 }
+  browser.placeChatCard(from.event, { route: ROUTE, bounds })
+  await browser.placeStepPill(from.event, { tone: "driving", step: "", text: "Clicking", bounds })
+  expect(from.window.children.map((view) => view.options.webPreferences.focusOnNavigation)).toEqual([false, false])
 })
