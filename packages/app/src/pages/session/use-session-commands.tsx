@@ -28,6 +28,7 @@ import { useTabs } from "@/context/tabs"
 import { openDoor } from "@/signature/frame/doors"
 import { editorFiles, registerSessionFiles } from "@/signature/screens/palette/session-files"
 import { requireServerKey } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
 import { undoDescriptionKey } from "./undo-scope"
@@ -385,9 +386,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const files = await askUndoFiles({ client, sessionID, messageID: message.id, pending: !!revert, undo: true })
     if (!files) return
 
+    // As Stop does: a message sent now, one that waits or a queued one, would make the undo final.
+    stopWaits(sessionID)
+    if (working || followups.sending(server, sessionID)) void followups.pause(server, sessionID, "aborted", working)
     if (working) {
-      // As Stop does: a queued message sent now would make the undo final.
-      void followups.pause(server, sessionID, "aborted")
       stopComputer(platform, sessionID)
       await client.session.abort({ sessionID }).catch(() => {})
     }
@@ -419,6 +421,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const held = next ? [] : takenBefore(messages)
     const files = await askUndoFiles({ client, sessionID, messageID: next?.id, pending: true, undo: false })
     if (!files) return
+    stopWaits(sessionID)
     if (!next) {
       await runCommand({
         owner,
@@ -793,9 +796,15 @@ export const useSessionTaskCommands = () => {
   const stopAll = async () => {
     const sessionID = tasks?.rootID() ?? params.id
     if (!sessionID || !tasks) return
+    stopWaits(sessionID)
     stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
-    void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
+    void followups.pause(
+      ServerConnection.key(serverSDK().server),
+      sessionID,
+      "aborted",
+      sync().data.session_working(sessionID),
+    )
     const result = await stopSession({
       client: sdk().client,
       sessionID,

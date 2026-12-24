@@ -641,21 +641,43 @@ test("flag on: a shortcut the person recorded replaces the default one", async (
 })
 
 test("flag on: the sidebar's tooltips name the keys the person has", async ({ page }) => {
-  // Search has none, and Back's own went to the Live popover.
-  const keybinds = { "sidebar.toggle": "mod+shift+u", "file.open": "none", "live.open": "mod+[" }
+  // Search has none, Back has another, and Forward's own went to the Live popover.
+  const keybinds = {
+    "sidebar.toggle": "mod+shift+u",
+    "file.open": "none",
+    "common.goBack": "mod+j",
+    "live.open": "mod+]",
+  }
   await open(page, {}, { settings: { keybinds } })
   const mac = (await mod(page)) === "Meta"
   const hide = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Hide sidebar" })
   await expect(hide).toHaveAttribute("title", mac ? "Hide sidebar  ⇧⌘U" : "Hide sidebar  Ctrl+Shift+U")
   await expect(verb(page, "Search")).toHaveAttribute("title", "Search")
-  await expect(page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^Back/ })).toHaveAttribute(
-    "title",
-    "Back",
-  )
+  const step = (name: RegExp) => page.locator("[data-vxs-sidebar]").getByRole("button", { name })
+  await expect(step(/^Back/)).toHaveAttribute("title", mac ? "Back  ⌘J" : "Back  Ctrl+J")
+  await expect(step(/^Forward/)).toHaveAttribute("title", "Forward")
   await expect(verb(page, "New session")).toHaveAttribute("title", mac ? "New session  ⌘N" : "New session  Ctrl+N")
   await hide.click()
   const show = page.locator('[data-vxs-part="hidden-chrome"]').getByRole("button", { name: /^Show sidebar/ })
   await expect(show).toHaveAttribute("title", mac ? "Show sidebar  ⇧⌘U" : "Show sidebar  Ctrl+Shift+U")
+})
+
+test("flag on: only a strip of open sessions that is drawn takes the window's first row", async ({ page }) => {
+  const setup = await open(page, {}, { path: "/new-session", storage: { "vector.shell.session-tabs.v1": "true" } })
+  const stage = page.locator("[data-vxs-stage]")
+  const strip = page.locator("[data-vxs-session-tabs]")
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  await expect(strip).toHaveCount(0)
+  await expect(stage).not.toHaveAttribute("data-vxs-tabbed")
+  await page.goto(setup.paths.session)
+  await expect(strip).toBeVisible()
+  await expect(stage).toHaveAttribute("data-vxs-tabbed", "")
+  await strip
+    .getByRole("button", { name: /^Close/ })
+    .last()
+    .click()
+  await expect(strip).toHaveCount(0)
+  await expect(stage).not.toHaveAttribute("data-vxs-tabbed")
 })
 
 const chat = (page: Page) =>

@@ -13,7 +13,6 @@ import {
   importNotice,
   importText,
   MODEL_LEARNER,
-  NOT_UTF8,
   remoteMemoryFile,
 } from "@/components/settings-v2/memory-model"
 import { ServerConnection } from "@/context/server"
@@ -274,7 +273,7 @@ export function Transfer(props: { scope: Scope; onImported: () => void }) {
     if (file.size > IMPORT_CHARS * 4) return setNote(t("vxs.brain.transfer.long"))
     const text = importText(await file.arrayBuffer().catch(() => new ArrayBuffer(0)))
     if (brain.place() !== here) return
-    if (text === undefined) return setNote(NOT_UTF8)
+    if (text === undefined) return setNote(t("vxs.brain.transfer.encoding"))
     if (text.length > IMPORT_CHARS) return setNote(t("vxs.brain.transfer.long"))
     if (!text) return setNote(t("vxs.brain.transfer.unread"))
     setBusy(true)

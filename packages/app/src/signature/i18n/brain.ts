@@ -348,6 +348,7 @@ export const brain = {
   "vxs.brain.transfer.failed": "Vector could not export its memory. Try again in a moment.",
   "vxs.brain.transfer.long": "Vector imports at most 2 MB at a time.",
   "vxs.brain.transfer.unread": "Vector could not read that file, or it is empty.",
+  "vxs.brain.transfer.encoding": "This file is not UTF-8 text. Save it as UTF-8, then import it.",
   "vxs.brain.transfer.approve": "Approve all {{count}}",
   "vxs.brain.transfer.approved": "Approved {{count}}. Vector uses them now.",
   "vxs.brain.transfer.approved.some": "Approved {{count}} of {{all}}. The rest still wait in Needs review.",

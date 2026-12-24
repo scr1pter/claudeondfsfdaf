@@ -15,6 +15,7 @@ import {
   Switch,
   Match,
   untrack,
+  type Accessor,
   type JSX,
 } from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
@@ -60,7 +61,7 @@ import {
   setCursorPosition,
   setRangeEdge,
 } from "./prompt-input/editor-dom"
-import { createPromptAttachments } from "./prompt-input/attachments"
+import { createPromptAttachments, filesComing } from "./prompt-input/attachments"
 import { appendPromptText } from "./prompt-input/append-text"
 import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
@@ -132,7 +133,7 @@ import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
-import { useSearchParams } from "@solidjs/router"
+import { useLocation, useNavigate, useSearchParams } from "@solidjs/router"
 import { useTypeBehind } from "@/utils/type-behind"
 import { same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
@@ -167,6 +168,7 @@ import { ImagePreview } from "@vectordevai/ui/image-preview"
 import type { ReferenceInfo } from "@vectordevai/sdk/v2/client"
 import { modelVariantDescription, modelVariantLabel, visibleModelVariants } from "@/context/model-variant"
 import { pickerModelName } from "@/utils/provider-brand"
+import { stopSignal } from "@/utils/stop-signal"
 import { freeModelTrainingLabel } from "@vectordevai/core/free-model-choice"
 import { detectParallelIntent } from "@/features/delegation/delegation"
 import { holdsHandoff } from "@/utils/composer-handoff"
@@ -337,10 +339,11 @@ export interface PromptInputProps {
   /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
   onChanged?: () => void
   /**
-   * The conversation while it is read for the first time; false when it cannot be read, and nothing is sent. The
-   * session's model and agent come with it, so a message waits for it and then goes out as if it had been here.
+   * The conversation while it is read for the first time. The session's model, agent and speed come with it, so no chip
+   * guesses one while it is `coming`, and a message waits for its `arrival` and then goes out as if it had been here;
+   * false when it cannot be read, and nothing is sent.
    */
-  chat?: () => Promise<boolean> | undefined
+  chat?: { coming: Accessor<boolean>; arrival: () => Promise<boolean> | undefined }
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -358,6 +361,8 @@ async function settled(next: () => Promise<boolean> | undefined, running = next(
   if (!running) return true
   return (await running) ? settled(next) : false
 }
+
+const unpictured = (words: Prompt) => words.filter((part) => part.type !== "image")
 
 /** What the "@" list matches the typed letters against. */
 const AT_KEYS = ["display", "search"]
@@ -1217,9 +1222,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const renderEditorWithCursor = (parts: Prompt) => {
     const cursor = currentCursor()
+    const empty = !editorRef.textContent?.replace(/\u200B/g, "")
     renderEditor(parts)
-    // Written in the other copy of the app, in front of this one: the caret is where it was left there.
-    const there = document.hasFocus() ? undefined : prompt.cursor()
+    // Written in the other copy of the app, in front of this one: the caret is where it was left there. So it is for
+    // words that come into an empty box, as those typed while a first message opened its session: more may follow them.
+    const there = empty || !document.hasFocus() ? prompt.cursor() : undefined
     if (cursor !== null) setCursorPosition(editorRef, there ?? cursor)
   }
 
@@ -1709,6 +1716,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
+  const route = useLocation()
+  const navigate = useNavigate()
   const openTabs = useTabs()
   /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
   const cloudPlace: CloudPlace = {
@@ -1798,8 +1807,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setDraft(draft)
     restoreFocus()
     const own = prompt.current()
-    // Edited since: that is not the message that was sent.
-    void afterHands(send && (() => prompt.current() === own && send()))
+    const stop = props.controls.session.id ? stopSignal(props.controls.session.id) : undefined
+    // Edited since: that is not the message that was sent. Or its session was stopped.
+    void afterHands(send && (() => prompt.current() === own && !stop?.aborted && send()))
   }
 
   /** Runs one of Vector's own rows, picked or typed. `send` sends the words typed after it. */
@@ -2252,6 +2262,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     readClipboardImage: platform.readClipboardImage,
     getPathForFile: platform.getPathForFile,
     onProse: (text) => setPasted({ text, name: pasteName(text), busy: false }),
+    refused: (why) => {
+      const own = early()
+      if (!own?.files) return false
+      own.why ??= why
+      return true
+    },
   })
   createEffect(() => {
     if (send.blank()) setPasted(undefined)
@@ -2538,17 +2554,32 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  // What waits for `props.chat`: the words with their files and comments, and whether they were a command and what they
-  // were allowed to do.
+  // What waits for `props.chat` or for a file of its own: the words with their files and comments, and whether they were
+  // a command and what they were allowed to do.
   const [early, setEarly] = createSignal<{
     words: Prompt
     beside: string
     shell: boolean
     access: ComposerMode
+    research: boolean
+    sessionID?: string
+    page: string
+    /** Its box, while a file is on its way there. */
+    files?: ReturnType<typeof prompt.capture>
+    /** Why a file did not get there. */
+    why?: string
     /** Whether its session was deleted. */
     gone: () => boolean
   }>()
   const beside = () => JSON.stringify(prompt.context.items().map((item) => item.key))
+  const unsent = (description: string, back?: () => void) =>
+    void showToast({
+      title: language.t("vxs.chatPlace.unsent"),
+      description,
+      ...(back ? { actions: [{ label: language.t("followup.toast.openSession"), onClick: back }] } : {}),
+    })
+  const leftBehind = (own: { files?: object }, back?: () => void) =>
+    unsent(language.t(own.files ? "vxs.unsent.files.left" : "vxs.chatPlace.unsent.left"), back)
   const sending = () =>
     !!early() ||
     waitingFirst() ||
@@ -2583,8 +2614,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     composerGone.value = true
     const own = early()
     // A session that was deleted took its message box along.
-    if (own && !own.gone())
-      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
+    if (own && !own.gone()) leftBehind(own, own.sessionID ? () => navigate(own.page) : undefined)
     if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
@@ -2592,28 +2622,39 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && waitingFirst()) return event.preventDefault()
     if (cloudWaits() || cloudSession(props.controls.session.id)) return event.preventDefault()
-    if (!needs && cloudPlace.chosen() && !send.blank()) {
+    // A picture alone can be the message, so an empty box waits too, unless the button is Stop. A command takes no files.
+    const files =
+      needs || early() || send.stopping() || store.mode === "shell" ? undefined : filesComing(prompt.capture())
+    if (!needs && !files && !early() && cloudPlace.chosen() && !send.blank()) {
       event.preventDefault()
       return sendToCloud()
     }
-    const chat = needs || early() || send.blank() ? undefined : props.chat?.()
     if (early()) return event.preventDefault()
-    if (chat) {
+    const chat = needs || (send.blank() && !files) ? undefined : props.chat?.arrival()
+    if (chat || files) {
       event.preventDefault()
       const id = props.controls.session.id
       const sessions = serverSync().session
-      const own = {
+      const own: NonNullable<ReturnType<typeof early>> = {
         words: prompt.current(),
         beside: beside(),
         shell: chips.shell(),
         access: chips.access(),
+        research: speed.researching(),
+        sessionID: id,
+        page: route.pathname,
+        files: files && prompt.capture(),
         gone: () => !!id && sessions.deleted(id),
       }
       setEarly(own)
-      return chat.then((came) => {
+      return Promise.all([chat ?? true, files ?? true]).then(([came, added]) => {
         if (composerGone.value || early() !== own) return
         setEarly(undefined)
-        if (came) return handleSubmit(event, options)
+        if (!came) return
+        if (!added) return unsent(own.why ?? language.t("vxs.unsent.files.failed"))
+        // Nothing said so when it was sent, and one runs long and costs more than an answer.
+        if (speed.researching() && !own.research) return unsent(language.t("vxs.chatPlace.unsent.research"))
+        return handleSubmit(event, options)
       })
     }
     const before = needs || send.blank() ? undefined : props.before?.()
@@ -2637,19 +2678,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   createEffect(() => {
+    const sessionID = early()?.sessionID
+    if (!sessionID) return
+    const stop = stopSignal(sessionID)
+    const stopped = () => {
+      const own = early()
+      setEarly(undefined)
+      if (own) leftBehind(own)
+    }
+    stop.addEventListener("abort", stopped)
+    onCleanup(() => stop.removeEventListener("abort", stopped))
+  })
+
+  createEffect(() => {
     const own = early()
     if (!own) return
     // Not the agent and the model: those are what the chat brings. It can bring Plan mode too, with a plan that waits
     // for its answer, so only a mode that allows more than the one at Send counts.
     const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
     // By content: the engine's count of a PDF's pages writes the prompt again with the same words and files.
-    if (same(prompt.current(), own.words) && beside() === own.beside && chips.shell() === own.shell && allows <= 0)
-      return
+    const kept = own.files
+      ? prompt.capture() === own.files && same(unpictured(prompt.current()), unpictured(own.words))
+      : same(prompt.current(), own.words)
+    if (kept && beside() === own.beside && chips.shell() === own.shell && allows <= 0) return
     setEarly(undefined)
-    showToast({
-      title: language.t("vxs.chatPlace.unsent"),
-      description: language.t("vxs.chatPlace.unsent.changed"),
-    })
+    unsent(language.t(own.files ? "vxs.unsent.files.changed" : "vxs.chatPlace.unsent.changed"))
   })
 
   // The message goes out as it was, to what the chips showed when Send was pressed. Any change ends the wait and frees
@@ -2889,6 +2942,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const agentsLoading = () => props.controls.agents.loading
   const agentsShouldFadeIn = createMemo<boolean>((prev) => prev ?? agentsLoading())
   const providersLoading = () => props.controls.model.loading
+  const coming = () => props.chat?.coming() === true
   const providersShouldFadeIn = createMemo<boolean>((prev) => prev ?? providersLoading())
 
   const [promptReady] = createResource(
@@ -3256,9 +3310,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
               selection: props.controls.model.selection,
-              loading: providersLoading(),
+              loading: providersLoading() || (coming() && !props.controls.model.selection.picked()),
               onClose: restoreFocus,
             }}
+            coming={coming()}
             retention={
               zdr.status()?.enabled || zdrSticky()
                 ? {

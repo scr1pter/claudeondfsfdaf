@@ -51,14 +51,12 @@ const SHOWN = { learned: 3, files: 3, archived: 2 }
 export default function MemoryTab() {
   const brain = useBrain()
   const t = brain.t
+  const view = brain.memory
   // Until the user picks one, it follows whether a repository is open.
-  const [picked, setPicked] = createSignal<Scope>()
-  const scope = createMemo((): Scope => (brain.directory() ? (picked() ?? "repository") : "personal"))
-  const [filter, setFilter] = createSignal<MemoryFilter>("active")
-  const [query, setQuery] = createSignal("")
-  const [search, setSearch] = createSignal("")
+  const scope = createMemo((): Scope => (brain.directory() ? (view.whose() ?? "repository") : "personal"))
+  const [search, setSearch] = createSignal(view.query().trim())
   createEffect(() => {
-    const words = query().trim()
+    const words = view.query().trim()
     const timer = setTimeout(() => setSearch(words), 200)
     onCleanup(() => clearTimeout(timer))
   })
@@ -95,11 +93,11 @@ export default function MemoryTab() {
     if (value === "active") return stats.active
     return value === "review" ? stats.review : stats.archived
   }
-  const inUse = () => filter() === "active" || filter() === "all"
+  const inUse = () => view.filter() === "active" || view.filter() === "all"
   const nothing = () =>
-    (filter() === "review" || waiting().length === 0) &&
+    (view.filter() === "review" || waiting().length === 0) &&
     (!inUse() || used().pinned.length + used().learned.length + used().files.length === 0) &&
-    ((filter() !== "archived" && filter() !== "all") || away().length === 0)
+    ((view.filter() !== "archived" && view.filter() !== "all") || away().length === 0)
   const learning = () => brain.settings()?.learning ?? true
 
   return (
@@ -134,7 +132,7 @@ export default function MemoryTab() {
             ...(brain.directory() ? [{ value: "repository" as const, label: t("vxs.brain.memory.repository") }] : []),
             { value: "personal" as const, label: t("vxs.brain.memory.mine") },
           ]}
-          onChange={setPicked}
+          onChange={view.setWhose}
         />
         <div data-brain="search">
           <span data-part="icon" aria-hidden="true">
@@ -145,13 +143,13 @@ export default function MemoryTab() {
             type="search"
             aria-label={t("vxs.brain.memory.search")}
             placeholder={t("vxs.brain.memory.search")}
-            value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
+            value={view.query()}
+            onInput={(event) => view.setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               // The first Escape clears the search; only the next one closes Settings.
-              if (event.key !== "Escape" || !query()) return
+              if (event.key !== "Escape" || !view.query()) return
               event.preventDefault()
-              setQuery("")
+              view.setQuery("")
             }}
           />
         </div>
@@ -171,8 +169,8 @@ export default function MemoryTab() {
               type="button"
               data-brain="filter"
               data-filter={item.value}
-              aria-pressed={filter() === item.value}
-              onClick={() => setFilter(item.value)}
+              aria-pressed={view.filter() === item.value}
+              onClick={() => view.setFilter(item.value)}
             >
               {item.label}
               <Show when={count(item.value) !== undefined}>
@@ -185,7 +183,7 @@ export default function MemoryTab() {
       <AddMemory scope={scope()} />
 
       <Gate state={list.state()} has={!!list.value} retry={list.retry}>
-        <Show when={filter() === "review" || (waiting().length > 0 && filter() !== "archived")}>
+        <Show when={view.filter() === "review" || (waiting().length > 0 && view.filter() !== "archived")}>
           <h3 data-brain="caption">{t("vxs.brain.memory.review")}</h3>
           <Show
             when={waiting().length > 0}
@@ -215,7 +213,7 @@ export default function MemoryTab() {
             limit={search() ? undefined : SHOWN.files}
           />
         </Show>
-        <Show when={filter() === "archived" || filter() === "all"}>
+        <Show when={view.filter() === "archived" || view.filter() === "all"}>
           <Group
             title={t("vxs.brain.archived")}
             entries={away()}
@@ -223,12 +221,12 @@ export default function MemoryTab() {
             limit={search() ? undefined : SHOWN.archived}
           />
         </Show>
-        <Show when={nothing() && answered() && filter() !== "review"}>
+        <Show when={nothing() && answered() && view.filter() !== "review"}>
           <p data-brain="quiet" data-first="" role="status">
             {t(
               search()
                 ? "vxs.brain.memory.none"
-                : filter() === "archived"
+                : view.filter() === "archived"
                   ? "vxs.brain.memory.archived.none"
                   : scope() === "repository"
                     ? "vxs.brain.memory.repository.none"
@@ -241,7 +239,7 @@ export default function MemoryTab() {
       <Show when={scope() === "repository" && inUse() && !search()}>
         <ReviewMemory />
       </Show>
-      <Show when={scope() === "personal" && filter() !== "review"}>
+      <Show when={scope() === "personal" && view.filter() !== "review"}>
         {/* What may be learned of the user: nothing of it is shown until it was read, as the row above says. */}
         <Show when={brain.settings()}>
           <LearnAbout />
@@ -251,8 +249,8 @@ export default function MemoryTab() {
       <Transfer
         scope={scope()}
         onImported={() => {
-          setFilter("review")
-          setQuery("")
+          view.setFilter("review")
+          view.setQuery("")
         }}
       />
       <EraseRow />

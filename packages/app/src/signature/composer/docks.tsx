@@ -115,7 +115,7 @@ export function SignatureQueueDock(props: {
   items: { id: string; text: string; failed?: boolean }[]
   /** The message being sent now. */
   sending?: string
-  /** Why the queue stopped sending, until Resume. */
+  /** Why the queue stopped sending, until Resume. Empty: no run was the reason. */
   paused?: string
   onSend: (id: string) => void
   onDelete: (id: string) => void
@@ -124,7 +124,7 @@ export function SignatureQueueDock(props: {
   const language = useLanguage()
   // After a Stop the board says "Queue paused" and no more; a spend stop or an error also says why.
   const paused = (reason: string) =>
-    reason === language.t("followup.paused.aborted")
+    !reason || reason === language.t("followup.paused.aborted")
       ? language.t("vxs.composer.queue.paused")
       : language.t("session.followupDock.paused", { reason })
   return (
@@ -201,19 +201,17 @@ export function SignatureQueueDock(props: {
           </div>
         )}
       </For>
-      <Show when={props.paused}>
-        {(reason) => (
-          <div data-slot="paused" role="status">
-            <span>{paused(reason())}</span>
-            <Show when={props.onResume}>
-              {(resume) => (
-                <VxsButton kind="ghost" size={24} onClick={() => resume()()}>
-                  {language.t("session.followupDock.resume")}
-                </VxsButton>
-              )}
-            </Show>
-          </div>
-        )}
+      <Show when={props.paused !== undefined}>
+        <div data-slot="paused" role="status">
+          <span>{paused(props.paused ?? "")}</span>
+          <Show when={props.onResume}>
+            {(resume) => (
+              <VxsButton kind="ghost" size={24} onClick={() => resume()()}>
+                {language.t("session.followupDock.resume")}
+              </VxsButton>
+            )}
+          </Show>
+        </div>
       </Show>
     </section>
   )

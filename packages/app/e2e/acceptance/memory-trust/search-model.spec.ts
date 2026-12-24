@@ -6,6 +6,7 @@ import { BrainEmbedManifest } from "@vectordevai/core/brain/embed-manifest"
 import { expect, harness, newProject, newSession, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
 import { modelHosts, missing, send, sendPart, startOf } from "./model-hosts"
 import { card, closeSettings, dataDir, memory, memoryPage, openMemory } from "./support-b"
+import { forgetZdr } from "../zdr/support"
 
 // The search model's download (feature 60), from Settings > Memory > Search model, by an engine that asks the real
 // addresses of a server on this computer (model-hosts.ts). The model itself is not here and is never fetched, so no
@@ -301,10 +302,6 @@ test("zero data retention leaves the download as it is: it sends nothing of the 
     }
   } finally {
     // The confirmed state outlives a restart, which would leave every later engine of the run under it.
-    const state = path.join(harness().root, "xdg/state/vector")
-    const files = await readdir(state).catch(() => [])
-    await Promise.all(
-      files.filter((file) => file.startsWith("zdr-confirmed-")).map((file) => rm(path.join(state, file))),
-    )
+    await forgetZdr()
   }
 })

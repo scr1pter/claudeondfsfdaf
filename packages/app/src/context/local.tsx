@@ -14,6 +14,7 @@ import { createStore } from "solid-js/store"
 import { useModels } from "@/context/models"
 import { useProviders } from "@/hooks/use-providers"
 import { hostedServer } from "@/features/local/local-model"
+import { startedUnderZdr } from "@/features/zdr/started"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { withheld } from "@/components/settings-v2/zdr-model"
 import { Persist, persisted } from "@/utils/persist"
@@ -348,11 +349,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       } satisfies State
     }
 
+    // Only what was chosen: the rest is still to come from the conversation when it is not read yet (`restore`).
     const write = (next: Partial<State>) => {
-      const state = {
-        ...(scope() ?? { agent: agent.current()?.name }),
-        ...next,
-      } satisfies State
+      const state = { ...scope(), ...next } satisfies State
 
       const session = id()
       if (session) {
@@ -387,6 +386,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         return item ? hostedServer(providers.hosted(), { providerID: item.provider.id, modelID: item.id }) : undefined
       },
       recent,
+      /** Whether this session began under zero data retention, so it may use only what that allows once it is off too. */
+      started: () => startedUnderZdr(id(), sync().session.get),
       list: models.list,
       cycle(direction: 1 | -1) {
         const items = recent()
@@ -520,16 +521,20 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           const session = id()
           if (!session) return
           if (msg.sessionID !== session) return
-          if (saved.session[session] !== undefined) return
+          // Its page can stand before its messages are read: an effort chosen there says nothing of the model.
+          const own = saved.session[session]
+          if (own?.agent && own.model) return
           if (handoff.has(handoffKey(serverSDK().scope, sdk().directory, session))) return
 
           // A session on Codium Auto shows Auto again, not the model it picked for the last message.
           const model = ModelPlanStatus.sessionModel(msg)
+          // A message sent on Codium Auto does not say which effort was chosen; any other one without had Default.
+          const variant = model?.variant ?? (msg.selected ? undefined : null)
           setSaved("session", session, {
-            agent: msg.agent,
-            model,
-            // A message sent on Codium Auto does not say which effort was chosen; any other one without had Default.
-            variant: model?.variant ?? (msg.selected ? undefined : null),
+            agent: own?.agent ?? msg.agent,
+            model: own?.model ?? model,
+            // The effort of a model chosen since is its own. One the model does not have counts as none (model-variant.ts).
+            variant: own?.model || own?.variant !== undefined ? own.variant : variant,
           })
         },
       },

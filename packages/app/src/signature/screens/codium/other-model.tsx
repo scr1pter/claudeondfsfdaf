@@ -12,7 +12,8 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { useNotZdr } from "@/components/model-picker-parts"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
@@ -37,12 +38,14 @@ export function OtherModel() {
   const hosted = (model: PickerModel) => local.model.hosted(keyOf(model))
   const sources = useModelSource(hosted)
   const freeUsed = useFreeLimit(() => sdk().directory, now)
+  // The full picker says why it has none of these.
+  const zdr = useNotZdr(() => sdk().directory, { wait: false, started: local.model.started })
   // By key, so a list that is read again leaves the rows of an open menu where they are.
   const rows = createMemo(
     () =>
       new Map(
         outsidePlan({
-          models: local.model.list().filter((model) => local.model.visible(keyOf(model))),
+          models: local.model.list().filter((model) => local.model.visible(keyOf(model)) && !zdr.refuses(model)),
           recent: local.model.recent(),
           popular: popularProviders,
           hosted: (model) => !!hosted(model),
@@ -68,6 +71,8 @@ export function OtherModel() {
   const all = () => command.trigger("model.choose")
   // The menu gives the focus back to its button first: a picker opened before that would lose it, and close again.
   const next: { run?: () => void } = {}
+  // With its last model the menu goes too, without a word.
+  createEffect(() => rows().size === 0 && setOtherModelOpen(false))
   onCleanup(() => setOtherModelOpen(false))
   return (
     <Show

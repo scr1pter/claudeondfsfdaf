@@ -860,7 +860,9 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       everySession()
         .filter((item) => marks().unseenCount(item.id) > 0)
         .forEach((item) => marks().markViewed(item.id))
-      setState("unread", [])
+      // The list holds the marks of every server.
+      const own = new Set([...byID().keys(), ...pinnedIDs()])
+      setState("unread", (list) => list.filter((id) => !own.has(id)))
     },
   }
 }
