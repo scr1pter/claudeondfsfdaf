@@ -8,7 +8,7 @@ import type {
   VectorClient,
 } from "@vectordevai/sdk/v2/client"
 import { createMemo, createSignal, onMount } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createStore, produce } from "solid-js/store"
 import { webChoices } from "@/components/settings-v2/local-model"
 import { useServer } from "@/context/server"
 import { useLocalChange, type Loosening } from "./allow-dialog"
@@ -265,21 +265,29 @@ export function useLocalSetup(props: {
     setMeasured({})
     setState({ measuring: !!current, measureError: "" })
     if (!current) return
-    const directory = server.projects.last() ?? server.projects.list()[0]?.worktree
     const chosen = unlocked(state.roles)
-    // The engine's measure starts no MCP server and pulls no skills, so both are read here, as opening the repository
-    // reads them.
-    await Promise.all([current.mcp.status({ directory }), current.app.skills({ directory })]).catch(() => undefined)
-    const results = await Promise.all(
-      ROLES.flatMap((role) => (role.check && (role.id === "agent" || chosen[role.id]) ? [role.check] : [])).map(
-        async (role) => ({
-          role,
-          result: await current.local
-            .requirement({ directory, role, model: chosen[role] }, { throwOnError: false })
-            .catch((cause: unknown) => ({ error: cause, data: undefined })),
-        }),
-      ),
-    )
+    const read = async (directory: string | undefined) => {
+      // The engine's measure starts no MCP server and pulls no skills, so both are read here, as opening the repository
+      // reads them.
+      await Promise.all([current.mcp.status({ directory }), current.app.skills({ directory })]).catch(() => undefined)
+      return Promise.all(
+        ROLES.flatMap((role) => (role.check && (role.id === "agent" || chosen[role.id]) ? [role.check] : [])).map(
+          async (role) => ({
+            role,
+            result: await current.local
+              .requirement({ directory, role, model: chosen[role] }, { throwOnError: false })
+              .catch((cause: unknown) => ({ error: cause, data: undefined })),
+          }),
+        ),
+      )
+    }
+    const directory = server.projects.last() ?? server.projects.list()[0]?.worktree
+    const first = await read(directory)
+    // A repository that is moved or on a drive that is gone fails with no refusal of the engine's own.
+    const results =
+      directory && first.some((item) => !item.result.data && !hasCode(item.result.error))
+        ? await read(undefined)
+        : first
     if (turn !== asked) return
     const failed = results.find((item) => !item.result.data)
     setMeasured(
@@ -325,6 +333,12 @@ export function useLocalSetup(props: {
       result: result.data?.model,
       error: result.data ? undefined : refusalText(result.error),
     })
+    // What the server says now replaces a size typed before the model was loaded.
+    if (result.data?.model?.context)
+      setState(
+        "sizes",
+        produce((sizes) => delete sizes[item.model]),
+      )
   }
   const checkAll = async () => {
     for (const index of state.checks.map((_, at) => at)) await check(index)
@@ -423,6 +437,11 @@ export function useLocalSetup(props: {
     next,
     back,
   }
+}
+
+// Whether the engine answered with a refusal of its own, which names its reason.
+function hasCode(error: unknown) {
+  return typeof (error as { data?: { code?: unknown } } | undefined)?.data?.code === "string"
 }
 
 function refusalText(error: unknown) {

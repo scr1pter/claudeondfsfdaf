@@ -178,6 +178,7 @@ function open(
   models: LocalServer["models"],
   check?: string,
   need?: (input: Asked) => { error?: unknown; data?: Record<string, unknown> } | undefined,
+  checked?: number,
 ) {
   const asked: Asked[] = []
   const saved: unknown[] = []
@@ -212,7 +213,9 @@ function open(
         return { data: { ...data, ...answer?.data } }
       },
       check: async (input: { model: string }) => ({
-        data: { model: { model: input.model.split("/")[1], result: check, requests: 1, checked_at: 0 } },
+        data: {
+          model: { model: input.model.split("/")[1], result: check, requests: 1, checked_at: 0, context: checked },
+        },
       }),
       update: async (input: unknown) => {
         changes.push(input)
@@ -460,6 +463,33 @@ test("the examples' label shows only when there is an example under it", async (
   expect(
     await render({ name: "qwen", serve: ["Ollama"], quantization: "Q4", memory_gb: 6, licence: "Apache" }),
   ).toContain(label)
+})
+
+test("a context a later check finds replaces the size typed before it", async () => {
+  const setup = open([{ id: "test-model", tools: true }], "works", undefined, 32_768)
+  await setup.add()
+  await setup.next("Roles")
+  type(setup.root.querySelector<HTMLInputElement>('input[aria-label="Context size of test-model (tokens)"]')!, "131072")
+  await setup.next("Check")
+  setup.button("local-check-models")!.click()
+  await settle(() => setup.root.textContent!.includes("Works with"))
+  await setup.next("Web access")
+  await setup.next("Turn on")
+  await settle(() => enable(setup).disabled === false)
+  enable(setup).click()
+  await settle(() => setup.root.querySelector('[data-component="local-setup-done"]') !== null)
+  expect(JSON.stringify(setup.saved.at(-1))).not.toContain("131072")
+})
+
+test("a last repository that is not there any more is measured without it", async () => {
+  const setup = open([{ id: "test-model", context: 32_768, tools: true }], undefined, (input) =>
+    input.directory ? { error: { name: "UnknownError", data: { message: "Unexpected server error." } } } : undefined,
+  )
+  await setup.add()
+  await setup.next("Roles")
+  await setup.last()
+  await settle(() => enable(setup).disabled === false)
+  expect(setup.asked.at(-1)!.directory).toBeUndefined()
 })
 
 test("a hosted current model with no context size does not count as a connected model", async () => {
