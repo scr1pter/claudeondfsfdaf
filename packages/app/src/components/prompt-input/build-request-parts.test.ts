@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Hands } from "@vectordevai/schema/hands"
 import { selectionFromLines, type SelectedLineRange } from "@/context/file/types"
 import type { Prompt } from "@/context/prompt"
+import { parseCommentNote } from "@/utils/comment-note"
 import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 
 describe("buildRequestParts", () => {
@@ -722,6 +723,9 @@ describe("buildRequestParts", () => {
       "The user made the following comment regarding lines 2 through 4 of src/a.ts as it was before the change, on the side of the diff that shows removed lines; what is attached is the file as it is now and can differ: Why?",
     ])
     expect(old.files).toEqual(["file:///repo/src/a.ts?start=2&end=4"])
+    // The transcript reads the file's name back from the note when the message came without its metadata.
+    expect(parseCommentNote(old.note[0])).toMatchObject({ path: "src/a.ts", comment: "Why?" })
+    expect(parseCommentNote(plain)).toMatchObject({ path: "src/a.ts", comment: "Why?" })
   })
 
   test("adds instructions after the build without changing the ids already shown", () => {
