@@ -31,6 +31,11 @@ export function scanSecretContent(content: string, file: string): SecretFinding[
   return matches(content).map((item) => ({ file, line: item.line, kind: item.kind }))
 }
 
+// The keys themselves, to look each of them up elsewhere. Never for a message or a log.
+export function secretsIn(content: string) {
+  return [...new Map(matches(content).map((item) => [item.fingerprint, { kind: item.kind, text: item.text }])).values()]
+}
+
 export async function scanChangedSecrets(sourcePath: string, isolatedPath: string, files: string[]) {
   const findings = (
     await Promise.all(
@@ -148,6 +153,7 @@ function matches(content: string) {
         .map((match) => ({
           kind,
           line: index + 1,
+          text: match[0],
           fingerprint: createHash("sha256").update(`${kind}:${match[0]}`).digest("hex"),
         })),
     )

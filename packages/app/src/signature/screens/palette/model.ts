@@ -73,7 +73,15 @@ export function commandRows(slash: readonly SlashRow[], options: readonly Comman
     const option = byID.get(row.type === "custom" ? (entry?.twin ?? "") : row.id)
     if (row.type === "custom" && !(row.group === "plan" && option))
       return [
-        { kind: "command", id: row.id, title: `/${row.trigger}`, detail: row.description, glyph: row.glyph, trigger: row.trigger, slash: row },
+        {
+          kind: "command",
+          id: row.id,
+          title: `/${row.trigger}`,
+          detail: row.description,
+          glyph: row.glyph,
+          trigger: row.trigger,
+          slash: row,
+        },
       ]
     if (!option) return []
     return [
@@ -153,7 +161,7 @@ export function findArtifacts(items: readonly PaletteArtifact[], query: string):
     .map((item) => ({ kind: "artifact", id: `artifact:${item.id}`, title: item.title, artifact: item }))
 }
 
-/** Settings pages by name or subject, then the sections inside them, each with the way to it. */
+/** Settings pages by name or subject, then the sections and rows inside them, each with the way to it. */
 export function findSettings(
   rows: readonly SettingsRow[],
   pages: readonly SettingsPageDefinition[],
@@ -182,20 +190,27 @@ export function findSettings(
   const sections = pages.flatMap((page) => {
     const row = rows.find((item) => item.id === page.id)
     if (!row) return []
-    return page.search
-      // A section named as its page is that page, which may be listed already.
-      .filter((entry) => t(entry.section) !== t(page.label) || !found.some((item) => item.id === `setting:${page.id}`))
-      .filter((entry) => words.every((word) => [t(entry.section), ...entry.keywords].some((item) => hasWord(item, word))))
-      .map(
-        (entry): SettingRow => ({
-          kind: "setting",
-          id: `setting:${page.id}:${entry.section}`,
-          title: t(entry.section),
-          crumb: `${root} › ${t(page.label)}`,
-          glyph: page.glyph,
-          rest: settingsRest(page.id, entry.section),
-        }),
-      )
+    return (
+      page.search
+        // A section named as its page is that page, which may be listed already.
+        .filter(
+          (entry) =>
+            entry.row || t(entry.section) !== t(page.label) || !found.some((item) => item.id === `setting:${page.id}`),
+        )
+        .filter((entry) =>
+          words.every((word) => [t(entry.row ?? entry.section), ...entry.keywords].some((item) => hasWord(item, word))),
+        )
+        .map(
+          (entry): SettingRow => ({
+            kind: "setting",
+            id: `setting:${page.id}:${entry.row ?? entry.section}`,
+            title: t(entry.row ?? entry.section),
+            crumb: [root, t(page.label), ...(entry.row ? [t(entry.section)] : [])].join(" › "),
+            glyph: page.glyph,
+            rest: settingsRest(page.id, entry.section),
+          }),
+        )
+    )
   })
   return [...found, ...sections]
 }

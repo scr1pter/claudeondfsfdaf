@@ -9,6 +9,7 @@ import { ServerScope } from "@/utils/server-scope"
 let createChildStoreManager: typeof import("./child-store").createChildStoreManager
 const querySingles: Array<() => { queryKey?: unknown[]; enabled?: boolean }> = []
 let providerFailed = false
+let providerStale = false
 const persist: typeof import("@/utils/persist").persisted = (_target, store) => [
   store[0],
   store[1],
@@ -61,7 +62,10 @@ beforeAll(async () => {
         },
         get isSuccess() {
           if (options().queryKey?.[1] === "path") return false
-          return !(providerFailed && options().queryKey?.[1] === "providers")
+          return !((providerFailed || providerStale) && options().queryKey?.[1] === "providers")
+        },
+        get dataUpdatedAt() {
+          return providerFailed ? 0 : 1
         },
         get data() {
           if (options().queryKey?.[1] === "path") throw new Error("pending path data read")
@@ -256,8 +260,14 @@ describe("createChildStoreManager", () => {
       expect(store.provider_ready).toBe(true)
       expect(store.provider_loaded).toBe(false)
       expect(store.provider.all.size).toBe(0)
+
+      // Read once, and then not again: the list is still there to choose from.
+      providerFailed = false
+      providerStale = true
+      expect(store.provider_loaded).toBe(true)
     } finally {
       providerFailed = false
+      providerStale = false
       dispose()
     }
   })

@@ -47,10 +47,10 @@ export function SignatureCommandDock(props: {
       ?.closest('[data-component="session-composer-region"]')
       ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
   // The dock's first button takes the focus when the dock appears, so the keyboard can answer at once (FRAME 7.1.2).
-  // Someone with a draft in a field, or inside a dialog or a menu, keeps their place.
+  // Someone with a draft in a field, or inside a dialog, a menu or the Help drawer, keeps their place.
   onMount(() => {
     const active = document.activeElement
-    if (active?.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return
+    if (active?.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-vxs-help]')) return
     if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return
     if (active instanceof HTMLElement && active.isContentEditable && active.textContent?.trim()) return
     root?.querySelector("button")?.focus({ preventScroll: true })

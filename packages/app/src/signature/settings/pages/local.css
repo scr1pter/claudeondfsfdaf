@@ -896,3 +896,10 @@ html[data-shell="signature"] .vxs-local-setup [data-component="vxs-button"].vxs-
     transition: none;
   }
 }
+
+html[data-shell="signature"] .vxs-local-setup [data-part="size"] {
+  display: flex;
+  margin-top: 8px;
+  flex-direction: column;
+  gap: 4px;
+}

@@ -474,12 +474,17 @@ describe("High contrast mode in the Signature shell", () => {
 
   test("without it, the count beside a pane in the Panels menu reads on a row under the pointer", async () => {
     const css = await Bun.file(path.join(SOURCE, "signature/session/panel-host.css")).text()
-    const rule = /\[data-vxs-panels-menu\][^{}]*\[data-slot="count"\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? ""
-    const token = /(?:^|[;\s])color:\s*var\((--[\w-]+)\)/.exec(rule)?.[1]
-    const fill = /(?:^|[;\s])background:\s*([^;]+);/.exec(rule)?.[1]
-    const row = hex(over(read("--vxs-row-hover"), read("--vxs-menu")))
-    // The count stands on a fill of its own, over the row.
-    expect(contrast(read(token ?? ""), fill ? hex(over(fill, row)) : row)).toBeGreaterThanOrEqual(4.5)
+    const rule = (selector: string) =>
+      new RegExp(`${selector}[^{}]*\\[data-slot="count"\\]\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ""
+    const value = (block: string, name: string) => new RegExp(`(?:^|;)\\s*${name}:\\s*([^;]+)`).exec(block)?.[1] ?? ""
+    const color = (block: string) => read(/^var\((--[\w-]+)\)$/.exec(value(block, "color"))?.[1] ?? "")
+    const plain = rule(`data-kind="panes"\\], \\[data-vxs-panels-menu\\]\\)`)
+    const pointed = rule(`\\[data-vxs-panels-menu\\]\\s*\\[data-vxs="menu-item"\\]\\[data-highlighted\\]`)
+    // The count stands on a ground of its own, over the row's.
+    const ground = (row: string) => hex(over(value(plain, "background"), row))
+    const menu = read("--vxs-menu")
+    expect(contrast(color(plain), ground(menu))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(color(pointed), ground(hex(over(read("--vxs-row-hover"), menu))))).toBeGreaterThanOrEqual(4.5)
   })
 
   test("turned off, it leaves the boards' colours as they are", () => {
