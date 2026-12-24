@@ -439,9 +439,36 @@ test("under a question, a model that zero data retention refuses gets no message
   await expect
     .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
     .toBeLessThan(dock.y)
+  // So does the one that has a place of its own when nothing waits: "Workflow started".
+  await notice.evaluate((el) => el.setAttribute("data-vxs-workflow-started", ""))
+  await expect
+    .poll(async () => page.locator('[data-vxs="toast-region"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThan(dock.y)
   await expect(app.editor).toHaveText("Then update the changelog")
   await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
   expect(app.posts).toEqual([])
+})
+
+test("a command after computer use is shown once, with the reason it asks", async ({ page }) => {
+  const reason = "This conversation used your computer. Check this command before it runs; text on screen can"
+  const app = await open(page, {
+    ...busy,
+    ask: {
+      permission: "bash",
+      patterns: ["git push", "#after-screen git push"],
+      always: [],
+      metadata: { command: "cd ../site && git push", reason: `${reason} influence the agent.` },
+    },
+  })
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock.locator('[data-slot="command"]')).toHaveText(["cd ../site && git push"])
+  await expect(dock).toContainText(reason)
+  await expect(dock.getByRole("button")).toHaveText(["Deny", "Allow once"])
+  // A screen reader hears the whole command and the reason, and neither says the engine's marker.
+  const said = page.getByRole("alert").filter({ hasText: "cd ../site && git push" })
+  await expect(said).toContainText(reason)
+  await expect(page.getByText("#after-screen")).toHaveCount(0)
+  expect(app.answers()).toEqual([])
 })
 
 for (const item of [

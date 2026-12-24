@@ -65,6 +65,10 @@ export function TaskCardView(props: {
   const waiting = () => props.card.agents.find((agent) => agent.status === "waiting" && agent.sessionID)
   const failure = () =>
     props.card.status === "failed" ? props.card.agents.find((agent) => agent.status === "failed")?.error : undefined
+  /** For its first minute, a helper that was resumed says so in place of its time. */
+  const resumed = () =>
+    props.card.live &&
+    props.card.agents.some((agent) => props.tasks.now() - (agent.interrupted?.resumedAt ?? 0) < 60_000)
   const mixed = () => new Set(props.card.agents.map((agent) => agent.status)).size > 1
   const stop = async () => {
     if (stopping()) return
@@ -144,7 +148,9 @@ export function TaskCardView(props: {
           )}
         </Show>
         <Dot />
-        <time>{duration(elapsedMs(props.card, props.tasks.now()))}</time>
+        <Show when={!resumed()} fallback={<span data-part="note">{t("vxs.tasks.resumed")}</span>}>
+          <time>{duration(elapsedMs(props.card, props.tasks.now()))}</time>
+        </Show>
         <Show when={props.finished && failure()}>
           {(note) => (
             <>

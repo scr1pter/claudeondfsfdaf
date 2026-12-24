@@ -18,6 +18,7 @@ import { useGlobal, type ServerCtx } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useNotification } from "@/context/notification"
 import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
+import { shownPatterns } from "@/pages/session/composer/terminal-permission-scope"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
@@ -288,7 +289,7 @@ export function useServerHosts(input: {
       !!data.question[session.id]?.length
     const row = (session: Session, held: Held): TreeSession => {
       const ask = data.permission[session.id]?.[0]
-      const command = ask?.permission === "bash" ? ask.patterns?.[0] : undefined
+      const command = ask?.permission === "bash" && ask.patterns ? shownPatterns(ask)[0] : undefined
       const unseen = marks.unseen(session.id)
       const failure = unseen.find((item) => item.type === "error")
       const message = failure?.type === "error" ? failure.error?.data : undefined
