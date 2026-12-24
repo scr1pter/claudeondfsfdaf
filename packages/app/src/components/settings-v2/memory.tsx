@@ -1,5 +1,14 @@
-import type { MemoryImportResult, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
-import { For, Index, Show, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import type { MemoryImportResult, MemoryList, MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
+import {
+  For,
+  Index,
+  Show,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  type ResourceFetcherInfo,
+} from "solid-js"
 import { useNavigate } from "@solidjs/router"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { Switch } from "@vectordevai/ui/v2/switch-v2"
@@ -123,12 +132,17 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       if (!current) return false
       return { client: current, scope: scope(), filter: filter(), query: search(), version: version() }
     },
-    (input, info) =>
+    (input, info: ResourceFetcherInfo<(MemoryList & { view: string }) | undefined>) =>
       input.client.memory
         .list({ scope: input.scope, filter: input.filter, ...(input.query ? { query: input.query } : {}) })
         .then((result) => {
           setUnread(!result.data)
-          return listedAfter(result, info.value)
+          // Rows of another scope, filter or search do not stay under this one when it cannot be read.
+          const view = [input.scope, input.filter, input.query].join(" ")
+          return listedAfter(
+            { data: result.data && { ...result.data, view }, response: result.response },
+            info.value?.view === view ? info.value : undefined,
+          )
         }),
   )
   // What Vector put in use on its own, in this repository and about the user, newest first.
@@ -138,11 +152,13 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       if (!current) return false
       return { client: current, version: version() }
     },
-    (input, info) => input.client.memory.list({ filter: "learned" }).then((result) => listedAfter(result, info.value)),
+    (input, info: ResourceFetcherInfo<MemoryList | undefined>) =>
+      input.client.memory.list({ filter: "learned" }).then((result) => listedAfter(result, info.value)),
   )
   const [settings, { mutate: setSettings }] = createResource(
     () => client() ?? false,
-    (current, info) => current.memory.settings.get().then((result) => listedAfter(result, info.value)),
+    (current, info: ResourceFetcherInfo<MemorySettings | undefined>) =>
+      current.memory.settings.get().then((result) => listedAfter(result, info.value)),
   )
 
   const refresh = () => setVersion((value) => value + 1)
@@ -1101,10 +1117,10 @@ function AboutYou(props: {
       if (!current) return false
       return { client: current, version: version() }
     },
-    (input, info) =>
+    (input, info: ResourceFetcherInfo<{ entries: readonly MemoryEntryView[]; status: number; failed: boolean }>) =>
       input.client.memory
         .list({ scope: "personal", filter: "all" }, { throwOnError: false })
-        .then((result): { entries: readonly MemoryEntryView[]; status: number; failed: boolean } => ({
+        .then((result) => ({
           entries: listedAfter({ data: result.data?.entries, response: result.response }, info.value?.entries) ?? [],
           status: result.response?.status ?? 0,
           failed: result.error !== undefined || !result.data,
