@@ -116,6 +116,7 @@ import {
   isInternalProjectPath,
   isManagedAgentWorkspacePath,
   isUsableProjectPath,
+  resolveRouteServer,
   ServerConnection,
   useServer,
   validatedRouteProjectPath,
@@ -1251,7 +1252,26 @@ export default function NewLayout(props: ParentProps) {
         routeAgentScope()?.parentSession ||
         returnSessionID()
       : undefined
-  const coveredDirectory = () => (returnSessionID() && serverSync().session.get(returnSessionID()!)?.directory) || ""
+  // A draft can be for another server than the one in use.
+  const draftServer = () => {
+    const draftID = activeDraftID()
+    return tabs.store.flatMap((tab) => (tab.type === "draft" && tab.draftID === draftID ? [tab.server] : []))[0]
+  }
+  /** The server of the task that is open or covered: its address or its draft names it, and an agent's is this one's. */
+  const taskServer = () => {
+    if (coveredWorkspace() || parallelWorkspaceIDFromPath(location.pathname)) return agentEngine().key
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const routed = decode64(/^\/server\/([^/?#]+)/.exec(path)?.[1])
+    return routed ? ServerConnection.Key.make(routed) : draftServer()
+  }
+  /** What is known about that server's sessions and repositories, when it is not the open one. */
+  const taskServerSync = () => {
+    const key = taskServer()
+    const connection = key && key !== server.key ? resolveRouteServer(server.list, key) : undefined
+    return connection && global.ensureServerCtx(connection).sync
+  }
+  const coveredDirectory = () =>
+    (returnSessionID() && (taskServerSync() ?? serverSync()).session.get(returnSessionID()!)?.directory) || ""
   // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
   // recent one instead, because Settings binds and changes what it names. Undefined when it is not known.
   const taskRepository = () => {
@@ -1275,7 +1295,9 @@ export default function NewLayout(props: ParentProps) {
       parallelRecords().find((record) => record.isolatedPath === directory) ??
       Object.values(workspacePlaces()).find((place) => place.isolatedPath === directory)
     if (record) return record.sourcePath
-    const project = layout.projects.list().find((project) => project.sandboxes?.includes(directory))
+    // The same path can be a different repository on another server.
+    const projects = taskServerSync()?.data.project ?? layout.projects.list()
+    const project = projects.find((project) => project.sandboxes?.includes(directory))
     if (project) return project.worktree
     return isInternalProjectPath(directory) ? undefined : directory
   }
@@ -1296,12 +1318,7 @@ export default function NewLayout(props: ParentProps) {
     signature() && server.scope(key) === ServerScope.local
       ? (window as unknown as { api?: { pathExists?: (path: string) => Promise<boolean> } }).api?.pathExists
       : undefined
-  // A draft can be for another server than the one in use.
-  const draftServer = () => {
-    const draftID = activeDraftID()
-    return tabs.store.flatMap((tab) => (tab.type === "draft" && tab.draftID === draftID ? [tab.server] : []))[0]
-  }
-  const presentRepository = createPresentFolder(taskRepository, () => folderCheck(draftServer()))
+  const presentRepository = createPresentFolder(taskRepository, () => folderCheck(taskServer()))
   const presentLastRepository = createPresentFolder(server.projects.last, () => folderCheck())
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
   const placeRepository = () => presentRepository() ?? (taskOpen() ? undefined : presentLastRepository())
@@ -5108,6 +5125,7 @@ export default function NewLayout(props: ParentProps) {
     review: reviewCallbacks,
     repository: presentRepository,
     taskOpen,
+    taskServer,
     lastRepository: presentLastRepository,
     sessionDirectory: taskDirectory,
     sessionDirectoryState: taskDirectoryState,

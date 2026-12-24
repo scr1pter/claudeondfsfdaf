@@ -2,6 +2,7 @@
 // controller (it polls workspaces and runs, owns the drawers and dialogs); the frame only reads and calls. NewLayout
 // is mounted once per window, so the bridge is one module-level value: provideShellBridge() in NewLayout,
 // useShellBridge() anywhere (sidebar, header, places, overlays, commands).
+import type { ServerConnection } from "@/context/server"
 import { createSignal, onCleanup, type Accessor, type ComponentProps } from "solid-js"
 import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { WorkspaceNavigationItem } from "@/components/workspace-navigation"
@@ -165,6 +166,8 @@ export type ShellBridge = {
   repository: Accessor<string | undefined>
   /** Whether a session, a draft or an agent workspace is open, or covered by the place on screen. */
   taskOpen: Accessor<boolean>
+  /** The server that session or draft is on; undefined when none is open, or for the window's own. */
+  taskServer: Accessor<ServerConnection.Key | undefined>
   /** The repository the person worked in last, whatever is open now; undefined once its folder is gone. */
   lastRepository: Accessor<string | undefined>
   /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
@@ -296,6 +299,7 @@ const empty: ShellBridge = {
   review: { onReview: async () => undefined },
   repository: () => undefined,
   taskOpen: () => false,
+  taskServer: () => undefined,
   lastRepository: () => undefined,
   sessionDirectory: () => undefined,
   sessionDirectoryState: () => "known",

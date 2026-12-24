@@ -1,6 +1,7 @@
 // What a page file may import besides the parts. Page files load at start, so this file must not import the shell or
 // the navigation, which load when Settings opens.
 import type { Accessor } from "solid-js"
+import { resolveRouteServer, useServer } from "@/context/server"
 import { useFrameContext } from "../frame/frame-context"
 
 /**
@@ -9,7 +10,13 @@ import { useFrameContext } from "../frame/frame-context"
  */
 export function useSettingsRepository() {
   const bridge = useFrameContext().bridge
-  return () => bridge.repository() ?? (bridge.taskOpen() ? undefined : bridge.lastRepository())
+  const server = useServer()
+  return () => {
+    const key = bridge.taskServer()
+    // The task's server was removed while Settings is open: the same path on another one is another folder.
+    if (key && !resolveRouteServer(server.list, key)) return undefined
+    return bridge.repository() ?? (bridge.taskOpen() ? undefined : bridge.lastRepository())
+  }
 }
 
 /**
