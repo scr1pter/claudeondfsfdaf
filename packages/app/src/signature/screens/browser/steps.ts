@@ -61,6 +61,7 @@ const PAST: Record<string, VxsKey> = {
 const PRESENT: Record<string, VxsKey> = {
   open_url: "vxs.browser.step.opening",
   open_tab: "vxs.browser.step.opening",
+  resize: "vxs.browser.step.resizing",
   click: "vxs.browser.step.clicking",
   type: "vxs.browser.step.typing",
 }
@@ -121,6 +122,9 @@ function elementName(part: ToolPart, before: readonly ToolPart[]) {
   if (looked?.state.status === "completed") return refNames(looked.state.output).get(ref) ?? ""
   return field(part.state.input, "selector")
 }
+
+/** The chat and the work line write an element's name plain; only the list of steps has it in quotes. */
+export const plain = (target: string) => target.replace(/^“(.*)”$/s, "$1")
 
 const clip = (text: string) => (text.length > 60 ? `${text.slice(0, 59)}…` : text)
 

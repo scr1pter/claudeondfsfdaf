@@ -23,6 +23,9 @@ import EverywherePage from "../../src/signature/settings/pages/everywhere"
 import "../../src/signature/settings/settings.css"
 import "../../src/index.css"
 
+// Vite injects the launch veil into every page, and only the app's own layout lifts it.
+document.getElementById("vector-launch")?.remove()
+
 const params = new URLSearchParams(location.search)
 const saved = "everywhere-fixture"
 const read = (): EverywherePreferenceWire.Snapshot =>

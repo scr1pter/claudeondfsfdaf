@@ -602,6 +602,8 @@ function InlineEdit(props: { view: CodeEditorView }) {
         aria-label={language.t("vxs.editor.inline")}
         onSubmit={(event) => {
           event.preventDefault()
+          // The pressed button is disabled while the edit runs, which would drop the focus.
+          event.currentTarget.querySelector("input")?.focus()
           inline().run()
         }}
       >
@@ -609,14 +611,14 @@ function InlineEdit(props: { view: CodeEditorView }) {
           ref={(field) => queueMicrotask(() => field.focus())}
           aria-label={language.t("vxs.editor.inline")}
           value={inline().text}
-          disabled={inline().running}
+          readOnly={inline().running}
           placeholder={language.t(selected() ? "vxs.editor.inlineSelection" : "vxs.editor.inlineFile")}
           onInput={(event) => inline().type(event.currentTarget.value)}
           onKeyDown={(event) => {
             event.stopPropagation()
-            if (event.key !== "Escape") return
+            if (event.key !== "Escape" || event.isComposing) return
             event.preventDefault()
-            inline().hide()
+            inline().escape()
           }}
         />
         <button
