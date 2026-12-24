@@ -579,6 +579,23 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .run()
       .pipe(Effect.orDie)
 
+  // Something the user's own MEMORY.md or RULES.md said is gone from it: a conversation that is open drops its snapshot
+  // of the file (BrainRevocation), as it does when an entry is forgotten. A repository's file is the agent's to edit
+  // too, and its text stays until the snapshot is taken again.
+  const takenBack = Effect.fnUntraced(function* (source: Mirror) {
+    if (source.repository === PERSONAL)
+      yield* db
+        .insert(BrainStateTable)
+        .values({ repository_id: PERSONAL, revocation_revision: 1 })
+        .onConflictDoUpdate({
+          target: BrainStateTable.repository_id,
+          set: { revocation_revision: sql`${BrainStateTable.revocation_revision} + 1` },
+        })
+        .run()
+        .pipe(Effect.orDie)
+    yield* BrainDatabase.scrub(db)
+  })
+
   const event = (
     row: Pick<Row, "id" | "repository_id">,
     action: string,
@@ -636,6 +653,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
           }),
         )
         .pipe(Effect.orDie)
+      yield* takenBack(source)
       return yield* bump(source.repository)
     }
     const mtime = Math.round(stat.mtimeMs)
@@ -758,6 +776,8 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
         }),
       )
       .pipe(Effect.orDie)
+    // A line the person took out of the file is gone from Vector's copy of it as well.
+    if (rows.filter((row) => existing.has(row.id)).length < existing.size) yield* takenBack(source)
     yield* bump(source.repository)
   })
 
