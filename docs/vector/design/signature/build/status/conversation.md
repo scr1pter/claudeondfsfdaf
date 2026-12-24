@@ -44,7 +44,7 @@ Boards and app side by side, narrow column: `conversation.jpg`.
 
 ## Tests
 
-`e2e/signature/conversation.spec.ts` (24 tests: each part, and first paint at 600, 900, 1300 and widths 407, 557, 707), `rows.test.ts`, `projection.test.ts`, `session-reviews-model.test.ts`, `message-part.test.ts`. With the "stands at the bottom" rule taken out, the six height tests fail.
+`e2e/signature/conversation.spec.ts` (25 tests: each part, and first paint at 600, 900, 1300 and widths 407, 557, 707), `rows.test.ts`, `projection.test.ts`, `session-reviews-model.test.ts`, `message-part.test.ts`. With the "stands at the bottom" rule taken out, the six height tests fail.
 
 ## Review
 

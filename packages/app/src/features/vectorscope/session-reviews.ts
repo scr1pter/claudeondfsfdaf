@@ -146,6 +146,7 @@ async function readFacts(
       if (!fact) return
       if (run.status === "running") {
         asked.running.add(run.runID)
+        asked.since.delete(run.runID)
         // Its agents are sessions of their own under the run; one that works is listed as busy.
         const [children, status] = await Promise.all([
           from.sdk.client.session.children({ sessionID: run.runID, directory: from.directory }, { signal: deadline() }),

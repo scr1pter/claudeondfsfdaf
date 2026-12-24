@@ -246,6 +246,22 @@ test("a review that is only starting appears, and one that ended is drawn again 
   await expect(review(page)).toHaveText(/1 finding/, { timeout: 10_000 })
 })
 
+test("a long review outlives one answer that says nothing", async ({ page }) => {
+  const run: SampleReview = { id: "ses_scope_run", startedAt: Date.now() - 60_000, status: "unknown" }
+  const state = { run }
+  await page.clock.install()
+  await open(page, conversation({ header: true }), true, () => routeReviews(page, WARN_ID, () => [state.run]))
+  await expect(card(page, "Edited 2 files")).toBeVisible()
+  state.run = { ...run, status: "running" }
+  await expect(review(page)).toContainText("Specialist · Review", { timeout: 10_000 })
+  await page.clock.fastForward(6 * 60_000)
+  await expect(review(page)).toHaveCount(1)
+  state.run = { ...run, status: "unknown" }
+  await expect(review(page)).toHaveCount(0, { timeout: 10_000 })
+  state.run = { ...run, status: "completed", findings: ["One"] }
+  await expect(review(page)).toHaveText(/1 finding/, { timeout: 10_000 })
+})
+
 test("a review is not shown running for ever when the engine stops answering", async ({ page }) => {
   const runs: SampleReview[] = [
     { id: "ses_scope_done", startedAt: minutes(5), status: "completed", findings: ["One"] },
