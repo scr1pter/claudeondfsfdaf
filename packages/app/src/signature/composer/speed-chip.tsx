@@ -20,6 +20,8 @@ export function SpeedChip(props: {
   quiet: boolean
   /** Normal shows only its dot (row step 4 and up). */
   dot: boolean
+  /** Its name can end in an ellipsis (a tight row), so the title says it whole. */
+  cut: boolean
 }) {
   const language = useLanguage()
   const label = () => language.t("vxs.composer.speed.aria", { label: props.speed.meta().label })
@@ -36,7 +38,7 @@ export function SpeedChip(props: {
         data-cc={props.quiet ? "" : undefined}
         data-dot={dotOnly() ? "" : undefined}
         aria-label={label()}
-        title={dotOnly() ? label() : undefined}
+        title={dotOnly() || props.cut ? label() : undefined}
       >
         <span data-slot="dot" aria-hidden="true" style={{ "--vxs-chip-dot": props.speed.meta().dot }} />
         <Show when={!dotOnly()}>

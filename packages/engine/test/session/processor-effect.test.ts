@@ -24,7 +24,7 @@ import { SessionSummary } from "../../src/session/summary"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { provideTmpdirInstance, provideTmpdirServer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
-import { raw, reply, TestLLMServer } from "../lib/llm-server"
+import { httpError, raw, reply, TestLLMServer } from "../lib/llm-server"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -34,10 +34,11 @@ import { LLMEvent, Usage } from "@vectordevai/llm"
 import { Snapshot } from "../../src/snapshot"
 import { Permission } from "../../src/permission"
 
+const summarized: Parameters<SessionSummary.Interface["summarize"]>[0][] = []
 const summary = Layer.succeed(
   SessionSummary.Service,
   SessionSummary.Service.of({
-    summarize: () => Effect.void,
+    summarize: (input) => Effect.sync(() => void summarized.push(input)),
     diff: () => Effect.succeed([]),
     computeDiff: () => Effect.succeed([]),
   }),
@@ -289,6 +290,23 @@ const stalledSnapshot = () => {
     }),
   )
 }
+// A step whose tools changed a file: its opening snapshot is "before", the next one "after".
+const changedSnapshot = () => {
+  let calls = 0
+  return Layer.succeed(
+    Snapshot.Service,
+    Snapshot.Service.of({
+      init: () => Effect.void,
+      cleanup: () => Effect.void,
+      track: () => Effect.sync(() => (++calls === 1 ? "before" : "after")),
+      patch: (hash) => Effect.succeed({ hash, files: ["/repo/a.ts"] }),
+      restore: () => Effect.void,
+      revert: () => Effect.void,
+      diff: () => Effect.succeed(""),
+      diffFull: () => Effect.succeed([]),
+    }),
+  )
+}
 const billedLLM = Layer.succeed(
   LLM.Service,
   LLM.Service.of({
@@ -328,6 +346,9 @@ const unfinishedLLM = Layer.succeed(
         )
       }),
   }),
+)
+const itStopped = testEffect(
+  LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM], [Snapshot.node, changedSnapshot()]]),
 )
 const itUnfinished = testEffect(LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM]]))
 // A Vector Codium step that settles, reporting an OpenRouter charge that would price any other unpriced model, or one
@@ -1498,6 +1519,52 @@ itFragmentFailure.live("session.processor effect tests retain partial legacy par
   ),
 )
 
+itStopped.live("session.processor effect tests count what a stopped step changed", () =>
+  provideTmpdirInstance(
+    (dir) =>
+      Effect.gen(function* () {
+        const { processors, session, provider } = yield* boot()
+        const chat = yield* session.create({})
+        const parent = yield* user(chat.id, "stop")
+        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+        const model = yield* provider.getModel(ref.providerID, ref.modelID)
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+        const run = yield* handle
+          .process({
+            user: {
+              id: parent.id,
+              sessionID: chat.id,
+              role: "user",
+              time: parent.time,
+              agent: parent.agent,
+              model: ref,
+            },
+            sessionID: chat.id,
+            model,
+            agent: agent(),
+            system: [],
+            messages: [{ role: "user", content: "stop" }],
+            tools: {},
+          })
+          .pipe(Effect.forkChild)
+        yield* waitFor(
+          session.messages({ sessionID: chat.id }).pipe(
+            Effect.map((messages) =>
+              messages.find((message) => message.info.id === msg.id)?.parts.find((part) => part.type === "text"),
+            ),
+            Effect.orDie,
+          ),
+          "the step never began",
+        )
+        yield* Fiber.interrupt(run)
+        expect(summarized.filter((item) => item.sessionID === chat.id)).toEqual([
+          { sessionID: chat.id, messageID: parent.id, to: "after" },
+        ])
+      }),
+    { trusted: true, config: cfg },
+  ),
+)
+
 itStalledSnapshot.live(
   "session.processor effect tests keep a billed step's cost when cancelled during its snapshot",
   () =>
@@ -2040,6 +2107,7 @@ const admissionTurn = Effect.fn("test.admissionTurn")(function* (
   const handle = yield* processors.create({ assistantMessage: msg, sessionID, model })
   return {
     handle,
+    model,
     run: handle.process({
       user: {
         id: parent.id,
@@ -2241,6 +2309,42 @@ it.live("unsettled accounting: cancellation while queued before transport create
   ),
 )
 
+it.live("a turn that waits for a model server says so, and no longer once it is served", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { session } = yield* boot()
+        const slots = yield* ModelSlots.Service
+        const status = yield* SessionStatus.Service
+        const origin = new URL(llm.url).origin
+        const chat = yield* session.create({})
+        const turn = yield* admissionTurn(dir, chat.id)
+        yield* llm.text("served")
+        const release = yield* Effect.promise(() => slots.acquire({ origin, permits: 1, priority: "user" }))
+        const fiber = yield* turn.run.pipe(Effect.forkChild)
+        yield* waitFor(
+          Effect.sync(() => (slots.queue(origin).waiting === 1 ? true : undefined)),
+          "request never entered the local model queue",
+        )
+        // A wait that ends at once is never told.
+        expect(yield* status.get(chat.id)).toEqual({ type: "busy" })
+        const waiting = yield* waitFor(
+          status.get(chat.id).pipe(Effect.map((item) => (item.type === "busy" ? item.waiting : undefined))),
+          "the wait was never told",
+        )
+        expect(waiting).toEqual({ model: turn.model.name })
+        release()
+        yield* waitFor(
+          status.get(chat.id).pipe(Effect.map((item) => (item.type === "busy" && item.waiting ? undefined : true))),
+          "the wait never ended",
+        )
+        yield* Fiber.join(fiber)
+        expect(yield* llm.calls).toBe(1)
+      }),
+    { trusted: true, config: accountingCfg },
+  ),
+)
+
 it.live("unsettled accounting: rejected HTTP does not invent a charge or streamed step", () =>
   provideTmpdirServer(
     ({ dir, llm }) =>
@@ -2348,6 +2452,40 @@ it.live("session admission that is not decided yet is asked again, and sends not
         expect(order).toEqual(["admit", "admit", "settle"])
         expect(yield* llm.calls).toBe(1)
         expect(turn.handle.message.error).toBeUndefined()
+      }),
+    { trusted: true, config: (url) => providerCfg(url) },
+  ),
+)
+
+it.live("session admission hears of a retry pause when it starts, after the failed attempt is settled", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { session } = yield* boot()
+        yield* llm.push(httpError(503, { error: "temporary" }, { "retry-after": "20" }))
+        const chat = yield* session.create({})
+        const turn = yield* admissionTurn(dir, chat.id)
+        const paused = yield* Deferred.make<void>()
+        const order: string[] = []
+        const fiber = yield* turn.run.pipe(
+          Effect.provideService(SessionAdmission.Current, {
+            sessionID: chat.id,
+            admit: () => {
+              order.push("admit")
+              return { settle: () => order.push("settle") }
+            },
+            retrying: () => {
+              order.push("retrying")
+              Deferred.doneUnsafe(paused, Exit.void)
+            },
+          }),
+          Effect.forkChild,
+        )
+        yield* Deferred.await(paused).pipe(Effect.timeout("10 seconds"))
+        expect(order).toEqual(["admit", "settle", "retrying"])
+        yield* Fiber.interrupt(fiber)
+        expect(order).toEqual(["admit", "settle", "retrying"])
+        expect(yield* llm.calls).toBe(1)
       }),
     { trusted: true, config: (url) => providerCfg(url) },
   ),

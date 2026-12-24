@@ -51,7 +51,8 @@ test("the board's conversation: every part where it happened, in the board's wor
   await expect(transcript(page).locator('[data-kind="tool-error-card"]')).toContainText("File not found")
   await expect(card(page, "Edited 2 files")).toContainText("+125−18")
   await expect(card(page, "Edited 1 file")).toContainText("+9−2")
-  await expect(card(page, "Edited 1 file").getByRole("button", { name: "Rewind" })).toHaveCount(0)
+  // One file is its row alone; its Rewind and Review come with the pointer (chat-controls.spec.ts).
+  await expect(card(page, "Edited 1 file").locator("header")).toHaveCount(0)
   await expect(review(page)).toHaveAttribute("title", "Vectorscope review · Ready to review · 1 finding")
   await expect(transcript(page).getByRole("note")).toHaveText("Vectorscope re-checked · no open findings")
   // Top to bottom: first card, review, its fix, the re-check.

@@ -34,7 +34,7 @@
 </p>
 <input id="lead" aria-label="Find a row" aria-controls="rows" />
 <div id="rows"><button id="r0" tabindex="-1">Led alive</button><button id="r1" tabindex="-1">Led dead</button></div>
-<p><button onclick="this.remove(); show('gone')">Leaves</button> <button onclick="show('stays')">Stays</button></p>
+<p><button onclick="this.remove(); show('gone')">Leaves</button> <button onclick="show('stays')">Stays</button> <button onclick="this.remove(); show('late'); setTimeout(() => at('lead').focus(), 1800)">Late home</button></p>
 <input id="filter" aria-label="Mute filter" /><span id="f0">Filtered</span>
 <button id="finder">Finder</button>
 <div id="out"></div>
