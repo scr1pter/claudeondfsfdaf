@@ -2,10 +2,9 @@
 // picker, the worktree, a prompt another surface hands over) and passes it in; here are the parts only this screen
 // has: the chips under the composer, what a message still needs before it goes out, the first run's card and the
 // offline notice.
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
-import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { PromptInput, type PromptInputControls } from "@/components/prompt-input"
 import type { PromptProject, PromptProjectController } from "@/components/prompt-project-selector"
@@ -181,27 +180,6 @@ export function SignatureNewSessionPage(props: {
     setChosen(false)
     if (JSON.stringify(untrack(() => prompt.current())) === kept.words) props.onAutoSubmit(true)
   })
-
-  // A dialog opened from here gives the keyboard back to what opened it, or to the composer when that is gone. It is
-  // opened without a trigger, so nothing else does (packages/ui/src/context/dialog.tsx).
-  const focus = { last: undefined as HTMLElement | undefined }
-  makeEventListener(document, "focusin", (event) => {
-    if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
-    focus.last = event.target
-  })
-  createEffect(
-    on(
-      () => !!dialog.active,
-      (open, before) => {
-        if (open || !before) return
-        setTimeout(() => {
-          if (document.activeElement !== document.body) return
-          if (focus.last?.isConnected) return focus.last.focus({ preventScroll: true })
-          props.onDone()
-        }, 0)
-      },
-    ),
-  )
 
   const connect = async () => {
     const directory = sdk().directory

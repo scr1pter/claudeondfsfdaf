@@ -171,7 +171,7 @@ html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"]
 }
 
 html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] [data-slot="count"] {
-  color: var(--vxs-text-3);
+  color: var(--vxs-text-2);
 }
 
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {

@@ -199,7 +199,7 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data
   font-variant-numeric: tabular-nums;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="track"] {
-  stroke: var(--vxs-hairline-strong);
+  stroke: var(--vxs-track);
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"] [data-part="arc"] {
   stroke: var(--vxs-accent);

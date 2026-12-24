@@ -3,6 +3,7 @@
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { accountChip, onCodiumChange, type VectorAccountStatus } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
@@ -26,7 +27,6 @@ export type AccountRow =
       founding: boolean
       initial: string
       photo?: string
-      email?: string
       usage?: AccountUsage
     }
 
@@ -36,24 +36,26 @@ export function accountRow(input: {
   bridge: boolean
   status: VectorAccountStatus
   codium?: ModelPlanStatus.Status
+  /** What the row reads for an account without a name. The row is always on screen, so it never shows the address. */
+  unnamed: string
 }): AccountRow {
   if (!input.bridge) return { kind: "workspace" }
-  const chip = accountChip(input.status, input.codium)
-  if (!input.status.authenticated || !chip.label)
+  if (!input.status.authenticated)
     return {
       kind: "signed-out",
       pending: input.status.pending,
       ...(input.status.error && !input.status.pending ? { error: input.status.error } : {}),
     }
+  const chip = accountChip(input.status, input.codium)
+  const name = input.status.name?.trim() && !chip.label.includes("@") ? chip.label : input.unnamed
   return {
     kind: "account",
-    name: chip.label,
+    name,
     plan: chip.plan,
     subscribed: subscribed(chip.plan),
     founding: chip.founding !== undefined,
-    initial: chip.initial.toUpperCase(),
+    initial: name.charAt(0).toUpperCase(),
     photo: chip.photo,
-    email: input.status.email,
     ...(chip.plan && input.codium?.plan
       ? {
           usage: {
@@ -76,6 +78,7 @@ export function accountWords(row: { name: string; plan?: string; founding: boole
 
 export function useAccountRow() {
   const platform = usePlatform()
+  const language = useLanguage()
   const [status, setStatus] = createSignal<VectorAccountStatus>({ authenticated: false, pending: false })
   const [codium, setCodium] = createSignal<ModelPlanStatus.Status>()
 
@@ -131,7 +134,12 @@ export function useAccountRow() {
         founding: sample.founding === true,
         initial: sample.name.charAt(0).toUpperCase(),
       }
-    return accountRow({ bridge: Boolean(platform.vectorAccount), status: status(), codium: codium() })
+    return accountRow({
+      bridge: Boolean(platform.vectorAccount),
+      status: status(),
+      codium: codium(),
+      unnamed: language.t("vxs.sidebar.account.unnamed"),
+    })
   })
   return { row, codium, refresh: () => refresh.run() }
 }
