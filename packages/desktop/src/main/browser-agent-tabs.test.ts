@@ -878,6 +878,17 @@ describe("tabs", () => {
     expect(login.stops).toBe(2)
     held.land()
     await second
+    // Its page is there already and only a picture still loads: that is the user's page now, and stays whole.
+    const third = run({ contextId, command: "openUrl", url: "http://localhost:3000/shown" })
+    await Bun.sleep(5)
+    login.commit("http://localhost:3000/shown")
+    await run({ contextId, command: "setShared", shared: false }, event)
+    expect(login.stops).toBe(2)
+    login.loading = false
+    login.emit("did-stop-loading")
+    held.land()
+    await third
+    await run({ contextId, command: "setShared", shared: true }, event)
     const mine = run({ contextId, command: "openUrl", url: "http://localhost:3000/mine" }, event)
     await Bun.sleep(5)
     await run({ contextId, command: "setShared", shared: false }, event)
@@ -912,8 +923,18 @@ describe("tabs", () => {
     expect(list.tabs).toMatchObject([{ id: "tab_2", active: false }])
     expect(window.children.has(login)).toBe(false)
     expect(await run({ contextId, command: "openTab", url: "http://localhost:3000/next" })).toMatchObject({ ok: true })
+    // One that closes itself is told of too, though no page is in front to tell of.
+    agent.setActivityTargets(() => [window as never])
+    window.sent.length = 0
+    latest().webContents.close()
+    expect(window.sent.filter((item) => item.channel === "browser-agent-activity").at(-1)?.payload).toMatchObject({
+      contextId,
+      tabs: 1,
+    })
+    agent.setActivityTargets(() => [])
+    expect(await run({ contextId, command: "openTab", url: "http://localhost:3000/again" })).toMatchObject({ ok: true })
     // The user's own closing shows the tab before it, as in any browser.
-    await run({ contextId, command: "closeTab", tabId: "tab_4" }, event)
+    await run({ contextId, command: "closeTab", tabId: "tab_5" }, event)
     expect((await run({ contextId, command: "listTabs" }, event)).activeTab).toBe("tab_2")
     await run({ contextId, command: "closeBrowser" }, event)
   })
@@ -1007,6 +1028,15 @@ describe("tabs", () => {
     form.focused = true
     await cover()
     expect(focused.count).toBe(1)
+    // Another page came in front meanwhile: it is not the one they were typing in.
+    form.focused = true
+    agent.setWindowVisible(window as never, false)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/other" })
+    const other = latest().webContents
+    other.focus = () => void focused.count++
+    agent.setWindowVisible(window as never, true)
+    expect(focused.count).toBe(1)
+    await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
     form.focused = true
     window.focused = false
     await cover()

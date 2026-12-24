@@ -32,7 +32,10 @@ export function BrowserRunView(props: { browser: BrowserController }) {
   const [drag, setDrag] = createSignal({ dx: 0, dy: 0 })
   const bounds = createMemo(() => {
     const around = page()
-    return around ? cardBounds(around, runCard(key), drag()) : undefined
+    // Above a toast, as the page is: the card is drawn over it too.
+    return around
+      ? cardBounds({ ...around, height: around.height - props.browser.cutBy() }, runCard(key), drag())
+      : undefined
   })
   const drop = (dx: number, dy: number) => {
     setRunCard(key, { corner: dropCorner(runCard(key).corner, dx, dy) })

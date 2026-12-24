@@ -598,6 +598,16 @@ function Address(props: { browser: BrowserController }) {
   const parts = () => addressParts(url())
   const value = () => draft() ?? url()
 
+  // An address kept for the user after Vector could not be stopped goes when another page comes, unless they are at it.
+  createEffect(
+    on(
+      url,
+      () => {
+        if (document.activeElement !== field) setDraft(undefined)
+      },
+      { defer: true },
+    ),
+  )
   // A blank tab opens ready to type into, unless the user is typing somewhere else.
   const ready = () => {
     const active = document.activeElement

@@ -86,7 +86,7 @@ export type BrowserTab = {
   private?: boolean
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
   gestureAt?: number
-  /** The page it is loading, or loaded last, was opened by a command of Vector's or in answer to one. */
+  /** A command of Vector's asked for the page that is on its way here, and not there yet. */
   vectorsLoad?: boolean
 }
 
@@ -117,8 +117,8 @@ export type BrowserContext = {
   intent: NavigationIntent
   /** Ends the agent's command that runs here: it stops at its next step, and the user's own clicks count again. */
   endTurn?: () => void
-  /** The page had the keyboard when a dialog, a menu or a toast hid it. */
-  refocus?: boolean
+  /** The tab whose page had the keyboard when a dialog, a menu or a toast hid it. */
+  refocus?: string
   /** The user has the page this context's panel shows: they took it over, or Vector handed it to them. */
   held?: boolean
   /** The user entered an address before its page had a place in the panel, at this time: it gets the keyboard there. */
@@ -357,7 +357,7 @@ export function setWindowVisible(
     const tab = activeTab(context)
     if (context.hostWindow !== window || !tab || tab.window !== window || tab.view.webContents.isDestroyed()) continue
     if (!visible && tab.view.getVisible()) {
-      context.refocus = tab.view.webContents.isFocused()
+      context.refocus = tab.view.webContents.isFocused() ? tab.id : undefined
       tab.view.setVisible(false)
       context.covered = true
     }
@@ -365,8 +365,8 @@ export function setWindowVisible(
       tab.view.setVisible(true)
       context.covered = false
       // Hiding a view takes the keyboard from it. The user who was typing in the page goes on there.
-      if (context.refocus && window.isFocused()) tab.view.webContents.focus()
-      context.refocus = false
+      if (context.refocus === tab.id && window.isFocused()) tab.view.webContents.focus()
+      context.refocus = undefined
     }
   }
 }
@@ -679,6 +679,8 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     if (details.isMainFrame) guardNavigation(details, details.url)
   })
   contents.on("did-navigate", () => {
+    // Its page is there now: what still loads is part of what the user sees.
+    tab.vectorsLoad = false
     tab.consoleLogs = []
     tab.pageErrors = []
     tab.networkErrors = []
@@ -1003,6 +1005,8 @@ function removeTab(context: BrowserContext, tab: BrowserTab) {
   }
   place(context)
   emitPageEvent(context)
+  // With no page in front there is none to tell of, but the panel still has to hear that this one went.
+  if (!activeTab(context) && context.tabs.length > 0) emitActivity(context)
 }
 
 /**
@@ -1078,7 +1082,7 @@ function detachView(event: IpcMainInvokeEvent | undefined) {
 function letGo(context: BrowserContext) {
   context.hostWindow = undefined
   context.held = false
-  context.refocus = false
+  context.refocus = undefined
   context.focusAt = undefined
   context.covered = false
   place(context)

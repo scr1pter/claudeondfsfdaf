@@ -142,9 +142,9 @@ export function createBrowserController(input: {
   const blank = () => state.blank || open().length === 0
   const front = createMemo(() => (blank() ? undefined : (open().find((tab) => tab.active) ?? open()[0])))
   /** The tab Vector acts on is always the desktop's front one. */
-  const agentTab = createMemo(() => open().find((tab) => tab.active) ?? open()[0])
+  const agentTab = createMemo(() => open().find((tab) => tab.active))
   /** The page on screen, which has no address yet while a new tab loads: what the Private switch is for. */
-  const shown = createMemo(() => state.tabs.find((tab) => tab.active) ?? agentTab())
+  const shown = createMemo(() => state.tabs.find((tab) => tab.active))
 
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
@@ -239,7 +239,7 @@ export function createBrowserController(input: {
     const known = state.tabs.find((tab) => tab.active)
     // Only private pages are left, and the desktop puts none of them in front by itself: a blank tab is, till one is
     // picked.
-    if (known && report.tabs.length > 0 && !report.tabs.some((tab) => tab.active)) setState("blank", true)
+    if (report.tabs.length > 0 && !report.tabs.some((tab) => tab.active)) setState("blank", true)
     setTabs(
       report.tabs.map((tab) =>
         tab.active &&
@@ -642,6 +642,21 @@ export function createBrowserController(input: {
   const history = async (command: "goBack" | "goForward" | "reload") => {
     if (await mine()) await quiet({ command })
   }
+  const pick = async (tab: BrowserAgentTab) => {
+    if (tab.active) return setState("blank", false)
+    if (!(await mine())) return
+    // With none in front the panel stays blank till the desktop has put this one there: it would find none again.
+    if (!agentTab()) await quiet({ command: "switchTab", tabId: tab.id })
+    const there = !!state.tabs.find((item) => item.id === tab.id)?.active
+    setState("blank", false)
+    if (!there) await quiet({ command: "switchTab", tabId: tab.id })
+  }
+  // The page behind the blank tab, or the first one when the desktop has none in front.
+  const leaveBlank = () => {
+    const first = open()[0]
+    if (first && !shown()) return void pick(first)
+    setState("blank", false)
+  }
   let opener: Element | null = null
 
   const servers = createDevServers({
@@ -681,13 +696,8 @@ export function createBrowserController(input: {
     newTab: () => {
       if (open().length > 0) setState("blank", true)
     },
-    closeBlank: () => setState("blank", false),
-    pick: async (tab: BrowserAgentTab) => {
-      if (tab.active) return setState("blank", false)
-      if (!(await mine())) return
-      setState("blank", false)
-      await quiet({ command: "switchTab", tabId: tab.id })
-    },
+    closeBlank: leaveBlank,
+    pick,
     closeTab: (tab: BrowserAgentTab) => {
       if (phase() === "driving" && tab === agentTab()) return
       void quiet({ command: "closeTab", tabId: tab.id })
@@ -717,7 +727,7 @@ export function createBrowserController(input: {
     giveBack: () => void giveBack(),
     /** The page is changing hands, so it cannot be given back yet. */
     giving: () => giving() || taking(),
-    showAgentTab: () => setState("blank", false),
+    showAgentTab: leaveBlank,
     stop,
     // Steps
     steps,
@@ -742,6 +752,7 @@ export function createBrowserController(input: {
     cover,
     /** Ends the page this far above its place's lower edge, for a toast to stand there. */
     cut: (by: number) => setState("cut", by),
+    cutBy: () => state.cut,
     /** A menu or the screenshots stand over the page. A toast does not count: Esc still stops the run under one. */
     menuOver: () => Object.entries(state.covers).some(([what, on]) => on && what !== "toast"),
     /** Something of the app stands over the page. */

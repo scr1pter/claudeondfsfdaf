@@ -179,9 +179,14 @@ test("when only a private page is left, a blank tab is in front until the user p
   await agent(page, { command: "closeTab", tabId: "tab_10" })
   await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
   await expect.poll(async () => (await view(page)).shown).toBe(false)
-  await browser(page)
-    .getByRole("tab", { name: /Codium/ })
-    .click()
+  // The panel opened anew says the same, and closing the blank tab shows the private page.
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(browser(page)).toHaveCount(0)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+  await browser(page).getByRole("button", { name: "Close New tab" }).click()
   await expect.poll(async () => (await sent(page, "switchTab")).at(-1)).toMatchObject({ tabId: "tab_1" })
   await expect.poll(async () => (await view(page)).shown).toBe(true)
   await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
@@ -205,6 +210,12 @@ test("an address keeps when Vector cannot be stopped, and the next try asks agai
   expect(await sent(page, "openUrl")).toEqual([])
   await field.press("Enter")
   await expect.poll(() => posts(/\/abort$/).length).toBe(2)
+  // The user goes on in the chat: what is kept for them goes when another page comes.
+  await page.locator('[data-component="prompt-input"]').first().click()
+  await expect(field).toHaveValue("http://localhost:4321/mine", { timeout: 8_000 })
+  await expect(field).not.toBeFocused()
+  await agent(page, { command: "openUrl", url: "http://localhost:4321/moved" })
+  await expect(field).toHaveValue("http://localhost:4321/moved")
 })
 
 test("Review in the full view gives the keyboard to the chat card", async ({ page }) => {
@@ -987,6 +998,18 @@ const clear = async (page: Page) => {
   return native.shown && !over
 }
 
+// Whether the chat card ends above the toast; undefined with a card and no toast.
+const clearCard = async (page: Page) => {
+  const card = (await sent(page, "card")).at(-1)?.bounds
+  if (!card) return false
+  const toast = await page
+    .locator('[data-vxs="toast"]')
+    .first()
+    .boundingBox({ timeout: 100 })
+    .catch(() => undefined)
+  return toast ? card.y + card.height <= toast.y : undefined
+}
+
 test("the page of the full view gives way to a toast, and Esc still stops the run under it", async ({ page }) => {
   await installDoorFixtures(page, { toast: true })
   const { posts } = await open(page, { browser: "driving" })
@@ -1029,6 +1052,16 @@ test("the page gives way to a toast that was there before the page moved under i
   await expect.poll(() => clear(page)).toBe(true)
   await page.setViewportSize({ width: 1520, height: 900 })
   await expect.poll(async () => (await view(page)).height).toBe(whole)
+})
+
+test("the chat card stands above a toast, as the page ends above it", async ({ page }) => {
+  await installDoorFixtures(page, { toast: true })
+  await open(page, { browser: "driving", chatCard: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect.poll(() => clearCard(page)).toBe(undefined)
+  await showToast(page)
+  await expect.poll(() => clearCard(page)).toBe(true)
+  await page.locator('[data-vxs="toast"]').getByRole("button", { name: "Close" }).click()
 })
 
 test("a step is not read out; who has the page is", async ({ page }) => {
