@@ -546,7 +546,7 @@ function Hands(props: { computer: Computer.ComputerPlatform }) {
                           spellcheck={false}
                           value={store.query}
                           ref={(element: HTMLInputElement) => queueMicrotask(() => element.focus())}
-                          onInput={(event) => page.search(event.currentTarget.value, true)}
+                          onInput={(event) => page.search(event.currentTarget.value)}
                         />
                         <VxsButton kind="ghost" onClick={page.closeSearch}>
                           {t("computer.action.cancel")}
