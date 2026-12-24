@@ -239,6 +239,7 @@ type Line = { readonly text: string; readonly exact: boolean; readonly recalled?
 type Stroke = { readonly text: string } | { readonly key: Key }
 
 const EMPTY: Line = { text: "", exact: true }
+const UNKNOWN: Line = { text: "", exact: false }
 
 // What the tool knows about each terminal. Kept outside the tool: a settings reload builds it again while the
 // terminals run on, and a forgotten half-typed line or shell hook would be asked about as if it were not there.
@@ -522,13 +523,18 @@ export const TerminalTool = Tool.define<
       const shell = reader === "shell" ? info.command : Shell.acceptable((yield* config.get()).shell)
       const from = yield* locked(info.id)(
         Effect.gen(function* () {
-          const continuation = Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
+          // In Manual, a program the shell runs now counts as the one that reads.
+          const manual = ctx.manual ? yield* ctx.manual() : false
+          const program =
+            reader === "program" ||
+            (manual && process.platform !== "win32" && !PtyProcess.prompting(info.pid, Shell.name(info.command)))
+          const continuation = program ? undefined : Shell.ps(shell) ? "`" : Shell.name(shell) === "cmd" ? "^" : "\\"
           let line = pending.get(info.id) ?? EMPTY
           const typed = submit(line, strokes, continuation)
-          const scans = yield* Effect.forEach(typed.lines, (line) =>
+          const lines = manual ? inManual(line, strokes, continuation) : typed.lines
+          const scans = yield* Effect.forEach(lines, (line) =>
             Effect.gen(function* () {
-              if (reader === "program")
-                return yield* permission.ask(ctx, { command: line.text, cwd: info.cwd, shell, unread: true })
+              if (program) return yield* permission.ask(ctx, { command: line.text, cwd: info.cwd, shell, unread: true })
               // A hook set now, or before, runs commands at the next prompt that no line says.
               const hooked = tainted.has(info.id) || HOOKS.test(line.text)
               if (HOOKS.test(line.text)) tainted.add(info.id)
@@ -560,7 +566,8 @@ export const TerminalTool = Tool.define<
             yield* pty.write(info.id, data)
             // Retain only the prefix actually written if a later admission refuses the remaining strokes.
             line = writes.length === 1 ? typed.line : submit(line, strokes.slice(index, index + 1), continuation).line
-            pending.set(info.id, line)
+            // What a program took is not on the shell's line, unless it ended before it read all of it.
+            pending.set(info.id, manual && program && line !== EMPTY ? UNKNOWN : line)
           }
           return from
         }),
@@ -817,7 +824,7 @@ export const TerminalTool = Tool.define<
 // known not to run it: the second key of bash's ctrl-x ctrl-e or ctrl-x e, or an editor's ZZ, runs it with no Enter.
 // So a run of strokes that reaches an unknown line asks for that line as it stands, and a clear of an unknown line asks
 // for the line it may have run instead of clearing it.
-function submit(line: Line, strokes: readonly Stroke[], continuation: string) {
+function submit(line: Line, strokes: readonly Stroke[], continuation?: string) {
   const typed = strokes.reduce(
     (state, stroke) => {
       const next = press(state.line, stroke, continuation)
@@ -832,16 +839,37 @@ function submit(line: Line, strokes: readonly Stroke[], continuation: string) {
   return { lines: typed.blind ? [...typed.lines, typed.line] : typed.lines, line: typed.line }
 }
 
+// The lines a run of strokes asks for in Manual, where a program may act on a key with no Enter: an editor, a yes-or-no
+// prompt. A program that reads them (no `continuation`: it is no shell) is asked about once, with all of them. At the
+// shell's prompt the lines they submit ask, and then what follows the last of them, which the program that line starts
+// may read. On Windows, where Vector cannot see who reads, so does what no Enter follows. ctrl-c only stops a program.
+function inManual(line: Line, strokes: readonly Stroke[], continuation?: string) {
+  const last = strokes.findLastIndex((stroke) => "key" in stroke && stroke.key === "enter")
+  const from = continuation === undefined ? 0 : last === -1 && process.platform !== "win32" ? strokes.length : last + 1
+  const rest = strokes.slice(from).filter((stroke) => "text" in stroke || stroke.key !== "ctrl-c")
+  const text = rest
+    .map((stroke) => ("text" in stroke ? stroke.text : stroke.key === "enter" ? "\n" : `[${stroke.key}]`))
+    .join("")
+  return [
+    ...submit(line, strokes.slice(0, from), continuation).lines,
+    ...(rest.length > 0 ? [{ text: text.trim() ? text : "[enter]", exact: false }] : []),
+  ]
+}
+
 // What one stroke does to the pending line, and whether it hands the line over to run. Printable text appends,
 // backspace drops a character, ctrl-c and ctrl-u clear the line, a key that may recall text marks it recalled, and any
 // other key leaves it unknown. Enter after an unescaped continuation character (bash's `\`, PowerShell's backtick, cmd's
 // `^`) does not run anything yet: the shell reads the next line as more of the same command, so the scan reads them
-// together.
-function press(line: Line, stroke: Stroke, continuation: string): { line: Line; runs?: boolean } {
+// together. A program has none: every Enter hands its line over.
+function press(line: Line, stroke: Stroke, continuation?: string): { line: Line; runs?: boolean } {
   if ("text" in stroke) return { line: { ...line, text: line.text + stroke.text } }
   if (stroke.key === "space") return { line: { ...line, text: line.text + " " } }
-  if (stroke.key === "enter" && continued(line.text, continuation))
+  if (stroke.key === "enter" && continuation && continued(line.text, continuation)) {
+    // In a comment the shell reads no continuation, and runs the line. Whether one stands here depends on the shell, so
+    // a line that may hold one asks as it stands, and the next, which may be more of it, is unknown.
+    if ((continuation === "^" ? /\brem\b|:/i : /#/).test(line.text)) return { line: UNKNOWN, runs: true }
     return { line: { ...line, text: line.text.slice(0, -1) } }
+  }
   if (stroke.key === "enter") return { line: EMPTY, runs: true }
   // bash's operate-and-get-next and zsh's accept-line-and-down-history run the line as Enter does, then recall the
   // history line after it: none after a line typed new.

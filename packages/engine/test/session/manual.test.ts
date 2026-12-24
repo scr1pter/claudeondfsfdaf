@@ -213,6 +213,86 @@ describe("a conversation in Manual", () => {
     60_000,
   )
 
+  // A program like an editor: it changes a file on a key, with no Enter.
+  const KEYS = `process.stdin.setRawMode(true)
+process.stdin.on("data", (data) => String(data).includes("Z") && require("fs").writeFileSync("kept.txt", "gone"))
+console.log("ready")`
+  const RUN = `${process.execPath} keys.js`
+
+  for (const [name, steps, expected] of [
+    // The shell reads no continuation in a comment, and neither does a program that is not a shell.
+    ["a line that ends in a comment with a backslash", [{ text: "touch f #\\", enter: true }], [["bash", "touch f"]]],
+    [
+      "the line after one that ends in a comment with a backslash",
+      [
+        { text: "true #\\", enter: true },
+        { text: "touch f", enter: true },
+      ],
+      [
+        ["bash", "true"],
+        ["bash", "touch f", "#unread touch f"],
+      ],
+    ],
+    [
+      "keys a program started in the shell acts on without Enter",
+      [{ text: RUN, enter: true }, { text: "Z" }],
+      [
+        ["bash", RUN],
+        ["bash", "Z", "#unread Z"],
+      ],
+    ],
+    [
+      "keys sent along with the line that starts the program",
+      [{ text: `${RUN}\nZ` }],
+      [
+        ["bash", RUN],
+        ["bash", "Z", "#unread Z"],
+      ],
+    ],
+    [
+      "keys for a program that took the shell's place",
+      [{ text: `exec ${RUN}`, enter: true }, { text: "Z" }],
+      [
+        ["bash", `exec ${RUN}`],
+        ["bash", "Z", "#unread Z"],
+      ],
+    ],
+  ] as const)
+    it.instance(
+      `asks before ${name} in a terminal`,
+      () =>
+        Effect.gen(function* () {
+          const { directory, llm } = yield* project()
+          const sessions = yield* Session.Service
+          yield* Effect.promise(() => Bun.write(path.join(directory, "keys.js"), KEYS))
+          const before = yield* tree(directory)
+          const chat = yield* conversation("manual")
+          yield* llm.tool("terminal", { action: "open" })
+          yield* llm.text("open")
+          yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), reject)
+          const id = /pty_\w+/.exec(JSON.stringify(tools(yield* sessions.messages({ sessionID: chat.id }))))?.[0]
+          const seen = yield* Effect.forEach(steps, (step, index) =>
+            Effect.gen(function* () {
+              yield* llm.tool("terminal", { action: "type", id, ...step })
+              if (index < steps.length - 1) {
+                yield* llm.tool("terminal", { action: "wait", id, quiet: 1500 })
+                yield* llm.text("done")
+              }
+              // The last question of the last step is the one refused.
+              const { questions } = yield* asked(say(chat.id, "Type it", { size: "standard" }), (question) =>
+                asks([question])[0].join() === expected[expected.length - 1].join() ? reject() : once(),
+              )
+              return asks(questions)
+            }),
+          )
+          expect(seen.flat()).toEqual(expected.map((item) => [...item]))
+          yield* Effect.sleep("500 millis")
+          expect(yield* tree(directory)).toBe(before)
+        }),
+      { git: true },
+      60_000,
+    )
+
   it.instance(
     "remembers Always allow: a command's pattern, and every edit, for the repository",
     () =>
