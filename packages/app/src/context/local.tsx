@@ -21,7 +21,6 @@ import {
   cycleModelVariant,
   getConfiguredAgentVariant,
   modelSelectionState,
-  normalizeModelVariant,
   resolveModelVariant,
   visibleModelVariants,
 } from "./model-variant"
@@ -441,16 +440,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         configured,
         selected,
         current() {
-          const resolved = resolveModelVariant({
+          const model = current()
+          return resolveModelVariant({
             variants: this.list(),
             selected: this.selected(),
             configured: this.configured(),
+            saved: model && models.variant.get({ providerID: model.provider.id, modelID: model.id }),
           })
-          if (resolved) return resolved
-          const model = current()
-          if (!model) return
-          const saved = models.variant.get({ providerID: model.provider.id, modelID: model.id })
-          return normalizeModelVariant(saved, this.list())
         },
         list() {
           const item = current()
@@ -527,7 +523,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           setSaved("session", session, {
             agent: msg.agent,
             model,
-            variant: model?.variant ?? null,
+            // A message sent on Codium Auto does not say which effort was chosen; any other one without had Default.
+            variant: model?.variant ?? (msg.selected ? undefined : null),
           })
         },
       },
