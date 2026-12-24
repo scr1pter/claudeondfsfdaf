@@ -996,7 +996,14 @@ const layer = Layer.effect(
       let error: Error | undefined
       const taskAbort = new AbortController()
       const refused = input.planning
-        ? yield* PlanGuard.refusal({ kind: input.planning, tool: TaskTool.id, args: taskArgs, sessions, instance: ctx })
+        ? yield* PlanGuard.refusal({
+            kind: input.planning,
+            tool: TaskTool.id,
+            args: taskArgs,
+            sessions,
+            instance: ctx,
+            shell: Shell.acceptable((yield* config.get()).shell),
+          })
         : undefined
       const execute: typeof taskTool.execute = refused
         ? () => Effect.die(new Error(refused))
@@ -4606,12 +4613,13 @@ const layer = Layer.effect(
       const place = yield* instruction.place()
       // What the request touches seeds recall over code links: the files of the last messages and the working tree's
       // changes, read once for the request. Not while planning: git runs the filters a repository names for that.
-      const changed = input.screenedRequest || input.planning
-        ? []
-        : yield* git.status(place.root).pipe(
-            Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
-            Effect.catchCause(() => Effect.succeed([] as string[])),
-          )
+      const changed =
+        input.screenedRequest || input.planning
+          ? []
+          : yield* git.status(place.root).pipe(
+              Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
+              Effect.catchCause(() => Effect.succeed([] as string[])),
+            )
       const result = yield* knowledge.recall(place, {
         query,
         files: SessionMemory.files(message),
@@ -5052,18 +5060,15 @@ const layer = Layer.effect(
       if (requested && (agent.name !== "plan" || userAgent !== "plan"))
         return yield* refusePlan(input.sessionID, "This command runs on another agent. Leave Plan mode to use it.")
 
-      const prepared = prepareCommandTemplate(
-        yield* Effect.promise(async () => cmd.template),
-        input.arguments,
-        Shell.acceptable((yield* config.get()).shell),
-      )
+      const shell = Shell.acceptable((yield* config.get()).shell)
+      const prepared = prepareCommandTemplate(yield* Effect.promise(async () => cmd.template), input.arguments, shell)
       // A command from the user's own config (global, or a project they trusted) runs its snippets when they invoke
       // it, without a prompt; only an explicit deny stops one. Snippets from an MCP prompt or a skill came from
       // elsewhere and are asked for like any other shell command.
       const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
       const instance = yield* InstanceState.context
       const changes = planning
-        ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance)).find(Boolean)
+        ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance, shell)).find(Boolean)
         : undefined
       if (changes) return yield* refusePlan(input.sessionID, `/${input.command} was not sent. ${changes}`)
       const merged = Permission.merge(agent.permission, currentSession.permission ?? [])

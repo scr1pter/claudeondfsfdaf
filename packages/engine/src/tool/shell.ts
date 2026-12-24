@@ -2345,6 +2345,8 @@ export const ShellTool = Tool.define(
                     command: params.command,
                     cwd,
                     env,
+                    shell,
+                    folders: instanceCtx,
                   })
                 : { command: params.command, env }
               if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))

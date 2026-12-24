@@ -138,10 +138,12 @@ export const refusal = Effect.fnUntraced(function* (input: {
   args: unknown
   sessions: Pick<Session.Interface, "get">
   instance: InstanceContext
+  /** The shell the shell tool runs commands in. */
+  shell: string
 }) {
   const args = isRecord(input.args) ? input.args : {}
   if (!allows(input.kind, input.tool)) return `Planning only reads, so ${input.tool} is not available. Nothing was run.`
-  if (input.tool === "bash") return PlanShell.refusal(args, input.instance)
+  if (input.tool === "bash") return PlanShell.refusal(args, input.instance, input.shell)
   if (input.tool === "browser")
     return BROWSER.has(String(args.action))
       ? undefined
