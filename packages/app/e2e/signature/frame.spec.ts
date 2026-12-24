@@ -176,3 +176,28 @@ test("flag on: an Escape held down closes a dialog and leaves Settings open", as
   await page.keyboard.press("Escape")
   await expect(page).not.toHaveURL(/\/place\/settings/)
 })
+
+for (const system of [false, true])
+  test(`flag on: every focus ring is wider with ${system ? "the system's contrast" : "High contrast"}`, async ({
+    page,
+  }) => {
+    if (system) await page.emulateMedia({ contrast: "more" })
+    await open(page, { on: true })
+    await page.goto("/place/settings/accessibility")
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const toggle = page.getByRole("switch").first()
+    await expect(toggle).toBeVisible()
+    if (!system) await page.evaluate(() => (document.documentElement.dataset.vectorHighContrast = "true"))
+    const ring = () =>
+      page.evaluate(() => {
+        const style = getComputedStyle(document.activeElement!)
+        return `${style.outlineStyle} ${style.outlineWidth}`
+      })
+    const seen = new Set<string>()
+    await page.locator('[data-vxs-settings="content"]').focus()
+    for (const _ of Array(12)) {
+      await page.keyboard.press("Tab")
+      seen.add(await ring())
+    }
+    expect([...seen].filter((item) => !item.startsWith("none"))).toEqual(["solid 3px"])
+  })
