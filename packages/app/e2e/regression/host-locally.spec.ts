@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
-import { openLauncher } from "../utils/app"
+import { instructAgent, openLauncher } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 // Host locally: the launcher for coding agents installed on this computer. The desktop bridge is a fake that reports
@@ -214,9 +214,13 @@ async function setup(page: Page, options: SetupOptions = {}) {
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { api: { recorded: () => Recorded } }).api.recorded().calls)
 
+// The new launcher lists the agents itself; an agent's Options open this dialog, with its commands, notes and terminal.
 async function openHost(page: Page) {
   await page.locator("[data-vector-host-locally-tile]").click()
-  const host = page.getByRole("dialog", { name: "Coding agents" })
+  const host = page.getByRole("dialog", { name: "Coding agents", exact: true })
+  const options = page.getByRole("button", { name: "Options for Claude Code", exact: true })
+  await expect(host.or(options)).toBeVisible()
+  if (await options.isVisible()) await options.click()
   await expect(host).toBeVisible()
   return host
 }
@@ -224,9 +228,15 @@ async function openHost(page: Page) {
 test("Host locally lists every coding agent with its badge and its status on this computer", async ({ page }) => {
   const fixture = await setup(page)
   // The agent launcher has one tile for every coding agent, which counts the ones that can start.
-  await expect(fixture.launcher.locator("[data-vector-host-locally-tile]")).toHaveAccessibleName(
-    "Host locally: 2 of 15 ready to start",
-  )
+  await expect(
+    fixture.launcher
+      .getByRole("button", { name: "Host locally: 2 of 15 ready to start", exact: true })
+      .or(
+        fixture.launcher
+          .getByRole("radio", { name: /^Host locally/ })
+          .and(fixture.launcher.getByTitle("2 of 15 ready to start", { exact: true })),
+      ),
+  ).toBeVisible()
   if (shots) await fixture.launcher.screenshot({ path: `${shots}/launcher-tiles.png` })
   const host = await openHost(page)
   const rows = host.locator('[data-slot="host-row"]')
@@ -294,6 +304,63 @@ test("a row that is still being checked says so", async ({ page }) => {
   await expect(
     host.locator('[data-slot="host-row"][data-agent-id="claude-code"] [data-component="agent-status"]'),
   ).toHaveText("Checking")
+})
+
+// The new launcher's own list, on its second page. What an agent needs (commands, notes, terminal) stays in the dialog
+// the tests around this one open from it.
+test.describe("the new launcher's list", () => {
+  test.use({ design: "new" })
+
+  test("it names every coding agent with its status on this computer", async ({ page }) => {
+    const fixture = await setup(page)
+    await fixture.launcher.locator("[data-vector-host-locally-tile]").click()
+    const rows = fixture.launcher.locator("[data-vxs-host]")
+    await expect(rows).toHaveCount(15)
+    await expect(fixture.launcher.getByText("Coding agents on this computer", { exact: true })).toBeVisible()
+    await expect(fixture.launcher.locator('[data-vxs-host="antigravity"]')).toHaveCount(0)
+
+    // Names as their vendors write them, each with its status.
+    const agent = (name: string) => fixture.launcher.getByRole("radio", { name, exact: true })
+    await expect(agent("Claude Code, Ready · your installed command line")).toBeVisible()
+    await expect(agent("Cursor CLI, Sign in needed · opens in Vector’s terminal")).toBeVisible()
+    await expect(agent("Codex, Not installed")).toBeVisible()
+    await expect(agent("Kilo CLI, Not installed")).toBeVisible()
+    await expect(agent("Kimi Code, Installed · opens in Vector’s terminal")).toBeVisible()
+    // Detected by no fake: never shown as missing.
+    await expect(agent("Junie, Unknown")).toBeVisible()
+    await expect(agent("goose, Unknown")).toBeVisible()
+    // One neutral icon for every agent: no vendor's logo is drawn.
+    const icons = await rows.evaluateAll((all) => all.map((row) => row.querySelector("svg")?.outerHTML))
+    expect(new Set(icons).size).toBe(1)
+    await expect(rows.locator("img")).toHaveCount(0)
+
+    // Search filters by name, vendor and command.
+    const search = fixture.launcher.getByRole("searchbox", { name: "Search coding agents" })
+    await search.fill("google")
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText("Gemini CLI")
+    await search.fill("agy")
+    await expect(rows).toHaveCount(0)
+    await search.fill("cursor-agent")
+    await expect(rows).toHaveCount(1)
+    await search.fill("no agent is called this")
+    await expect(rows).toHaveCount(0)
+    await expect(fixture.launcher.getByText("No coding agents match", { exact: true })).toBeVisible()
+    await search.fill("")
+    await expect(rows).toHaveCount(15)
+
+    // Refresh detects past desktop's cache.
+    await fixture.launcher.getByRole("button", { name: "Check this computer again" }).click()
+    await expect
+      .poll(async () => (await calls(page)).filter((call) => call.method === "detect").at(-1)?.input)
+      .toEqual({ refresh: true })
+  })
+
+  test("a row that is still being checked says so there too", async ({ page }) => {
+    const fixture = await setup(page, { detectDelay: 60_000 })
+    await fixture.launcher.locator("[data-vector-host-locally-tile]").click()
+    await expect(fixture.launcher.getByRole("radio", { name: "Claude Code, Checking…", exact: true })).toBeVisible()
+  })
 })
 
 test("a missing agent shows its official install command and runs nothing until asked", async ({ page }) => {
@@ -370,12 +437,16 @@ test("a ready agent starts with the model chosen in Host locally", async ({ page
 
   await host.getByRole("button", { name: "Use Claude Code", exact: true }).click()
   await expect(host).toHaveCount(0)
-  await expect(fixture.launcher.getByRole("button", { name: /^Host locally: Claude Code/ })).toBeVisible()
+  await expect(
+    fixture.launcher
+      .getByRole("button", { name: /^Host locally: Claude Code/ })
+      .or(fixture.launcher.getByRole("radio", { name: /^Claude Code, Ready/, checked: true })),
+  ).toBeVisible()
   await expect(
     fixture.launcher.getByRole("button", { name: "Claude Code model: Sonnet (latest)", exact: true }),
   ).toBeVisible()
   if (shots) await fixture.launcher.screenshot({ path: `${shots}/launcher-tile.png` })
-  await fixture.launcher.getByLabel("Agent instructions").fill("Tidy the search module.")
+  await instructAgent(fixture.launcher, "Tidy the search module.")
   await fixture.launcher.getByRole("button", { name: "Launch agent", exact: true }).click()
   await expect
     .poll(async () =>

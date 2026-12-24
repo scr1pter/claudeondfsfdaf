@@ -1,4 +1,5 @@
 import type { Config } from "@vectordevai/sdk/v2/client"
+import { STRAY_COMMA, strayComma } from "./spend-limits-model"
 
 /*
  * Settings → Agents → Limits (5.B.11): how many subagents run at once in a conversation, how many one request may
@@ -68,6 +69,7 @@ export function parseSubagentLimit(
   key: SubagentLimitKey,
   input: string,
 ): { ok: true; value: number } | { ok: false; message: string } {
+  if (strayComma(input)) return { ok: false, message: STRAY_COMMA }
   const trimmed = key === "usd" ? input.replace(/[$,\s]/g, "") : input.replace(/[,\s]/g, "")
   if (!trimmed) return { ok: true, value: SUBAGENT_LIMIT_DEFAULTS[key] }
   const value = Number(trimmed)

@@ -69,7 +69,7 @@ import { LaunchYield, yieldLaunchScreen } from "@/features/launch/launch-yield"
 import { EngineStoppedGate } from "@/components/engine-stopped"
 import { createComputerMotionMirror } from "@/features/computer/motion-mirror"
 import { openComputerInputCheck, openComputerShortcut } from "@/features/computer/open-setup"
-import { listenForSetup } from "@/features/computer/setup-requests"
+import { listenForSetup, setupListener } from "@/features/computer/setup-requests"
 import { useCheckServerHealth } from "./utils/server-health"
 import { afterFirstRun } from "./utils/desktop-local"
 import { legacySessionServer, requireServerKey, sessionHref } from "./utils/session-route"
@@ -88,6 +88,38 @@ import { StartupUnreachable } from "@/signature/screens/startup/unreachable"
 import { safely, startupSignature } from "@/signature/screens/startup/startup-model"
 
 const NewSession = lazy(() => import("@/pages/new-session"))
+
+const SessionRoute = () => {
+  const settings = useSettings()
+  const params = useParams()
+  const [search] = useSearchParams<{ draftId?: string; prompt?: string }>()
+  const sdk = useSDK()
+  const server = useServer()
+  const tabs = useTabs()
+
+  if (params.id && settings.general.newLayoutDesigns()) {
+    const sessionID = params.id
+    return (
+      <Show when={tabs.ready()}>
+        {(_) => {
+          const persisted = tabs.store.filter((item) => item.type === "session")
+          return <Navigate href={sessionHref(legacySessionServer(persisted, sessionID, server.key), sessionID)} />
+        }}
+      </Show>
+    )
+  }
+
+  // When the new layout is enabled, the legacy new-session route (/:dir/session with no id)
+  // is replaced by a draft at /new-session?draftId=…
+  createEffect(() => {
+    if (!settings.general.newLayoutDesigns()) return
+    if (params.id || search.draftId) return
+    if (!tabs.ready() || !sdk().directory) return
+    tabs.newDraft({ server: server.key, directory: sdk().directory }, search.prompt)
+  })
+
+  return <SessionPage />
+}
 
 const TargetSessionRoute = () => (
   <RouteStage>
@@ -628,8 +660,8 @@ function ComputerMotionMirror() {
 // Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
 const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
 function ComputerSetupRequests() {
-  const computer = usePlatform().computer
-  if (!computer?.supported) return null
+  const computer = setupListener(usePlatform())
+  if (!computer) return null
   const dialog = useDialog()
   const language = useLanguage()
   const openShortcut = () => openComputerShortcut(dialog)
@@ -935,19 +967,19 @@ export function AppInterface(props: {
 
 function Routes() {
   const settings = useSettings()
+  const inShell = { dir: useSignature() }
 
   return (
     <>
-      {/* The old layout's addresses, which today's links and notifications still use. They come first and redirect by
-          themselves: under LegacyServerLayout the redirect built that whole layout and threw it away again. */}
-      <Show when={settings.general.newLayoutDesigns()}>
-        <Route path="/:dir/session/:id" component={LegacyTargetSessionRoute} />
-        <Route path={["/:dir", "/:dir/session"]} component={LegacyNewSessionRoute} />
-      </Show>
+      {/* The old layout's addresses, which links and notifications still use. In the Signature shell they redirect by
+          themselves: under LegacyServerLayout the redirect builds that whole layout and throws it away again. Today's
+          design keeps that, since its list of shortcuts is made of what the old layout registers meanwhile. */}
+      <Route path="/:dir/session/:id" matchFilters={inShell} component={LegacyTargetSessionRoute} />
+      <Route path={["/:dir", "/:dir/session"]} matchFilters={inShell} component={LegacyNewSessionRoute} />
       <Route component={LegacyServerLayout}>
         <Route path="/:dir" component={DirectoryLayout}>
           <Route path="/" component={() => <Navigate href="session" />} />
-          <Route path="/session/:id?" component={SessionPage} />
+          <Route path="/session/:id?" component={SessionRoute} />
         </Route>
       </Route>
       <Show when={settings.general.newLayoutDesigns()}>
@@ -975,6 +1007,7 @@ function Routes() {
         <Route path="/parallel-workspaces/swarm/:swarmId" component={() => null} />
         <Route path="/parallel-workspaces/:workspaceId" component={() => null} />
         <Route path="/parallel-workspaces/:workspaceId/server/:serverKey/session/:id" component={TargetSessionRoute} />
+        <Route path="/:dir/session/:id" component={LegacyTargetSessionRoute} />
       </Show>
       <Route path="/new-session" component={DraftRoute} />
       <Route path="/server/:serverKey/session/:id" component={TargetSessionRoute} />

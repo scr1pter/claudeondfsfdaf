@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { STRAY_COMMA } from "./spend-limits-model"
 import {
   SUBAGENT_GUEST_LIMITS,
   SUBAGENT_LIMIT_DEFAULTS,
@@ -15,6 +16,15 @@ import {
 } from "./subagent-limits"
 
 describe("subagent limits", () => {
+  test("a comma that does not separate thousands is refused in every field", () => {
+    const refused = { ok: false as const, message: STRAY_COMMA }
+    expect(parseSubagentLimit("usd", "0,50")).toEqual(refused)
+    expect(parseSubagentLimit("usd", "0,500")).toEqual(refused)
+    expect(parseSubagentLimit("perRequest", "10,0")).toEqual(refused)
+    expect(parseSubagentLimit("usd", "$1,000.50")).toEqual({ ok: true, value: 1000.5 })
+    expect(parseSubagentLimit("perRequest", "1,000")).toEqual({ ok: true, value: 1000 })
+  })
+
   // The engine's SubagentDefaults (packages/core/src/v1/config/config.ts). The app does not import the config module,
   // which pulls engine-only files into the app's program, so the values are stated here.
   test("defaults are 8 running, 32 per request and $25", () => {

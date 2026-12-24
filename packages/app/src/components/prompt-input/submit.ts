@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, createSignal, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
 import { sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
@@ -824,6 +824,20 @@ function firstSend(key: string) {
   }
 }
 
+// How many composers show each box: a draft can be left and opened again while its first message is on its way.
+const shown = new WeakMap<object, number>()
+// The first send of each box still shown after its message went out.
+const started = new WeakMap<object, ReturnType<typeof createPromptSubmissionState>>()
+
+/** The session a box started gets what was written in the box since, and what was pasted into that. */
+function handOver(box: object, submission: ReturnType<typeof createPromptSubmissionState>) {
+  started.delete(box)
+  if (!submission.carry()) return false
+  restorePastes(submission.target(), "", drafts.get(box))
+  drafts.delete(box)
+  return true
+}
+
 /** `from` is the repository the draft was in when it was sent: it may be in another by now. */
 export type NewSessionWorktreeMade = (
   directory: string,
@@ -846,6 +860,8 @@ type PromptSubmitInput = {
   addToHistory: (prompt: Prompt, mode: "normal" | "shell") => void
   resetHistoryNavigation: () => void
   setMode: (mode: "normal" | "shell") => void
+  /** Called before a sent message leaves the editor. */
+  beforeClear?: () => void
   setPopover: (popover: "at" | "slash" | null) => void
   /** The new session asks before it acts, also in a folder where new sessions do not. */
   askInSession?: Accessor<boolean>
@@ -924,6 +940,21 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // corrected words takes the place of the first.
   const [modelWaits, setModelWaits] = createSignal<Readonly<Record<string, Prompt>>>({})
   const place = () => JSON.stringify([sdk().scope, sdk().directory, params.id, search.draftId])
+  // This composer can stay while the page goes from one box to another.
+  createEffect(() => {
+    const box = prompt.capture()
+    shown.set(box, (shown.get(box) ?? 0) + 1)
+    onCleanup(() => {
+      shown.set(box, shown.get(box)! - 1)
+      const submission = started.get(box)
+      if (!submission || !handOver(box, submission)) return
+      // The keyboard goes along: with no box focused, a Space typed next would scroll the page and be missing.
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return
+        document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus()
+      })
+    })
+  })
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -1131,7 +1162,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     event.preventDefault()
     // The composer's own waiting message does not hold back a plan's button.
     if (!options?.prepared && sending()) return Promise.resolve(undefined)
-    if (firstSending()) return Promise.resolve(undefined)
+    // Or it went, and this page is about to be the session's.
+    if (firstSending() || started.has(prompt.capture())) return Promise.resolve(undefined)
     const key = firstSendKey()
     const first = key ? firstSend(key) : undefined
     return submit(options, first).finally(() => first?.release())
@@ -1222,7 +1254,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
       directory: destination.directory,
     }
-    // A draft moved to another repository keeps its id, and this composer, built again there, cannot see it.
+    // Several checks below wait, and the page can show another session by then. A draft moved to another repository
+    // keeps its id, and this composer, built again there, cannot see it.
     const moved = () =>
       sdk().client !== destination.client ||
       params.id !== sessionID ||
@@ -1428,8 +1461,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
-    // Slow answers and a dialog came between: what is open now may be another session, and it never gets this message.
-    if (moved()) return
+    // Slow answers and a dialog came between: the message is for the page it was written on, so it stays in its box there,
+    // and the person is told, as nothing on the page they see now shows it.
+    if (moved()) {
+      showToast({
+        title: language.t("prompt.toast.promptSendFailed.title"),
+        description: prepared
+          ? undefined
+          : "You went to another page before it was sent. It is still in its message box.",
+      })
+      return
+    }
     if (first && !first.take()) return
 
     if (!prepared) {
@@ -1549,6 +1591,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         duration: 5_000,
       })
     }
+    const marks = drafts.get(target)
     const pasted = takePastes(target, text)
     const plan =
       prepared?.op ?? (input.signature?.() && isPlanMode && agent === "plan" ? { op: "request" as const } : undefined)
@@ -1572,9 +1615,24 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(plan ? { plan } : {}),
     }
 
+    // This box has started its session: what is in it now, or written there later, belongs to that one.
+    const follow = () => {
+      if (!first) return
+      if (shown.get(target)) started.set(target, submission)
+      else handOver(target, submission)
+    }
+
     const clearInput = () => {
-      submission.clear()
-      if (prepared) return
+      const here = prompt.capture() === target
+      if (here && !prepared) input.beforeClear?.()
+      const typed = submission.clear()
+      if (typed) restorePastes(target, "", marks)
+      follow()
+      // The page can show another session by now: its box is not this one's.
+      if (prepared || !here) return
+      const editor = input.editor()
+      // The box was drawn again, shorter: the person goes on behind what is left.
+      if (typed && editor && document.activeElement === editor) setCursorPosition(editor, input.promptLength(typed))
       input.setMode("normal")
       input.setPopover(null)
     }
@@ -1592,7 +1650,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const editor = input.editor()
         if (!editor) return
         editor.focus()
-        setCursorPosition(editor, input.promptLength(currentPrompt))
+        setCursorPosition(editor, input.promptLength(restored.prompt))
         input.queueScroll()
       })
       return true
@@ -1627,6 +1685,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       } catch (error) {
         showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
         restorePastes(target, text)
+        follow()
         return
       }
     }

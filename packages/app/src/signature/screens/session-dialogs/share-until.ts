@@ -15,8 +15,10 @@ export function shareEnds(input: {
   /** What a message that holds only files is called. */
   attachment: string
 }) {
+  // An answer goes with the message it answers, also in an old session where its id is out of order.
   const kept = (input.data.message[input.sessionID] ?? []).filter(
-    (message) => !input.undone || message.id < input.undone,
+    (message) =>
+      !input.undone || (message.id < input.undone && (message.role === "user" || message.parentID < input.undone)),
   )
   const parts = (id: string) => input.data.part[id] ?? []
   const line = (text: string) => text.replace(/\n/g, " ").slice(0, 200)
@@ -38,20 +40,35 @@ export function shareEnds(input: {
     const command = run.flatMap((part) => (part.type === "tool" ? [part.state.input.command] : []))[0]
     return typeof command === "string" ? `$ ${line(command)}` : undefined
   }
+  // A question too long to answer is asked once more by the engine, behind the summary that made room for it, and that
+  // message names the one it repeats (packages/engine/src/session/compaction.ts). The person asked it once, so it is
+  // listed once, with that answer. The words alone prove nothing: the person can send the same ones again.
+  const repeated = new Set(
+    kept.flatMap((message, index) => {
+      const of = parts(message.id).flatMap((part) => (part.type === "text" ? [part.metadata?.compaction_replay] : []))
+      const asked = kept.findIndex((other) => other.role === "user" && of.includes(other.id))
+      const room = kept
+        .slice(asked + 1, index)
+        .some((other) => parts(other.id).some((part) => part.type === "compaction" && part.overflow))
+      return message.role === "user" && asked !== -1 && asked < index && room ? [message.id] : []
+    }),
+  )
   const questions = kept.flatMap((message) => {
-    const text = message.role === "user" && name(message)
+    const text = message.role === "user" && !repeated.has(message.id) && name(message)
     return text ? [{ id: message.id, text, created: message.time.created }] : []
   })
   const named = new Set(questions.map((question) => question.id))
-  // Written by the engine to go on with the same answer: an automatic summary and its word to continue, a judge's
-  // verdict, a background agent's report. A summary the person asked for is theirs. Any other message without a name is
-  // not known to be the engine's, so an answer stops before it.
+  // Written by the engine to go on with the same answer: an automatic summary, its word to continue or the question once
+  // more, a judge's verdict, a background agent's report. A summary the person asked for is theirs. Any other message
+  // without a name is not known to be the engine's, so an answer stops before it.
   const automatic = (message: Message) =>
-    !named.has(message.id) &&
-    parts(message.id).length > 0 &&
-    parts(message.id).every(
-      (part) => (part.type === "compaction" && part.auto) || (part.type === "text" && !!part.synthetic && !shell(part)),
-    )
+    repeated.has(message.id) ||
+    (!named.has(message.id) &&
+      parts(message.id).length > 0 &&
+      parts(message.id).every(
+        (part) =>
+          (part.type === "compaction" && part.auto) || (part.type === "text" && !!part.synthetic && !shell(part)),
+      ))
   // Read out of the store once: the search below goes through them for every answer.
   const own = kept.flatMap((message) => (message.role === "user" && !automatic(message) ? [place(message)] : []))
   // The sender's clock makes the id of the person's messages, the engine's clock their time. A question can reach the
@@ -67,7 +84,7 @@ export function shareEnds(input: {
     const asked = before.findLast((other) => other.id <= parentID)
     if (!asked) return
     // The engine answers the newest id, so one with a newer id than the parent had not reached it yet.
-    const unseen = (other: Place) => asked.id === parentID && other.id > parentID
+    const unseen = (other: Place) => (asked.id === parentID || repeated.has(parentID)) && other.id > parentID
     return before.some((other) => later(other, asked) > 0 && !unseen(other)) ? undefined : asked.id
   }
   return {
