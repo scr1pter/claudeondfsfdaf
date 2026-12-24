@@ -1097,7 +1097,8 @@ export type ElectronAPI = {
   showWindow: () => Promise<void>
   relaunch: () => void
   getZoomFactor: () => Promise<number>
-  setZoomFactor: (factor: number) => Promise<void>
+  /** `scale`: the zoom is the new design's UI scaling, which a reset and a new window keep. */
+  setZoomFactor: (factor: number, scale?: boolean) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
   getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference | undefined>

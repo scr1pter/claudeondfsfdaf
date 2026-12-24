@@ -4,7 +4,17 @@ import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, type Session, type WebContents } from "electron"
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  net,
+  nativeImage,
+  nativeTheme,
+  protocol,
+  type Session,
+  type WebContents,
+} from "electron"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
@@ -172,7 +182,7 @@ export function setPinchZoomEnabled(enabled: boolean) {
     if (isComputerOverlay(win)) continue
     pinchZoomEnabled.set(win, enabled)
     win.webContents.send("pinch-zoom-enabled-changed", enabled)
-    if (!enabled && win.webContents.getZoomFactor() !== 1) win.webContents.setZoomFactor(1)
+    if (!enabled && win.webContents.getZoomFactor() !== (uiScale ?? 1)) win.webContents.setZoomFactor(uiScale ?? 1)
     updateZoom(win)
   }
 }
@@ -623,17 +633,32 @@ function isRendererUrl(value?: string, html = false) {
   return url.origin === new URL(devUrl).origin
 }
 
+// The new design's UI scaling is the windows' own zoom, and its page says so: this is what a reset goes back to. Chromium
+// keeps one zoom for all windows of Vector's address, so a window that opens must not put the others back to 100 %.
+// Undefined in today's design, whose zoom lasts until the next reset.
+let uiScale: number | undefined
+
+/** The page asked for this zoom. `scale`: it is the person's UI scaling, not a zoom for now. */
+export function setPageZoom(win: BrowserWindow | null, contents: WebContents, factor: number, scale: boolean) {
+  const zoom = clampZoom(Number.isFinite(factor) ? factor : 1)
+  uiScale = scale ? zoom : undefined
+  contents.setZoomFactor(zoom)
+  if (win) updateTitlebar(win)
+}
+
 function wireZoom(win: BrowserWindow) {
   pinchZoomEnabled.set(win, getPinchZoomEnabled())
-  win.webContents.setZoomFactor(1)
+  win.webContents.setZoomFactor(uiScale ?? 1)
   win.webContents.on("zoom-changed", (event, zoomDirection) => {
     event.preventDefault()
     if (pinchZoomEnabled.get(win)) {
-      win.webContents.setZoomFactor(clampZoom(win.webContents.getZoomFactor() + (zoomDirection === "in" ? 0.2 : -0.2)))
+      const zoom = clampZoom(win.webContents.getZoomFactor() + (zoomDirection === "in" ? 0.2 : -0.2))
+      if (uiScale !== undefined) uiScale = zoom
+      win.webContents.setZoomFactor(zoom)
       updateZoom(win)
       return
     }
-    if (win.webContents.getZoomFactor() !== 1) win.webContents.setZoomFactor(1)
+    if (win.webContents.getZoomFactor() !== (uiScale ?? 1)) win.webContents.setZoomFactor(uiScale ?? 1)
     updateZoom(win)
   })
 }

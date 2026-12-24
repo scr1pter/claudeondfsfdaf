@@ -409,7 +409,9 @@ describe("frame helpers", () => {
     expect(clampSidebarWidth(10)).toBe(SIDEBAR_MIN)
     expect(clampSidebarWidth(Number.NaN)).toBe(383)
     expect([headerPaddingLeft("expanded"), headerPaddingLeft("rail"), headerPaddingLeft("hidden")]).toEqual([
-      20, 26, 78,
+      "20px",
+      "max(20px, calc(78px / var(--vxs-lights-zoom, 1) - 52px))",
+      "calc(78px / var(--vxs-lights-zoom, 1))",
     ])
   })
 

@@ -47,12 +47,25 @@ html[data-shell="signature"] [data-vxs-sidebar][data-mode="rail"] {
   align-items: center;
 }
 
+/* UI scaling in a browser (page-scale.ts). A viewport unit is scaled as well, so the whole window is that much less. */
+html[data-shell="signature"][data-vxs-scaled] {
+  zoom: var(--vxs-zoom, 1);
+}
+
+html[data-shell="signature"][data-vxs-scaled] :is(#root, .h-dvh, .h-screen) {
+  height: calc(100dvh / var(--vxs-zoom, 1));
+}
+
+html[data-shell="signature"][data-vxs-scaled] .w-screen {
+  width: calc(100vw / var(--vxs-zoom, 1));
+}
+
 html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] {
   flex: none;
   height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 8px 0 78px;
+  padding: 0 8px 0 calc(78px / var(--vxs-lights-zoom, 1));
   app-region: drag;
 }
 

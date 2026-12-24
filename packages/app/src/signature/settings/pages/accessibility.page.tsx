@@ -1,6 +1,6 @@
 // Settings › Accessibility (Settings-More page=a11y). The values and what they change are today's
 // (context/settings.tsx; today's page is the accessibility half of settings-v2/general.tsx).
-import { Show } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import { createPinchZoom } from "@/components/settings-v2/general"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
@@ -33,8 +33,11 @@ function AccessibilityPage() {
   const settings = useSettings()
   const platform = usePlatform()
   const scale = () => settings.accessibility.uiScale()
-  const percent = () => `${Math.round(scale() * 100)}%`
-  const fraction = () => Math.min(1, Math.max(0, (scale() - MIN) / (MAX - MIN)))
+  // While the thumb is dragged only the slider follows: the page would grow away from under the pointer.
+  const [dragged, setDragged] = createSignal<number>()
+  const shown = () => dragged() ?? scale()
+  const percent = () => `${Math.round(shown() * 100)}%`
+  const fraction = () => Math.min(1, Math.max(0, (shown() - MIN) / (MAX - MIN)))
 
   return (
     <SettingsPage
@@ -55,10 +58,14 @@ function AccessibilityPage() {
                   min={MIN}
                   max={MAX}
                   step={0.05}
-                  value={scale()}
+                  value={shown()}
                   aria-labelledby={row["aria-labelledby"]}
                   aria-valuetext={percent()}
-                  onInput={(event) => settings.accessibility.setUIScale(Number(event.currentTarget.value))}
+                  onInput={(event) => setDragged(Number(event.currentTarget.value))}
+                  onChange={(event) => {
+                    settings.accessibility.setUIScale(Number(event.currentTarget.value))
+                    setDragged(undefined)
+                  }}
                 />
                 <span data-part="track" aria-hidden="true" />
                 <span data-part="fill" aria-hidden="true" />

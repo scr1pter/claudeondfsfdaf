@@ -79,7 +79,7 @@ html[data-shell="signature"] [data-vxs-tasks][data-docked]::after {
 
 html[data-shell="signature"] [data-vxs-tasks][data-docked][data-expanded] {
   /* session.tsx reserves this clamp(); whole pixels, against the right edge, keep the text from blurring. */
-  --vxs-tasks-reserve: clamp(320px, 46vw, 720px);
+  --vxs-tasks-reserve: clamp(320px, calc(46vw / var(--vxs-zoom, 1)), 720px);
   left: calc(var(--vxs-tasks-reserve) - round(var(--vxs-tasks-reserve), 1px));
   width: round(var(--vxs-tasks-reserve), 1px);
 }
@@ -90,8 +90,8 @@ html[data-shell="signature"] [data-vxs-tasks][data-floating] {
   top: var(--vxs-tasks-top, 52px);
   right: var(--vxs-tasks-right, 12px);
   z-index: 30;
-  max-width: calc(100vw - 24px);
-  height: clamp(220px, calc(100vh - var(--vxs-tasks-top, 52px) - 190px), 640px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 24px);
+  height: clamp(220px, calc(calc(100vh / var(--vxs-zoom, 1)) - var(--vxs-tasks-top, 52px) - 190px), 640px);
   border-radius: 12px;
   box-shadow: var(--vxs-menu-shadow);
   animation: vxs-tasks-in var(--vxs-dur-pop-in) var(--vxs-ease);
@@ -126,7 +126,7 @@ html[data-shell="signature"] [data-vxs-tasks][data-floating][data-settled] {
     z-index: 52;
     width: 100%;
     max-width: none;
-    height: min(72vh, 640px);
+    height: min(calc(72vh / var(--vxs-zoom, 1)), 640px);
     border-radius: 12px 12px 0 0;
     box-shadow: var(--vxs-menu-shadow);
   }

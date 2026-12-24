@@ -11,9 +11,11 @@ const OS_NAME = (() => {
   return "unknown"
 })()
 
-const [webviewZoom, setWebviewZoom] = createSignal(1)
+const [webviewZoom, setZoom] = createSignal(1)
 let requestedZoom = 1
 let pinchZoomEnabled = false
+// The new design keeps the zoom as its UI scaling (setWebviewZoom); today's lasts until it is reset.
+let scaling = false
 let wheelPinch = undefined as
   | {
       active: boolean
@@ -34,10 +36,10 @@ const clamp = (value: number) => Math.min(Math.max(value, MIN_ZOOM_LEVEL), MAX_Z
 const applyZoom = (next: number) => {
   requestedZoom = next
   void window.api
-    .setZoomFactor(next)
+    .setZoomFactor(next, scaling)
     .then(() => {
       if (requestedZoom !== next) return
-      setWebviewZoom(next)
+      setZoom(next)
     })
     .catch(() => {
       if (requestedZoom !== next) return
@@ -47,8 +49,29 @@ const applyZoom = (next: number) => {
 
 window.api.onZoomFactorChanged((factor) => {
   requestedZoom = clamp(factor)
-  setWebviewZoom(requestedZoom)
+  setZoom(requestedZoom)
 })
+
+// The Mac's own View menu zooms the window without a word to the page. A new zoom is a new pixel ratio and a resize.
+let ratio = window.devicePixelRatio
+window.addEventListener("resize", () => {
+  if (!scaling || window.devicePixelRatio === ratio) return
+  ratio = window.devicePixelRatio
+  void window.api
+    .getZoomFactor()
+    .then((factor) => {
+      // A zoom of this page's own that is still on its way answers for itself.
+      if (requestedZoom !== webviewZoom() || Math.abs(factor - requestedZoom) < 0.005) return
+      applyZoom(clamp(factor))
+    })
+    .catch(() => undefined)
+})
+
+/** The new design's UI scaling. Undefined: today's design, at 100 %. */
+const setWebviewZoom = (scale: number | undefined) => {
+  scaling = scale !== undefined
+  applyZoom(clamp(scale ?? 1))
+}
 
 void window.api.getPinchZoomEnabled().then((enabled) => {
   pinchZoomEnabled = enabled
@@ -135,4 +158,4 @@ window.addEventListener("keydown", (event) => {
   }
 })
 
-export { webviewZoom, resetZoom, setPinchZoomEnabled, zoomIn, zoomOut }
+export { webviewZoom, resetZoom, setPinchZoomEnabled, setWebviewZoom, zoomIn, zoomOut }
