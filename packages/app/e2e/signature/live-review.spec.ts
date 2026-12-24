@@ -211,3 +211,53 @@ test("a message sent in the open session reads it", async ({ page }) => {
   await expect(editor(page)).toHaveText("")
   await expect(name(page)).not.toHaveAccessibleName(/unread/)
 })
+
+test("a message put in the queue of the open session reads it as well", async ({ page }) => {
+  await open(page, busy, "expanded")
+  const live = page.locator('[data-vxs-part="tree-row"]', { hasText: TITLE }).first()
+  await live.hover()
+  await live.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click()
+  await expect(name(page)).toHaveAccessibleName(/unread/)
+  await editor(page).click()
+  await page.keyboard.type("Then the tests")
+  await page.keyboard.press("Alt+Enter")
+  await expect(editor(page)).toHaveText("")
+  await expect(name(page)).not.toHaveAccessibleName(/unread/)
+})
+
+test("Search, and what the engine writes by itself, leave the mark", async ({ page }) => {
+  const app = await open(page, { header: true, composer: true }, "expanded")
+  await mark(page, "Mark as unread")
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+  await page.keyboard.press("Meta+k")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+
+  // A helper that finished in the background is told to the agent as a message of the user's.
+  app.push("message.updated", {
+    sessionID: WARN_ID,
+    info: {
+      id: "msg_zzzz_note",
+      sessionID: WARN_ID,
+      role: "user",
+      time: { created: Date.now() },
+      agent: "build",
+      model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    },
+  })
+  app.push("message.part.updated", {
+    sessionID: WARN_ID,
+    part: {
+      id: "prt_zzzz_note",
+      messageID: "msg_zzzz_note",
+      sessionID: WARN_ID,
+      type: "text",
+      text: "The background task is done.",
+    },
+  })
+  await expect(page.getByText("The background task is done.").first()).toBeVisible()
+  await expect(name(page)).toHaveAccessibleName(/, unread$/)
+})

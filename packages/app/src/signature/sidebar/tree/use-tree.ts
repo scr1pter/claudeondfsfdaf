@@ -28,6 +28,7 @@ import type { CloudHost } from "../../data/cloud-host"
 import { projectFolders, useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
+import { sent } from "../../frame/sent"
 import { useShellPinned, useShellTree } from "../../frame/stores"
 import { createHold } from "./hold"
 import { onServer, useServerHosts } from "./server-hosts"
@@ -115,8 +116,10 @@ const errorMessage = (error: unknown) => {
 /**
  * `archived`: whether the caller lists rows now. While it does not (the rail), "Show archived" reads nothing for it.
  * `cloud`: the person's cloud computer, for the caller that draws the hosts.
+ * `reads`: opening a session takes its mark away. For the one caller that stays: another one starts on a session that has
+ * been open for long.
  */
-export function useTree(options: { archived?: () => boolean; cloud?: CloudHost } = {}) {
+export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; reads?: boolean } = {}) {
   const location = useLocation()
   const layout = useLayout()
   const serverSync = useServerSync()
@@ -129,7 +132,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
   const language = useLanguage()
   const pinned = useShellPinned()
   const live = useLiveItems()
-  const [state, setState] = useShellTree()
+  const [state, setState, stored] = useShellTree()
   const view = (): ViewOptions => ({ ...defaultView(), ...state.view })
   // The connection may have fallen back to the first server, when the chosen one is no longer in the list.
   const home = () => (server.current ? ServerConnection.key(server.current) : server.key)
@@ -156,21 +159,16 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
   const unmark = (id: string) => {
     if (state.unread.includes(id)) setState("unread", (list) => list.filter((item) => item !== id))
   }
-  createEffect(on(selected, (id) => id && unmark(id)))
-  // Who sends something in it has read it too.
-  createEffect(
-    on(
-      () => {
-        const id = selected()
-        const messages = id ? serverSync().session.data.message[id] : undefined
-        if (id && messages) return { id, sent: messages.findLast((item) => item.role === "user")?.id ?? "" }
-      },
-      (now, before) => {
-        // Not when the list is first read, nor when a message is taken back.
-        if (now && before && now.id === before.id && now.sent > before.sent) unmark(now.id)
-      },
-    ),
-  )
+  if (options.reads) {
+    createEffect(
+      on(
+        () => stored() && selected(),
+        (id) => id && unmark(id),
+      ),
+    )
+    // Who sends something in it has read it too.
+    createEffect(on(sent, () => unmark(selected() ?? ""), { defer: true }))
+  }
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
 

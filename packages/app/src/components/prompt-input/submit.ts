@@ -59,6 +59,7 @@ import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/f
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
 import { readSignatureMirror } from "@/signature/flag"
+import { messageSent } from "@/signature/frame/sent"
 import { fromToast, MESSAGE_BOX, TASKS_PANE } from "@/signature/frame/toast-focus"
 
 type PendingPrompt = {
@@ -1922,6 +1923,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
       for (const item of queued.context) submission.target().context.remove(item.key)
       clearInput()
+      messageSent()
       return true
     }
     // A failed steer leaves the run it was joining as it was: still busy, never shown as idle.
@@ -1945,6 +1947,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
     input.onSubmit?.()
+    // A first message has a session of its own, and another one may be open by now.
+    if (!isNewSession) messageSent()
 
     if (mode === "shell") {
       clearInput()
