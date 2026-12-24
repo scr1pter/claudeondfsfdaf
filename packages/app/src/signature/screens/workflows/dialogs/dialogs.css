@@ -232,27 +232,6 @@ html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="run"] 
 html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="picker"]:empty {
   display: none;
 }
-/* The app's model list, no taller or wider than the room beside its lane. */
-html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="picker"] .vector-model-popover {
-  display: flex;
-  flex-direction: column;
-  max-width: calc(100vw - 16px);
-  max-height: calc(var(--kb-popper-content-available-height, 100vh) - 8px);
-}
-html[data-shell="signature"]
-  [data-vxs-session-dialog="race"]
-  [data-part="picker"]
-  .vector-model-popover
-  > [data-slot="model-selector-scroll"] {
-  flex: 0 1 360px;
-}
-html[data-shell="signature"]
-  [data-vxs-session-dialog="race"]
-  [data-part="picker"]
-  .vector-model-popover
-  > [data-slot="model-picker-footer"] {
-  flex: none;
-}
 
 /* "Workflow started": wider than the recipe's card and above the message box, with the running mark in front. */
 html[data-shell="signature"] [data-vxs="toast-region"]:has([data-vxs-workflow-started]) {

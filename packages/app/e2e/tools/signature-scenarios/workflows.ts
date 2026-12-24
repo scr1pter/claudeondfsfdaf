@@ -8,6 +8,7 @@ import { WorkflowPlan } from "@vectordevai/core/orchestration/plan"
 import type { WorkflowPlan as Plan, WorkflowSaved } from "@vectordevai/sdk/v2/client"
 import { reply, type WorkflowRouteRequest } from "../../utils/mock-server"
 import type { Scenario } from "./base"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import sidebarScenario from "./sidebar"
 
 type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
@@ -19,6 +20,10 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   check?: "invalid" | "fails"
   /** What a start answers instead of a run. */
   start?: "busy" | "fails"
+  /** The judge's model needs a bigger Codium plan. */
+  locked?: boolean
+  /** Zero data retention is on and keeps two models out of the list; one of them only needs an agreement. */
+  zdr?: boolean
 }
 
 export type WorkflowRequest = Pick<WorkflowRouteRequest, "action" | "sessionID" | "body">
@@ -30,6 +35,37 @@ export const RACE_MODELS = [
   { id: "gpt-6-1-sol-high", name: "GPT-6.1 Sol High" },
   { id: "gemini-4-argon", name: "Gemini 4 Argon" },
 ]
+
+const ULTRA = { plan: "vector-200", name: "Ultra" }
+
+const KEPT_OUT: ZdrStatus = {
+  enabled: true,
+  web: false,
+  attested: [],
+  forced: false,
+  locked: false,
+  held: [],
+  problems: [],
+  unreadable: [],
+  legacy: [],
+  review: { privacy: "standard", attested: [] },
+  models: [
+    {
+      providerID: "vector",
+      modelID: "openrouter/free",
+      name: "Auto (free)",
+      status: "not-available",
+      refusal: "free-model",
+    },
+    {
+      providerID: "anthropic",
+      modelID: "claude-sonnet-5-5",
+      name: "Claude Sonnet 5.5",
+      status: "needs-agreement",
+      refusal: "unattested-provider",
+    },
+  ],
+}
 
 const saved: WorkflowSaved[] = [
   {
@@ -202,6 +238,20 @@ export default function scenario(options: Options = {}): Scenario & { workflowRe
   return {
     ...inner,
     workflowRequests,
+    setup: async (page, baseURL) => {
+      await inner.setup?.(page, baseURL)
+      if (!options.zdr) return
+      await page.route(/\/zdr(?:\?|$)/, (route) => {
+        if (route.request().method() !== "GET" || !["fetch", "xhr"].includes(route.request().resourceType()))
+          return route.fallback()
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: JSON.stringify(KEPT_OUT),
+        })
+      })
+    },
     mock: {
       ...inner.mock,
       provider: {
@@ -212,11 +262,14 @@ export default function scenario(options: Options = {}): Scenario & { workflowRe
             models: {
               ...codium!.models,
               ...Object.fromEntries(RACE_MODELS.map((model) => [model.id, { ...like, ...model }])),
+              ...(options.locked
+                ? { [RACE_MODELS[2]!.id]: { ...like, ...RACE_MODELS[2]!, codium: { locked: ULTRA } } }
+                : {}),
             },
           },
         ],
       },
-      capabilities: { backgroundSubagents: true, workflows: true },
+      capabilities: { backgroundSubagents: true, workflows: true, ...(options.zdr ? { zeroDataRetention: true } : {}) },
       workflow: (request) => {
         const body = (request.body ?? {}) as { name?: string; spec?: string; inputs?: Record<string, unknown> }
         if (request.method !== "GET")

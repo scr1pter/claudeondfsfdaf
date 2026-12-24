@@ -58,7 +58,7 @@ const states: BoardStates = {
           },
           ...["First lane", "Second lane", "Judge from a third lab"].flatMap((lane, index): Action[] => [
             { do: "click", selector: `${RACE} button[aria-label^="${lane}"]` },
-            { do: "type", selector: `${RACE} [data-slot="model-picker-search"] input`, text: RACE_MODELS[index]!.name },
+            { do: "type", selector: `${RACE} [data-vxs-picker] input`, text: RACE_MODELS[index]!.name },
             { do: "press", key: "Enter" },
             { do: "wait", selector: `${RACE} button[aria-label="${lane}: ${RACE_MODELS[index]!.name}"]:focus` },
           ]),
