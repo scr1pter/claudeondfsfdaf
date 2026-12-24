@@ -17,6 +17,7 @@ import { Cross, Lens, Orbit, Plus, SignOut } from "./icons"
 import { VectorscopeList } from "./list"
 import { VectorscopeOverview } from "./overview"
 import { at, refocus } from "./parts"
+import { AskBox } from "./review/ask"
 import { ChangesPage, KeptPage, PullRequestPage } from "./review/pane"
 import { PLACE, useVectorscope, type VectorscopeState } from "./state"
 import { VectorscopeStrip } from "./strip"
@@ -151,7 +152,11 @@ function Screen(props: { state: VectorscopeState }) {
         model.setConfirmingMerge(false)
         return refocus('[data-vxs-part="vr-merge"]')
       }
-      if (state.page() !== "overview" || !model.createOpen()) return
+      if (state.ask.open()) {
+        event.preventDefault()
+        return state.ask.close()
+      }
+      if (!state.canCreate() || !model.createOpen()) return
       event.preventDefault()
       model.setCreateOpen(false)
       refocus(`[aria-controls="${CREATE_FORM}"]`)
@@ -180,7 +185,7 @@ function Screen(props: { state: VectorscopeState }) {
       >
         <Show when={busy()}>
           {(text) => (
-            <span role="status" data-vxs-part="vs-busy">
+            <span role="status" data-vxs-part="vs-busy" data-beside={state.page() === "detail" ? "" : undefined}>
               <span data-vxs-part="vs-orbit" aria-hidden="true">
                 <Orbit />
               </span>
@@ -210,7 +215,7 @@ function Screen(props: { state: VectorscopeState }) {
             size={24}
             data-vxs-part="vs-new"
             title={language.t("vxs.vectorscope.create.tip")}
-            aria-expanded={state.page() === "overview" && model.createOpen()}
+            aria-expanded={state.canCreate() && model.createOpen()}
             aria-controls={CREATE_FORM}
             disabled={!state.repository()}
             onClick={state.toggleCreate}
@@ -245,71 +250,74 @@ function Screen(props: { state: VectorscopeState }) {
 
       <div data-vxs-part="vs-body" onClick={reveal}>
         <VectorscopeList state={state} agents={agents} canAutomate={Boolean(agentsApi())} onConnect={connect} />
-        <div
-          ref={(el) => (pane = el)}
-          data-vxs-part="vs-pane"
-          data-page={state.page()}
-          role="region"
-          tabindex="-1"
-          aria-label={language.t(state.page() === "overview" ? "vxs.vectorscope.overview" : "vxs.vectorscope")}
-          onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 2)}
-        >
-          <Show
-            when={state.page() !== "overview"}
-            fallback={
-              <VectorscopeOverview
-                state={state}
-                agents={agents}
-                canAutomate={Boolean(agentsApi())}
-                name={name()}
-                branch={vcs()?.branch}
-                defaultBranch={vcs()?.default_branch}
-                signIn={{
-                  ...signIn(),
-                  start: () => setSignIn({ open: true, started: true }),
-                  dismiss: () => setSignIn({ open: false, started: false }),
-                  // Signing out later must not start another sign-in by itself.
-                  done: () => setSignIn({ open: true, started: false }),
-                }}
-                onChangeModel={() => ctx.bridge.open.settings("models")}
-              />
-            }
+        <div data-vxs-part="vs-side">
+          <div
+            ref={(el) => (pane = el)}
+            data-vxs-part="vs-pane"
+            data-page={state.page()}
+            role="region"
+            tabindex="-1"
+            aria-label={language.t(state.page() === "overview" ? "vxs.vectorscope.overview" : "vxs.vectorscope")}
+            onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 2)}
           >
-            <Switch
+            <Show
+              when={state.page() !== "overview"}
               fallback={
-                <Show
-                  when={model.selected()}
-                  fallback={
-                    <Show
-                      when={!state.opening() && state.kept()}
-                      fallback={
-                        <Show when={state.opening()}>
-                          <p role="status" data-vxs-part="vs-loading">
-                            <span data-vxs-part="vs-orbit" aria-hidden="true">
-                              <Orbit />
-                            </span>
-                            {model.busy() ?? language.t("vxs.vectorscope.pull.loading")}
-                          </p>
-                        </Show>
-                      }
-                    >
-                      {(outcome) => <KeptPage state={state} number={outcome().pr!} />}
-                    </Show>
-                  }
-                >
-                  {(pr) => <PullRequestPage state={state} pr={pr()} />}
-                </Show>
+                <VectorscopeOverview
+                  state={state}
+                  agents={agents}
+                  canAutomate={Boolean(agentsApi())}
+                  name={name()}
+                  branch={vcs()?.branch}
+                  defaultBranch={vcs()?.default_branch}
+                  signIn={{
+                    ...signIn(),
+                    start: () => setSignIn({ open: true, started: true }),
+                    dismiss: () => setSignIn({ open: false, started: false }),
+                    // Signing out later must not start another sign-in by itself.
+                    done: () => setSignIn({ open: true, started: false }),
+                  }}
+                  onChangeModel={() => ctx.bridge.open.settings("models")}
+                />
               }
             >
-              <Match when={state.page() === "automatic"}>
-                <views.GithubAgentsView />
-              </Match>
-              <Match when={model.panel.view === "local-reviews"}>{state.props.localReview?.()}</Match>
-              <Match when={model.panel.view === "changes"}>
-                <ChangesPage state={state} />
-              </Match>
-            </Switch>
-          </Show>
+              <Switch
+                fallback={
+                  <Show
+                    when={model.selected()}
+                    fallback={
+                      <Show
+                        when={!state.opening() && state.kept()}
+                        fallback={
+                          <Show when={state.opening()}>
+                            <p role="status" data-vxs-part="vs-loading">
+                              <span data-vxs-part="vs-orbit" aria-hidden="true">
+                                <Orbit />
+                              </span>
+                              {model.busy() ?? language.t("vxs.vectorscope.pull.loading")}
+                            </p>
+                          </Show>
+                        }
+                      >
+                        {(outcome) => <KeptPage state={state} number={outcome().pr!} />}
+                      </Show>
+                    }
+                  >
+                    {(pr) => <PullRequestPage state={state} pr={pr()} defaultBranch={vcs()?.default_branch} />}
+                  </Show>
+                }
+              >
+                <Match when={state.page() === "automatic"}>
+                  <views.GithubAgentsView />
+                </Match>
+                <Match when={model.panel.view === "local-reviews"}>{state.props.localReview?.()}</Match>
+                <Match when={model.panel.view === "changes"}>
+                  <ChangesPage state={state} />
+                </Match>
+              </Switch>
+            </Show>
+          </div>
+          <AskBox state={state} />
         </div>
       </div>
     </div>

@@ -47,12 +47,17 @@ export function createComputerNotify(input: {
     }
   }
 
-  function start(holder: Holder) {
+  // Esc stops it only while it has the mouse and keyboard; alongside the person, Esc is theirs.
+  function start(holder: Holder, next: Computer.ComputerState) {
     const at = now()
     for (const [entry, time] of started) if (at - time >= START_THROTTLE_MS || at < time) started.delete(entry)
     if (started.has(key(holder))) return
     started.set(key(holder), at)
-    send({ title: Hands.NAME, body: ComputerMainCopy.notificationStart() }, holder)
+    const stop = ComputerMainCopy.chord(
+      next.mode === "foreground" ? Hands.STOP_KEY : next.stopChord,
+      next.backend === "local-windows" ? "windows" : "macos",
+    )
+    send({ title: Hands.NAME, body: ComputerMainCopy.notificationStart({ key: stop }) }, holder)
   }
 
   function ended(holder: Holder, phase: Computer.ComputerPhase, problem?: Computer.ComputerState["problem"]) {
@@ -94,7 +99,7 @@ export function createComputerNotify(input: {
         }
         // Every controller state is published, so an end is always seen before the next holder; nothing is guessed.
         state.holder = holder
-        if (!previous || key(previous) !== key(holder) || previous.startedAt !== holder.startedAt) start(holder)
+        if (!previous || key(previous) !== key(holder) || previous.startedAt !== holder.startedAt) start(holder, next)
         const ask = next.ask
         // Check-ins keep the renderer's ordinary question notification (D9); main owns only Hands asks and handoffs.
         if (

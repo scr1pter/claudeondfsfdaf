@@ -116,9 +116,11 @@ export function createReviewBlocksV2(props: {
         setWorking(false)
         within = false
         setHovered(-1)
-        // The button that had the focus goes with its block; the reader keeps the keys.
+        // The button that had the focus goes with its block, or stands for the next one now and leaves the page when the
+        // diff is drawn again. The reader keeps the keys.
         requestAnimationFrame(() => {
-          if (document.activeElement && document.activeElement !== document.body) return
+          const active = document.activeElement
+          if (active && active !== document.body && !active.closest("[data-review-block]")) return
           props.scroll()?.querySelector<HTMLElement>('[data-component="file"]')?.focus({ preventScroll: true })
         })
       })

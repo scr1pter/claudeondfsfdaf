@@ -58,7 +58,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const open = () => props.open ?? own()
   const layer = createMemo(() => (open() ? layerOf(trigger()) : 0))
   // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
-  const after: { run?: () => void } = {}
+  // `returning` is the frame in which the message box takes the focus after that.
+  const after: { run?: () => void; returning?: boolean } = {}
   const change = (value: boolean) => {
     if (value) after.run = undefined
     setOwn(value)
@@ -130,10 +131,23 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
             "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined),
           }}
           onCloseAutoFocus={() => {
-            // The focus is back on the trigger first, so whatever comes next has a place to return it to.
+            // The focus is back on the trigger first, so whatever comes next has a place to return it to. A picker that
+            // was opened again meanwhile keeps the focus: without it, it would close at once.
             const run = after.run
             after.run = undefined
-            if (run) requestAnimationFrame(run)
+            if (!run) return
+            requestAnimationFrame(() => {
+              if (open()) return
+              run()
+              after.returning = true
+              requestAnimationFrame(() => (after.returning = false))
+            })
+          }}
+          // Opened again meanwhile, the picker stays and keeps the focus.
+          onFocusOutside={(event: Event) => {
+            if (!after.returning) return
+            event.preventDefault()
+            requestAnimationFrame(() => surface()?.querySelector("input")?.focus())
           }}
         >
           <ModelPickerBody

@@ -3,7 +3,7 @@
 // say what reached it, and above all what did not.
 
 import type { Page, Route } from "@playwright/test"
-import type { ZdrAttestation, ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
+import type { EgressEvent, ZdrAttestation, ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import type { Scenario } from "./base"
 import settingsScenario, { settingsSample } from "./settings"
 
@@ -37,6 +37,28 @@ export const zdrModels = [
   }),
   model("free", "free-model", "Free model", { status: "not-available", refusal: "free-model", short: "Free model" }),
 ] as ZdrModel[]
+
+const REFUSED: EgressEvent = {
+  id: "egr_refused",
+  time: Date.parse("2026-11-20T14:12:08Z"),
+  source: "cloud-inference",
+  purpose: "inference",
+  class: "internet",
+  origin: "https://models.example.com",
+  method: "POST",
+  decision: "block",
+  rule: "zero-data-retention",
+  reason: "Vector has no record that your agreement with Acme covers zero data retention.",
+  carried: { personal: 0, documents: 0, repository: 0 },
+  settings: ["zdr"],
+  provider: "Acme",
+  zdr: {
+    decision: "block",
+    rule: "refused",
+    refusal: "unattested-provider",
+    reason: "Vector has no record that your agreement with Acme covers zero data retention.",
+  },
+}
 
 const off: ZdrStatus = {
   enabled: false,
@@ -88,6 +110,8 @@ export type ZdrEngine = {
   /** Every request that would change something, in order. */
   sent: ZdrRequest[]
   reads: number
+  /** The network log. */
+  log: EgressEvent[]
   /** False once the app reconnects to an engine without zero data retention. */
   supported: boolean
   /** Answers the next change instead of the engine. */
@@ -162,6 +186,7 @@ export default function scenario(options: Options = {}): Scenario & { engine: Zd
     supported: !zdr.unsupported,
     sent: [],
     reads: 0,
+    log: [REFUSED],
   }
   return {
     ...inner,
@@ -181,6 +206,12 @@ export default function scenario(options: Options = {}): Scenario & { engine: Zd
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
       await routes(page, engine)
+      // The engine started again since: what it kept is on disk, and only a read that asks for it says so.
+      await page.route(/\/local\/egress(?:\?|$)/, (route) => {
+        if (route.request().method() === "DELETE") engine.log = []
+        if (route.request().method() === "DELETE") return route.fulfill({ json: true })
+        return route.fulfill({ json: route.request().url().includes("kept=true") ? engine.log : [] })
+      })
     },
   }
 }

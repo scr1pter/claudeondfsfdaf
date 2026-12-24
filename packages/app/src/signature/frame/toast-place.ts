@@ -2,6 +2,7 @@
 // from the bottom of the stage, as More and Artifacts do. A dialog and the tour's card keep their buttons free: the toast
 // goes to the first place that is clear of them.
 import { createEffect, createSignal, onCleanup } from "solid-js"
+import { stageLeft } from "./stage-left"
 
 export type Box = { left: number; top: number; right: number; bottom: number }
 export type ToastSpot = { x: number; x2: number; y?: number; y2?: number; align: "center" | "flex-start" | "flex-end" }
@@ -11,6 +12,8 @@ const SIDE = 16
 const GAP = 8
 /** Under the header, whose buttons stay free too. */
 const TOP = 56
+/** Beside an open sidebar a narrow window has no room left for a toast: it takes the whole width there. */
+const ROOM = 300
 
 const clear = (a: Box, b: Box) => a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom
 
@@ -23,13 +26,13 @@ export function toastSpot(input: {
   dock?: Box
   keep: Box[]
 }): ToastSpot {
-  const stage = { x: input.left, x2: 0 }
+  const across = (x: number, x2: number) => (input.window.width - x - x2 < ROOM ? { x: 0, x2: 0 } : { x, x2 })
+  const stage = across(input.left, 0)
   const spots: ToastSpot[] = [
     ...(input.dock
       ? [
           {
-            x: input.dock.left,
-            x2: input.window.width - input.dock.right,
+            ...across(input.dock.left, input.window.width - input.dock.right),
             y2: input.window.height - input.dock.top + GAP,
             align: "center" as const,
           },
@@ -45,8 +48,11 @@ export function toastSpot(input: {
   const keep = input.dock ? [...input.keep, input.dock] : input.keep
   // A full-screen dialog leaves nothing clear: its buttons are at its foot, so the toast goes to the top.
   return (
-    spots.find((spot) => keep.every((box) => clear(box, area(spot, input)))) ??
-    spots.find((spot) => spot.y !== undefined)!
+    spots.find((spot) => {
+      const at = area(spot, input)
+      // A question can reach up to the header: over it there is no place then.
+      return at.top >= TOP && keep.every((box) => clear(box, at))
+    }) ?? spots.find((spot) => spot.y !== undefined)!
   )
 }
 
@@ -70,12 +76,14 @@ const shows = (element: Element) => {
   return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== "hidden"
 }
 
-/** The message box, unless a place or a dialog covers it. The chat card over the browser's page has none for this: it
-    moves up for a toast, so a toast that stood on its message box would push it up without end. */
+/**
+ * The message box of a chat, or that of an installed agent's page, unless a place or a dialog covers it. The chat card
+ * over the browser's page has none for this: it moves up for a toast, so a toast that stood on its message box would
+ * push it up without end.
+ */
 function dockBox(region: HTMLElement) {
-  return [...document.querySelectorAll('[data-component="session-prompt-dock"]')]
-    .filter(shows)
-    .filter((dock) => !dock.closest("[data-vxs-run]"))
+  return [...document.querySelectorAll('[data-component="session-prompt-dock"], [data-vxs-agent="composer"]')]
+    .filter((dock) => shows(dock) && !dock.closest("[data-vxs-run]"))
     .filter((dock) => {
       const box = dock.getBoundingClientRect()
       const top = document
@@ -91,6 +99,7 @@ function dockBox(region: HTMLElement) {
 export function createToastPlace() {
   const [shown, setShown] = createSignal(false)
   const [region, setRegion] = createSignal<HTMLDivElement>()
+  createEffect(() => region()?.style.setProperty("--vxs-stage-left", `${stageLeft()}px`))
   createEffect(() => {
     const element = region()
     if (!shown() || !element) return
@@ -99,7 +108,7 @@ export function createToastPlace() {
       if (!toast || document.documentElement.dataset.shell !== "signature") return
       const spot = toastSpot({
         window: { width: innerWidth, height: innerHeight },
-        left: parseFloat(document.documentElement.style.getPropertyValue("--vxs-toast-left")) || 0,
+        left: stageLeft(),
         toast: { width: toast.offsetWidth, height: toast.offsetHeight },
         dock: dockBox(element),
         keep: [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]

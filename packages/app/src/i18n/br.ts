@@ -272,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Apenas imagens, PDFs ou arquivos de texto podem ser anexados aqui.",
   "prompt.toast.modelAgentRequired.title": "Selecione um agente e modelo",
   "prompt.toast.modelAgentRequired.description": "Escolha um agente e modelo antes de enviar um prompt.",
+  "prompt.zdr.waiting":
+    "Ainda não enviada. O Vector está verificando o que a retenção zero de dados permite e envia sua mensagem quando souber. Se você alterar a mensagem antes disso, envie-a de novo.",
+  "prompt.zdr.unknown.title": "Sua mensagem não foi enviada",
+  "prompt.zdr.unknown.description":
+    "O Vector não consegue saber se a retenção zero de dados está ativada, então sua mensagem fica aqui. Envie-a de novo para verificar outra vez.",
+  "prompt.zdr.dropped.description":
+    "O Vector ainda a verificava antes do envio. Ela continua na caixa de mensagem onde você a escreveu, então pode enviá-la de novo.",
   "prompt.toast.worktreeCreateFailed.title": "Falha ao criar worktree",
   "prompt.toast.sessionCreateFailed.title": "Falha ao criar sessão",
   "prompt.toast.shellSendFailed.title": "Falha ao enviar comando shell",
@@ -408,6 +415,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Parou de aceitar permissões automaticamente",
   "toast.permissions.autoaccept.off.description": "Solicitações de permissão exigirão aprovação",
   "toast.permissions.mode.failed.title": "O Vector não conseguiu mudar o modo",
+  "toast.permissions.mode.unknown.description":
+    "O Vector não conseguiu verificar se aqui há uma pergunta antes de edições e comandos. Nada foi enviado nem alterado. Tente novamente.",
   "toast.permissions.mode.refused.description":
     "Esta conversa foi definida como Manual em outra janela ou em outro computador. Mude por lá ou comece uma nova conversa.",
   "toast.model.none.title": "Nenhum modelo selecionado",

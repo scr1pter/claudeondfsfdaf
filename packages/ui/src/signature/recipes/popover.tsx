@@ -1,5 +1,6 @@
 import { Popover, usePopoverContext } from "@kobalte/core/popover"
 import { createEffect, mergeProps, onCleanup, Show, splitProps, type ComponentProps, type ParentProps } from "solid-js"
+import { overDialog } from "./over-dialog"
 
 /**
  * Signature popover recipe (BLEND 2.5: menus and popovers share one surface). Kobalte Popover
@@ -8,6 +9,7 @@ import { createEffect, mergeProps, onCleanup, Show, splitProps, type ComponentPr
  *
  * Keyboard: opening moves focus in, Tab stays inside, and Escape or a close hands focus back to the trigger. Opened
  * by a click with the pointer the surface itself takes the focus, so nothing in it draws a ring until a key is used.
+ * Closed by one, the trigger has the focus without a ring.
  */
 
 export type VxsPopoverProps = ComponentProps<typeof Popover>
@@ -34,6 +36,9 @@ export type VxsPopoverContentProps = ParentProps<
   }
 >
 
+/** The browser's own option, which TypeScript does not know yet. */
+const NO_RING: FocusOptions & { focusVisible: boolean } = { preventScroll: true, focusVisible: false }
+
 /** The stops Tab makes inside a surface, in page order. */
 const stops = (surface: HTMLElement) =>
   [...surface.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex], [contenteditable]")].filter(
@@ -41,15 +46,21 @@ const stops = (surface: HTMLElement) =>
   )
 
 export function VxsPopoverContent(props: VxsPopoverContentProps) {
-  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onKeyDown"])
+  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onCloseAutoFocus", "onKeyDown"])
   const context = usePopoverContext()
   // True from a click on the trigger made with the pointer until the popover closes. A click made by a key has no
   // click count; a popover opened from code has no click at all.
   let pointer = false
+  // The same for the click on the trigger that closed it. Kobalte keeps the press from the browser, which then takes the
+  // focus coming back for a key's and draws a ring.
+  let pressed = false
   createEffect(() => {
     const trigger = context.triggerRef()
     if (!trigger) return
-    const note = (event: MouseEvent) => (pointer = event.detail > 0)
+    const note = (event: MouseEvent) => {
+      pointer = event.detail > 0
+      pressed = pointer && context.isOpen()
+    }
     trigger.addEventListener("click", note, true)
     onCleanup(() => trigger.removeEventListener("click", note, true))
   })
@@ -62,6 +73,7 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
     <Popover.Content
       {...rest}
       data-vxs="popover"
+      data-over-dialog={overDialog()}
       data-flush={local.flush ? "" : undefined}
       style={{ ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }}
       onOpenAutoFocus={(event: Event) => {
@@ -71,6 +83,14 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
         if (stops(event.currentTarget)[0]?.matches("input, textarea, [contenteditable]")) return
         event.preventDefault()
         event.currentTarget.focus({ preventScroll: true })
+      }}
+      onCloseAutoFocus={(event: Event) => {
+        local.onCloseAutoFocus?.(event)
+        const back = pressed
+        pressed = false
+        if (event.defaultPrevented || !back) return
+        event.preventDefault()
+        context.triggerRef()?.focus(NO_RING)
       }}
       onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLDivElement; target: Element }) => {
         if (typeof local.onKeyDown === "function") local.onKeyDown(event)

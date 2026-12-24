@@ -450,6 +450,25 @@ describe("the person's actions", () => {
     expect(w.fakes.store.hash(hostedRunningKey(ACCOUNT_ID)).size).toBe(1)
   })
 
+  test("a stop that could not even be recorded says so, and the session goes on running", async () => {
+    const w = await hostedWorld(ledger)
+    const session = await started(w)
+    // The record can be read and not written: each write is answered as one that came too late.
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) =>
+      typeof init?.body === "string" && init.body.includes('"stopping')
+        ? Response.json({ result: 0 })
+        : w.fetcher(input, init)) as typeof fetch
+    const answer = await invoke(
+      (request, response) => handleHostedSessionAction(request, response, "stop", { ...w.options, fetcher }),
+      { method: "POST", query: { id: session.id }, body: {}, authorization: w.desktopToken() },
+    )
+    expect(answer.status).toBe(503)
+    expect(answer.body.session).toBeUndefined()
+    expect(await readSessionRecord(session.id, w.fetcher)).toMatchObject({ state: "running" })
+    expect(w.provider.calls.filter((call) => call.startsWith("stop"))).toHaveLength(0)
+    expect((await action(w, session.id, "stop")).body.session).toMatchObject({ state: "ended", reason: "stopped" })
+  })
+
   test("take-over pauses the agent's model requests; control links need it; release gives control back", async () => {
     const w = await hostedWorld(ledger)
     const session = await started(w)

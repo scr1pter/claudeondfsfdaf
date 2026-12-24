@@ -272,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "画像、PDF、またはテキストファイルのみ添付できます。",
   "prompt.toast.modelAgentRequired.title": "エージェントとモデルを選択",
   "prompt.toast.modelAgentRequired.description": "プロンプトを送信する前にエージェントとモデルを選択してください。",
+  "prompt.zdr.waiting":
+    "まだ送信されていません。Vector はデータ保持ゼロで何が許可されるかを確認しており、わかり次第メッセージを送信します。その前にメッセージを変更した場合は、もう一度送信してください。",
+  "prompt.zdr.unknown.title": "メッセージは送信されませんでした",
+  "prompt.zdr.unknown.description":
+    "データ保持ゼロがオンかどうかを Vector が確認できないため、メッセージはここに残っています。もう一度送信すると、再度確認します。",
+  "prompt.zdr.dropped.description":
+    "送信前の確認がまだ終わっていませんでした。メッセージは入力した欄に残っているので、もう一度送信できます。",
   "prompt.toast.worktreeCreateFailed.title": "ワークツリーの作成に失敗しました",
   "prompt.toast.sessionCreateFailed.title": "セッションの作成に失敗しました",
   "prompt.toast.shellSendFailed.title": "シェルコマンドの送信に失敗しました",
@@ -409,6 +416,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "権限の自動承認を停止しました",
   "toast.permissions.autoaccept.off.description": "権限の要求には承認が必要になります",
   "toast.permissions.mode.failed.title": "モードを変更できませんでした",
+  "toast.permissions.mode.unknown.description":
+    "ここで編集やコマンドの前に確認されるかどうかを Vector は確かめられませんでした。何も送信・変更されていません。もう一度お試しください。",
   "toast.permissions.mode.refused.description":
     "この会話は別のウィンドウまたは別のコンピューターで Manual に設定されました。そちらで変更するか、新しい会話を始めてください。",
   "toast.model.none.title": "モデルが選択されていません",

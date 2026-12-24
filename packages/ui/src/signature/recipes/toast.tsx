@@ -1,5 +1,17 @@
 import { Toast, toaster } from "@kobalte/core/toast"
-import { createContext, createSignal, For, onCleanup, onMount, Show, untrack, useContext, type JSX } from "solid-js"
+import {
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+  useContext,
+  type JSX,
+} from "solid-js"
 import { Portal } from "solid-js/web"
 
 /**
@@ -10,7 +22,8 @@ import { Portal } from "solid-js/web"
  * One toast shows at a time, as the boards draw it. One that goes by itself comes before one that stays, which steps
  * back for it and returns, but never from under the pointer or the keyboard. One that stays without a button says what
  * is being done now: it comes before what was there, and steps back only for what comes later. A line that only says
- * something is done makes way for the next toast at once.
+ * something is done makes way for the next toast at once, and any other without a button that goes by itself after ten
+ * seconds: what waits can be a question, and how long a tool's words stand is the tool's choice.
  */
 
 export type VxsToastAction = {
@@ -66,12 +79,19 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
   )
   onCleanup(() => region?.remove(props.toastId))
   const front = () => !region || region.front() === props.toastId
+  // One that returns is a new live region to the browser, which would read its words out again.
+  const [read, setRead] = createSignal(false)
+  createEffect((before) => {
+    if (before && !front()) setRead(true)
+    return front()
+  }, false)
   const toast = () => (
     <Toast
       toastId={props.toastId}
       duration={buttons() ? Math.max(props.duration ?? 0, WITH_BUTTON) : props.duration}
       persistent={props.persistent}
       hidden={!front()}
+      aria-live={read() ? "off" : undefined}
       data-vxs="toast"
       data-variant={variant()}
       data-stacked={buttons() > 1 || (buttons() && props.description) ? "" : undefined}
@@ -140,8 +160,7 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
       </Show>
     </Toast>
   )
-  // One that goes by itself is drawn when its turn comes, so its time starts then. One that stays is only hidden: it
-  // is not read out again each time it returns.
+  // One that goes by itself is drawn when its turn comes, so its time starts then. One that stays is only hidden.
   return <Show when={props.persistent || front()}>{toast()}</Show>
 }
 
@@ -180,7 +199,7 @@ export const forgetToastFocus = () => {
 
 export const dismissVxsToast = (id: number) => toaster.dismiss(id)
 
-/** Mount once. Sits at the bottom of the stage; the frame sets --vxs-toast-left to the sidebar width. */
+/** Mount once. Sits at the bottom of the stage; the frame sets --vxs-stage-left on it to the sidebar width. */
 export function VxsToastRegion(props: {
   label?: string
   /** aria-label of the × on every card. */
@@ -249,6 +268,13 @@ export function VxsToastRegion(props: {
     setFront(next?.id)
     props.onShown?.(!!next)
   }
+  const crowded = createMemo(() => others() > 0)
+  createEffect(() => {
+    const id = front()
+    if (!crowded() || !waiting.some((item) => item.id === id && !item.stays && !item.button)) return
+    const timer = setInterval(() => !held() && document.hasFocus() && toaster.dismiss(id!), WITH_BUTTON)
+    onCleanup(() => clearInterval(timer))
+  })
   // Away from the window nothing is read: the time starts again when the person is back.
   const onBack = () => {
     since = performance.now()

@@ -273,6 +273,13 @@ export const dict = {
     "Seules les images, les PDF ou les fichiers texte peuvent être joints ici.",
   "prompt.toast.modelAgentRequired.title": "Sélectionnez un agent et un modèle",
   "prompt.toast.modelAgentRequired.description": "Choisissez un agent et un modèle avant d'envoyer un message.",
+  "prompt.zdr.waiting":
+    "Pas encore envoyé. Vector vérifie ce que la rétention zéro des données autorise et enverra votre message dès qu'il le saura. Si vous modifiez le message avant, envoyez-le de nouveau.",
+  "prompt.zdr.unknown.title": "Votre message n'a pas été envoyé",
+  "prompt.zdr.unknown.description":
+    "Vector ne peut pas savoir si la rétention zéro des données est activée : votre message reste donc ici. Envoyez-le de nouveau pour relancer la vérification.",
+  "prompt.zdr.dropped.description":
+    "Vector le vérifiait encore avant l'envoi. Il se trouve toujours dans la zone de message où vous l'avez écrit, vous pouvez donc le renvoyer.",
   "prompt.toast.worktreeCreateFailed.title": "Échec de la création de l'arbre de travail",
   "prompt.toast.sessionCreateFailed.title": "Échec de la création de la session",
   "prompt.toast.shellSendFailed.title": "Échec de l'envoi de la commande shell",
@@ -410,6 +417,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Acceptation automatique des permissions arrêtée",
   "toast.permissions.autoaccept.off.description": "Les demandes de permission nécessiteront une approbation",
   "toast.permissions.mode.failed.title": "Vector n'a pas pu changer le mode",
+  "toast.permissions.mode.unknown.description":
+    "Vector n’a pas pu vérifier si une question est posée ici avant les modifications et les commandes. Rien n’a été envoyé ni modifié. Réessayez.",
   "toast.permissions.mode.refused.description":
     "Cette conversation a été passée en Manual dans une autre fenêtre ou sur un autre ordinateur. Changez-le là-bas ou commencez une nouvelle conversation.",
   "toast.model.none.title": "Aucun modèle sélectionné",

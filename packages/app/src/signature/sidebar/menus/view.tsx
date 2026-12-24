@@ -44,7 +44,14 @@ const legend: { mark: string; label: VxsKey; glyph: () => JSX.Element }[] = [
   { mark: "unread", label: "vxs.tree.view.legend.unread", glyph: () => <span data-slot="dot" /> },
 ]
 
-export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anchor: () => HTMLElement | undefined }) {
+export function ViewMenu(props: {
+  tree: Tree
+  host: string
+  remote: boolean
+  anchor: () => HTMLElement | undefined
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const ctx = useFrameContext()
   const dialog = useDialog()
   const legendId = createUniqueId()
@@ -57,6 +64,8 @@ export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anc
       shift={0}
       flip={false}
       getAnchorRect={() => props.anchor()?.getBoundingClientRect()}
+      open={props.open}
+      onOpenChange={props.onOpenChange}
     >
       <VxsMenuTrigger data-component="vxs-tree-view" title={ctx.t("vxs.tree.host.viewTitle")}>
         {ctx.t("vxs.tree.host.view")}
@@ -89,7 +98,8 @@ export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anc
           {ctx.t("vxs.tree.view.archived")}
         </VxsMenuCheckboxItem>
         <VxsMenuItem onSelect={() => props.tree.markAllRead(props.host)}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
-        <VxsMenuSub>
+        {/* It is tall: near the foot of the window it moves up as far as it has to, and never opens upwards. */}
+        <VxsMenuSub flip="left-start" overflowPadding={14}>
           <VxsMenuSubTrigger>{ctx.t("vxs.tree.view.legend")}</VxsMenuSubTrigger>
           <VxsMenuSubContent
             width={216}

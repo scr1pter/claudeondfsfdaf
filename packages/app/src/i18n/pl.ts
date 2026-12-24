@@ -273,6 +273,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Można tutaj załączać tylko obrazy, pliki PDF lub pliki tekstowe.",
   "prompt.toast.modelAgentRequired.title": "Wybierz agenta i model",
   "prompt.toast.modelAgentRequired.description": "Wybierz agenta i model przed wysłaniem zapytania.",
+  "prompt.zdr.waiting":
+    "Jeszcze nie wysłano. Vector sprawdza, na co pozwala zerowe przechowywanie danych, i wyśle wiadomość, gdy to ustali. Jeśli wcześniej zmienisz wiadomość, wyślij ją ponownie.",
+  "prompt.zdr.unknown.title": "Wiadomość nie została wysłana",
+  "prompt.zdr.unknown.description":
+    "Vector nie może ustalić, czy zerowe przechowywanie danych jest włączone, więc wiadomość pozostaje tutaj. Wyślij ją ponownie, aby sprawdzić jeszcze raz.",
+  "prompt.zdr.dropped.description":
+    "Vector wciąż sprawdzał ją przed wysłaniem. Nadal jest w polu wiadomości, w którym ją napisano, więc można ją wysłać ponownie.",
   "prompt.toast.worktreeCreateFailed.title": "Nie udało się utworzyć drzewa roboczego",
   "prompt.toast.sessionCreateFailed.title": "Nie udało się utworzyć sesji",
   "prompt.toast.shellSendFailed.title": "Nie udało się wysłać polecenia powłoki",
@@ -408,6 +415,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Zatrzymano automatyczne akceptowanie uprawnień",
   "toast.permissions.autoaccept.off.description": "Żądania uprawnień będą wymagały zatwierdzenia",
   "toast.permissions.mode.failed.title": "Vector nie mógł zmienić trybu",
+  "toast.permissions.mode.unknown.description":
+    "Vector nie mógł sprawdzić, czy przed zmianami i poleceniami pojawia się tu pytanie. Niczego nie wysłano ani nie zmieniono. Spróbuj ponownie.",
   "toast.permissions.mode.refused.description":
     "Ta rozmowa została ustawiona na Manual w innym oknie lub na innym komputerze. Zmień tryb tam albo rozpocznij nową rozmowę.",
   "toast.model.none.title": "Nie wybrano modelu",

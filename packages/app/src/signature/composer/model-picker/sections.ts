@@ -16,6 +16,7 @@ import {
   matchRank,
   modelAccess,
   pickerModelKey,
+  pickerModelName,
   type PickerModel,
 } from "@/utils/provider-brand"
 
@@ -82,7 +83,13 @@ export function pickerGroups<T extends PickerModel>(input: {
   const keyed = keyedProviders(input.models)
   const sorted = (term: string) => {
     const groups = new Map<GroupID, T[]>()
-    buildModelSections({ models: input.models, term, now: input.now, popular: input.popular })
+    buildModelSections({
+      models: input.models,
+      term,
+      now: input.now,
+      popular: input.popular,
+      shown: pickerModelName,
+    })
       .flatMap((section) => section.items)
       .forEach((model) => {
         const id = groupOf(model, { hosted: input.hosted, keyed })
@@ -99,7 +106,9 @@ export function pickerGroups<T extends PickerModel>(input: {
 
 // A section can hold several providers' models, each already in its best order, so the best match of all comes first.
 const byMatch = <T extends PickerModel>(items: readonly T[], term: string, now: number) =>
-  items.toSorted((a, b) => (matchRank(a, term, now) ?? 0) - (matchRank(b, term, now) ?? 0))
+  items.toSorted(
+    (a, b) => (matchRank(a, term, now, pickerModelName(a)) ?? 0) - (matchRank(b, term, now, pickerModelName(b)) ?? 0),
+  )
 
 function split<T extends PickerModel>(id: GroupID, items: T[], whole: T[]): PickerGroup<T> {
   const provider = id.startsWith("provider:")
@@ -366,6 +375,7 @@ export function fixedEntries(input: {
     currentKey: input.current,
     recentKeys: input.recent?.flatMap((item) => (item ? [pickerModelKey(item)] : [])),
     fixed: true,
+    shown: pickerModelName,
   })
   if (sections.length === 0) return [{ kind: "empty", key: "empty", none: !input.term.trim() }]
   const rows = (items: readonly PickerModel[], place: "current" | "recent" | "group") =>

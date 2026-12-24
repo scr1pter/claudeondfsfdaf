@@ -21,8 +21,13 @@ export type ResearchOptions = ScenarioOptions & {
   stopped?: boolean
   /** The turn broke before a report. The store goes on calling the run `running` here too. */
   broken?: boolean
-  /** What works after the turn above: a fourth researcher, the judge that reads a finished report, or another question. */
-  after?: "researcher" | "judge" | "question"
+  /**
+   * What works after the turn above: a fourth researcher, the judge that reads a finished report, or another question.
+   * With "judged" that judge is done.
+   */
+  after?: "researcher" | "judge" | "judged" | "question"
+  /** Vector did the run itself, without researchers. */
+  alone?: boolean
   /** The lead ended its turn with its researchers in the background: still at work, or all back. */
   background?: "working" | "back"
   /** `research_report` was called with no run to save it to. */
@@ -42,6 +47,8 @@ export type ResearchOptions = ScenarioOptions & {
   judge?: boolean
   /** Turns of the chat, sent as messages after the board's. */
   answer?: "cancel"
+  /** What the person wrote back to a first plan; the one that waits is the second. */
+  note?: string
 }
 
 export const RESEARCH_ID = "ses_faq"
@@ -234,8 +241,18 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
       info: info(RESEARCH_ID, ANSWER, "assistant", ended),
       parts: [
         text(RESEARCH_ID, ANSWER, "prt_faq_1text", "I’ll research what people ask first, then draft the FAQ from the report. Here’s the plan. Change anything before I start."),
+        ...(options.note
+          ? [
+              lead("prt_faq_1zplan", "research_plan", {
+                status: "completed",
+                input: plan,
+                output: `The user replied to the plan instead of starting it: "${options.note}". Nothing was searched or read. Revise the plan with research_plan.`,
+                metadata: { plan, approved: false, answer: "steer" },
+              }),
+            ]
+          : []),
         planPart,
-        ...(phase === "plan" ? [] : SUBS.map((sub, index) => task(`prt_faq_3task${index}`, "researcher", researcherID(index + 1), sub, finished || !working || options.background === "back"))),
+        ...(phase === "plan" || options.alone ? [] : SUBS.map((sub, index) => task(`prt_faq_3task${index}`, "researcher", researcherID(index + 1), sub, finished || !working || options.background === "back"))),
         ...(finished && options.judge !== false ? [task("prt_faq_4judge", "research-judge", "ses_judge", "Check the notes", true)] : []),
         ...(finished
           ? [
@@ -275,10 +292,10 @@ export function withResearch(inner: Scenario, options: ResearchOptions = {}): Sc
               {
                 ...task(
                   "prt_faq_9after",
-                  options.after === "judge" ? "research-judge" : "researcher",
-                  options.after === "judge" ? "ses_judge" : researcherID(4),
-                  options.after === "judge" ? "Check the notes" : "What about refunds?",
-                  false,
+                  options.after === "researcher" ? "researcher" : "research-judge",
+                  options.after === "researcher" ? researcherID(4) : "ses_judge",
+                  options.after === "researcher" ? "What about refunds?" : "Check the notes",
+                  options.after === "judged",
                 ),
                 messageID: "msg_4001_assistant",
               },

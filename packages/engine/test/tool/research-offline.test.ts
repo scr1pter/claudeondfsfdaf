@@ -241,15 +241,17 @@ it.instance(
       const search = yield* (yield* ResearchSearchTool.pipe(Effect.provide(FetchHttpClient.layer))).init()
       const read = yield* (yield* ResearchReadTool.pipe(Effect.provide(FetchHttpClient.layer))).init()
       const browser = yield* (yield* ResearchBrowserTool).init()
-      const [searched, page, opened] = yield* Effect.all([
+      const tried = Effect.all([
         search.execute({ query: "heat pump field study savings" }, ctx),
         read.execute({ url: web.url("article", "/") }, ctx),
         browser.execute({ action: "open", url: web.url("article", "/") }, ctx),
-      ]).pipe(Effect.ensuring(zdr(undefined)))
+      ]).pipe(Effect.map((results) => results.map((result) => [result.output, result.metadata.refused])))
+      const offline = [ResearchRun.ZDR_OFFLINE, "offline"]
 
-      expect([searched.output, searched.metadata.refused]).toEqual([ResearchRun.ZDR_OFFLINE, "offline"])
-      expect([page.output, page.metadata.refused]).toEqual([ResearchRun.ZDR_OFFLINE, "offline"])
-      expect([opened.output, opened.metadata.refused]).toEqual([ResearchRun.ZDR_OFFLINE, "offline"])
+      expect(yield* tried.pipe(Effect.ensuring(zdr(undefined)))).toEqual([offline, offline, offline])
+      // Turned off, the run of a session that sent under it stays offline.
+      ZdrState.stick(session.id)
+      expect(yield* tried).toEqual([offline, offline, offline])
       expect(web.hits().filter((hit) => hit.site === "article")).toEqual([])
     }),
   120_000,

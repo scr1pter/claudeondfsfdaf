@@ -84,6 +84,7 @@ export const tree = {
   "vxs.tree.view.settingsTitle": "Opens Settings › Environment and servers",
   "vxs.tree.view.disconnect": "Disconnect",
   "vxs.tree.view.disconnectTitle": "Stops using this server until you connect it again",
+  "vxs.tree.project.moved": "{{name}} is now {{place}} of {{count}}",
   "vxs.tree.project.options": "{{name}} options",
   "vxs.tree.project.session": "New session",
   "vxs.tree.project.edit": "Edit repository…",
@@ -100,8 +101,11 @@ export const tree = {
   "vxs.tree.row.markRead": "Mark as read",
   "vxs.tree.row.copy": "Copy session link",
   "vxs.tree.row.archiveItem": "Archive",
-  "vxs.tree.row.unarchiveItem": "Unarchive session",
+  "vxs.tree.row.unarchiveItem": "Unarchive",
   "vxs.tree.row.unarchiveFailed": "Could not unarchive this session. Try again.",
+  "vxs.tree.row.archived": "Archived. View › Show archived lists it.",
+  "vxs.tree.row.unarchived": "Moved back to the sidebar",
+  "vxs.tree.row.copied": "Session link copied",
 
   "vxs.tree.edit.title": "Edit repository",
   "vxs.tree.edit.close": "Close Edit repository",
@@ -112,6 +116,7 @@ export const tree = {
   "vxs.tree.edit.startupHelp": "Runs after creating a new workspace (worktree).",
   "vxs.tree.edit.cancel": "Cancel",
   "vxs.tree.edit.save": "Save",
+  "vxs.tree.edit.saved": "Repository settings saved",
 
   "vxs.tree.rail.live": "Live: {{count}} items",
   "vxs.tree.rail.liveNeeds": "Live: {{count}} items, {{needs}} needs you",

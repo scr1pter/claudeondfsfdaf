@@ -86,6 +86,7 @@ for (const mixed of [false, true]) {
           tokens,
           codiumSteps: 1,
           unpricedSteps: 1,
+          tokensOwnOnly: true,
         },
       ],
       pageMessages: () => ({
@@ -158,17 +159,11 @@ for (const mixed of [false, true]) {
     const ledger = page
       .locator("section")
       .filter({ has: page.getByRole("heading", { name: "Live task ledger", exact: true }) })
-    // The new design's Context pane, in place of the ledger: what fills the window, and the cost.
-    const pane = page.getByRole("complementary", { name: "Context" }).getByRole("region", { name: "Context" })
-    await expect(ledger.or(pane)).toBeVisible()
-    if (await pane.isVisible()) {
-      await expect(pane).toContainText("50% of context used")
-      await expect(pane).not.toContainText(/99,?000|100,?000|200,?000|99K|100K|200K|cost unknown|unpriced/i)
-      const cost = pane.getByRole("definition").filter({ hasText: "Codium" })
-      await expect(cost).toHaveText(mixed ? "$0.12 + Codium" : "Codium")
-      if (!mixed) await expect(pane).not.toContainText(/\$|\btokens?\b/i)
-      return
-    }
+      .or(page.locator("[data-vxs-context]"))
+    await expect(ledger).toBeVisible()
+    // The new design's pane keeps this list folded.
+    const folded = ledger.getByRole("button", { name: "Session details", expanded: false })
+    if (await folded.isVisible()) await folded.click()
     await expect(ledger).toContainText("50%")
     await expect(ledger.getByText("Context limit", { exact: true })).toHaveCount(0)
     await expect(ledger).not.toContainText(/99,?000|100,?000|200,?000|cost unknown|unpriced/i)
@@ -182,6 +177,10 @@ for (const mixed of [false, true]) {
       await expect(ledger.getByText("Output tokens", { exact: true })).toHaveCount(0)
       await expect(ledger.getByText("Chat input tokens", { exact: true })).toHaveCount(0)
       await expect(ledger.getByText("Chat output tokens", { exact: true })).toHaveCount(0)
+      // The chat's own total leaves Codium's tokens out, so the shares are the latest turn's and not 0% each.
+      await expect(ledger).toContainText("Mix of the latest measured turn.")
+      await expect(ledger).toContainText("Input 99.0%")
+      await expect(ledger).toContainText("Output 1.0%")
     }
   })
 }

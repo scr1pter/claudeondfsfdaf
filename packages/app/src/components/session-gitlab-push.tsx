@@ -118,7 +118,7 @@ function GitlabPush(props: { projectPath: string }) {
       class="w-full max-w-[560px] mx-auto [&_[data-slot=dialog-body]]:min-h-0 [&_[data-slot=dialog-body]]:overflow-y-auto [&_[data-slot=dialog-body]]:overscroll-contain"
     >
       <div class="px-6 empty:hidden">
-        <OffInLocal source="gitlab" named />
+        <OffInLocal source={["gitlab", "git-remote"]} named />
       </div>
       <Switch>
         <Match when={mode() === "checking"}>

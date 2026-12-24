@@ -232,6 +232,30 @@ test("flag on: a plain question is answered on the card", async ({ page }) => {
   await expect(pane.locator(".vxs-tasks-answer-box").filter({ has: page.locator(".vxs-tasks-answer") })).toBeFocused()
 })
 
+test("flag on: Ask the agent on a finding stays in this conversation while a question waits", async ({ page }) => {
+  await open(page, { finding: true })
+  const made: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/session$/.test(new URL(request.url()).pathname)) made.push(request.url())
+  })
+  await expect(page.locator('[data-component="session-prompt-dock"]')).toContainText("Should the list include")
+  await page
+    .getByRole("article", { name: /^Vectorscope finding/ })
+    .getByRole("button", { name: "Ask the agent" })
+    .click()
+  // In the box, to be read and sent; then it waits behind the question, as every message does.
+  const dock = page.locator('[data-component="session-prompt-dock"]')
+  const box = dock.locator('[contenteditable="true"]').last()
+  await expect(box).toContainText("Vectorscope found a problem")
+  await expect(page.getByRole("button", { name: "Steer" })).toHaveCount(0)
+  await dock.locator('[data-action="prompt-submit"]').last().click()
+  await expect(page.getByRole("button", { name: "Steer" })).toBeVisible()
+  await expect(box).toHaveText("")
+  await expect(page.locator("#main-content, main").first()).toContainText("Vectorscope found a problem")
+  await expect(page).toHaveURL(/ses_warn/)
+  expect(made).toEqual([])
+})
+
 test("flag on: Hands in another conversation is named, and its card's controls reach the computer", async ({
   page,
 }) => {
@@ -532,7 +556,7 @@ test("flag on: the Morning line opens its jobs", async ({ page }) => {
   await pane.getByRole("button", { name: /^Done by Morning/ }).click()
   const jobs = page.getByRole("dialog")
   await expect(jobs).toContainText("Upgrade the site’s framework on vectordev.ai")
-  // The list stays open over the message box, so the button keeps the keyboard, and a second Enter sends nothing.
+  // The list stays open over the message box and keeps the keyboard, and a second Enter sends nothing.
   const sent: string[] = []
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().includes("/hosted-jobs")) sent.push(request.url())
@@ -540,7 +564,10 @@ test("flag on: the Morning line opens its jobs", async ({ page }) => {
   await jobs.getByRole("button", { name: "Return report here" }).first().focus()
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.length).toBe(1)
-  await expect(jobs.locator(":focus")).toHaveText(/^(Return report|Report connected) here$/)
+  // The engine took it, so the button goes at once, though the list of connected jobs still comes back empty here.
+  const job = jobs.getByRole("listitem").filter({ hasText: "Upgrade the site’s framework" })
+  await expect(job).toBeFocused()
+  await expect(job.getByRole("button", { name: "Return report here" })).toHaveCount(0)
   await page.keyboard.press("Enter")
   await expect(jobs.locator(":focus")).toHaveCount(1)
   expect(sent).toHaveLength(1)

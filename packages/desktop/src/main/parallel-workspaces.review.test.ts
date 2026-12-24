@@ -71,7 +71,7 @@ const { listBackgroundTasks } = await import("./background-tasks")
 const { listTaskWorkspaces } = await import("./agent-task-board")
 const { usePostingEngine } = await import("./posting-check")
 const { parseUnifiedDiff } = await import("./unified-diff")
-const { refreshAgentEnvironment, resolveAgentPath } = await import("./external-agents")
+const { outsideAgentPath, refreshAgentEnvironment } = await import("./external-agents")
 const { sameProject } = await import("./project-path")
 
 let sourcePath = ""
@@ -488,6 +488,7 @@ describe("an agent that works again in its own chat (191)", () => {
 
 describe("opening a pull request (192)", () => {
   const real = { PATH: process.env.PATH, SHELL: process.env.SHELL }
+  const temp = process.env.TMPDIR
   let remote = ""
 
   beforeEach(async () => {
@@ -495,6 +496,9 @@ describe("opening a pull request (192)", () => {
     const bin = join(userDataPath, "bin")
     await mkdir(bin)
     await mkdir(remote)
+    // Vector takes no program from the temporary folder, which every command may write, so that is another one here.
+    process.env.TMPDIR = join(userDataPath, "tmp")
+    await mkdir(process.env.TMPDIR)
     await runGit(["init", "-q", "--bare", "-b", "main"], remote)
     // Stands in for the GitHub CLI: signed in, no pull request yet, and it writes down how it was called.
     await writeFile(
@@ -512,7 +516,7 @@ esac
     process.env.PATH = `${bin}${delimiter}${real.PATH}`
     // The login shell would put its own folders, and a real gh in them, first.
     process.env.SHELL = "/bin/false"
-    if ((await resolveAgentPath("gh", refreshAgentEnvironment())) !== join(bin, "gh"))
+    if ((await outsideAgentPath("gh", sourcePath, refreshAgentEnvironment())) !== join(bin, "gh"))
       throw new Error("These tests must never reach a real GitHub CLI.")
     usePostingEngine(
       () => Promise.reject(new Error("no engine")),
@@ -522,6 +526,8 @@ esac
 
   afterEach(() => {
     Object.assign(process.env, real)
+    if (temp === undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR = temp
     refreshAgentEnvironment()
   })
 
@@ -610,7 +616,7 @@ esac
   test("a repository that pushes somewhere else is refused", async () => {
     const record = await onFeature(true)
     const elsewhere = join(userDataPath, "elsewhere.git")
-    await runGit(["init", "-q", "--bare", elsewhere], userDataPath)
+    await runGit(["init", "-q", "--bare", elsewhere], sourcePath)
     await runGit(["remote", "set-url", "--push", "origin", elsewhere], sourcePath)
     expect(await refusal(record.id)).toContain("pushes to another address")
     expect((await runGit(["for-each-ref"], elsewhere)).stdout).toBe("")
@@ -915,7 +921,7 @@ esac
     const record = await onFeature(true)
     expect(await refusal(record.id)).toBe("opened")
     const other = join(userDataPath, "other")
-    await runGit(["clone", "-q", "-b", record.gitBranch!, remote, other], userDataPath)
+    await runGit(["clone", "-q", "-b", record.gitBranch!, remote, other], sourcePath)
     await writeFile(join(other, "review.ts"), "export const review = 1\n")
     await commit(other, "From a reviewer")
     await runGit(["push", "-q"], other)

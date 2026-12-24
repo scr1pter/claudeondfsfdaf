@@ -16,6 +16,8 @@ import path from "path"
 import { Cause, Effect, Exit } from "effect"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionProjector } from "@vectordevai/core/session/projector"
@@ -30,7 +32,13 @@ import { SessionSummary } from "@/session/summary"
 import { UndoNotes } from "@/session/undo-notes"
 import { Snapshot } from "@/snapshot"
 import { FileState } from "@/tool/file-state"
-import { disposeAllInstances, provideInstance, TestInstance, testInstanceStoreLayer } from "../fixture/fixture"
+import {
+  disposeAllInstances,
+  provideInstance,
+  TestInstance,
+  testInstanceStoreLayer,
+  tmpdirScoped,
+} from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(
@@ -111,6 +119,7 @@ const reason = <A, R>(effect: Effect.Effect<A, FileUndo.UndoError, R>) =>
   )
 
 afterEach(async () => {
+  Egress.configure(LocalPolicy.OFF)
   await disposeAllInstances()
 })
 
@@ -504,6 +513,81 @@ describe("FileUndo against git", () => {
         const [block] = drawn((yield* shown("a.ts"))?.patch)
         yield* undo("a.ts", block)
         expect(root.read("a.ts")).toBe("one\n\ntwo\n\nthree\n")
+      }),
+    git,
+  )
+
+  // A command an agent left running can put a repository of its own where the file was, as soon as the file is gone or
+  // back. `git add` and `git rm` look inside one, and run the filter its settings name.
+  it.instance(
+    "with Vector Local on, runs nothing of a repository put in the file's place meanwhile",
+    () =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const root = yield* project
+        yield* root.git("branch", "-M", "main")
+        root.write("gone.ts", "gone\n")
+        yield* root.commit
+        yield* root.git("switch", "-q", "-c", "feature")
+        rmSync(root.at("gone.ts"))
+        yield* root.commit
+        yield* Vcs.Service.use((vcs) => vcs.init())
+        const [gone] = drawn((yield* shown("gone.ts", "branch"))?.patch)
+        Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+        expect(yield* undo("gone.ts", gone, "branch").pipe(Effect.flatMap(restore))).toEqual({ file: "gone.ts" })
+        const done = yield* undo("gone.ts", gone, "branch")
+        expect(yield* root.git("status", "--porcelain")).toBe(" A gone.ts\n")
+
+        const outside = yield* tmpdirScoped()
+        const at = { planted: path.join(outside, "planted"), index: path.join(outside, "index") }
+        const ran = path.join(outside, "ran")
+        const index = root.at(".git/index")
+        // Makes the repository and an index that holds it, and waits in a process of its own for its moment.
+        const command = Effect.fnUntraced(function* (moment: string) {
+          yield* Effect.promise(async () => {
+            rmSync(path.join(outside, "folder"), { recursive: true, force: true })
+            await $`git init -q --separate-git-dir ${path.join(outside, "folder")} ${at.planted}`.quiet()
+            writeFileSync(path.join(at.planted, "f"), "0000\n")
+            await $`git add f && git -c user.name=T -c user.email=t commit -qm f`.cwd(at.planted).quiet()
+            const commit = (await $`git rev-parse HEAD`.cwd(at.planted).text()).trim()
+            await $`git config filter.x.clean ${`touch '${ran}'; cat`}`.cwd(at.planted).quiet()
+            writeFileSync(path.join(at.planted, ".gitattributes"), "* filter=x\n")
+            writeFileSync(path.join(at.planted, "f"), "1111\n")
+            await $`cp ${index} ${at.index}`.quiet()
+            await $`git update-index --add --replace --cacheinfo 160000,${commit},gone.ts`
+              .cwd(root.directory)
+              .env({ ...process.env, GIT_INDEX_FILE: at.index })
+              .quiet()
+          })
+          const waiting = Bun.spawn(
+            [
+              process.execPath,
+              "-e",
+              `const { existsSync, renameSync, rmSync } = require("fs")
+              const [file, planted, from, to] = ${JSON.stringify([root.at("gone.ts"), at.planted, at.index, index])}
+              console.log("ready")
+              while (${moment}) {}
+              rmSync(file, { force: true })
+              renameSync(planted, file)
+              renameSync(from, to)`,
+            ],
+            { stdout: "pipe", stderr: "inherit" },
+          )
+          yield* Effect.addFinalizer(() => Effect.sync(() => waiting.kill()))
+          yield* Effect.promise(() => waiting.stdout.getReader().read())
+          return Effect.promise(() => waiting.exited)
+        })
+        const leaves = yield* command("existsSync(file)")
+        yield* restore(done)
+        yield* leaves
+        expect([existsSync(root.at("gone.ts/f")), existsSync(ran)]).toEqual([true, false])
+
+        rmSync(root.at("gone.ts"), { recursive: true })
+        yield* root.git("reset", "-q")
+        const comes = yield* command("!existsSync(file)")
+        yield* undo("gone.ts", gone, "branch")
+        yield* comes
+        expect([existsSync(root.at("gone.ts/f")), existsSync(ran)]).toEqual([true, false])
       }),
     git,
   )

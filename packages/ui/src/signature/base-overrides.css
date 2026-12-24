@@ -10,6 +10,10 @@
     outline: var(--vxs-focus-width) solid var(--vxs-focus) !important;
     outline-offset: 2px !important;
   }
+  /* A text field shows its focus on its border; index.css outlines every input inside it with !important. */
+  html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="input"]:focus-visible {
+    outline: none !important;
+  }
   /* Rows and pills: inset ring, no outline. */
   html[data-shell="signature"] [data-component^="vxs-"][data-focus-ring="inset"]:focus-visible {
     outline: none !important;

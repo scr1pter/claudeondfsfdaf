@@ -2,6 +2,20 @@
  * Signature frame (U07): stage, sidebar column, header row 1's box, the placeholder slots. FRAME 2, 3, 3.11, 3.12, 4.
  * Every selector starts with html[data-shell="signature"]; px and --vxs-* only.
  */
+
+/* `html` alone reads it (window-material.css). Inherited, each step of the sidebar's edge restyled the whole page. */
+@property --vxs-toast-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel off the boards and
+   a paragraph with `code` in it a pixel taller. The boards use the default, for every element. */
+html[data-shell="signature"] * {
+  text-rendering: auto;
+}
+
 html[data-shell="signature"] [data-vxs-shell] {
   background: var(--vxs-main);
   color: var(--vxs-text);
@@ -152,9 +166,7 @@ html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-head
 }
 
 /* With the session tabs shown, their strip is that row (session-tabs.css). */
-html[data-shell="signature"][data-vector-native-chrome="windows"]
-  [data-vxs-stage]:has(> div > [data-vxs-session-tabs])
-  [data-vxs-header] {
+html[data-shell="signature"][data-vector-native-chrome="windows"] [data-vxs-stage][data-vxs-tabbed] [data-vxs-header] {
   padding-right: 12px;
 }
 

@@ -12,6 +12,7 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useLocalStatus } from "@/features/local/use-local"
 import {
+  askAgentPrompt,
   keptDismissals,
   reviewCatalog,
   reviewSpendText,
@@ -23,24 +24,24 @@ import {
   type ReviewRequest,
   type WorkingTreeFile,
 } from "@/features/pull-requests/ai-review"
+import { REMEMBER, REMEMBERED } from "@/features/pull-requests/finding-actions"
 import { pullRequestErrorMessage } from "@/features/pull-requests/pull-request-actions"
 import {
   countOpenPullRequests,
   createPullRequests,
-  REMEMBER,
-  REMEMBERED,
   type PullRequestDetail,
   type PullRequestsProps,
   type ReviewDone,
 } from "@/features/pull-requests/pull-requests"
 import { useProviders } from "@/hooks/use-providers"
+import { requestComposerPrompt } from "@/utils/composer-handoff"
 import type { ServerScope } from "@/utils/server-scope"
 import { showToast } from "@/utils/toast"
 import type { LiveSource } from "../../data/live-items"
 import type { VxsKey } from "../../i18n"
 import type { FrameContext } from "../../registry/context"
 import { parsePlacePath, placeHref } from "../../registry/places"
-import { historyBack, historyForward, canBack } from "../../sidebar/top/history"
+import { canBack, historyBack, historyForward, lastPathWhere } from "../../sidebar/top/history"
 import { chooseReviewModel, countRules, displayName, sendsTo } from "./model-choice"
 import { codeAround, compareRun, findingsOf, type CodeLines, type Reviewed } from "./review/compare"
 import { failedRun, finishedRun, type VectorscopeRun } from "./runs"
@@ -129,26 +130,12 @@ export function createVectorscope(ctx: FrameContext) {
     get onApplyFix() {
       return review().onApplyFix
     },
+    // Asked through the box (`ask` below), which sends the message itself.
     get onAskAgent() {
-      const ask = review().onAskAgent
-      return ask && ((text: string) => void handOver(() => ask(text)))
+      return review().onAskAgent
     },
   }
   const model = createPullRequests(props)
-
-  // A finding goes to the task the person has open. This screen covers it, so it comes back first, and its message box
-  // takes the finding once it is there. With no task under the screen, or one of another repository, a new one starts.
-  async function handOver(give: () => void) {
-    if (!canBack()) return give()
-    const directory = repository()
-    historyBack(ctx.trigger)
-    await until(() => !onScreen() && document.querySelector('[data-component="prompt-input"]') !== null)
-    if (openRepository() !== directory) {
-      historyForward(ctx.trigger)
-      await until(onScreen)
-    }
-    give()
-  }
 
   const client = (directory: string) => serverSDK().createClient({ directory, throwOnError: true })
 
@@ -387,6 +374,84 @@ export function createVectorscope(ctx: FrameContext) {
     }
     return compareRun(reviewed(run.id)!, reviewed, earlier() ? undefined : model.selected()?.headRefOid || undefined)
   })
+
+  // "Ask the agent" opens a box with the message that goes with the finding. What was written there stays with the
+  // finding until it is sent, however the box is closed.
+  type Asked = { draft: string; context: boolean }
+  const [asks, setAsks] = createSignal<Record<string, Asked>>({})
+  const [asking, setAsking] = createSignal<string>()
+  const [sent, setSent] = createSignal<Record<string, { title: string; path: string }>>({})
+  const askKey = (id: string) => `${shownId() ?? ""}:${id}`
+  /** The page before this one, when it is a task that works in the folder that was reviewed: a finding goes there. */
+  const openTask = () => {
+    const path = canBack() && openRepository() === repository() ? lastPathWhere(() => true) : undefined
+    const id = path?.match(/\/session\/([^/?#]+)/)?.[1]
+    const session = id ? serverSync().session.get(id) : undefined
+    return path && id && session
+      ? { path, title: session.title, working: serverSync().session.data.session_working(id) }
+      : undefined
+  }
+  const askOpen = createMemo(() => {
+    const id = asking()
+    const outcome = model.review()
+    if (!id || !outcome || !props.onAskAgent || readOnly() || page() !== "detail" || model.dismissed()[id])
+      return undefined
+    const finding = findingsOf(outcome).find((item) => item.id === id && item.ask)
+    const written = asks()[askKey(id)]
+    return finding && written ? { finding, ...written } : undefined
+  })
+  const ask = {
+    open: askOpen,
+    task: openTask,
+    /** Where a finding went. */
+    sent: (id: string) => sent()[askKey(id)],
+    start(finding: ReviewFindingView) {
+      const pr = model.panel.view === "changes" ? undefined : model.selected()
+      const title = finding.title.replaceAll("`", "").replace(/\.$/, "")
+      const draft = pr
+        ? ctx.t("vxs.vectorscope.ask.draft", { number: pr.number, title })
+        : ctx.t("vxs.vectorscope.ask.draft.changes", { title })
+      batch(() => {
+        setAsks((all) => ({ [askKey(finding.id)]: { draft, context: true }, ...all }))
+        setAsking(finding.id)
+      })
+    },
+    write: (change: Partial<Asked>) => {
+      const id = asking()
+      if (id) setAsks((all) => ({ ...all, [askKey(id)]: { ...all[askKey(id)]!, ...change } }))
+    },
+    close: () => setAsking(undefined),
+    send() {
+      const now = askOpen()
+      const start = props.onAskAgent
+      if (!now || !start) return
+      const key = askKey(now.finding.id)
+      const task = openTask()
+      const pr = model.panel.view === "changes" ? undefined : model.selected()
+      const text = [now.draft.trim(), ...(now.context ? [askAgentPrompt(pr, now.finding)] : [])].join("\n\n")
+      setAsking(undefined)
+      void handOver(() => {
+        // Taken by the message box of the open task; one that holds unsent words leaves it, and a new task starts.
+        const taken = requestComposerPrompt({ text, send: true })
+        if (!taken) start(text)
+        setAsks((all) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== key)))
+        if (taken && task) setSent((all) => ({ ...all, [key]: task }))
+      })
+    },
+  }
+  // A finding goes to the task the person has open. This screen covers it, so it comes back first, and its message box
+  // takes the finding once it is there. With no task under the screen, or one of another repository, a new one starts.
+  async function handOver(give: () => void) {
+    if (!canBack()) return give()
+    const directory = repository()
+    historyBack(ctx.trigger)
+    await until(() => !onScreen() && document.querySelector('[data-component="prompt-input"]') !== null)
+    if (openRepository() !== directory) {
+      historyForward(ctx.trigger)
+      await until(onScreen)
+    }
+    give()
+  }
 
   // What the person does with a run is kept with it, so it is as they left it when they come back. A rule that was
   // saved can be taken back only by the window that saved it.
@@ -711,6 +776,7 @@ export function createVectorscope(ctx: FrameContext) {
   const openPullRequest = async (number: number) => {
     const open = model.selected()?.number === number && !model.panel.view && page() !== "detail"
     if (open || running() === number) {
+      model.setCreateOpen(false)
       go("detail")
       return true
     }
@@ -770,12 +836,17 @@ export function createVectorscope(ctx: FrameContext) {
     setPage("detail")
   }
 
+  /** Whether the form of a new pull request has a place on this page: the Overview, and over an open pull request. */
+  const canCreate = () =>
+    page() === "overview" || (page() === "detail" && !model.panel.view && Boolean(model.selected()))
+
   const toggleCreate = () => {
-    const open = page() === "detail" || !model.createOpen()
+    const open = !canCreate() || !model.createOpen()
     batch(() => {
-      if (open) overview()
-      // A new form starts as a draft, as the board has it; one that was closed half-written comes back as it was.
-      if (open && !model.createTitle() && !model.createBody()) model.setCreateDraft(true)
+      if (!canCreate()) overview()
+      // A new form starts as its board has it, a draft on the Overview; one that was closed half-written comes back as
+      // it was.
+      if (open && !model.createTitle() && !model.createBody()) model.setCreateDraft(page() === "overview")
       model.setCreateOpen(open)
     })
   }
@@ -860,6 +931,8 @@ export function createVectorscope(ctx: FrameContext) {
     mergedAs: (number: number) => merged()[number],
     reviewAgain,
     canRestore,
+    ask,
+    canCreate,
     openAutomatic,
     openLocalReviews,
     toggleCreate,

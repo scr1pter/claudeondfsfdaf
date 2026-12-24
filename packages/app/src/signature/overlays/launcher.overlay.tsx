@@ -277,7 +277,7 @@ function Sharing() {
   )
 }
 
-/** The name and the instructions. They take the focus when the launcher opens. */
+/** The name and the instructions. The instructions take the focus when the launcher opens, not the close button. */
 function Mission() {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
@@ -300,7 +300,7 @@ function Mission() {
       <textarea
         id="vector-agent-launcher-prompt"
         data-part="field"
-        data-vxs-focus=""
+        data-vxs-focus
         data-run={run() ? "" : undefined}
         rows={run() ? 4 : 3}
         aria-label={ctx.t("vxs.launcher.prompt")}

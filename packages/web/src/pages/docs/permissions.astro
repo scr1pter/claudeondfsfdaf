@@ -335,6 +335,14 @@ export const prerender = true
             it is Vector Local you turn off. A terminal the agent opened before the sandbox was on runs outside it, so
             Vector asks before the agent types into it again.
           </p>
+          <p>
+            {release121.since} both sandboxes also keep the Git config and hooks of the repository you opened, and of
+            its submodules, read-only, because Git runs the programs they name. That includes the folder
+            <code>core.hooksPath</code> names, such as <code>.husky</code>, but not the repository's own code a hook goes
+            on to run. Neither covers a repository that a command makes, or a submodule whose <code>.git</code> is a
+            folder of its own. <a href="/docs/local">Vector Local</a> says which Git does not look inside one while it is
+            on; with this sandbox alone, all of Vector's Git does.
+          </p>
           <p class="note">
             It is opt-in and off by default, and Windows ships no equivalent, so on Windows Vector reports that it is
             running unconfined instead of implying protection it cannot provide.

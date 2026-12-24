@@ -279,6 +279,13 @@ export const dict = {
   "prompt.toast.modelAgentRequired.title": "Wählen Sie einen Agenten und ein Modell",
   "prompt.toast.modelAgentRequired.description":
     "Wählen Sie einen Agenten und ein Modell, bevor Sie eine Eingabe senden.",
+  "prompt.zdr.waiting":
+    "Noch nicht gesendet. Vector prüft, was die Null-Datenspeicherung erlaubt, und sendet Ihre Nachricht, sobald das feststeht. Wenn Sie die Nachricht vorher ändern, senden Sie sie erneut.",
+  "prompt.zdr.unknown.title": "Ihre Nachricht wurde nicht gesendet",
+  "prompt.zdr.unknown.description":
+    "Vector kann nicht feststellen, ob die Null-Datenspeicherung aktiviert ist, daher bleibt Ihre Nachricht hier. Senden Sie sie erneut, um noch einmal zu prüfen.",
+  "prompt.zdr.dropped.description":
+    "Vector hat sie vor dem Senden noch geprüft. Sie steht weiterhin im Eingabefeld, in dem Sie sie geschrieben haben, und kann erneut gesendet werden.",
   "prompt.toast.worktreeCreateFailed.title": "Worktree konnte nicht erstellt werden",
   "prompt.toast.sessionCreateFailed.title": "Sitzung konnte nicht erstellt werden",
   "prompt.toast.shellSendFailed.title": "Shell-Befehl konnte nicht gesendet werden",
@@ -417,6 +424,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Automatische Akzeptanz von Berechtigungen gestoppt",
   "toast.permissions.autoaccept.off.description": "Berechtigungsanfragen erfordern eine Genehmigung",
   "toast.permissions.mode.failed.title": "Vector konnte den Modus nicht ändern",
+  "toast.permissions.mode.unknown.description":
+    "Vector konnte nicht prüfen, ob hier vor Änderungen und Befehlen gefragt wird. Es wurde nichts gesendet oder geändert. Versuche es erneut.",
   "toast.permissions.mode.refused.description":
     "Diese Unterhaltung wurde in einem anderen Fenster oder auf einem anderen Computer auf Manual gestellt. Ändere den Modus dort oder beginne eine neue Unterhaltung.",
   "toast.model.none.title": "Kein Modell ausgewählt",

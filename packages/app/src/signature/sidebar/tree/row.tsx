@@ -42,6 +42,13 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
       data-open={open() ? "" : undefined}
       onPointerEnter={() => setArmed(true)}
       onFocusIn={() => setArmed(true)}
+      // A right click and the menu key: the same menu, at the same place.
+      onContextMenu={(event) => {
+        if (!props.row.directory) return
+        event.preventDefault()
+        setArmed(true)
+        menu(true)
+      }}
     >
       <Show when={props.row.level > 0}>
         <span aria-hidden="true" data-slot="trunk" style={{ top: `${trunk().top}px`, height: `${trunk().height}px` }} />
@@ -113,6 +120,7 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
               title={props.row.title}
               directory={directory()}
               href={props.row.href}
+              strip={props.strip}
               anchor={button}
               open={open()}
               onOpenChange={menu}

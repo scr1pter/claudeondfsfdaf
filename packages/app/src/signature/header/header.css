@@ -29,11 +29,12 @@ html[data-shell="signature"] [data-vector-session-conversation] {
 
 /*
  * The one fight with legacy !important (index.css draws a focus outline on every input while focus indicators are
- * on): the branch search field shows its caret only, as the board draws it. The header's own buttons carry
+ * on): the search fields of the branch and repository menus show their caret only, as the boards draw them. The header's own buttons carry
  * data-component="vxs-header-control", so the Signature focus ring in base-overrides.css is theirs too.
  */
 @layer base {
-  html[data-shell="signature"] [data-vxs-part="branch-search"] input:focus-visible {
+  html[data-shell="signature"] [data-vxs-part="branch-search"] input:focus-visible,
+  html[data-shell="signature"] [data-vxs-chips="projects"] input[data-slot="search"]:focus-visible {
     outline: none !important;
   }
 }
@@ -444,9 +445,12 @@ html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data
 html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="check"]:empty {
   display: none;
 }
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="key"],
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="meta"] {
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="key"] {
   order: 2;
+}
+/* The badge stands before the check, the key after it. */
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="meta"] {
+  display: contents;
 }
 
 /*
@@ -615,7 +619,9 @@ html[data-shell="signature"] [data-vxs-part="usage-tip"] {
   width: 230px;
 }
 html[data-shell="signature"] [data-vxs-part="ring-tip"] {
-  width: 120px;
+  width: max-content;
+  min-width: 120px;
+  max-width: 230px;
 }
 html[data-shell="signature"] [data-vxs-part="usage-tip"][data-expanded],
 html[data-shell="signature"] [data-vxs-part="ring-tip"][data-expanded] {
@@ -632,7 +638,8 @@ html[data-shell="signature"] [data-vxs-part="tip-row"] {
   min-height: 20px;
 }
 html[data-shell="signature"] [data-vxs-part="tip-label"] {
-  flex: 1;
+  /* From its own width: the ring's card is as wide as its words, and a label counted as nothing was cut to a letter. */
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

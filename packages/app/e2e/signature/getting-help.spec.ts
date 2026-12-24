@@ -70,7 +70,7 @@ async function open(page: Page, input: Input = {}) {
         ...setup.mock,
         ...(input.agents === 0 ? { sessionStatus: {} } : {}),
         // An engine that says nothing of its flags holds every question for the help assistant.
-        capabilities: { zeroDataRetention: Boolean(input.zdr) },
+        capabilities: { backgroundSubagents: false, zeroDataRetention: Boolean(input.zdr) },
         ...(input.events ? { events: () => input.events!.splice(0), eventRetry: 100, permissions: [] } : {}),
       },
     },
@@ -386,7 +386,9 @@ test.describe("Getting started", () => {
     await openStarting(page)
     await starting(page).getByRole("button", { name: "Hide Getting started" }).click()
     await expect(starting(page)).toHaveCount(0)
-    await expect(page.getByText("Getting started is hidden. Help › Take the tour still works.")).toBeVisible()
+    await expect(page.locator('[data-vxs="toast"][data-variant="line"]')).toHaveText(
+      "Getting started is hidden. Help › Take the tour still works.",
+    )
     expect(await flags(page)).toMatchObject({ dismissed: true })
     await reload(page)
     await moreButton(page).click()
@@ -858,8 +860,8 @@ test.describe("the Help drawer", () => {
       await expect(field(page)).toHaveValue("Where is Settings?")
       expect(asked, JSON.stringify(answer)).toHaveLength(0)
     }
-    // Other flags without it: an engine from before zero data retention.
-    await flagsAnswer(page, { json: { workflows: true } })
+    // Its flags without it: an engine from before zero data retention.
+    await flagsAnswer(page, { json: { backgroundSubagents: false, workflows: true } })
     await enter(page)
     await expect(help(page).getByRole("log")).toContainText("Answer 1")
     expect(asked).toHaveLength(1)
@@ -1022,9 +1024,8 @@ test.describe("the Help drawer", () => {
       await page.getByRole("menuitem", { name: "Disconnect" }).click()
       const servers = page.getByRole("dialog")
       const options = servers.locator('[data-slot="list-item"]').filter({ hasText: remote.name }).getByRole("button")
-      await options.press("Enter")
-      // By key: the mouse cannot reach this menu here, it lies under the server list.
-      await page.locator('[role="menuitem"]', { hasText: "Delete" }).press("Enter")
+      await options.click()
+      await page.getByRole("menuitem", { name: "Delete" }).click()
       await expect(host).toHaveCount(0)
       await page.keyboard.press("Escape")
       await expect(servers).toHaveCount(0)

@@ -222,14 +222,37 @@ describe("computer apps never-list", () => {
       expect(viewers.map((entry) => entry.name)).toContain(name)
   })
 
+  test("apps listed after the measured helper count for Vector's own checks at once, and not for the helper", () => {
+    for (const app of [
+      ...["nxplayer.exe", "ToDesk.exe", "UltraViewer_Desktop.exe", "Supremo.exe", "ScreenConnect.WindowsClient.exe"],
+      ...["mRemoteNG.exe", "RDCMan.exe", "RemoteDesktopManager.exe", "RemoteDesktopManager64.exe"],
+    ].map((name) => exe(name)))
+      expect([app.name, ComputerApps.category(app)]).toEqual([app.name, "remote-viewer"])
+    for (const id of ["com.nomachine.nxdock", "com.edovia.screens.5", "com.nulana.remotixmac", "com.devolutions.rdm"])
+      expect([id, ComputerApps.category(mac(id))]).toEqual([id, "remote-viewer"])
+    for (const app of [exe("KeeWeb.exe"), exe("Buttercup.exe"), exe("SafeInCloud.exe"), mac("net.antelle.keeweb")])
+      expect([app.name, ComputerApps.category(app)]).toEqual([app.name, "password-manager"])
+    expect(ComputerApps.category(exe("ttermpro.exe"))).toBe("terminal")
+    // Renamed on disk, and signed: still never, and no preference takes it out.
+    const renamed = exe("ToDesk.exe", { verified: true, publisher: "Vendor", exe: "C:\\Apps\\help.exe" })
+    expect(ComputerApps.builtinVerdict(renamed, { unblocked: ["builtin:todesk"] })).toMatchObject({ verdict: "never" })
+    for (const app of [
+      ...["Messenger.exe", "KakaoTalk.exe", "DingTalk.exe", "Lark.exe", "Feishu.exe", "QQ.exe"],
+      ...["Mattermost.exe", "Beeper.exe"],
+    ].map((name) => exe(name)))
+      expect([app.name, ComputerApps.category(app)]).toEqual([app.name, "messaging"])
+    // The helper's own list is measured with it, so it learns these with its next version.
+    for (const entry of ComputerApps.ADDED) expect(ComputerApps.TABLE).not.toContain(entry)
+  })
+
   test("every listed id resolves to its own entry's category", () => {
-    for (const entry of ComputerApps.TABLE)
+    for (const entry of ComputerApps.LISTED)
       for (const sample of samples(entry))
         expect(ComputerApps.category(sample.app, sample.signals), `${entry.key} ${sample.id}`).toBe(entry.category)
   })
 
   test("table keys are unique and default blocks are removable and never in a never category", () => {
-    const keys = ComputerApps.TABLE.map((entry) => entry.key)
+    const keys = ComputerApps.LISTED.map((entry) => entry.key)
     expect(new Set(keys).size).toBe(keys.length)
     for (const key of keys) expect(key).toMatch(/^builtin:[a-z0-9-]+$/)
     for (const entry of ComputerApps.DEFAULT_BLOCKED) {

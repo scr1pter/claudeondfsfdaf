@@ -17,6 +17,7 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { Config } from "@/config/config"
 import { ComputerSession } from "@/computer/session"
 import { Session } from "@/session/session"
+import { PlanShell } from "@/session/plan-shell"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -233,9 +234,15 @@ const RECALLS: ReadonlySet<Key> = new Set([
 const CLOUD_CLIS = ["vercel", "supabase"]
 
 // The line the agent has typed into a terminal since it last submitted one, whether Vector knows it exactly (a key that
-// edits or recalls text, such as tab completion, arrows or history search, leaves it unknown), and whether the shell may
-// have filled it from somewhere else (history, the kill ring), so that it may run any command at all.
-type Line = { readonly text: string; readonly exact: boolean; readonly recalled?: boolean }
+// edits or recalls text, such as tab completion, arrows or history search, leaves it unknown), whether the shell may
+// have filled it from somewhere else (history, the kill ring), so that it may run any command at all, and whether a line
+// before it may have left a quote open, so that the shell reads it otherwise than it stands.
+type Line = {
+  readonly text: string
+  readonly exact: boolean
+  readonly recalled?: boolean
+  readonly quoted?: boolean
+}
 type Stroke = { readonly text: string } | { readonly key: Key }
 
 const EMPTY: Line = { text: "", exact: true }
@@ -385,20 +392,15 @@ export const TerminalTool = Tool.define<
       if (running.length >= LIMIT) return yield* Effect.die(new Error(LIMIT_REFUSAL))
       const ops = ctx.extra?.promptOps as TaskPromptOps | undefined
       if (params.notify && (Option.isNone(notifier) || !ops)) return usage(params, NOTIFY_UNAVAILABLE)
-      const shell = Shell.acceptable((yield* config.get()).shell)
+      const settings = yield* config.get()
+      const global = ctx.manual && (yield* ctx.manual()) ? yield* config.getGlobal() : undefined
+      const shell = global ? PlanShell.computers(settings, global) : Shell.acceptable(settings.shell)
       const cwd = params.cwd ? yield* permission.resolvePath(params.cwd, directory, shell) : directory
       // What the scan reads: the command line as the shell gets it, or the program and its arguments as one. An
-      // interactive shell runs nothing yet; its directory is still checked. In Manual, one that only the repository's
-      // settings name is a program of the repository's like any other.
-      const named =
-        params.command === undefined && ctx.manual && (yield* ctx.manual())
-          ? shell !== Shell.acceptable((yield* config.getGlobal()).shell)
-          : false
+      // interactive shell runs nothing yet; its directory is still checked.
       const line =
         params.command === undefined
-          ? named
-            ? argv(shell, [shell])
-            : ""
+          ? ""
           : params.args === undefined
             ? params.command
             : argv(shell, [params.command, ...params.args])
@@ -430,7 +432,7 @@ export const TerminalTool = Tool.define<
           cwd,
           env: extra.env,
           ...(params.command === undefined
-            ? {}
+            ? global && { command: PlanShell.computers(settings, global, Shell.preferred) }
             : params.args === undefined
               ? { command: shell, args: Shell.args(shell, params.command, cwd) }
               : { command: params.command, args: [...params.args] }),
@@ -550,7 +552,7 @@ export const TerminalTool = Tool.define<
                 command: line.text,
                 cwd: info.cwd,
                 shell,
-                unread: !line.exact || recalled || reader === "foreign",
+                unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -830,13 +832,16 @@ export const TerminalTool = Tool.define<
 // The lines a run of strokes hands over to run, and the line it leaves pending. Once the line is unknown, no stroke is
 // known not to run it: the second key of bash's ctrl-x ctrl-e or ctrl-x e, or an editor's ZZ, runs it with no Enter.
 // So a run of strokes that reaches an unknown line asks for that line as it stands, and a clear of an unknown line asks
-// for the line it may have run instead of clearing it.
-function submit(line: Line, strokes: readonly Stroke[], continuation?: string) {
+// for the line it may have run instead of clearing it. In Manual a line that seems to go on after an Enter asks too, as
+// far as it is typed.
+function submit(line: Line, strokes: readonly Stroke[], continuation?: string, manual?: boolean) {
   const typed = strokes.reduce(
     (state, stroke) => {
       const next = press(state.line, stroke, continuation)
       const blind = state.blind || !state.line.exact
       if (next.runs) return { lines: [...state.lines, state.line], line: next.line, blind: false }
+      if (next.goesOn && manual)
+        return { lines: [...state.lines, { ...state.line, exact: false }], line: next.line, blind: false }
       if (blind && next.line.exact)
         return { lines: [...state.lines, { ...state.line, exact: false }], line: next.line, blind: false }
       return { ...state, line: next.line, blind }
@@ -846,21 +851,38 @@ function submit(line: Line, strokes: readonly Stroke[], continuation?: string) {
   return { lines: typed.blind ? [...typed.lines, typed.line] : typed.lines, line: typed.line }
 }
 
-// The lines a run of strokes asks for in Manual, where a program may act on a key with no Enter: an editor, a yes-or-no
-// prompt. A program that reads them (no `continuation`: it is no shell) is asked about once, with all of them. At the
-// shell's prompt the lines they submit ask, and then what follows the last of them, which the program that line starts
-// may read. On Windows, where Vector cannot see who reads, so does what no Enter follows. ctrl-c only stops a program.
-function inManual(line: Line, strokes: readonly Stroke[], continuation?: string) {
-  const last = strokes.findLastIndex((stroke) => "key" in stroke && stroke.key === "enter")
-  const from = continuation === undefined ? 0 : last === -1 && process.platform !== "win32" ? strokes.length : last + 1
+// What a run of strokes asks in Manual: every one of them, also where nothing seems to run yet. Who reads a key, and
+// whether an Enter runs a line or goes on with it, is only known afterwards: an editor or a yes-or-no prompt acts on a
+// key with no Enter, and an Enter alone takes a prompt's default answer. Each line an Enter hands over asks, and then
+// what follows the last Enter, with what stood on the line before it. A program that reads them (no `continuation`: it
+// is no shell) is asked about once, with all of them. ctrl-c only stops a program.
+function inManual(line: Line, strokes: readonly Stroke[], continuation?: string): readonly Line[] {
+  const from =
+    continuation === undefined ? 0 : strokes.findLastIndex((stroke) => "key" in stroke && stroke.key === "enter") + 1
+  const entered = submit(line, strokes.slice(0, from), continuation, true).lines.map((item) =>
+    item.text.trim() ? item : { ...item, text: "[enter]", exact: false },
+  )
   const rest = strokes.slice(from).filter((stroke) => "text" in stroke || stroke.key !== "ctrl-c")
-  const text = rest
-    .map((stroke) => ("text" in stroke ? stroke.text : stroke.key === "enter" ? "\n" : `[${stroke.key}]`))
-    .join("")
+  if (rest.length === 0) return entered
+  const text = [
+    ...(from === 0 ? [line.text] : []),
+    ...rest.map((stroke) => ("text" in stroke ? stroke.text : stroke.key === "enter" ? "\n" : `[${stroke.key}]`)),
+  ].join("")
   return [
-    ...submit(line, strokes.slice(0, from), continuation).lines,
-    ...(rest.length > 0 ? [{ text: text.trim() ? text : "[enter]", exact: false }] : []),
+    ...entered,
+    {
+      text: text.trim() ? text : "[enter]",
+      exact: false,
+      ...(from === 0 && line.recalled ? { recalled: true } : {}),
+    },
   ]
+}
+
+// Whether a line submitted at a shell's prompt may leave a quote open. It stays so until ctrl-c: which later quote closes
+// it depends on the shell. Only plain pairs count as closed. An escaped quote, a backtick or a here-document may be read
+// either way.
+function quoteOpen(text: string) {
+  return /\\['"]/.test(text) || /['"`]|<</.test(text.replace(/'[^'\\`]*'|"[^"\\`]*"/g, ""))
 }
 
 // What one stroke does to the pending line, and whether it hands the line over to run. Printable text appends,
@@ -868,16 +890,20 @@ function inManual(line: Line, strokes: readonly Stroke[], continuation?: string)
 // other key leaves it unknown. Enter after an unescaped continuation character (bash's `\`, PowerShell's backtick, cmd's
 // `^`) does not run anything yet: the shell reads the next line as more of the same command, so the scan reads them
 // together. A program has none: every Enter hands its line over.
-function press(line: Line, stroke: Stroke, continuation?: string): { line: Line; runs?: boolean } {
+function press(line: Line, stroke: Stroke, continuation?: string): { line: Line; runs?: boolean; goesOn?: boolean } {
   if ("text" in stroke) return { line: { ...line, text: line.text + stroke.text } }
   if (stroke.key === "space") return { line: { ...line, text: line.text + " " } }
   if (stroke.key === "enter" && continuation && continued(line.text, continuation)) {
     // In a comment the shell reads no continuation, and runs the line. Whether one stands here depends on the shell, so
     // a line that may hold one asks as it stands, and the next, which may be more of it, is unknown.
     if ((continuation === "^" ? /\brem\b|:/i : /#/).test(line.text)) return { line: UNKNOWN, runs: true }
-    return { line: { ...line, text: line.text.slice(0, -1) } }
+    return { line: { ...line, text: line.text.slice(0, -1) }, goesOn: true }
   }
-  if (stroke.key === "enter") return { line: EMPTY, runs: true }
+  if (stroke.key === "enter")
+    return {
+      line: continuation && (line.quoted || quoteOpen(line.text)) ? { ...EMPTY, quoted: true } : EMPTY,
+      runs: true,
+    }
   // bash's operate-and-get-next and zsh's accept-line-and-down-history run the line as Enter does, then recall the
   // history line after it: none after a line typed new.
   if (stroke.key === "ctrl-o")
@@ -889,7 +915,8 @@ function press(line: Line, stroke: Stroke, continuation?: string): { line: Line;
   if (stroke.key === "ctrl-c") return { line: EMPTY }
   // In vi's command mode ctrl-u clears the line and keeps the mode, where the next letters are commands (`k` recalls a
   // line), so a line that may be there stays recalled. ctrl-c starts a new line in insert mode.
-  if (stroke.key === "ctrl-u") return { line: line.recalled ? { text: "", exact: false, recalled: true } : EMPTY }
+  if (stroke.key === "ctrl-u")
+    return { line: { ...(line.recalled ? { text: "", exact: false, recalled: true } : EMPTY), quoted: line.quoted } }
   if (RECALLS.has(stroke.key)) return { line: { ...line, exact: false, recalled: true } }
   return { line: { ...line, exact: false } }
 }

@@ -288,6 +288,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "แนบได้เฉพาะรูปภาพ, PDF หรือไฟล์ข้อความเท่านั้น",
   "prompt.toast.modelAgentRequired.title": "เลือกเอเจนต์และโมเดล",
   "prompt.toast.modelAgentRequired.description": "เลือกเอเจนต์และโมเดลก่อนส่งพร้อมท์",
+  "prompt.zdr.waiting":
+    "ยังไม่ได้ส่ง Vector กำลังตรวจสอบว่าการไม่เก็บรักษาข้อมูลอนุญาตอะไรบ้าง และจะส่งข้อความของคุณเมื่อทราบผล หากคุณแก้ไขข้อความก่อนหน้านั้น ให้ส่งอีกครั้ง",
+  "prompt.zdr.unknown.title": "ข้อความของคุณไม่ได้ถูกส่ง",
+  "prompt.zdr.unknown.description":
+    "Vector ไม่สามารถบอกได้ว่าการไม่เก็บรักษาข้อมูลเปิดอยู่หรือไม่ ข้อความของคุณจึงยังอยู่ที่นี่ ส่งอีกครั้งเพื่อตรวจสอบใหม่",
+  "prompt.zdr.dropped.description":
+    "Vector ยังตรวจสอบข้อความก่อนส่งไม่เสร็จ ข้อความยังอยู่ในช่องข้อความที่คุณเขียนไว้ คุณจึงส่งอีกครั้งได้",
   "prompt.toast.worktreeCreateFailed.title": "ไม่สามารถสร้าง worktree",
   "prompt.toast.sessionCreateFailed.title": "ไม่สามารถสร้างเซสชัน",
   "prompt.toast.shellSendFailed.title": "ไม่สามารถส่งคำสั่งเชลล์",
@@ -435,6 +442,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "หยุดยอมรับสิทธิ์โดยอัตโนมัติแล้ว",
   "toast.permissions.autoaccept.off.description": "คำขอสิทธิ์จะต้องได้รับการอนุมัติ",
   "toast.permissions.mode.failed.title": "Vector เปลี่ยนโหมดไม่ได้",
+  "toast.permissions.mode.unknown.description":
+    "Vector ตรวจสอบไม่ได้ว่าที่นี่จะถามก่อนแก้ไขและรันคำสั่งหรือไม่ ไม่มีการส่งหรือเปลี่ยนแปลงใด ๆ โปรดลองอีกครั้ง",
   "toast.permissions.mode.refused.description":
     "การสนทนานี้ถูกตั้งเป็น Manual ในหน้าต่างอื่นหรือคอมพิวเตอร์เครื่องอื่น เปลี่ยนโหมดที่นั่น หรือเริ่มการสนทนาใหม่",
 

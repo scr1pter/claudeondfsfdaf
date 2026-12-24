@@ -7,7 +7,8 @@ the lead to merge.
 Manual asks, in both designs.
 
 **Line for the release notes:** Manual is the mode a new conversation starts in, so from this version on Vector asks
-before it edits a file or runs a command, until you choose Full access or Always allow.
+before it edits a file or runs a command, until you choose Full access or Always allow. Conversations started from your
+phone ask before edits and commands too.
 
 ## What was built
 
@@ -18,17 +19,24 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
   sent from a message box: automations, `vector run`, the terminal agent, the SDK, reviews, old conversations. They run as
   before.
 - **When it is read.** At every question, from the database. A change counts from the next edit or command, also mid-turn.
-- **Helpers** have no mark and follow the nearest conversation above them. A mode chosen in a helper's own view is set on
-  the conversation it works for, so nothing can come between the two. A fork copies the mark. Vector's own runs
+- **Helpers** follow the conversation they work for, and a mode chosen in a helper's own view is set there: the latest
+  choice in the family wins, also over a mark a helper may still have of its own. A fork copies the mark. Vector's own runs
   (`internal`) have none. A planning step keeps the Plan rules as its last word.
+- **A conversation a paired phone starts** has no window. The desktop starts it in Manual with nobody's key before the phone
+  hears of it, and sees to that again before every message it lets through; the first window that says a mode takes it
+  over. If the engine cannot start it in Manual, the conversation is deleted and the phone says so. A conversation from
+  before, in which work already ran without a mode, goes on as it did.
+- **When the mode cannot be read** (the database fails), the edit or the command asks, as in Manual.
 - **Who sets it.** Only `POST /session/:id/mode`, for the server's owner. Manual can be loosened only with the key of the
   window that set it. Every other write of the metadata (PATCH, create, replay, a plugin) leaves the mark as it is; that is
   enforced where events are stored (`packages/core/src/session/mode.ts`).
 - **The window** tells the engine before every message it sends, whatever it believes the engine holds, and at once when
-  the mode changes in a conversation that has one or in which something works. If the engine does not take it, nothing is
-  sent and the text stays.
-- **The box says Manual only where the engine asks.** While the engine has yet to take the choice, and while something
-  works in a conversation that has no mode (an automation, a phone), it says Full access.
+  the person picks a mode in a conversation, whether or not it has one or something works in it. If the engine does not
+  take it within 10 seconds, nothing is sent, the text stays and the box keeps its old mode.
+- **The box says what holds in the engine.** From a pick until the engine's answer it shows the old mode with a busy mark
+  ("Switching to Manual…"); the app itself stops answering questions at once. While something works in a conversation that
+  has no mode (an automation), it says Full access. Until the conversation, or what the engine can do, is read, it shows
+  the busy mark too ("Checking the mode…").
 
 | File | What it holds |
 | --- | --- |
@@ -51,7 +59,9 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
    its row says why.
 5. **An engine that does not know the mode** (an older server, or one where this person is a guest): the message is sent,
    and Manual says "Ask only where your permission settings say so". This was the smaller change; refusing to send would
-   have locked people out of older servers.
+   have locked people out of older servers. Only a 404, or an answer that does not name the mode, means that. After any
+   other failure nobody knows: the window asks the engine again every 10 seconds, and nothing is sent in Manual until it
+   has answered. The same sentence stands where the person's own settings allow some edits or commands.
 6. **Another window or computer cannot loosen Manual.** It gets a message that says so. This is the price of the key that
    keeps agents and other programs out: any of them may hold the server's password.
 7. **The V2 runner** refuses edits and commands in a conversation that is in Manual instead of asking, because no window
@@ -64,7 +74,8 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
 9. **"Always allow" covers what the person saw, and no more.** In Manual a line that may run something the scan does not
    see (`packages/engine/src/tool/shell/uncertain.ts`), and a key or a line typed to a program that is not the shell, are
    approved only as written. A link counts as the file it leads to as well. A repository's tool named after an edit or a
-   command has a permission of its own (`custom:edit`), and a terminal that opens the repository's own shell asks.
+   command has a permission of its own (`custom:edit`). A program that a repository's settings name as the shell is not
+   used in Manual, as the question shows only the command: this computer's shell of that name runs it.
 10. **The command question shows the whole command** and the folder it runs in, where that is not the conversation's.
     Before, it showed only the parts the rules match.
 11. **Plan mode in today's design** still saves its own plan file unasked. Its commands ask where the conversation is in
@@ -75,14 +86,46 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     that does not reach the engine is given again three times; then the question is shown.
 14. **Today's design takes the message box away while a question waits,** as before. There the mode is changed with the
     command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
-15. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
-    a single key. A line at a shell's prompt still asks when it is submitted, and ctrl-c, which only stops a program, does
-    not ask. On Windows Vector cannot tell who reads the keys, so there everything the agent types without Enter asks.
+15. **Everything the agent types into a terminal asks,** on every system: a line, text without Enter, a single key, and
+    Enter alone. Vector does not guess whether something runs yet. A line it types in two parts so asks twice, the second
+    time as a whole. Reading, waiting, closing and ctrl-c, which only stops a program, ask nothing, and neither does
+    opening a terminal with no command. "Always allow" there covers what the question shows, not the whole terminal.
+
+16. **One set of settings for each window, and every window hears of a choice.** The pages of a window share this
+    computer's own Full access settings, so none can save an older copy over them. A choice made before the desktop has
+    read them from the disk is put on top of them. Another window hears of it at once: with an engine that knows no
+    modes it would else have answered a question of a conversation that was set to Manual here. The latest choice counts
+    in all of them, and Manual where two are made in the same moment. A window that opens later asks the others for it.
+    A choice on its way stays when its page goes.
+17. **A queued message goes out only in a conversation that has a mode.** Send now, Retry and Resume tell the engine the
+    mode first; one that goes out by itself does so where the conversation has none yet. `run-starters.test.ts` lists
+    every route and every button that starts work, and fails for a new one until somebody has decided about it.
+18. **The window reads the mode again before it answers a question by itself.** Another window or computer may have chosen
+    Manual while this one had no connection. If the engine does not say it, the question is the person's.
+19. **A first message goes in the mode the box showed when it was sent,** also when the folder gets Full access while the
+    worktree for it is still being made.
+20. **A mode picked while words wait is in the engine before they go.** A message can wait for its last answers, and a
+    queued one goes by itself. Both now wait for a mode on its way, so neither starts while the box says "Switching to
+    Manual".
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, agents of other makers started from Host locally, and the language server a repository's
 settings name, which starts when one of its files is read. A program that holds the server's
 password cannot loosen Manual, but it can still answer a single question, as it could before.
+
+Known, and left as it is:
+
+- A permission setting that goes from allow to ask while a turn runs counts from the next question in a conversation in
+  Manual, and elsewhere from the next message. Where the person's own settings allow everything, the box says Full access
+  and the conversation has no mark, so there it is the next message too.
+- An answered "Always allow" for `git status` also covers a bare repository inside the folder whose own settings name a
+  program (`core.fsmonitor`). For the later list: limit it to the conversation's own repository.
+- A conversation deleted while a step still streams: the step ends on its own.
+- A saved copy of a conversation (export and import) has no mode.
+- Whoever holds the server's password can write the person's global settings, and so allow everything.
+- In today's design nothing in the window shows that a conversation of another repository waits for an answer.
+- A rule for one agent in the person's own settings counts in the engine, but the box does not name it.
+- A step of a race asks for each of its copies; one "Allow once" answers one of them.
 
 ## A person must try
 

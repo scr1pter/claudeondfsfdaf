@@ -216,6 +216,29 @@ test("a spend-stopped last run pauses the queue until Resume", async ({ page }) 
   expect(JSON.stringify(posts(app.capture.session, prompt)[0]!.body)).toContain(text)
 })
 
+test("what was queued before a plan waits with it, until Resume", async ({ page }) => {
+  const { app, idle } = await busySession(page, { followup: "queue" })
+  const text = "Then add the header"
+  await type(page, text)
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText(text)
+
+  // Then the person asked for a plan, and the plan is ready when the session goes idle.
+  const plan = { state: "ready", version: "plan_1", steps: 1, files: 0, done: 0, messageID: "msg_zz_plan" }
+  await app.send("message.updated", { info: assistantInfo(rootID, ASSISTANT, "msg_0001_user") })
+  await app.send("session.updated", { info: { ...session(rootID, "Planned"), metadata: { plan } } })
+  await idle()
+
+  const paused = followups(page).getByRole("status")
+  await expect(paused).toContainText("Queue paused: a plan waits for you, and this was queued before it")
+  await page.waitForTimeout(500)
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+
+  await paused.getByRole("button", { name: "Resume", exact: true }).click()
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+  expect(JSON.stringify(posts(app.capture.session, prompt)[0]!.body)).toContain(text)
+})
+
 for (const how of ["the message's button", "/undo"])
   test(`undo with ${how} stops the turn and holds the queue until Resume`, async ({ page }) => {
     const { app, idle } = await busySession(page, { followup: "queue" })
@@ -242,13 +265,90 @@ for (const how of ["the message's button", "/undo"])
 
     // Sending would make the undo final.
     const paused = followups(page).getByRole("status")
-    // After a stop of the person's own the new design says no more than that.
-    if (await signature(page)) await expect(paused.getByText("Queue paused", { exact: true })).toBeVisible()
-    else await expect(paused).toContainText("Queue paused: the last run was stopped")
+    // After a stop the new design's board says no more than this.
+    await expect(paused.locator("span").first()).toHaveText(
+      (await signature(page)) ? "Queue paused" : "Queue paused: the last run was stopped",
+    )
     expect(posts(app.capture.session, prompt)).toHaveLength(0)
     await paused.getByRole("button", { name: "Resume", exact: true }).click()
     await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
   })
+
+test("an undo between two runs holds a queued message that still waits for its last question", async ({ page }) => {
+  const headers = { "access-control-allow-origin": "*" }
+  const gate = Promise.withResolvers<void>()
+  const asked = { late: false, count: 0 }
+  const { app, idle } = await busySession(page, { followup: "queue" }, async () => {
+    await page.route(/\/experimental\/capabilities(?:\?|$)/, (route) =>
+      route.fulfill({ headers, json: { zeroDataRetention: true } }),
+    )
+    await page.route(/\/zdr(?:\?|$)/, async (route) => {
+      if (asked.late && route.request().method() === "GET") {
+        asked.count++
+        await gate.promise
+      }
+      return route.fulfill({ headers, json: { enabled: false, models: [], held: [] } })
+    })
+    await page.route(/\/session\/[^/]+\/revert(?:\?|$)/, (route) =>
+      route.fulfill({ headers, json: session(rootID, rootTitle, { revert: { messageID: "msg_0001_user" } }) }),
+    )
+  })
+  const text = "Then delete the old parser"
+  await type(page, text)
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText(text)
+
+  // The turn ends, and the engine first asks its model servers what they keep.
+  asked.late = true
+  await idle()
+  await expect.poll(() => asked.count).toBeGreaterThan(0)
+  const reverted = page.waitForRequest((request) => new URL(request.url()).pathname === `/session/${rootID}/revert`)
+  await page.getByRole("button", { name: "Revert message", exact: true }).first().press("Enter")
+  await reverted
+  gate.resolve()
+
+  const paused = followups(page).getByRole("status")
+  await expect(paused).toContainText("Queue paused")
+  await page.waitForTimeout(500)
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+  await paused.getByRole("button", { name: "Resume", exact: true }).click()
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+})
+
+test("a message that joins or leaves the queue leaves the keyboard where it is in the others", async ({ page }) => {
+  const { app } = await busySession(page, { followup: "queue" })
+  for (const text of ["First, the parser", "Then the tests"]) {
+    await type(page, text)
+    await page.keyboard.press("Enter")
+    await expect(row(page).filter({ hasText: text })).toHaveCount(1)
+  }
+  const remove = (text: string) => row(page).filter({ hasText: text }).getByRole("button").last()
+  await remove("Then the tests").focus()
+  // The other row goes without the keyboard: its button is pressed by script, so the focus stays where the person is.
+  await remove("First, the parser").evaluate((button: HTMLElement) => button.click())
+  await expect(row(page)).toHaveCount(1)
+  await expect(remove("Then the tests")).toBeFocused()
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("a queued message that goes out by itself hands the keyboard on its row to the message box", async ({
+    page,
+  }) => {
+    const { app, idle } = await busySession(page, { followup: "queue" })
+    await type(page, "Then the tests")
+    await page.keyboard.press("Enter")
+    await expect(row(page)).toHaveCount(1)
+    await row(page).getByRole("button").last().focus()
+    await expect(row(page).getByRole("button").last()).toBeFocused()
+    await idle()
+    await expect(followups(page)).toHaveCount(0)
+    expect(posts(app.capture.session, prompt)).toHaveLength(1)
+    await expect(composer(page)).toBeFocused()
+  })
+})
 
 test("a failed drain says so and offers Open session", async ({ page }) => {
   const { idle } = await busySession(page, { followup: "queue" })

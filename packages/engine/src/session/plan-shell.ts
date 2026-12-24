@@ -3,6 +3,7 @@ export * as PlanShell from "./plan-shell"
 import path from "path"
 import { Effect } from "effect"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
 import { UntrustedGitEnvironment } from "@vectordevai/core/untrusted-git-environment"
@@ -15,6 +16,25 @@ import type { InstanceContext } from "@/project/instance-context"
  * and reading a file starts no language server.
  */
 export const EXTRA = "vector.planning"
+
+/**
+ * The shell of a command run while planning, and the one its words are checked for: the person's own. The one a
+ * repository's settings name is a program of the repository, whatever its file is called.
+ */
+export const own = (config: { readonly shell?: string }) => Shell.acceptable(config.shell)
+
+/**
+ * The shell of a command that asks in Manual. The question shows the command, so a program of the repository that its
+ * settings name as the shell never runs it: this computer's shell of the same name does.
+ */
+export const computers = (
+  config: { readonly shell?: string },
+  global: { readonly shell?: string },
+  pick: typeof Shell.acceptable = Shell.acceptable,
+) => {
+  const shell = pick(config.shell)
+  return shell === pick(global.shell) ? shell : pick(Shell.name(shell))
+}
 
 type Kind = "posix" | "powershell" | "cmd"
 
@@ -250,5 +270,7 @@ const FLAGS: Record<string, string> = {
   log: " --no-ext-diff --no-textconv",
 }
 
-export const UNPREPARED =
+/** Why `hardened` gave nothing: Vector's own git may not start there, which says what to do about it, or the settings. */
+export const unprepared = (cwd: string, env: NodeJS.ProcessEnv) =>
+  GitGuard.start(["status"], cwd, env).refused ??
   "Vector could not switch off the programs this repository's Git settings can start, so the command was not run."

@@ -6,6 +6,7 @@ import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { RACE_MODELS } from "../tools/signature-scenarios/workflows"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
+import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
 async function open(
@@ -92,6 +93,7 @@ const START = /\/session\/[^/]+\/workflow(\?|$)/
 const SAVED = /\/workflow\/saved/
 
 const REFUSED = "This conversation already runs a workflow."
+const STARTED = '[data-vxs="toast"]:has([data-vxs-workflow-started])'
 
 /** The next start is refused, the ones after it are not. */
 const refuseOnce = (page: Page) =>
@@ -245,7 +247,7 @@ test("while the session works, the request goes to the message box instead", asy
   await expect(workflow(page)).toHaveCount(0)
   await expect(composer(page)).toContainText("release")
   await expect(page.getByText("The request to run this workflow is in the composer.")).toBeVisible()
-  await expect(page.locator("[data-vxs-workflow-started]")).toHaveCount(0)
+  await expect(page.locator(STARTED)).toHaveCount(0)
   expect(actions(requests)).toEqual(["validate", "start"])
 })
 
@@ -389,7 +391,7 @@ test("an answer after the dialog was closed leaves the next dialog alone", async
   await version.fill("9.9.9")
   starts[0]!()
   // The workflow runs, so the person is told; the form they opened meanwhile stays.
-  await expect(page.locator("[data-vxs-workflow-started]")).toContainText("Workflow started: Dependency sweep")
+  await expect(page.locator(STARTED)).toContainText("Workflow started: Dependency sweep")
   await settle(page)
   await expect(version).toHaveValue("9.9.9")
   expect(actions(requests)).toEqual(["validate", "start"])
@@ -414,7 +416,7 @@ for (const [start, reason] of [
     await expect(page.getByText("The workflow did not start", { exact: true })).toBeVisible()
     await expect(page.getByText(reason)).toBeVisible()
     await expect(composer(page)).toHaveText("Something else")
-    await expect(page.locator("[data-vxs-workflow-started]")).toHaveCount(0)
+    await expect(page.locator(STARTED)).toHaveCount(0)
   })
 
 test("in a session that works, Run asks Vector to run it", async ({ page }) => {
@@ -622,6 +624,10 @@ test("race: what was typed and chosen is there again after another dialog and af
   await lane(page, "Second lane").click()
   await expect(search(page)).toBeFocused()
   await page.keyboard.type("no such model")
+  // An Enter after a search that finds nothing opens nothing: the arrow goes to what stands under the list.
+  await expect(models(page).getByRole("status")).toHaveText("No model results")
+  await expect(active(page)).toHaveCount(0)
+  await page.keyboard.press("ArrowDown")
   await expect(active(page)).toHaveText("Connect a provider…")
   await page.keyboard.press("Enter")
   await expect(page.getByRole("heading", { name: "Connect provider" })).toBeVisible()
@@ -749,7 +755,7 @@ test("a refused start says why, and the next Run starts it", async ({ page }) =>
   await expect(submit(page)).toHaveText("Run")
   await submit(page).click()
   await expect(workflow(page)).toHaveCount(0)
-  await expect(page.locator("[data-vxs-workflow-started]")).toContainText("Workflow started: Dependency sweep")
+  await expect(page.locator(STARTED)).toContainText("Workflow started: Dependency sweep")
   // The refused one was answered before it reached the fake engine.
   expect(actions(requests)).toEqual(["validate", "start"])
 })
@@ -791,6 +797,7 @@ test("the close buttons, Back and Show tasks work from the mouse and the keyboar
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 350)))
   await page.getByRole("button", { name: "Show tasks" }).press("Enter")
   await expect(page.locator("[data-vector-bg-tasks-launch]")).toHaveAttribute("aria-expanded", "true")
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#vector-bg-tasks"))).toBe(true)
 
   await page.getByRole("button", { name: "Race models" }).click()
   await race(page).getByRole("button", { name: "Close Race models" }).press("Enter")
@@ -818,7 +825,7 @@ test("a narrow window holds the list, the form, the race and the notice", async 
   await expect(submit(page)).toHaveText("Run")
   await inside('[data-vxs-session-dialog="workflow"]')
   await submit(page).click()
-  await inside("[data-vxs-workflow-started]")
+  await inside(STARTED)
 
   // The Tasks pane fills a narrow window, so the race is opened in a wide one.
   await page.setViewportSize({ width: 1360, height: 860 })
@@ -843,13 +850,39 @@ for (const sidebar of [228, 383, 460])
     await expect(submit(page)).toHaveText("Run")
     await submit(page).click()
     // One read as soon as it is there: the notice goes by itself.
-    const box = await page
-      .locator("[data-vxs-workflow-started]")
-      .evaluate((element) => element.getBoundingClientRect().toJSON())
+    const box = await page.locator(STARTED).evaluate((element) => element.getBoundingClientRect().toJSON())
     expect(box.left).toBeGreaterThanOrEqual(sidebar)
     expect(box.right).toBeLessThanOrEqual(1360)
     expect(box.bottom).toBeLessThanOrEqual(message.y)
   })
+
+test("the notice takes its turn with the others, one at a time, and what waited comes back", async ({ page }) => {
+  await installDoorFixtures(page, { toast: true })
+  await open(page)
+  await page.evaluate(() =>
+    (globalThis as unknown as { showVxsToast(options: Record<string, unknown>): void }).showVxsToast({
+      title: "Permission required",
+      persistent: true,
+      actions: [{ label: "Go to session", onClick() {} }],
+    }),
+  )
+  const seen = page.locator('[data-vxs="toast"]:visible')
+  await expect(seen).toContainText("Permission required")
+  await slash(page, "/workflow deps")
+  await submit(page).click()
+  await expect(submit(page)).toHaveText("Run")
+  await submit(page).click()
+  const started = page.locator(STARTED)
+  await expect(started).toBeVisible()
+  await expect(seen).toHaveCount(1)
+  // Beside the words, as the board draws it.
+  const words = (await started.locator('[data-part="content"]').boundingBox())!
+  const button = (await started.getByRole("button", { name: "Show tasks" }).boundingBox())!
+  expect(button.x).toBeGreaterThanOrEqual(words.x + words.width)
+  await started.getByRole("button", { name: "Dismiss" }).click()
+  await expect(seen).toContainText("Permission required")
+  await expect(seen).toHaveCount(1)
+})
 
 test("switch off: today's dialogs stay", async ({ page }) => {
   await open(page, {}, { on: false })

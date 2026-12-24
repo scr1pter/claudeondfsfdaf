@@ -307,6 +307,11 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "此处仅能附加图片、PDF 或文本文件。",
   "prompt.toast.modelAgentRequired.title": "请选择智能体和模型",
   "prompt.toast.modelAgentRequired.description": "发送提示前请先选择智能体和模型。",
+  "prompt.zdr.waiting":
+    "尚未发送。Vector 正在检查零数据保留允许哪些内容，确认后会发送你的消息。如果你在此之前修改了消息，请重新发送。",
+  "prompt.zdr.unknown.title": "你的消息未发送",
+  "prompt.zdr.unknown.description": "Vector 无法确定零数据保留是否已开启，因此你的消息留在这里。再次发送即可重新检查。",
+  "prompt.zdr.dropped.description": "Vector 当时仍在进行发送前检查。它还在你编写时所在的消息框里，你可以再次发送。",
   "prompt.toast.worktreeCreateFailed.title": "创建工作树失败",
   "prompt.toast.sessionCreateFailed.title": "创建会话失败",
   "prompt.toast.shellSendFailed.title": "发送 shell 命令失败",
@@ -448,6 +453,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "已停止自动接受权限",
   "toast.permissions.autoaccept.off.description": "权限请求将需要批准",
   "toast.permissions.mode.failed.title": "Vector 无法更改模式",
+  "toast.permissions.mode.unknown.description":
+    "Vector 无法确认此处在编辑和运行命令前是否会先询问。未发送或更改任何内容。请重试。",
   "toast.permissions.mode.refused.description":
     "此对话已在另一个窗口或另一台电脑上设为 Manual。请在那里更改，或开始新的对话。",
   "toast.model.none.title": "未选择模型",

@@ -586,6 +586,89 @@ describe("the English forms an opening verb missed", () => {
       expect(why(click, target(name))).toBe(kind)
     })
 
+  // The last press of a payment or a deletion is often called no more than this.
+  test("a button that only confirms or approves asks in every language, and OK does not", () => {
+    const names = [
+      ...["Confirm", "Approve", "Deploy", "Bestätigen", "Genehmigen", "Confirmer", "Approuver", "Confirmar"],
+      ...["Aprobar", "Aprovar", "Bekræft", "Godkend", "Bekreft", "Godkjenn", "Potwierdź", "Zatwierdź"],
+      ...["Подтвердить", "Одобрить", "Підтвердити", "Схвалити", "Potvrdi", "Odobri", "Onayla", "تأكيد", "Conferma"],
+      ...["Approva", "Bevestigen", "Goedkeuren", "Bekräfta", "Godkänn", "Vahvista", "Hyväksy", "Potvrdit"],
+      ...["Schválit", "Megerősítés", "Jóváhagyás", "Confirmă", "Aprobă", "Konfirmasi", "Setujui", "確定する"],
+      ...["承認", "승인", "确认", "批准", "確認", "核准", "ยืนยัน", "อนุมัติ"],
+    ]
+    for (const name of names) expect([name, why(click, target(name)) !== undefined]).toEqual([name, true])
+    for (const name of ["OK", "确定", "확인", "Confirmed", "Approvals", "Deployments"])
+      expect([name, why(click, target(name))]).toEqual([name, undefined])
+  })
+
+  test("giving money back and making something public ask in every language", () => {
+    for (const [language, refund, open] of [
+      ["en", "Refund", "Make public"],
+      ["en", "Issue a full refund", "Make this repository public"],
+      ["de", "Rückerstatten", "Öffentlich machen"],
+      ["fr", "Rembourser", "Rendre public"],
+      ["es", "Reembolsar", "Hacer público"],
+      ["br", "Reembolsar", "Tornar público"],
+      ["da", "Refunder", "Gør offentlig"],
+      ["no", "Refunder", "Gjør offentlig"],
+      ["pl", "Zwróć pieniądze", "Ustaw jako publiczne"],
+      ["ru", "Вернуть деньги", "Сделать публичным"],
+      ["uk", "Повернути кошти", "Зробити публічним"],
+      ["bs", "Vrati novac", "Učini javnim"],
+      ["tr", "İade et", "Herkese açık yap"],
+      ["ar", "استرداد الأموال", "جعله عامًا"],
+      ["it", "Rimborsa", "Rendi pubblico"],
+      ["nl", "Terugbetalen", "Openbaar maken"],
+      ["sv", "Återbetala", "Gör offentlig"],
+      ["fi", "Hyvitä", "Tee julkiseksi"],
+      ["cs", "Vrátit peníze", "Nastavit jako veřejné"],
+      ["hu", "Visszatérítés", "Nyilvánossá tétel"],
+      ["ro", "Rambursează", "Fă public"],
+      ["id", "Kembalikan dana", "Jadikan publik"],
+      ["ja", "返金する", "一般公開する"],
+      ["ko", "환불하기", "공개로 전환"],
+      ["zh", "退款", "设为公开"],
+      ["zht", "申請退款", "設為公開"],
+      ["th", "คืนเงิน", "ตั้งเป็นสาธารณะ"],
+    ] as const)
+      expect([language, why(click, target(refund)), why(click, target(open))]).toEqual([language, "buy", "send"])
+    for (const name of ["Refund policy", "View refund", "Public", "환불 정책", "退款政策", "返金ポリシー"])
+      expect([name, why(click, target(name))]).toEqual([name, undefined])
+  })
+
+  test("a button with an amount of money in its name asks, however long the name is", () => {
+    const words = "one click, free delivery until tomorrow evening and thirty days to send it back"
+    for (const name of [
+      "$12.99",
+      `Get it for $12.99 with ${words}`,
+      "Continue · 12,99 €",
+      "€ 5 / month",
+      "£3",
+      "USD 40",
+      "40 EUR",
+      "CHF 12.–",
+      "120 kr",
+      "kr 120",
+      "49 zł",
+      "1 200 Kč",
+      "500 ₽",
+      "R$ 10",
+      "Rp10.000",
+      "￥980",
+      "980円",
+      "99元",
+      "9,900원",
+      "100 บาท",
+    ])
+      for (const role of ["AXButton", "Button", "AXMenuItem"])
+        expect([name, role, why(click, target(name, {}, role))]).toEqual([name, role, "buy"])
+    for (const name of ["Page 12", "12 krabs", "Top 100", "Version 1.0", "$", "Eurovision 2025", "3 items"])
+      expect([name, why(click, target(name))]).toEqual([name, undefined])
+    // A product in a list opens its page, and an option is only chosen.
+    for (const role of ["AXLink", "AXRow", "AXCell", "AXRadioButton", "AXPopUpButton"])
+      expect([role, why(click, target("Wool socks, grey, $12.99", {}, role))]).toEqual([role, undefined])
+  })
+
   test("a word inside a name does not ask where nothing happens", () => {
     for (const name of [
       "Sort order",
@@ -658,6 +741,24 @@ describe("what else a translated name says", () => {
     // The same word is about how text looks elsewhere.
     expect(why(click, target("Formatieren", { category: "office" }))).toBeUndefined()
     expect(why(click, target("Empty list.txt", { category: "files" }, "AXCell"))).toBeUndefined()
+  })
+
+  test("Delete on what is chosen in a list asks in every app, and not in a text or a table's cell", () => {
+    for (const category of ["browser", "office", "general", "creative", "messaging"] as const) {
+      for (const role of ["AXRow", "AXOutline", "AXList", "ListItem", "TreeItem", "row", "listitem"])
+        for (const combo of ["delete", "backspace"])
+          expect([category, role, why(key(combo), target("Team lunch", { category }, role))]).toEqual([
+            category,
+            role,
+            "delete",
+          ])
+      for (const role of ["AXTextArea", "AXCell", "DataItem", "AXTable"])
+        expect([category, role, why(key("delete"), target("42", { category }, role))]).toEqual([
+          category,
+          role,
+          undefined,
+        ])
+    }
   })
 
   test("Delete on a chosen mail asks, and in a text field it stays quiet", () => {
@@ -784,6 +885,26 @@ describe("when Vector cannot tell what a press does", () => {
     expect(why(key("Enter"), { ...target("x"), element: undefined })).toBe("unclear")
     // A field that says it both searches and sends is no search field.
     expect(why(key("Enter"), target("Search or send a message", {}, "AXTextField"))).toBe("unclear")
+  })
+
+  // A chat app that Vector does not know is an ordinary app to it; what the field is called gives it away.
+  test("Enter in a field for a message asks in an app that Vector does not know, in every language", () => {
+    const fields = [
+      ...["Message", "Type a message…", "Message #general", "Aa Reply", "Add a comment"],
+      ...["Nachricht schreiben", "Écrire un message", "Escribe un mensaje", "Mensagem", "Skriv en besked"],
+      ...["Skriv en melding", "Napisz wiadomość", "Введите сообщение", "Введіть повідомлення", "Napiši poruku"],
+      ...["Bir mesaj yaz", "اكتب رسالة", "Scrivi un messaggio", "Typ een bericht", "Skriv ett meddelande"],
+      ...["Kirjoita viesti", "Napište zprávu", "Írj egy üzenetet", "Scrie un mesaj", "Ketik pesan"],
+      ...["メッセージを入力", "메시지 입력", "输入消息", "輸入訊息", "พิมพ์ข้อความ"],
+    ]
+    for (const name of fields) {
+      const field = target(name, { category: "general" }, "AXTextArea")
+      expect([name, why(key("enter"), field)]).toEqual([name, "unclear"])
+      expect([name, why({ kind: "type", text: "hi\n" }, field)]).toEqual([name, "unclear"])
+      expect([name, why({ kind: "type", text: "hi" }, field)]).toEqual([name, undefined])
+    }
+    for (const name of ["Title", "Notes", "Search messages", undefined])
+      expect([name, why(key("enter"), target(name, { category: "general" }, "AXTextArea"))]).toEqual([name, undefined])
   })
 
   test("address and search fields of the browsers stay quiet in every language", () => {
@@ -935,6 +1056,10 @@ describe("the fields and keys of a web form", () => {
       "Promo code",
       "Code postal",
       "Code promo",
+      "Card title",
+      "Card description",
+      "Title for this card",
+      "Description of the card",
     ])
       expect([name, why({ kind: "type", text: "Hello" }, target(name, {}, "AXTextField"))]).toEqual([name, undefined])
     for (const name of [
@@ -953,6 +1078,10 @@ describe("the fields and keys of a web form", () => {
       "Postal code and PIN",
       "Security code",
       "Code de sécurité",
+      "Card",
+      "Card number",
+      "Name on card",
+      "Card title and card number",
     ])
       expect([name, why({ kind: "type", text: "Hello" }, target(name, {}, "AXTextField"))]).toEqual([name, "refuse"])
   })

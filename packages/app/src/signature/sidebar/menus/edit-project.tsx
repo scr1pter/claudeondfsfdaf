@@ -59,6 +59,7 @@ export function EditRepositoryDialog(props: {
         commands: { start: start || undefined },
       })
       props.onOpenChange(false)
+      showToast({ variant: "success", title: language.t("vxs.tree.edit.saved") })
     },
     onError: (error) =>
       showToast({
@@ -88,7 +89,7 @@ export function EditRepositoryDialog(props: {
             <input
               id="vxs-edit-repository-name"
               type="text"
-              autofocus
+              data-vxs-focus
               placeholder={folder()}
               value={name()}
               onInput={(event) => setName(event.currentTarget.value)}

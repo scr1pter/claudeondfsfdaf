@@ -2828,6 +2828,10 @@ export type ConfigLocked = {
   }
 }
 
+export type GlobalZdr = {
+  enabled: boolean
+}
+
 export type ConsoleState = {
   consoleManagedProviders: Array<string>
   activeOrgName?: string
@@ -3391,6 +3395,13 @@ export type VcsFileStatus = {
   status: "added" | "deleted" | "modified"
 }
 
+export type VcsReadError = {
+  name: "VcsReadError"
+  data: {
+    message: string
+  }
+}
+
 export type VcsFileDiff = {
   file: string
   patch?: string
@@ -3403,13 +3414,14 @@ export type VcsApplyError = {
   name: "VcsApplyError"
   data: {
     message: string
-    reason: "non-git" | "not-clean"
+    reason: "non-git" | "not-clean" | "refused"
   }
 }
 
 export type VcsCommitResult = {
   committed: boolean
   sha?: string
+  leftOut?: Array<string>
 }
 
 export type VcsCommitError = {
@@ -4920,6 +4932,13 @@ export type Project = {
   commands?: ProjectCommands
   time: ProjectTime
   sandboxes: Array<string>
+}
+
+export type ProjectGitInitError = {
+  name: "ProjectGitInitError"
+  data: {
+    message: string
+  }
 }
 
 export type ProjectNotFoundError = {
@@ -13052,6 +13071,35 @@ export type GlobalConfigForgetResponses = {
 
 export type GlobalConfigForgetResponse = GlobalConfigForgetResponses[keyof GlobalConfigForgetResponses]
 
+export type GlobalZdrData = {
+  body?: never
+  path?: never
+  query?: never
+  url: "/global/zdr"
+}
+
+export type GlobalZdrErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type GlobalZdrError = GlobalZdrErrors[keyof GlobalZdrErrors]
+
+export type GlobalZdrResponses = {
+  /**
+   * Whether zero data retention is on for this computer
+   */
+  200: GlobalZdr
+}
+
+export type GlobalZdrResponse = GlobalZdrResponses[keyof GlobalZdrResponses]
+
 export type GlobalDisposeData = {
   body?: never
   path?: never
@@ -15517,9 +15565,9 @@ export type VcsStatusData = {
 
 export type VcsStatusErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -15551,9 +15599,9 @@ export type VcsDiffData = {
 
 export type VcsDiffErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -15583,9 +15631,9 @@ export type VcsDiffRawData = {
 
 export type VcsDiffRawErrors = {
   /**
-   * Bad request
+   * VcsReadError | InvalidRequestError
    */
-  400: BadRequestError
+  400: VcsReadError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -19488,9 +19536,9 @@ export type ProjectInitGitData = {
 
 export type ProjectInitGitErrors = {
   /**
-   * Bad request
+   * ProjectGitInitError | InvalidRequestError
    */
-  400: BadRequestError
+  400: ProjectGitInitError | InvalidRequestError
   /**
    * ForbiddenError
    */
@@ -21579,7 +21627,7 @@ export type SessionForkResponse = SessionForkResponses[keyof SessionForkResponse
 export type SessionModeData = {
   body?: {
     mode: "manual" | "full"
-    key: string
+    key?: string
   }
   path: {
     sessionID: string

@@ -75,6 +75,7 @@ import { CodiumTurnError } from "@/signature/screens/codium/turn-error"
 import { EditedFilesCard, TimelineDiffSummaryRow } from "./diff-summary-row"
 import { editedFiles, mergeEditedFiles } from "./edited-files"
 import { TimelineReviewRow } from "./review-row"
+import { createSessionFindings } from "@/features/vectorscope/session-findings"
 import { createSessionReviews } from "@/features/vectorscope/session-reviews"
 import { repositoryPath } from "@/pages/session/helpers"
 import { TurnErrorCard } from "./turn-error-card"
@@ -94,6 +95,7 @@ import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { ResearchRow } from "@/features/research/research-rows"
+import { researchSpeaks } from "@/features/research/speaking"
 import { taskBatchEntries } from "@vectordevai/ui/task-batch"
 
 const emptyMessages: MessageType[] = []
@@ -322,11 +324,24 @@ export function MessageTimeline(props: {
     changed: createMemo(() => `${sessionStatus().type}:${props.userMessages.length}`),
   })
   // Changes lists its files from the repository's root, which is above the session's folder when that is a part of it.
-  const pathOf = (file: string) => {
+  const repositoryRoot = () => {
     const root = sync().data.path.worktree
-    const inside = root && root !== "/" ? repositoryPath(root, file) : file
+    return root && root !== "/" ? root : undefined
+  }
+  const pathOf = (file: string) => {
+    const root = repositoryRoot()
+    const inside = root ? repositoryPath(root, file) : file
     return inside === file ? repositoryPath(sdk().directory, file) : inside
   }
+  // The timeline is drawn anew for another session.
+  const session = untrack(sessionID)
+  const findings = createMemo(
+    on(vxs, (signature) =>
+      signature && session
+        ? createSessionFindings({ sessionID: session, root: () => repositoryRoot() ?? sdk().directory, reviews })
+        : undefined,
+    ),
+  )
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -900,7 +915,8 @@ export function MessageTimeline(props: {
           }
           open={toolOpen[row().group.key] === true}
           onOpenChange={(value) => setToolOpen(row().group.key, value)}
-          onOpenCall={(id) => setToolOpen(id, true)}
+          callOpen={(id) => toolOpen[id] === true}
+          onCallOpenChange={setToolOpen}
           onSizeChange={onSizeChange}
           call={(part) => (
             <Show when={messageByID().get(part.messageID)}>
@@ -1005,6 +1021,7 @@ export function MessageTimeline(props: {
         data-message-id={input.row().userMessageID}
         data-timeline-row={input.row()._tag}
         data-vxs-tight={tight() ? "" : undefined}
+        data-vxs-spoken-for={vxs() && input.row()._tag === "Thinking" && researchSpeaks() ? "" : undefined}
         classList={{
           "min-w-0 w-full max-w-full": true,
           "md:max-w-200 2xl:max-w-[1000px]": props.centered,
@@ -1106,7 +1123,13 @@ export function MessageTimeline(props: {
                 >
                   <MessageDivider
                     label={language.t(
-                      turnDividerRow().label === "compaction" ? "ui.messagePart.compaction" : "ui.message.interrupted",
+                      turnDividerRow().label === "interrupted"
+                        ? vxs()
+                          ? "vxs.chat.stopped"
+                          : "ui.message.interrupted"
+                        : vxs()
+                          ? "vxs.chat.compacted"
+                          : "ui.messagePart.compaction",
                     )}
                   />
                 </PlanStopped>
@@ -1192,7 +1215,7 @@ export function MessageTimeline(props: {
         return (
           <TimelineRowFrame row={reviewRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
-              <TimelineReviewRow review={reviewRow()} />
+              <TimelineReviewRow review={reviewRow()} findings={findings()} onOpenFile={props.onReviewChanges} />
             </div>
           </TimelineRowFrame>
         )
@@ -1238,7 +1261,7 @@ export function MessageTimeline(props: {
                   >
                     {(action) => (
                       <Show when={vxs()} fallback={<CodiumError text={errorRow().text} action={action()} />}>
-                        <CodiumTurnError text={errorRow().text} action={action()} />
+                        <CodiumTurnError text={errorRow().text} action={action()} subagent={!!parentID()} />
                       </Show>
                     )}
                   </Show>

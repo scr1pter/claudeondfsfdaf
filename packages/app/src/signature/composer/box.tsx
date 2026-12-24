@@ -11,6 +11,7 @@ import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordev
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { useLanguage } from "@/context/language"
 import type { StopScope } from "@/features/background-tasks/stop-helpers"
+import { passToBox } from "./keep-keyboard"
 
 /** What the button at the end does: send, queue behind the running turn, stop the turn, or run a terminal command. */
 export type SendKind = "send" | "queue" | "stop" | "run"
@@ -42,7 +43,11 @@ export function SignatureComposerBox(props: {
   input: JSX.Element
   attach: { label: string; keys?: string; onPick: () => void }
   /** Dictation can start: the mic shows. */
-  mic?: { onStart: () => void }
+  mic?: {
+    onStart: () => void
+    /** Why it would refuse now. It can still be pressed: that asks the engine again. */
+    off?: string
+  }
   /** Dictation is on: the pill takes the mic's place, until what was said stands in the box. */
   dictation?: { transcribing: boolean; onStop: () => void }
   /** The turn is running with helpers live: the menu that chooses what Stop stops. */
@@ -58,6 +63,10 @@ export function SignatureComposerBox(props: {
   }
   return (
     <DockShellForm
+      ref={(form: HTMLFormElement) => {
+        // The first message opens its session, which has a box of its own: the person goes on in that one.
+        onCleanup(() => form.contains(document.activeElement) && passToBox(document.activeElement ?? undefined))
+      }}
       data-component={props.name}
       data-vxs-composer="box"
       data-layout={props.stacked ? "stacked" : "inline"}
@@ -90,7 +99,7 @@ export function SignatureComposerBox(props: {
         </Show>
         <Show when={props.mic}>
           {(mic) => (
-            <VxsTooltip label={language.t("vxs.composer.dictation.start")} placement="top">
+            <VxsTooltip label={mic().off ?? language.t("vxs.composer.dictation.start")} placement="top">
               <VxsIconButton
                 data-action="prompt-mic"
                 label={language.t("vxs.composer.dictation.start")}
@@ -121,6 +130,11 @@ export function SignatureComposerBox(props: {
             aria-busy={props.send.busy || undefined}
             tabIndex={props.send.tabIndex}
             aria-label={sendLabel()}
+            onClick={(event) => {
+              // By keyboard. The button turns off or into Stop now, so the words have the focus next, and a second
+              // Enter neither sends nor stops. A click that a key made counts no presses.
+              if (event.detail === 0 && event.currentTarget === document.activeElement) passToBox(event.currentTarget)
+            }}
           >
             <Show when={props.send.kind === "stop"}>
               <span data-slot="square" aria-hidden="true" />

@@ -95,7 +95,9 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
         <VxsMenuItem onSelect={() => props.actions.togglePin(props.sessionID)}>
           {language.t(props.actions.pinned(props.sessionID) ? "vxs.header.menu.unpin" : "vxs.header.menu.pin")}
         </VxsMenuItem>
-        <VxsMenuItem onSelect={() => void props.actions.copyLink(props.sessionID)}>
+        <VxsMenuItem
+          onSelect={() => void props.actions.copyLink(props.sessionID, language.t("vxs.header.menu.linkCopied"))}
+        >
           {language.t("vxs.header.menu.copyLink")}
         </VxsMenuItem>
         <VxsMenuSub>

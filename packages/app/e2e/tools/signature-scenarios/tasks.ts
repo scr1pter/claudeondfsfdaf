@@ -4,7 +4,9 @@
 // (`tasks` in src/signature/data/sample.ts, built by `tasksSample` below).
 
 import baseScenario, { minutes, NOW, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
+import { agentWorkspaces, chatReviews, chatTurn, type Item } from "./conversation"
 import { withHeader } from "./header"
+import { routeReviews } from "./reviews"
 import type { FakeComputerScript } from "../../../src/features/computer/fake-platform"
 
 export const RECHECK_ID = "ses_recheck"
@@ -22,6 +24,8 @@ export type TasksOptions = ScenarioOptions & {
   empty?: boolean
   /** The stopped helper's own session is there, so its row opens it. */
   opens?: boolean
+  /** The conversation is the board's: its files, and the review with one finding to act on. */
+  finding?: boolean
   /** Engine flags, e.g. `{ workflows: true }`. */
   capabilities?: Record<string, unknown>
   /** The tokens each helper used so far, by its id: these run on a key of the person. The other helpers are Codium. */
@@ -429,10 +433,21 @@ export default function scenario(options: TasksOptions = {}): Scenario {
             child,
             ...(options.opens ? [{ ...child, id: "ses_worker3", slug: "worker3", title: "Swarm worker 3" }] : []),
           ],
-      capabilities: { backgroundShells: true, taskResume: true, subagentLimits: true, ...options.capabilities },
+      capabilities: {
+        backgroundShells: true,
+        taskResume: true,
+        subagentLimits: true,
+        vectorscopeRuns: options.finding,
+        ...options.capabilities,
+      },
       permissions: hands === "needs" ? [...permissions, appAsk] : permissions,
       questions: options.empty ? [] : [question],
-      pageMessages: (id, limit, before) => (id === RECHECK_ID ? holderMessages() : messages(id, limit, before)),
+      pageMessages: (id, limit, before) => {
+        if (id === RECHECK_ID) return holderMessages()
+        const page = messages(id, limit, before) as { items: Item[] }
+        if (id !== WARN_ID || !options.finding) return page
+        return { ...page, items: chatTurn(page.items, projects[0]!.directory, minutes(30)) }
+      },
       taskList: ({ sessionID }) =>
         sessionID === WARN_ID && !options.empty
           ? {
@@ -461,6 +476,10 @@ export default function scenario(options: TasksOptions = {}): Scenario {
     },
     setup: async (page, baseURL) => {
       await base.setup?.(page, baseURL)
+      if (options.finding) {
+        await agentWorkspaces(page)
+        await routeReviews(page, WARN_ID, () => chatReviews(minutes(30)))
+      }
       // The hosted jobs that report back to a conversation: a list, empty here. Morning's dialog reads it.
       await page.route(/\/experimental\/session\/[^/]+\/hosted-jobs(?:\?|$)/, (route) =>
         route.request().method() === "GET"

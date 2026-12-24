@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
-import type { BranchChip } from "./where-chips"
+import type { BranchChip, ProjectChip } from "./where-chips"
 
 // Bun does not run Vite's Solid JSX transform. Compile the real chip and its menu with the installed preset, then let
 // Bun strip TypeScript. Kobalte's menu itself is the installed browser build.
@@ -19,6 +19,9 @@ const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
 let Chip: typeof BranchChip
+let Project: typeof ProjectChip
+// The session's folder and the project the engine puts it in, as the project chip reads them.
+const place = { directory: "", project: undefined as { id: string; name?: string; worktree: string } | undefined }
 const cleanups: (() => void)[] = []
 
 beforeAll(async () => {
@@ -42,23 +45,28 @@ beforeAll(async () => {
       build.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
     },
   })
-  // The chip itself reads the words alone; the rest belongs to the other chips of its file.
+  // The branch chip reads the words alone, the project chip its folder and project too; the rest belongs to the other
+  // chips of the file.
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/context/global", () => ({ useGlobal: () => ({}) }))
   mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
-  mock.module("@/context/sdk", () => ({ useSDK: () => () => ({}) }))
+  mock.module("@/context/sdk", () => ({ useSDK: () => () => ({ directory: place.directory }) }))
   mock.module("@/context/server", () => ({
     isLoopbackServerUrl: () => true,
     serverName: () => "",
     ServerConnection: {},
     useServer: () => ({}),
   }))
-  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({}) }))
-  mock.module("@/context/server-sync", () => ({ useServerSync: () => () => ({}) }))
-  mock.module("@/context/sync", () => ({ useSync: () => () => ({}) }))
+  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({}), useOptionalServerSDK: () => undefined }))
+  mock.module("@/context/server-sync", () => ({
+    useServerSync: () => () => ({ data: { path: { home: "/home/me" } } }),
+  }))
+  mock.module("@/context/sync", () => ({ useSync: () => () => ({ project: place.project }) }))
   // On its own, without the row that hides it where there is no room.
   mock.module("./chip-row", () => ({ useChipRow: () => undefined }))
-  Chip = (await import("./where-chips")).BranchChip
+  const chips = await import("./where-chips")
+  Chip = chips.BranchChip
+  Project = chips.ProjectChip
 })
 
 afterEach(() => {
@@ -117,4 +125,25 @@ test("the branch menu keeps the focus on its row when the branches it asked for 
   key("Enter")
   await settled(300)
   expect(chosen).toEqual(["feature"])
+})
+
+test("the project chip names the folder when it is no repository", () => {
+  const host = document.createElement("div")
+  document.body.append(host)
+  const shown = () => {
+    const dispose = web.render(() => solid.createComponent(Project, {}), host)
+    const label = host.querySelector('[data-action="prompt-project"] [data-slot="label"]')?.textContent
+    dispose()
+    return label
+  }
+  place.directory = "/home/me/notes"
+  // The engine puts every folder without Git in one project, whose own folder is "/".
+  place.project = { id: "global", worktree: "/" }
+  expect(shown()).toBe("notes")
+  place.project = undefined
+  expect(shown()).toBe("notes")
+  place.project = { id: "project", worktree: "/home/me/shop" }
+  expect(shown()).toBe("shop")
+  place.project = { id: "project", name: "Shop", worktree: "/home/me/shop" }
+  expect(shown()).toBe("Shop")
 })

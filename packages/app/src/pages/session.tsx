@@ -41,10 +41,14 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useSignature } from "@/signature/flag"
+import { handFocus } from "@/signature/frame/hand-focus"
+import { setPanelFacts } from "@/signature/session/panel-slots"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureHeader } from "@/signature/header"
+import { isBrowserShot } from "@/signature/screens/browser/steps"
 import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
@@ -107,7 +111,14 @@ import {
   shouldShowFileTree,
   typingTerminal,
 } from "@/pages/session/helpers"
-import { checkCommitMessage, commitTarget, commitWarning, type CommitCheck } from "@/pages/session/commit-check"
+import {
+  checkCommitMessage,
+  commitTarget,
+  commitWarning,
+  leftOutText,
+  type CommitCheck,
+} from "@/pages/session/commit-check"
+import { readVcsChanges } from "@/pages/session/vcs-changes"
 import { MessageTimeline } from "@/pages/session/timeline/message-timeline"
 import { createTimelineModel } from "@/pages/session/timeline/model"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
@@ -454,6 +465,8 @@ function CommitDialog(props: {
       // Closed while the check ran: that is a no.
       if (closed.signal.aborted || !dialogContext.isOpen()) return
       setChecking(false)
+      // The message was edited while the check ran: what was checked is not what would go out.
+      if (value !== message().trim()) return
       if (result.status !== "clean") {
         setWarned({ message: value, warning: commitWarning(result) })
         return
@@ -464,8 +477,8 @@ function CommitDialog(props: {
   }
 
   return (
-    <Dialog title={props.label}>
-      <div class="flex flex-col gap-4 min-w-96">
+    <Dialog title={props.label} class="vector-commit-dialog">
+      <div data-slot="commit-form" class="flex flex-col gap-4 min-w-96">
         <TextField
           label="Commit message"
           multiline
@@ -493,11 +506,15 @@ function CommitDialog(props: {
             </div>
           )}
         </Show>
-        <div class="text-13-regular text-text-weak" style={{ "line-height": "var(--line-height-normal)" }}>
+        <div
+          data-slot="commit-note"
+          class="text-13-regular text-text-weak"
+          style={{ "line-height": "var(--line-height-normal)" }}
+        >
           Stages every change and commits it to the current branch. This is reversible with{" "}
           <code>git reset --soft HEAD~1</code>.
         </div>
-        <div class="flex justify-end gap-2">
+        <div data-slot="commit-actions" class="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => dialog.close()}>
             Cancel
           </Button>
@@ -637,7 +654,10 @@ export default function Page() {
   )
   const paneWidth = useOpeningWidth({
     open: desktopReviewOpen,
-    pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
+    pane: () => {
+      const pane = panels.forTab(tabs().active() ?? "review")
+      return { width: pane?.width ?? PANEL_WIDTH, chat: pane?.chat }
+    },
   })
   const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
@@ -654,8 +674,13 @@ export default function Page() {
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
     // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
-    if (desktopReviewOpen() && openingWidth() !== undefined)
-      return `max(280px, min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less})), calc(100% - ${openingWidth()}px${less}))`
+    const opening = desktopReviewOpen() ? openingWidth() : undefined
+    if (opening) {
+      const kept = opening.chat
+        ? `min(${opening.chat}px, calc(100% - ${MIN_REVIEW_PANEL_WIDTH}px${less}))`
+        : `min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less}))`
+      return `max(280px, ${kept}, calc(100% - ${opening.width}px${less}))`
+    }
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.
@@ -748,7 +773,8 @@ export default function Page() {
   )
   onCleanup(
     onComposerPrompt((request) => {
-      const open = !isChildSession() && !composer.blocked()
+      // The new design keeps its message box beside a question; a message sent then queues, as a typed one does.
+      const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
@@ -934,31 +960,28 @@ export default function Page() {
       enabled,
       // A change put back from a notice while another page is open marks this out of date, to be read on return.
       refetchOnMount: true,
-      queryFn: mode
-        ? () =>
-            sdk()
-              .client.vcs.diff({ mode })
-              .then((result) => list(result.data))
-              .catch((error) => {
-                console.debug("[session-review] failed to load vcs diff", { mode, error })
-                return []
-              })
-        : skipToken,
+      queryFn: mode ? () => readVcsChanges(() => sdk().client.vcs.diff({ mode }), language.t) : skipToken,
     }
   })
   const refreshVcs = debounce(() => void queryClient.invalidateQueries({ queryKey: vcsKey() }), 100)
   const reviewDiffs = () => {
     if (store.changes === "git" || store.changes === "branch")
       // avoids suspense
-      return vcsQuery.isFetched ? (vcsQuery.data ?? []) : []
+      return vcsQuery.isFetched ? (vcsQuery.data?.files ?? []) : []
     return turnDiffs()
   }
+  const reviewProblem = () => (vcsMode() && vcsQuery.isFetched ? vcsQuery.data?.problem : undefined)
   const reviewCount = () => reviewDiffs().length
   const hasReview = () => reviewCount() > 0
   const reviewReady = () => {
     if (store.changes === "git" || store.changes === "branch") return !vcsQuery.isPending
     return true
   }
+
+  createEffect(() =>
+    setPanelFacts("listed", signature() && store.changes !== "git" && reviewReady() ? reviewCount() : undefined),
+  )
+  onCleanup(() => setPanelFacts("listed", undefined))
 
   // The commit goes to the branch that is checked out, which its button, dialog and notice name.
   const target = (from = sync()) => commitTarget(from.data.vcs?.branch)
@@ -993,12 +1016,23 @@ export default function Page() {
         return
       }
       const sha = data.sha ? data.sha.slice(0, 7) : undefined
+      if (data.leftOut?.length) {
+        showToast({
+          variant: "default",
+          title: "Some changes were not committed",
+          description: leftOutText(data.leftOut),
+        })
+        return
+      }
       showToast({
         variant: "success",
         title: `Committed${target(input.from)}`,
-        description: sha
-          ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
-          : "Changes committed to the current branch.",
+        // The board's toast is the title alone; its dialog has said how to undo a commit.
+        description: signature()
+          ? undefined
+          : sha
+            ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
+            : "Changes committed to the current branch.",
       })
     },
     onError: (error) => {
@@ -1286,7 +1320,7 @@ export default function Page() {
     moreLabel: language.t("common.moreOptions"),
     editLabel: language.t("common.edit"),
     deleteLabel: language.t("common.delete"),
-    saveLabel: language.t("common.save"),
+    saveLabel: language.t(signature() ? "ui.lineComment.submit" : "common.save"),
   }))
 
   const isEditableTarget = (target: EventTarget | null | undefined) => {
@@ -1295,7 +1329,9 @@ export default function Page() {
     return (
       /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) ||
       target.isContentEditable ||
-      target.closest('[role="textbox"]') !== null
+      target.closest('[role="textbox"]') !== null ||
+      // The redesign's row of a step in the chat.
+      target.matches('[data-slot="collapsible-trigger"][role="button"]')
     )
   }
 
@@ -1420,7 +1456,11 @@ export default function Page() {
   const openReviewFile = createOpenReviewFile({
     showAllFiles,
     tabForPath: file.tab,
-    openTab: tabs().open,
+    // The button that opened the file goes with the reader; the keyboard goes on in the file.
+    openTab: (tab) =>
+      signature()
+        ? handFocus(() => void tabs().open(tab), ['#review-panel [role="tabpanel"] [role="region"]'])
+        : void tabs().open(tab),
     setActive: tabs().setActive,
     loadFile: file.load,
   })
@@ -1500,6 +1540,14 @@ export default function Page() {
   const reviewEmpty = (input: { loadingClass: string; emptyClass: string }) => {
     if (store.changes === "git" || store.changes === "branch") {
       if (!reviewReady()) return <div class={input.loadingClass}>{language.t("session.review.loadingChanges")}</div>
+      const problem = reviewProblem()
+      if (problem)
+        return (
+          <div class={input.emptyClass}>
+            <div class="text-14-medium text-text-strong">{language.t("ui.sessionReviewV2.empty.problem.title")}</div>
+            <div class="text-14-regular text-text-weak max-w-md break-words select-text">{problem}</div>
+          </div>
+        )
       return empty(reviewEmptyText())
     }
 
@@ -1515,6 +1563,12 @@ export default function Page() {
     )
   }
 
+  // Changes that are read now take the button's place, and the keyboard goes on in them.
+  const retryChanges = () =>
+    void vcsQuery.refetch().then((read) => {
+      if (read.data && !read.data.problem) setTree("asked", {})
+    })
+
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
     if ((store.changes === "git" || store.changes === "branch") && !reviewReady()) {
@@ -1524,6 +1578,21 @@ export default function Page() {
       if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
+    // A folder that Vector did not read says so before anything about a plan.
+    const problem = reviewProblem()
+    if (problem)
+      return (
+        <SessionReviewEmptyChangesV2
+          problem={problem}
+          action={
+            <Show when={signature()}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+                {language.t("vxs.review.tryAgain")}
+              </VxsButton>
+            </Show>
+          }
+        />
+      )
     return (
       <PlanChanges sessionID={params.id}>
         <SessionReviewEmptyChangesV2 />
@@ -1581,6 +1650,11 @@ export default function Page() {
   // Getters defer reactive reads to the consuming scope. Eager reads here ran inside
   // the side panel's Show children and remounted the whole review panel on unrelated
   // updates such as session switches.
+  const commentMode = (path: string) => {
+    if (reviewDiffs().some((diff) => diff.file === path)) return
+    if (store.changes !== "git" && changesOptions().includes("git")) return "git" as const
+    if (store.changes !== "turn" && turnDiffs().some((diff) => diff.file === path)) return "turn" as const
+  }
   const reviewPanelV2Props = () => ({
     get mode() {
       return store.changes
@@ -1591,6 +1665,9 @@ export default function Page() {
     onModeChange: (mode: ChangeMode) => setStore("changes", mode),
     get empty() {
       return reviewEmptyV2()
+    },
+    get unread() {
+      return !!reviewProblem()
     },
     get footer() {
       return reviewFooterV2()
@@ -1630,6 +1707,9 @@ export default function Page() {
       // files outside the current diff set (their focus is cleared unhandled).
       if (!focus) {
         const current = comments.focus()
+        // Its file is not in the list on show, but in the working tree or the last turn: show the comment there.
+        const mode = current && signature() && commentMode(current.file)
+        if (mode) return setStore("changes", mode)
         if (current && reviewDiffs().some((diff) => diff.file === current.file)) focusReviewDiff(current.file)
       }
       comments.setFocus(focus)
@@ -2167,7 +2247,13 @@ export default function Page() {
     })
   }
 
-  const followupText = (item: FollowupDraft) => previewText(item.prompt) ?? `[${language.t("common.attachment")}]`
+  const followupText = (item: FollowupDraft) => {
+    const shots = signature() ? item.prompt.filter(isBrowserShot).length : 0
+    const text = previewText(shots ? item.prompt.filter((part) => !isBrowserShot(part)) : item.prompt)
+    if (text) return text
+    if (shots) return language.t(shots === 1 ? "vxs.browser.queued.shot" : "vxs.browser.queued.shots", { count: shots })
+    return `[${language.t("common.attachment")}]`
+  }
 
   const queueFollowup = (draft: FollowupDraft) => {
     const server = followupServer()
@@ -2200,14 +2286,14 @@ export default function Page() {
     return true
   }
 
-  const followupDock = createMemo(() => {
+  // A row that says the same as before is the same row: drawn anew, it would drop the keyboard from its buttons.
+  const followupDock = createMemo<{ id: string; text: string; failed: boolean }[]>((before) => {
     const queue = followupQueue()
-    return (queue?.items ?? []).map((item) => ({
-      id: item.id,
-      text: followupText(item),
-      failed: queue?.failed === item.id,
-    }))
-  })
+    return (queue?.items ?? []).map((item) => {
+      const row = { id: item.id, text: followupText(item), failed: queue?.failed === item.id }
+      return before.find((old) => old.id === row.id && old.text === row.text && old.failed === row.failed) ?? row
+    })
+  }, [])
 
   // Send now and Retry: the item goes out at once (steering a running turn), and the queue resumes. An item can have
   // been queued before the engine knew modes, so it is told here too.
@@ -2255,9 +2341,9 @@ export default function Page() {
   type Origin = ReturnType<typeof origin> & { files: { overwrite?: string[] } }
 
   const halt = (sessionID: string, from: Origin) => {
-    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
-    // As Stop does: a queued message sent now would make the undo final.
+    // As Stop does, also between two runs: a queued message sent now would make the undo final.
     void followups.pause(from.server, sessionID, "aborted")
+    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
     stopComputer(platform, sessionID)
     return from.client.session.abort({ sessionID }).catch(() => {})
   }

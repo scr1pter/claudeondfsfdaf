@@ -11,6 +11,7 @@ import { useSettings } from "@/context/settings"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { overrideKeymap } from "../../frame/override-keys"
+import { overStage } from "../../frame/stage-left"
 import { commands } from "../../registry/load.glob"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage } from "../parts"
@@ -221,7 +222,13 @@ function ShortcutsPage() {
     const all = new Map([["General" as const, [...list().keys()]]])
     const found = new Set([...filteredFor(query(), list(), all, keysOf).values()].flat())
     return sections()
-      .map((section) => ({ ...section, ids: section.ids.filter((id) => found.has(id)) }))
+      .map((section) => ({
+        ...section,
+        // The name of a group finds all of it, as on the board.
+        ids: section.label.toLowerCase().includes(query().trim().toLowerCase())
+          ? section.ids
+          : section.ids.filter((id) => found.has(id)),
+      }))
       .filter((section) => section.ids.length)
   })
 
@@ -332,7 +339,7 @@ function ShortcutsPage() {
         </For>
         <Show when={conflict()}>
           {(description) => (
-            <div data-part="conflict" role="alert">
+            <div data-part="conflict" role="alert" style={overStage()}>
               <span data-part="mark" aria-hidden="true">
                 <svg width="10" height="10" viewBox="0 0 12 12">
                   <rect x="2" y="2" width="8" height="8" rx="1.5" transform="rotate(45 6 6)" fill="currentColor" />

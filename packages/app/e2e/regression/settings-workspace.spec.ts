@@ -145,7 +145,9 @@ test.describe("the new design", () => {
   test("Settings is searchable and returns to the active task", async ({ page }) => {
     await open(page)
     const settings = await openSettings(page)
-    // Settings takes the whole window. A development build has its meters below it.
+    // Settings takes the whole window, and the sidebar makes room. A development build has its meters below it.
+    const sidebar = page.getByRole("navigation", { name: "Vector sidebar", exact: true })
+    await expect(sidebar).toBeHidden()
     const meters = page.getByRole("complementary", { name: "Development performance diagnostics", exact: true })
     await expect
       .poll(async () => {
@@ -216,7 +218,6 @@ test.describe("the new design", () => {
     await page.keyboard.press(shortcut)
     await expect(settings).toBeVisible()
     await closeSettings(page)
-    const sidebar = page.getByRole("navigation", { name: "Vector sidebar", exact: true })
     await sidebar.getByRole("button", { name: "New session", exact: true }).first().click()
     await expect(page).toHaveURL(/\/new-session\?/)
     await page.keyboard.press(shortcut)

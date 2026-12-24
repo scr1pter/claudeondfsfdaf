@@ -9,12 +9,7 @@ import { createStore } from "solid-js/store"
 import { useGlobal } from "@/context/global"
 import { ServerConnection } from "@/context/server"
 import { automationsApi } from "@/features/scheduled/automations-api"
-import {
-  sortAutomations,
-  SUGGESTIONS,
-  type AutomationInput,
-  type Suggestion,
-} from "@/features/scheduled/schedule-model"
+import { SUGGESTIONS, type AutomationInput, type Suggestion } from "@/features/scheduled/schedule-model"
 import { useAutomationSources } from "@/features/scheduled/use-automation-sources"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { homeProjectFolders, useHomeServer } from "@/pages/home-data"
@@ -28,7 +23,7 @@ import { createClose } from "./close"
 import { keepDraft, takeDraft, type AutomationDraft } from "./draft"
 import { AutomationForm } from "./form"
 import { AutomationsHeadGlyph, CrossGlyph, DoneGlyph, PlusGlyph, WaitingGlyph } from "./glyphs"
-import { momentWords, standing, suggestionTask } from "./model"
+import { listOrder, momentWords, standing, suggestionTask } from "./model"
 
 export function AutomationsScreen() {
   const ctx = useFrameContext()
@@ -61,7 +56,7 @@ export function AutomationsScreen() {
   })
 
   const list = () => sharedAutomations()
-  const records = createMemo(() => sortAutomations(list()?.records() ?? []))
+  const records = createMemo(() => listOrder(list()?.records() ?? []))
   const now = () => list()?.now() ?? new Date()
   const subtitle = () => {
     if (!supported || !list()?.loaded()) return undefined
@@ -86,10 +81,10 @@ export function AutomationsScreen() {
   // Until it is known, zero data retention counts as on. The first moments of asking are not said; and while the
   // engine is asked again, after a change of its settings, the last answer stands.
   const retention = createMemo((before: "on" | "off" | "unread" | undefined) => {
-    const known = zdr.known()
-    if (known === "unread") return before ?? (slow() ? "unread" : undefined)
-    if (known === "failed") return "unread"
-    return zdr.status()?.enabled ? "on" : "off"
+    const answer = zdr.answer()
+    if (answer === "reading") return before ?? (slow() ? "unread" : undefined)
+    if (answer === "failed") return "unread"
+    return zdr.hold() ? "on" : "off"
   })
   const refused = () => {
     const state = retention()

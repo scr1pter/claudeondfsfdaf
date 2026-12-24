@@ -23,6 +23,7 @@ export const research = {
   "vxs.research.plan.start": "Start research",
   "vxs.research.plan.avoids": "Avoids {{sites}}",
   "vxs.research.plan.closed": "Research plan closed. Nothing was searched.",
+  "vxs.research.plan.revised": "Updated the plan with your note. Check it once more, then start.",
   "vxs.research.plan.waiting": "Research plan waiting",
   "vxs.research.working": "Researching",
   "vxs.research.pane.stop": "Stop researcher",

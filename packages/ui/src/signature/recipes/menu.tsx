@@ -13,6 +13,8 @@ import {
   type JSX,
   type ParentProps,
 } from "solid-js"
+import { noteMenuButton } from "./menu-button"
+import { overDialog } from "./over-dialog"
 
 /**
  * Signature menu recipe (BLEND 2.5 Menu, FRAME 3.10). Kobalte DropdownMenu underneath; every look
@@ -137,6 +139,7 @@ type SurfaceEvent<E> = E & { currentTarget: HTMLDivElement; target: Element }
 function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
   return {
     "data-vxs": "menu",
+    "data-over-dialog": overDialog(),
     get "data-nav"() {
       return nav.nav()
     },
@@ -151,6 +154,7 @@ function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
       return { ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }
     },
     onFocusIn: (event: SurfaceEvent<FocusEvent>) => {
+      noteMenuButton(event.currentTarget)
       nav.focus(event)
       if (typeof local.onFocusIn === "function") local.onFocusIn(event)
     },
@@ -391,7 +395,10 @@ export function VxsMenuRadioItem(props: VxsMenuRadioItemProps) {
   )
 }
 
-export type VxsMenuSubProps = ComponentProps<typeof DropdownMenu.Sub>
+export type VxsMenuSubProps = ComponentProps<typeof DropdownMenu.Sub> & {
+  /** The places to try when it does not fit beside its row; Kobalte's type leaves it out. */
+  flip?: string
+}
 
 /** What the parts of a submenu need from it: a way to close just that submenu, and where its row is. */
 const SubContext = createContext<{ close(keys: boolean): void; setTrigger(el: HTMLElement): void }>()

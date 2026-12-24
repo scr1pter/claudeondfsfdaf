@@ -166,8 +166,8 @@ html[data-shell="signature"] [data-vxs-part="pane-badge"] [data-slot="dot"] {
   background: currentColor;
 }
 
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"]:not(:last-child) {
-  margin-right: 8px;
+html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] {
+  flex: none;
 }
 
 /* The neutral count the Plan, Artifacts and Research boards draw; the Changes board's strip keeps today's. */
@@ -196,6 +196,18 @@ html[data-shell="signature"]
   [data-vxs-part="pane-badge"]
   [data-slot="count"] {
   color: var(--vxs-text-row);
+}
+
+/* A word beside its dot is no count: it stands plain. */
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs-part="pane-badge"]
+  [data-slot="dot"]
+  + [data-slot="count"] {
+  min-width: 0;
+  padding: 0;
+  background: none;
+  font-weight: 400;
 }
 
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {
@@ -370,9 +382,11 @@ html[data-shell="signature"] [data-vxs-part="chat-resize"]:active::after {
 /*
  * With a pane open the boards always draw the hairline under header row 1 (Changes, Simulator: FRAME 13); the
  * header itself draws it only once the transcript has scrolled (Chat). It is the top edge of the panel's frame, so
- * the rule lives here, keyed on the open panel.
+ * the rule lives here, keyed on the open panel. The header asks its neighbour, one level down: asked of the whole
+ * route, every row that came into the chat restyled the page.
  */
-html[data-shell="signature"] [data-vxs-session-route]:has([data-vector-review-panel]:not([inert])) [data-vxs-header] {
+html[data-shell="signature"]
+  [data-vxs-header]:has(+ [data-vector-session-split] > [data-vector-review-panel]:not([inert])) {
   box-shadow: 0 1px 0 var(--vxs-hairline);
 }
 

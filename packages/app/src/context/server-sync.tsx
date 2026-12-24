@@ -829,11 +829,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
     /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */
     capabilitiesRead: () => !capabilitiesQuery.isPending,
-    /** The same, telling a failed read from an answer, for what must not take a missing answer for "off". */
+    /**
+     * What is known of the flags: "reading" while the engine is asked, "answered" once it said them, and "failed" when
+     * no engine answered the last time, so a flag that reads off may only be unread.
+     */
     capabilitiesState: () => {
-      if (capabilitiesQuery.isPending || capabilitiesQuery.isFetching) return "unread" as const
-      return capabilitiesQuery.isError ? ("failed" as const) : ("read" as const)
+      if (capabilitiesQuery.isPending || capabilitiesQuery.fetchStatus !== "idle") return "reading"
+      return !capabilitiesQuery.isError && capabilitiesQuery.data?.answered ? "answered" : "failed"
     },
+    /** Nothing answered the last time, or only with a failure: not even as an engine from before the route does. */
+    capabilitiesUnreached: () => capabilitiesQuery.isError || capabilitiesQuery.data?.failed === true,
     rereadCapabilities: () => capabilitiesQuery.refetch(),
     mcp: {
       add: async (

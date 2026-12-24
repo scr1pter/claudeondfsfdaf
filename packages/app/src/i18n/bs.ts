@@ -290,6 +290,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Ovdje se mogu priložiti samo slike, PDF-ovi ili tekstualne datoteke.",
   "prompt.toast.modelAgentRequired.title": "Odaberi agenta i model",
   "prompt.toast.modelAgentRequired.description": "Odaberi agenta i model prije slanja upita.",
+  "prompt.zdr.waiting":
+    "Još nije poslano. Vector provjerava šta nulto zadržavanje podataka dozvoljava i šalje tvoju poruku kada to sazna. Ako prije toga promijeniš poruku, pošalji je ponovo.",
+  "prompt.zdr.unknown.title": "Tvoja poruka nije poslana",
+  "prompt.zdr.unknown.description":
+    "Vector ne može utvrditi da li je nulto zadržavanje podataka uključeno, pa tvoja poruka ostaje ovdje. Pošalji je ponovo za novu provjeru.",
+  "prompt.zdr.dropped.description":
+    "Vector ju je još provjeravao prije slanja. I dalje je u polju za poruke u kojem je napisana, pa je možeš ponovo poslati.",
   "prompt.toast.worktreeCreateFailed.title": "Neuspješno kreiranje worktree-a",
   "prompt.toast.sessionCreateFailed.title": "Neuspješno kreiranje sesije",
   "prompt.toast.shellSendFailed.title": "Neuspješno slanje shell naredbe",
@@ -440,6 +447,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Zaustavljeno automatsko prihvatanje dozvola",
   "toast.permissions.autoaccept.off.description": "Zahtjevi za dozvole će zahtijevati odobrenje",
   "toast.permissions.mode.failed.title": "Vector nije mogao promijeniti način rada",
+  "toast.permissions.mode.unknown.description":
+    "Vector nije mogao provjeriti pita li se ovdje prije izmjena i naredbi. Ništa nije poslano ni promijenjeno. Pokušajte ponovo.",
   "toast.permissions.mode.refused.description":
     "Ovaj razgovor je postavljen na Manual u drugom prozoru ili na drugom računaru. Promijenite ga tamo ili započnite novi razgovor.",
 

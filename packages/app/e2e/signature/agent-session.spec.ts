@@ -108,7 +108,7 @@ test("shows the conversation, the edited files and the check, and copies a messa
   expect(copied).toBe("$ bun test installer\n14 pass · 0 fail · 22s")
 
   await page.getByRole("button", { name: "Copy message" }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.taskPrompt)
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.taskPrompt)
 })
 
 test("sends a follow-up, shows the running turn and stops it", async ({ page }) => {
@@ -453,6 +453,11 @@ test("Add files says why it can't in a window without file paths", async ({ page
   await open(page)
   await page.getByRole("button", { name: "Add files" }).click()
   await expect(page.getByText("Files can be added in the desktop app")).toBeVisible()
+  // The notice stands over the message box, not on it.
+  const top = (await page.locator('[data-vxs-agent="composer"]').boundingBox())!.y
+  await expect
+    .poll(() => page.locator('[data-vxs="toast"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThanOrEqual(top)
 })
 
 test("Add files names only what the agent's own copy holds with the same content", async ({ page }) => {
@@ -1212,6 +1217,19 @@ test.describe("the main working tree in Changes", () => {
     await mainDiff(page, "fails")
     await pane(page).getByRole("button", { name: "Main", exact: true }).click()
     await expect(pane(page).getByText("Vector could not read the main working tree.")).toBeVisible()
+    await expect(pane(page).getByText("git is missing")).toBeVisible()
+    await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
+    await mainDiff(page, "clean")
+    await pane(page).getByRole("button", { name: "Try again" }).click()
+    await expect(pane(page).getByText("Main working tree is clean.")).toBeVisible()
+  })
+
+  test("a folder whose changes git cannot show is not called clean", async ({ page }) => {
+    await open(page, { record: { isolation: "copy" } }, { view: "changes" })
+    await readOnOpen(page)
+    await mainDiff(page, "clean")
+    await pane(page).getByRole("button", { name: "Main", exact: true }).click()
+    await expect(pane(page).getByText("Vector sees no changes in the main folder.")).toBeVisible()
     await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
   })
 

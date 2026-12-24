@@ -1,5 +1,6 @@
 import { useNavigate } from "@solidjs/router"
 import { createSimpleContext } from "@vectordevai/ui/context"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import {
   createEffect,
@@ -13,11 +14,14 @@ import {
   untrack,
   type ParentProps,
 } from "solid-js"
+import { Option } from "effect"
 import { createStore, produce } from "solid-js/store"
 import { sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/components/prompt-input/submit"
 import { useGlobal } from "@/context/global"
 import { directoryKey } from "@/context/global-sync/utils"
 import { useLanguage } from "@/context/language"
+import { PermissionProvider, usePermission } from "@/context/permission"
+import { mayLeave } from "@/context/permission-mode"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection, useServer } from "@/context/server"
 import { ServerSDKProvider, useServerSDK } from "@/context/server-sdk"
@@ -25,6 +29,8 @@ import { ServerSyncProvider, useServerSync, type ServerSync } from "@/context/se
 import type { DirectorySync } from "@/context/sync"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { ComputerSendGate } from "@/features/computer/send-gate"
+import { ZDR_CONFIRM_MS } from "@/features/zdr/ask"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { Identifier } from "@/utils/id"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
@@ -34,6 +40,7 @@ import {
   adopt,
   claim,
   enqueue,
+  lastRunBefore,
   lastRunEnded,
   legacyQueues,
   markFailed,
@@ -77,8 +84,15 @@ export type DrainEnv = {
   /** Loads the session (`serverSync.session.sync`); rejects with a not-found error when the session is gone. */
   sync(sessionID: string): Promise<void>
   gate(item: FollowupItem): Omit<FollowupGate, "sending">
-  /** sendFollowupDraft with this message ID. */
-  send(item: FollowupItem, messageID: string): Promise<boolean>
+  /** Whether this server's engine has said what zero data retention allows. Nothing that asks a model goes before. */
+  known(item: FollowupItem): boolean
+  /** Waits for that when the user sends the item; false, and the user told, when the engine could not say it. */
+  check(item: FollowupItem): Promise<boolean>
+  /**
+   * sendFollowupDraft with this message ID. What it asks first can take seconds: `running` says, right before the words
+   * leave, whether the queue still goes on. Stop and an undo pause it, which takes the message back.
+   */
+  send(item: FollowupItem, messageID: string, running: () => Promise<boolean>): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
   delivered(item: FollowupItem, messageID: string): Promise<boolean>
   notFound(error: unknown, sessionID: string): boolean
@@ -183,7 +197,7 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID)
+      const sent = await env.send(head, messageID, async () => !(await store.read(server, session))?.paused)
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"
@@ -202,6 +216,11 @@ export function createFollowupDrain(input: {
     const head = manual === undefined ? queue?.items[0] : queue?.items.find((item) => item.id === manual)
     if (!queue || !head) return "empty"
     if (!env.ready(head)) return "waiting"
+    if (manual !== undefined) {
+      if (!(await env.check(head))) return "held"
+      // Stop pressed meanwhile paused the queue again, which takes this send back.
+      if ((await store.read(server, session))?.paused?.at !== queue.paused?.at) return "held"
+    }
     try {
       await env.sync(session)
     } catch (error) {
@@ -217,7 +236,7 @@ export function createFollowupDrain(input: {
       return deliver(head)
     }
     const next = nextToSend(queue, gate)
-    if ("send" in next) return deliver(next.send)
+    if ("send" in next) return env.known(next.send) ? deliver(next.send) : "waiting"
     if (next.hold === "ended") {
       const reason = next.reason
       await update(session, (current) => pause(current, reason, env.now()) ?? KEEP)
@@ -281,8 +300,12 @@ export function createFollowupDrain(input: {
  * sendFollowupDraft as the drainer sends an item. From an idle session the session reads busy until the engine says
  * otherwise, so the next item waits for this turn to end. Send now and Retry while the session works steer the running
  * turn instead: that send marks nothing busy, and when it fails it never shows the running session idle (5.I.1).
+ * `settle` sees to it that the conversation has a mode in the engine: an item an older version queued can wait in one
+ * that has none. Where the engine does not take it, the item fails and stays for Retry. `allowed` is the last question
+ * before the words leave: what zero data retention says by then. A no leaves the item where it is. `changing`: a mode
+ * the person picked meanwhile, which the item waits for.
  */
-export function sendQueued(input: {
+export async function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
   scope: Parameters<typeof sendFollowupDraft>[0]["scope"]
   computer: Parameters<typeof sendFollowupDraft>[0]["computer"]
@@ -290,7 +313,13 @@ export function sendQueued(input: {
   serverSync: ServerSync
   item: FollowupItem
   messageID: string
+  settle: () => Promise<boolean>
+  allowed: () => Promise<boolean>
+  changing: () => Promise<boolean> | undefined
+  t: (key: string) => string
 }) {
+  if (!(await input.settle())) throw new Error(input.t("toast.permissions.mode.failed.title"))
+  if (!(await mayLeave(input.allowed, input.changing))) return false
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
     client: input.client,
@@ -502,6 +531,8 @@ export function pausedText(reason: PauseReason, t: (key: string) => string) {
   return t(`followup.paused.${reason}`)
 }
 
+const ZDR_RETRY_MS = 30_000
+
 /** One server's drainer, mounted under that server's SDK and sync providers. */
 function ServerDrain() {
   const serverSDK = useServerSDK()
@@ -509,6 +540,7 @@ function ServerDrain() {
   const global = useGlobal()
   const followups = useFollowups()
   const language = useLanguage()
+  const permission = usePermission()
   const platform = usePlatform()
   const dialog = useDialog()
   const navigate = useNavigate()
@@ -525,6 +557,8 @@ function ServerDrain() {
 
   const env: DrainEnv = {
     ready(item) {
+      // This window's own setting is the mode of a conversation that has none yet.
+      if (!permission.ready()) return false
       if (!global.servers.health[server as ServerConnection.Key]?.healthy) return false
       return directoryOf(item.sessionDirectory)?.status === "complete"
     },
@@ -532,6 +566,7 @@ function ServerDrain() {
     gate(item) {
       const sync = serverSync()
       const info = sync.session.get(item.sessionID)
+      const plan = Option.getOrUndefined(SessionPlan.decodeSummary(info?.metadata?.plan))
       const sessions = directoryOf(info?.directory ?? item.sessionDirectory)?.data.session ?? []
       return {
         busy: sync.session.data.session_working(item.sessionID),
@@ -539,20 +574,46 @@ function ServerDrain() {
           !!sessionPermissionRequest(sessions, sync.session.data.permission, item.sessionID) ||
           !!sessionQuestionRequest(sessions, sync.session.data.question, item.sessionID),
         child: !!info?.parentID,
-        lastRun: lastRunEnded(sync.session.data.message[item.sessionID]),
+        lastRun: lastRunBefore(
+          item,
+          lastRunEnded(sync.session.data.message[item.sessionID]),
+          plan && ["drafting", "ready"].includes(plan.state) ? plan.messageID : undefined,
+        ),
       }
     },
-    send(item, messageID) {
+    // A shell command asks no model.
+    known: (item) => item.shell === true || zdr.answer() === "known",
+    async check(item) {
+      if (item.shell || (await zdr.confirm(ZDR_CONFIRM_MS))) return true
+      showToast({
+        variant: "error",
+        title: language.t("prompt.zdr.unknown.title"),
+        description: language.t("prompt.zdr.unknown.description"),
+      })
+      return false
+    },
+    async send(item, messageID, running) {
+      // The claim took time, and an engine that reloaded its settings meanwhile is being asked again.
+      if (!env.known(item)) return false
       const sync = directoryOf(item.sessionDirectory)
-      if (!sync) return Promise.reject(new Error("The session's folder is not loaded"))
+      if (!sync) throw new Error("The session's folder is not loaded")
+      const client = serverSDK().createClient({ directory: item.sessionDirectory, throwOnError: true })
       return sendQueued({
-        client: serverSDK().createClient({ directory: item.sessionDirectory, throwOnError: true }),
+        client,
         scope: serverSDK().scope,
         computer: platform.computer,
         sync,
         serverSync: serverSync(),
         item,
         messageID,
+        // One that goes out by itself leaves the mode of a conversation that has one: the latest choice may have been
+        // made in another window. Send now and Resume settle it where they are pressed (pages/session.tsx).
+        settle: async () =>
+          permission.hasMode(item.sessionID, item.sessionDirectory) ||
+          permission.settle(item.sessionID, item.sessionDirectory, client),
+        allowed: async () => (item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS))) && (await running()),
+        changing: () => permission.changing(item.sessionID, item.sessionDirectory),
+        t: language.t,
       })
     },
     async delivered(item, messageID) {
@@ -624,6 +685,8 @@ function ServerDrain() {
   const sessions = createMemo(() => followups.sessions(server), [], {
     equals: (a, b) => a.length === b.length && a.every((value, index) => value === b[index]),
   })
+  // Of this drainer's own server, whichever one is selected in the app.
+  const zdr = useZdrStatus({ sdk: serverSDK, when: () => sessions().length > 0 })
   const paths = createMemo(
     () => [
       ...new Set(
@@ -655,8 +718,15 @@ function ServerDrain() {
       const head = queue?.items[0]
       if (!head || !env.ready(head)) continue
       const next = nextToSend(queue, { ...env.gate(head), sending: !!followups.sending(server, session) })
-      if ("send" in next || next.hold === "ended") untrack(() => void drain.attempt(session))
+      if ("send" in next ? env.known(head) : next.hold === "ended") untrack(() => void drain.attempt(session))
     }
+  })
+
+  // A queue nobody is looking at has no Enter to ask again with, so it asks by itself.
+  createEffect(() => {
+    if (sessions().length === 0 || zdr.answer() !== "failed") return
+    const timer = setTimeout(zdr.refresh, ZDR_RETRY_MS)
+    onCleanup(() => clearTimeout(timer))
   })
 
   return (
@@ -684,7 +754,10 @@ function DrainFor(props: { server: ServerConnection.Key }) {
   return (
     <ServerSDKProvider server={conn}>
       <ServerSyncProvider server={conn}>
-        <ServerDrain />
+        {/* No folder: the one in the address is the selected server's, which need not be this one. */}
+        <PermissionProvider directory={() => ""}>
+          <ServerDrain />
+        </PermissionProvider>
       </ServerSyncProvider>
     </ServerSDKProvider>
   )

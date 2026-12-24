@@ -214,7 +214,7 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
   const t = runtime.ctx.t
   const [query, setQuery] = createSignal("")
   const [checking, setChecking] = createSignal(false)
-  const rows = () => filterHostRows(runtime.form().hosts(), query())
+  const rows = () => filterHostRows(runtime.form().hosts(), query(), (row) => t(hostStatus(row)))
   const picked = (row: HostRow) => !runtime.form().compare.get() && runtime.form().runtime.get() === row.agent.id
   const model = () => runtime.form().hostModel.current()?.name ?? t("vxs.launcher.model.default")
   const hostModel: ModelSelectorModelState = {

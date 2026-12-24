@@ -1,7 +1,7 @@
 // The strip above the stage with a tab for each open session (context/tabs, the same list today's titlebar shows).
 // The sidebar stays the main way to move; this is for the few sessions kept open. Drawn only when Settings asks.
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
-import { createMemo, createSignal, For, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
@@ -16,6 +16,13 @@ export function SessionTabs() {
   // The stage is in the document only once the layout around this component is.
   const [stage, setStage] = createSignal<Element>()
   onMount(() => queueMicrotask(() => setStage(document.querySelector("[data-vxs-stage]") ?? undefined)))
+  // The strip is the window's first row then, so the header under it leaves no room for the window's buttons (frame.css).
+  createEffect(() => {
+    const element = stage()
+    if (!element || !strip.shown()) return
+    element.setAttribute("data-vxs-tabbed", "")
+    onCleanup(() => element.removeAttribute("data-vxs-tabbed"))
+  })
   return (
     <Show when={strip.shown() && stage()}>
       {(mount) => (

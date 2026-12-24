@@ -200,6 +200,7 @@ export function useSessionActions(
     return true
   }
 
+  /** True once the session is archived, and false when it is not: refused, or taken out again meanwhile. */
   const archive = async (sessionID: string) => {
     const from = origin()
     const session = from.sync.session.get(sessionID) ?? (await read(sessionID))
@@ -227,7 +228,7 @@ export function useSessionActions(
     if (!done) return false
     // Another window has taken it out of the archive again, and the events have put it back in the list.
     const ours = told.findIndex((item) => item.archived === at)
-    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return true
+    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return false
     const data = from.sync.data
     // On another server by now: the same id there is another session.
     if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
@@ -244,7 +245,7 @@ export function useSessionActions(
 
   /**
    * Takes a session out of the archive. `restored` runs together with its return to the session list, so a list that
-   * shows it does not draw a moment without it.
+   * shows it does not draw a moment without it. True once the session is back.
    */
   const unarchive = async (sessionID: string, restored?: (session: Session) => void) => {
     // The server can be switched before the answer comes; the session is this one's.
@@ -256,25 +257,28 @@ export function useSessionActions(
       .catch(() => undefined)
     if (!result?.data?.id) {
       showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
-      return
+      return false
     }
     // Another window can archive it again before this answer arrives; its event has been applied by then.
     const now = target.session.get(sessionID)?.time.archived
-    if (now && now !== before) return
+    if (now && now !== before) return false
     const session = result.data
     batch(() => {
       restored?.(session)
       target.session.remember(session)
     })
+    return true
   }
 
   // Pinned under any name of the session's server is pinned, and Unpin takes away each of them, so the header, the row
   // and the sidebar's Pinned group always agree.
-  const pinServers = () => {
+  // `server.key` can name one that is no longer in the list; the app uses the first of the list then.
+  const inUse = () => (server.current ? ServerConnection.key(server.current) : server.key)
+  const pinServer = () => {
     const key = serverKey()
-    const own = key ? requireServerKey(key) : server.key
-    return pinNames(own, own === server.key)
+    return key ? requireServerKey(key) : inUse()
   }
+  const pinServers = () => pinNames(pinServer(), pinServer() === inUse())
   const isPinned = (sessionID: string) => pinServers().some((name) => pinned.isPinned(name, sessionID))
 
   const canPush = () => ServerConnection.here(platform.platform, serverSDK().server)
@@ -311,13 +315,12 @@ export function useSessionActions(
     togglePin: (sessionID: string) =>
       isPinned(sessionID)
         ? pinServers().forEach((name) => pinned.unpin(name, sessionID))
-        : pinned.pin(serverKey() ?? "local", sessionID),
-    copyLink: (sessionID: string) =>
+        : // Under the server's own key: "local" would be the pin of whichever server is selected later.
+          pinned.pin(pinServer(), sessionID),
+    copyLink: (sessionID: string, copied: string) =>
       navigator.clipboard
         .writeText(new URL(href(sessionID), location.origin).toString())
-        .then(() =>
-          showToast({ variant: "success", icon: "circle-check", title: language.t("session.share.copy.copied") }),
-        )
+        .then(() => showToast({ variant: "success", icon: "circle-check", title: copied }))
         .catch((err: unknown) =>
           showToast({ variant: "error", title: language.t("common.requestFailed"), description: errorMessage(err) }),
         ),

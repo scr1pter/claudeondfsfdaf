@@ -26,6 +26,10 @@ export const brainSession = {
   "vxs.brainSession.learned.cancel": "Cancel",
   "vxs.brainSession.default.title": "A learned workflow default shaped this reply",
   "vxs.brainSession.default.dialog": "Why this default",
+  "vxs.brainSession.default.effort": "default effort",
+  "vxs.brainSession.default.solo": "working solo",
+  "vxs.brainSession.default.small": "the small model for subagents",
+  "vxs.brainSession.default.instead": "instead of Thorough’s high effort",
   "vxs.brainSession.default.why": "· Why",
   "vxs.brainSession.default.insights": "Open Workflow insights",
   "vxs.brainSession.default.stopped":

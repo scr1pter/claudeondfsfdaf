@@ -219,6 +219,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-n
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-note"]:has(button) {
+  min-height: 29px;
+}
 html[data-shell="signature"]
   [data-vxs-vectorscope-surface]
   [data-vxs-part="vr-bar"]
@@ -1154,6 +1157,224 @@ html[data-shell="signature"]
   padding: 0 12px;
 }
 
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-confirm"][data-component] {
+  background: var(--vxs-failed);
+  border-color: transparent;
+  font-weight: 600;
+  color: #161519;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-merge-confirm"][data-component]:not(:disabled):hover {
+  background: color-mix(in srgb, var(--vxs-failed) 90%, #fff);
+}
+
+/* ---- Ask the agent ---- */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask"][aria-expanded="true"][data-component] {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] > span:first-child {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] > span:nth-child(3) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-went"] [data-component] {
+  padding: 0 6px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-box"] {
+  position: relative;
+  flex: none;
+  padding: 10px clamp(16px, calc(2.6vw / var(--vxs-zoom, 1)), 32px) 16px;
+  background: var(--vxs-main);
+  box-shadow: 0 -1px 0 var(--vxs-hairline), 0 -16px 24px color-mix(in srgb, var(--vxs-main) 85%, transparent);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-box"] > div {
+  max-width: 720px;
+  margin: 0 auto;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] > span:not([data-vxs-part]) {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-head"] > span:first-child {
+  font-weight: 600;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] {
+  min-width: 0;
+  height: 22px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 6px;
+  background: var(--vxs-chip-fill);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span:first-child {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span[data-working] {
+  color: var(--vxs-running);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-task"] > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-message"] {
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--vxs-raised-border);
+  border-radius: 14px;
+  background: var(--vxs-raised);
+  box-shadow: var(--vxs-raised-highlight), var(--vxs-shadow-composer);
+  transition: border-color 120ms;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-message"]:focus-within {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] {
+  width: fit-content;
+  max-width: 200px;
+  height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  margin-bottom: 8px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child {
+  height: 16px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span:first-child {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:first-child > span > span {
+  font-weight: 400;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] button:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-context"] > div:last-child {
+  padding-right: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] > textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  max-height: 132px;
+  box-sizing: border-box;
+  field-sizing: content;
+  padding: 3px 4px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font: 400 14px/22px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-row"] > textarea::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"] {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: var(--vxs-accent-strong);
+  color: #fff;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"]:disabled {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text-disabled);
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-ask-send"]:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+
 /* ---- Menus with two lines to a row ---- */
 /* The menus open outside the page, and carry the surface mark themselves. */
 html[data-shell="signature"] [data-vxs-part="vr-runs-menu"] {
@@ -1229,4 +1450,104 @@ html[data-shell="signature"] [data-vxs-part="vr-dismiss-menu"] [data-vxs="menu-h
   html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vr-bar"] h3 {
     flex: 1;
   }
+}
+
+/* A finding in the conversation (chat-finding.tsx, Chat board): the same card with the chat's own lines and chip. */
+html[data-shell="signature"] [data-slot="vxs-review-findings"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  /* As wide as the conversation, never as wide as what it holds. */
+  width: 100%;
+  min-width: 0;
+  margin-top: 16px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] > article[data-vxs-part="vr-finding"] {
+  width: 100%;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] :is(h5, p) {
+  margin-bottom: 0;
+  padding: 0;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vs-strip-dot"][data-vxs-part] {
+  margin: 0 1px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-finding-head"] > [data-vxs-part="vr-tag"] {
+  gap: 4px;
+  padding-right: 7px;
+  border-color: var(--vxs-hairline);
+  font-weight: 400;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-tag"] svg {
+  color: var(--vxs-ready);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-place"] {
+  gap: 0 8px;
+  margin-top: 2px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] button[data-vxs-part="vr-location"] {
+  display: block;
+  margin-left: 0;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] button[data-vxs-part="vr-location"]:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] article[data-vxs-part="vr-finding"][data-dismissed] {
+  display: block;
+  padding: 12px 14px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-dismissed] [data-vxs-part="vr-word"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-dismissed] [data-vxs-part="vr-severity"] {
+  opacity: 0.5;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] h5[data-vxs-part="vr-struck"] {
+  margin-top: 8px;
+  font-weight: 500;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-reason"] {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] div[data-vxs-part="vr-reason"] > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+html[data-shell="signature"] [data-slot="vxs-review-findings"] [data-vxs-part="vr-actions"] [data-vxs-part="vr-apply"][data-component] {
+  padding: 0 12px;
+}
+html[data-shell="signature"]
+  [data-slot="vxs-review-findings"]
+  [data-vxs-part="vr-actions"]
+  :is([data-vxs-part="vr-ask"], [data-vxs-part="vr-workspace"])[data-component]
+  svg {
+  color: inherit;
+}
+html[data-shell="signature"]
+  [data-slot="vxs-review-findings"]
+  [data-vxs-part="vr-actions"]
+  [data-vxs-part="vr-apply"][data-status="applied"][data-component] {
+  border-color: var(--vxs-hairline-strong);
+  background: transparent;
+  font-weight: 500;
+}
+/* The board says "Fix applied" and no more. What it adds elsewhere is still read out. */
+html[data-shell="signature"] [data-slot="vxs-review-findings"] span[data-vxs-part="vs-note"][data-applied] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

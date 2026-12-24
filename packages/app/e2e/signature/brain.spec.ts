@@ -9,6 +9,7 @@ import { FREE } from "../tools/signature-scenarios/models"
 import { settingsSample } from "../tools/signature-scenarios/settings"
 import { openSettings } from "../utils/app"
 import { seedSignature } from "./flag"
+import { typeBehind } from "./type-behind"
 
 type Input = NonNullable<Parameters<typeof scenario>[0]> & { tab?: string; provider?: object; on?: boolean }
 
@@ -34,6 +35,8 @@ async function open(page: Page, input: Input = {}) {
 const brain = (page: Page) => page.locator("[data-vxs-brain]")
 const says = (page: Page, text: string | RegExp) =>
   expect(brain(page).locator('[data-brain="status"]')).toContainText(text)
+/** An open document says it in its own place, under its views. */
+const saysHere = (page: Page, text: string) => expect(brain(page).locator('[data-brain="said"]')).toContainText(text)
 const entry = (page: Page, text: string) => brain(page).getByRole("article", { name: text })
 
 /** The tag of what has the focus: BODY when nothing has it. */
@@ -415,9 +418,24 @@ test("an open document: Cancel under Find more, and the last record of a kind fo
     .click()
   await expect(brain(page).locator("[data-records] [data-record]")).toHaveCount(1)
   await brain(page).locator("[data-records]").getByRole("button", { name: "Forget", exact: true }).press("Enter")
-  await says(page, "Forgotten")
+  await saysHere(page, "Forgotten")
   await page.waitForTimeout(600)
   await expect.poll(() => focused(page)).toBe("BUTTON")
+})
+
+test("an open document: what was forgotten stays in its place in All, and can be restored there", async ({ page }) => {
+  await open(page, { tab: "Documents" })
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  const second = brain(page).locator("[data-records] [data-record]").nth(1)
+  const words = await second.locator('[data-part="words"]').innerText()
+  await second.getByRole("button", { name: "Forget", exact: true }).click()
+  await saysHere(page, "Forgotten")
+  await expect(second).toContainText("Not used: you set it aside")
+  await expect(second).toContainText(words)
+  await second.getByRole("button", { name: "Restore" }).click()
+  await saysHere(page, "Restored")
+  await expect(second).toContainText(words)
+  await expect(second.getByRole("button", { name: "Forget", exact: true })).toBeVisible()
 })
 
 test("an engine that answers with nothing it was asked for takes no tab down", async ({ page }) => {
@@ -430,7 +448,8 @@ test("an engine that answers with nothing it was asked for takes no tab down", a
     return route.fulfill({ json: {} })
   })
   await page.reload()
-  await page.locator("[data-vxs-sidebar]").waitFor()
+  // Settings may still be open after a reload: it covers the sidebar.
+  await page.locator("[data-vxs-sidebar]:visible, [data-vxs-brain]").first().waitFor()
   if (!(await brain(page).isVisible())) await page.keyboard.press("F9")
   for (const name of ["Skills", "Memory", "Insights", "Documents", "Backup"]) {
     const tab = brain(page).getByRole("tab", { name }).first()
@@ -463,6 +482,16 @@ test("backup: choosing the place keeps the focus", async ({ page }) => {
   ).toBeVisible()
   await expect(repository).toBeFocused()
 })
+
+for (const how of ["Enter", "click"] as const)
+  test(`letters typed right behind Edit are in the entry, by ${how}`, async ({ page }) => {
+    await open(page, {})
+    const row = entry(page, "Release notes live in docs/vector/release/")
+    await row.hover()
+    await row.getByRole("button", { name: "More actions for this entry" }).click()
+    await typeBehind(page, page.getByRole("menuitem", { name: "Edit", exact: true }), how, "Pin Down it")
+    await expect(brain(page).locator('[data-brain="editor"]').getByRole("textbox")).toHaveValue(/Pin Down it/)
+  })
 
 test("a save the engine refuses keeps the text and the focus", async ({ page }) => {
   await open(page, {})
@@ -726,6 +755,11 @@ test("held prompt files: review, then approve", async ({ page }) => {
   // The app's own line is there and hidden, so the same words are not on the screen twice.
   await expect(page.locator('[data-component="prompt-trust-banner"]')).toHaveCount(1)
   await expect(page.locator('[data-component="prompt-trust-banner"]')).toBeHidden()
+  // It lies over the page, as wide as it, and never beside it.
+  const [over, under] = [(await banner.boundingBox())!, (await brain(page).boundingBox())!]
+  const body = (await page.locator('[data-vxs-settings="body"]').boundingBox())!
+  expect(over.width).toBeCloseTo(body.width, 0)
+  expect(under.y).toBeGreaterThanOrEqual(over.y + over.height)
   await banner.getByRole("button", { name: "Review" }).click()
   await expect(banner.getByRole("listitem")).toHaveCount(2)
   await banner.getByRole("button", { name: "Approve" }).click()

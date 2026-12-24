@@ -8,6 +8,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
 - "Allow always" saves exactly what the question shows, except for a short list of commands that only read or print. A command from that list asks again as soon as it leads outside the folder or to a file with secrets. (both)
 - In Manual every write to a terminal asks; "Always allow" there holds for that one terminal until it closes or Vector quits. (both)
+- Conversations started from your phone ask before edits and commands too, until you choose otherwise on this computer. (both)
 - Vector Hands: `/hands` lets Vector use this computer, after you agree once and with a question for each app. Typing `/computer` still works.
 - Plan is a document you can edit, comment on and approve; words without an agent are about the plan until it is approved or discarded. Approving runs it on your own agent. A message from a phone never starts a plan.
 - Artifacts: every file and page Vector made, in one place.
@@ -15,6 +16,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Quick tour, Getting started, Help and feedback. The Help assistant works only with an engine that reports zero data retention.
 - Closing the last window keeps running agents going, and a session that waits for an answer keeps Vector open. Quit asks first when something would stop. (both)
 - "Waiting for you" in the header when a session waits for an answer; a turn that waits for a busy model server says so.
+- A right click or the menu key opens the menu of a session, a repository or a server in the sidebar.
+- In Vectorscope, "Ask the agent" shows the message before it goes to your task.
 - Notifications can be cleared and marked unread.
 
 ## Works differently
@@ -49,6 +52,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Files that hold secrets (.env, keys) are asked about on every way to a model, also through links, prompt and skill files, commands of a repository, connected tools and the autocomplete of the editor. Reviews leave them out. (both)
 - Launched agents and automations ask before they read keys, certificates and other credential files too, not only `.env` files. (both)
 - The output of a failed command goes to Vector with its passwords and keys hidden. (both)
+- What you pick in Preview goes to Vector with its passwords and keys hidden more strictly, and picking never touches the page's zoom. (both)
+- The terminal app no longer adds selected text from files that may hold secrets. (both)
 - An answer in HTML stays inside its message. (both)
 - The message box keeps the words while the engine cannot say whether zero data retention is on. (both)
 - A memory file that changed on disk is not overwritten: Vector shows the conflict. Replacing a playbook you edited asks first. (both)
@@ -79,5 +84,7 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - With Vector Local on: pushes do not push submodules, a reset does not fetch missing ones, `vector pr` does not work, and a repository that an agent made inside an opened folder is not used until its note is deleted.
 - Reviews of private code through a model gateway on this computer are refused.
 - With Vector Local on, Git and the GitHub command line of Vector reach only the servers on your list.
+- With Vector Local on, the app's own pushes, pull requests, clones, GitHub and GitLab sign-in and publishing through Vercel ask it first too; what is blocked does not start, and the reason is shown.
+- With Vector Local on, a pull request is made with `gh` in the repository the work came from, and publishing no longer uses the npx that `pnpm env use` installs.
 - Files that Git ignores, and very large ones, are not covered by undo.
 - Going back to an older version: with zero data retention on it may refuse to start, saved browser sign-ins are lost, and settings of the new version are not read.

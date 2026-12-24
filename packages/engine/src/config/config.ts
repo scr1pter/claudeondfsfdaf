@@ -47,6 +47,7 @@ import { ConfigPlugin } from "./plugin"
 import { ConfigDependencies } from "./dependencies"
 import { ConfigVariable } from "./variable"
 import { withTransientReadRetry } from "@/util/effect-http-client"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
@@ -1419,6 +1420,27 @@ function heldChanges(
   return changes.includes(LOCAL_OFF) ? [LOCAL_OFF] : changes
 }
 
+const TaskSource = Schema.fromJsonString(Schema.Struct({ parentDirectory: Schema.String }))
+
+/**
+ * The workspace an isolated task checkout copied its approval from, by the task's own record (task/isolation.ts), or
+ * undefined for any other folder: an older Vector kept a copied approval without saying whose it was.
+ */
+async function taskSource(checkout: string) {
+  const [project, task, ...rest] = path
+    .relative(WorkTree.real(path.join(Global.Path.data, "task-worktree")), checkout)
+    .split(path.sep)
+  if (!project || project === ".." || !task || rest.length > 0) return undefined
+  const record = Schema.decodeUnknownOption(TaskSource)(
+    await fsNode
+      .readFile(path.join(Global.Path.data, "task-isolation", project, task, "record.json"), "utf8")
+      .catch(() => undefined),
+  )
+  if (Option.isNone(record)) return undefined
+  const parent = WorkTree.real(record.value.parentDirectory)
+  return WorkTree.root(parent) ?? parent
+}
+
 function shorterLog(before: number | undefined, after: number | undefined) {
   const from = before ?? EgressLogStore.RETAIN_DAYS
   const to = after ?? EgressLogStore.RETAIN_DAYS
@@ -1842,9 +1864,11 @@ function startLocalWatchers() {
     }, 50)
     timer.current.unref?.()
   }
-  const user = ConfigUserFiles.files().user
-  // The copies of the confirmed block too, so one deleted or garbled while Vector runs is written again at once.
-  const copies = localConfirmedFiles()
+  const files = ConfigUserFiles.files()
+  const user = [...files.user, ...files.shared]
+  // The copies of the confirmed block too, and zero data retention's, so one deleted or garbled while Vector runs is
+  // written again at once.
+  const copies = [...localConfirmedFiles(), ...ZdrState.confirmedFiles()]
   const targets = [
     ...new Set([
       ...user.map((file) => path.dirname(file)),
@@ -2629,6 +2653,7 @@ const layer = Layer.effect(
           })
           if (next.research) userResearch = mergeConfig(userResearch, { research: next.research })
           result = mergeConfigConcatArrays(result, omit(next, ["local", ...userOnly]))
+          claimCommands(next.command, false)
         }
 
         for (const [name, mode] of Object.entries(result.mode ?? {})) {
@@ -2879,7 +2904,7 @@ const layer = Layer.effect(
 
     const revoke = Effect.fn("Config.revoke")(function* () {
       return yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, s.trust.workspace)),
+        Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, s.trust.workspace, taskSource)),
       )
     })
 

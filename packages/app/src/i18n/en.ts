@@ -351,6 +351,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "Only images, PDFs, or text files can be attached here.",
   "prompt.toast.modelAgentRequired.title": "Select an agent and model",
   "prompt.toast.modelAgentRequired.description": "Choose an agent and model before sending a prompt.",
+  "prompt.zdr.waiting":
+    "Not sent yet. Vector is checking what zero data retention allows, and sends your message when it knows. If you change the message first, send it again.",
+  "prompt.zdr.unknown.title": "Your message was not sent",
+  "prompt.zdr.unknown.description":
+    "Vector can't tell whether zero data retention is on, so your message stays here. Send it again to check again.",
+  "prompt.zdr.dropped.description":
+    "Vector was still checking it before sending. It is in the message box where you wrote it, so you can send it again.",
   "prompt.toast.providerRequired.title": "Connect a model to send this prompt",
   "prompt.toast.providerRequired.description":
     "Your prompt is kept. Sign in to Vector to use free models, or use an API key you already have.",
@@ -704,6 +711,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Stopped auto-accepting permissions",
   "toast.permissions.autoaccept.off.description": "Permission requests will require approval",
   "toast.permissions.mode.failed.title": "Vector could not change the mode",
+  "toast.permissions.mode.unknown.description":
+    "Vector could not check whether edits and commands ask first here. Nothing was sent or changed. Try again.",
   "toast.permissions.mode.refused.description":
     "This conversation was set to Manual in another window or on another computer. Change it there, or start a new conversation.",
 
@@ -831,6 +840,8 @@ export const dict = {
     "This part of the file has changed since that turn, so it cannot be undone from here.",
   "session.review.block.refused.expired": "Vector no longer has the version from before.",
   "session.review.block.refused.unknown": "The file could not be changed.",
+  "session.review.block.unanswered.title": "No answer from Vector",
+  "session.review.block.unanswered": "The file may have been changed all the same. Look at it before you try again.",
   "session.review.loadingChanges": "Loading changes...",
   "session.review.empty": "No changes in this session yet",
   "session.review.noVcs": "No Git Version Control System detected, changes not displayed",
@@ -883,6 +894,7 @@ export const dict = {
   "session.interruptedDock.dismiss": "Dismiss",
   "followup.paused.budget": "the last run hit its spend limit",
   "followup.paused.aborted": "the last run was stopped",
+  "followup.paused.plan": "a plan waits for you, and this was queued before it",
   "followup.paused.error": "the last run ended with an error",
   "followup.toast.paused.title": "Queue paused: {{reason}}",
   "followup.toast.resume": "Resume",
@@ -1672,7 +1684,7 @@ export const dict = {
   "computer.onboarding.description":
     "{{name}} lets Vector see and use apps on this computer to do what you ask. It asks before it uses each app, and again before anything you can't undo.",
   "computer.onboarding.indicators":
-    "While it works, the edges of your screen glow purple and a bar at the top says “Vector is using your computer”. Press Esc or Stop at any time.",
+    "While it works, the edges of your screen glow purple and a bar at the top says “Vector is using your computer”. Press {{shortcut}} or Stop at any time.",
   "computer.onboarding.screenPrivacy":
     "What it sees goes to the model you picked: whatever is on screen in the apps you allow. Other windows and notifications are blacked out.",
   "computer.onboarding.limits":

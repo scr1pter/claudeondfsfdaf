@@ -153,16 +153,18 @@ describe("the network log while zero data retention is on", () => {
           })),
         )
 
-        // Let through: the model server on this computer.
+        // Let through: the model server on this computer, and the reads that asked it whether it passes the model on.
         yield* llm.text("ok", { usage: { input: 1, output: 1 } })
         const allowed = yield* send(at(`/session/${id}/message`), {
           model: { providerID: "lmstudio", modelID: "test-model" },
           parts,
         })
         expect(allowed.status).toBe(200)
-        expect(mine(yield* log("?blocked=false"))).toMatchObject([
+        const passed = mine(yield* log("?blocked=false"))
+        expect(passed.filter((event) => event.source === "local-server-check").length).toBeGreaterThan(0)
+        expect(new Set(passed.map((event) => event.origin))).toEqual(new Set([new URL(llm.url).origin]))
+        expect(passed.filter((event) => event.source !== "local-server-check")).toMatchObject([
           {
-            origin: new URL(llm.url).origin,
             decision: "allow",
             agent: "build",
             zdr: { decision: "allow", rule: "this-computer" },
@@ -196,6 +198,10 @@ describe("the network log while zero data retention is on", () => {
         const status = (yield* (yield* request(at("/zdr"))).json) as { log: unknown }
         expect(status.log).toEqual({ directory: path.join(Global.Path.data, "local"), retain_days: 30 })
 
+        // Other tests of this run write to the same files.
+        yield* Effect.promise(() => Egress.exported())
+        const local = yield* log("?kept=true&setting=local")
+
         // A line from before this Vector started is on disk alone, and is listed with this run's when asked for.
         const older = { ...mine(yield* log("?blocked=false"))[0]!, id: "older", time: Date.now() - 1_000 }
         yield* Effect.promise(async () => {
@@ -210,7 +216,7 @@ describe("the network log while zero data retention is on", () => {
         expect(listed(yield* log(`?kept=true&setting=zdr&session=${id}`))).toEqual(
           [...listed(mine(yield* log())), "older"].toSorted(),
         )
-        expect(yield* log("?kept=true&setting=local")).toEqual([])
+        expect(yield* log("?kept=true&setting=local")).toEqual(local)
 
         // Off, nothing more is listed; what was stays until it is erased.
         const kept = (yield* log()).length

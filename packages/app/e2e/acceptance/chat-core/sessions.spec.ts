@@ -22,12 +22,20 @@ import { engine, openSessionID, sessionInfo, slash } from "./support"
 
 const header = (page: Page) => page.locator("[data-vector-session-title]").first()
 const timelineHeader = (page: Page) => page.locator("[data-session-title]").first()
-const homeRows = (page: Page) => page.locator('[data-component="home-session-row"]')
+/** Home's recent work, or the sidebar's list, which the new design has beside Home and every other page. */
+const homeRows = (page: Page) =>
+  page.locator(
+    '[data-component="home-session-row"], [data-vxs-sidebar] [data-vxs-key^="ses_"] > [data-component="vxs-tree-row"]',
+  )
 
-async function sessionMenu(page: Page, item: string) {
+async function sessionMenu(page: Page, item: string | RegExp) {
   await timelineHeader(page).getByRole("button", { name: "More options" }).click()
   await page.getByRole("menuitem", { name: item }).click()
 }
+
+/** The question before a session goes: a dialog, or an alertdialog in the new design. */
+const deleteDialog = (page: Page) =>
+  page.getByRole("dialog").or(page.getByRole("alertdialog")).filter({ hasText: "Delete session" })
 
 type Model = { text: (text: string) => Promise<unknown> }
 
@@ -123,26 +131,24 @@ test("Delete from the session menu, once confirmed, removes the session from the
   page,
   model,
 }) => {
+  // The session Home still lists once the other is gone.
+  await startSession(page, model, "Sketch the contributor guide")
   const id = await startSession(page, model, "Draft a release checklist")
-  await sessionMenu(page, "Delete...")
-  const dialog = page.getByRole("dialog").filter({ hasText: "Delete session" })
+  await sessionMenu(page, /^Delete(\.\.\.|…)$/)
+  const dialog = deleteDialog(page)
   await expect(dialog).toContainText('Delete session "Draft a release checklist"?')
   // Cancel keeps it.
   await dialog.getByRole("button", { name: "Cancel" }).click()
   await expect(dialog).toBeHidden()
   expect((await engine(`/session/${id}`)).status).toBe(200)
 
-  await sessionMenu(page, "Delete...")
-  await page
-    .getByRole("dialog")
-    .filter({ hasText: "Delete session" })
-    .getByRole("button", { name: "Delete session" })
-    .click()
+  await sessionMenu(page, /^Delete(\.\.\.|…)$/)
+  await deleteDialog(page).getByRole("button", { name: "Delete session" }).click()
   await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
   await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
 
   await openHome(page)
-  await expect(homeRows(page).first()).toBeVisible()
+  await expect(homeRows(page).filter({ hasText: "Sketch the contributor guide" }).first()).toBeVisible()
   await expect(homeRows(page).filter({ hasText: "Draft a release checklist" })).toHaveCount(0)
 })
 
@@ -157,12 +163,8 @@ test("deleting a session whose reply is still coming leaves nothing asking for i
     id in (await engine<Record<string, unknown>>(`/session/status?directory=${directory}`)).body
   await expect.poll(running).toBe(true)
 
-  await sessionMenu(page, "Delete...")
-  await page
-    .getByRole("dialog")
-    .filter({ hasText: "Delete session" })
-    .getByRole("button", { name: "Delete session" })
-    .click()
+  await sessionMenu(page, /^Delete(\.\.\.|…)$/)
+  await deleteDialog(page).getByRole("button", { name: "Delete session" }).click()
   await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
   await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
 
@@ -195,6 +197,8 @@ test("/new in a session's composer opens a fresh session, and both sessions keep
 })
 
 test("an archived session leaves Home's recent work but stays in the engine", async ({ page, model }) => {
+  // The session Home still lists once the other is archived.
+  await startSession(page, model, "Compare the two readmes")
   const id = await startSession(page, model, "Plan the docs cleanup")
   // Archived from elsewhere, through the engine's own route; the next test archives from the session menu.
   const response = await fetch(`${harness().engine}/session/${id}`, {
@@ -206,7 +210,7 @@ test("an archived session leaves Home's recent work but stays in the engine", as
   expect((await sessionInfo(id)).time.archived).toEqual(expect.any(Number))
 
   await openHome(page)
-  await expect(homeRows(page).first()).toBeVisible()
+  await expect(homeRows(page).filter({ hasText: "Compare the two readmes" }).first()).toBeVisible()
   await expect(homeRows(page).filter({ hasText: "Plan the docs cleanup" })).toHaveCount(0)
 })
 

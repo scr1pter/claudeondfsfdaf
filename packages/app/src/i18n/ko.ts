@@ -272,6 +272,13 @@ export const dict = {
   "prompt.toast.pasteUnsupported.description": "이미지, PDF 또는 텍스트 파일만 첨부할 수 있습니다.",
   "prompt.toast.modelAgentRequired.title": "에이전트 및 모델 선택",
   "prompt.toast.modelAgentRequired.description": "프롬프트를 보내기 전에 에이전트와 모델을 선택하세요.",
+  "prompt.zdr.waiting":
+    "아직 전송되지 않았습니다. Vector가 데이터 무보존 설정에서 무엇이 허용되는지 확인하고 있으며, 확인되면 메시지를 보냅니다. 그 전에 메시지를 변경하면 다시 보내세요.",
+  "prompt.zdr.unknown.title": "메시지가 전송되지 않았습니다",
+  "prompt.zdr.unknown.description":
+    "데이터 무보존이 켜져 있는지 Vector가 확인할 수 없어 메시지가 여기에 남아 있습니다. 다시 보내면 다시 확인합니다.",
+  "prompt.zdr.dropped.description":
+    "보내기 전 확인이 아직 끝나지 않았습니다. 메시지는 작성한 입력란에 남아 있으므로 다시 보낼 수 있습니다.",
   "prompt.toast.worktreeCreateFailed.title": "작업 트리 생성 실패",
   "prompt.toast.sessionCreateFailed.title": "세션 생성 실패",
   "prompt.toast.shellSendFailed.title": "셸 명령 전송 실패",
@@ -405,6 +412,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "권한 자동 수락 중지됨",
   "toast.permissions.autoaccept.off.description": "권한 요청에 승인이 필요합니다",
   "toast.permissions.mode.failed.title": "모드를 변경하지 못했습니다",
+  "toast.permissions.mode.unknown.description":
+    "여기에서 편집과 명령 전에 먼저 묻는지 Vector가 확인하지 못했습니다. 아무것도 보내거나 변경하지 않았습니다. 다시 시도하세요.",
   "toast.permissions.mode.refused.description":
     "이 대화는 다른 창이나 다른 컴퓨터에서 Manual로 설정되었습니다. 그곳에서 변경하거나 새 대화를 시작하세요.",
   "toast.model.none.title": "선택된 모델 없음",

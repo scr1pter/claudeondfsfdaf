@@ -358,6 +358,20 @@ html[data-shell="signature"]
   background: var(--vxs-row-pressed);
 }
 
+/* Nothing to open: words, not a control. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"][data-vxs-still]:is(:hover, :active) {
+  background: transparent;
+}
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"][data-vxs-still] {
+  user-select: text;
+}
+
 html[data-shell="signature"]
   [data-vxs-transcript]
   :is([data-component="tool-trigger"], [data-component="context-tool-group-trigger"]) {
@@ -372,6 +386,13 @@ html[data-shell="signature"]
   letter-spacing: 0;
   color: var(--vxs-text-3);
   cursor: pointer;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-slot="collapsible-trigger"][data-vxs-still]
+  > [data-component="tool-trigger"] {
+  cursor: default;
 }
 
 /* The computer-use row (Commands state=running): one line, then the run's last two pictures. */
@@ -577,6 +598,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-glyph"][
   color: var(--vxs-running);
 }
 
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-answered"] {
+  color: var(--vxs-ready);
+}
+
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-result"] {
   flex: none;
   font: 400 12px/20px var(--vxs-font-ui);
@@ -665,11 +690,17 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] {
   margin: 0;
   padding: 8px 40px 8px 12px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] code {
   font: 400 12px/18px var(--vxs-font-mono);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-command"] {
+  color: var(--vxs-text);
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-copy"] {
@@ -1262,6 +1293,14 @@ html[data-shell="signature"] [data-vxs-transcript] .vector-task-chip-square[data
 
 html[data-shell="signature"] [data-vxs-transcript] .vector-task-chip-square[data-status="pending"] {
   --bgt-mark: transparent;
+}
+
+/* The line across the chat after a compaction or a stop, and dismissed questions: the boards' quiet text, not the old
+   theme's weaker one. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  :is([data-slot="compaction-part-label"], [data-slot="questions-dismissed"]) {
+  color: var(--vxs-text-3);
 }
 
 /*

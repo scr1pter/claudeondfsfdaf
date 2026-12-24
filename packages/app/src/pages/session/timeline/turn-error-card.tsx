@@ -1,5 +1,5 @@
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { Show } from "solid-js"
+import { Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { onePress } from "@/features/cloud/hosted/signature-hosted-bar"
 import type { UsedMonth } from "@/signature/screens/codium/codium-model"
@@ -20,8 +20,12 @@ export function TurnErrorCard(props: { text: string; label?: string }) {
  * A turn Codium did not run because this month's usage is gone (U32; Codium board, view=limit): when the plan renews or
  * ends, and the two ways on. Its look is in signature/screens/codium/codium.css.
  */
-export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => void; chooseModel: () => void }) {
+export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => void; chooseModel: JSX.Element }) {
   const language = useLanguage()
+  const text = () => {
+    if (props.month.next) return "vxs.codium.limit.switches"
+    return props.month.ends ? "vxs.codium.limit.ends" : "vxs.codium.limit.renews"
+  }
   return (
     <section aria-label={language.t("vxs.codium.limit.label")} data-vxs-codium="limit">
       <div data-slot="title">
@@ -31,14 +35,11 @@ export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => voi
         <span>{language.t("vxs.codium.limit.title")}</span>
       </div>
       <div data-slot="text">
-        {language.t(
-          props.month.next
-            ? "vxs.codium.limit.switches"
-            : props.month.ends
-              ? "vxs.codium.limit.ends"
-              : "vxs.codium.limit.renews",
-          { plan: props.month.plan, date: props.month.date, next: props.month.next ?? "" },
-        )}
+        {language.t(props.chooseModel ? text() : `${text()}.plan`, {
+          plan: props.month.plan,
+          date: props.month.date,
+          next: props.month.next ?? "",
+        })}
       </div>
       <div data-slot="actions">
         <VxsButton
@@ -49,9 +50,7 @@ export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => voi
         >
           {language.t("vxs.codium.limit.change")}
         </VxsButton>
-        <VxsButton kind="secondary" aria-haspopup="menu" onKeyDown={onePress} onClick={() => props.chooseModel()}>
-          {language.t("vxs.codium.limit.choose")}
-        </VxsButton>
+        {props.chooseModel}
       </div>
     </section>
   )

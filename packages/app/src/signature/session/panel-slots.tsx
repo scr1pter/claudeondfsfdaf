@@ -26,6 +26,8 @@ const [facts, setFacts] = createStore({
   research: false,
   /** The changed files Changes counts; undefined draws no count. */
   changes: undefined as number | undefined,
+  /** The files Changes lists while it shows the branch or the last turn; undefined for the working tree. */
+  listed: undefined as number | undefined,
 })
 
 export const panelFacts = facts

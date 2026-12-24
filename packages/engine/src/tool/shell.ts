@@ -1282,9 +1282,8 @@ const UNREAD_NETWORK_REASON =
 const RECALLED_SUMMARY =
   "Run a terminal line Vector cannot read: the shell may have recalled it from its history or completed part of it. It may run a Vercel or Supabase command with the command-line tool's own login, outside Vector Cloud."
 
-// The sandbox a command must run in, decided before the command is announced or run: an unattended session's, Web
-// access None's, or Vector Local's own while it is on and this computer has one (Sandbox.localSandbox), which keeps the
-// command from writing what decides Vector Local. Undefined where none is required; the user's own sandbox is cmd's.
+// The sandbox a command must run in, decided before the command is announced or run: an unattended session's, or the one
+// Vector Local requires (Sandbox.vectorLocal). Undefined where none is required; the user's own sandbox is cmd's.
 // `trusted` is how Vector Local's sandbox tells root's own bubblewrap (Sandbox.TrustedBubblewrap).
 function requiredSandbox(
   input: {
@@ -1294,21 +1293,11 @@ function requiredSandbox(
     env: NodeJS.ProcessEnv
     workspaceRoot: string
     unattended: boolean
+    reads?: boolean
   },
   trusted: typeof Sandbox.rootOnly,
 ) {
-  if (input.unattended) return Sandbox.unattended(input)
-  if (webNone()) return Sandbox.offline(input)
-  // The bubblewrap probed here is the one wrap takes for this command, never one in a folder it may write.
-  return Sandbox.localSandbox(process.platform, trusted, Sandbox.writableFolders(input)) && !ProcessIsolation.required()
-    ? Sandbox.local(input, trusted)
-    : undefined
-}
-
-// Whether Vector Local is on with Web access None, which it also is while the policy is still being resolved.
-function webNone() {
-  const policy = Egress.policy()
-  return policy.enabled && policy.web === "none"
+  return input.unattended ? Sandbox.unattended(input) : Sandbox.vectorLocal(input, trusted)
 }
 
 const cmd = Effect.fn("ShellTool.cmd")(function* (
@@ -1320,6 +1309,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   ctx: Tool.Context,
   offline: Sandbox.Offline | undefined,
   shown = command,
+  reads = false,
 ) {
   // With Vector Local's Web access None the command runs in the sandbox with no network but this computer's, whatever
   // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline), so on Windows, which has no sandbox, it is
@@ -1349,7 +1339,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   // sandbox to require, a command runs as before, and the engine notices a deleted saved copy of the confirmed block
   // instead (Config).
   if (Sandbox.sandboxEnabled() && !ProcessIsolation.required()) {
-    const wrapped = Sandbox.wrapCommand({ shell, command, cwd, env, workspaceRoot })
+    const wrapped = Sandbox.wrapCommand({ shell, command, cwd, env, workspaceRoot, reads })
     yield* Effect.logInfo("shell tool sandbox", {
       sandboxed: wrapped.sandboxed,
       mechanism: wrapped.mechanism,
@@ -1835,8 +1825,9 @@ export const ShellPermission = Effect.gen(function* () {
           .descendantsOfType(["assignment_expression", "function_statement"])
           .filter((node): node is Node => Boolean(node)),
       ]
-      // A command the grammar cannot parse (`Get-Content $dir/.en?`) may do anything the scan did not see.
-      if (root.hasError) unread(scan, root.text)
+      // A command the grammar cannot parse (`Get-Content $dir/.en?`) may do anything the scan did not see. It parses no
+      // blank line either (a terminal opened with no command), and that runs nothing.
+      if (root.hasError && root.text.trim()) unread(scan, root.text)
       const ids = new Set(exact.map((node) => node.id))
       for (const node of exact) {
         let outer = node.parent
@@ -2098,6 +2089,8 @@ export const ShellTool = Tool.define(
         unattended: boolean
         /** The command as it is started, where that has more to it than the one asked for and shown. */
         runs?: string
+        /** A planning step's, which only reads (Sandbox). */
+        reads?: boolean
       },
       ctx: Tool.Context,
       beforeSpawn: Effect.Effect<void>,
@@ -2144,6 +2137,7 @@ export const ShellTool = Tool.define(
       })
 
       const offline = requiredSandbox(input, trusted)
+      const before = Sandbox.madeRepositories([input.cwd, input.workspaceRoot])
       const notice = offline?.type === "sandboxed" ? offline.notice : undefined
       // The first command of a session in Vector Local's sandbox says what it limits, before its own output. A command
       // the sandbox refused says nothing of it, so the session's next command still does.
@@ -2169,6 +2163,7 @@ export const ShellTool = Tool.define(
             ctx,
             offline,
             input.command,
+            input.reads,
           )
           // Permission and environment hooks can wait while computer activity changes. Check after those waits.
           yield* beforeSpawn
@@ -2291,21 +2286,22 @@ export const ShellTool = Tool.define(
       if (code !== null && code !== 0) meta.push(`Command exited with code ${code}`)
       const raw = list.map((item) => item.text).join("")
       // The opt-in sandbox and Vector Local's, at any Web access, keep a linked worktree's shared git stores read-only,
-      // so say why a commit there failed and what lifts it. An unattended run's own notice says it writes no Git
-      // metadata.
+      // and every checkout's Git config and hooks, so say why a command that writes them failed and what lifts it. An
+      // unattended run's own notice says it writes no Git metadata.
       const local = offline?.type === "sandboxed" && offline.notice !== Sandbox.UNATTENDED_NOTICE
       const opted = !offline && Sandbox.sandboxEnabled() && !ProcessIsolation.required()
+      const failed = { output: start + raw, code, sandbox: local ? ("local" as const) : ("shell" as const) }
       const linked =
         local || opted
-          ? Sandbox.linkedWorktreeNotice({
+          ? (Sandbox.linkedWorktreeNotice({
+              ...failed,
               command: input.command,
               workspaceRoot: input.workspaceRoot,
-              output: start + raw,
-              code,
-              sandbox: local ? "local" : "shell",
-            })
+            }) ?? Sandbox.checkoutSettingsNotice({ ...failed, folders: [input.cwd, input.workspaceRoot] }))
           : undefined
       if (linked) meta.push(linked)
+      const made = local && Sandbox.madeRepositoryNotice({ before, folders: [input.cwd, input.workspaceRoot] })
+      if (made) meta.push(made)
       const end = headAndTail({ head: start, rest: raw, total, cut, ...limits })
       if (end.cut) cut = true
       if (!file && end.cut) {
@@ -2392,11 +2388,11 @@ export const ShellTool = Tool.define(
     return () =>
       Effect.gen(function* () {
         const cfg = yield* config.get()
-        const shell = Shell.acceptable(cfg.shell)
-        const name = Shell.name(shell)
+        const configured = Shell.acceptable(cfg.shell)
+        const name = Shell.name(configured)
         const limits = shellBudget(cfg, yield* trunc.limits())
         const prompt = ShellPrompt.render(name, process.platform, limits, defaultTimeoutMs)
-        yield* Effect.logInfo("shell tool using shell", { shell })
+        yield* Effect.logInfo("shell tool using shell", { shell: configured })
 
         return {
           description: prompt.description,
@@ -2404,6 +2400,12 @@ export const ShellTool = Tool.define(
           execute: (params: Parameters, ctx: Tool.Context) =>
             Effect.gen(function* () {
               const instanceCtx = yield* InstanceState.context
+              const global = yield* config.getGlobal()
+              const shell = ctx.extra?.[PlanShell.EXTRA]
+                ? PlanShell.own(global)
+                : ctx.manual && (yield* ctx.manual())
+                  ? PlanShell.computers(cfg, global)
+                  : configured
               const cwd = params.workdir
                 ? yield* permission.resolvePath(params.workdir, instanceCtx.directory, shell)
                 : instanceCtx.directory
@@ -2436,7 +2438,7 @@ export const ShellTool = Tool.define(
                     process.platform,
                     Sandbox.writableFolders({ cwd, workspaceRoot: instanceCtx.worktree }),
                   )
-                : webNone()
+                : Sandbox.webNone()
                   ? Sandbox.offlineRefusal()
                   : undefined
               if (refused) return yield* Effect.die(new Error(refused))
@@ -2472,12 +2474,13 @@ export const ShellTool = Tool.define(
                     folders: instanceCtx,
                   })
                 : { command: params.command, env }
-              if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))
+              if (!guarded) return yield* Effect.die(new Error(PlanShell.unprepared(cwd, env)))
               return yield* run(
                 {
                   shell,
                   command: params.command,
                   runs: guarded.command,
+                  reads: !!ctx.extra?.[PlanShell.EXTRA],
                   env: guarded.env,
                   cwd,
                   timeout,

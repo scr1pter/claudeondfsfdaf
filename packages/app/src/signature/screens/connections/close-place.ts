@@ -3,6 +3,7 @@
 // its address has nothing before it: Home. Then the focus goes back to what had it, or to the message box.
 import { useIsRouting } from "@solidjs/router"
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js"
+import { holdsText } from "../../places/escape"
 import type { FrameContext } from "../../registry/context"
 import { parsePlacePath } from "../../registry/places"
 import { canBack, historyBack } from "../../sidebar/top/history"
@@ -44,8 +45,11 @@ export function createPlaceClose(ctx: FrameContext, id: string, escape: () => bo
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (document.querySelector(OVER)) return
+      const used = escape()
+      // Words the person is typing would be lost with the place, as in every other one.
+      if (!used && holdsText(event.target)) return
       event.preventDefault()
-      if (!escape()) close()
+      if (!used) close()
     }
     window.addEventListener("keydown", onKeyDown)
     onCleanup(() => window.removeEventListener("keydown", onKeyDown))

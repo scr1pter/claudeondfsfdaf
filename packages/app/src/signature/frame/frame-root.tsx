@@ -3,6 +3,7 @@
 // flag is on, and keeps every controller duty itself.
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { menuButton } from "@vectordevai/ui/signature/recipes/menu-button"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
 import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, on, onCleanup } from "solid-js"
@@ -22,6 +23,7 @@ import { MESSAGE_BOX } from "./toast-focus"
 import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
+import { setStageLeft, stageLeft } from "./stage-left"
 import { useShellSidebar } from "./stores"
 import { coverColumn, followQuestion, setWindowCovered, windowCovered } from "./window-cover"
 import { useWindowMaterialAttribute } from "./window-material"
@@ -89,8 +91,7 @@ function useDialogFocus() {
   makeEventListener(document, "focusin", (event) => {
     if (!(event.target instanceof HTMLElement)) return
     // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
-    const menu = event.target.closest('[role="menu"]')
-    const place = menu ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : event.target
+    const place = menuButton(event.target)
     if (place && !place.closest(PASSING)) focus.last = place
   })
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
@@ -176,13 +177,11 @@ export function SignatureFrame() {
   const language = useLanguage()
   const dialog = useDialog()
 
-  // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
   createEffect(() =>
-    document.documentElement.style.setProperty(
-      "--vxs-toast-left",
-      `${document.documentElement.dataset.vxsSurface ? 0 : windowCovered() ? coverColumn() : sidebar.column()}px`,
-    ),
+    setStageLeft(document.documentElement.dataset.vxsSurface ? 0 : windowCovered() ? coverColumn() : sidebar.column()),
   )
+  // The see-through material paints the window's own background from here on (window-material.css).
+  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${stageLeft()}px`))
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
   const toasts = createToastPlace()

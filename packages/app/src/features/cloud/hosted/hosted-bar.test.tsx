@@ -36,7 +36,13 @@ mock.module("@/context/server", () => ({ ServerConnection: { key: () => "server"
 mock.module("@/context/sync", () => ({ useSync: () => () => ({ data: { session_working: () => false } }) }))
 mock.module("@/features/local/use-cloud-in-local", () => ({ useCloudInLocal: nothing }))
 mock.module("@/features/zdr/use-zdr", () => ({
-  useZdrStatus: () => ({ known: () => "read", status: nothing, guest: () => false, ensure: async () => undefined }),
+  useZdrStatus: () => ({
+    known: () => "read",
+    answer: () => "off",
+    hold: nothing,
+    guest: () => false,
+    ensure: async () => undefined,
+  }),
 }))
 mock.module("@/vector-account", () => ({ onCodiumChange: () => nothing }))
 mock.module("@/pages/session/session-layout", () => ({ useSessionLayout: nothing }))
@@ -108,6 +114,7 @@ function computer(input: { live?: HostedSession[]; status?: HostedStatus }) {
     failure: nothing,
     overnight: () => false,
     run: nothing,
+    running: nothing,
     sessionID: () => "ses_1",
     chat: () => ({ server: "server", session: undefined }),
     refresh: async () => void setLive([]),
@@ -132,7 +139,8 @@ const places = [
   {
     name: "the card in Tasks",
     signature: true,
-    view: (value: HostedComputer) => CloudCards({ computer: value, stops: [], onStops: () => undefined, onOpen: nothing }),
+    view: (value: HostedComputer) =>
+      CloudCards({ computer: value, stops: [], onStops: () => undefined, onOpen: nothing }),
   },
 ]
 const mount = (place: (typeof places)[number], value: HostedComputer) => {

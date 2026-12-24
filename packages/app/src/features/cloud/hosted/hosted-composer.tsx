@@ -26,7 +26,6 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useSignature } from "@/signature/flag"
-import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { onCodiumChange } from "@/vector-account"
 import { held } from "@/utils/resource"
 import { isPassingError } from "@/utils/server-errors"
@@ -87,7 +86,7 @@ import {
   useHostedReading,
   type Answer,
 } from "./hosted-reading"
-import { cleanCriteria, cleanTitle, LIMITS, type HostedRequest, type HostedSize } from "./hosted-requests"
+import { cleanCriteria, cleanTitle, LIMITS, type HostedSize, type HostedWords } from "./hosted-requests"
 import { SignatureHostedBar } from "./signature-hosted-bar"
 import "./hosted.css"
 
@@ -160,10 +159,13 @@ export function useHostedComputer(sessionID: () => string | undefined) {
       if (sessionID() === id) void reconnect()
     }
   }
+  // Reports the engine took for a chat. `linked` is read again after that, and until then would offer them once more.
+  const [returned, setReturned] = createSignal<readonly { session: string; job: string }[]>([])
   const returnHere = async (jobID: string) => {
     const id = sessionID()
     if (!id) throw new Error("Open the conversation where this hosted report should return.")
     await sdk().client.experimental.hosted.attach({ sessionID: id, jobID }, { throwOnError: true })
+    setReturned((all) => [...all, { session: id, job: jobID }])
     void reconnect()
   }
   return {
@@ -184,6 +186,15 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     kept,
     /** This chat's newest run started here, live or not. */
     run: () => runFor(server(), sessionID()),
+    /** The live run this chat started, the newest of several. None while signed out or with Vector Local on. */
+    running: () => {
+      if (settled(reading.failure())) return undefined
+      const own = reading.live().filter((item) => {
+        const link = chatOf(item.id)
+        return link !== undefined && link.session === sessionID() && link.server === server()
+      })
+      return own.find((item) => item.id === runFor(server(), sessionID())) ?? own[0]
+    },
     /** Remembers which chat started a run (the service does not know the chat). */
     link: (run: HostedSession, session: string | undefined) => {
       if (!session) return
@@ -193,11 +204,21 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     },
     refresh: reading.refresh,
     request,
+    /**
+     * Sends a job: the only requests with the person's words in them, so `useHostedStart` calls this right after its last
+     * question. The main process asks its own engine too, by the conversation's ID.
+     */
+    send: async (job: HostedWords, session: string | undefined): Promise<Answer> =>
+      platform.hosted
+        ? platform.hosted.request(session ? { ...job, session } : job).catch(() => UNREACHABLE)
+        : UNREACHABLE,
     sessionID,
     chat,
     linked,
     prepareReturn,
     returnHere,
+    /** The engine took this job's report for this chat, whether or not `linked` says so yet. */
+    returned: (jobID: string) => returned().some((item) => item.session === sessionID() && item.job === jobID),
   }
 }
 
@@ -251,21 +272,21 @@ function useRetention(chat: () => Chat) {
       .catch((error: unknown) => void setMissing(isPassingError(error) ? undefined : session))
   }
   createEffect(() => void readChat())
-  const verdict = () => {
-    const began = retained()
-    if (began === undefined || zdr.known() !== "read") return "unknown" as const
-    const status = zdr.status()
-    return (status?.enabled || began) && !status?.web ? ("on" as const) : ("off" as const)
-  }
+  // While it is read again it may have changed, so the "off" from before is not one to act on.
+  const verdict = () => zdr.hold(retained) ?? (zdr.answer() === "reading" ? ("unknown" as const) : ("off" as const))
   return {
     verdict,
-    /** Nothing new would come of asking again: the server is gone, or the chat on it, or a guest may not read it. */
-    final: () => !connection() || (retained() === undefined && missing() === chat().session) || zdr.guest(),
-    /** The answer to act on: read again first what is not known. */
+    /** Nothing new would come of asking again: the server is gone, or the chat on it. */
+    final: () => !connection() || (retained() === undefined && missing() === chat().session),
+    /**
+     * The answer to act on: read again first what is not known, then asked of the engine itself, which may know of a
+     * change that the app has not heard of.
+     */
     ask: async () => {
-      const late = new Promise<void>((resolve) => setTimeout(resolve, RETENTION_WAIT_MS))
-      await Promise.all([zdr.ensure(RETENTION_WAIT_MS), Promise.race([readChat(), late])])
-      return verdict()
+      const over = () => new Promise<"unknown">((resolve) => setTimeout(() => resolve("unknown"), RETENTION_WAIT_MS))
+      await Promise.all([zdr.ensure(RETENTION_WAIT_MS), Promise.race([readChat(), over()])])
+      if (verdict() !== "off") return verdict()
+      return (await Promise.race([zdr.holdNow(retained), over()])) ?? ("off" as const)
     },
   }
 }
@@ -309,7 +330,8 @@ function useHostedControl(chat: () => Chat) {
   })
   const why = (now: Verdict | undefined) => {
     if (!now || now === "off") return undefined
-    return language.t(now === "on" ? "vxs.cloud.zdr" : "vxs.cloud.zdr.unread")
+    if (now === "unknown") return language.t("vxs.cloud.zdr.unread")
+    return language.t(now === "started" ? "vxs.cloud.zdr.started" : "vxs.cloud.zdr")
   }
   return {
     held: () => why(verdict()),
@@ -770,15 +792,18 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
 
 // ── "Run on my cloud computer" ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The composer's button: shown only when the cloud computer is listed and in the plan. */
-export function HostedRunButton(props: { computer: HostedComputer; onRun(): void; class?: string }) {
+/**
+ * The composer's button: shown only when the cloud computer is listed and in the plan. `off` is why zero data retention
+ * keeps it off; a press asks again and says so.
+ */
+export function HostedRunButton(props: { computer: HostedComputer; onRun(): void; off?: string; class?: string }) {
   return (
     <Show when={props.computer.shown()}>
       <button
         data-action="prompt-hosted"
         type="button"
         class={`hosted-run-button ${props.class ?? ""}`}
-        title={COMPOSER_ACTION}
+        title={props.off ?? COMPOSER_ACTION}
         aria-label={COMPOSER_ACTION}
         onClick={() => props.onRun()}
       >
@@ -808,8 +833,6 @@ export function useHostedStart(
   input: {
     prompt: string
     mode: Mode
-    size?: HostedSize
-    minutes?: number
     /** Says how it went. Default: a toast. */
     toast?: typeof showToast
     /** How a delivery time reads in that toast. */
@@ -839,8 +862,8 @@ export function useHostedStart(
   const plan = () => status()?.plan
   const [mode, setMode] = createSignal<Mode>(input.mode)
   const [prompt, setPrompt] = createSignal(input.prompt.slice(0, LIMITS.prompt))
-  const [size, setSize] = createSignal<HostedSize>(input.size ?? "standard")
-  const [minutes, setMinutes] = createSignal(input.minutes ?? 60)
+  const [size, setSize] = createSignal<HostedSize>("standard")
+  const [minutes, setMinutes] = createSignal(60)
   const [criteria, setCriteria] = createSignal("")
   const [deliverAt, setDeliverAt] = createSignal(timeInputValue(defaultDeliverBy(Date.now())))
   const [problem, setProblem] = createSignal<string>()
@@ -873,7 +896,7 @@ export function useHostedStart(
   })
 
   /**
-   * True, once the person has been told, when nothing may be sent: zero data retention without the web, or Vector Local.
+   * True, once the person has been told, when nothing may be sent: zero data retention, or Vector Local.
    * Not known counts as on, as in the message box.
    */
   const shut = async () => {
@@ -890,6 +913,7 @@ export function useHostedStart(
     // Asked last, right before the words leave.
     if (verdict === "off") return cloudInLocal(chatSDK, again)
     if (verdict === "on") showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
+    if (verdict === "started") showToast({ title: language.t("vxs.commands.cloud.zdr.started"), variant: "error" })
     if (verdict === "unknown")
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
@@ -934,13 +958,16 @@ export function useHostedStart(
       if (mode() === "now") {
         setUnsure(false)
         sent = true
-        const answer = await computer.request({
-          kind: "start",
-          size: size(),
-          jobMinutes: minutes(),
-          prompt: text.slice(0, LIMITS.prompt),
-          ...(title() ? { title: title() } : {}),
-        })
+        const answer = await computer.send(
+          {
+            kind: "start",
+            size: size(),
+            jobMinutes: minutes(),
+            prompt: text.slice(0, LIMITS.prompt),
+            ...(title() ? { title: title() } : {}),
+          },
+          chat,
+        )
         if (!answer.ok) return refused(answer)
         const run = decodeSessionAnswer(answer.body)
         if (!run) {
@@ -962,15 +989,18 @@ export function useHostedStart(
         if (closed && signature()) return
         setUnsure(false)
         sent = true
-        const answer = await computer.request({
-          kind: "queue",
-          prompt: text.slice(0, LIMITS.jobPrompt),
-          criteria: list,
-          deliverBy: at,
-          size: size(),
-          jobMinutes: minutes(),
-          ...(title() ? { title: title() } : {}),
-        })
+        const answer = await computer.send(
+          {
+            kind: "queue",
+            prompt: text.slice(0, LIMITS.jobPrompt),
+            criteria: list,
+            deliverBy: at,
+            size: size(),
+            jobMinutes: minutes(),
+            ...(title() ? { title: title() } : {}),
+          },
+          chat,
+        )
         if (!answer.ok) return refused(answer)
         const job = decodeJobAnswer(answer.body)?.job
         if (job) {
@@ -1041,22 +1071,6 @@ export function DialogRunOnCloudComputer(props: {
   })
   const unsure = () =>
     language.t(job.mode() === "morning" ? "vxs.codium.morning.unsure" : "vxs.commands.cloud.unsure")
-  // Done by Morning has a form of its own in the Signature shell, which takes over what was typed here.
-  const morning = () => {
-    if (hasDoor("morning")) dialog.close()
-    openDoor(
-      "morning",
-      {
-        computer: props.computer,
-        prompt: job.prompt(),
-        size: job.size(),
-        minutes: job.minutes(),
-        shut: props.shut,
-        onStarted: props.onStarted,
-      },
-      () => job.setMode("morning"),
-    )
-  }
 
   return (
     <Dialog title={COMPOSER_ACTION} description={HOSTED_LINE} class="hosted-dialog">
@@ -1071,7 +1085,7 @@ export function DialogRunOnCloudComputer(props: {
               role="tab"
               class="hosted-tab"
               aria-selected={job.mode() === "morning"}
-              onClick={morning}
+              onClick={() => job.setMode("morning")}
             >
               Done by Morning
             </button>

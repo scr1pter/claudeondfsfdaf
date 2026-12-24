@@ -3,7 +3,7 @@
 // Run: bunx playwright test e2e/signature/header.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
-import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import base, { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import panels from "../tools/signature-scenarios/panels"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
 import { installSseTransport } from "../utils/sse-transport"
@@ -252,6 +252,31 @@ test("flag on: the pop-up of the context stays open over the ring's hover card, 
   }
 })
 
+test("flag on: the ring's hover card shows its labels whole beside a long value", async ({ page }) => {
+  const setup = base()
+  const messages = setup.mock.pageMessages
+  setup.mock.pageMessages = (id, limit, before) => {
+    const loaded = messages(id, limit, before) as { items: { info: Record<string, unknown>; parts: unknown[] }[] }
+    return {
+      ...loaded,
+      items: loaded.items.map((item) =>
+        item.info.role === "assistant"
+          ? { ...item, info: { ...item.info, providerID: "openai", modelID: "gpt-5" } }
+          : item,
+      ),
+    }
+  }
+  await open(page, { setup })
+  await page.getByRole("button", { name: "View context usage", exact: true }).hover()
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+  await expect(card).toContainText("Cost unknown")
+  expect(
+    await card
+      .locator('[data-vxs-part="tip-label"]')
+      .evaluateAll((labels) => labels.filter((label) => label.scrollWidth > label.clientWidth).length),
+  ).toBe(0)
+})
+
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {
   await open(page)
   const trigger = page.getByRole("button", { name: "More options" })
@@ -292,6 +317,49 @@ test("flag on: the branch search names the row Enter takes, and none before a ke
     await expect(field).toHaveAttribute("aria-activedescendant", (await marked.getAttribute("id")) ?? "")
   }
   await expect(marked).toHaveText("Create branch")
+})
+
+test("flag on: Enter before the branches are read takes the branch with that name, and makes none", async ({
+  page,
+}) => {
+  const idle = scenario()
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  const read = Promise.withResolvers<void>()
+  const asked: unknown[] = []
+  await open(page, {
+    setup: {
+      ...idle,
+      setup: async (page, baseURL) => {
+        await idle.setup?.(page, baseURL)
+        await page.route(/\/session\/status(?:\?|$)/, (route) => route.fulfill({ json: {}, headers }))
+        await page.route(/\/vcs\/branches(?:\?|$)/, async (route) => {
+          await read.promise
+          return route.fulfill({
+            json: {
+              current: SIM_BRANCH,
+              branches: [
+                { name: SIM_BRANCH, current: true },
+                { name: "main", current: false },
+              ],
+            },
+            headers,
+          })
+        })
+        await page.route(/\/vcs\/switch(?:\?|$)/, (route) => {
+          if (route.request().method() === "POST") asked.push(route.request().postDataJSON())
+          return route.fulfill({ json: { branch: "main" }, headers })
+        })
+      },
+    },
+  })
+  await page.locator('[data-vxs-part="branch-chip"]').click()
+  const dialog = page.getByRole("dialog", { name: "Switch branch" })
+  await dialog.getByRole("combobox").fill("main")
+  await expect(dialog.locator("[data-active]")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  read.resolve()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => asked).toEqual([{ branch: "main", create: false }])
 })
 
 test("flag on: the branch chip opens Switch branch with the search field focused", async ({ page }) => {

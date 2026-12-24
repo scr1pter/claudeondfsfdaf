@@ -15,6 +15,7 @@ import {
   takeoverLine,
   type HostedSession,
 } from "@/features/cloud/hosted/hosted-model"
+import { oneClick, oneKey } from "@/utils/one-press"
 
 type Answer = { ok: true } | { ok: false; status?: number; code?: string; message: string }
 
@@ -85,14 +86,16 @@ export function CloudDialog(props: {
           <VxsButton
             kind="primary"
             disabled={busy()}
-            onClick={() =>
-              void act(t("vxs.tasks.cloud.tookOver"), async () => {
-                const refused = await hosted.ask(props.session.id)
-                if (refused) return { ok: false, message: refused }
-                const answer = await props.hosted.request({ kind: "takeover", id: props.session.id })
-                return answer.ok ? view("control") : answer
-              })
-            }
+            onKeyDown={oneKey}
+            onClick={oneClick(
+              () =>
+                void act(t("vxs.tasks.cloud.tookOver"), async () => {
+                  const refused = await hosted.ask(props.session.id)
+                  if (refused) return { ok: false, message: refused }
+                  const answer = await props.hosted.request({ kind: "takeover", id: props.session.id })
+                  return answer.ok ? view("control") : answer
+                }),
+            )}
           >
             {t("vxs.tasks.cloud.takeOver")}
           </VxsButton>
@@ -106,11 +109,13 @@ export function CloudDialog(props: {
           <VxsButton
             kind="primary"
             disabled={busy()}
-            onClick={() =>
-              void act(t("vxs.tasks.cloud.gaveBack"), () =>
-                props.hosted.request({ kind: "release", id: props.session.id }),
-              )
-            }
+            onKeyDown={oneKey}
+            onClick={oneClick(
+              () =>
+                void act(t("vxs.tasks.cloud.gaveBack"), () =>
+                  props.hosted.request({ kind: "release", id: props.session.id }),
+                ),
+            )}
           >
             {t("vxs.tasks.cloud.giveBack")}
           </VxsButton>

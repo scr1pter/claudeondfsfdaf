@@ -68,7 +68,10 @@ const states: BoardStates = {
         actions: [
           { do: "click", selector: '[data-action="prompt-host"]' },
           { do: "click", selector: '[data-vxs-chips="host"] [role="menuitem"]' },
-          { do: "click", selector: '[data-component="hosted-start"] [role="tab"]:nth-child(2)' },
+          {
+            do: "click",
+            selector: '[data-vxs-codium="morning"][data-mode="now"] button[aria-pressed="false"]:nth-of-type(2)',
+          },
           {
             do: "type",
             selector: '[data-vxs-codium="morning"] [data-slot="what"]',
@@ -119,13 +122,6 @@ const states: BoardStates = {
 
 /** What the button check (signature-controls.ts) finds different, on purpose. */
 export const controls = [
-  {
-    problem: "different" as const,
-    role: "button",
-    name: "Choose another model",
-    state: "view=limit",
-    reason: "It opens the message box's own model menu, so it cannot say whether that is open.",
-  },
   {
     problem: "extra" as const,
     name: "You’ve used 80% of this month’s Codium usage",

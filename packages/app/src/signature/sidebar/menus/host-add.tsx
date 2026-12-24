@@ -6,11 +6,12 @@ import { useCloneFromGithub } from "@/components/dialog-clone-github"
 import { useServer } from "@/context/server"
 import { showToast } from "@/utils/toast"
 import { useFrameContext } from "../../frame/frame-context"
-import { shortcut } from "../keys"
+import { useShortcuts } from "../keys"
 import { PlusGlyph } from "../tree/glyphs"
 
 export function HostAddMenu(props: { host: string; anchor: () => HTMLElement | undefined }) {
   const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const server = useServer()
   const clone = useCloneFromGithub()
   const label = () => ctx.t("vxs.tree.host.add", { host: props.host })
@@ -31,12 +32,17 @@ export function HostAddMenu(props: { host: string; anchor: () => HTMLElement | u
         label={ctx.t("vxs.tree.host.addMenu", { host: props.host })}
         data-vxs-sidebar-menu="host-add"
       >
-        <VxsMenuItem shortcut={shortcut(ctx, "⌘N", "Ctrl+N")} onSelect={() => ctx.bridge.open.newSession()}>
+        {/* A long name is cut off here; its tooltip has the whole of it. */}
+        <VxsMenuItem
+          title={label()}
+          shortcut={shortcuts.keys("newSession") || undefined}
+          onSelect={() => ctx.bridge.open.newSession()}
+        >
           {label()}
         </VxsMenuItem>
         <VxsMenuItem
           aria-haspopup="dialog"
-          shortcut={shortcut(ctx, "⇧⌘W", "Ctrl+Shift+W")}
+          shortcut={shortcuts.keys("launcher") || undefined}
           onSelect={() => ctx.bridge.open.launcher()}
         >
           {ctx.t("vxs.tree.add.workspace")}

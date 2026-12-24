@@ -9,6 +9,7 @@ import scenario, {
   NEW_JOB,
   QUEUED_JOB,
   REPORTED_JOB,
+  SUBAGENT_ID,
   USED_UP,
   type CodiumOptions,
   type CodiumWindow,
@@ -21,6 +22,7 @@ import { answerRetention, BOX, BOX_CHAT, openBox, type Retention } from "./reten
 test.use({ timezoneId: "UTC", locale: "en-US" })
 
 type Seed = {
+  storage?: Record<string, string>
   on?: boolean
   width?: number
   height?: number
@@ -87,6 +89,7 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
     settings: seed.settings,
     storage: {
       ...setup.storage,
+      ...seed.storage,
       ...(seed.sidebar ? { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: seed.sidebar }) } : {}),
     },
   })
@@ -95,7 +98,9 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
-const form = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="morning"])')
+const form = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="morning"][data-mode="morning"])')
+/** The same form for a job that starts at once. */
+const start = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="morning"][data-mode="now"])')
 const jobs = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="jobs"])')
 const card = (page: Page, title: string) => jobs(page).locator('[data-slot="job"]').filter({ hasText: title })
 const limit = (page: Page) => page.getByRole("region", { name: "Codium used up" })
@@ -117,7 +122,7 @@ const inside = (dialog: Locator) => dialog.evaluate((el) => el.contains(document
 async function openForm(page: Page) {
   await page.locator('[data-action="prompt-host"]').click()
   await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
-  await page.getByRole("tab", { name: "Done by Morning" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Done by Morning", exact: true }).click()
   await expect(form(page)).toBeVisible()
 }
 
@@ -174,12 +179,35 @@ test("the form opens in place of today's tab, with the message so far, and queue
   )
 })
 
+test("/cloud opens the job's form in the new look, with the words typed after it, and Start starts it", async ({
+  page,
+}) => {
+  await open(page)
+  await composer(page).click()
+  await page.keyboard.type("/cloud Upgrade the site’s framework")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(start(page).getByRole("heading", { name: "Run on my cloud computer" })).toBeVisible()
+  await expect(page.locator('[data-component="hosted-start"]')).toHaveCount(0)
+  const what = start(page).getByLabel("What should Vector do?")
+  await expect(what).toBeFocused()
+  await expect(what).toHaveValue("Upgrade the site’s framework")
+  await expect(start(page).getByRole("button", { name: "Start now" })).toHaveAttribute("aria-pressed", "true")
+  // What only the morning needs.
+  await expect(start(page).getByLabel(/Success criteria|Aims to deliver/)).toHaveCount(0)
+  await start(page).getByRole("button", { name: "Large (counts double)" }).click()
+  await start(page).getByRole("button", { name: "Start", exact: true }).click()
+  await expect(start(page)).toHaveCount(0)
+  await expect(composer(page)).toHaveText("")
+  expect(await calls(page, "start")).toMatchObject([{ prompt: "Upgrade the site’s framework", size: "large" }])
+})
+
 test("a job from /cloud empties the message box once it is queued, not when the form is closed", async ({ page }) => {
   await open(page)
   const typed = "/cloud Upgrade the site’s framework"
   const fromTheBox = async () => {
     await page.keyboard.press("Enter")
-    await page.getByRole("tab", { name: "Done by Morning" }).click()
+    await page.getByRole("dialog").getByRole("button", { name: "Done by Morning", exact: true }).click()
     await expect(form(page).getByLabel("What should Vector do?")).toHaveValue("Upgrade the site’s framework")
   }
   await composer(page).click()
@@ -335,7 +363,7 @@ test("a key held down opens the jobs or the form once, and types nothing", async
   await composer(page).fill("Upgrade the site")
   await page.locator('[data-action="prompt-host"]').click()
   await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
-  await page.getByRole("tab", { name: "Done by Morning" }).focus()
+  await page.getByRole("dialog").getByRole("button", { name: "Done by Morning", exact: true }).focus()
   await hold()
   const what = form(page).getByLabel("What should Vector do?")
   await expect(what).toHaveValue("Upgrade the site")
@@ -840,6 +868,15 @@ test("a waiting job that is not connected can still be, and a report past its re
   await expect(card(page, "Update the docs").getByRole("button", { name: "Recording" })).toHaveCount(0)
 })
 
+test("Done by Morning in Connections opens the jobs in the new look", async ({ page }) => {
+  await open(page)
+  await page.goto(new URL("/place/connections", page.url()).href)
+  await page.locator('[data-tool="cloud"] button[data-cell="tool"]').click()
+  await page.getByRole("button", { name: "Done by Morning", exact: true }).click()
+  await expect(jobs(page).locator('[data-slot="job"]')).toHaveCount(2)
+  await expect(page.locator('[data-component="hosted-jobs"]')).toHaveCount(0)
+})
+
 test("the 80% alert says it once in the app beside the computer's notification", async ({ page }) => {
   await open(page, { chat: true, plan: { left: 0.2 } }, { settings: { codium: { alert80: true } } })
   await page.locator('[data-action="prompt-codium-ring"]').click()
@@ -888,11 +925,100 @@ test("a used-up month: the plan, the day it renews, and another model", async ({
   await expect(limit(page)).toContainText(
     "Codium Max renews Dec 1. Change plan to keep going now, or pick a model on your own key or a free model.",
   )
-  await limit(page).getByRole("button", { name: "Choose another model" }).focus()
+})
+
+const others = (page: Page) => page.getByRole("menu", { name: "Models outside your plan" })
+const picker = (page: Page) => page.locator('[data-vxs-picker="popover"]')
+
+test("Choose another model offers two models outside the plan, over the message box", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  const choose = limit(page).getByRole("button", { name: "Choose another model" })
+  await expect(choose).toHaveAttribute("aria-expanded", "false")
+  await choose.focus()
   await page.keyboard.press("Enter")
-  await expect(page.locator('[data-vxs-picker="popover"]')).toBeVisible()
+  await expect(choose).toHaveAttribute("aria-expanded", "true")
+  await expect(others(page).getByRole("menuitemradio")).toHaveText([
+    "coder-mediumgpu-box",
+    "Claude Sonnet 5.5Your API key",
+  ])
+  await expect(others(page).getByRole("menuitemradio", { checked: true })).toHaveCount(0)
+  // Where the board has it: at the right end of the row under the message box, 6 px over it.
+  const row = (await page.locator('[data-component="vxs-chip-row"]').boundingBox())!
+  const menu = (await others(page).boundingBox())!
+  expect(Math.abs(menu.x + menu.width - (row.x + row.width))).toBeLessThan(1)
+  expect(Math.abs(row.y - (menu.y + menu.height) - 6)).toBeLessThan(1)
   await page.keyboard.press("Escape")
-  await expect(page.locator('[data-vxs-picker="popover"]')).toHaveCount(0)
+  await expect(others(page)).toHaveCount(0)
+  await expect(choose).toBeFocused()
+
+  await choose.click()
+  await others(page).getByRole("menuitemradio", { name: "Claude Sonnet 5.5" }).click()
+  await expect(others(page)).toHaveCount(0)
+  await expect(page.locator('[data-action="prompt-model"]')).toContainText("Claude Sonnet 5.5")
+  await expect(picker(page)).toHaveCount(0)
+  await choose.click()
+  await expect(others(page).getByRole("menuitemradio", { checked: true })).toHaveText("Claude Sonnet 5.5Your API key")
+})
+
+test("All models… opens the full model picker", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  await limit(page).getByRole("button", { name: "Choose another model" }).click()
+  const all = others(page).getByRole("menuitem", { name: "All models…" })
+  await expect(all).toHaveAttribute("title", "Opens the model picker")
+  await all.click()
+  await expect(picker(page)).toBeVisible()
+  await expect(others(page)).toHaveCount(0)
+  await expect(picker(page).getByRole("textbox", { name: "Search models" })).toBeFocused()
+  await page.keyboard.type("sonnet")
+  await expect(picker(page).getByRole("textbox", { name: "Search models" })).toHaveValue("sonnet")
+})
+
+test("of the free models one that does not train on prompts is offered, and none while today's limit is used", async ({
+  page,
+}) => {
+  await page.clock.install()
+  const freeLimit = NOW + 60_000
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP, outside: "free", freeLimit })
+  const choose = limit(page).getByRole("button", { name: "Choose another model" })
+  // Nothing is left to offer, so the button leads to the picker.
+  await expect(choose).toHaveAttribute("aria-haspopup", "dialog")
+  await page.clock.setFixedTime(freeLimit + 1000)
+  await page.clock.fastForward(31_000)
+  await expect(choose).toHaveAttribute("aria-haspopup", "true")
+  await choose.click()
+  await expect(others(page).getByRole("menuitemradio")).toHaveText(["Harbor CodeFree"])
+})
+
+test("a free model that may train on prompts says so once the person used it", async ({ page }) => {
+  const recent = [{ providerID: "vector", modelID: "sample/north-coder:free" }]
+  await open(
+    page,
+    { chat: true, plan: { left: 0 }, refused: USED_UP, outside: "free" },
+    { storage: { "vector.global.dat:model": JSON.stringify({ user: [], recent, variant: {} }) } },
+  )
+  await limit(page).getByRole("button", { name: "Choose another model" }).click()
+  await expect(others(page).getByRole("menuitemradio")).toHaveText([
+    "North CoderMay train on your prompts",
+    "Harbor CodeFree",
+  ])
+})
+
+test("a subagent's page has no model to choose: the card keeps Change plan alone", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  await expect(limit(page).getByRole("button")).toHaveText(["Change plan", "Choose another model"])
+  await page.goto(page.url().replace(/[^/]+$/, SUBAGENT_ID))
+  await expect(composer(page)).toHaveCount(0)
+  await expect(limit(page).getByRole("button")).toHaveText(["Change plan"])
+  await expect(limit(page)).toContainText("Codium Max renews Dec 1. Change plan to keep going now.")
+})
+
+test("without a model outside the plan, Choose another model is the full picker, where one can be connected", async ({
+  page,
+}) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP, outside: "none" })
+  await limit(page).getByRole("button", { name: "Choose another model" }).click()
+  await expect(picker(page)).toBeVisible()
+  await expect(others(page)).toHaveCount(0)
 })
 
 test("Change plan opens Settings, Account, with the monthly plans open", async ({ page }) => {

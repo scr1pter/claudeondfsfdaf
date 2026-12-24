@@ -4,7 +4,12 @@ import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
-import { blockReferenceDiff, blockRefusal, fileFromFolder } from "@/pages/session/v2/review-blocks-model"
+import {
+  blockReferenceDiff,
+  blockRefusal,
+  blockUnanswered,
+  fileFromFolder,
+} from "@/pages/session/v2/review-blocks-model"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 
@@ -31,10 +36,11 @@ export function createReviewBlockActions(input: {
   const language = useLanguage()
 
   const refused = (error: unknown, source?: ReturnType<typeof input.source>) => {
-    const key = blockRefusal(error, source)
+    const lost = blockUnanswered(error)
+    const key = lost ? "session.review.block.unanswered" : blockRefusal(error, source)
     showToast({
       variant: "error",
-      title: language.t("session.review.block.refused.title"),
+      title: language.t(lost ? "session.review.block.unanswered.title" : "session.review.block.refused.title"),
       description: key
         ? language.t(key)
         : formatServerError(error, language.t, language.t("session.review.block.refused.unknown")),

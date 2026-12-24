@@ -272,10 +272,10 @@ function showTip(event: PointerEvent & { currentTarget: HTMLElement }) {
 }
 
 function DetailButtons(props: TableProps & { row: ToolRow }) {
-  // The first one is what the tool is for; a settings button alone stays quiet.
+  // The first one is what the tool is for; a settings button or Done by Morning alone stays quiet.
   const kind = (action: ToolAction, index: number) => {
     if (action.id === "review") return "primary"
-    if (action.id === "hands-settings" || index > 1) return "ghost"
+    if (action.id === "hands-settings" || action.id === "cloud-morning" || index > 1) return "ghost"
     return index === 0 || props.row.id === "vectorscope" ? "secondary" : "ghost"
   }
   return (
