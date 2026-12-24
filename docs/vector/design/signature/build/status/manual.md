@@ -90,6 +90,14 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     time as a whole. Reading, waiting, closing and ctrl-c, which only stops a program, ask nothing, and neither does
     opening a terminal with no command. "Always allow" there covers what the question shows, not the whole terminal.
 
+16. **One set of settings for each window, and every window hears of a choice.** The pages of a window share this
+    computer's own Full access settings, so none can save an older copy over them. A choice made before the desktop has
+    read them from the disk is put on top of them. Another window hears of it at once: with an engine that knows no
+    modes it would else have answered a question of a conversation that was set to Manual here.
+17. **A queued message goes out only in a conversation that has a mode.** Send now, Retry and Resume tell the engine the
+    mode first; one that goes out by itself does so where the conversation has none yet. `run-starters.test.ts` lists
+    every route and every button that starts work, and fails for a new one until somebody has decided about it.
+
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, agents of other makers started from Host locally, and the language server a repository's
 settings name, which starts when one of its files is read. A program that holds the server's

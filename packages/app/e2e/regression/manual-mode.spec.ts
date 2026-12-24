@@ -19,7 +19,7 @@ type Options = {
   scenario?: Scenario
 }
 
-/** What reached the engine, in order: `mode manual`, `prompt Hello`. */
+/** What reached the engine, in order: `mode manual`, `prompt Hello`, `resume ses_stopped`. */
 async function open(page: Page, options: Options) {
   const setup = options.scenario ?? composer({})
   const seen: string[] = []
@@ -37,10 +37,11 @@ async function open(page: Page, options: Options) {
     },
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
-  await page.route(new RegExp(`/session/${WARN_ID}/(mode|prompt_async)(?:\\?|$)`), async (route) => {
+  await page.route(new RegExp(`/session/${WARN_ID}/(mode|prompt_async|tasks/resume)(?:\\?|$)`), async (route) => {
     const body = route.request().postDataJSON()
     if (body.mode) seen.push(`mode ${body.mode}`)
     if (body.parts) seen.push(`prompt ${body.parts[0].text}`)
+    if (body.taskIDs) seen.push(`resume ${body.taskIDs.join()}`)
     if (body.mode) await options.hold?.()
     if (!body.mode || !options.refuse?.()) return route.fallback()
     return route.fulfill({
@@ -184,6 +185,18 @@ const goesOn = [
     scenario: { budget: true },
     press: (page: Page) => page.getByRole("button", { name: "Continue with a new step limit" }),
     starts: "prompt Continue from where you stopped.",
+  },
+  {
+    name: "subagents a restart stopped",
+    scenario: { interrupted: true },
+    press: (page: Page) => page.getByRole("button", { name: /^Resume/ }),
+    starts: "resume ses_stopped",
+  },
+  {
+    name: "a queue that was paused",
+    scenario: { queue: "paused" as const },
+    press: (page: Page) => page.getByRole("button", { name: /^Resume/ }),
+    starts: "prompt Also check the Settings search box",
   },
 ]
 for (const on of [true, false])

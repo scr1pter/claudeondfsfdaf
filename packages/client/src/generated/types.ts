@@ -302,6 +302,9 @@ export type SessionsImportArchiveOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -577,6 +580,9 @@ export type SessionsListOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -700,6 +706,9 @@ export type SessionsCreateOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -760,6 +769,9 @@ export type SessionsGetOutput = {
       readonly messageID: string
       readonly partID?: string
       readonly snapshot?: string
+      readonly after?: string
+      readonly kept?: ReadonlyArray<string>
+      readonly uncovered?: boolean
       readonly diff?: string
       readonly files?: ReadonlyArray<{
         readonly path: string
@@ -1023,6 +1035,9 @@ export type SessionsStageOutput = {
     readonly messageID: string
     readonly partID?: string
     readonly snapshot?: string
+    readonly after?: string
+    readonly kept?: ReadonlyArray<string>
+    readonly uncovered?: boolean
     readonly diff?: string
     readonly files?: ReadonlyArray<{
       readonly path: string
@@ -1959,6 +1974,9 @@ export type SessionsHistoryOutput = {
             readonly messageID: string
             readonly partID?: string
             readonly snapshot?: string
+            readonly after?: string
+            readonly kept?: ReadonlyArray<string>
+            readonly uncovered?: boolean
             readonly diff?: string
             readonly files?: ReadonlyArray<{
               readonly path: string
@@ -2723,6 +2741,9 @@ export type SessionsEventsOutput =
           readonly messageID: string
           readonly partID?: string
           readonly snapshot?: string
+          readonly after?: string
+          readonly kept?: ReadonlyArray<string>
+          readonly uncovered?: boolean
           readonly diff?: string
           readonly files?: ReadonlyArray<{
             readonly path: string

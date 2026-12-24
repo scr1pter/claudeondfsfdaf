@@ -1,5 +1,5 @@
 import { type Accessor, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createStore } from "solid-js/store"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import type { PermissionRequest, Session, VectorClient } from "@vectordevai/sdk/v2/client"
@@ -60,12 +60,16 @@ function hasPermissionPromptRules(permission: unknown) {
 /** How long after a failed automatic answer it is given again. After the last one the question is the person's. */
 const ANSWER_AGAIN_MS = [1_000, 3_000, 10_000]
 
+/** Changes to this window's own Full access settings, by key. Undefined takes one away. */
+type Accepts = Record<string, boolean | undefined>
+
 /**
  * What this window holds and does about one server's modes and questions. Several of these providers are mounted at once
  * (the layout's, the page's), so they share it: a mode chosen in one counts in all, and a question gets one answer.
  */
 const windowState = createRefCountMap((scope) => {
-  const [store, setStore, _, ready] = persisted(
+  const [store, setStore] = createStore({ autoAccept: {} as Record<string, boolean> })
+  const [, save, init] = persisted(
     {
       ...Persist.serverGlobal(scope as ServerScope, "permission", ["permission.v3"]),
       migrate(value) {
@@ -83,10 +87,30 @@ const windowState = createRefCountMap((scope) => {
         }
       },
     },
-    createStore({
-      autoAccept: {} as Record<string, boolean>,
-    }),
+    [store, setStore],
   )
+  // The desktop reads the stored settings from the disk, and they then replace all that is held here. What was chosen
+  // before that is only held, not saved over them, and is put on top of them once they are read.
+  const [ready, setReady] = createSignal(!(init instanceof Promise))
+  const early: Accepts = {}
+  const hold = (accepts: Accepts) => {
+    if (!untrack(ready)) Object.assign(early, accepts)
+    setStore("autoAccept", accepts)
+  }
+  if (init instanceof Promise)
+    void init.then(
+      () => {
+        if (Object.keys(early).length > 0) save("autoAccept", early)
+        setReady(true)
+      },
+      () => setReady(true),
+    )
+  // Every window answers questions by its own copy, and an engine that knows no modes tells the others of no choice.
+  const others = new BroadcastChannel("vector.permission")
+  others.onmessage = (event: MessageEvent<{ scope: string; accepts: Accepts }>) => {
+    if (event.data.scope === scope) hold(event.data.accepts)
+  }
+  onCleanup(() => others.close())
   // The modes this window is telling the engine, until it has answered.
   const [chosen, setChosen] = createStore<Record<string, PermissionMode.Mode | undefined>>({})
   // Requests auto-accept leaves to a person: a paired phone started their turn (Vector Remote, S6), or its own answer
@@ -94,8 +118,12 @@ const windowState = createRefCountMap((scope) => {
   const [held, setHeld] = createSignal<ReadonlySet<string>>(new Set())
   return {
     store,
-    setStore,
     ready,
+    change(accepts: Accepts) {
+      others.postMessage({ scope, accepts })
+      if (!untrack(ready)) return hold(accepts)
+      save("autoAccept", accepts)
+    },
     chosen,
     setChosen,
     held,
@@ -120,7 +148,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     const platform = usePlatform()
     const signature = useSignature()
     const language = useLanguage()
-    const { store, setStore, ready, chosen, setChosen, held, setHeld, telling, responded, deciding, enableVersion } =
+    const { store, change, ready, chosen, setChosen, held, setHeld, telling, responded, deciding, enableVersion } =
       windowState(serverSDK().scope)
 
     const permissionsEnabled = createMemo(() => {
@@ -237,12 +265,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     /** This window's own setting for a conversation. The mode the engine holds comes before it. */
     function remember(sessionID: string, directory: string, accept: boolean) {
-      setStore(
-        produce((draft) => {
-          draft.autoAccept[acceptKey(sessionID, directory)] = accept
-          delete draft.autoAccept[sessionID]
-        }),
-      )
+      change({ [sessionID]: undefined, [acceptKey(sessionID, directory)]: accept })
     }
 
     const MAX_RESPONDED = 1000
@@ -319,6 +342,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     function modePending(sessionID: string, directory: string) {
       const mode = choice(sessionID, directory)
       if (mode) return (mode === "full") === isAutoAccepting(sessionID, directory) ? undefined : mode
+      if (!ready()) return "reading" as const
       if (knowsNoModes() || engineMode(sessionID, directory)) return undefined
       if (!serverSync().capabilitiesRead() || serverSync().capabilitiesState() === "failed") return "reading" as const
       const top = known(sessionID, directory).at(-1)
@@ -331,7 +355,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     }
 
     function shouldAutoRespond(permission: PermissionRequest, directory?: string) {
-      if (held().has(permission.id)) return false
+      // What is stored may say Manual. The question waits, and is answered or shown once it is read.
+      if (!ready() || held().has(permission.id)) return false
       const sessions = known(permission.sessionID, directory)
       // Manual counts from the moment it is chosen, Full access once the engine has taken it.
       if (sessions.some((item) => chosen[item.id] === "manual")) return false
@@ -434,12 +459,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     onCleanup(unsubscribe)
 
     function enableDirectory(directory: string) {
-      const key = directoryAcceptKey(directory)
-      setStore(
-        produce((draft) => {
-          draft.autoAccept[key] = true
-        }),
-      )
+      change({ [directoryAcceptKey(directory)]: true })
 
       serverSDK()
         .client.permission.list({ directory })
@@ -454,12 +474,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     }
 
     function disableDirectory(directory: string) {
-      const key = directoryAcceptKey(directory)
-      setStore(
-        produce((draft) => {
-          draft.autoAccept[key] = false
-        }),
-      )
+      change({ [directoryAcceptKey(directory)]: false })
     }
 
     function enable(sessionID: string, directory: string) {
@@ -499,6 +514,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       isAutoAccepting,
       wantsAutoAccept,
       modePending,
+      /** Whether the engine holds a mode for the conversation, as far as this window knows. */
+      hasMode: (sessionID: string, directory: string) => engineMode(sessionID, directory) !== undefined,
       /**
        * The choice of a message box for the conversation it has just made. The engine is told before anything is sent
        * there, by `settle`.

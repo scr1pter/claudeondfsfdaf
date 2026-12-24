@@ -77,22 +77,22 @@ const CALLERS: Record<string, string> = {
   "features/background-tasks/saved-workflow.ts run startRequest": SETTLES,
   "features/background-tasks/task-board-model.ts boardAgent task.background": "a field of a task, not a call",
   "features/background-tasks/workflow-model.ts startRequest workflow.start": CALLER,
-  "features/connect/directory-review.tsx reply permission.reply": ANSWER,
+  "features/connect/directory-review.tsx useDirectoryReview.reply permission.reply": ANSWER,
   "features/followup/followup-queue.tsx sendQueued sendFollowupDraft": SETTLES,
   "features/pull-requests/ai-review.ts ask session.prompt": OWN,
   "features/pull-requests/ai-review.ts runVerify session.prompt": OWN,
   "features/race/create-race.ts start workflow.start": SETTLES,
-  "features/research/plan-card.tsx mutationFn question.reject": ANSWER,
-  "features/research/plan-card.tsx mutationFn question.reply": ANSWER,
-  "features/research/signature-plan-card.tsx mutationFn question.reply": ANSWER,
+  "features/research/plan-card.tsx LegacyPlanCard.mutationFn question.reject": ANSWER,
+  "features/research/plan-card.tsx LegacyPlanCard.mutationFn question.reply": ANSWER,
+  "features/research/signature-plan-card.tsx SignaturePlanCard.mutationFn question.reply": ANSWER,
   "features/research/sources-tab.tsx wrapUp session.promptAsync": SETTLES,
   "features/research/use-plan-question.ts answer question.reply": ANSWER,
   "pages/session/composer/session-composer-state.ts decide permission.reply": ANSWER,
   "pages/session/composer/session-composer-state.ts decide permission.respond": ANSWER,
-  "pages/session/composer/session-question-dock.tsx mutationFn question.reject": ANSWER,
-  "pages/session/composer/session-question-dock.tsx mutationFn question.reply": ANSWER,
-  "pages/session/session-side-panel.tsx invokeCodespaceModel session.prompt": OWN,
-  "pages/session/session-side-panel.tsx request session.prompt": OWN,
+  "pages/session/composer/session-question-dock.tsx createQuestionDock.mutationFn question.reject": ANSWER,
+  "pages/session/composer/session-question-dock.tsx createQuestionDock.mutationFn question.reply": ANSWER,
+  "pages/session/session-side-panel.tsx invokeCodespaceModel.request session.prompt": OWN,
+  "pages/session/session-side-panel.tsx aiComplete.request session.prompt": OWN,
   "pages/session/use-session-commands.tsx compact session.summarize":
     "writes a summary: that turn has no tools, and nothing follows it",
   "phone/remote/client.ts approve address": ANSWER,
@@ -264,17 +264,18 @@ function lastName(node: ts.Expression): string | undefined {
     return lastName(node.expression)
 }
 
-/** The nearest function around a node that has a name, by itself or by what it is assigned to. */
+/**
+ * The nearest function around a node that has a name, by itself or by what it is assigned to. One that is an option of
+ * another call (`request`, `mutationFn`) carries the name of the function around it: a file may have several.
+ */
 function within(node: ts.Node): { name: string; node: ts.Node } {
   const parent = node.parent
   if (ts.isSourceFile(node)) return { name: "-", node }
   if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name)
     return { name: node.name.getText(), node }
-  if (
-    (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
-    (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent))
-  )
-    return { name: parent.name.getText(), node }
+  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return within(parent)
+  if (ts.isVariableDeclaration(parent)) return { name: parent.name.getText(), node }
+  if (ts.isPropertyAssignment(parent)) return { name: `${within(parent).name}.${parent.name.getText()}`, node }
   return within(parent)
 }
 

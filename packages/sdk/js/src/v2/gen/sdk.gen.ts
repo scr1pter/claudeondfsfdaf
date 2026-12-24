@@ -547,6 +547,8 @@ import type {
   SessionPromptResponses,
   SessionResumeFreeModelsErrors,
   SessionResumeFreeModelsResponses,
+  SessionRevertChangedErrors,
+  SessionRevertChangedResponses,
   SessionRevertErrors,
   SessionRevertResponses,
   SessionShareErrors,
@@ -10660,6 +10662,7 @@ export class Session2 extends HeyApiClient {
       workspace?: string
       messageID?: string
       partID?: string
+      overwrite?: Array<string>
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10673,6 +10676,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "messageID" },
             { in: "body", key: "partID" },
+            { in: "body", key: "overwrite" },
           ],
         },
       ],
@@ -10690,15 +10694,16 @@ export class Session2 extends HeyApiClient {
   }
 
   /**
-   * Restore reverted messages
+   * List files changed since an undo
    *
-   * Restore all previously reverted messages in a session.
+   * List the files of the pending undo that changed since it. Restoring the messages, or, with a messageID, reverting to that message, leaves these files as they are unless its overwrite list names them.
    */
-  public unrevert<ThrowOnError extends boolean = false>(
+  public revertChanged<ThrowOnError extends boolean = false>(
     parameters: {
       sessionID: string
       directory?: string
       workspace?: string
+      messageID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10710,6 +10715,45 @@ export class Session2 extends HeyApiClient {
             { in: "path", key: "sessionID" },
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "messageID" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionRevertChangedResponses,
+      SessionRevertChangedErrors,
+      ThrowOnError
+    >({
+      url: "/session/{sessionID}/revert/changed",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Restore reverted messages
+   *
+   * Restore all previously reverted messages in a session. Files that changed since the undo stay as they are, unless overwrite names them.
+   */
+  public unrevert<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      overwrite?: Array<string>
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "overwrite" },
           ],
         },
       ],
@@ -10718,6 +10762,11 @@ export class Session2 extends HeyApiClient {
       url: "/session/{sessionID}/unrevert",
       ...options,
       ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
     })
   }
 }

@@ -174,7 +174,11 @@ test("manages a background subagent without leaving the parent or replacing its 
   await panel.getByRole("button", { name: "Details", exact: true }).click()
   await expect(panel.getByText("Navigation findings are available.")).toBeVisible()
   await expect(panel.getByText("Owned paths: src/routes")).toBeVisible()
-  await panel.getByRole("button", { name: "Ask Vector about this", exact: true }).click()
+  await panel.getByRole("button", { name: "Ask Vector about this", exact: true }).press("Enter")
+  await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
+  // The second press of a double one was meant for the button: the message is the person's to finish.
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
   await expect(composer).toContainText("Keep my existing draft")
   await expect(composer).toContainText(`task ${childID}`)
   await panel.getByRole("button", { name: "Talk to this subagent", exact: true }).click()

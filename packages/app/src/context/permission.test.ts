@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, jest, mock, test } from "bun:test"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import type { PermissionConfig, PermissionRequest, Session, VectorClient } from "@vectordevai/sdk/v2/client"
-import { directoryAcceptKey } from "./permission-auto-respond"
+import { acceptKey, directoryAcceptKey } from "./permission-auto-respond"
 
 // The provider itself, over a small engine that keeps the modes as the real one does. Bun resolves Solid's server build,
 // whose stores and memos do not react, so the browser build is named.
@@ -39,6 +39,8 @@ const [held, setHeld] = store.createStore<Record<string, PermissionRequest[]>>({
 const [status, setStatus] = store.createStore<Record<string, { type: "busy" | "idle" }>>({})
 const [folder, setFolder] = store.createStore({ session: [], config: {}, status_read: true })
 const listeners = new Set<(event: unknown) => void>()
+/** Where this window keeps its settings: at once in the browser, read from the disk on the desktop. */
+const computer: { platform: string; storage?: () => object } = { platform: "web" }
 
 const client = {
   permission: {
@@ -87,7 +89,7 @@ beforeAll(async () => {
     },
   }))
   mock.module("@solidjs/router", () => ({ useParams: () => ({}) }))
-  mock.module("./platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  mock.module("./platform", () => ({ usePlatform: () => computer }))
   mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
   mock.module("./language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
@@ -160,6 +162,8 @@ beforeEach(() => {
   engine.read = true
   engine.gate = undefined
   engine.lost = 0
+  computer.platform = "web"
+  computer.storage = undefined
   setStatus(store.reconcile({}))
   setFolder("status_read", true)
   setConfig({})
@@ -363,6 +367,92 @@ describe("the mode of the message box", () => {
     gate.resolve()
     await manual
     expect(engine.answered).toEqual(["per_reload", "per_live"])
+  })
+
+  for (const modes of [true, false])
+    test(`Manual chosen in one provider holds in those mounted before it (engine modes: ${modes})`, async () => {
+      seed(marked(CHAT))
+      engine.capabilities = { permissionMode: modes }
+      remembered({ [directoryAcceptKey(DIRECTORY)]: true })
+      const layout = mount()
+      const page = mount()
+      expect(layout.isAutoAcceptingDirectory(DIRECTORY)).toBe(true)
+      void page.disableAutoAccept(CHAT, DIRECTORY)
+      expect(await page.settle(CHAT, DIRECTORY, target)).toBe(true)
+      for (const provider of [layout, page]) expect(provider.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+      await ask(request("per_chat"))
+      expect(engine.answered).toEqual([])
+
+      // The folder's own switch, for a conversation without a choice.
+      seed(marked("ses_other"))
+      page.toggleAutoAcceptDirectory(DIRECTORY)
+      expect(layout.isAutoAcceptingDirectory(DIRECTORY)).toBe(false)
+      await ask(request("per_folder", "ses_other"))
+      expect(engine.answered).toEqual([])
+    })
+
+  test("a choice made before the stored ones are read stands on top of them, and none of them is lost", async () => {
+    seed(marked(CHAT), marked("ses_other"))
+    engine.capabilities = { permissionMode: false }
+    const read = Promise.withResolvers<void>()
+    const disk = {
+      text: JSON.stringify({
+        autoAccept: { [directoryAcceptKey(DIRECTORY)]: true, [acceptKey("ses_other", DIRECTORY)]: false },
+      }),
+    }
+    computer.platform = "desktop"
+    computer.storage = () => ({
+      getItem: async (key: string) => {
+        await read.promise
+        return key === "permission" ? disk.text : null
+      },
+      setItem: async (key: string, value: string) => {
+        if (key === "permission") disk.text = value
+      },
+      removeItem: async () => {},
+    })
+    const permission = mount()
+    expect(await permission.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    setHeld({ [CHAT]: [request("per_chat")], ses_other: [request("per_other", "ses_other")] })
+    await Bun.sleep(5)
+    expect(engine.answered).toEqual([])
+    read.resolve()
+    await Bun.sleep(5)
+    expect(permission.ready()).toBe(true)
+    expect(permission.isAutoAcceptingDirectory(DIRECTORY)).toBe(true)
+    for (const id of [CHAT, "ses_other"]) expect(permission.isAutoAccepting(id, DIRECTORY)).toBe(false)
+    expect(engine.answered).toEqual([])
+    expect(JSON.parse(disk.text).autoAccept).toEqual({
+      [directoryAcceptKey(DIRECTORY)]: true,
+      [acceptKey("ses_other", DIRECTORY)]: false,
+      [acceptKey(CHAT, DIRECTORY)]: false,
+    })
+  })
+
+  test("Manual chosen in one window holds in every other, also where the engine knows no modes", async () => {
+    seed(marked(CHAT))
+    engine.capabilities = { permissionMode: false }
+    remembered({ [directoryAcceptKey(DIRECTORY)]: true })
+    // The module once more, with a state of its own, as a second window has.
+    const init = mounted.init
+    const second = "./permission?second-window"
+    await import(second)
+    const other = mount()
+    mounted.init = init
+    const here = mount()
+    for (const window of [here, other]) expect(window.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    expect(await here.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    await Bun.sleep(5)
+    expect(other.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    await ask(request("per_chat"))
+    expect(engine.answered).toEqual([])
+    // What the other window saves next keeps it.
+    seed(marked("ses_other"))
+    expect(await other.enableAutoAccept("ses_other", DIRECTORY)).toBe(true)
+    expect(JSON.parse(localStorage.getItem("vector.global.dat:permission")!).autoAccept).toMatchObject({
+      [acceptKey(CHAT, DIRECTORY)]: false,
+      [acceptKey("ses_other", DIRECTORY)]: true,
+    })
   })
 
   test("an answer that does not arrive is given again, then left to the person", async () => {

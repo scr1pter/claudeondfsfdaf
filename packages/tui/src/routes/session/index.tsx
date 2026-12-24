@@ -642,6 +642,7 @@ export function Session() {
           sessionID: route.sessionID,
           messageID: message.id,
           busy: status?.type !== "idle",
+          pending: !!revert,
           toast,
           done: () => {
             toBottom()
@@ -679,6 +680,7 @@ export function Session() {
           sessionID: route.sessionID,
           messageID: message?.id,
           busy: false,
+          pending: true,
           toast,
           done: message ? undefined : () => prompt?.set({ input: "", parts: [] }),
         })

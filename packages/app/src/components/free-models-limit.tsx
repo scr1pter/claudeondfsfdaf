@@ -12,9 +12,9 @@ import {
   type FreeModelsLimitNotice,
 } from "@vectordevai/core/free-model-choice"
 import { useSDK } from "@/context/sdk"
+import { useSettleMode } from "@/context/settle-mode"
 import { useLocal } from "@/context/local"
 import { useLanguage } from "@/context/language"
-import { useSettleMode } from "@/context/settle-mode"
 import { formatServerError } from "@/utils/server-errors"
 
 /**
@@ -28,8 +28,8 @@ export function FreeModelsLimit(props: {
 }) {
   const params = useParams()
   const sdk = useSDK()
-  const local = useLocal()
   const settle = useSettleMode()
+  const local = useLocal()
   const providers = useProviders(() => sdk().directory)
   const language = useLanguage()
   const dialog = useDialog()
@@ -38,8 +38,8 @@ export function FreeModelsLimit(props: {
     if (state.busy || state.resumed) return
     setState({ busy: true, error: "" })
     const sessionID = props.sessionID
-    const messageID = props.limit.messageID
     const modelID = props.limit.modelID
+    const messageID = props.limit.messageID
     const client = sdk().client
     if (!(await settle(sessionID))) return setState("busy", false)
     const result = await client.session

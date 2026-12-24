@@ -282,8 +282,8 @@ export function createFollowupDrain(input: {
  * sendFollowupDraft as the drainer sends an item. From an idle session the session reads busy until the engine says
  * otherwise, so the next item waits for this turn to end. Send now and Retry while the session works steer the running
  * turn instead: that send marks nothing busy, and when it fails it never shows the running session idle (5.I.1).
- * `settle` tells the engine the conversation's mode first, as the message box does: an item an older version queued can
- * wait in a conversation that has none. One the engine does not take fails, and stays for Retry.
+ * `settle` sees to it that the conversation has a mode in the engine: an item an older version queued can wait in one
+ * that has none. Where the engine does not take it, the item fails and stays for Retry.
  */
 export async function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
@@ -563,7 +563,11 @@ function ServerDrain() {
         serverSync: serverSync(),
         item,
         messageID,
-        settle: () => permission.settle(item.sessionID, item.sessionDirectory, client),
+        // One that goes out by itself leaves the mode of a conversation that has one: the latest choice may have been
+        // made in another window. Send now and Resume settle it where they are pressed (pages/session.tsx).
+        settle: async () =>
+          permission.hasMode(item.sessionID, item.sessionDirectory) ||
+          permission.settle(item.sessionID, item.sessionDirectory, client),
         t: language.t,
       })
     },

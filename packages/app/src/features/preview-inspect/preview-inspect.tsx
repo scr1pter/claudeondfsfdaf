@@ -24,10 +24,19 @@ type PreviewInspectProps = {
   url: string
   /** The place in Preview's toolbar for the two buttons. */
   tools?: HTMLElement
-  /** The new design's own picture for the button. */
-  icon?: () => JSX.Element
-  /** The chat to send to where the message the user sees is in another copy of the app. */
-  chat?: () => { attach(part: ReturnType<typeof previewAttachment>): void; focus(): void } | undefined
+  /** The command of the panel's own picker. That one picks; this only sees that the page's keys reach it. */
+  picker?: string
+  /** What stands between this and the message, where the panel sends to it in its own way. */
+  chat?: () => {
+    /** Whether the message took it. */
+    attach(
+      part: ReturnType<typeof previewAttachment>,
+      message: ReturnType<ReturnType<typeof usePrompt>["capture"]>,
+    ): boolean
+    focus(): void
+    /** What each button that sends is given. */
+    way(own: { disabled?: boolean }): JSX.ButtonHTMLAttributes<HTMLButtonElement>
+  }
 }
 
 /**
@@ -61,10 +70,11 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
 
   const attach = (part: ReturnType<typeof previewAttachment>, message = prompt.capture()) => {
     const other = props.chat?.()
-    if (other) return other.attach(part)
+    if (other) return other.attach(part, message)
     message.set([...message.current(), part], message.cursor())
     // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
     command.trigger("prompt.mode.normal")
+    return true
   }
 
   const write = () => {
@@ -120,7 +130,8 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
   const receive = (event: PreviewReport.Event) => {
     if (event.contextId !== props.contextId) return
     if (event.type === "issues") return setIssues(event.issues)
-    if (event.type === "shortcut") return command.trigger(PICK_ID, "keybind")
+    if (event.type === "shortcut") return command.trigger(props.picker ?? PICK_ID, "keybind")
+    if (props.picker) return
     if (event.type === "stopped") return ended(event.reason)
     if (event.type === "refused") {
       setSaid(language.t("preview.pick.refused"))
@@ -158,24 +169,29 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
       ? language.t("preview.pick.secret", { label: item.label })
       : language.t("preview.pick.target", { label: item.label, width: item.width, height: item.height })
 
-  command.register("preview-inspect", () => [
-    {
-      id: PICK_ID,
-      title: language.t(picking() === "off" ? "command.preview.pickElement" : "command.preview.stopPicking"),
-      description: language.t("command.preview.pickElement.description"),
-      category: language.t("command.category.view"),
-      keybind: "mod+shift+k",
-      disabled: !props.url,
-      onSelect: () => toggle(false),
-    },
-  ])
+  command.register("preview-inspect", () => {
+    if (props.picker) return []
+    return [
+      {
+        id: PICK_ID,
+        title: language.t(picking() === "off" ? "command.preview.pickElement" : "command.preview.stopPicking"),
+        description: language.t("command.preview.pickElement.description"),
+        category: language.t("command.category.view"),
+        keybind: "mod+shift+k",
+        disabled: !props.url,
+        onSelect: () => toggle(false),
+      },
+    ]
+  })
 
   // While the page has the keyboard this window hears no key, so the desktop watches for the same ones there.
   const keys = createMemo(() =>
-    parseKeybind(command.options.find((option) => option.id === PICK_ID)?.keybind ?? "").map((item) => ({
-      ...item,
-      key: { comma: ",", plus: "+", space: " " }[item.key] ?? item.key,
-    })),
+    parseKeybind(command.options.find((option) => option.id === (props.picker ?? PICK_ID))?.keybind ?? "").map(
+      (item) => ({
+        ...item,
+        key: { comma: ",", plus: "+", space: " " }[item.key] ?? item.key,
+      }),
+    ),
   )
   createEffect(() => {
     if (!props.url) return
@@ -233,7 +249,7 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
     // Of more than one message carries, the newest: the text says how many it leaves out.
     const carried = ids.slice(0, PreviewReport.SENT.issues)
     const part = previewAttachment({ name: countText("preview.errors.file", carried.length), text: result.text })
-    attach(part, message)
+    if (!attach(part, message)) return false
     setSent((known) => new Map([...known, ...carried.map((id) => [id, part.id] as const)]))
     setSaid(countText("preview.errors.added", carried.length))
     return true
@@ -245,7 +261,10 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
   const close = () => {
     const back = issues().length > 0 ? refs.errors : refs.pick
     setOpen(false)
-    back?.focus()
+    // The panel's own picker is beside it.
+    const pick = props.tools?.parentElement?.querySelector<HTMLElement>("[data-pick]")
+    if (back?.isConnected) return back.focus()
+    pick?.focus()
   }
 
   return (
@@ -274,18 +293,22 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
                 </span>
               </button>
             </Show>
-            <button
-              ref={refs.pick}
-              type="button"
-              data-action="preview-pick"
-              aria-label={language.t("command.preview.pickElement")}
-              title={[language.t("command.preview.pickElement"), command.keybind(PICK_ID)].filter(Boolean).join(" · ")}
-              disabled={!props.url}
-              class={`${BUTTON} grid size-7 place-items-center`}
-              onClick={() => toggle(true)}
-            >
-              {props.icon?.() ?? <PickIcon />}
-            </button>
+            <Show when={!props.picker}>
+              <button
+                ref={refs.pick}
+                type="button"
+                data-action="preview-pick"
+                aria-label={language.t("command.preview.pickElement")}
+                title={[language.t("command.preview.pickElement"), command.keybind(PICK_ID)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                disabled={!props.url}
+                class={`${BUTTON} grid size-7 place-items-center`}
+                onClick={() => toggle(true)}
+              >
+                <PickIcon />
+              </button>
+            </Show>
           </Portal>
         )}
       </Show>
@@ -354,6 +377,7 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
           issues={issues()}
           page={props.url}
           added={added()}
+          way={props.chat?.().way}
           onSend={(issue) => void send([issue])}
           onSendAll={() =>
             void send(issues()).then((done) => {

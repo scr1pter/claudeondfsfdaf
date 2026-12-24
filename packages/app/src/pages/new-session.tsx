@@ -104,6 +104,12 @@ export default function NewSessionPage() {
   const [store, setStore] = createStore<{ worktree: Record<string, string | undefined> }>({ worktree: {} })
   const draftTab = (draftID: string | undefined) =>
     tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+  // Once the tab has it, the tab answers: the Editor and a launch write the worktree they made there.
+  createEffect(() => {
+    const id = searchParams.draftId
+    if (id && store.worktree[id] !== undefined && store.worktree[id] === draftTab(id)?.worktree)
+      setStore("worktree", id, undefined)
+  })
   const chosenWorktree = () => store.worktree[searchParams.draftId ?? ""] ?? draftTab(searchParams.draftId)?.worktree
   // The draft keeps the choice too: it is there again after another page or a restart. The page's own copy answers
   // until the tab has it.

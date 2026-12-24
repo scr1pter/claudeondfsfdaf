@@ -16,6 +16,7 @@ import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
 import { useSignature } from "@/signature/flag"
 import { parsePlacePath } from "@/signature/registry/places"
+import { stepped } from "@/signature/sidebar/top/history"
 import { applyPath, backPath, followPath, forwardPath } from "./titlebar-history"
 import { desktopWindowCommands } from "./titlebar-window-commands"
 import { makeEventListener } from "@solid-primitives/event-listener"
@@ -123,6 +124,7 @@ export function Titlebar() {
     const next = backPath(history)
     if (!next) return
     setHistory(next.state)
+    if (signature()) stepped("back")
     navigate(next.to)
   }
 
@@ -130,6 +132,7 @@ export function Titlebar() {
     const next = forwardPath(history)
     if (!next) return
     setHistory(next.state)
+    if (signature()) stepped("forward")
     navigate(next.to)
   }
 

@@ -240,6 +240,27 @@ test.describe("Environment & servers", () => {
     expect((await server(page, BUILD_BOX))?.displayName).toBe("build-box")
   })
 
+  // Both presses start before the first is answered: no letter waits for the menu to be gone.
+  for (const how of ["Enter", "a click"] as const)
+    test(`letters typed right behind ${how} on Edit are all in the address`, async ({ page }) => {
+      await open(page)
+      const address = (await server(page, BUILD_BOX))!.http.url
+      await button(page, "Options for build-box").click()
+      await page.getByRole("menuitem", { name: "Edit", exact: true }).hover()
+      const pick = how === "Enter" ? page.keyboard.press("Enter") : page.mouse.down().then(() => page.mouse.up())
+      if (how === "a click") await pick
+      // "D" and "R" are rows of the menu too. A space presses the button that has the focus.
+      await Promise.all([pick, page.keyboard.type("Do Remote")])
+      const typed = field(page, "Server address")
+      await expect(typed).toBeFocused()
+      expect((await typed.inputValue()).replace("Do Remote", "")).toBe(address)
+      expect(await typed.inputValue()).toContain("Do Remote")
+      await page.keyboard.press("Escape")
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      await expect(button(page, "Options for build-box")).toBeFocused()
+      expect(await stored(page)).toHaveLength(2)
+    })
+
   test("WSL servers keep their rows and their actions", async ({ page }) => {
     await open(page, { wsl: true })
     await expect(row(page, "Ubuntu")).toContainText("WSL")
