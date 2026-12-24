@@ -48,6 +48,10 @@ function Card(props: {
   dialog?: { opened(): boolean; ref(control: HTMLElement): void }
   children: JSX.Element
 }) {
+  const [card, setCard] = createStore({ open: false })
+  // A click comes before a slow card: it stays away while the control's dialog is open, or it would lie over that and
+  // take its first Escape.
+  const shown = () => card.open && !props.dialog?.opened()
   return (
     <Tooltip
       placement="bottom-end"
@@ -56,7 +60,11 @@ function Card(props: {
       closeDelay={0}
       skipDelayDuration={300}
       ignoreSafeArea
-      onOpenChange={(open) => props.onShown?.(open)}
+      open={shown()}
+      onOpenChange={(open) => {
+        setCard("open", open && !props.dialog?.opened())
+        props.onShown?.(shown())
+      }}
     >
       <Tooltip.Trigger
         as="button"

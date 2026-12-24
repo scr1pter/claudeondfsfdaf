@@ -141,7 +141,7 @@ test("a control that takes the focus away with it, and a list that does not say 
     id: "traps",
     app: fileStage(browser, file("traps")),
     region,
-    names: ["Leaves", "Stays", "Finder", "Mute filter", "Find a row"],
+    names: ["Leaves", "Stays", "Late home", "Finder", "Mute filter", "Find a row"],
   })
   const focus = report.problems.filter((item) => item.problem === "focus")
   expect(focus.map((item) => item.control.name).sort()).toEqual(["Leaves", "Mute filter", "Quiet field", "Quiet row"])

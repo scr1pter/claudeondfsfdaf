@@ -293,3 +293,9 @@ html[data-shell="signature"] [data-vxs-part="place-body"] {
   min-height: 0;
   overflow: auto;
 }
+
+/* A scroll view draws its own bar over the content. The browser's beside it (vector-premium.css gives every element a
+   thin one) would push the text aside when it comes. */
+html[data-shell="signature"] .scroll-view__viewport {
+  scrollbar-width: none;
+}

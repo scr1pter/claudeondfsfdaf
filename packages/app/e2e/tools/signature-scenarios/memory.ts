@@ -37,7 +37,7 @@ const entry = (id: string, text: string, days: number, fields: Partial<MemoryEnt
 
 const model: MemoryModelStatus = { state: "absent", downloads: true }
 
-export async function answerMemory(page: Page) {
+export async function answerMemory(page: Page, port = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") {
   const state = {
     entries: [
       entry("mem_evidence", "A finding without a timestamp counts as missing evidence.", 2, { pinned: true }),
@@ -120,46 +120,41 @@ export async function answerMemory(page: Page) {
     "/permission/approved": () => state.approved,
   }
 
-  await page.route(
-    new RegExp(
-      `^https?://[^/]+:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}/(?:memory|permission/approved)(?:[/?]|$)`,
-    ),
-    (route) => {
-      const request = route.request()
-      const url = new URL(request.url())
-      const path = url.pathname
-      const reply = (json: unknown) => route.fulfill({ json, headers: { "access-control-allow-origin": "*" } })
-      const method = request.method()
-      if (method === "GET") {
-        if (lists[path]) return reply(lists[path](url.searchParams))
-        const found = state.entries.find((item) => path === `/memory/${item.id}`)
-        return found ? reply({ entry: found, evidence: [], related: [] }) : route.fallback()
-      }
-      if (method === "PATCH" && path === "/memory/settings") {
-        Object.assign(state.settings, request.postDataJSON())
-        return reply(state.settings)
-      }
-      if (method === "POST" && path === "/permission/approved/forget") {
-        const gone = request.postDataJSON() as { permission: string; pattern: string }
-        state.approved = state.approved.filter(
-          (rule) => rule.permission !== gone.permission || rule.pattern !== gone.pattern,
-        )
-        return reply(true)
-      }
-      if (method === "POST" && path === "/memory") {
-        const sent = request.postDataJSON() as Pick<MemoryEntry, "text" | "kind" | "scope">
-        state.entries.push(entry(`mem_new${state.entries.length}`, sent.text, 0, sent))
-        return reply(state.entries.at(-1))
-      }
-      const at = state.entries.findIndex((item) => path === `/memory/${item.id}`)
-      if (at < 0) return route.fallback()
-      if (method === "DELETE") return reply(state.entries.splice(at, 1).length === 1)
-      if (method !== "PATCH") return route.fallback()
-      const change = request.postDataJSON() as Partial<MemoryEntry> & { action?: string }
-      if (change.action === "reject") return reply(state.entries.splice(at, 1)[0])
-      const status = change.action && (change.action === "archive" ? "archived" : "active")
-      state.entries[at] = { ...state.entries[at]!, ...change, ...(status ? { status, hold: undefined } : {}) }
-      return reply(state.entries[at])
-    },
-  )
+  await page.route(new RegExp(`^https?://[^/]+:${port}/(?:memory|permission/approved)(?:[/?]|$)`), (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    const reply = (json: unknown) => route.fulfill({ json, headers: { "access-control-allow-origin": "*" } })
+    const method = request.method()
+    if (method === "GET") {
+      if (lists[path]) return reply(lists[path](url.searchParams))
+      const found = state.entries.find((item) => path === `/memory/${item.id}`)
+      return found ? reply({ entry: found, evidence: [], related: [] }) : route.fallback()
+    }
+    if (method === "PATCH" && path === "/memory/settings") {
+      Object.assign(state.settings, request.postDataJSON())
+      return reply(state.settings)
+    }
+    if (method === "POST" && path === "/permission/approved/forget") {
+      const gone = request.postDataJSON() as { permission: string; pattern: string }
+      state.approved = state.approved.filter(
+        (rule) => rule.permission !== gone.permission || rule.pattern !== gone.pattern,
+      )
+      return reply(true)
+    }
+    if (method === "POST" && path === "/memory") {
+      const sent = request.postDataJSON() as Pick<MemoryEntry, "text" | "kind" | "scope">
+      state.entries.push(entry(`mem_new${state.entries.length}`, sent.text, 0, sent))
+      return reply(state.entries.at(-1))
+    }
+    const at = state.entries.findIndex((item) => path === `/memory/${item.id}`)
+    if (at < 0) return route.fallback()
+    if (method === "DELETE") return reply(state.entries.splice(at, 1).length === 1)
+    if (method !== "PATCH") return route.fallback()
+    const change = request.postDataJSON() as Partial<MemoryEntry> & { action?: string }
+    if (change.action === "reject") return reply(state.entries.splice(at, 1)[0])
+    const status = change.action && (change.action === "archive" ? "archived" : "active")
+    state.entries[at] = { ...state.entries[at]!, ...change, ...(status ? { status, hold: undefined } : {}) }
+    return reply(state.entries[at])
+  })
 }

@@ -41,3 +41,35 @@ describe.skipIf(process.platform === "win32")("PtyProcess.foreground", () => {
     expect(PtyProcess.foreground(0)).toBe(0)
   })
 })
+
+describe.skipIf(process.platform === "win32")("PtyProcess.prompting", () => {
+  test("is true for a shell that holds its terminal, and false while a job of it does", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vector-pty-process-"))
+    try {
+      const look = path.join(dir, "look.ts")
+      const lines = path.join(dir, "lines.sh")
+      await fs.writeFile(
+        look,
+        `import { PtyProcess } from ${JSON.stringify(path.join(import.meta.dir, "../../src/pty/process.ts"))}\nconsole.log("seen", PtyProcess.prompting(process.ppid, "bash"))\n`,
+      )
+      // With job control on, as in an interactive shell, a program the shell starts takes the terminal.
+      await fs.writeFile(lines, `"${process.execPath}" "${look}"\nset -m\n"${process.execPath}" "${look}"\ntrue\n`)
+      // `script` gives the shell a terminal of its own.
+      const child = spawnSync(
+        "script",
+        process.platform === "darwin"
+          ? ["-q", "/dev/null", "/bin/bash", lines]
+          : ["-qec", `exec /bin/bash ${lines}`, "/dev/null"],
+        { encoding: "utf8", timeout: 20_000 },
+      )
+      expect(Bun.stripANSI(child.stdout).match(/seen \w+/g)).toEqual(["seen true", "seen false"])
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("is false for another program in the shell's place, and for a pid that is not usable", () => {
+    expect(PtyProcess.prompting(process.pid, "bash")).toBe(false)
+    expect(PtyProcess.prompting(-1, "bash")).toBe(false)
+  })
+})
