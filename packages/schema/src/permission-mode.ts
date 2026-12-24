@@ -33,12 +33,16 @@ export function read(node: Node | undefined): Mark | undefined {
   return mark._tag === "Some" ? mark.value : LOCKED
 }
 
-/** Whether the sessions above this one no longer matter: it has its own mark, or it is one of Vector's own runs. */
-export function decides(node: Node) {
-  return read(node) !== undefined || (node.internal ?? undefined) !== undefined
+/** Whether a session is one of Vector's own runs, which takes no mode from the conversation above it. */
+export function separate(node: Node) {
+  return (node.internal ?? undefined) !== undefined
 }
 
-/** The mode of a session, from itself and the sessions above it, nearest first. */
+/**
+ * The mode of a session, from itself and the sessions above it, nearest first. The highest mark counts: the mode is
+ * chosen for a whole conversation, so the latest choice reaches a helper that has a mark of its own too.
+ */
 export function of(lineage: readonly Node[]) {
-  return read(lineage.find(decides))
+  const end = lineage.findIndex(separate)
+  return (end === -1 ? lineage : lineage.slice(0, end + 1)).map(read).findLast((mark) => mark !== undefined)
 }

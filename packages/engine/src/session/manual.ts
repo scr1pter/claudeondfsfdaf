@@ -28,9 +28,9 @@ import type { SessionID } from "./schema"
  * When it is read: at every question (`rules`), from the database, so a change counts from the next edit or command,
  * also in the middle of a turn. Planning steps do not come here: PlanGuard's rules stay the last word there.
  *
- * Helpers have no mark. They follow the nearest one above them (SessionMode.effective), so they also follow a change;
- * one chosen in a helper's own view is set on the conversation it works for (`conversation`), as a helper with a mark of
- * its own would no longer hear of a change there.
+ * Helpers follow the conversation they work for (SessionMode.effective), so they also follow a change, and a mode chosen
+ * in a helper's own view is set there (`conversation`): the latest choice in the family wins. A mark a helper has of its
+ * own counts only while nothing above it has one.
  * A fork has nothing above it, so Session.fork copies the mark in force. Vector's own runs (`internal`: reviews,
  * connected tools) have none.
  *
