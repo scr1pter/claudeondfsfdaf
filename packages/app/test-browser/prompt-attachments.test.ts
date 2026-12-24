@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
-import { createPromptAttachmentsCore } from "@/components/prompt-input/attachments"
+import { createPromptAttachmentsCore, filesComing } from "@/components/prompt-input/attachments"
 import { createPromptState } from "@/context/prompt"
 
 describe("prompt attachment session ownership", () => {
@@ -113,32 +113,32 @@ describe("what a message waits for", () => {
       capture: () => sessions[page.session].capture(),
       editor: () => document.createElement("div"),
     })
-    return { sessions, page, attachments }
+    return { sessions, page, attachments, coming: () => filesComing(sessions[page.session].capture()) }
   }
 
   test("every file on its way into this box, and no other one's", async () => {
     await createRoot(async (dispose) => {
-      const { sessions, page, attachments } = setup()
-      expect(attachments.preparing()).toBeUndefined()
+      const { sessions, page, attachments, coming } = setup()
+      expect(coming()).toBeUndefined()
       void attachments.addAttachments([picture("a.png"), picture("b.png")])
       page.session = "B"
-      expect(attachments.preparing()).toBeUndefined()
+      expect(coming()).toBeUndefined()
       page.session = "A"
-      expect(await attachments.preparing()).toBe(true)
+      expect(await coming()).toBe(true)
       expect(images(sessions.A)).toHaveLength(2)
-      expect(attachments.preparing()).toBeUndefined()
+      expect(coming()).toBeUndefined()
       dispose()
     })
   })
 
   test("a file that could not be added is told, and an empty clipboard is none", async () => {
     await createRoot(async (dispose) => {
-      const { attachments } = setup()
+      const { attachments, coming } = setup()
       void attachments.addAttachments([picture("a.png"), new File([Uint8Array.of(0, 1, 2)], "a.bin")])
-      expect(await attachments.preparing()).toBe(false)
+      expect(await coming()).toBe(false)
       void attachments.addClipboardAttachment(Promise.resolve(null))
-      expect(await attachments.preparing()).toBe(true)
-      expect(attachments.preparing()).toBeUndefined()
+      expect(await coming()).toBe(true)
+      expect(coming()).toBeUndefined()
       dispose()
     })
   })

@@ -30,6 +30,16 @@ function dataUrl(file: Blob, mime: string) {
 type PromptTarget = Pick<ReturnType<ReturnType<typeof usePrompt>["capture"]>, "current" | "cursor" | "set">
 type AttachmentTarget = { prompt: PromptTarget; cursor: number | undefined }
 
+// Files that are read and turned into what a model takes, before they show in the box they go to.
+const coming = new WeakMap<object, Set<Promise<boolean>>>()
+/** Once the files on their way into this box are there: whether all of them came. Undefined when none is on its way. */
+export const filesComing = (box: object): Promise<boolean> | undefined => {
+  const files = coming.get(box)
+  if (!files?.size) return
+  // More can be added while the first ones are read.
+  return Promise.all(files).then(async (came) => came.every(Boolean) && (await (filesComing(box) ?? true)))
+}
+
 type PromptAttachmentsCoreInput = {
   capture: () => PromptTarget
   editor: () => HTMLDivElement | undefined
@@ -53,6 +63,8 @@ type PromptAttachmentsInput = {
   readClipboardImage?: () => Promise<File | null>
   getPathForFile?: (file: File) => string
   onProse?: (text: string) => void
+  /** Why a file did not come, for a message that waits for it. True when that message says it. */
+  refused?: (why: string) => boolean
 }
 
 export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
@@ -63,34 +75,19 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     return { prompt, cursor: prompt.cursor() ?? getCursorPosition(editor) }
   }
 
-  // The files on their way into each box, and how many could not be added so far.
-  const reading = new Map<Promise<unknown>, PromptTarget | undefined>()
-  const refused = { count: 0 }
-  const hold = <T>(work: Promise<T>, target: AttachmentTarget | undefined) => {
-    reading.set(work, target?.prompt)
-    const done = () => void reading.delete(work)
-    work.then(done, done)
+  /** Noted from the paste or the drop on, so that Enter waits for it. */
+  const track = <T>(target: AttachmentTarget | undefined, work: Promise<T>, came: (value: T) => boolean) => {
+    if (!target) return work
+    const files = coming.get(target.prompt) ?? new Set()
+    coming.set(target.prompt, files)
+    const file: Promise<boolean> = work.then(came, () => false).finally(() => files.delete(file))
+    files.add(file)
     return work
-  }
-
-  /** What a message waits for: every file still on its way into the open box. False when one could not be added. */
-  const preparing = () => {
-    const box = input.capture()
-    const own = [...reading].flatMap(([work, prompt]) => (prompt === box ? [work] : []))
-    if (!own.length) return undefined
-    const before = refused.count
-    return Promise.allSettled(own).then(() => refused.count === before)
   }
 
   // `seen` holds the prepared data URLs already attached by the same paste.
   const add = async (file: File, toast = true, target = capture(), seen?: Set<string>) => {
     if (!target) return false
-    const added = await attach(file, toast, target, seen)
-    if (!added) refused.count++
-    return added
-  }
-
-  const attach = async (file: File, toast: boolean, target: AttachmentTarget, seen?: Set<string>) => {
     const mime = await attachmentMime(file)
     if (!mime) {
       if (toast) input.warn?.()
@@ -127,29 +124,28 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
 
   const addAttachment = (file: File) => {
     const target = capture()
-    return hold(add(file, true, target), target)
+    return track(target, add(file, true, target), (ok) => ok)
   }
 
-  const addAttachments = (files: File[], toast = true, target = capture(), seen?: Set<string>) =>
-    hold(addAll(files, toast, target, seen), target)
-
-  const addAll = async (files: File[], toast: boolean, target: AttachmentTarget | undefined, seen?: Set<string>) => {
-    let found = false
-
-    for (const file of files) {
-      const ok = await add(file, false, target, seen)
-      if (ok) found = true
+  const addAttachments = (files: File[], toast = true, target = capture(), seen?: Set<string>) => {
+    const work = async () => {
+      const added: boolean[] = []
+      for (const file of files) added.push(await add(file, false, target, seen))
+      if (!added.includes(true) && files.length > 0 && toast) input.warn?.()
+      return added
     }
-
-    if (!found && files.length > 0 && toast) input.warn?.()
-    return found
+    return track(target, work(), (added) => !added.includes(false)).then((added) => added.includes(true))
   }
 
-  const addClipboardAttachment = (pending: Promise<File | null>, target = capture()) =>
-    hold(
-      pending.then((file) => (file ? add(file, true, target) : false)),
-      target,
-    )
+  const addClipboardAttachment = (pending: Promise<File | null>, target = capture()) => {
+    const work = async () => {
+      const file = await pending
+      // Nothing there: no file that could be missing from the message.
+      if (!file) return undefined
+      return add(file, true, target)
+    }
+    return track(target, work(), (added) => added !== false).then((added) => added === true)
+  }
 
   const removeAttachment = (id: string) => {
     const target = input.capture()
@@ -227,7 +223,6 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     addAttachment,
     addAttachments,
     addClipboardAttachment,
-    preparing,
     removeAttachment,
     updateAttachment,
     handlePaste,
@@ -244,16 +239,17 @@ export function createPromptAttachments(input: PromptAttachmentsInput) {
     ...input,
     capture: input.prompt.capture,
     warn: () => {
-      showToast({
-        title: language.t("prompt.toast.pasteUnsupported.title"),
-        description: language.t("prompt.toast.pasteUnsupported.description"),
-      })
+      const description = language.t("prompt.toast.pasteUnsupported.description")
+      if (input.refused?.(description)) return
+      showToast({ title: language.t("prompt.toast.pasteUnsupported.title"), description })
     },
     imageError: (error) => {
+      const description =
+        error instanceof Error ? error.message : "Try a JPEG, PNG, WebP, GIF, AVIF, HEIC, TIFF, BMP, or SVG image."
+      if (input.refused?.(description)) return
       showToast({
         title: "Image couldn't be prepared",
-        description:
-          error instanceof Error ? error.message : "Try a JPEG, PNG, WebP, GIF, AVIF, HEIC, TIFF, BMP, or SVG image.",
+        description,
         variant: "error",
         duration: 8_000,
       })

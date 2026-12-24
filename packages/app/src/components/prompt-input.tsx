@@ -61,7 +61,7 @@ import {
   setCursorPosition,
   setRangeEdge,
 } from "./prompt-input/editor-dom"
-import { createPromptAttachments } from "./prompt-input/attachments"
+import { createPromptAttachments, filesComing } from "./prompt-input/attachments"
 import { appendPromptText } from "./prompt-input/append-text"
 import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
@@ -2249,7 +2249,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   // Long pasted prose the composer offers to keep as a document, until the user keeps it, dismisses it or sends.
   const [pasted, setPasted] = createSignal<{ text: string; name: string; busy: boolean; kept?: boolean }>()
-  const attachments = createPromptAttachments({
+  const { addAttachment, addAttachments, removeAttachment, updateAttachment, handlePaste } = createPromptAttachments({
     prompt,
     editor: () => editorRef,
     isDialogActive: () => !!dialog.active,
@@ -2262,8 +2262,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     readClipboardImage: platform.readClipboardImage,
     getPathForFile: platform.getPathForFile,
     onProse: (text) => setPasted({ text, name: pasteName(text), busy: false }),
+    refused: (why) => {
+      const own = early()
+      if (!own?.files) return false
+      own.why ??= why
+      return true
+    },
   })
-  const { addAttachment, addAttachments, removeAttachment, updateAttachment, handlePaste } = attachments
   createEffect(() => {
     if (send.blank()) setPasted(undefined)
   })
@@ -2561,6 +2566,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     page: string
     /** Its box, while a file is on its way there. */
     files?: ReturnType<typeof prompt.capture>
+    /** Why a file did not get there. */
+    why?: string
     /** Whether its session was deleted. */
     gone: () => boolean
   }>()
@@ -2615,12 +2622,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && waitingFirst()) return event.preventDefault()
     if (cloudWaits() || cloudSession(props.controls.session.id)) return event.preventDefault()
-    if (!needs && cloudPlace.chosen() && !send.blank()) {
+    // A picture alone can be the message, so an empty box waits too, unless the button is Stop. A command takes no files.
+    const files =
+      needs || early() || send.stopping() || store.mode === "shell" ? undefined : filesComing(prompt.capture())
+    if (!needs && !files && !early() && cloudPlace.chosen() && !send.blank()) {
       event.preventDefault()
       return sendToCloud()
     }
     if (early()) return event.preventDefault()
-    const files = needs || store.mode === "shell" ? undefined : attachments.preparing()
     const chat = needs || (send.blank() && !files) ? undefined : props.chat?.arrival()
     if (chat || files) {
       event.preventDefault()
@@ -2642,7 +2651,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         if (composerGone.value || early() !== own) return
         setEarly(undefined)
         if (!came) return
-        if (!added) return unsent(language.t("vxs.unsent.files.failed"))
+        if (!added) return unsent(own.why ?? language.t("vxs.unsent.files.failed"))
         // Nothing said so when it was sent, and one runs long and costs more than an answer.
         if (speed.researching() && !own.research) return unsent(language.t("vxs.chatPlace.unsent.research"))
         return handleSubmit(event, options)
