@@ -790,7 +790,7 @@ describe("connected tools (CW-23c)", () => {
       directory: "/repo",
       detail: "Open Vector on your computer to review this request. Here you can only deny it.",
       denyOnly: true,
-    }
+    } as const
     expect(ask("computer_app", "app:macos:com.apple.mail")).toEqual({
       ...card,
       title: `${Hands.NAME} wants to use an app`,
