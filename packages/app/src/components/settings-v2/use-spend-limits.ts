@@ -15,7 +15,11 @@ export const SPEND_COLUMNS: readonly { key: keyof SpendPolicy; title: string }[]
 
 export type SpendField = LimitKey | "warnAt"
 
-export function useSpendLimits(api: SpendLimitsApi) {
+/** `refuse` may turn down what was typed before today's rules read it: the sentence to show, or undefined. */
+export function useSpendLimits(
+  api: SpendLimitsApi,
+  options: { refuse?: (field: SpendField, text: string) => string | undefined } = {},
+) {
   // A number that was refused or not saved, and the field it was typed in.
   const [problem, setProblem] = createSignal<{ column: keyof SpendPolicy; field: SpendField; text: string }>()
   const [policy, { mutate }] = createResource(() => api.limits())
@@ -24,25 +28,43 @@ export function useSpendLimits(api: SpendLimitsApi) {
   // A Warn at typed into a column with no cap yet, applied to its first cap.
   const [pending, setPending] = createSignal<Partial<Record<keyof SpendPolicy, number>>>({})
 
-  // Each resolves to whether the ledger saved it.
-  const save = async (column: keyof SpendPolicy, field: SpendField, next: SpendLimitSet) => {
+  // A save replaces its whole column, so each waits for the one before it and starts from what that one left.
+  const queue = { last: Promise.resolve(true) }
+  // Each resolves to whether the ledger saved it. `change` gives the column's next limits, or undefined for no change.
+  const save = (
+    column: keyof SpendPolicy,
+    field: SpendField,
+    change: (set: SpendLimitSet) => SpendLimitSet | undefined,
+  ) => {
     setProblem(undefined)
-    const saved = await api.setLimits({ [column]: next }).catch((cause: unknown) => {
-      setProblem({
-        column,
-        field,
-        text: cause instanceof Error ? cause.message : "Vector could not save the limit.",
+    const run = async () => {
+      const next = change(policy()?.[column] ?? {})
+      if (!next) return true
+      const saved = await api.setLimits({ [column]: next }).catch((cause: unknown) => {
+        setProblem({
+          column,
+          field,
+          text: cause instanceof Error ? cause.message : "Vector could not save the limit.",
+        })
+        return undefined
       })
-      return undefined
-    })
-    if (!saved) return false
-    mutate(saved)
-    clearSpendPolicyCache()
-    void refetchSummary()
-    return true
+      if (!saved) return false
+      mutate(saved)
+      clearSpendPolicyCache()
+      void refetchSummary()
+      return true
+    }
+    queue.last = queue.last.then(run, run)
+    return queue.last
+  }
+  const refused = (column: keyof SpendPolicy, field: SpendField, text: string) => {
+    const reason = options.refuse?.(field, text)
+    if (reason) setProblem({ column, field, text: reason })
+    return !!reason
   }
 
   const setLimit = async (column: keyof SpendPolicy, key: LimitKey, text: string) => {
+    if (refused(column, key, text)) return false
     const parsed = parseUsd(text)
     if (!parsed.ok) {
       setProblem({
@@ -52,10 +74,11 @@ export function useSpendLimits(api: SpendLimitsApi) {
       })
       return false
     }
-    return save(column, key, withLimit(policy()?.[column] ?? {}, key, parsed.usd, pending()[column]))
+    return save(column, key, (set) => withLimit(set, key, parsed.usd, pending()[column]))
   }
 
   const setWarnAt = async (column: keyof SpendPolicy, text: string) => {
+    if (refused(column, "warnAt", text)) return false
     const parsed = parseWarnAt(text)
     if (!parsed.ok) {
       setProblem({
@@ -66,12 +89,7 @@ export function useSpendLimits(api: SpendLimitsApi) {
       return false
     }
     setPending((current) => ({ ...current, [column]: parsed.warnAt }))
-    const set = policy()?.[column] ?? {}
-    if (Object.keys(set).length === 0) {
-      setProblem(undefined)
-      return true
-    }
-    return save(column, "warnAt", withWarnAt(set, parsed.warnAt))
+    return save(column, "warnAt", (set) => (Object.keys(set).length === 0 ? undefined : withWarnAt(set, parsed.warnAt)))
   }
 
   return {
