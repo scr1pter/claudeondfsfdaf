@@ -20,12 +20,15 @@ const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
 const listed = { id: "test-model", name: "Test Model", variants: {}, provider: { id: "scripted" } }
-const scripted = { id: "scripted", models: { [listed.id]: listed } }
+/** The one a conversation ran on before, which is not the app's default. */
+const ran = { ...listed, id: "chat-model", name: "Chat Model", variants: { low: {}, medium: {}, max: {} } }
+const scripted = { id: "scripted", models: { [listed.id]: listed, [ran.id]: ran } }
 const saved = { providerID: "archive", modelID: "mythos-preview" }
 const refused = (enabled: boolean) => ({ enabled, models: [{ ...saved, status: "not-available" }] })
 const [zdr, setZdr] = solid.createSignal<{ settled: boolean; status?: unknown }>({ settled: false })
 const toasts: { description?: string }[] = []
 const cleanups: (() => void)[] = []
+const route = { id: "ses_saved" }
 let Local: { LocalProvider: typeof LocalProvider; useLocal: typeof useLocal }
 
 beforeAll(async () => {
@@ -49,9 +52,17 @@ beforeAll(async () => {
     },
   })
   const sync = {
-    data: { agent: [{ name: "build", mode: "primary" }], config: {}, provider_ready: true, provider_loaded: true },
+    data: {
+      agent: [
+        { name: "build", mode: "primary" },
+        { name: "docs", mode: "primary" },
+      ],
+      config: {},
+      provider_ready: true,
+      provider_loaded: true,
+    },
   }
-  mock.module("@solidjs/router", () => ({ useParams: () => ({ id: "ses_saved" }) }))
+  mock.module("@solidjs/router", () => ({ useParams: () => route }))
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { description?: string }) => void toasts.push(toast) }))
   mock.module("@/features/zdr/use-zdr", () => ({
@@ -68,8 +79,8 @@ beforeAll(async () => {
   mock.module("@/context/models", () => ({
     useModels: () => ({
       ready: () => true,
-      list: () => [listed],
-      find: (key: { modelID: string }) => (key.modelID === listed.id ? listed : undefined),
+      list: () => [listed, ran],
+      find: (key: { modelID: string }) => [listed, ran].find((item) => item.id === key.modelID),
       recent: { list: () => [], push: () => undefined },
       variant: { get: () => undefined, set: () => undefined },
       setVisibility: () => undefined,
@@ -91,10 +102,8 @@ afterAll(() => {
   mock.restore()
 })
 
-/** The open conversation's model choice, saved as one the engine's list does not have now. */
-function open() {
+function mount() {
   const seen: { local?: ReturnType<typeof useLocal> } = {}
-  setZdr({ settled: false })
   cleanups.push(
     web.render(
       () =>
@@ -107,8 +116,15 @@ function open() {
       document.createElement("div"),
     ),
   )
-  seen.local!.model.set(saved)
-  return seen.local!.model
+  return seen.local!
+}
+
+/** The open conversation's model choice, saved as one the engine's list does not have now. */
+function open() {
+  setZdr({ settled: false })
+  const local = mount()
+  local.model.set(saved)
+  return local.model
 }
 
 test("a saved model the list doesn't have stays the choice until the engine has said why", async () => {
@@ -134,3 +150,55 @@ test("a saved model that is gone for another reason gives way once the engine ha
   expect(model.selected()).toEqual({ providerID: "scripted", modelID: "test-model" })
   expect(model.current()?.id).toBe("test-model")
 })
+
+// The page of a conversation can stand before its messages are read, with the app's own choices in the chips.
+const last = {
+  agent: "docs",
+  model: { providerID: scripted.id, modelID: ran.id, variant: "medium" },
+}
+for (const pick of [
+  { what: "nothing", change: () => {}, now: { model: ran.id, effort: "medium", agent: "docs" } },
+  {
+    what: "an effort",
+    change: (local) => local.model.variant.set("xhigh"),
+    now: { model: ran.id, effort: "max", agent: "docs" },
+  },
+  {
+    what: "an effort its model does not have",
+    change: (local) => local.model.variant.set("high"),
+    now: { model: ran.id, effort: undefined, agent: "docs" },
+  },
+  {
+    what: "an agent",
+    change: (local) => local.agent.set("build"),
+    now: { model: ran.id, effort: "medium", agent: "build" },
+  },
+  {
+    what: "a model",
+    change: (local) => local.model.set({ providerID: scripted.id, modelID: listed.id }),
+    now: { model: listed.id, effort: undefined, agent: "docs" },
+  },
+] satisfies { what: string; change: (local: ReturnType<typeof useLocal>) => void; now: object }[])
+  test(`a conversation brings its model and its agent, and keeps what was chosen before it was read: ${pick.what}`, async () => {
+    setZdr({ settled: true })
+    route.id = `ses_read_after_${pick.what}`
+    const local = mount()
+    pick.change(local)
+    await Bun.sleep(0)
+    local.session.restore({ ...last, sessionID: route.id })
+    await Bun.sleep(0)
+    const shown = () => ({
+      model: local.model.current()?.id,
+      effort: local.model.variant.current(),
+      agent: local.agent.current()?.name,
+    })
+    expect(shown()).toEqual(pick.now as ReturnType<typeof shown>)
+    // Its next message brings nothing more: from here on the person's choices count.
+    local.session.restore({
+      sessionID: route.id,
+      agent: "build",
+      model: { providerID: scripted.id, modelID: listed.id },
+    })
+    await Bun.sleep(0)
+    expect(shown()).toEqual(pick.now as ReturnType<typeof shown>)
+  })
