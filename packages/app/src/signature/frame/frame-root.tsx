@@ -11,6 +11,7 @@ import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { giveFocusBack } from "../settings/pages/give-focus-back"
+import { SidebarUpdate } from "../sidebar/footer/update"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
@@ -96,8 +97,7 @@ function useDialogFocus() {
   // reads on there: scrolling with the keys or a click on its text leaves the focus where it is.
   const restore = (last: HTMLElement | undefined, looks: number, wait: number, resting?: Element) => {
     focus.timer = setTimeout(() => {
-      const free = () =>
-        document.activeElement === document.body || (document.activeElement === resting && !focus.used)
+      const free = () => document.activeElement === document.body || (document.activeElement === resting && !focus.used)
       if (free() && last?.isConnected) last.focus({ preventScroll: true })
       const fallback = document.activeElement === document.body && document.querySelector<HTMLElement>(FALLBACK)
       if (fallback) fallback.focus({ preventScroll: true })
@@ -168,8 +168,12 @@ export function SignatureFrame() {
   return (
     <>
       {/* A copy of the app draws one part of its session: no sidebar, which would read every repository, nor its keys. */}
-      {surface() ? null : <SignatureSidebar />}
-      {surface() ? null : <HiddenSidebarChrome />}
+      {surface() ? null : (
+        <SidebarUpdate>
+          <SignatureSidebar />
+          <HiddenSidebarChrome />
+        </SidebarUpdate>
+      )}
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}

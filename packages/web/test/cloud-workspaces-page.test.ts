@@ -12,7 +12,7 @@ const react = new Bun.Transpiler({
 Bun.plugin({
   name: "react workspace island",
   setup(build) {
-    build.onLoad({ filter: /components\/workspaces\/[^/]+\.tsx$/ }, async (args) => ({
+    build.onLoad({ filter: /components[\\/]workspaces[\\/][^\\/]+\.tsx$/ }, async (args) => ({
       contents: react.transformSync(await Bun.file(args.path).text()),
       loader: "js",
     }))

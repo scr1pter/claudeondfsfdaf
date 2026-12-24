@@ -272,6 +272,32 @@ describe("computer apps never-list", () => {
     expect(ComputerApps.builtinRule(mac("com.example.receipts", { verified: false }))).toBeUndefined()
   })
 
+  test("every terminal and password manager added since is never, on each system it runs on", () => {
+    const expectNever = (app: Computer.AppIdentity, reason: ComputerApps.BlockReason, signals?: ComputerApps.Signals) =>
+      expect(ComputerApps.builtinRule(app, signals), JSON.stringify(app)).toMatchObject({ reason, removable: false })
+    for (const id of ["com.nordsec.nordpass", "com.SiberSystems.RoboForm", "com.sibersystems.RoboFormMac"])
+      expectNever(mac(id), "passwords")
+    for (const id of [
+      "com.vandyke.SecureCRT",
+      "com.emtec.zoc8",
+      "com.emtec.zoc9",
+      "com.panic.prompt.3",
+      "KingToolbox.WindTerm",
+    ])
+      expectNever(mac(id), "terminal")
+    for (const binary of [
+      "SecureCRT.exe",
+      "zoc.exe",
+      "kitty.exe",
+      "kitty_portable.exe",
+      "Xshell.exe",
+      "XshellCore.exe",
+      "WindTerm.exe",
+    ])
+      expectNever(exe(binary), "terminal")
+    expectNever(exe("renamed.exe"), "terminal", { windowClass: "KiTTY" })
+  })
+
   test("the section 2.3 terminals, password managers and security hosts are never", () => {
     const expectNever = (app: Computer.AppIdentity, reason: ComputerApps.BlockReason, signals?: ComputerApps.Signals) =>
       expect(ComputerApps.builtinRule(app, signals)).toMatchObject({ reason, removable: false })

@@ -42,14 +42,20 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Imported sign-ins: sites always ask before Vector uses them; a site set to Ask or Blocked holds at once, also in running work. Cookies of the built-in browser are encrypted on disk. (both)
 - A paired phone names the kind of question about Vector Hands, and shows no text from the screen. (both)
 - Vector Hands asks before it sends, buys or deletes something, in every language Vector is offered in, and refuses a Windows app whose name it cannot read. Stop ends the whole task: nothing goes on until you write again. A phone can only say no to such a question. (both)
+- Vector Hands also asks when it cannot tell what a press does in an app that can send. Resume cannot be pressed for a moment after it takes the place of Take over, so a click meant for Take over never gives the computer back. (both)
 - Undo keeps what changed since: a file that was edited after the undo stays as it is and is named, and "Use the old version" brings back one file at a time. (both)
 - Files that hold secrets (.env, keys) are asked about on every way to a model, also through links, prompt and skill files, commands of a repository, connected tools and the autocomplete of the editor. Reviews leave them out. (both)
+- Launched agents and automations ask before they read keys, certificates and other credential files too, not only `.env` files. (both)
 - The output of a failed command goes to Vector with its passwords and keys hidden. (both)
 - An answer in HTML stays inside its message. (both)
 - The message box keeps the words while the engine cannot say whether zero data retention is on. (both)
 - A memory file that changed on disk is not overwritten: Vector shows the conflict. Replacing a playbook you edited asks first. (both)
 - A list of what left this computer stands on the Zero data retention page too. (both)
 - Notices come one at a time, clear of the message box, and closing one gives the keyboard back.
+- The code editor keeps every line's own line end, also in files that mix them. A notice about a failed save shows at once. (both)
+- Reverting a message by keyboard no longer sends it again when Enter is pressed twice.
+- UI scaling is one value for the whole app and holds after a restart.
+- Getting started no longer opens by itself; the "Get set up" card leads to it on the first start.
 - The first press opens a two-step button, a held key or a double click never confirms it. (both)
 
 ## Faster or repaired

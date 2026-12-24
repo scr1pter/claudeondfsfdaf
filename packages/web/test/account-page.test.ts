@@ -13,7 +13,7 @@ const react = new Bun.Transpiler({
 Bun.plugin({
   name: "react islands",
   setup(build) {
-    build.onLoad({ filter: /components\/marketing\/(account|download)\/[^/]+\.tsx$/ }, async (args) => ({
+    build.onLoad({ filter: /components[\\/]marketing[\\/](account|download)[\\/][^\\/]+\.tsx$/ }, async (args) => ({
       contents: react.transformSync(await Bun.file(args.path).text()),
       loader: "js",
     }))

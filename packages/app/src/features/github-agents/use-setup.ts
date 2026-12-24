@@ -19,6 +19,8 @@ export function useAgentsSetup(props: {
     preview?: AgentSetupPreview
     previewKey?: string
     opened?: string
+    /** What was opened holds workflow changes to merge, and is not a run. */
+    merge?: boolean
     error?: string
     busy: boolean
     operationId: string
@@ -158,7 +160,7 @@ export function useAgentsSetup(props: {
     await api
       .setup({ ...input(), expectedRepositoryId, authorityId, operationId: state.operationId })
       .then((value) => {
-        if (revision === token) setState({ opened: value.url, preview: undefined, previewKey: undefined })
+        if (revision === token) setState({ opened: value.url, merge: true, preview: undefined, previewKey: undefined })
       })
       .catch(() => {
         if (revision === token)
@@ -195,7 +197,8 @@ export function useAgentsSetup(props: {
         if (value.state === "failed") setState("error", "Binding did not complete. Check the workflow and try again.")
         if (value.state === "pending")
           setState("error", "Binding is still pending. Check the Actions run, then check again.")
-        if (value.runUrl || value.workflowUpdate) setState("opened", value.runUrl ?? value.workflowUpdate)
+        if (value.runUrl || value.workflowUpdate)
+          setState({ opened: value.runUrl ?? value.workflowUpdate, merge: !value.runUrl })
       })
       .catch(() => {
         if (revision === token)

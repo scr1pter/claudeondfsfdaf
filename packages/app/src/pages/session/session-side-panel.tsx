@@ -141,6 +141,7 @@ import {
   type EngineeringTimelineEvent,
 } from "@/utils/engineering-timeline"
 import { showToast } from "@/utils/toast"
+import { dismissVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
@@ -157,6 +158,7 @@ import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
 import { answerCutOff, answerText, boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
+import { keepLineEnds, lineEnds } from "@/components/line-ends"
 import { createInlineCompletionQueue, requestInlineCompletion } from "@/utils/inline-completion-request"
 import { notifyWorkspaceFileSaved } from "@/utils/workspace-file-saved"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
@@ -2413,14 +2415,18 @@ export function CodespaceWorkbench(props: {
       setDraftBases(path, state.base)
     },
     outdated: (path) => void file.load(path, { force: true }),
-    conflicted: (path, useDisk) =>
-      showToast({
+    conflicted: (path, useDisk) => {
+      const notice = showToast({
         title: "Workspace file changed",
-        // The way back to the other text, also after the next save: long enough to read and decide.
+        // The way back to the other text, also after the next save: long enough to read and decide. Signature shows one
+        // notice at a time, and only one that stays steps back, or a save that failed would be told that much later.
         duration: 30_000,
+        persistent: signature(),
         actions: [{ label: "Use the other version", onClick: useDisk }],
         description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
-      }),
+      })
+      if (signature()) setTimeout(() => dismissVxsToast(notice), 60_000)
+    },
     failed: (path, error) =>
       showToast({
         variant: "error",
@@ -2649,9 +2655,10 @@ export function CodespaceWorkbench(props: {
             },
       )
       const replacement = stripFences(text)
+      // The model answers with "\n"; the file keeps its own line ends.
       const next = selection?.text
-        ? `${current.slice(0, selection.startOffset)}${replacement}${current.slice(selection.endOffset)}`
-        : replacement
+        ? `${current.slice(0, selection.startOffset)}${keepLineEnds(current.slice(selection.startOffset, selection.endOffset), replacement, lineEnds(current).most)}${current.slice(selection.endOffset)}`
+        : keepLineEnds(current, replacement)
       if (next === current) {
         showToast({ title: "No changes", description: "Vector did not change the file." })
         return

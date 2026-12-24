@@ -36,6 +36,36 @@ html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] [da
   padding-block: 0;
 }
 
+/*
+ * A finished call is a row of 36 px here, and its result stands at the edge (SessionTools). The row still opens: its
+ * arrow comes in the margin for the pointer and the keyboard, and stays while the row is open.
+ */
+html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] [data-component="tool-trigger"] {
+  position: relative;
+  min-height: 36px;
+}
+
+html[data-shell="signature"]
+  [data-vxs-editor="agent"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  [data-component="tool-trigger"]
+  [data-slot="collapsible-arrow"] {
+  position: absolute;
+  right: -5px;
+  opacity: 0;
+}
+
+html[data-shell="signature"]
+  [data-vxs-editor="agent"]
+  [data-vxs-transcript]
+  .tool-collapsible
+  > [data-slot="collapsible-trigger"]:is(:hover, :focus-visible, [aria-expanded="true"])
+  [data-component="tool-trigger"]
+  [data-slot="collapsible-arrow"] {
+  opacity: 1;
+}
+
 /* The hint wraps in the narrow message box, which grows with it. */
 html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-composer="box"] [data-slot="scroll"] {
   display: grid;
