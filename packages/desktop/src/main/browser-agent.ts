@@ -362,6 +362,7 @@ const CONSOLE_KEPT = 200
 /** How long one read of the logs may mask the console's lines, and as long the requests, but for the newest few. */
 const READ_MS = 50
 const READ_LEAST = 8
+const NOT_READ = "…"
 const CONSOLE_REPORTED = 30
 // The wait helpers run in their own JavaScript world, which shares the page's DOM but not its globals, so a page
 // cannot stop them by replacing setTimeout, MutationObserver or Promise.
@@ -2391,7 +2392,7 @@ function agentRequests() {
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
  * use, so an open drawer never keeps an idle browser alive. The texts are masked and cut for it, apart from the agent's
- * own reports. Those that one read has no time for are left out of it, and the next one has them.
+ * own reports. Of a row that one read has no time for it gives a "…", and the next one has its text.
  */
 export function readBrowserAgentLogs(contextId: string, tabId?: string): BrowserAgentLogs {
   const id = contextId.trim()
@@ -2406,7 +2407,7 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
     console: shownTexts(tab.consoleLogs).map(({ entry, texts }) => ({
       id: logId(entry),
       level: entry.level,
-      message: texts.message ?? "",
+      message: texts.message ?? NOT_READ,
       ...(texts.location === undefined ? {} : { location: texts.location }),
     })),
     // The log holds requests as they ended: a page's document can end after the files it loads, and the old page's
@@ -2420,8 +2421,8 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
       .map(({ request, texts, facts }) => ({
         ...request,
         id: logId(request),
-        method: texts.method ?? "",
-        url: texts.url ?? "",
+        method: texts.method ?? NOT_READ,
+        url: texts.url ?? NOT_READ,
         at: new Date(facts.started).toISOString(),
         durationMs: facts.ended - facts.started,
         ...(texts.error === undefined ? {} : { error: texts.error }),
@@ -2447,9 +2448,9 @@ function shownTexts<Entry extends object>(entries: readonly Entry[]) {
     if (!texts || "shown" in texts || (index >= READ_LEAST && performance.now() > until)) return
     logTexts.set(entry, { shown: eachText(texts.raw, redactPageLog) })
   })
-  return entries.flatMap((entry) => {
+  return entries.map((entry): { entry: Entry; texts: LogTexts } => {
     const texts = logTexts.get(entry)
-    return texts && "shown" in texts ? [{ entry, texts: texts.shown }] : []
+    return { entry, texts: texts && "shown" in texts ? texts.shown : {} }
   })
 }
 

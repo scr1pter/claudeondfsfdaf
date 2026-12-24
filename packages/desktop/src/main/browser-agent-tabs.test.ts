@@ -1696,12 +1696,13 @@ describe("the request log", () => {
     const read = () => agent.readBrowserAgentLogs("ses_loop").console
     const first = { rows: [] as ReturnType<typeof read> }
     expect(spent(() => (first.rows = read()))).toBeLessThan(500)
-    expect(first.rows.length).toBeLessThan(200)
+    expect(first.rows).toHaveLength(200)
     expect(first.rows.at(-1)!.message).toBe("last token=[REDACTED]")
+    expect(first.rows[0]!.message).toBe("…")
     // Each read goes on where the one before it stopped, and a line keeps its id.
     const all = Array.from({ length: 200 }, read).at(-1)!
-    expect(all).toHaveLength(200)
-    expect(all.slice(-first.rows.length)).toEqual(first.rows)
+    expect(all.map((entry) => entry.id)).toEqual(first.rows.map((entry) => entry.id))
+    expect(all.filter((entry) => entry.message === "…")).toEqual([])
     expect(JSON.stringify(all)).not.toContain("leaked")
     await run({ contextId: "ses_loop", command: "closeBrowser" })
   })
