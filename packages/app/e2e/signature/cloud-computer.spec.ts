@@ -4,7 +4,6 @@
 // Run: bunx playwright test e2e/signature/cloud-computer.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
-import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, {
   CLOUD_ID,
@@ -19,7 +18,7 @@ import scenario, {
 } from "../tools/signature-scenarios/cloud"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
-import { answerRetention, type Retention } from "./retention"
+import { answerRetention, BOX, BOX_CHAT, openBox, type Retention } from "./retention"
 
 type Seed = {
   on?: boolean
@@ -592,7 +591,7 @@ test("with the redesign off, today's bar and window are as they were", async ({ 
 
 // Zero data retention: what a person types on the cloud computer leaves this one, so it can be watched and not driven.
 const ONLY_WATCH = "Zero data retention is on, so you can only watch."
-const UNREAD = "Vector could not read zero data retention, so you can only watch for now."
+const UNREAD = "Vector could not read zero data retention, so you can only watch."
 /** The engine reloads its settings, as it does when another window changes them. */
 const RELOADED = {
   directory: projects[0]!.directory,
@@ -726,7 +725,7 @@ test("a view that can type, kept while the pane was hidden, waits for the answer
 })
 
 test("a chat that began under zero data retention keeps its run to watch", async ({ page }) => {
-  const metadata = { [ZDR_STICKY_METADATA]: true }
+  const metadata = { [CLOUD_ID]: { [ZDR_STICKY_METADATA]: true } }
   await open(page, { metadata }, { retention: () => ({ enabled: false, web: false }) })
   await button(page, "Take over").click()
   await expect(bar(page)).toContainText(ONLY_WATCH)
@@ -834,63 +833,117 @@ test("with the redesign off, a run already in control opens to watch", async ({ 
   await expect(today.getByRole("button", { name: "Give back" })).toBeVisible()
 })
 
+const boxLinks = () => ({ [LINKS_KEY]: links([RUN], Date.now(), { server: BOX, session: BOX_CHAT.id }) })
+const OFF = { enabled: false, web: false }
+const OTHER_CHAT = "ses_packaging"
+
 for (const shown of ["its own chat", "another server's chat"])
   test(`a run keeps to its own server's zero data retention, seen from ${shown}`, async ({ page }) => {
-    const box = "http://127.0.0.1:4977"
-    const setup = scenario({ linked: [] })
-    const created = Date.now() - 600_000
-    const chat = {
-      id: "ses_box",
-      slug: "ses_box",
-      projectID: "proj_box",
-      directory: "/srv/packaging",
-      title: "Sign the nightly build",
-      version: "dev",
-      time: { created, updated: created },
-    }
-    const answers: Record<string, unknown> = {
-      "/global/health": { healthy: true, version: "2.0.0" },
-      "/session": [chat],
-      "/session/ses_box": chat,
-      "/session/status": {},
-      "/provider": { all: [], connected: [], default: {} },
-      "/global/config": {},
-      "/config": {},
-      "/provider/auth": {},
-      "/mcp": {},
-    }
-    const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: Record<string, unknown> }
-    await page.setViewportSize({ width: 1520, height: 900 })
-    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-    await seedSignature(page, {
-      on: true,
-      storage: {
-        ...setup.storage,
-        "vector.global.dat:server": JSON.stringify({
-          ...saved,
-          list: [box],
-          projects: { ...saved.projects, [box]: [{ worktree: chat.directory, expanded: true }] },
-        }),
-        [LINKS_KEY]: links([RUN], Date.now(), { server: box, session: chat.id }),
-      },
+    await openBox(page, scenario({ linked: [] }), {
+      at: shown === "its own chat" ? "box" : "here",
+      storage: boxLinks(),
+      box: () => ({ enabled: true, web: false }),
     })
-    // This computer's server has no zero data retention; the chat's own has it on.
-    await page.route(`${box}/**`, (route) => {
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
-      const path = new URL(route.request().url()).pathname
-      if (path === "/global/event")
-        return route.fulfill({
-          headers: { ...headers, "content-type": "text/event-stream" },
-          body: `retry: 60000\n\ndata: ${JSON.stringify({ payload: { id: "evt", type: "server.connected", properties: {} } })}\n\n`,
-        })
-      if (path === "/experimental/capabilities") return route.fulfill({ headers, json: { zeroDataRetention: true } })
-      return route.fulfill({ headers, json: answers[path] ?? [] })
-    })
-    await answerRetention(page, () => ({ enabled: true, web: false }))
-    // An address of its own does not change which server is selected.
-    await page.goto(shown === "its own chat" ? `/server/${base64Encode(box)}/session/${chat.id}` : setup.paths.session)
-    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
     await button(page, "Take over").click()
     await expect(bar(page)).toContainText(ONLY_WATCH)
     expect(await calls(page, "takeover")).toEqual([])
   })
+
+test("a run's chat on another server that could not be read is asked for until it can be", async ({ page }) => {
+  const engine = { fails: true, asked: 0 }
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    storage: boxLinks(),
+    box: () => OFF,
+    chat: (route) => {
+      engine.asked++
+      return engine.fails ? route.abort() : undefined
+    },
+  })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD)
+  // The first retry fails too, and nothing tells the page that the server is well again.
+  await expect.poll(() => engine.asked, { timeout: 15_000 }).toBeGreaterThan(3)
+  await expect(button(page, "Take over")).toHaveAttribute("title", UNREAD)
+  engine.fails = false
+  await expect(button(page, "Take over")).not.toHaveAttribute("title", UNREAD, { timeout: 10_000 })
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "takeover")).toHaveLength(1)
+})
+
+test("Take over waits for a run's chat that is still being read", async ({ page }) => {
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    storage: boxLinks(),
+    box: () => OFF,
+    chat: async (route) => {
+      await new Promise((done) => setTimeout(done, 2_500))
+      await route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: BOX_CHAT })
+    },
+  })
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "takeover")).toHaveLength(1)
+  await expect(bar(page)).not.toContainText(UNREAD)
+})
+
+test("a run whose chat is gone from its server can be watched, and nothing keeps asking", async ({ page }) => {
+  const engine = { asked: 0 }
+  await openBox(page, scenario({ linked: [] }), {
+    at: "here",
+    storage: boxLinks(),
+    box: () => OFF,
+    chat: (route) => {
+      engine.asked++
+      const json = { _tag: "SessionNotFoundError", sessionID: BOX_CHAT.id, message: "Session not found" }
+      return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, json })
+    },
+  })
+  await expect(button(page, "Take over")).toHaveAttribute("title", UNREAD, { timeout: 10_000 })
+  const asked = engine.asked
+  await page.waitForTimeout(7_000)
+  expect(engine.asked).toBe(asked)
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD)
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("a run of a server that was taken out of the app is refused at once", async ({ page }) => {
+  const storage = { [LINKS_KEY]: links([RUN], Date.now(), { server: "http://127.0.0.1:4988", session: "ses_gone" }) }
+  await open(page, { linked: [] }, { storage, retention: () => OFF })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD, { timeout: 2_000 })
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("after a reload of the page, a window that can type still closes under zero data retention", async ({ page }) => {
+  const retention = { ...OFF }
+  const events: object[] = []
+  await open(page, { runs: [{ id: RUN, state: "takeover" }] }, { on: false, events, retention: () => retention })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await today.getByRole("button", { name: "Open control" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "control" }])
+  await page.reload()
+  await expect(today.getByRole("button", { name: "Open control" })).toBeVisible()
+  // The desktop's window is still there, as the fake's was before the reload.
+  await cloud(page, (fake, run) => void fake.driving.push(run), RUN)
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  await expect(page.getByText(ONLY_WATCH).first()).toBeVisible()
+})
+
+test("a run without a known chat keeps to the one its window was opened from", async ({ page }) => {
+  const metadata = { [OTHER_CHAT]: { [ZDR_STICKY_METADATA]: true } }
+  await open(page, { linked: [], metadata }, { on: false, retention: () => OFF })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await today.getByRole("button", { name: "Take over" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "control" }])
+  // Another chat, which began under zero data retention.
+  await page.evaluate((id) => {
+    history.pushState({}, "", location.pathname.replace(/[^/]+$/, id))
+    dispatchEvent(new PopStateEvent("popstate"))
+  }, OTHER_CHAT)
+  await expect(today).toContainText(ONLY_WATCH)
+  await page.waitForTimeout(1_000)
+  expect(await calls(page, "end-control")).toEqual([])
+})

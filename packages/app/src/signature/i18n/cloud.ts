@@ -17,7 +17,7 @@ export const cloud = {
   "vxs.cloud.release": "Give back",
   "vxs.cloud.release.tip": "Let Vector continue on the cloud computer",
   "vxs.cloud.zdr": "Zero data retention is on, so you can only watch.",
-  "vxs.cloud.zdr.unread": "Vector could not read zero data retention, so you can only watch for now.",
+  "vxs.cloud.zdr.unread": "Vector could not read zero data retention, so you can only watch.",
   "vxs.cloud.files": "Files",
   "vxs.cloud.files.tip": "Download the cloud computer’s files",
   "vxs.cloud.stop": "Stop",

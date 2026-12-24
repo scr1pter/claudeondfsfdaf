@@ -66,7 +66,8 @@ export function openLiveViewWindow(input: LiveViewTarget, parent?: BrowserWindow
 export function endLiveViewControl(run: unknown) {
   const window = typeof run === "string" ? windows.get(run) : undefined
   if (!window || window.isDestroyed() || !driving.has(window)) return false
-  window.close()
+  // Its page cannot hold this up, as it could a `close()`.
+  window.destroy()
   return true
 }
 

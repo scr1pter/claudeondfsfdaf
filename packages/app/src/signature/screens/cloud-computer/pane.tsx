@@ -110,6 +110,8 @@ function Pane(props: { pane: HostedPanePlatform }) {
   // A view that can type is asked for only when zero data retention allows it, and gives way to watching when it no
   // longer does.
   const mode = createMemo(() => {
+    // A pane that comes back has not read the run yet, which says nothing about it.
+    if (!session() && !gone() && !barred()) return "asking" as const
     if (!can()?.control) return can()?.watch ? ("view" as const) : undefined
     if (asking()) return "asking" as const
     return held() ? ("view" as const) : ("control" as const)

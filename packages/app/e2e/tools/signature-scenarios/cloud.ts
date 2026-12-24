@@ -47,8 +47,8 @@ export type CloudOptions = ScenarioOptions & {
   account?: "signed-out" | "ended"
   /** Kept disks of an ended plan. */
   kept?: Record<string, unknown>
-  /** What the chat's session carries. */
-  metadata?: Record<string, unknown>
+  /** What a session carries, by its id. */
+  metadata?: Record<string, Record<string, unknown>>
 }
 
 /** What a test reads and drives in the page. */
@@ -58,6 +58,8 @@ export type FakeCloud = {
   refuse: Record<string, Failure>
   /** The view of a run, as the desktop has it. */
   views: Record<string, { mode: string; phase: string; visible: boolean; bounds: DOMRectReadOnly }>
+  /** The runs whose own window is open and can type. A reload of the page leaves them open. */
+  driving: string[]
   /** How the next views come up: "live", or a phase they fail with. */
   next: string
   phase(id: string, phase: string, extra?: Record<string, unknown>): void
@@ -92,6 +94,7 @@ function fakeHosted(options: Install) {
     runs: options.runs,
     refuse: options.refuse,
     views: {},
+    driving: [],
     next: "live",
     phase(id, phase, extra) {
       const view = cloud.views[id]
@@ -204,10 +207,13 @@ function fakeHosted(options: Install) {
     },
     liveView: async (input: { id: string; mode: string }) => {
       cloud.calls.push({ kind: "window", ...input })
+      cloud.driving = cloud.driving.filter((run) => run !== input.id).concat(input.mode === "control" ? [input.id] : [])
       return { ok: true }
     },
     endControl: async (id: string) => {
+      if (!cloud.driving.includes(id)) return false
       cloud.calls.push({ kind: "end-control", id })
+      cloud.driving = cloud.driving.filter((run) => run !== id)
       return true
     },
     files: async (input: { id: string }) => {
@@ -310,10 +316,10 @@ export const links = (runs: string[], now: number, input: { server?: string; ses
 
 export default function scenario(options: CloudOptions = {}): Scenario {
   const inner = sidebarScenario({ ...options, panels: true, open: "sim" })
-  const rename = <T extends { id: string }>(row: T) =>
-    row.id === CLOUD_ID
-      ? { ...row, title: CLOUD_TITLE, ...(options.metadata ? { metadata: options.metadata } : {}) }
-      : row
+  const rename = <T extends { id: string }>(row: T) => {
+    const metadata = options.metadata?.[row.id]
+    return { ...row, ...(row.id === CLOUD_ID ? { title: CLOUD_TITLE } : {}), ...(metadata ? { metadata } : {}) }
+  }
   const sessions = inner.mock.sessions.map(rename)
   const messages = inner.mock.pageMessages
   type Item = { info: { role?: string }; parts: { type: string; text?: string }[] }

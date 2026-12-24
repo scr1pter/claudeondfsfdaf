@@ -86,6 +86,7 @@ class FakeWindow extends EventEmitter {
   readonly webContents: FakeContents
   sent: unknown[][] = []
   destroyed = false
+  held = false
   constructor(options: { webPreferences?: WebPreferences } = {}) {
     super()
     this.webContents = Object.assign(new FakeContents(sessionOf(options.webPreferences)), {
@@ -116,7 +117,12 @@ class FakeWindow extends EventEmitter {
     return false
   }
   focus() {}
+  /** A page can hold this up, with a `beforeunload` of its own. */
   close() {
+    if (this.held) return
+    this.destroy()
+  }
+  destroy() {
     this.destroyed = true
     this.emit("closed")
   }
@@ -257,6 +263,8 @@ test("ending control closes the run's window only while it can type", () => {
   openLiveViewWindow({ ...TARGET, mode: "control" })
   for (const other of [`hs_${"b".repeat(26)}`, undefined, { id: RUN }]) expect(endLiveViewControl(other)).toBe(false)
   expect(windows[0]!.destroyed).toBe(false)
+  // Whatever the page in it wants.
+  windows[0]!.held = true
   expect(endLiveViewControl(RUN)).toBe(true)
   expect(windows[0]!.destroyed).toBe(true)
   expect(endLiveViewControl(RUN)).toBe(false)
