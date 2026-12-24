@@ -227,6 +227,8 @@ export function restoreMainWindows() {
   // the engine wait, then startup's restore) must not open a second set.
   const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed() && windowIDs.has(win))
   if (open.length) return open
+  // Vector started again, or its tray pressed, while it quits: a window would open only to vanish.
+  if (leaving.now) return []
   const ids = registry.persisted()
   return (ids.length ? ids : [randomUUID()]).map((id) => createMainWindow(id))
 }
