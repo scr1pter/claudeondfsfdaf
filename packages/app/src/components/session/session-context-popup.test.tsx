@@ -208,6 +208,15 @@ describe("the context card", () => {
     expect(view.row("Rules files").textContent).toBe("Rules files3")
   })
 
+  test("a name written from right to left keeps to itself, so the count beside it stays readable", () => {
+    const items = ["\u05e9\u05dc\u05d5\u05dd", "\u202egnp.exe"].map((name) => ({ name, tokens: 100, tools: 6 }))
+    const view = render({ info: { ...info, groups: [{ key: "mcp", tokens: 200, tools: 12, items }] } })
+    const names = [...view.host.querySelectorAll('ul[aria-label="MCP tools"] .vector-context-card-name')]
+    expect(
+      names.map((name) => [name.querySelector("bdi")?.textContent, name.querySelector("small")?.textContent]),
+    ).toEqual(items.map((item) => [item.name, "6 tools"]))
+  })
+
   test("a server is turned off in its row, and turning it off can be undone", () => {
     const view = render()
     view.row("MCP tools").click()

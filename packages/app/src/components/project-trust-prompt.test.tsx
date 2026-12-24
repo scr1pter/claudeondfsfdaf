@@ -55,6 +55,8 @@ beforeAll(async () => {
   mock.module("@vectordevai/ui/context", () => helper)
   const none = () => null
   mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  // Only the new design draws it, and it reaches the registries that need Vite.
+  mock.module("@/signature/screens/onboarding/trust-question", () => ({ TrustQuestion: none }))
   mock.module("@/context/sdk", () => ({ useSDK: () => contexts.sdk }))
   mock.module("@/context/server-sync", () => ({ useServerSync: () => () => ({ data: { project: [] } }) }))
   mock.module("@/context/global", () => ({ useGlobal: () => ({}) }))
@@ -79,6 +81,7 @@ beforeAll(async () => {
     DialogV2: none,
   }))
   mock.module("@vectordevai/ui/v2/menu-v2", () => ({ MenuV2: { Item: none } }))
+  mock.module("@/signature/screens/onboarding/trust-question", () => ({ TrustQuestion: none }))
   ProjectTrustPrompt = (await import("./project-trust-prompt")).ProjectTrustPrompt
   ProjectTrustProvider = (await import("@/context/project-trust")).ProjectTrustProvider
 })

@@ -87,3 +87,11 @@ test("connect_cloud always asks and can never be approved for good", () => {
     expect(PermissionPolicy.canAlwaysApprove(permission, ["vectorscope.review"], ["vectorscope.review"])).toBe(true)
   }
 })
+
+test("reads the link a read question names", () => {
+  const link = { name: "notes.txt", target: ".env" }
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: { link } })).toEqual(link)
+  expect(PermissionPolicy.readLink({ permission: "bash", metadata: { link } })).toBeUndefined()
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: { link: { name: "notes.txt" } } })).toBeUndefined()
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: {} })).toBeUndefined()
+})

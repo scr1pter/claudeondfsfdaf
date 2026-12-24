@@ -267,6 +267,20 @@ describe("Plan.summary", () => {
     })
   })
 
+  test("an edited plan names the message it was written in, so a reader that starts there sees all of it", () => {
+    const edit = (id: string, base: string, version: string) =>
+      says(id, { op: "edit", base, plan: plan(version, [step("a")]) })
+    const edited = [...ready, calls("m3"), edit("m4", "v1", "v2"), edit("m5", "v2", "v3")]
+    const run = [...edited, approve("m6", "v3"), calls("m7", steps("v3", "a", "running"))]
+    for (const messages of [edited, run, [...run, says("m8", { op: "request" })]]) {
+      const view = fold(messages, true)
+      const pointer = Plan.summary(view)?.messageID
+      expect(pointer).toBe("m2")
+      const from = messages.findIndex((message) => message.info.id === pointer)
+      expect(fold(messages.slice(from), true)).toMatchObject({ state: view.state, plan: { version: "v3" } })
+    }
+  })
+
   test("drafting names the request, and no plan has none", () => {
     expect(Plan.summary(fold([request], true))).toMatchObject({ state: "drafting", messageID: "m1" })
     expect(Plan.summary(fold([]))).toBeUndefined()

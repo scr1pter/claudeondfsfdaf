@@ -595,7 +595,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const directory = e.name
     const key = directoryKey(directory)
     const event = e.details
-    const recent = Date.now() - bootedAt < 1500
+    const reconnected = event.type === "server.connected" && connected
+    const recent = !reconnected && Date.now() - bootedAt < 1500
     const wasArchived =
       (event.type === "session.updated" || event.type === "session.deleted") &&
       wasArchivedBefore(key, event.properties.info, event.type === "session.deleted")
@@ -616,7 +617,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         project: globalStore.project,
         refresh: () => {
           const booting = event.type === "server.connected" && bootstrap.isFetching
-          if (coveredByBootstrap({ connected, booting, bootedAt, now: Date.now() })) return
+          if (coveredByBootstrap({ connected: reconnected, booting, bootedAt, now: Date.now() })) return
           bootstrap.refetch()
         },
         setGlobalProject: setProjects,

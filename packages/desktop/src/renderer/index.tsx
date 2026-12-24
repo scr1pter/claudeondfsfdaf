@@ -27,7 +27,7 @@ import { t } from "./i18n"
 import { initializationData, initializationReady } from "./initialization"
 import { createStoreSync, readSurface, surfaceStorage } from "./surface"
 import { subscribeUpdater } from "./updater-state"
-import { resetZoom, setPinchZoomEnabled, webviewZoom, zoomIn, zoomOut } from "./webview-zoom"
+import { resetZoom, setPinchZoomEnabled, setWebviewZoom, webviewZoom, zoomIn, zoomOut } from "./webview-zoom"
 import { availableStartupServer, readyWslConnections } from "./wsl/connections"
 import { openPathApplication } from "../main/open-path"
 import { settingsFromWire } from "../main/computer-wire"
@@ -346,6 +346,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     parseMarkdown: (markdown: string) => window.api.parseMarkdownCommand(markdown),
 
     webviewZoom,
+    setWebviewZoom,
     // A second copy of the app is no main window and never sees through. Older preloads do not expose this API.
     windowMaterial: surface ? undefined : window.api.windowMaterial,
 

@@ -68,6 +68,9 @@ test("an app ask preserves composer focus and arms one explicit approval after 7
   await fixture.advanceTo(700)
   await expect(allow).toBeEnabled()
   await expect(always).toBeEnabled()
+  // The new design counts again when its dock moves, as it does when the message above joins the queue.
+  await page.clock.runFor(700)
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
   try {
     await allow.click()
     await expect.poll(() => fixture.replies.length).toBe(1)

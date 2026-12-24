@@ -1,3 +1,5 @@
+import { heldReason } from "@vectordevai/core/review/holdback"
+
 export type InlineCompletionContext = {
   path: string
   language: string
@@ -42,10 +44,15 @@ export function isCodespaceEditRequest(input: string) {
   )
 }
 
+/**
+ * What autocomplete sends of the open file. Nothing of a `.env`, a key or a credential file: typing in one asks for no
+ * request, and an agent reads them only after a question.
+ */
 export function boundInlineCompletionContext(
   input: InlineCompletionContext,
   limits: { prefix?: number; suffix?: number } = {},
 ) {
+  if (heldReason(input.path)) return
   const prefixLimit = limits.prefix ?? 12_000
   const suffixLimit = limits.suffix ?? 4_000
   return {

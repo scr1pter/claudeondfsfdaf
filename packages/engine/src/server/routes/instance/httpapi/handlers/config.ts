@@ -69,6 +69,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         ignored: status.ignored,
         settings: status.settings,
         revoked: status.revoked,
+        changed: status.changed,
         // The same rules that refuse an approval below: a guest's, and anyone's in a Vector everywhere job's checkout
         // (Config.approve), so they cannot drift apart.
         approvable:

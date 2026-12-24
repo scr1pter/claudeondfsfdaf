@@ -1432,14 +1432,14 @@ for (const item of [
       await app.editor.click()
       await page.keyboard.type(item.words)
     }
-    if (item.options.ask) await armed(page, commandAsk.patterns[0]!)
+    if ("ask" in item.options) await armed(page, commandAsk.patterns[0]!)
     await page
       .locator('[data-component="session-composer-region"]')
       .getByRole("button", { name: item.button })
       .first()
       .focus()
     await page.keyboard.press("Enter")
-    if (item.options.ask) app.answered("per_tool")
+    if ("ask" in item.options) app.answered("per_tool")
     await expect(app.editor).toBeFocused()
     await expect(app.editor).toHaveText(/\S/)
     await page.keyboard.press("Enter")

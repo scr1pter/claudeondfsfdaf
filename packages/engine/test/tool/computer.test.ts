@@ -29,6 +29,7 @@ import { Permission } from "@/permission"
 import { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { Instruction } from "@/session/instruction"
+import { MessageV2 } from "@/session/message-v2"
 import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { ComputerTool } from "@/tool/computer"
@@ -2804,6 +2805,22 @@ toolTests.instance("Stop at a check-in cancels the task before the next input", 
       })
       expect(bridge.commands()).not.toContain("act")
       expect(bridge.commands()).toContain("cancel")
+      // The desktop says "stopped", not "finished".
+      yield* computer.release(sessionID)
+      expect(bridge.calls().find((call) => call.body.command === "release")?.body).toMatchObject({ stopped: true })
+    }),
+  ),
+)
+
+toolTests.instance("a run that Vector finishes is given back without a word of a stop", () =>
+  toolCase(({ execute, sessionID, bridge }) =>
+    Effect.gen(function* () {
+      yield* execute({ action: "screenshot", app: "Notes" })
+      const computer = yield* ComputerSession.Service
+      yield* computer.release(sessionID)
+      const release = bridge.calls().find((call) => call.body.command === "release")?.body
+      expect(release).toBeDefined()
+      expect(release).not.toHaveProperty("stopped")
     }),
   ),
 )
@@ -2819,6 +2836,116 @@ toolTests.instance("a stop another conversation caused does not end this one's t
     }),
   ),
 )
+
+/** Another message of this conversation, a minute after the one before it. */
+const follow = (before: SessionV1.WithParts, text: string, extra: Partial<SessionV1.TextPart>): SessionV1.WithParts => {
+  const id = MessageID.ascending()
+  const sessionID = before.info.sessionID
+  return {
+    info: { ...before.info, id, time: { created: before.info.time.created + 60_000 } } as SessionV1.User,
+    parts: [{ id: PartID.ascending(), sessionID, messageID: id, type: "text", text, ...extra }],
+  }
+}
+
+const store = Effect.fn("test.storeMessage")(function* (message: SessionV1.WithParts) {
+  const sessions = yield* Session.Service
+  yield* sessions.updateMessage(message.info)
+  for (const part of message.parts) yield* sessions.updatePart(part)
+})
+
+for (const [name, later] of [
+  ["what a finished helper adds", (at) => follow(at, "A helper finished.", { synthetic: true })],
+  [
+    "a question asked again after a compaction",
+    (at) => follow(at, "Organize my notes", { metadata: { [MessageV2.REPLAY]: at.info.id } }),
+  ],
+] satisfies [string, (at: SessionV1.WithParts) => SessionV1.WithParts][])
+  for (const hidden of [false, true])
+    toolTests.instance(
+      `${name} is no new word from the person${hidden ? ", also where a summary hides theirs" : ""}`,
+      () =>
+        toolCase(({ execute, bridge, messages }) =>
+          Effect.gen(function* () {
+            const written = messages.at(-1)!
+            const added = later(written)
+            yield* store(written)
+            yield* store(added)
+            if (hidden) messages.pop()
+            messages.push(added)
+            yield* execute({ action: "screenshot", app: "Notes" })
+            expect(bridge.calls().find((call) => call.body.command === "acquire")?.body).toMatchObject({
+              asked: written.info.time.created,
+            })
+          }),
+        ),
+    )
+
+// Stop on a phone reaches only the engine, which marks the answer it cut off. Stop at a question leaves its own mark.
+for (const how of ["anywhere", "at a question of Vector Hands"] as const)
+  toolTests.instance(`a conversation stopped ${how} gets no computer until the person writes there again`, () =>
+    toolCase(({ execute, bridge, messages }) =>
+      Effect.gen(function* () {
+        const written = messages.at(-1)!
+        yield* store(written)
+        const next = follow(written, "", {})
+        const id = next.info.id
+        const sessionID = written.info.sessionID
+        const created = next.info.time.created
+        yield* store({
+          info: {
+            id,
+            sessionID,
+            role: "assistant",
+            parentID: written.info.id,
+            time: { created, completed: created },
+            ...(how === "anywhere" ? { error: new SessionV1.AbortedError({ message: "Aborted" }).toObject() } : {}),
+            mode: "build",
+            agent: "build",
+            path: { cwd: "/", root: "/" },
+            cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+            modelID: toolModel.id,
+            providerID: toolModel.providerID,
+          },
+          parts:
+            how === "anywhere"
+              ? []
+              : [
+                  {
+                    id: PartID.ascending(),
+                    sessionID,
+                    messageID: id,
+                    type: "tool",
+                    tool: "computer",
+                    callID: "call_stopped",
+                    state: {
+                      status: "completed",
+                      input: {},
+                      output: "The user stopped Vector Hands.",
+                      title: "",
+                      metadata: { code: "stopped", ended: true },
+                      time: { start: created, end: created },
+                    },
+                  },
+                ],
+        })
+        // A helper that finishes late wakes the conversation by itself.
+        yield* store(follow(next, "A helper finished.", { synthetic: true }))
+        const refused = yield* execute({ action: "screenshot", app: "Notes" })
+        expect(refused.metadata.code).toBe("stopped")
+        expect(refused.output).toContain("waits until they write here again")
+        expect(bridge.commands()).not.toContain("acquire")
+
+        const again = follow(follow(next, "", {}), "Go on", {})
+        yield* store(again)
+        const result = yield* execute({ action: "screenshot", app: "Notes" })
+        expect(result.metadata.code).toBeUndefined()
+        expect(bridge.calls().find((call) => call.body.command === "acquire")?.body).toMatchObject({
+          asked: again.info.time.created,
+        })
+      }),
+    ),
+  )
 
 toolTests.instance("a batch pauses at its action allowance and checks in before sending the remaining steps", () =>
   toolCase(({ desktop, execute, sessionID, bridge }) =>

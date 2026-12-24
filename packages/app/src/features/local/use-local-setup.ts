@@ -10,7 +10,6 @@ import type {
 import { createMemo, createSignal, onMount } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { webChoices } from "@/components/settings-v2/local-model"
-import { useServer } from "@/context/server"
 import { useLocalChange, type Loosening } from "./allow-dialog"
 import {
   CHECK_RESULT,
@@ -56,7 +55,6 @@ export function useLocalSetup(props: {
 }) {
   const reader = props.reader ?? useLocalStatus()
   const local = useLocalChange({ confirm: props.confirm })
-  const server = useServer()
   const client = (): VectorClient | undefined => reader.client()
   const status = () => reader.status()
   const [step, setStep] = createSignal(0)
@@ -284,7 +282,7 @@ export function useLocalSetup(props: {
         ),
       )
     }
-    const directory = server.projects.last() ?? server.projects.list()[0]?.worktree
+    const directory = reader.repository()
     const first = await read(directory)
     // A repository that is moved or on a drive that is gone fails with no refusal of the engine's own.
     const results =

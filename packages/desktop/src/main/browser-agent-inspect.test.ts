@@ -440,6 +440,27 @@ describe("picking an element in Preview", () => {
     expect(view.of("picked")[0]!.picked.text).not.toContain("ghp_")
   })
 
+  test("an address in what the page wrote goes without its sign-in, query and fragment", async () => {
+    const view = await preview()
+    const link = "https://ada:pw-private@files.test/a?sid=private&amp;X-Amz-Signature=private#private"
+    view.contents.answers.readPicked = {
+      ...READ,
+      title: `Open ${link}`,
+      attributes: [{ name: "aria-label", value: `Copy ${link} now` }],
+      text: `See ${link}, or wss://live.test/feed?key=private`,
+      styles: [{ name: "background-image", value: `image-set(url("${link}") 1x)` }],
+      html: `<p>${link}</p>`,
+    }
+    await view.inspect({ command: "pick" })
+    view.press("Enter")
+    await settle()
+    const text = view.of("picked")[0]!.picked.text
+    expect(text).not.toContain("private")
+    expect(text).toContain("Copy https://files.test/a now")
+    expect(text).toContain('image-set(url("https://files.test/a") 1x)')
+    expect(text).toContain("<p>https://files.test/a</p>")
+  })
+
   test("a password or card field is refused, and nothing of it is read", async () => {
     const view = await preview()
     view.contents.answers.pointAt = { label: "input#card", width: 200, height: 30, secret: true }
@@ -666,6 +687,20 @@ describe("the page's errors in Preview", () => {
     const one = await view.inspect({ command: "report", ids: [issues(view)[1]!.id] })
     expect(one.ok && PreviewReport.parse(one.text!)!.fields.map((item) => item.name)).toEqual(["Page", "Console error"])
     expect(await view.inspect({ command: "report", ids: ["issue_none"] })).toMatchObject({ ok: false })
+  })
+
+  test("name the addresses in an error without their query, and keep the place in the code", async () => {
+    const view = await preview()
+    logged(
+      view.contents,
+      "Blocked 'https://ada:pw-private@api.test/feed?session=private#private'\n    at load (http://localhost:3000/src/cart.js?t=private:10:5)",
+    )
+    await settle(300)
+    const all = await view.inspect({ command: "report", ids: issues(view).map((issue) => issue.id) })
+    if (!all.ok) throw new Error("no report")
+    expect(all.text).not.toContain("private")
+    expect(all.text).toContain("Blocked 'https://api.test/feed'")
+    expect(all.text).toContain("at load (http://localhost:3000/src/cart.js:10:5)")
   })
 
   test("clear by hand and when the page loads again, but keep the new page's own failed load", async () => {
