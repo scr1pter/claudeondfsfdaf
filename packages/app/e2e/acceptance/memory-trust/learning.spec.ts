@@ -5,6 +5,7 @@ import { answerTrustWhenAsked, writeFiles } from "../chat-more/support"
 import {
   composer,
   expect,
+  harness,
   newProject,
   newSession,
   openProject,
@@ -42,6 +43,13 @@ import {
 // correction with a model's help where Settings allows one, and what a model saves with the memory tool. The chip under
 // the reply shows each with Undo; Settings > Memory lists it, turns learning off as a whole, by kind and for a model's
 // help. The scripted model's helper reply is what a model learner would suggest.
+
+test.use({
+  allowedErrors: {
+    "it asks what became of an erased item": /400\b.*\/memory\/m\w+/,
+    "the test leaves a page that still lists its terminals": /Failed to list terminals TypeError: Failed to fetch/,
+  },
+})
 
 /** What a reply says Vector learned from its request, in either design. */
 const chip = (page: Page) => page.locator('[data-component="learned-chip"], [data-brain-session="chip"]')
@@ -294,6 +302,8 @@ test("under Vector Local the model learner runs on the listed server, and Off st
   page,
   model,
 }) => {
+  const server = harness().model
+  await engine("PATCH", "/local", { body: { endpoints: { add: [server] } } })
   await restartEngine({ env: { VECTOR_LOCAL: "1" } })
   try {
     await openSession(page, "learn-local")
@@ -309,6 +319,7 @@ test("under Vector Local the model learner runs on the listed server, and Off st
     expect(await learnerRequests(model)).toHaveLength(1)
   } finally {
     await restartEngine()
+    await engine("PATCH", "/local", { body: { endpoints: { remove: [server] } } })
   }
 })
 
