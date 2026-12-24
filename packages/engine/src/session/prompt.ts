@@ -2733,6 +2733,12 @@ const layer = Layer.effect(
         working: (yield* status.get(session.id)).type !== "idle",
       })
       if (refused) return yield* refusePlan(session.id, refused)
+      // The conversation's mode is what runs, and another window or an older app may have left it at Full access.
+      if (op.op === "approve" && op.mode === "manual" && (yield* Manual.mode(sessions, session)) === "full")
+        return yield* refusePlan(
+          session.id,
+          "This plan was approved to run in Manual, but the conversation is in Full access. Choose the mode again. Nothing was sent.",
+        )
       const text = PlanMessage.hidden(op, view)
       const name = PlanFile.named(view, messages)
       const runner = PlanMessage.plans(op) ? "plan" : yield* carrier(input.agent)
@@ -3315,6 +3321,8 @@ const layer = Layer.effect(
         const planner = lastUser.agent === "quick" && (yield* plans(live, msgs))
         const agentName = onBuild(lastUser) ? (planner ? "plan" : "build") : lastUser.agent
         const planning = yield* planningOf(live, agentName, msgs)
+        const above = planning === "helper" ? yield* rootSession(live) : undefined
+        const approved = above !== undefined && !PlanHold.waits(above.metadata) && !(yield* plans(above))
         const task = tasks.pop()
         // The request a root session's subagent launches count against (5.B.2): the message that opened it, or for a
         // Chat message a completion note made work, the request that launched that subagent.
@@ -3705,7 +3713,7 @@ const layer = Layer.effect(
             session: planning ? { ...session, permission: [] } : session,
             model,
             processor: handle,
-            ...(planning && !quick ? { planning } : {}),
+            ...(planning && !quick ? { planning, approved } : {}),
             ...(plan?.tool ? { plan: plan.tool } : {}),
             invokedAgents,
             messages: msgs,
