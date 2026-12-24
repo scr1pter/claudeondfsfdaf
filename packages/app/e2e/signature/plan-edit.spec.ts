@@ -34,7 +34,14 @@ async function open(page: Page, options: PlanOptions & { older?: () => number; n
   const setup = scenario(options)
   const queue: unknown[] = []
   const first = setup.mock.events?.() ?? []
-  setup.mock.events = () => (queue.length > 0 ? queue.splice(0) : first)
+  // Asked again only once the answer before was read to its end.
+  const state = { taken: 0, answered: false }
+  setup.mock.events = () => {
+    state.answered = state.taken > 0 && queue.length === 0
+    if (queue.length === 0) return first
+    state.taken += 1
+    return queue.splice(0)
+  }
   setup.mock.eventRetry = 150
   const older = options.older
   if (older) {
@@ -89,6 +96,8 @@ async function open(page: Page, options: PlanOptions & { older?: () => number; n
   }
   return {
     sent,
+    /** Whether the app has read every event given to it so far. */
+    delivered: () => queue.length === 0 && state.answered,
     works: (type: "busy" | "idle") => push("session.status", { status: { type } }),
     /** A message of the person's with a plan marker, from this window or another. */
     user: (id: string, op: unknown) =>
@@ -523,10 +532,11 @@ test("a message that arrives before the conversation is read takes no comment aw
   const newest = Promise.withResolvers<void>()
   const app = await open(page, { newest: newest.promise })
   app.user("msg_2000_user", undefined)
-  await expect(page.getByText("A note", { exact: true })).toBeVisible()
-  await expect(chips(page)).toContainText(NOTE)
+  // The conversation is drawn once it is read, so until then the note is only in the app's store.
+  await expect.poll(app.delivered).toBe(true)
   newest.resolve()
   await expect(dockApprove(page)).toBeVisible()
+  await expect(page.getByText("A note", { exact: true })).toBeVisible()
   await expect(chips(page)).toContainText("Plan · Step 3")
   await expect(chips(page)).toContainText(NOTE)
 })
