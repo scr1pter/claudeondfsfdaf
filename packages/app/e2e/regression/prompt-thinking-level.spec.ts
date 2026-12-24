@@ -90,6 +90,77 @@ test("keeps the V2 thinking level control available in the Agent composer", asyn
   await expect(control).toBeVisible()
 })
 
+test("a session whose messages had no effort stays on Default when another session chose one for the model", async ({
+  page,
+}) => {
+  const time = { created: 1700000000000, updated: 1700000000000 }
+  await mockVectorServer(page, {
+    directory,
+    project: { id: projectID, worktree: directory, vcs: "git", name: "prompt-thinking-level", time, sandboxes: [] },
+    provider: {
+      all: [
+        {
+          id: "anthropic",
+          name: "Anthropic",
+          models: {
+            first: {
+              id: "first",
+              name: "First Model",
+              limit: { context: 200_000 },
+              variants: { low: {}, medium: {}, high: {} },
+            },
+          },
+        },
+      ],
+      connected: ["anthropic"],
+      default: { anthropic: "first" },
+    },
+    sessions: [
+      { id: sessionID, slug: "kept-effort", projectID, directory, title: "Kept effort", version: "dev", time },
+    ],
+    pageMessages: () => ({
+      items: [
+        {
+          info: {
+            id: "msg_kept_effort",
+            role: "user",
+            sessionID,
+            agent: "build",
+            model: { providerID: "anthropic", modelID: "first" },
+            time: { created: 1700000000000 },
+          },
+          parts: [
+            {
+              id: "prt_kept_effort",
+              messageID: "msg_kept_effort",
+              sessionID,
+              type: "text",
+              text: "Sent on the default effort",
+            },
+          ],
+        },
+      ],
+    }),
+  })
+  // What another session chose for the model.
+  await page.addInitScript(() => {
+    localStorage.setItem("settings.v3", JSON.stringify({ general: { newLayoutDesigns: true } }))
+    localStorage.setItem(
+      "vector.global.dat:model",
+      JSON.stringify({ user: [], recent: [], variant: { "anthropic/first": "high" } }),
+    )
+  })
+
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await expect(page.getByText("Sent on the default effort").first()).toBeVisible()
+  const effort = page.locator('[data-action="prompt-model-variant"]').filter({ visible: true })
+  await expect(effort).toHaveText("Default")
+
+  // A new session has no choice of its own yet, so it starts on the effort used last.
+  await page.goto(`/${base64Encode(directory)}/session`)
+  await expect(effort).toHaveText("Extra")
+})
+
 async function pickHighest(slider: Locator, levels: Locator) {
   if (await levels.isVisible()) {
     await levels.getByRole("radio").last().click()

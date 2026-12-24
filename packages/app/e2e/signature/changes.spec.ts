@@ -239,6 +239,30 @@ test("flag on: Open diff on a file that is committed shows it in the last turn's
   await expect(page.locator('[data-slot="session-review-v2-file-row"]')).toHaveCount(1)
 })
 
+test("flag on: a file picked while Open diff reads the changes again stays open", async ({ page }) => {
+  await open(page, { on: true, committed: AI_REVIEW })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(row(page, "pull-requests.tsx")).toBeVisible()
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/vcs\/diff/, async (route) => {
+    await gate.promise
+    await route.fallback()
+  })
+  const asked = page.waitForRequest(/\/vcs\/diff/)
+  await openDiff(page).click()
+  await asked
+  await row(page, "pull-requests.tsx").click()
+  await page.locator('[data-slot="session-review-v2-snippet"]').click()
+  const answered = page.waitForResponse(/\/vcs\/diff/)
+  gate.resolve()
+  await answered
+  await expect(chip(page, "pull-requests.tsx")).toBeVisible()
+  // Long enough for the late read to have opened its own file.
+  await page.waitForTimeout(1_000)
+  await expect(chip(page, "pull-requests.tsx")).toBeVisible()
+  await expect(chip(page, "ai-review.ts")).toHaveCount(0)
+})
+
 test("flag on: Review gives an open Changes pane the focus", async ({ page }) => {
   await open(page, { on: true, two: true })
   await page.locator('[data-vxs-tool="changes"]').click()

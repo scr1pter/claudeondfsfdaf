@@ -457,8 +457,10 @@ describe("tool.terminal", () => {
         )
         const id = opened.metadata.id
         const first = yield* tool.execute({ action: "wait", id, pattern: "^ac$" }, context())
-        expect(first.output).toContain("red\nprogress 100%\nac")
-        expect(first.output).not.toContain("progress 10%")
+        // The first line names the command, which holds the words of the program itself.
+        const [, shown] = first.output.split("\n\n")
+        expect(shown).toContain("red\nprogress 100%\nac")
+        expect(shown).not.toContain("progress 10%")
         expect(first.output).not.toContain("\x1b")
         const next = yield* tool.execute(
           { action: "wait", id, pattern: "later", cursor: first.metadata.cursor },

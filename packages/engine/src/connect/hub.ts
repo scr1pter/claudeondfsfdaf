@@ -2344,7 +2344,7 @@ export async function scan(
     for (const name of names(relative)) {
       if (!relevant(name).some((pattern) => Wildcard.match(name, pattern))) continue
       const block = ConnectPolicy.readBlock(name, rules, review)
-      if (block) return block
+      if (block && !ConnectPolicy.leftUnread(block)) return block
     }
     return undefined
   }

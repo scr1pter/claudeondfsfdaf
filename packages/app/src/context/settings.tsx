@@ -377,7 +377,9 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
       )
       root.style.setProperty("--vector-ui-font-size", `${appearance.fontSize}px`)
       root.style.setProperty("--vector-ui-scale", `${uiScale}`)
-      root.style.setProperty("--vector-ui-computed-font-size", `${appearance.fontSize * uiScale}px`)
+      // The new design scales the whole window (signature/ui-scale.tsx): larger text on top of that would scale twice.
+      const fontScale = readSignature(store.shell) ? 1 : uiScale
+      root.style.setProperty("--vector-ui-computed-font-size", `${appearance.fontSize * fontScale}px`)
       root.style.setProperty("--vector-radius-control", appearance.roundedCorners ? "999px" : "12px")
       root.style.setProperty("--vector-radius-panel", appearance.roundedCorners ? "26px" : "12px")
       root.style.setProperty("--vector-radius-card", appearance.roundedCorners ? "18px" : "8px")

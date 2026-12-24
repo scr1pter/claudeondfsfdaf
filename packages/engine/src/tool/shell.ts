@@ -23,6 +23,8 @@ import { TaskClaims } from "@/task/claims"
 import { ShellJobs } from "@/task/shells"
 import type { TaskPromptOps } from "./task"
 import { FileLock } from "./file-lock"
+import { editPatterns } from "./external-directory"
+import { uncertain } from "./shell/uncertain"
 import { UNREAD } from "./shell/unread"
 
 import * as Truncate from "./truncate"
@@ -143,7 +145,7 @@ type Scan = {
   lasting?: boolean
   /** A command that prints files may read past the folder. */
   reaches?: boolean
-  /** The whole line, where "always" is saved and answered only by that (ShellPermission.ask). */
+  /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
   /** Vercel and Supabase CLI calls that act on a cloud account, by permission pattern. */
   cloud: Map<string, CloudCli.Request & { command: string }>
@@ -283,12 +285,6 @@ function lasting(root: Node, line: string, kind: ShellID.Kind, unread = false) {
     const name = node.text.split(/\s/)[0]
     return !/^[\w./:+-]+$/.test(name) || CHANGES.has(name.toLowerCase())
   })
-}
-
-// A line without the spaces and new lines around it. trim() also takes characters that a shell keeps in a word.
-function trimmed(text: string) {
-  const line = text.trim()
-  return /[^ \n]/.test(text.replace(line, "")) ? text : line
 }
 
 // The input that parts of a line get from each other or from a file. `joined`: there is some, so the parts belong
@@ -719,16 +715,18 @@ const VALUED = new Set(["-t", "--target-directory", "-m", "--mode", "-o", "--own
 
 type Write = { target: string; sources: string[]; folder: boolean }
 // The commands writes() reads.
-const WRITERS = new Set(["cp", "mv", "install", "ln", "tee", "sed", "dd"])
+const WRITERS = new Set(["cp", "mv", "install", "ln", "tee", "sed", "dd", "git"])
 
 // The files a bash command writes by name rather than through a redirect (section 8.2), best effort: the last operand of
-// cp, mv, install and ln, or the folder -t names, every file of tee and of sed -i, and dd's of=. Interpreters, git
-// apply and patch write files this does not see. PowerShell's and cmd's forms of these are psWrites and cmdWrites.
+// cp, mv, install and ln, or the folder -t names, every file of tee and of sed -i, dd's of=, and the file git's --output
+// names. Interpreters, git apply and patch write files this does not see. PowerShell's and cmd's forms of these are
+// psWrites and cmdWrites.
 function writes(cmd: string, words: readonly string[]): Write[] {
   const file = (target: string) => ({ target, sources: [], folder: false })
   if (cmd === "dd") return words.flatMap((word) => (word.startsWith("of=") ? [file(word.slice(3))] : []))
   if (cmd === "tee") return words.filter((word) => !word.startsWith("-")).map(file)
   if (cmd === "sed") return edited(words).map(file)
+  if (cmd === "git") return gitOutput(words).map(file)
   if (!["cp", "mv", "install", "ln"].includes(cmd)) return []
   // `install -d` only makes folders.
   if (cmd === "install" && words.some((word) => /^-[A-Za-z]*d/.test(word) || word === "--directory")) return []
@@ -740,6 +738,16 @@ function writes(cmd: string, words: readonly string[]): Write[] {
   if (folder) return [{ target: folder, sources: operands, folder: true }]
   if (operands.length < 2) return []
   return [{ target: operands[operands.length - 1], sources: operands.slice(0, -1), folder: false }]
+}
+
+// The file `git log`, `diff` or `show` writes what it prints to: `--output=a` or `--output a`, among the options.
+function gitOutput(words: readonly string[]) {
+  const end = words.indexOf("--")
+  return (end === -1 ? words : words.slice(0, end)).flatMap((word, index) => {
+    if (bashWord(word) === "--output") return words.slice(index + 1, index + 2)
+    if (word.startsWith("--output=")) return [word.slice("--output=".length)]
+    return bashWord(word).startsWith("--output=") ? [bashWord(word).slice("--output=".length)] : []
+  })
 }
 
 // The files `sed -i` edits in place: every operand but the script, which is the first one unless -e or -f gave it.
@@ -1148,11 +1156,26 @@ const assertOwnership = (ctx: Tool.Context, scans: readonly Scan[]) =>
     via: "shell",
   }) ?? Effect.void
 
+/**
+ * What a command's question says of it beside the command (PermissionPolicy.asked): the folder it runs in where that is
+ * not the conversation's own, and what an "always" for it is compared with.
+ */
+const described = (scan: Scan, cwd: string, directory: string) => {
+  const relative = path.relative(directory, cwd)
+  const outside = relative.split(path.sep)[0] === ".." || path.isAbsolute(relative)
+  return {
+    ...(relative ? { workdir: outside ? cwd : relative } : {}),
+    ...(scan.fed ? { fed: true } : {}),
+    ...(scan.exact === undefined ? {} : { exact: scan.exact }),
+  }
+}
+
 const ask = Effect.fn("ShellTool.ask")(function* (
   ctx: Tool.Context,
   scan: Scan,
   input: {
     readonly command: string
+    readonly cwd: string
     readonly afterScreen: Effect.Effect<boolean>
     readonly unread?: boolean
     readonly recalled?: boolean
@@ -1181,9 +1204,11 @@ const ask = Effect.fn("ShellTool.ask")(function* (
 
   // The same permission the edit tool asks for, so an agent that may not edit files cannot write one through a redirect.
   if (scan.writes.size > 0) {
+    const { worktree } = yield* InstanceState.context
+    const written = yield* Effect.forEach(scan.written, (file) => editPatterns(ctx, worktree, file))
     yield* ctx.ask({
       permission: "edit",
-      patterns: Array.from(scan.writes),
+      patterns: [...new Set([...scan.writes, ...written.flat()])],
       always: ["*"],
       metadata: {
         command: input.command,
@@ -1206,15 +1231,14 @@ const ask = Effect.fn("ShellTool.ask")(function* (
   // A command with no pattern of its own (a comment, `cd` alone) asks only in Manual, where every command does.
   const bare = scan.patterns.size === 0 && input.command.trim() !== "" && ctx.manual ? yield* ctx.manual() : false
   if (scan.patterns.size > 0 || afterScreen || bare) {
-    const patterns = bare ? [trimmed(input.command)] : Array.from(scan.patterns)
+    const patterns = bare ? [PermissionPolicy.trimmed(input.command)] : Array.from(scan.patterns)
     const answer = yield* ctx.ask({
       permission: ShellID.ToolID,
       patterns: afterScreen ? afterScreenPatterns(patterns, input.command) : patterns,
       always: afterScreen ? [] : Array.from(scan.always),
       metadata: {
         command: input.command,
-        ...(scan.fed ? { fed: true } : {}),
-        ...(scan.exact ? { exact: scan.exact } : {}),
+        ...described(scan, input.cwd, (yield* InstanceState.context).directory),
         ...(afterScreen ? { reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON } : {}),
       },
     })
@@ -2020,20 +2044,33 @@ export const ShellPermission = Effect.gen(function* () {
           yield* checkComputer
           const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
-          if (input.unread) unread(scan, input.command)
-          const line = trimmed(input.command)
-          // `cd` to the folder the line starts in changes nothing.
-          const rest = line.replace(/^cd (\.|\/[\w./-]*) *(?:&&|;) */, (all, to: string) =>
-            path.resolve(input.cwd, to) === path.resolve(input.cwd) ? "" : all,
-          )
-          const folder = path.relative(instance.directory, input.cwd)
+          const line = PermissionPolicy.trimmed(input.command)
           const kind = ShellID.toKind(Shell.name(input.shell))
-          // The question then shows the whole line, with the folder it runs in where that is another one.
-          if (scan.reaches || input.unread || folder || !plain(rest, kind)) {
-            scan.exact = `${input.unread ? UNREAD : ""}${line}${folder ? ` (in ${folder})` : ""}`
+          // `cd` to the folder the line starts in changes nothing.
+          const words = plain(
+            line.replace(/^cd (\.|\/[\w./-]*) *(?:&&|;) */, (all, to: string) =>
+              path.resolve(input.cwd, to) === path.resolve(input.cwd) ? "" : all,
+            ),
+            kind,
+          )
+          // Manual promises a question before every command, so there the person's own settings, too, allow a line that
+          // may run one the scan does not see only by a rule written for it. This is about what asks. Whether a saved
+          // "always" counts is decided below, the same in every mode.
+          const guessed =
+            !words && !ps && kind !== "cmd" && uncertain(tree.rootNode) && ctx.manual ? yield* ctx.manual() : false
+          if (input.unread || guessed) unread(scan, input.command)
+          if (scan.reaches || input.unread || !words) scan.exact = `${input.unread ? UNREAD : ""}${line}`
+          // An "always" for the whole line is saved with the text its question shows, so with the folder it runs in.
+          const [shown] = PermissionPolicy.asked({
+            permission: ShellID.ToolID,
+            patterns: [],
+            metadata: { command: line, ...described(scan, input.cwd, instance.directory) },
+          })
+          // A terminal that only opens has no line.
+          if (shown && (scan.exact !== undefined || path.relative(instance.directory, input.cwd))) {
             scan.always.clear()
             // The mark of what the scan could not read is the scan's own, so a comment that starts with it is not saved.
-            if (!scan.fed && (input.unread || !scan.exact.startsWith(UNREAD.trim()))) asWritten(scan, scan.exact)
+            if (!scan.fed && (input.unread || !shown.startsWith(UNREAD.trim()))) asWritten(scan, shown)
           }
           if (input.changed) {
             scan.fed = true
@@ -2062,7 +2099,11 @@ export const ShellPermission = Effect.gen(function* () {
                 permission: ShellID.ToolID,
                 patterns: afterScreenPatterns(Array.from(scan.patterns), input.command),
                 always: [],
-                metadata: { command: input.command, reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON },
+                metadata: {
+                  command: input.command,
+                  ...described(scan, input.cwd, instance.directory),
+                  reason: PermissionPolicy.AFTER_SCREEN_COMMAND_REASON,
+                },
               })
               if (answer !== "once")
                 return yield* Effect.die(

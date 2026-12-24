@@ -34,6 +34,14 @@ describe("run permission shared", () => {
     })
   })
 
+  test("a read of a link names the file it leads to", () => {
+    expect(
+      permissionInfo(
+        req({ patterns: ["notes.txt", ".env"], metadata: { link: { name: "notes.txt", target: ".env" } } }),
+      ),
+    ).toMatchObject({ title: "Read notes.txt", lines: ["Path: notes.txt", "notes.txt is a link to .env"] })
+  })
+
   test("shows the Connect write description and patch before an explicit one-time reply", () => {
     const diff = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-before\n+after\n"
     const request = req({

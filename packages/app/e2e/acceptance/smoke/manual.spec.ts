@@ -3,9 +3,8 @@ import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { seedSignature } from "../../signature/flag"
-import { readPermission } from "../../utils/app"
 import { busySessions } from "../chat-core/support"
-import { expect, newProject, newSession, openProject, pickMode, test } from "../helpers"
+import { expect, harness, newProject, newSession, openProject, pickMode, questionTakesAnswer, test } from "../helpers"
 
 // Manual, the mode a new conversation starts in, asks before every change to a file and every command. The real message
 // box against the real engine with its default rules, in both designs.
@@ -14,7 +13,7 @@ import { expect, newProject, newSession, openProject, pickMode, test } from "../
 const question = (page: Page) =>
   page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
 async function answer(page: Page, name: "Allow once" | "Allow always" | "Deny") {
-  await readPermission(page)
+  await questionTakesAnswer(page)
   await question(page).getByRole("button", { name, exact: true }).click()
 }
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
@@ -41,6 +40,13 @@ async function replied(page: Page, project: string, text: string) {
   await expect(page.getByText(text).filter({ visible: true }).first()).toBeVisible()
   await expect.poll(() => busySessions(project)).toEqual([])
 }
+
+const post = (route: string, body: unknown) =>
+  fetch(`${harness().engine}${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
 
 const command = (line: string) => ({ name: "bash", input: { command: line, description: `Run ${line}` } })
 
@@ -149,5 +155,69 @@ for (const on of [false, true])
       await expect(question(page)).toContainText("touch again.txt")
       await answer(page, "Allow once")
       await replied(page, project, "Asked again.")
+    })
+
+    test("the box says Manual once the engine asks, and not while it has yet to take the choice", async ({
+      page,
+      model,
+    }) => {
+      const project = await newProject(name("slow"))
+      await model.queue(
+        { tools: [command("sleep 3; touch before.txt")] },
+        { tools: [command("touch started.txt; sleep 5; touch meanwhile.txt")] },
+        { tools: [command("touch after.txt")] },
+        { text: "All are there." },
+      )
+      await start(page, project, on)
+      await pickMode(page, "Full access")
+      await send(page, "Make three files")
+      await expect(page).toHaveURL(/\/session\/ses_/)
+      const taken = Promise.withResolvers<void>()
+      await page.route(/\/session\/[^/]+\/mode/, async (route) => {
+        await taken.promise
+        await route.continue()
+      })
+      await expect.poll(() => busySessions(project)).toHaveLength(1)
+      await pickMode(page, "Manual", "Full access")
+      // The second command starts without a question too, as the engine has not taken Manual yet.
+      await expect.poll(() => existsSync(path.join(project, "started.txt"))).toBe(true)
+      await expect(mode(page)).toContainText("Full access")
+      taken.resolve()
+      await expect(mode(page)).toContainText("Manual")
+      await expect(question(page)).toContainText("touch after.txt")
+      expect(existsSync(path.join(project, "after.txt"))).toBe(false)
+      await answer(page, "Allow once")
+      await replied(page, project, "All are there.")
+    })
+
+    test("work started elsewhere runs without questions: the box says so, and Manual makes it ask", async ({
+      page,
+      model,
+    }) => {
+      const project = await newProject(name("elsewhere"))
+      await model.queue(
+        { tools: [command("sleep 8; touch first.txt")] },
+        { tools: [command("cd . && touch second.txt")] },
+        { text: "Both are there." },
+      )
+      await start(page, project, on)
+      // As an automation, a paired phone or `vector run` does: no message box told the engine a mode.
+      const made = await post(`/session?directory=${encodeURIComponent(project)}`, { title: "Made elsewhere" })
+      const { id } = (await made.json()) as { id: string }
+      await post(`/session/${id}/prompt_async`, {
+        agent: "build",
+        model: { providerID: "scripted", modelID: "test-model" },
+        parts: [{ type: "text", text: "Make two files" }],
+      })
+      await page.goto(`/${Buffer.from(project).toString("base64url")}/session/${id}`)
+      await expect(mode(page)).toContainText("Full access")
+      await pickMode(page, "Manual")
+      expect(existsSync(path.join(project, "first.txt"))).toBe(false)
+      await expect(question(page)).toContainText("cd . && touch second.txt")
+      expect(existsSync(path.join(project, "first.txt"))).toBe(true)
+      expect(existsSync(path.join(project, "second.txt"))).toBe(false)
+      await answer(page, "Allow once")
+      await replied(page, project, "Both are there.")
+      await expect(mode(page)).toContainText("Manual")
     })
   })

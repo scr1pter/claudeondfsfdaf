@@ -48,10 +48,12 @@ function GenericPermissionDock(props: PermissionDockProps) {
     if (value === key) return ""
     return value
   }
+  const link = () => PermissionPolicy.readLink(props.request)
   const cloudScope = () => cloudPermissionScope(props.request)
   const statements = () => permissionStatements(props.request)
   const terminalScope = () => terminalPermissionScope(props.request)
   const unsandboxed = () => unsandboxedPermissionScope(props.request)
+  const command = () => props.request.permission === "bash"
   const terminalAction = (scope: NonNullable<ReturnType<typeof terminalPermissionScope>>) => {
     if (scope.action === "signal" && scope.signal)
       return language.t(`session.permission.terminal.signal.${scope.signal}`)
@@ -142,6 +144,15 @@ function GenericPermissionDock(props: PermissionDockProps) {
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-hint">{toolDescription()}</div>
         </div>
+      </Show>
+
+      <Show when={link()}>
+        {(link) => (
+          <div data-slot="permission-row">
+            <span data-slot="permission-spacer" aria-hidden="true" />
+            <div data-slot="permission-hint">{language.t("session.permission.read.link", link())}</div>
+          </div>
+        )}
       </Show>
 
       <Show when={connectConsentDetails(props.request)}>
@@ -315,11 +326,26 @@ function GenericPermissionDock(props: PermissionDockProps) {
         )}
       </For>
 
-      <Show when={!cloudScope() && !workflow() && !unsandboxed() && props.request.patterns.length > 0}>
+      <Show when={command()}>
+        <div data-slot="permission-row">
+          <span data-slot="permission-spacer" aria-hidden="true" />
+          <div data-slot="permission-statement">
+            <For each={PermissionPolicy.asked(props.request)}>
+              {(line) => (
+                <pre class="text-12-regular text-text-base max-h-48 overflow-auto whitespace-pre-wrap break-words">
+                  {readable(line)}
+                </pre>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={!cloudScope() && !workflow() && !unsandboxed() && !command() && props.request.patterns.length > 0}>
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
-            <For each={PermissionPolicy.asked(props.request)}>
+            <For each={props.request.patterns}>
               {(pattern) => (
                 <code class="text-12-regular text-text-base break-all">
                   {/* A tool of an MCP server or a plugin asks for "*" and has no description here: its name says more. */}

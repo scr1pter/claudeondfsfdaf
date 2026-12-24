@@ -15,6 +15,7 @@ import { readable } from "@/context/permission-policy"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
 import { giveFocus } from "./docks-session"
+import { keepKeyboard } from "./keep-keyboard"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
 const NAME = "\u0001"
@@ -122,7 +123,12 @@ export function SignatureQueueDock(props: {
       ? language.t("vxs.composer.queue.paused")
       : language.t("session.followupDock.paused", { reason })
   return (
-    <section data-vxs-composer="queue" data-vxs-dock="" aria-label={language.t("vxs.composer.queue.title")}>
+    <section
+      ref={keepKeyboard}
+      data-vxs-composer="queue"
+      data-vxs-dock=""
+      aria-label={language.t("vxs.composer.queue.title")}
+    >
       <For each={props.items}>
         {(item) => (
           <div data-slot="row" data-failed={item.failed ? "" : undefined}>
@@ -246,7 +252,15 @@ export function SignatureChildNotice(props: {
     return stripSubagentSuffix(id ? sync().session.get(id)?.title : undefined)
   }
   return (
-    <div ref={props.ref} role="note" data-component="session-child-notice" data-vxs-composer="child">
+    <div
+      ref={(el) => {
+        keepKeyboard(el)
+        props.ref(el)
+      }}
+      role="note"
+      data-component="session-child-notice"
+      data-vxs-composer="child"
+    >
       <span data-slot="text">{language.t("session.child.notice")}</span>
       <Show when={props.onTalk}>
         <VxsButton

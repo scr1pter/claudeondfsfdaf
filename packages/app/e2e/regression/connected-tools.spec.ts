@@ -13,7 +13,7 @@ function reply(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) })
 }
 
-/** Connected tools in Settings: on the old design's Agents tab, under a row of the new design's Agents page. */
+/** Connected tools: on the old design's Agents tab of Settings, or the place a row of the new design's Agents page opens. */
 async function connectedTools(page: Page) {
   const settings = await openSettings(page, "Agents")
   const tools = settings.locator('[data-component="connected-tools"]')
@@ -21,8 +21,9 @@ async function connectedTools(page: Page) {
     .getByRole("region", { name: "Connected tools", exact: true })
     .getByRole("button", { name: "Open", exact: true })
   await expect(tools.or(row)).toBeVisible()
-  if (await row.isVisible()) await row.click()
-  return tools
+  if (!(await row.isVisible())) return tools
+  await row.click()
+  return page.locator('[data-vxs-connections="screen"]')
 }
 
 test("connected write approval shows the full patch as text before an explicit once-only decision", async ({

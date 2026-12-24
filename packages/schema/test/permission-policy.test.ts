@@ -99,15 +99,31 @@ test("readable spells out what would hide or reorder text and leaves the rest", 
   )
 })
 
-test("a question shows the whole command line where that counts as one, and its patterns otherwise", () => {
+test("a command's question shows the whole line and where it runs, not only what its rules match", () => {
   const patterns = ["git status", "touch f"]
   const line = "git status && touch f > g"
   expect(PermissionPolicy.asked({ permission: "bash", patterns })).toEqual(patterns)
-  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: line } })).toEqual(patterns)
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: ` ${line}\n` } })).toEqual([line])
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: "" } })).toEqual(patterns)
+  const metadata = { command: " cd src && touch g ", workdir: "app" }
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata })).toEqual(["cd src && touch g (in app)"])
+  expect(PermissionPolicy.asked({ permission: "edit", patterns, metadata })).toEqual(patterns)
   expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { exact: line } })).toEqual([line])
   expect(PermissionPolicy.asked({ permission: "edit", patterns: ["g"], metadata: { exact: line } })).toEqual(["g"])
+  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata: { command: line } })).toBeUndefined()
+  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata: { command: line, exact: line } })).toBe(line)
+  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata })).toBe("cd src && touch g (in app)")
+  expect(PermissionPolicy.whole({ permission: "edit", patterns, metadata })).toBeUndefined()
   const marked = `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git status`
   expect(
     PermissionPolicy.asked({ permission: "bash", patterns: ["git status", marked], metadata: { exact: line } }),
   ).toEqual([line, marked])
+})
+
+test("reads the link a read question names", () => {
+  const link = { name: "notes.txt", target: ".env" }
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: { link } })).toEqual(link)
+  expect(PermissionPolicy.readLink({ permission: "bash", metadata: { link } })).toBeUndefined()
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: { link: { name: "notes.txt" } } })).toBeUndefined()
+  expect(PermissionPolicy.readLink({ permission: "read", metadata: {} })).toBeUndefined()
 })

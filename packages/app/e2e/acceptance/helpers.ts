@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
+import { ONBOARDING_KEY } from "../signature/flag"
 import { readPermission, settingsAt, signature } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
@@ -157,10 +158,17 @@ export const test = base.extend<Fixtures>({
   checklist: [
     async ({ page, firstRun }, use) => {
       // A fresh browser context is a first run, so the checklist opens over Home in every test.
-      if (firstRun === "dismiss")
+      if (firstRun === "dismiss") {
         await page.addLocatorHandler(page.getByRole("heading", { name: /first steps/i }), () =>
           page.getByRole("button", { name: "Keep building" }).click(),
         )
+        // The new design's Getting started opens over Home by itself a moment later, in the middle of a test's click.
+        await page.addInitScript((key) => {
+          // A sandboxed frame has no storage.
+          if (origin === "null") return
+          localStorage.setItem(key, JSON.stringify({ tour: true, ...JSON.parse(localStorage.getItem(key) ?? "{}") }))
+        }, ONBOARDING_KEY)
+      }
       await use()
     },
     { auto: true },
@@ -378,7 +386,7 @@ export function transcript(page: Page) {
  * Picks a mode from the message box's Mode menu and waits until its button names it. A new conversation starts in
  * Manual, where Vector asks before every edit and command; a spec whose agent works by itself picks Full access.
  */
-export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access") {
+export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access", shows: string = mode) {
   const trigger = page.locator('[data-action="prompt-mode"]').filter({ visible: true })
   await trigger.click()
   // Buttons in today's menu, radio rows in the new design's.
@@ -387,7 +395,7 @@ export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full acces
     .getByRole("button", { name: new RegExp(`^${mode}`) })
     .or(page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }))
     .click()
-  await expect(trigger).toHaveText(mode)
+  await expect(trigger).toHaveText(shows)
 }
 
 /** Types into the composer and sends with Enter, then waits for the message to show in the transcript. */
@@ -427,14 +435,17 @@ export async function waitForIdle(page: Page) {
   )
 }
 
+/** Waits until the question on screen takes an answer: in both designs it takes none in its first moment. */
+export const questionTakesAnswer = readPermission
+
 /**
  * Answers the permission the session is waiting on, from the dock above the composer. The engine remembers `always`
  * for the project's folder until it restarts, so a spec that answers it works in a project of its own (`newProject`).
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
   const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
-  await readPermission(page)
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
+  await questionTakesAnswer(page)
   await dock.getByRole("button", { name: label, exact: true }).click()
   await expect(dock).toBeHidden()
 }

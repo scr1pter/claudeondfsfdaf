@@ -204,19 +204,42 @@ export function readable(text: string) {
   )
 }
 
-/**
- * What a question is about, for a person to read: its patterns, or the whole command line where that counts as one
- * (metadata.exact, the engine's tool/shell.ts). The rules are asked about each command of such a line, and those alone
- * would not say all that runs. The marks the engine puts on a pattern stay: they say that a line needs a closer look.
- */
-export function asked(request: {
+/** A command line without the spaces and new lines around it. trim() also takes characters that a shell keeps in a word. */
+export function trimmed(text: string) {
+  const line = text.trim()
+  return /[^ \n]/.test(text.replace(line, "")) ? text : line
+}
+
+type Asked = {
   readonly permission: string
   readonly patterns: readonly string[]
   readonly metadata?: Readonly<Record<string, unknown>>
-}): readonly string[] {
-  const line = SHELL_PERMISSIONS.has(request.permission) ? request.metadata?.exact : undefined
-  if (typeof line !== "string") return request.patterns
-  return [line, ...request.patterns.filter((item) => item.startsWith(AFTER_SCREEN_COMMAND_PREFIX))]
+}
+
+/**
+ * What a question is about, for a person to read: its patterns or, for a command, the whole line and the folder it runs
+ * in where that is not the conversation's own (metadata.workdir). The rules are asked about each command of a line, and
+ * those alone would not say all that runs. The marks the engine puts on a line or a pattern stay: they say that it needs
+ * a closer look.
+ */
+export function asked(request: Asked): readonly string[] {
+  const text = request.metadata?.exact ?? request.metadata?.command
+  const line = typeof text === "string" ? trimmed(text) : ""
+  if (!SHELL_PERMISSIONS.has(request.permission) || line === "") return request.patterns
+  const folder = request.metadata?.workdir
+  return [
+    typeof folder === "string" ? `${line} (in ${folder})` : line,
+    ...request.patterns.filter((item) => item.startsWith(AFTER_SCREEN_COMMAND_PREFIX)),
+  ]
+}
+
+/**
+ * The text of a command that only an "always" for the same text answers: a line of more than plain words or one that may
+ * read past the folder (metadata.exact, the engine's tool/shell.ts), and any line that runs in another folder.
+ */
+export function whole(request: Asked) {
+  if (request.metadata?.exact === undefined && request.metadata?.workdir === undefined) return
+  return SHELL_PERMISSIONS.has(request.permission) ? asked(request)[0] : undefined
 }
 
 /** Whether an "always" allows a command by its name, with any arguments. It then still asks where one reaches further. */
@@ -256,4 +279,12 @@ export function canAlwaysApprove(permission?: string, always?: readonly string[]
       (otherTerminal(permission, patterns) && !requiresApproval(permission, always, patterns))) &&
     Boolean(always?.length)
   )
+}
+
+/** The two ends of the link a read question is about, when the file behind it holds secrets by its name. */
+export function readLink(request: { permission: string; metadata: Record<string, unknown> }) {
+  const link = request.permission === "read" ? request.metadata.link : undefined
+  if (!link || typeof link !== "object" || !("name" in link) || !("target" in link)) return undefined
+  if (typeof link.name !== "string" || typeof link.target !== "string") return undefined
+  return { name: link.name, target: link.target }
 }

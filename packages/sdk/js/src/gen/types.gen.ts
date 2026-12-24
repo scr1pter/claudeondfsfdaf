@@ -6886,7 +6886,7 @@ export type ComputerState2 = {
   step?: string
   pause?: ComputerPauseReason
   secureInputHolder?: string
-  problem?: "helper_restart" | "input_check" | "stop_shortcut"
+  problem?: "helper_restart" | "input_check" | "stop_shortcut" | "turn_running"
   ask?: {
     requestID: string
     directory: string

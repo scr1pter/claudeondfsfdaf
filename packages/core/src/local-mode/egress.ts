@@ -360,8 +360,22 @@ export function resolve(
 
 /** Whether a labelled request may go, and its log line while Vector Local or zero data retention is on. */
 export function decide(request: Request): Decided {
+  const final = verdict(request)
+  return { ...final, event: record(request, final) }
+}
+
+/**
+ * Whether the labelled requests a caller is about to make may go. Each of them is decided again, and logged, as it is
+ * sent, so only a refusal has a line here: nothing is sent after it.
+ */
+export function ahead(request: Request): Decided {
+  const final = verdict(request)
+  return final.decision === "allow" ? final : { ...final, event: record(request, final) }
+}
+
+function verdict(request: Request) {
   const purpose = LocalSources.get(request.source)?.purpose ?? "unknown"
-  const verdict = LocalPolicy.decide(state.policy, {
+  const ruled = LocalPolicy.decide(state.policy, {
     purpose,
     url: request.url,
     source: request.source,
@@ -370,13 +384,11 @@ export function decide(request: Request): Decided {
   // A one-time grant answers one ask, or every ask of the download it answered (`download`): a model or tool download,
   // or a manual update check the user confirmed. A server the owner is checking (`checking`) is read where allowing
   // the source would let it be.
-  const final =
-    verdict.decision === "ask" && answered(request.source)
-      ? { ...verdict, decision: "allow" as const, reason: "You allowed this once." }
-      : verdict.decision !== "allow" && verdict.allowable && state.checks.has(checkKey(request.source, request.url))
-        ? { ...verdict, decision: "allow" as const, rule: "allowed-source" as const, reason: CHECKING }
-        : verdict
-  return { ...final, purpose, event: record(request, final) }
+  if (ruled.decision === "ask" && answered(request.source))
+    return { ...ruled, purpose, decision: "allow" as const, reason: "You allowed this once." }
+  if (ruled.decision !== "allow" && ruled.allowable && state.checks.has(checkKey(request.source, request.url)))
+    return { ...ruled, purpose, decision: "allow" as const, rule: "allowed-source" as const, reason: CHECKING }
+  return { ...ruled, purpose }
 }
 
 /**
@@ -637,11 +649,12 @@ export async function erase() {
 }
 
 /**
- * Vector Local's counters for one root session (helpers roll into the session that launched them), or for the process:
- * what it decided while it was on. A request only zero data retention decided is in the log and not here.
+ * Vector Local's counters for one session (helpers roll into the session that launched them, and have their own), or
+ * for the process: what it decided while it was on. A request only zero data retention decided is in the log and not
+ * here.
  */
-export function summary(rootID?: string): LocalMode.Summary {
-  const totals = state.totals.get(rootID ?? "*")
+export function summary(sessionID?: string): LocalMode.Summary {
+  const totals = state.totals.get(sessionID ?? "*")
   if (!totals)
     return {
       requests: 0,
@@ -817,7 +830,7 @@ function remember(event: LocalMode.Event, notify: boolean, agent?: string) {
   if (!state.store && !state.known && event.zdr) state.early = [...state.early, event].slice(-EgressLogStore.RING_SIZE)
   // The counters are Vector Local's, so what only zero data retention decided is not in them.
   if (EgressLine.decidedBy(event).includes("local"))
-    new Set(["*", event.root_session_id ?? "*"]).forEach((key) => count(key, event, agent))
+    new Set(["*", event.root_session_id ?? "*", event.session_id ?? "*"]).forEach((key) => count(key, event, agent))
   state.listeners.forEach((listener) => listener(event))
   if (!notify || event.decision === "allow") return
   const last = state.noticed.get(event.source)

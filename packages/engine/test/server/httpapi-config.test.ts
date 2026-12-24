@@ -6,6 +6,7 @@ import { Effect, Fiber } from "effect"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, resetPromptTrust, tmpdir, trustWorkspace } from "../fixture/fixture"
 import { it, pollWithTimeout } from "../lib/effect"
+import { testProviderConfig } from "../lib/test-provider"
 import { Global } from "@vectordevai/core/global"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
@@ -109,7 +110,8 @@ const openFolders = Effect.fnUntraced(function* () {
   )
   resetPromptTrust()
   const slow = yield* tmpdirEffect({ config: { formatter: false } })
-  const tmp = yield* tmpdirEffect({ config: { formatter: false } })
+  // A prompt needs a model, and a machine without a provider of its own has none. The prompts here ask for no answer.
+  const tmp = yield* tmpdirEffect({ trusted: true, config: testProviderConfig("http://127.0.0.1:9/v1") })
   const request = requestIn(tmp.path)
   const save = (username: string) =>
     request("/global/config", { method: "PATCH", body: JSON.stringify({ username }) }).pipe(

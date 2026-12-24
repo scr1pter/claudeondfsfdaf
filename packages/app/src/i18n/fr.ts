@@ -812,6 +812,7 @@ export const dict = {
     "Exécuter une commande shell hors du bac à sable du shell. Toujours autoriser laisse chaque commande suivante qui ne peut pas y être placée s'exécuter hors du bac à sable sans demander",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Ouvrir un terminal hors du bac à sable du shell. La demande revient à chaque fois",
+  "session.permission.read.link": "{{name}} est un lien vers {{target}}",
   "session.permission.unsandboxed.command": "Commande",
   "session.delete.failed.title": "Échec de la suppression de la session",
   "session.delete.title": "Supprimer la session",

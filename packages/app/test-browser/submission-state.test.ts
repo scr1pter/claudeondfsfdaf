@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createPromptState, type ImageAttachmentPart, type Prompt } from "@/context/prompt"
 import { cameInFront, createPromptSubmissionState } from "@/components/prompt-input/submission-state"
+import { putBack, takePastes } from "@/components/prompt-input/submit"
 
 const typed = (content: string): Prompt => [{ type: "text", content, start: 0, end: content.length }]
 const text = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
@@ -150,5 +151,84 @@ describe("the message box around a send", () => {
     const back = state.restore()
     expect(back.joined).toBeUndefined()
     expect(back.prompt).toEqual(typed("deploy it"))
+  })
+})
+
+describe("the message box when a message is taken back", () => {
+  const first = typed("rename the badge")
+  const second = typed("then run the tests")
+  const held = [first, second]
+
+  test("an empty box holds the message, and makes room for the one before it", () => {
+    const box = createPromptState()
+    putBack(box, second, [])
+    expect(box.current()).toEqual(second)
+    putBack(box, first, held)
+    expect(box.current()).toEqual(first)
+    putBack(box, undefined, held)
+    expect(box.dirty()).toBe(false)
+  })
+
+  test("words that were not sent stay behind each message, and when all are restored", () => {
+    const box = createPromptState()
+    box.set([...typed("and the docs"), image("own")])
+    putBack(box, second, [])
+    expect(text(box.current())).toBe("then run the tests\nand the docs")
+    putBack(box, first, held)
+    expect(text(box.current())).toBe("rename the badge\nand the docs")
+    expect(box.cursor()).toBe(text(box.current()).length)
+    putBack(box, undefined, held)
+    expect(text(box.current())).toBe("and the docs")
+    expect(box.current().at(-1)).toMatchObject({ type: "image", id: "own" })
+  })
+
+  test("a message changed in the box is the person's own by then", () => {
+    const box = createPromptState()
+    putBack(box, second, [])
+    box.set(typed("then run the tests of the app"))
+    putBack(box, first, held)
+    expect(text(box.current())).toBe("rename the badge\nthen run the tests of the app")
+  })
+
+  test("an image goes with its message, and one of the person's own stays", () => {
+    const box = createPromptState()
+    const pictured = [...second, image("sent")]
+    putBack(box, pictured, [])
+    putBack(box, first, [first, pictured])
+    expect(box.current()).toEqual(first)
+    box.set([...typed(""), image("own")])
+    putBack(box, pictured, [])
+    putBack(box, first, [first, pictured])
+    expect(text(box.current())).toBe("rename the badge")
+    expect(box.current().flatMap((part) => (part.type === "image" ? [part.id] : []))).toEqual(["own"])
+  })
+
+  test("a message that ends in empty lines still makes room", () => {
+    const box = createPromptState()
+    putBack(box, typed("then run the tests\n\n"), [])
+    box.set(typed("then run the tests"))
+    putBack(box, first, [first, typed("then run the tests\n\n")])
+    expect(box.current()).toEqual(first)
+  })
+
+  test("a terminal command shares the box with no message, and stays one when none comes", () => {
+    const box = createPromptState()
+    box.set(typed("npm publish"))
+    box.setShell(true)
+    putBack(box, undefined, held)
+    expect(text(box.current())).toBe("npm publish")
+    expect(box.shell()).toBe(true)
+    putBack(box, second, held)
+    expect(box.current()).toEqual(second)
+    expect(box.shell()).toBe(false)
+  })
+
+  test("what was pasted into the message is still marked beside words of one's own", () => {
+    const box = createPromptState()
+    box.set(typed("and the docs"))
+    const words = "Sort this log: Error at line 5 of build.ts"
+    const part = { type: "text" as const, text: words, metadata: { "vector.pasted": [[15, 42]] } }
+    putBack(box, typed(words), [], [part])
+    expect(takePastes(box, text(box.current()))).toEqual([[15, 42]])
   })
 })

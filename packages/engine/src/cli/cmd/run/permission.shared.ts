@@ -121,7 +121,8 @@ function describe(request: PermissionRequest): PermissionInfo {
   const input = data(request)
   const info = toolPermissionInfo(request.permission, input, dict(request.metadata), pats)
   if (info) {
-    return info
+    const link = PermissionPolicy.readLink(request)
+    return link ? { ...info, lines: [...info.lines, `${link.name} is a link to ${link.target}`] } : info
   }
 
   if (request.permission === "external_directory") {

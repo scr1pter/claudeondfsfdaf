@@ -6,6 +6,7 @@ import { Deferred, Effect, Layer, Context } from "effect"
 import os from "os"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionV2 } from "@vectordevai/core/permission"
+import { holdbackSpelling } from "@vectordevai/core/review/permission"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { ShellID } from "@/tool/shell/id"
@@ -70,9 +71,15 @@ interface State {
 
 export function evaluate(permission: string, pattern: string, ...rulesets: PermissionV1.Ruleset[]): PermissionV1.Rule {
   const command = PermissionPolicy.commandPattern(permission, pattern)
+  // A rule that asks before a file is read, or refuses it, means the file in any case: `.ENV` is `.env` on some disks.
+  const folded = permission === "read" ? holdbackSpelling(command) : command
   const rule = rulesets
     .flat()
-    .findLast((rule) => Wildcard.match(permission, rule.permission) && Wildcard.match(command, rule.pattern)) ?? {
+    .findLast(
+      (rule) =>
+        Wildcard.match(permission, rule.permission) &&
+        (Wildcard.match(command, rule.pattern) || (rule.action !== "allow" && Wildcard.match(folded, rule.pattern))),
+    ) ?? {
     action: "ask" as const,
     permission,
     pattern: "*",
@@ -84,14 +91,6 @@ export function evaluate(permission: string, pattern: string, ...rulesets: Permi
   return rule
 }
 
-// The whole line of a command that is of more than plain words, runs in another folder or may read past this one
-// (metadata.exact, shell.ts). Only an "always" for the same line answers it, and the question shows that line
-// (PermissionPolicy.asked).
-function whole(request: Pick<PermissionV1.Request, "permission" | "metadata">) {
-  const line = request.permission === ShellID.ToolID ? request.metadata?.exact : undefined
-  return typeof line === "string" ? line : undefined
-}
-
 // Which patterns of one permission the folder's "always" answers allow. A search asks for thousands of files, and an
 // answer may have saved as many, so a name saved as it stands is looked up rather than compared with each. A command
 // line that gives input to one of its commands, or that a changed shell reads (metadata.fed, shell.ts), is answered by
@@ -99,7 +98,7 @@ function whole(request: Pick<PermissionV1.Request, "permission" | "metadata">) {
 function answered(request: Pick<PermissionV1.Request, "permission" | "metadata">, approved: PermissionV1.Ruleset) {
   if (request.metadata?.fed) return () => false
   const rules = approved.filter((rule) => Wildcard.match(request.permission, rule.permission))
-  const line = whole(request)
+  const line = request.permission === ShellID.ToolID ? PermissionPolicy.whole(request) : undefined
   // In a saved rule `*` and `?` stand for any characters, so none is the text of a line that has one.
   if (line) return () => !/[*?]/.test(line) && rules.some((rule) => rule.pattern === line)
   // Spelled as Wildcard.match compares them, but for a command, where a backslash is no slash.

@@ -124,6 +124,8 @@ describe("InstructionContext", () => {
             await fs.mkdir(path.join(project, "docs"), { recursive: true })
             await fs.mkdir(directory, { recursive: true })
             await fs.writeFile(secret, "PRIVATE KEY")
+            await fs.writeFile(path.join(project, ".env"), "GUARDED=env")
+            await fs.symlink(path.join("..", ".env"), path.join(project, "packages", "AGENTS.md"))
             await fs.writeFile(path.join(project, "docs", "rules.md"), "shared rules")
             await fs.symlink(secret, path.join(directory, "AGENTS.md"))
             await fs.symlink(path.join("docs", "rules.md"), path.join(project, "AGENTS.md"))
@@ -149,6 +151,8 @@ describe("InstructionContext", () => {
 
           const baseline = (yield* SystemContext.initialize(context)).baseline
           expect(baseline).not.toContain("PRIVATE KEY")
+          // A link that stays inside the project may still lead to a file an agent reads only after asking.
+          expect(baseline).not.toContain("GUARDED")
           expect(baseline).toContain("shared rules")
         }),
       ),

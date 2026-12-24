@@ -304,6 +304,34 @@ describe("shell integration", () => {
     }),
   )
 
+  withBash("a failure names the folder it ran in without the secret in its path", () =>
+    Effect.gen(function* () {
+      const terminal = yield* open(bash!, SHELLS.bash.files)
+      yield* waitFor("the first prompt", () => terminal.prompts() > 0)
+      yield* terminal.run(`mkdir ghp_${"a1".repeat(18)}; cd ghp_*; false`)
+      yield* terminal.run("ls /no-such-folder")
+      const failure = yield* waitFor("the failure", () => terminal.failures.at(-1))
+      expect(failure.cwd).toBe(path.join(terminal.home, "[redacted]"))
+    }),
+  )
+
+  withBash("a prompt command put before Vector's own is not taken for the command that failed", () =>
+    Effect.gen(function* () {
+      const terminal = yield* open(bash!, SHELLS.bash.files)
+      yield* waitFor("the first prompt", () => terminal.prompts() > 0)
+      // What reading ~/.bashrc again does where it has such a line.
+      yield* terminal.run(`PROMPT_COMMAND="(exit 9); $PROMPT_COMMAND"`)
+      yield* terminal.run("true")
+      yield* terminal.run("ls /no-such-folder")
+      yield* terminal.run("true")
+      yield* waitFor("the failure to clear", () => terminal.failures.length >= 2)
+      expect(terminal.failures.map((failure) => failure && [failure.command, failure.exitCode])).toEqual([
+        ["ls /no-such-folder", 2],
+        undefined,
+      ])
+    }),
+  )
+
   withBash("a dismissed failure is gone for everyone, and an older id dismisses nothing", () =>
     Effect.gen(function* () {
       const terminal = yield* open(bash!, SHELLS.bash.files)

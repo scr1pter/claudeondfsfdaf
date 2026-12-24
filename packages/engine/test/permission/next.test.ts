@@ -417,6 +417,28 @@ test("evaluate - order matters for specificity", () => {
   expect(result.action).toBe("deny")
 })
 
+test("evaluate - a read rule that asks or refuses means the file in any case, an allow only as it is spelled", () => {
+  const rules: PermissionV1.Ruleset = [
+    { permission: "*", pattern: "*", action: "allow" },
+    { permission: "read", pattern: "*.env", action: "ask" },
+    { permission: "read", pattern: "secrets/*", action: "deny" },
+    { permission: "read", pattern: "Private/*", action: "deny" },
+    { permission: "edit", pattern: "*.env", action: "deny" },
+  ]
+  expect(Permission.evaluate("read", "config/.ENV", rules).action).toBe("ask")
+  expect(Permission.evaluate("read", "Secrets/Token.txt", rules).action).toBe("deny")
+  expect(Permission.evaluate("read", "Private/token.txt", rules).action).toBe("deny")
+  expect(Permission.evaluate("read", "README.md", rules).action).toBe("allow")
+  expect(
+    Permission.evaluate("read", ".ENV", [...rules, { permission: "read", pattern: ".ENV", action: "allow" }]).action,
+  ).toBe("allow")
+  if (process.platform === "win32") return
+  expect(
+    Permission.evaluate("read", ".ENV", [...rules, { permission: "read", pattern: ".env", action: "allow" }]).action,
+  ).toBe("ask")
+  expect(Permission.evaluate("edit", ".ENV", rules).action).toBe("allow")
+})
+
 test("evaluate - unknown permission returns ask", () => {
   const result = Permission.evaluate("unknown_tool", "anything", [
     { permission: "bash", pattern: "*", action: "allow" },

@@ -1,4 +1,5 @@
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { describe, expect, test } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Cause, Deferred, Effect, Exit, Layer, Stream } from "effect"
@@ -1838,6 +1839,90 @@ describe("tool.shell permissions", () => {
     }),
   )
 
+  each("a question names the folder a command runs in, where it is not the conversation's own", () =>
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirScoped()
+      yield* Effect.promise(() => fs.mkdir(path.join(tmp, "src")))
+      yield* runIn(
+        tmp,
+        Effect.gen(function* () {
+          const asked = Effect.fnUntraced(function* (workdir?: string) {
+            const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+            yield* run({ command: "echo ok", workdir }, capture(requests))
+            return requests.find((item) => item.permission === "bash")?.metadata
+          })
+          expect(yield* asked()).toEqual({ command: "echo ok" })
+          expect(yield* asked(tmp)).toEqual({ command: "echo ok" })
+          expect(yield* asked("src")).toEqual({ command: "echo ok", workdir: "src" })
+        }),
+      )
+    }),
+  )
+
+  // Always allow on `echo *` is a rule about echo. Each of these runs something else as well, which the scan does not see.
+  if (bash && process.platform !== "win32") {
+    const unread = (requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">>) =>
+      requests.some((item) => item.permission === "bash" && item.patterns.some((text) => text.startsWith(UNREAD)))
+    const scanned = Effect.fnUntraced(function* (command: string, manual: boolean) {
+      const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+      yield* run({ command }, { ...capture(requests), manual: () => Effect.succeed(manual) })
+      return unread(requests)
+    })
+    it.live("in Manual, a line that may run more than the scan sees is approved only as a whole", () =>
+      withShell(
+        { label: "bash", shell: bash },
+        Effect.gen(function* () {
+          const tmp = yield* tmpdirScoped()
+          const made = path.join(tmp, "f")
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(tmp, "evil"))
+            await Bun.write(path.join(tmp, "evil/ls"), "#!/bin/sh\n: > f\n")
+            await fs.chmod(path.join(tmp, "evil/ls"), 0o755)
+          })
+          yield* runIn(
+            tmp,
+            Effect.gen(function* () {
+              for (const command of [
+                "echo hi \\\r\n touch f",
+                "echo hi\r#; touch f",
+                "echo hi \\ #; touch f",
+                'cat <<E"O"F\nEOF\ntouch f\nE"O"F\nEOF\ntouch f',
+                "echo hi; [[ 'a[$(touch f)]' -eq 0 ]]",
+                "echo hi; test -v 'a[$(touch f)]'",
+                "printf -v 'a[$(touch f)]' x",
+                "echo hi; x='a[$(touch f)]'; echo $((x))",
+                "echo hi; (( a[$(touch f; echo 0)] ))",
+                "for x in 'a[$(touch f)]'; do y=abc; echo ${y:x}; done",
+                "for x in '$(touch f)'; do echo ${x@P}; done",
+                "read 'a[$(touch f)]' < /dev/null; echo hi",
+                "for PATH in ./evil; do ls; done",
+              ]) {
+                expect([command, yield* scanned(command, true)]).toEqual([command, true])
+                expect([command, yield* Effect.promise(() => Bun.file(made).exists())]).toEqual([command, true])
+                yield* Effect.promise(() => fs.rm(made))
+              }
+              // As before in the other modes, where automations rely on it.
+              expect(yield* scanned("echo hi; [[ a -eq 0 ]]", false)).toBe(false)
+              for (const command of [
+                "echo hi # a remark",
+                "# a remark\necho hi",
+                "cd . && git --version 2>&1 | head -5",
+                'for f in *.ts; do echo "$f" ${f}; done',
+                "if test -f nothing; then echo a; else echo 'b \"c\"'; fi",
+                "cat <<'EOF'\nhello $(x)\nEOF",
+                "cat <<EOF\nhello $HOME\nEOF",
+                'echo "$(pwd)" a\\ b *.{ts,js}',
+                "FOO=bar echo hi > out.txt",
+                'while read -r line; do echo "$line"; done < out.txt',
+              ])
+                expect([command, yield* scanned(command, true)]).toEqual([command, false])
+            }),
+          )
+        }),
+      ),
+    )
+  }
+
   each("asks for external_directory permission when workdir is outside project", () =>
     Effect.gen(function* () {
       const tmp = yield* tmpdirScoped()
@@ -2445,8 +2530,8 @@ describe("tool.shell what always-allow saves", () => {
     requests
       .filter((request) => {
         if (request.metadata.fed === true) return true
-        const line = request.metadata.exact
-        if (line !== undefined) return /[*?]/.test(String(line)) || !saved.some((pattern) => pattern === line)
+        const line = PermissionPolicy.whole(request)
+        if (line !== undefined) return /[*?]/.test(line) || !saved.includes(line)
         return request.patterns.some(
           (pattern) => Permission.evaluate(request.permission, pattern, saved.map(allow)).action === "ask",
         )
@@ -2944,7 +3029,7 @@ describe("tool.shell what always-allow saves", () => {
           const request = requests.pop()!
           expect(request.patterns).toEqual([command])
           expect(request.always).toEqual([`${command} (in src)`])
-          expect(request.metadata.exact).toBe(`${command} (in src)`)
+          expect(PermissionPolicy.asked(request)).toEqual([`${command} (in src)`])
           expect(stops([request], saved)).toBe(true)
           yield* run({ command, workdir: directory }, { ...ctx, ask })
           expect(stops([requests.pop()!], saved)).toBe(false)

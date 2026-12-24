@@ -6,6 +6,7 @@ import { Array, Context, Effect, Layer, Types } from "effect"
 import { Agent } from "@vectordevai/schema/agent"
 import { Permission } from "@vectordevai/schema/permission"
 import { Global } from "./global"
+import { ASKED_FILES, ENV_FILES } from "./review/permission"
 import { State } from "./state"
 import { Wildcard } from "./util/wildcard"
 
@@ -18,12 +19,17 @@ export const Color = Agent.Color
 export const Info = Agent.Info
 export type Info = Agent.Info
 
-/** The read rules every built-in agent starts from: secret files ask before they are read, the example file does not. */
+const askToRead = (resource: string): Permission.Rule => ({ action: "read", resource, effect: "ask" })
+
+/**
+ * The read rules every built-in agent of both engines starts from: a file that holds secrets by its name asks first,
+ * the example file does not.
+ */
 export const readDefaults: Permission.Ruleset = [
   { action: "read", resource: "*", effect: "allow" },
-  { action: "read", resource: "*.env", effect: "ask" },
-  { action: "read", resource: "*.env.*", effect: "ask" },
+  ...ENV_FILES.map(askToRead),
   { action: "read", resource: "*.env.example", effect: "allow" },
+  ...ASKED_FILES.filter((asked) => asked.reason !== "env-file").flatMap((asked) => asked.patterns.map(askToRead)),
 ]
 
 /** Reads outside the location ask, except Vector's own saved tool output and its temporary folder. */
