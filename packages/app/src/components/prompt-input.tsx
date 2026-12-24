@@ -157,6 +157,7 @@ import {
 import { registerComposerActions } from "@/signature/commands/composer-actions"
 import { OFF_STATE, lacksSize, modelsKeptOff, offInLocal } from "@/features/local/local-model"
 import { DialogRunOnCloudComputer } from "@/features/cloud/hosted/hosted-composer"
+import { openDoor } from "@/signature/frame/doors"
 import { toaster } from "@vectordevai/ui/toast"
 import { showToast } from "@/utils/toast"
 import { dictationAvailable, dictationOff, startDictation, type DictationHandle } from "@/services/dictation"
@@ -1676,18 +1677,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    */
   const showCloud = (text: string, started?: (cut: boolean) => void) => {
     const sessionID = props.controls.session.id
-    return dialog.show(() => (
-      <DialogRunOnCloudComputer
-        computer={cloudComputer}
-        prompt={text}
-        // The box may be gone by then (a question takes its place): this is still about the conversation it was in.
-        shut={(again) => cloudShut(again, sessionID)}
-        onStarted={(cut) => {
-          if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
-          started?.(cut)
-        }}
-      />
-    ))
+    const job = {
+      computer: cloudComputer,
+      prompt: text,
+      // The box may be gone by then (a question takes its place): this is still about the conversation it was in.
+      shut: (again: () => void) => cloudShut(again, sessionID),
+      onStarted: (cut: boolean) => {
+        if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
+        started?.(cut)
+      },
+    }
+    openDoor("morning", { ...job, mode: "now" }, () => dialog.show(() => <DialogRunOnCloudComputer {...job} />))
   }
 
   /** Only a draft that went out whole goes. Its attachments were not part of the job. */

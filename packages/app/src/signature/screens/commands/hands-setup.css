@@ -9,7 +9,8 @@ html[data-shell="signature"] [data-vxs-screen="hands-setup"] * {
 }
 
 /* These boards dim the window and do not blur it; the header is as high as its one 20 px line, not as its button. */
-html[data-shell="signature"]:has([data-vxs-screen="hands-setup"]) [data-component="dialog-overlay"] {
+html[data-shell="signature"]
+  [data-component="dialog-overlay"]:has(+ [data-dialog-layer] [data-vxs-screen="hands-setup"]) {
   backdrop-filter: none;
 }
 html[data-shell="signature"] [data-vxs-screen="hands-setup"] [data-vxs="dialog-close"] {

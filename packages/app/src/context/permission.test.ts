@@ -42,6 +42,16 @@ const listeners = new Set<(event: unknown) => void>()
 /** Where this window keeps its settings: at once in the browser, read from the disk on the desktop. */
 const computer: { platform: string; storage?: () => object } = { platform: "web" }
 
+const design = { signature: true }
+
+/** Something the engine or the disk does later. What a failed test leaves waiting ends with it, not in the next one. */
+const waiting: (() => void)[] = []
+const later = () => {
+  const gate = Promise.withResolvers<void>()
+  waiting.push(gate.resolve)
+  return gate
+}
+
 const client = {
   permission: {
     list: async () => ({ data: engine.waiting }),
@@ -90,7 +100,7 @@ beforeAll(async () => {
   }))
   mock.module("@solidjs/router", () => ({ useParams: () => ({}) }))
   mock.module("./platform", () => ({ usePlatform: () => computer }))
-  mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
+  mock.module("@/signature/flag", () => ({ useSignature: () => () => design.signature }))
   mock.module("./language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
   mock.module("@/context/server-sdk", () => ({
@@ -136,6 +146,38 @@ const mount = () =>
     disposers.push(dispose)
     return mounted.init!()
   })
+/** The module once more, with a state of its own, as another window has. */
+const windows = { opened: 0 }
+const anotherWindow = async () => {
+  const here = mounted.init
+  windows.opened++
+  const name = `./permission?window-${windows.opened}`
+  await import(name)
+  const there = mounted.init!
+  mounted.init = here
+  return () =>
+    solid.createRoot((dispose) => {
+      disposers.push(dispose)
+      return there()
+    })
+}
+/** The settings file of the desktop. Each read of it waits for the next gate, and gives what the file held before. */
+const desktop = (autoAccept: Record<string, boolean>, ...gates: Promise<void>[]) => {
+  const disk = { text: JSON.stringify({ autoAccept }) }
+  computer.platform = "desktop"
+  computer.storage = () => ({
+    getItem: async (key: string) => {
+      const text = key === "permission" ? disk.text : null
+      if (key === "permission") await gates.shift()
+      return text
+    },
+    setItem: async (key: string, value: string) => {
+      if (key === "permission") disk.text = value
+    },
+    removeItem: async () => {},
+  })
+  return () => JSON.parse(disk.text).autoAccept as Record<string, boolean>
+}
 const target = client as unknown as VectorClient
 const ask = (item: PermissionRequest) => {
   listeners.forEach((listener) =>
@@ -165,16 +207,19 @@ beforeEach(() => {
   engine.lost = 0
   computer.platform = "web"
   computer.storage = undefined
+  design.signature = true
   setStatus(store.reconcile({}))
   setFolder("status_read", true)
   setConfig({})
   setInfo(store.reconcile({}))
   setHeld(store.reconcile({}))
 })
-afterEach(() => {
+afterEach(async () => {
   // A test that fails before it gives the timers back would stop every test after it.
   jest.useRealTimers()
   disposers.splice(0).forEach((dispose) => dispose())
+  waiting.splice(0).forEach((end) => end())
+  await Bun.sleep(1)
 })
 
 describe("the mode of the message box", () => {
@@ -243,7 +288,7 @@ describe("the mode of the message box", () => {
     const permission = mount()
     await permission.settle(CHAT, DIRECTORY, target)
     engine.waiting = [request("per_waits")]
-    const gate = Promise.withResolvers<void>()
+    const gate = later()
     engine.gate = gate.promise
     const full = permission.enableAutoAccept(CHAT, DIRECTORY)
     // The box says Manual, and that it changes; the question still waits.
@@ -258,7 +303,7 @@ describe("the mode of the message box", () => {
     await Bun.sleep(5)
     expect(engine.answered).toEqual(["per_waits"])
 
-    const back = Promise.withResolvers<void>()
+    const back = later()
     engine.gate = back.promise
     const manual = permission.disableAutoAccept(CHAT, DIRECTORY)
     await ask(request("per_after"))
@@ -270,7 +315,7 @@ describe("the mode of the message box", () => {
   test("the box says Manual once the engine asks, not before", async () => {
     seed(marked(CHAT, "full"))
     const permission = mount()
-    const gate = Promise.withResolvers<void>()
+    const gate = later()
     engine.gate = gate.promise
     const manual = permission.disableAutoAccept(CHAT, DIRECTORY)
     expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
@@ -325,7 +370,7 @@ describe("the mode of the message box", () => {
   test("a choice in a helper's view is the conversation's, there and in every other helper", async () => {
     seed(marked(CHAT, "full"), marked("ses_one", undefined, "", CHAT), marked("ses_two", undefined, "", CHAT))
     const permission = mount()
-    const gate = Promise.withResolvers<void>()
+    const gate = later()
     engine.gate = gate.promise
     const manual = permission.disableAutoAccept("ses_one", DIRECTORY)
     for (const id of [CHAT, "ses_one", "ses_two"]) expect(permission.modePending(id, DIRECTORY)).toBe("manual")
@@ -360,7 +405,7 @@ describe("the mode of the message box", () => {
     await Bun.sleep(5)
     await ask(request("per_live"))
     expect(engine.answered).toEqual(["per_reload", "per_live"])
-    const gate = Promise.withResolvers<void>()
+    const gate = later()
     engine.gate = gate.promise
     const manual = page.disableAutoAccept(CHAT, DIRECTORY)
     expect(layout.wantsAutoAccept(CHAT, DIRECTORY)).toBe(false)
@@ -395,7 +440,7 @@ describe("the mode of the message box", () => {
   test("a choice made before the stored ones are read stands on top of them, and none of them is lost", async () => {
     seed(marked(CHAT), marked("ses_other"))
     engine.capabilities = { permissionMode: false }
-    const read = Promise.withResolvers<void>()
+    const read = later()
     const disk = {
       text: JSON.stringify({
         autoAccept: { [directoryAcceptKey(DIRECTORY)]: true, [acceptKey("ses_other", DIRECTORY)]: false },
@@ -454,6 +499,157 @@ describe("the mode of the message box", () => {
       [acceptKey(CHAT, DIRECTORY)]: false,
       [acceptKey("ses_other", DIRECTORY)]: true,
     })
+  })
+
+  for (const modes of [true, false])
+    describe(`with more than one window, and pages that go (engine modes: ${modes})`, () => {
+      const chat = acceptKey(CHAT, DIRECTORY)
+      const all = directoryAcceptKey(DIRECTORY)
+      beforeEach(() => void (engine.capabilities = { permissionMode: modes }))
+
+      test("two that choose in the same moment say the same from then on, and so does the disk", async () => {
+        seed(marked(CHAT))
+        remembered({ [all]: true })
+        const there = await anotherWindow()
+        const [one, two] = [mount(), there()]
+        for (const [first, second] of [
+          [one, two],
+          [two, one],
+        ]) {
+          const choices = [first.enableAutoAccept(CHAT, DIRECTORY), second.disableAutoAccept(CHAT, DIRECTORY)]
+          expect(await Promise.all(choices)).toEqual([true, true])
+          await Bun.sleep(5)
+          for (const window of [one, two]) expect(window.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+          await ask(request(`per_${first === one}`))
+          expect(engine.answered).toEqual([])
+          expect(JSON.parse(localStorage.getItem("vector.global.dat:permission")!).autoAccept[chat]).toBe(false)
+        }
+        // The folder's switch, off here and at once off and on again there.
+        for (const window of [one, two, two]) window.toggleAutoAcceptDirectory(DIRECTORY)
+        await Bun.sleep(5)
+        expect(one.isAutoAcceptingDirectory(DIRECTORY)).toBe(two.isAutoAcceptingDirectory(DIRECTORY))
+      })
+
+      test("one that opens later hears of a choice that is not saved yet, and no choice is lost", async () => {
+        seed(marked(CHAT), marked("ses_two"), marked("ses_three"))
+        const slow = later()
+        const saved = desktop({ [all]: true }, slow.promise)
+        const there = await anotherWindow()
+        const one = mount()
+        expect(await one.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+        const two = there()
+        await Bun.sleep(5)
+        await ask(request("per_chat"))
+        expect(two.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+        expect(await two.disableAutoAccept("ses_two", DIRECTORY)).toBe(true)
+        expect(await one.disableAutoAccept("ses_three", DIRECTORY)).toBe(true)
+        slow.resolve()
+        await Bun.sleep(5)
+        await ask(request("per_chat_too"))
+        expect(engine.answered).toEqual([])
+        expect(saved()).toEqual({
+          [all]: true,
+          [chat]: false,
+          [acceptKey("ses_two", DIRECTORY)]: false,
+          [acceptKey("ses_three", DIRECTORY)]: false,
+        })
+      })
+
+      test("a choice made before the stored ones are read outlives its page", async () => {
+        seed(marked(CHAT))
+        const [first, second] = [later(), later()]
+        const saved = desktop({ [all]: true }, first.promise, second.promise)
+        expect(await mount().disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+        disposers.splice(0).forEach((dispose) => dispose())
+        const next = mount()
+        first.resolve()
+        await Bun.sleep(5)
+        second.resolve()
+        await Bun.sleep(5)
+        await ask(request("per_chat"))
+        expect(next.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+        expect(engine.answered).toEqual([])
+        expect(saved()).toEqual({ [all]: true, [chat]: false })
+      })
+
+      test("a choice on its way to the engine outlives its page", async () => {
+        seed(marked(CHAT))
+        remembered({ [all]: true })
+        const gate = later()
+        engine.gate = gate.promise
+        const taken = mount().disableAutoAccept(CHAT, DIRECTORY)
+        disposers.splice(0).forEach((dispose) => dispose())
+        gate.resolve()
+        expect(await taken).toBe(true)
+        const next = mount()
+        await ask(request("per_chat"))
+        expect(next.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+        expect(engine.answered).toEqual([])
+      })
+
+      for (const signature of [true, false])
+        test(`a helper asks as its conversation does, whatever the folder says (new design: ${signature})`, async () => {
+          design.signature = signature
+          seed(marked(CHAT), marked("ses_helper", undefined, "", CHAT))
+          remembered({ [all]: true })
+          const permission = mount()
+          expect(await permission.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+          expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+          await ask(request("per_chat"))
+          await ask(request("per_helper", "ses_helper"))
+          expect(engine.answered).toEqual([])
+        })
+    })
+
+  test("Manual set elsewhere while this window heard nothing: it answers nothing by an old mark", async () => {
+    seed(marked(CHAT, "full"), marked("ses_helper", undefined, "", CHAT))
+    const permission = mount()
+    await ask(request("per_full", "ses_helper"))
+    expect(engine.answered).toEqual(["per_full"])
+    engine.sessions[CHAT] = marked(CHAT, "manual", "another window")
+    await ask(request("per_chat"))
+    await ask(request("per_helper", "ses_helper"))
+    expect(engine.answered).toEqual(["per_full"])
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    // One the engine cannot be asked about waits for the person too.
+    seed(marked(CHAT, "full"))
+    delete engine.sessions[CHAT]
+    await ask(request("per_unread"))
+    expect(engine.answered).toEqual(["per_full"])
+  })
+
+  test("a pick of the mode the box says already shows as on its way until the engine has it, a message does not", async () => {
+    seed(marked(CHAT))
+    const permission = mount()
+    const gate = later()
+    engine.gate = gate.promise
+    const sent = permission.settle(CHAT, DIRECTORY, target)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBeUndefined()
+    const picked = permission.disableAutoAccept(CHAT, DIRECTORY)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBe("manual")
+    gate.resolve()
+    expect(await Promise.all([sent, picked])).toEqual([true, true])
+    expect(permission.modePending(CHAT, DIRECTORY)).toBeUndefined()
+
+    // An engine that knows no modes is told nothing.
+    engine.capabilities = { permissionMode: false }
+    const kept = permission.disableAutoAccept(CHAT, DIRECTORY)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBeUndefined()
+    await kept
+  })
+
+  test("a message sent before the stored settings are read goes in the mode they say", async () => {
+    seed(marked(CHAT))
+    const read = later()
+    desktop({ [acceptKey(CHAT, DIRECTORY)]: true }, read.promise)
+    const permission = mount()
+    const settled = permission.settle(CHAT, DIRECTORY, target)
+    await Bun.sleep(5)
+    expect(engine.told).toEqual([])
+    read.resolve()
+    expect(await settled).toBe(true)
+    expect(engine.told.map((item) => item.mode)).toEqual(["full"])
   })
 
   test("an answer that does not arrive is given again, then left to the person", async () => {

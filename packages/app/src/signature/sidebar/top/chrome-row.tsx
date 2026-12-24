@@ -7,11 +7,12 @@ import { useTabs } from "@/context/tabs"
 import { useFrameContext } from "../../frame/frame-context"
 import { handFocus, SIDEBAR_TOGGLE } from "../../frame/hand-focus"
 import { AgentGlyph, BackGlyph, EditorGlyph, ForwardGlyph, HideSidebarGlyph } from "../glyphs"
-import { shortcut } from "../keys"
+import { useShortcuts } from "../keys"
 import { canBack, canForward, followHistory, historyBack, historyForward } from "./history"
 
 export function SidebarChromeRow() {
   const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const location = useLocation()
   const tabs = useTabs()
   const editor = () => ctx.bridge.workspaceMode() === "editor"
@@ -27,7 +28,7 @@ export function SidebarChromeRow() {
       <VxsIconButton
         size={28}
         label={ctx.t("vxs.frame.sidebar.hide")}
-        title={`${ctx.t("vxs.frame.sidebar.hide")}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
+        title={shortcuts.tip(ctx.t("vxs.frame.sidebar.hide"), "sidebar")}
         onClick={() => handFocus(ctx.sidebar.toggle, SIDEBAR_TOGGLE)}
       >
         <HideSidebarGlyph />
@@ -35,7 +36,7 @@ export function SidebarChromeRow() {
       <VxsIconButton
         size={28}
         label={ctx.t("vxs.frame.back")}
-        title={`${ctx.t("vxs.frame.back")}  ${shortcut(ctx, "⌘[", "Ctrl+[")}`}
+        title={shortcuts.tip(ctx.t("vxs.frame.back"), "back")}
         disabled={!canBack()}
         onClick={() => historyBack(ctx.trigger)}
       >
@@ -44,7 +45,7 @@ export function SidebarChromeRow() {
       <VxsIconButton
         size={28}
         label={ctx.t("vxs.frame.forward")}
-        title={`${ctx.t("vxs.frame.forward")}  ${shortcut(ctx, "⌘]", "Ctrl+]")}`}
+        title={shortcuts.tip(ctx.t("vxs.frame.forward"), "forward")}
         disabled={!canForward()}
         onClick={() => historyForward(ctx.trigger)}
       >
@@ -63,7 +64,7 @@ export function SidebarChromeRow() {
           data-component="vxs-mode-segment"
           aria-label={ctx.t("vxs.sidebar.mode.agent")}
           aria-pressed={!editor()}
-          title={`${ctx.t("vxs.sidebar.mode.agent")}  ${shortcut(ctx, "⌘⇧E", "Ctrl+Shift+E")}`}
+          title={shortcuts.tip(ctx.t("vxs.sidebar.mode.agent"), "mode")}
           onClick={() => ctx.bridge.open.agentMode()}
         >
           <AgentGlyph />
@@ -73,7 +74,7 @@ export function SidebarChromeRow() {
           data-component="vxs-mode-segment"
           aria-label={ctx.t("vxs.sidebar.mode.editor")}
           aria-pressed={editor()}
-          title={`${ctx.t("vxs.sidebar.mode.editor")}  ${shortcut(ctx, "⌘⇧E", "Ctrl+Shift+E")}`}
+          title={shortcuts.tip(ctx.t("vxs.sidebar.mode.editor"), "mode")}
           onClick={() => ctx.bridge.open.codeEditor()}
         >
           <EditorGlyph />
