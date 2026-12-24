@@ -769,6 +769,8 @@ export default function Page() {
   const messages = timeline.messages
   const messagesReady = timeline.ready
   const sessionSync = () => {
+    const broken = timeline.broken()
+    if (broken) throw broken.error
     const failed = timeline.failed()
     if (failed && isCurrentSessionNotFoundError(failed.error, params.id)) throw failed.error
     return timeline.resource()

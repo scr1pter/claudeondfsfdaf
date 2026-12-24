@@ -3,6 +3,7 @@ import { createMemo, createResource, createSignal, onCleanup, untrack, type Acce
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { same } from "@/utils/same"
+import { isEngineError } from "@/utils/server-errors"
 
 const emptyUserMessages: UserMessage[] = []
 const sessionFreshness = 15_000
@@ -73,9 +74,18 @@ export function createTimelineModel(input: {
     { id: undefined, done: false },
     { equals: (a, b) => a.id === b.id && a.done === b.done },
   )
-  const failed = () => {
+  const failure = () => {
     const id = input.sessionID()
-    return id && !ready().done ? failures()[id] : undefined
+    return id ? failures()[id] : undefined
+  }
+  /** The messages did not come, and may when they are asked for again. */
+  const failed = () => (ready().done ? undefined : failure())
+  /** The session itself cannot be shown, whatever else came: the engine says why, or nothing is known of it. */
+  const broken = () => {
+    const id = input.sessionID()
+    const found = failure()
+    if (!id || !found) return undefined
+    return isEngineError(found.error) || serverSync().session.data.info[id] === undefined ? found : undefined
   }
   const retry = () => {
     const id = input.sessionID()
@@ -120,6 +130,7 @@ export function createTimelineModel(input: {
 
   return {
     arriving,
+    broken,
     failed,
     history: { loadOlder, loading, more },
     lastUserMessage: createMemo(() => visibleUserMessages().at(-1)),

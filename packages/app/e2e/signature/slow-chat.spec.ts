@@ -293,10 +293,12 @@ test.describe("a message sent before the chat arrived", () => {
     await expect(box(page)).toHaveText("Sent early")
     const again = page.getByRole("button", { name: "Try again", exact: true })
     await again.focus()
+    read.answer = Promise.withResolvers<void>()
     await page.keyboard.press("Enter")
     // Read again, refused again: the button is there all the while and has the keyboard.
     await expect(again).toHaveAttribute("aria-disabled", "true")
     await expect(again).toBeFocused()
+    read.answer.resolve()
     await expect(again).toHaveAttribute("aria-disabled", "false")
     await expect(again).toBeFocused()
     expect(sent).toEqual([])

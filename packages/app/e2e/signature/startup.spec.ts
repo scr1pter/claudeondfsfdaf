@@ -429,7 +429,8 @@ test("a session that fails shows the error page in its own panel; the sidebar st
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await page.route(new RegExp(`/session/${setup.sessionID}(?:\\?|$)`), (route) =>
+  // Its messages too: the list the sidebar reads can know the session first.
+  await page.route(new RegExp(`/session/${setup.sessionID}(?:/message)?(?:\\?|$)`), (route) =>
     route.request().resourceType() === "document"
       ? route.fallback()
       : route.fulfill({
