@@ -44,9 +44,16 @@ mock.module("./store", () => ({
   removeStoreFileIfEmpty: () => undefined,
 }))
 
-const { discardSwarmRun, getSwarmRun, listSwarmRuns, mergeSwarmRunSelection, resumeSwarmRun, stopSwarmRun, stopSwarmTask } = await import(
-  "./swarm-orchestrator"
-)
+const {
+  discardSwarmRun,
+  getSwarmRun,
+  listSwarmRuns,
+  mergeSwarmRun,
+  mergeSwarmRunSelection,
+  resumeSwarmRun,
+  stopSwarmRun,
+  stopSwarmTask,
+} = await import("./swarm-orchestrator")
 const {
   createParallelWorkspace,
   getParallelWorkspace,
@@ -867,6 +874,29 @@ describe("swarm lifecycle", () => {
     expect(merged.status).toBe("merged")
     expect(merged.error).toBeUndefined()
     expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+  })
+
+  test("a run goes into the branch the review named at the first press, and into no other", async () => {
+    for (const merge of [
+      (id: string, branch: string) => mergeSwarmRun(id, false, { branch }),
+      (id: string, branch: string) => mergeSwarmRunSelection(id, { files: ["f.txt"] }, false, { branch }),
+    ]) {
+      const run = await seed("needs review")
+      const staging = join(directory, "staging", "repo")
+      await rm(join(staging, ".git"), { recursive: true, force: true })
+      await writeFile(join(staging, "f.txt"), "one\n")
+      await runGit(["init", "-q", "-b", "main"], staging)
+      await runGit(["add", "."], staging)
+      await runGit(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"], staging)
+      const aggregate = await stagingWorker("aggregate")
+      await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+      await runGit(["checkout", "-q", "-b", "other"], staging)
+      patchRun({ coordinatorWorkspaceId: aggregate.id, diff: (await refreshParallelWorkspace(aggregate.id)).diff })
+      await expect(merge(run.id, "main")).rejects.toThrow("other")
+      expect(await Bun.file(join(staging, "f.txt")).text()).toBe("one\n")
+      expect((await merge(run.id, "other")).status).toBe("merged")
+      expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+    }
   })
 
   test("Discard clicked while Resume is still checking the run leaves the run discarded", async () => {
