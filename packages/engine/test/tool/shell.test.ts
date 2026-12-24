@@ -3050,6 +3050,23 @@ describe("tool.shell what always-allow saves", () => {
     60_000,
   )
 
+  // cmd looks for a program in the current folder before it looks anywhere else, and `echo` is its own.
+  it.live("under cmd only its own echo is saved with any arguments, and answered so", () =>
+    inEach(["cmd"], () =>
+      Effect.gen(function* () {
+        const saved = [...BashArity.ANY].map((name) => `${name} *`)
+        for (const command of ["ls src", "cat a.txt", "grep x a.txt", "git status --short", "echo x && ls src"]) {
+          const requests = yield* asks(command)
+          expect([command, requests.at(-1)!.always]).toEqual([command, [command]])
+          expect([command, stops(requests, saved), stops(requests, [command])]).toEqual([command, true, false])
+        }
+        const echo = yield* asks("echo x")
+        expect(echo.at(-1)!.always).toEqual(["echo *"])
+        expect(stops(echo, saved)).toBe(false)
+      }),
+    ),
+  )
+
   // For every command that is saved with any arguments: what can follow it and do more than print is asked for.
   const endings = [
     "; touch x",

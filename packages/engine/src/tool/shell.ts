@@ -151,7 +151,7 @@ type Scan = {
   enters?: boolean
   /** The shell that read the line may not be as it was before it, for the lines typed into it next. */
   lasting?: boolean
-  /** A command that prints files may read past the folder. */
+  /** A command that is saved with any arguments may read past the folder, or be a file in it. */
   reaches?: boolean
   /** The whole line, where "always" is saved and answered only by that, with the folder (ShellPermission.ask). */
   exact?: string
@@ -1788,6 +1788,8 @@ export const ShellPermission = Effect.gen(function* () {
     }
     const inside = Effect.fnUntraced(function* (item: (typeof list)[number]) {
       const name = BashArity.always(item.tokens, ps)?.slice(0, -2).toLowerCase()
+      // cmd runs a file of such a name in the current folder before the program, and only `echo` is its own command.
+      if (shellKind === "cmd" && name && name !== "echo") return false
       if (!name || BashArity.NAMES_NO_FILE.has(name)) return true
       const words = item.command.slice(1).map((arg) => shellWord(arg.text, cwd, ps, shell))
       const flags = words.filter((word) => word.startsWith("-"))
