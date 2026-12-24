@@ -140,7 +140,19 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
-  await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
+  const rows = page.getByRole("menuitemradio")
+  // The menu moves the focus to a row itself once it is open; a key before that has nothing to move.
+  const focused = () => rows.evaluateAll((all) => all.indexOf(document.activeElement as HTMLElement))
+  await expect.poll(focused).toBeGreaterThanOrEqual(0)
+  await page.keyboard.press("Home")
+  await expect.poll(focused).toBe(0)
+  const wanted = page.getByRole("menuitemradio", { name: option, exact: true })
+  const place = await wanted.evaluate((row) => [...document.querySelectorAll('[role="menuitemradio"]')].indexOf(row))
+  for (const row of Array.from({ length: place }, (_, index) => index + 1)) {
+    await page.keyboard.press("ArrowDown")
+    await expect.poll(focused).toBe(row)
+  }
+  await expect(wanted).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(select(page, name)).toContainText(shown)
 }
