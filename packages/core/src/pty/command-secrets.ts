@@ -41,17 +41,20 @@ export function folder(path: string, env: Env) {
 
 // ---- What is no secret by its form
 
-// A checksum with its kind before it and as long as its kind is, an id or a commit in a path, and the hash a build puts
-// into a file's name. They are looked at after the names
-// ("API_KEY=<id>"), and only what is no secret of the environment is left.
+// A checksum with its kind before it and as long as its kind is, an id or a commit in a path, the hash a build puts
+// into a file's name, and what joins the names of a language's path ("TestPassword::test_reset"). They are looked at
+// after the names ("API_KEY=<id>"), and only what is no secret of the environment is left.
 const HARMLESS =
-  /\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
+  /(?<=\w)::(?=[a-z_])|\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:h1:[A-Za-z0-9+/]{43}=|sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
 
 // Characters no text means anything by, which stand for what is put aside while the rest is read.
 const PRIVATE_USE = /[\ue000-\uf8ff]/g
 function asideOf(env: Env) {
   const kept: string[] = []
-  const secrets = Object.entries(env).flatMap(([name, value]) => (value && smells(name) ? [value] : []))
+  // A switch ("SSO_AUTH=1") is none, and its one sign stands in every checksum.
+  const secrets = Object.entries(env).flatMap(([name, value]) =>
+    value && value.length >= 6 && smells(name) ? [value] : [],
+  )
   return {
     put: (text: string) =>
       kept.length < 6_000 && !secrets.some((value) => text.includes(value) || value.includes(text))

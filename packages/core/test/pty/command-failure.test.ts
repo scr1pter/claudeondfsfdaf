@@ -454,8 +454,14 @@ describe("the output of a failed command", () => {
       `GET /api/users/${id} 500 in 12ms`,
       "const password = await prompt('Password')",
       "const token = getToken()",
+      "FAILED tests/test_password.py::TestPassword::test_reset - assert 1 == 2",
+      "test auth::password::tests::it_asks ... FAILED",
+      "error[E0425]: cannot find function `check` in module `crate::api_key`, did you mean `Token::check`?",
+      "verifying github.com/acme/app@v1.2.3: go.sum: h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=",
     ]
     expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+    // A switch of the environment is no secret to look for, whatever its name says.
+    expect(output(kept.join("\r\n"), { SSO_AUTH: "1", ASK_PASS: "0" }).output.split("\n")).toEqual(kept)
     expect(command("TOKEN=$(cat token) deploy", "", true)).toBe("TOKEN=$(cat token) deploy")
     expect(output(`app@sha256:${hex} TOKEN=Zq81Hunter9`).output).toBe(`app@sha256:${hex} TOKEN=[redacted]`)
     expect(output(`GET /api/users/${id}?token=Zq81Hunter9`).output).toBe(`GET /api/users/${id}?token=[redacted]`)
@@ -471,6 +477,9 @@ describe("the output of a failed command", () => {
       "const token = getToken('swordfish')",
       "TOKEN=$(echo swordfish) deploy",
       "password: swordfish(a)",
+      "password: :swordfish",
+      "PASSWORD=swordfish::harbour",
+      "https://me:swordfish::harbour@example.com",
     ]
     const shown = [hex, id, integrity.slice(20, 60), "swordfish"]
     expect(given.filter((text) => shown.some((value) => output(text).output.includes(value)))).toEqual([])
