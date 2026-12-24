@@ -8,8 +8,10 @@ import { REDACTED, TOKEN_SHAPES } from "./redact"
 export const LOG_TEXT_MAX = 2_000
 // Text past what is shown is read too, so that a secret at the end is masked whole. What is left at the end of a cut
 // text may be half a secret that no pattern knows, and is dropped.
-const LOG_TEXT_READ = LOG_TEXT_MAX * 2
 const LOG_TEXT_DROPPED = LOG_TEXT_MAX / 2
+const LOG_TEXT_READ = LOG_TEXT_MAX + LOG_TEXT_DROPPED
+/** The longest line of which it is known what it leaves open. */
+const OPEN_LINE_READ = LOG_TEXT_MAX * 2
 /** The most of one text that is looked at before its colours are taken out. */
 export const LOG_TEXT_RAW = LOG_TEXT_MAX * 20
 const MASK = "[REDACTED]"
@@ -59,6 +61,8 @@ const COOKIE_PAIR =
 // A row of a cookie jar file: site, subsites, path, secure, end, name, value.
 const COOKIE_ROW = /\b((?:TRUE|FALSE)[ \t]+\/\S{0,200}[ \t]+(?:TRUE|FALSE)[ \t]+\d+[ \t]+\S{1,200}[ \t]+)\S[^\n]*/g
 
+/** Without one of these no name is given a value. */
+const SEPARATOR = /[:=]/
 // A name and its separator, at the start of the name alone, so a long run of letters is read once.
 const NAMED =
   /(?<![\w.-])([\w.-]+)((?:\[[\w.-]{0,40}\]){0,8}[\\"'`\]]*[ \t]*(?:\(\d{1,3}\)[ \t]*)?(?:=>|[:=]{1,3})\s*)/g
@@ -232,6 +236,7 @@ function maskEncoded(text: string) {
 }
 
 function maskNamed(text: string) {
+  if (!SEPARATOR.test(text)) return text
   const out: string[] = []
   const at = { copied: 0 }
   NAMED.lastIndex = 0
@@ -414,9 +419,10 @@ export type OpenSecret = { lead: string } & (
 
 /** What a line of a log (without its colours) leaves open, for the lines after it to be masked. */
 export function openSecret(line: string): OpenSecret | undefined {
-  if (line.length > LOG_TEXT_READ) return undefined
+  if (line.length > OPEN_LINE_READ) return undefined
   const field = FORM_LINE.exec(line)
   if (field && kindOfField(field[1]!)) return { until: "next", lead: line.slice(0, field.index) }
+  if (!SEPARATOR.test(line)) return undefined
   NAMED.lastIndex = 0
   for (let match = NAMED.exec(line); match; match = NAMED.exec(line)) {
     const from = NAMED.lastIndex
@@ -471,7 +477,7 @@ const INSIDE = [
 
 /** Whether a line can belong to what the one before it left open. An ordinary line of the log does not. */
 export function holdsSecret(open: OpenSecret, line: string) {
-  const { text, deeper } = under(open.lead, line.slice(0, LOG_TEXT_READ))
+  const { text, deeper } = under(open.lead, line.slice(0, OPEN_LINE_READ))
   if (open.until === "next") return isLone(text)
   return deeper || (open.until === "close" && INSIDE.some((shape) => shape.test(text)))
 }
@@ -479,7 +485,7 @@ export function holdsSecret(open: OpenSecret, line: string) {
 /** How a line changes what the one before it left open. */
 export function closeSecret(open: OpenSecret, line: string): OpenSecret | undefined {
   if (open.until !== "close") return open.until === "indent" ? open : undefined
-  const { text, deeper } = under(open.lead, line.slice(0, LOG_TEXT_READ))
+  const { text, deeper } = under(open.lead, line.slice(0, OPEN_LINE_READ))
   const { depth } = nesting(text, open.depth)
   // What is set in deeper is not its end, whatever brackets a comment or a text there has.
   return depth > 0 || deeper ? { ...open, depth: Math.max(1, depth) } : undefined
