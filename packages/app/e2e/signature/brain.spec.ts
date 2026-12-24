@@ -932,7 +932,8 @@ test("memory: learning is never shown as on while the settings cannot be read", 
 
     // Opened now, the page has never read it.
     await page.reload()
-    await page.locator("[data-vxs-sidebar]").waitFor()
+    // Settings open again where they were, which covers the sidebar.
+    await page.locator("[data-vxs-sidebar]").or(brain(page)).filter({ visible: true }).first().waitFor()
     if (!(await brain(page).isVisible())) await page.keyboard.press("F9")
     await expect(brain(page).getByText(words)).toBeVisible()
     await expect(learning).toHaveCount(0)
