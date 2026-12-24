@@ -100,3 +100,62 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - merge: U34B the message box keeps the keyboard after a send, and the Chat board screen by screen
 - fix(app): Ask the agent on a finding in the chat puts it in the message box, as the board does
 - test: twenty Windows machines share the browser tests
+- merge: the billing test closes an answer when its client leaves, as Node does
+- merge: U57 what the button check covered
+- merge: U34C closing the find bar gives the keyboard to the message box, and the Context tests know the new design
+- merge: U35 the agent launcher opens with the keyboard in its instructions
+- merge: read-composer an arrow key while the repository picker opens is not lost, and a corrected commit message is checked again
+- fix(app): the ring's hover card shows its labels whole
+- test: eighteen Linux machines share the browser tests
+- merge: practice app: Vector Beta opens in the new design, is called Vector Beta, Vector Hands finds its program on Windows, New session has one name and one key
+- test(app): a draft is opened again with Settings' own way back
+- test(desktop): the publishing log is read as it is written where temporary files lie in the home folder
+- fix(ui): the text field's style rules name its own parts, and three tests stand on their own
+- merge: U33/U25 changes that could not be read are never called clean, and can be read again
+- merge: U20 code in an answer stands at once, and its colours follow
+- test: six tests hold on Windows and with today's words for Vector Local
+- merge: U19 a report the engine took is not offered to be returned again
+- merge: U36/U48 a dialog closed with Escape no longer swallows an Enter, menus and Settings open without restyling the page, GitLab's sign-in drops an old code
+- merge: U49/U32 a cloud job starts in the new look, and a slow read of zero data retention ends control in time
+- merge: read-composer Stop and an undo hold a message that still waits for its last question
+- merge: Manual holds in every window, for helpers, first and waiting messages, and for a shell the repository names
+- test(app): the account page's stand-in remembers which usage alerts went, as the desktop does
+- docs: the release notes' list has what the last joins changed for people
+- test(app): Connected tools is found behind a question and closed with its button, as Escape keeps an amount being typed
+- merge: U49/U32 every Codium model names the cheapest plan it is in, and Connections opens the new cloud jobs dialog
+- test(app): the divider after a compaction in the new design's words
+- merge: U35 the launcher's test asks for the board's border instead of a ring
+- merge: U24A the Models board screen by screen, and a click right after Escape in the model picker
+- merge: U22 Inspect read and repaired by a fresh reader, Show the page in light, and Browser's menus keep the keyboard
+- test(app): after an undone block the keyboard is on the diff, in the older test too
+- docs: more of what the release notes must say
+- merge: a fresh reader's repairs in the desktop part: merges, pushes, Quit and Restart never cut work off silently
+- merge: U14 what is typed right behind New session, the sidebar or Search arrives in the new message box
+- test(app): the browser's stand-in knows a page shown in light
+- merge: U17 a settings switch keeps the keyboard while it saves
+- merge: U49/U32 the Codium and Settings Models boards compared screen by screen
+- merge: U27/U28 a finding reaches the task it was meant for, once, and Vectorscope's pages keep the keyboard
+- merge: U44 reading a repository starts no program that only its own Git settings name, until it is trusted
+- merge: U53 a short chat reads its older messages by itself, and the old specs follow the new design
+- test(engine): the command of the Vector Local shell test is written for every shell
+- docs: what the last joined parts change, for the release notes
+- merge: U14 a new session whose first message cannot be read yet stays open, with the message on screen
+- test(engine): two tests hold on Windows, where a link is named by where it leads and names are narrower
+- chore(desktop): commit the measured Mac helper identity 1.0.18
+- merge: U49 a command typed right after the app gave the focus goes out, and the free automatic model is found by its shown name
+- merge: U34C the Memory page keeps its view, reads again on return, and the acceptance specs read both designs
+- merge: the message box, Stop takes back whatever waits, slow chats show no guessed model, files are waited for
+- merge: U48 and U36 the last slow clicks, and five faults found when they were read again
+- merge: U27 and U28 New task starts a task, a merge waits for a second press, findings do not wait behind a question
+- docs: the release notes list says what Stop, waiting files and the workflow form do now
+- merge: U17 every row of the Live list opens something, and a review's row opens the running review
+- merge: U24A the Panels menu says the header's number of changed files
+- fix(session-ui): a cancelled undo gives the keyboard back to its button in every Chromium
+- fix(app): Vector Local's list names no other maker's agent, and an organization by its name
+- fix(app): a message that waits for a picture says why it stayed, and Stop works meanwhile
+- fix(app): an undo or a restore leaves a terminal command in its box
+- test(session-ui): the highlighter's colours are compared without its time limit
+- merge: U44 a comment on a plan is not lost when a message comes while the conversation opens
+- merge: U33 an ask does not take the keyboard from a button that its own press turned off
+- docs: three more lines for the release notes
+- fix(app): the message that waits for its files has a place for why one did not come

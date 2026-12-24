@@ -85,7 +85,7 @@ for (const [zoom, tabs] of [
     await page.setContent(`
       <html data-shell="signature" data-vector-native-chrome="windows" style="--vector-native-chrome-right:${layout.right}px">
       <style>body{margin:0}${signature}</style>
-      <main data-vxs-stage>
+      <main data-vxs-stage ${tabs ? "data-vxs-tabbed" : ""}>
         ${tabs ? `<div><nav data-vxs-session-tabs>${tab.repeat(30)}</nav></div>` : ""}
         <header data-vxs-header><span style="flex:1"></span><button>Panels</button></header>
         <header data-vxs-header data-kind="editor"><span style="flex:1"></span><button>Back to chat</button></header>

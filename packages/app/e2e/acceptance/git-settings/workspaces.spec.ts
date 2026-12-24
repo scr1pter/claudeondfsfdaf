@@ -119,10 +119,18 @@ test("a workspace can be reset or deleted from the app", async ({ page }) => {
   await newSession(page)
 
   // A right click on a workspace in the menu shows Reset and Delete under it.
-  const manage = async () => {
+  // The new design has it in the menu of the branch's chip.
+  const name = path.basename(created.directory)
+  const design = await signature(page)
+  const open = async () => {
+    if (design) return page.locator('[data-chip="branch"]').click()
     await workspaceMenu(page, "Local").click()
-    await page.getByRole("menuitem", { name: "Workspace…" }).hover()
-    const item = page.getByRole("menuitem", { name: path.basename(created.directory), exact: true })
+    await expect(page.getByText("Run session in")).toBeVisible()
+  }
+  const manage = async () => {
+    await open()
+    if (!design) await page.getByRole("menuitem", { name: "Workspace…" }).hover()
+    const item = page.getByRole(design ? "menuitemradio" : "menuitem", { name, exact: true })
     await expect(item).toBeVisible()
     await item.click({ button: "right" })
     await expect(
@@ -133,7 +141,10 @@ test("a workspace can be reset or deleted from the app", async ({ page }) => {
   }
   const confirm = async (action: "Reset workspace" | "Delete workspace") => {
     await page.getByRole("menuitem", { name: action, exact: true }).click()
-    const dialog = page.getByRole("dialog").filter({ hasText: `${action} "${path.basename(created.directory)}"?` })
+    const dialog = page
+      .getByRole("dialog")
+      .or(page.getByRole("alertdialog"))
+      .filter({ hasText: `${action} "${name}"?` })
     await expect(dialog).toContainText("Unmerged changes detected in this workspace.")
     return { dialog, button: dialog.getByRole("button", { name: action, exact: true }) }
   }
@@ -157,7 +168,11 @@ test("a workspace can be reset or deleted from the app", async ({ page }) => {
   await expect.poll(() => existsSync(created.directory)).toBe(false)
   await expect.poll(() => git(project, "worktree", "list", "--porcelain")).not.toContain(created.directory)
   const gone = async () => {
-    await workspaceMenu(page, "Local").click()
+    await open()
+    if (design) {
+      await expect(page.getByRole("menuitemradio", { name: "New worktree…" })).toBeVisible()
+      return expect(page.getByRole("menuitemradio", { name, exact: true })).toHaveCount(0)
+    }
     await expect(page.getByRole("menuitem", { name: "New workspace" })).toBeVisible()
     await expect(page.getByRole("menuitem", { name: "Workspace…" })).toHaveCount(0)
   }

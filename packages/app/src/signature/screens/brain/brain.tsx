@@ -3,6 +3,8 @@
 import type { MemorySettings, VectorClient } from "@vectordevai/sdk/v2/client"
 import { createContext, createEffect, createMemo, createRoot, createSignal, onCleanup, useContext } from "solid-js"
 import { errorMessage } from "@/components/settings-v2/memory"
+import type { MemoryFilter } from "@/components/settings-v2/memory-model"
+import { onReturn } from "@/components/settings-v2/memory-rows"
 import { useGlobal } from "@/context/global"
 import { usePlatform, type Platform, type VaultPlatform } from "@/context/platform"
 import { useServer } from "@/context/server"
@@ -50,12 +52,18 @@ export function createBrain() {
   })
   // An open document has its own place for what a change did, right above what was changed.
   const [placed, setPlaced] = createSignal(false)
+  // What the Memory tab shows. It lasts as long as the page, so another tab and back changes nothing, as today.
+  const [whose, setWhose] = createSignal<"repository" | "personal">()
+  const [filter, setFilter] = createSignal<MemoryFilter>("active")
+  const [query, setQuery] = createSignal("")
   const say = (text: string, quiet = false) => setStatus({ tone: "ok", text, quiet })
   const fail = (text: string) => setStatus({ tone: "error", text })
   const refresh = () => {
     setVersion((value) => value + 1)
     memoryChanged()
   }
+  // What another window, a session or the command line forgot meanwhile does not stay on this screen.
+  onReturn(() => setVersion((value) => value + 1))
 
   // What every read is about: another server or repository never shows the last one's answer.
   const place = createMemo(() => JSON.stringify([server.key, directory() ?? ""]))
@@ -131,6 +139,7 @@ export function createBrain() {
     client,
     version,
     refresh,
+    memory: { whose, setWhose, filter, setFilter, query, setQuery },
     status,
     placed,
     setPlaced,
