@@ -54,7 +54,7 @@ const feed = (sessions: readonly TreeSession[], rest: LiveSource[] = []) =>
             kind: item.id === "repro" ? "cloud" : undefined,
             created: item.created,
             updated: item.updated,
-            href: item.href,
+            href: item.href ?? "/place/agent-dashboard",
           }),
         ),
       ...rest,
@@ -66,6 +66,7 @@ const scope: LiveSource = {
   title: "Vectorscope review · PR #2184",
   state: "running",
   kind: "scope",
+  href: "/place/vectorscope",
   created: minutes(41),
   updated: minutes(1),
 }
@@ -147,7 +148,7 @@ describe("what Live draws", () => {
   test("a session whose helper needs you needs you too; the helper's row says what for", () => {
     const sessions = helpers([{ asks: "Wants to run ls", working: true }])
     const items = orderLive(
-      [{ key: "root", session: "root", title: "root", state: "needs", created: 0, updated: 0 }],
+      [{ key: "root", session: "root", title: "root", state: "needs", created: 0, updated: 0, href: "/root" }],
       NOW,
     )
     const [root] = liveRows(drawLive(summarizeLive(items), [sessions], input), items, [sessions], input)

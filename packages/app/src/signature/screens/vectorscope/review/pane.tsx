@@ -4,7 +4,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
-import { oneClick } from "@/utils/one-press"
+import { oneClick, oneKey } from "@/utils/one-press"
 import {
   COMMENTS_SHOWN,
   FILES_SHOWN,
@@ -301,13 +301,18 @@ function Ended(props: { state: VectorscopeState; pr: PullRequestDetail }) {
   )
 }
 
+/** The shortest time that counts as a second press, as wherever else something is confirmed that cannot be undone. */
+const SECOND_PRESS = 400
+
 export function MergeCard(props: { state: VectorscopeState }) {
   const language = useLanguage()
   const model = () => props.state.model
   const off = () => Boolean(model().busy()) || model().reviewing()
   let actions: HTMLDivElement | undefined
+  let asked = 0
   // The buttons take each other's place, and a second Enter must not merge: the keyboard goes to the way back.
   const ask = (asking: boolean) => {
+    asked = Date.now()
     model().setConfirmingMerge(asking)
     requestAnimationFrame(() =>
       actions?.querySelector<HTMLElement>(`[data-vxs-part="${asking ? "vr-merge-cancel" : "vr-merge"}"]`)?.focus(),
@@ -346,7 +351,10 @@ export function MergeCard(props: { state: VectorscopeState }) {
           value={model().mergeStrategy()}
           disabled={Boolean(model().busy())}
           // The question stays: its button names the way it merges.
-          onChange={(value) => model().setMergeStrategy(value as "merge" | "squash" | "rebase")}
+          onChange={(value) => {
+            asked = Date.now()
+            model().setMergeStrategy(value as "merge" | "squash" | "rebase")
+          }}
         >
           <For each={MERGE_STRATEGIES}>
             {(strategy) => <VxsSegmentedItem value={strategy.value}>{strategy.label}</VxsSegmentedItem>}
@@ -368,7 +376,10 @@ export function MergeCard(props: { state: VectorscopeState }) {
             kind="danger"
             data-vxs-part="vr-merge-confirm"
             disabled={off()}
-            onClick={oneClick(() => void merge())}
+            onKeyDown={oneKey}
+            // It stands where "Merge…" was, and a merge cannot be taken back: a press right after that one is not an
+            // answer, nor is one right after the question changed.
+            onClick={oneClick(() => Date.now() - asked >= SECOND_PRESS && void merge())}
           >
             {language.t(`vxs.vectorscope.merge.confirm.${model().mergeStrategy()}`)}
           </VxsButton>

@@ -15,16 +15,18 @@ test("the worker's colours give the HTML the highlighter writes itself", async (
     python: "def f(a):\n    return a  # note\n\n",
     bash: "echo \"$HOME\" | grep 'a'  ",
   }
+  // The highlighter stops colouring a line after half a second, which a busy machine can need.
+  const tokenizeTimeLimit = 0
   for (const [lang, code] of Object.entries(samples)) {
     // As markdown-shiki.worker.ts sends them.
-    const lines = highlighter.codeToTokens(code, { lang: lang as "ts", theme: "Vector" }).tokens
+    const lines = highlighter.codeToTokens(code, { lang: lang as "ts", theme: "Vector", tokenizeTimeLimit }).tokens
     const tokens = lines.flatMap((line, index): MarkdownToken[] => [
       ...line.map(
         (token): MarkdownToken => [token.content, stringifyTokenStyle(token.htmlStyle ?? getTokenStyleObject(token))],
       ),
       ...(index === lines.length - 1 ? [] : [["\n", ""] as MarkdownToken]),
     ])
-    const own = highlighter.codeToHtml(code, { lang, theme: "Vector", tabindex: false })
+    const own = highlighter.codeToHtml(code, { lang, theme: "Vector", tabindex: false, tokenizeTimeLimit })
     expect(toHtml(tokens)).toBe(own.replaceAll("&#x26;", "&amp;").replaceAll("&#x3C;", "&lt;"))
   }
 })

@@ -104,7 +104,7 @@ export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; a
         glyph: entry.panel.glyph,
         shortcut: command.keybind(panelKeyCommand(entry.panel.id)),
         checked: entry.checked,
-        badge: entry.panel.badge?.(ctx),
+        badge: entry.panel.badge?.(ctx, "menu"),
       }
     }),
   )

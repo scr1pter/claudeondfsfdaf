@@ -311,7 +311,7 @@ export function SignaturePanelStrip(props: {
                 </Show>
               </span>
               {ctx.t(panel.label)}
-              <PaneBadge badge={panel.badge?.(ctx)} />
+              <PaneBadge badge={panel.badge?.(ctx, "chip")} />
             </Chip>
           )}
         </For>

@@ -16,25 +16,18 @@ export function SessionTabs() {
   // The stage is in the document only once the layout around this component is.
   const [stage, setStage] = createSignal<Element>()
   onMount(() => queueMicrotask(() => setStage(document.querySelector("[data-vxs-stage]") ?? undefined)))
-  // The strip is the window's first row then, so the header under it leaves no room for the window's buttons (frame.css).
-  createEffect(() => {
-    const element = stage()
-    if (!element || !strip.shown()) return
-    element.setAttribute("data-vxs-tabbed", "")
-    onCleanup(() => element.removeAttribute("data-vxs-tabbed"))
-  })
   return (
     <Show when={strip.shown() && stage()}>
       {(mount) => (
         <Portal mount={mount()}>
-          <Strip />
+          <Strip stage={mount()} />
         </Portal>
       )}
     </Show>
   )
 }
 
-function Strip() {
+function Strip(props: { stage: Element }) {
   const ctx = useFrameContext()
   const tabs = useTabs()
   const server = useServer()
@@ -44,6 +37,13 @@ function Strip() {
   const navigate = useNavigate()
   const sidebar = useShellSidebar()
   const list = createMemo(() => tabs.store.filter((tab): tab is SessionTab => tab.type === "session"))
+  // The strip is the window's first row then, so the header under it leaves no room for the window's buttons (frame.css).
+  createEffect(() => {
+    if (!list().length) return
+    const stage = props.stage
+    stage.setAttribute("data-vxs-tabbed", "")
+    onCleanup(() => stage.removeAttribute("data-vxs-tabbed"))
+  })
   // As the titlebar matches a route to its tab: the session itself, or the one that launched the helper shown.
   const current = createMemo(() => {
     const own = list().find((tab) => tabHref(tab) === location.pathname)

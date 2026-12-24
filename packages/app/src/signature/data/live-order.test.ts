@@ -5,6 +5,7 @@ const NOW = Date.parse("2026-12-09T10:00:00.000Z")
 const ago = (minutes: number) => NOW - minutes * 60_000
 const source = (key: string, state: LiveSource["state"], created: number, updated = created): LiveSource => ({
   key,
+  href: `/${key}`,
   title: key,
   state,
   created: ago(created),

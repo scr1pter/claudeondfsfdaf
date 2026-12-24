@@ -932,6 +932,23 @@ for (const [name, ask] of [
       .toEqual([{ path: `/session/${WARN_ID}/permissions/per_free`, body: { response: "reject" } }])
   })
 
+test("an ask does not take the keyboard from a button that its own press turned off", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  const button = page.locator('[data-vxs-tool="tasks"]')
+  await button.focus()
+  // As Forward does with nothing ahead any more: the browser then says that nobody has the keyboard.
+  await button.evaluate((element: HTMLButtonElement) => (element.disabled = true))
+  await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(true)
+  app.ask("per_off", commandAsk)
+  await armed(page, commandAsk.patterns[0]!)
+  const deny = page.getByRole("button", { name: "Deny" })
+  await expect(deny).toBeVisible()
+  await expect(deny).not.toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
 for (const [name, keys] of [
   ["the search palette, with a Tab in it", ["Meta+k", "Tab", "Escape"]],
   ["a Ctrl+Tab", ["Control+Tab"]],
@@ -1496,38 +1513,54 @@ test("words written while a message is restored stay when that fails", async ({ 
   await expect(page.getByRole("button", { name: "2 rolled back messages" })).toBeVisible()
 })
 
-for (const fails of [true, false])
-  test(`a terminal command in the box ${fails ? "is still one after a message could not be restored" : "gives way to a restored message, which is no command"}`, async ({
-    page,
-  }) => {
-    await open(page, { header: true, revert: true })
-    const headers = { "access-control-allow-origin": "*" }
-    const ran: string[] = []
-    await page.route(/\/session\/[^/]+\/(?:shell|prompt_async)(?:\?|$)/, (route) => {
-      if (route.request().method() !== "POST") return route.fallback()
-      ran.push(new URL(route.request().url()).pathname.split("/").at(-1)!)
-      return route.fulfill({ status: 204, headers })
-    })
-    if (fails)
-      await page.route(/\/session\/[^/]+\/unrevert(?:\?|$)/, (route) =>
-        route.fulfill({ status: 500, headers, json: { name: "UnknownError", data: { message: "No room" } } }),
+for (const on of [true, false])
+  for (const does of ["an undo", "a restore", "a restore that fails"])
+    test(`${on ? "Signature" : "the older design"}: a terminal command in the box is still one after ${does}`, async ({
+      page,
+    }) => {
+      await open(page, { header: true, revert: true }, { on })
+      const headers = { "access-control-allow-origin": "*" }
+      const ran: string[] = []
+      await page.route(/\/session\/[^/]+\/(?:shell|prompt_async)(?:\?|$)/, (route) => {
+        if (route.request().method() !== "POST") return route.fallback()
+        ran.push(new URL(route.request().url()).pathname.split("/").at(-1)!)
+        return route.fulfill({ status: 204, headers })
+      })
+      const fails = does === "a restore that fails"
+      if (fails)
+        await page.route(/\/session\/[^/]+\/unrevert(?:\?|$)/, (route) =>
+          route.fulfill({ status: 500, headers, json: { name: "UnknownError", data: { message: "No room" } } }),
+        )
+      const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+      await box.click()
+      await page.keyboard.type("!npm publish")
+      await expect(box).toHaveText("npm publish")
+      const undone = page.waitForResponse((response) => /\/(?:un)?revert$/.test(new URL(response.url()).pathname))
+      if (does === "an undo")
+        await page.getByRole("button", { name: "Revert message", exact: true }).last().press("Enter")
+      if (does !== "an undo") {
+        const dock = page.locator('[data-component="session-revert-dock"]')
+        const rows = dock.getByRole("button", { name: /^Restore message/ })
+        if (!(await rows.count())) await dock.getByRole("button").first().click()
+        // The last one brings nothing into the box; the one before it brings the message after it.
+        await (fails ? rows.last() : rows.first()).click()
+      }
+      await undone
+      if (fails) await expect(page.getByText("No room").first()).toBeVisible()
+      await expect(box).toHaveText("npm publish")
+      await box.click()
+      // A key that is no Enter: one right after an undo was meant for its button.
+      await page.keyboard.press("End")
+      await page.keyboard.press("Enter")
+      await expect.poll(() => ran).toEqual(["shell"])
+      await expect(box).toHaveText("")
+      if (fails) return
+      // The message that found no room is the last one in the history.
+      await page.keyboard.press("ArrowUp")
+      await expect(box).toHaveText(
+        does === "an undo" ? /^Warn in the Vectorscope review panel/ : "Then update the tests to match.",
       )
-    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
-    await box.click()
-    await page.keyboard.type("!npm publish")
-    await expect(box).toHaveText("npm publish")
-    const dock = page.getByRole("region", { name: "Rolled back messages" })
-    const rows = dock.getByRole("button", { name: /^Restore message/ })
-    if (!(await rows.count())) await dock.getByRole("button").first().click()
-    // The last one brings nothing into the box; the one before it brings the message after it.
-    await (fails ? rows.last() : rows.first()).click()
-    if (fails) await expect(page.getByText("No room").first()).toBeVisible()
-    await expect(box).toHaveText(fails ? "npm publish" : /\S/)
-    if (!fails) await expect(box).not.toContainText("npm publish")
-    await box.click()
-    await page.keyboard.press("Enter")
-    await expect.poll(() => ran).toEqual([fails ? "shell" : "prompt_async"])
-  })
+    })
 
 /** What the engine says changed since the undo; answers the messages it was asked about. */
 async function changedFiles(page: Page) {
@@ -1595,7 +1628,8 @@ for (const on of [true, false]) {
         },
       ])
     await expect(dialog).toHaveCount(0)
-    await expect(box).toHaveText("Then update the tests to match.")
+    // The command stays; the history has the message.
+    await expect(box).toHaveText("npm publish")
     expect(asked).toEqual(["msg_1021_user", "msg_1021_user"])
   })
 

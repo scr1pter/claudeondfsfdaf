@@ -12,6 +12,7 @@ import { usePlatform } from "./platform"
 import { useParams } from "@solidjs/router"
 import { decode64 } from "@/utils/base64"
 import { formatServerError } from "@/utils/server-errors"
+import { stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { trackAutoAnswer } from "./auto-answers"
 import { useLanguage } from "./language"
@@ -570,13 +571,18 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     /**
      * Before the person sends a message or starts work in a conversation: the engine it goes to has the mode the box
-     * shows. False when it did not take it, and then nothing may be sent. The person was told why.
+     * shows. False when it did not take it, and the person was told why, or when they stopped the conversation
+     * meanwhile: then nothing may be sent.
      */
-    function settle(sessionID: string, directory: string, client?: VectorClient): Promise<boolean> {
-      if (!ready()) return read.then(() => settle(sessionID, directory, client))
-      if (wantsAutoAccept(sessionID, directory)) return tell(sessionID, directory, "full", { to: client })
-      if (ownSettings() === "everything") return Promise.resolve(true)
-      return tell(sessionID, directory, "manual", { to: client })
+    async function settle(sessionID: string, directory: string, client?: VectorClient): Promise<boolean> {
+      const stop = stopSignal(sessionID)
+      if (!ready()) await read
+      const full = wantsAutoAccept(sessionID, directory)
+      const taken =
+        !full && ownSettings() === "everything"
+          ? true
+          : await tell(sessionID, directory, full ? "full" : "manual", { to: client })
+      return taken && !stop.aborted
     }
 
     return {

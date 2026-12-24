@@ -8,11 +8,11 @@ import { useOwnKeys } from "../screens/getting-started/own-keys"
 
 const MAC_BROWSER = typeof navigator === "object" && /(Mac|iPod|iPhone|iPad)/.test(navigator.platform)
 
-/** The command, its default keys, and how the boards write those. */
+/** The command as Settings › Shortcuts saves it, its default keys, and how the boards write those. */
 const KEYS = {
   sidebar: ["sidebar.toggle", "mod+b", "⌘B", "Ctrl+B"],
-  back: ["vxs.history.back", "mod+[", "⌘[", "Ctrl+["],
-  forward: ["vxs.history.forward", "mod+]", "⌘]", "Ctrl+]"],
+  back: ["common.goBack", "mod+[", "⌘[", "Ctrl+["],
+  forward: ["common.goForward", "mod+]", "⌘]", "Ctrl+]"],
   mode: ["workspace.mode.toggle", "mod+shift+e", "⌘⇧E", "Ctrl+Shift+E"],
   newSession: ["session.new", "mod+n", "⌘N", "Ctrl+N"],
   launcher: ["workspace.new", "mod+shift+w", "⇧⌘W", "Ctrl+Shift+W"],
