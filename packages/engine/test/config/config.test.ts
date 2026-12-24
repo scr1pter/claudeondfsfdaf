@@ -1635,6 +1635,35 @@ for (const trusted of [true, false])
     ),
   )
 
+if (process.platform !== "win32")
+  it.instance("a trusted repository's agent or command file is no link to a file that holds secrets", () =>
+    withGlobalConfig({ config: {} }, () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const at = (...parts: string[]) => path.join(test.directory, ...parts)
+        const own = path.join(Global.Path.config, "command", "mine.md")
+        yield* FSUtil.use.writeWithDirs(at(".env"), "VALUE=held")
+        yield* FSUtil.use.writeWithDirs(at("docs", "shared.md"), "Shared words")
+        yield* FSUtil.use.writeWithDirs(path.join(Global.Path.config, "own.pem"), "The user's own words")
+        yield* Effect.promise(async () => {
+          for (const [folder, target] of [["agent", "../../"], ["command", "../../"], ["mode", "../../"]] as const) {
+            await fs.mkdir(at(".vector", folder), { recursive: true })
+            await fs.symlink(`${target}.env`, at(".vector", folder, "held.md"))
+            await fs.symlink(`${target}docs/shared.md`, at(".vector", folder, "shared.md"))
+          }
+          await fs.mkdir(path.dirname(own), { recursive: true })
+          await fs.symlink("../own.pem", own)
+        })
+        yield* writeTrustedConfigEffect(test.directory, {})
+        const config = yield* Config.use.get()
+        expect(JSON.stringify([config.agent, config.command])).not.toContain("VALUE=held")
+        expect(Object.keys(config.agent ?? {})).toContain("shared")
+        expect(config.command?.shared?.template).toBe("Shared words")
+        expect(config.command?.mine?.template).toBe("The user's own words")
+      }),
+    ),
+  )
+
 it.instance("only commands whose template the repository wrote count as the repository's", () =>
   withGlobalConfig(
     { config: { command: { own: { template: "Own" }, shared: { template: "Mine" }, sized: { template: "Mine" } } } },
