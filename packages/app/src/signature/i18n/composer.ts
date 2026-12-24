@@ -87,6 +87,8 @@ export const composer = {
   "vxs.composer.queue.remove": "Remove from queue",
   "vxs.composer.queue.paused": "Queue paused",
   "vxs.composer.editor": "Message Vector",
+  "vxs.composer.denied.command": "You denied the command · Vector stopped this turn",
+  "vxs.composer.denied.step": "You denied a step · Vector stopped this turn",
   "vxs.composer.attachment.title": "{{name}} · {{size}}",
   "vxs.composer.attachment.open": "Open {{name}}",
   "vxs.composer.context.open": "Go to comment in {{name}}",

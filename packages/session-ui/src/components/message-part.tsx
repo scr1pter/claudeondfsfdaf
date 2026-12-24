@@ -41,7 +41,8 @@ import { type UiI18n, useI18n } from "@vectordevai/ui/context/i18n"
 import { BasicTool, GenericTool } from "./basic-tool"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { vxsDuration, vxsShellResult } from "../signature/copy"
+import { vxsCopy, vxsDuration, vxsShellResult } from "../signature/copy"
+import { refusal, refusedTitle } from "../signature/refused"
 import { Orbit, ToolGlyph } from "../signature/tool-glyph"
 import { Accordion } from "@vectordevai/ui/accordion"
 import { StickyAccordionHeader } from "@vectordevai/ui/sticky-accordion-header"
@@ -844,7 +845,13 @@ function contextToolDetail(part: ToolPart): string | undefined {
   return undefined
 }
 
-function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>) {
+function contextToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>, signature: boolean) {
+  const by = signature ? refusal(part.state) : undefined
+  const trigger = contextToolNames(part, i18n)
+  return by ? { ...trigger, title: refusedTitle(part.tool, by) } : trigger
+}
+
+function contextToolNames(part: ToolPart, i18n: ReturnType<typeof useI18n>) {
   const input = (part.state.input ?? {}) as Record<string, unknown>
   const path = typeof input.path === "string" ? input.path : "/"
   const filePath = typeof input.filePath === "string" ? input.filePath : undefined
@@ -1074,7 +1081,13 @@ export function ContextToolGroup(props: {
     () =>
       !!props.busy || props.parts.some((part) => part.state.status === "pending" || part.state.status === "running"),
   )
-  const summary = createMemo(() => contextToolSummary(props.parts))
+  // Signature: a step that was refused was not explored, so it is counted apart.
+  const refused = createMemo(() => (vxs() ? props.parts.filter((part) => refusal(part.state)) : []))
+  const summary = createMemo(() => contextToolSummary(props.parts.filter((part) => !refused().includes(part))))
+  const nothing = () => refused().length > 0 && refused().length === props.parts.length
+  const only = createMemo(() =>
+    nothing() && refused().length === 1 ? contextToolTrigger(refused()[0]!, i18n, true) : undefined,
+  )
   const handleOpenChange = (value: boolean) => {
     if (props.open === undefined) setLocalOpen(value)
     props.onOpenChange?.(value)
@@ -1106,7 +1119,9 @@ export function ContextToolGroup(props: {
               <ToolStatusTitle
                 active={pending()}
                 activeText={i18n.t("ui.sessionTurn.status.gatheringContext")}
-                doneText={i18n.t("ui.sessionTurn.status.gatheredContext")}
+                doneText={
+                  only()?.title ?? (nothing() ? vxsCopy.notExplored : i18n.t("ui.sessionTurn.status.gatheredContext"))
+                }
                 split={false}
               />
             </span>
@@ -1134,8 +1149,10 @@ export function ContextToolGroup(props: {
                     one: i18n.t("ui.messagePart.context.list.one"),
                     other: i18n.t("ui.messagePart.context.list.other"),
                   },
-                ]}
-                fallback=""
+                  { key: "denied", count: only() ? 0 : refused().length, one: vxsCopy.denied, other: vxsCopy.denied },
+                  // A count of nothing is hidden but still read out: beside a refused step only what counts is said.
+                ].filter((item) => item.count > 0 || (refused().length === 0 && item.key !== "denied"))}
+                fallback={only()?.subtitle ?? ""}
               />
             </span>
           </span>
@@ -1146,7 +1163,7 @@ export function ContextToolGroup(props: {
         <div data-component="context-tool-group-list">
           <Index each={props.parts}>
             {(partAccessor) => {
-              const trigger = createMemo(() => contextToolTrigger(partAccessor(), i18n))
+              const trigger = createMemo(() => contextToolTrigger(partAccessor(), i18n, vxs()))
               const running = createMemo(
                 () => partAccessor().state.status === "pending" || partAccessor().state.status === "running",
               )
@@ -1625,9 +1642,17 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                   </div>
                 )
               }
+              // Signature: a refused step says so, and which one it was.
+              const refused = () => {
+                const by = vxs() && refusal(part().state)
+                if (!by) return
+                const info = getToolInfo(part().tool, input())
+                return { title: refusedTitle(part().tool, by), subtitle: info.subtitle || info.title }
+              }
               return (
                 <ToolErrorCard
                   tool={part().tool}
+                  title={refused()?.title}
                   error={error()}
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}
@@ -1635,6 +1660,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                   // Signature shows the whole message after the tool name (FRAME 6.3).
                   subtitle={
                     taskSubtitle() ??
+                    refused()?.subtitle ??
                     (vxs()
                       ? error()
                           .replace(/^Error:\s*/, "")

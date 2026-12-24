@@ -77,6 +77,7 @@ import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordeva
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
 import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
+import { DeniedTurn } from "@/signature/session/denied-turn"
 import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
@@ -682,6 +683,10 @@ export function MessageTimeline(props: {
     return end - message.time.created
   }
 
+  /** Whether this row holds the last group of a turn that is over. */
+  const endsTurn = (row: TimelineRowMap["AssistantPart"]) =>
+    !workingTurn(row.userMessageID) && lastAssistantGroupKey().get(row.userMessageID) === row.group.key
+
   // The last text with a row of its own, or, when every text is a note inside Hands run cards, the last note, whose
   // card then carries the turn's footer (see copyPartID).
   const assistantCopyPartID = (userMessageID: string) => {
@@ -968,6 +973,7 @@ export function MessageTimeline(props: {
       }
       case "AssistantPart": {
         const assistantPartRow = row as Accessor<TimelineRowByTag<"AssistantPart">>
+        const lastReply = () => assistantMessagesByParent().get(assistantPartRow().userMessageID)?.at(-1)
         return (
           <TimelineRowFrame row={assistantPartRow}>
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
@@ -978,6 +984,9 @@ export function MessageTimeline(props: {
               >
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>
+              <Show when={vxs() && endsTurn(assistantPartRow())}>
+                <DeniedTurn message={lastReply()} parts={getMsgParts(lastReply()?.id ?? "")} />
+              </Show>
             </div>
           </TimelineRowFrame>
         )

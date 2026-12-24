@@ -6,6 +6,7 @@
   "license": "MIT",
   "exports": {
     "./signature/*": "./src/signature/*.tsx",
+    "./signature/refused": "./src/signature/refused.ts",
     "./*": "./src/components/*.tsx",
     "./session-diff": "./src/components/session-diff.ts",
     "./message-file": "./src/components/message-file.ts",
