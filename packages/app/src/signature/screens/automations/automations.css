@@ -911,7 +911,8 @@ html[data-shell="signature"] [data-component="vxs-auto-dismiss"]:hover {
 }
 
 /* Many sessions: the menu scrolls inside the window. */
-html[data-shell="signature"] [data-vxs-auto="menu"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-auto="menu"][data-vxs-auto] {
   max-height: min(420px, var(--kb-popper-content-available-height, 420px));
   overflow-y: auto;
   scrollbar-width: thin;
