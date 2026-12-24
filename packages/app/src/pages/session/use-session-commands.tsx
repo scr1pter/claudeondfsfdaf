@@ -73,6 +73,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
+  const platform = usePlatform()
   const serverSDK = useServerSDK()
   const followups = useFollowups()
   const settings = useSettings()
@@ -378,6 +379,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (sync().data.session_working(sessionID)) {
       // As Stop does: a queued message sent now would make the undo final.
       void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
+      stopComputer(platform, sessionID)
       await client.session.abort({ sessionID }).catch(() => {})
     }
 
@@ -777,7 +779,7 @@ export const useSessionTaskCommands = () => {
     }).catch((error: unknown) => {
       showToast({
         variant: "error",
-        title: language.t("prompt.toast.stopHelpersFailed.title"),
+        title: language.t("prompt.toast.stopFailed.title"),
         description: error instanceof Error ? error.message : undefined,
       })
       return undefined

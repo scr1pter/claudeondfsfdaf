@@ -716,6 +716,15 @@ test("background fallback belongs to the hit-tested app rather than the app curr
   }
 })
 
+test("a run given back because the person stopped it ends as stopped", async () => {
+  for (const stopped of [undefined, true]) {
+    const fake = fixture()
+    await fake.acquire()
+    await fake.run("release", stopped ? { stopped } : {})
+    expect(fake.controller.state().phase).toBe(stopped ? "stopped" : "done")
+  }
+})
+
 test("disconnect cancels a waiting act, releases input and drops its holder", async () => {
   const fake = fixture()
   await fake.acquire()

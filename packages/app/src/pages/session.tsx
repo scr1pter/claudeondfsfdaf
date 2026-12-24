@@ -83,6 +83,7 @@ import {
 import { cameInFront, inFront, promptWords, same } from "@/components/prompt-input/submission-state"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { openComputerSetup } from "@/features/computer/open-setup"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { useGlobal } from "@/context/global"
 import { firstSteerNotice, steerSupported } from "@/features/background-tasks/engine-capabilities"
 import { lastRunEnded, previewText } from "@/features/followup/followup-model"
@@ -2200,6 +2201,7 @@ export default function Page() {
     if (!busy(sessionID)) return Promise.resolve()
     // As Stop does: a queued message sent now would make the undo final.
     void followups.pause(followupServer(), sessionID, "aborted")
+    stopComputer(platform, sessionID)
     return sdk()
       .client.session.abort({ sessionID })
       .catch(() => {})
