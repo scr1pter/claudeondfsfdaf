@@ -24,6 +24,7 @@ export type Spot = (typeof SPOTS)[number]
 
 const KEYS: Partial<Record<Spot, [mac: string, other: string]>> = {
   newSession: ["⌘N", "Ctrl+N"],
+  agents: ["⇧⌘W", "Ctrl+Shift+W"],
   changes: ["⇧⌘R", "Ctrl+Shift+R"],
   terminal: ["⌃`", "Ctrl+`"],
 }

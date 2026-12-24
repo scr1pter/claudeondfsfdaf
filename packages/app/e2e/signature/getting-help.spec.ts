@@ -188,13 +188,14 @@ test.describe("Getting started", () => {
     await expect(dialog).not.toContainText(/deploy|vector cloud|\bprojects?\b|\bteam\b/i)
   })
 
-  test("says what the Panels menu shows, and how a message is offered to several agents", async ({ page }) => {
+  test("says what the Panels menu shows, and where several agents start, by menu and by keys", async ({ page }) => {
     await open(page)
     await openStarting(page)
     const place = (name: string) =>
       starting(page).getByRole("list", { name: "Where things are" }).getByRole("listitem").filter({ hasText: name })
     await expect(place("Browser, artifacts and context")).toContainText("The Panels button next to Terminal")
     const words = await place("Several agents at once").locator('[data-part="place"]').innerText()
+    expect(words).toMatch(/^Repository … › New workspace, or (?:⇧⌘W|Ctrl\+Shift\+W)$/)
     await page.keyboard.press("Escape")
     const panels = page.locator('[data-vxs-tool="panels"]')
     await panels.click()
@@ -207,14 +208,16 @@ test.describe("Getting started", () => {
     await expect(menu).toHaveCount(0)
     await expect(panels).toBeFocused()
 
-    await prompt(page).click()
-    await page.keyboard.type(`Do this ${/“(.+?)”/.exec(words)?.[1]}:`)
-    for (const task of ["1. Fix login", "2. Add tests"]) {
-      await page.keyboard.press("Shift+Enter")
-      await page.keyboard.type(task)
-    }
-    await page.getByRole("button", { name: "Delegate", exact: true }).click()
-    await expect(page.locator("[data-vector-agent-launcher] textarea").first()).toHaveValue("Fix login\n---\nAdd tests")
+    const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+    const repository = page.locator('[data-vxs-part="tree-project"]').first()
+    await repository.hover()
+    await repository.locator("[aria-haspopup]").click()
+    await page.getByRole("menuitem", { name: "New workspace…" }).click()
+    await expect(launcher).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(launcher).toHaveCount(0)
+    await page.keyboard.press(words.endsWith("⇧⌘W") ? "Meta+Shift+KeyW" : "Control+Shift+KeyW")
+    await expect(launcher).toBeVisible()
   })
 
   test("Close, Escape and the scrim leave it, and the focus goes back to More", async ({ page }) => {

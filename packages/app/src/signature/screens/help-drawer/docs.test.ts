@@ -1,7 +1,6 @@
 // What the Help drawer lists and answers from: today's entries, with the places as the redesign draws them.
 import { afterEach, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
-import { detectParallelIntent } from "@/features/delegation/delegation"
 import { helpDocs } from "@/features/help/help-retrieval"
 import { provideDoors } from "../../frame/doors"
 import { signature, type VxsKey } from "../../i18n"
@@ -50,7 +49,7 @@ test("nothing names a page the redesign does not have, and nothing says project"
 test("a question gets the entries that match it, and an unknown one gets none", () => {
   const docs = drawerDocs(ctx())
   expect(contextFor("Where is the code editor?", docs)).toContain("The Agent | Editor switch at the top of the sidebar")
-  expect(contextFor("How do I run agents in parallel?", docs)).toContain("choose Delegate")
+  expect(contextFor("How do I run agents in parallel?", docs)).toContain("Repository … › New workspace, or ⇧⌘W")
   expect(contextFor("How do I connect a model provider?", docs)).toContain("## Settings")
   expect(contextFor("What is the weather in Paris?", docs)).toBe("")
 })
@@ -83,13 +82,6 @@ test("scheduled runs are named nowhere until the Automations place is there", ()
 test("the Panels line names the plan pane once that is there", () => {
   expect(spotTitle(ctx(), "panels", false)).toBe("Browser, artifacts and context")
   expect(spotTitle(ctx(), "panels", true)).toBe("Browser, plan and artifacts")
-})
-
-test("a message written as the line says is offered to several agents", () => {
-  const phrase = /“(.+?)”/.exec(spotPlace(ctx(), "agents"))?.[1]
-  expect(detectParallelIntent(`Do this ${phrase}:\n1. Fix login\n2. Add tests`)?.missions).toEqual(["Fix login", "Add tests"])
-  // Short tasks in a list alone are not: the words are needed.
-  expect(detectParallelIntent("Do this now:\n1. Fix login\n2. Add tests")).toBeUndefined()
 })
 
 test("pushing to GitHub has an answer", () => {

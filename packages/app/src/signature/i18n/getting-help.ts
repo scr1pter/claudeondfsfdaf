@@ -41,7 +41,7 @@ export const gettingHelp = {
   "vxs.where.newSession": "New session",
   "vxs.where.newSession.at": "Sidebar › New session, or {{keys}}",
   "vxs.where.agents": "Several agents at once",
-  "vxs.where.agents.at": "Number the tasks, add “in parallel”, choose Delegate",
+  "vxs.where.agents.at": "Repository … › New workspace, or {{keys}}",
   "vxs.where.editor": "Code it yourself",
   "vxs.where.editor.at": "The Agent | Editor switch at the top of the sidebar",
   "vxs.where.panels": "Browser, plan and artifacts",
