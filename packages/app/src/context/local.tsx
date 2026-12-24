@@ -480,6 +480,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       slug: createMemo(() => base64Encode(sdk().directory)),
       model,
       agent,
+      /** Whether the engine has said what zero data retention allows: anything that asks a model waits for it (ask.ts). */
+      zdr: { answer: zdr.answer, known: zdr.known },
       session: {
         reset() {
           setStore({ draft: undefined, promoting: undefined })

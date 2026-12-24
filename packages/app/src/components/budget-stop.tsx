@@ -3,11 +3,13 @@ import { Show } from "solid-js"
 import { Card } from "@vectordevai/ui/card"
 import { Button } from "@vectordevai/ui/button"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { useLocal } from "@/context/local"
 import { useSDK } from "@/context/sdk"
 import { usePlatform } from "@/context/platform"
 import { formatServerError } from "@/utils/server-errors"
 import { useSync } from "@/context/sync"
 import { cachedSpendPolicy, promptRunBudget, spendLimitsApi } from "@/features/economics/spend-limits-api"
+import { askModel } from "@/features/zdr/ask"
 import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } from "./budget-stop-copy"
 
 // Shown in place of the plain error card when the run guard stopped a run.
@@ -17,6 +19,7 @@ import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } fr
 export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; openParent?: () => void }) {
   const sdk = useSDK()
   const sync = useSync()
+  const local = useLocal()
   const platform = usePlatform()
   const dialog = useDialog()
   const copy = () => budgetStopCopy(props.stop.error, { subagent: props.openParent !== undefined })
@@ -25,6 +28,9 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
   const resume = async () => {
     if (state.busy || state.continued) return
     setState({ busy: true, error: "" })
+    const client = sdk().client
+    const sessionID = props.sessionID
+    const stop = props.stop
     // Built on the configured limits so the new run keeps its step limits and
     // warn threshold, and a loop continuation keeps the interactive cap.
     const budget = promptRunBudget({
@@ -32,14 +38,15 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
       policy: await cachedSpendPolicy(),
       capUsd: copy().capUsd,
     })
-    const sent = await sdk()
-      .client.session.promptAsync({
-        sessionID: props.sessionID,
-        agent: props.stop.agent,
-        model: { providerID: props.stop.providerID, modelID: props.stop.modelID },
+    const sent = await askModel(local.zdr, () =>
+      client.session.promptAsync({
+        sessionID,
+        agent: stop.agent,
+        model: { providerID: stop.providerID, modelID: stop.modelID },
         parts: [{ type: "text", text: BUDGET_STOP_CONTINUE_PROMPT }],
         ...(budget ? { budget } : {}),
-      })
+      }),
+    )
       .then((result) => {
         if (result.error) throw result.error
         return true
