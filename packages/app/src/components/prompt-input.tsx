@@ -1612,6 +1612,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     closePopover()
     resetHistoryNavigation()
     renderEditor(parts)
+    // Now, not a frame later (restoreFocus): drawing leaves the caret at the start, and the next key can come before.
+    if (document.activeElement === editorRef) setCursorPosition(editorRef, promptLength(parts))
     prompt.set(parts, promptLength(parts))
   }
 
