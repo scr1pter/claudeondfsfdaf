@@ -1198,7 +1198,7 @@ it.instance(
 )
 
 it.instance(
-  "ask - a command line that counts as a whole is shown whole, with the mark of one after the screen was used",
+  "ask - a command line that counts as a whole is shown whole, without the mark of one after the screen was used",
   () =>
     Effect.gen(function* () {
       const line = "cd src && npm test"
@@ -1213,7 +1213,7 @@ it.instance(
       }).pipe(Effect.forkScoped)
       const [question] = yield* waitForPending(1)
       expect(question.patterns).toEqual(["npm test", marked])
-      expect(PermissionPolicy.asked(question)).toEqual([line, marked])
+      expect(PermissionPolicy.asked(question)).toEqual([line])
       yield* reply({ requestID: question.id, reply: "once" })
       yield* Fiber.join(asked)
     }),

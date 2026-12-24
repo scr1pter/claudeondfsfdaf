@@ -3,7 +3,7 @@ import { ENTITLEMENTS } from "../../packages/schema/src/codium-entitlements.js"
 import { CodiumPlan } from "../../packages/schema/src/codium-plan.js"
 import { ApiError } from "./http.js"
 import { CODIUM_RUNTIME_CATALOG_UPDATED, CODIUM_MODELS, CODIUM_TIER_MODELS } from "./codium-catalog.js"
-import { capturedReservationMicro } from "./codium-reservations.js"
+import { capturedReservationMicro, largestRequest, type RequestSize } from "./codium-reservations.js"
 import { foundingCredits } from "./codium-founding.js"
 import { codiumLimitProblems, testCreditCapUsd } from "./codium-limits.js"
 import { stripeMode, stripeModeProblems, requireStripeMode, type StripeMode } from "./model-plan-stripe.js"
@@ -39,10 +39,10 @@ export const ModelPlanModel = Schema.Struct({
   providerOnly: Schema.optional(Schema.Array(Schema.String)),
   tierContext: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   manualOnly: Schema.optional(Schema.Boolean),
-  lab: Schema.optional(Schema.Literals(["deepseek", "anthropic", "openai", "moonshot", "google"])),
+  lab: Schema.optional(Schema.Literals(["deepseek", "anthropic", "openai", "moonshot", "google", "xai"])),
   weight: Schema.optional(Schema.Number),
   explicitCache: Schema.optional(Schema.Boolean),
-  cacheStyle: Schema.optional(Schema.Literals(["openai"])),
+  cacheStyle: Schema.optional(Schema.Literals(["openai", "google"])),
   autoToolChoice: Schema.optional(Schema.Literals(["forced", "named"])),
   outputTokenParameter: Schema.optional(Schema.Literals(["max_tokens", "max_completion_tokens"])),
   promptTokenLimit: Schema.optional(Schema.Number),
@@ -51,20 +51,24 @@ export const ModelPlanModel = Schema.Struct({
 export type ModelPlanModel = typeof ModelPlanModel.Type
 
 /**
- * The fixed reservation a request must find available, in whole micro-dollars. Captured models use the entire native
- * provider window and all captured price tiers, plus their maximum reply, after the owner's A17 reservation decision. It
- * comes from the catalog and never from the request, so a refusal says only that what is available is below this one
- * amount. Sized from the request instead, a client could vary max_tokens and read back exactly how much is left.
+ * What a request must find available, in whole micro-dollars: the most the model's largest request can cost
+ * (LARGEST_REQUESTS), or the most `request` can when it is smaller. That amount is rounded up to a coarse step, so a
+ * client that varies its request cannot read back exactly how much is left. Never less than what a request the gateway
+ * lets through can be billed at the captured prices.
  *
  * A 429/503 answer is not proof that the first attempt cost nothing, and Max and Ultra may dispatch a second attempt, so
  * they reserve two. `requiredMicro` is exactly `attempts × attemptMicro`, so charging every dispatched attempt at
  * `attemptMicro` can never exceed what was reserved.
  */
-export function modelPlanReservation(model: ModelPlanModel, plan?: CodiumPlan.PlanId) {
+export function modelPlanReservation(model: ModelPlanModel, plan?: CodiumPlan.PlanId, request?: RequestSize) {
   if (plan !== undefined && !CodiumPlan.isPlanId(plan)) throw configurationError()
-  const attemptMicro = capturedReservationMicro(model)
+  const attemptMicro = capturedReservationMicro(model, request)
   if (attemptMicro === undefined)
-    throw new ApiError(503, "MODEL_PLAN_MODEL_UNAVAILABLE", "A reservation for this model could not be verified.")
+    throw new ApiError(
+      503,
+      "MODEL_PLAN_MODEL_UNAVAILABLE",
+      "This model is temporarily unavailable. Choose another included model.",
+    )
   const attempts = modelPlanAttempts(plan)
   return { attemptMicro, attempts, requiredMicro: attemptMicro * attempts }
 }
@@ -74,7 +78,34 @@ export function modelPlanAttempts(plan?: CodiumPlan.PlanId) {
   return plan === undefined || CodiumPlan.rank(plan) >= 3 ? 2 : 1
 }
 
-/** The reservation in dollars, for status's read-only "empty" figure. */
+/** A month's pool in whole micro-dollars, and the share of it one UTC day may use (null: no daily limit). */
+export type PlanDay = { totalMicro: number; dailyShare: number | null }
+
+/** The most one UTC day may use, as ADMIT computes it: the whole pool without a daily limit. */
+export function planDayMicro(day: PlanDay) {
+  return Math.floor(day.totalMicro * (day.dailyShare ?? 1))
+}
+
+/**
+ * Whether the largest request to `model` sets aside more than a whole day allows on `plan`, so that a conversation can
+ * grow until none of its requests start there. LARGEST_REQUESTS keeps every model below that at the planned allowances;
+ * this is what happens at smaller ones. `day` is an account's own, as admission counts it: what its subscription was
+ * sold, or less while temporary limits last. Without one it is the plan's normal day at today's allowance. False while
+ * that allowance is not configured or the model has no captured price: neither can be served.
+ */
+export function exceedsPlanDay(model: ModelPlanModel, plan: CodiumPlan.PlanId, day = normalPlanDay(plan)) {
+  const attemptMicro = capturedReservationMicro(model)
+  if (day.totalMicro <= 0 || attemptMicro === undefined) return false
+  return attemptMicro * modelPlanAttempts(plan) > planDayMicro(day)
+}
+
+/** A plan's normal day at its configured allowance, without the limits a new subscription starts with. */
+export function normalPlanDay(plan: CodiumPlan.PlanId): PlanDay {
+  const credits = modelPlans().find((item) => item.id === plan)?.credits ?? 0
+  return { totalMicro: Math.round(credits * 1_000_000), dailyShare: ENTITLEMENTS[plan].dailyShare }
+}
+
+/** The largest request's reservation in dollars. */
 export function modelPlanRequestCredits(model: ModelPlanModel, plan?: CodiumPlan.PlanId) {
   return modelPlanReservation(model, plan).requiredMicro / 1_000_000
 }
@@ -89,7 +120,10 @@ export function nominalModelPlanRequestCredits(model: ModelPlanModel, plan?: Cod
   return (context * model.inputPrice + model.maxOutputTokens * model.outputPrice) / 1_000_000
 }
 
-/** Pure staged tier projection. Admission checks modelAccess separately before using this routing shape. */
+/**
+ * Pure staged tier projection, within the model's largest request, so clients compact where the gateway refuses.
+ * Admission checks modelAccess separately before using this routing shape.
+ */
 export function effectiveModel(model: ModelPlanModel, plan: CodiumPlan.PlanId): ModelPlanModel {
   if (!CodiumPlan.isPlanId(plan)) throw configurationError()
   const context = Math.min(model.tierContext?.[plan] ?? model.contextLength, ENTITLEMENTS[plan].contextMax)
@@ -100,9 +134,11 @@ export function effectiveModel(model: ModelPlanModel, plan: CodiumPlan.PlanId): 
     context < model.maxOutputTokens
   )
     throw configurationError()
+  const largest = largestRequest({ ...model, contextLength: context })
   return {
     ...model,
-    contextLength: context,
+    contextLength: largest.window,
+    maxOutputTokens: largest.output,
   }
 }
 
@@ -508,7 +544,6 @@ export const CODIUM_TASK_RANGES: Record<string, readonly [number, number] | unde
   "deepseek/deepseek-v4.1-flash-1017": [50, 500],
   "anthropic/claude-haiku-5.5": [30, 300],
   "openai/gpt-6-luna": [60, 600],
-  "moonshotai/kimi-k3.1-pro": [5, 50],
   "google/gemini-4-argon": [5, 50],
 }
 

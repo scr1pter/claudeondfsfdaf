@@ -42,6 +42,8 @@ export type ModelsOptions = {
   review?: Record<string, unknown> | "error"
   /** A company lock on the jobs' models. */
   locked?: boolean
+  /** Vector's shared free models are connected too. */
+  free?: boolean
 }
 type Options = Parameters<typeof accountScenario>[0] & ModelsOptions
 
@@ -69,7 +71,12 @@ const custom = [116, 92, 104].map((width, index) => ({
 /** The three the board's job menu lists, with their bars there. */
 const menuBars: Record<string, number> = { "key-1": 120, "key-2": 96, "key-3": 108 }
 
-const provider = (id: string, name: string, source: string, models: { id: string; name: string }[]) => ({
+const provider = (
+  id: string,
+  name: string,
+  source: string,
+  models: { id: string; name: string; freeModel?: object }[],
+) => ({
   id,
   name,
   source,
@@ -90,6 +97,11 @@ const provider = (id: string, name: string, source: string, models: { id: string
     ]),
   ),
 })
+/** Vector's shared free models: one whose provider may train on prompts, and one whose provider does not. */
+export const FREE = provider("vector", "Vector", "custom", [
+  { id: "free-1", name: "Free model 1", freeModel: { source: "shared", dataPolicy: "may-train" } },
+  { id: "free-2", name: "Free model 2", freeModel: { source: "shared", dataPolicy: "no-training" } },
+])
 const server = (id: string, context: number, toolcall = true) => ({
   id,
   name: id,
@@ -105,7 +117,7 @@ const servers: Record<string, { class: string; models: { id: string }[] }> = {
 }
 
 /** As the engine answers GET /provider (engine handlers/provider.ts). */
-function providers(local: boolean, drawn: boolean) {
+function providers(local: boolean, drawn: boolean, free: boolean) {
   const cloud = [
     provider("vector-plan", "Vector Codium", "api", [
       { id: AUTO, name: "Codium Auto" },
@@ -127,6 +139,7 @@ function providers(local: boolean, drawn: boolean) {
       "custom",
       custom.map(({ id, name }) => ({ id, name })),
     ),
+    ...(free ? [FREE] : []),
   ]
   const hosted = [
     provider("gpu-box", "Rack models", "config", gpu),
@@ -223,7 +236,7 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
-      provider: providers(options.local === true, options.refusedModels === true),
+      provider: providers(options.local === true, options.refusedModels === true, options.free === true),
       // With Vector Local on, the open session last ran on a model it allows, or the app would say it chose another.
       ...(options.local ? { pageMessages: localSession(inner.mock.pageMessages) } : {}),
       globalConfig: {

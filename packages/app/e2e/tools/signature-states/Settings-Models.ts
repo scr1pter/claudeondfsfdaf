@@ -1,5 +1,5 @@
 // Settings-Models board states. U17 made this file with the default state (the frame and the navigation); U38A added
-// menu=review-model and local=true. `shell` is always `route`. The models are stand-ins (signature-scenarios/models.ts).
+// menu=review-model and local=true. `shell` is always `takeover`. The models are stand-ins (signature-scenarios/models.ts).
 
 import { modelsSample } from "../signature-scenarios/models"
 import { openSettings, settingsSample } from "../signature-scenarios/settings"
@@ -15,10 +15,11 @@ const states: BoardStates = {
   defaults: {
     glass: "50",
     accent: "#9274EC",
-    shell: "route",
+    shell: "takeover",
     menu: "none",
     local: "false",
   },
+  always: { shell: "takeover" },
   base: {
     ...open,
     scenario: "models",

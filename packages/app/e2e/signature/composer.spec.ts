@@ -539,6 +539,70 @@ test("flag on: an attached picture is a 48 px tile with its name and its own Rem
   await expect(box.locator('[data-action="prompt-submit"]')).toBeDisabled()
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a picture in the box stays there while a terminal command runs and the history is read`, async ({
+    page,
+  }) => {
+    const setup = scenario({})
+    if (on) await open(page, {}, setup)
+    if (!on) {
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const editor = page.locator('[data-component="prompt-input"]').first()
+    const send = page.locator('[data-action="prompt-submit"]').first()
+    const picture = page.locator(on ? '[data-slot="tile"]' : 'img[alt="panel.png"]')
+    const attach = () =>
+      page
+        .locator('input[type="file"]')
+        .first()
+        .setInputFiles({
+          name: "panel.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            "base64",
+          ),
+        })
+    await attach()
+    await expect(picture).toHaveCount(1)
+    await editor.click()
+    await page.keyboard.type("!")
+    await expect(send).toBeDisabled()
+    await page.keyboard.type("npm test")
+    const ran = page.waitForRequest((request) => /\/session\/[^/]+\/shell$/.test(new URL(request.url()).pathname))
+    await page.keyboard.press("Enter")
+    expect((await ran).postDataJSON()).toMatchObject({ command: "npm test" })
+    await expect(editor).toHaveText("")
+    await expect(picture).toHaveCount(1)
+
+    // A command from the history takes the place of the words only.
+    await page.keyboard.type("!")
+    await page.keyboard.press("ArrowUp")
+    await expect(editor).toHaveText("npm test")
+    await page.keyboard.press("End")
+    await page.keyboard.type("s")
+    await expect(editor).toHaveText("npm tests")
+    await expect(picture).toHaveCount(1)
+
+    // Up would put the last message in the place of a picture that waits.
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("ControlOrMeta+A")
+    await page.keyboard.type("Check the dates")
+    await page.getByRole("button", { name: /^Remove (attachment|panel\.png)$/ }).click()
+    await expect(picture).toHaveCount(0)
+    await editor.focus()
+    await page.keyboard.press("Enter")
+    await expect(editor).toHaveText("")
+    await attach()
+    await expect(picture).toHaveCount(1)
+    await editor.focus()
+    await page.keyboard.press("ArrowUp")
+    await expect(editor).toHaveText("")
+    await expect(picture).toHaveCount(1)
+  })
+
 test("flag on: a failed command and a page's errors are chips that open what will be sent, a document beside them one of its own", async ({
   page,
 }) => {
@@ -792,6 +856,59 @@ test("flag on: a click on a file in the text puts the letters typed next beside 
   await expect(chip).toHaveText(file)
 })
 
+/** Keeps this copy of the app and the other ones on the same drafts, as the desktop does (renderer/surface.ts). */
+async function secondCopies(page: Page) {
+  await page.addInitScript(() => {
+    const channel = new BroadcastChannel("drafts")
+    const sync = (storage = "", key: string) =>
+      key.endsWith("prompt")
+        ? [
+            (listen: (data: { key: string; newValue: string }) => void) =>
+              channel.addEventListener("message", (event) => {
+                if (event.data.id === storage + key) listen({ key, newValue: event.data.value })
+              }),
+            (_key: string, value: string) => channel.postMessage({ id: storage + key, value }),
+          ]
+        : undefined
+    Object.defineProperty(Object.prototype, "syncStore", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? sync : undefined
+      },
+    })
+    // Only the copy in use has the focus, as in the desktop's window; Playwright gives it to every page.
+    document.hasFocus = () => !document.documentElement.hasAttribute("data-behind")
+  })
+}
+
+test("flag on: a text pasted while the last one is being remembered keeps its own offer", async ({ page }) => {
+  await open(page)
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/memory\/documents\/text/, async (route) => {
+    await gate.promise
+    return route.fulfill({ json: { id: "doc_1" }, headers: { "access-control-allow-origin": "*" } })
+  })
+  const editor = page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')
+  const paste = (name: string) =>
+    editor.evaluate((element, name) => {
+      const data = new DataTransfer()
+      const line = "Every release is checked by two people before it goes out to the customers."
+      data.setData("text/plain", [`# ${name}`, ...Array.from({ length: 60 }, () => line)].join("\n"))
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+    }, name)
+  await editor.click()
+  await paste("Release checklist")
+  const offer = page.locator('[data-vxs-composer="box"] [data-slot="document"]')
+  await expect(offer).toContainText("Release checklist")
+  await offer.locator('[data-action="prompt-remember-paste"]').click()
+  await expect(offer.locator('[data-action="prompt-remember-paste"]')).toBeDisabled()
+  await paste("Support rota")
+  await expect(offer).toContainText("Support rota")
+  gate.resolve()
+  await expect(page.getByText('Vector is reading "Release checklist" as a private document.')).toBeVisible()
+  await expect(offer).toContainText("Support rota")
+})
+
 test("flag on: after Stop the dictation pill says that it is transcribing, and stands still", async ({ page }) => {
   await open(page)
   // The desktop's own recorder with a silent microphone. Its question about the speech model is never answered.
@@ -816,6 +933,124 @@ test("flag on: after Stop the dictation pill says that it is transcribing, and s
   }))
   expect(looks).toEqual({ height: 28, wave: "none" })
 })
+
+test("flag off: a file dropped beside the open code editor stands in the message once", async ({ page }) => {
+  const setup = withReadme(scenario())
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.goto(setup.paths.session)
+  await openEditor(page)
+  const drop = (from: "tree" | "computer") =>
+    page.evaluate((from) => {
+      const data = new DataTransfer()
+      if (from === "tree") data.setData("text/plain", "file:README.md")
+      if (from === "computer")
+        for (const name of ["first.txt", "last.txt"])
+          data.items.add(new File(["Some notes"], name, { type: "text/plain" }))
+      const target = document.querySelector("[data-vector-codespace]")!
+      target.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }))
+    }, from)
+  const attached = () =>
+    page.evaluate(() =>
+      Object.entries(localStorage).flatMap(([key, value]) =>
+        key.endsWith("prompt")
+          ? JSON.parse(value).prompt.flatMap((part: { type: string; filename?: string }) =>
+              part.type === "image" ? [part.filename] : [],
+            )
+          : [],
+      ),
+    )
+  // The editor's own box. The chat's stays behind the editor with the same draft.
+  const box = page.locator('[data-vector-codespace] [data-component="prompt-input"]')
+  await drop("computer")
+  await expect.poll(attached).toContain("last.txt")
+  expect(await attached()).toEqual(["first.txt", "last.txt"])
+  await drop("tree")
+  await expect(box).toBeFocused()
+  await page.keyboard.type("look")
+  await expect(box).toHaveText(/^@README\.md\s+look$/)
+})
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: the browser's chat card and the main window's message box hold the same draft`, async ({
+    page,
+    context,
+  }) => {
+    const setup = searchScenario()
+    const start = async (page: Page) => {
+      await secondCopies(page)
+      if (on) return open(page, {}, setup)
+      await page.setViewportSize({ width: 1520, height: 900 })
+      await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+      await page.goto(setup.paths.session)
+    }
+    const card = await context.newPage()
+    const sent: string[] = []
+    for (const copy of [page, card])
+      copy.on("request", (request) => {
+        if (request.method() === "POST" && request.url().includes("/prompt_async")) sent.push(request.postData() ?? "")
+      })
+    const use = async (copy: Page) => {
+      for (const other of [page, card])
+        await other.evaluate(
+          (behind) => document.documentElement.toggleAttribute("data-behind", behind),
+          other !== copy,
+        )
+    }
+    await start(page)
+    const main = page.locator('[data-component="prompt-input"]').first()
+    await main.click()
+    await page.keyboard.type("fix the login page")
+    await start(card)
+    const other = card.locator('[data-component="prompt-input"]').first()
+    await expect(other).toHaveText("fix the login page")
+
+    // Sent there, it is gone here, and Enter here sends nothing.
+    await use(card)
+    await other.click()
+    await card.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(1)
+    await expect(other).toHaveText("")
+    await expect(main).toHaveText("")
+    await use(page)
+    await page.keyboard.press("Enter")
+    await page.keyboard.type("next")
+    await expect(other).toHaveText("next")
+    expect(sent).toHaveLength(1)
+
+    // Words, a file's pill and a picture written there stand here, and the caret is behind them.
+    await use(card)
+    await card.keyboard.press("ControlOrMeta+End")
+    await card.keyboard.type(" see @model")
+    await expect(card.getByText("model-evidence.ts").first()).toBeVisible()
+    await card.keyboard.press("Enter")
+    await expect(other.locator('[data-type="file"]')).toHaveCount(1)
+    await card.keyboard.type("first")
+    await card
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({
+        name: "panel.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+          "base64",
+        ),
+      })
+    await expect(page.locator('[data-type="file"]')).toHaveCount(1)
+    await expect(main).toHaveText(await other.innerText())
+    await expect(page.locator(on ? '[data-slot="tile"]' : 'img[alt="panel.png"]')).toHaveCount(1)
+    await use(page)
+    await page.keyboard.type(" please")
+    await expect(main).toContainText(/first please$/)
+    await expect(other).toContainText(/first please$/)
+
+    // What is typed here is not drawn again: the browser's own undo and an input method need the same text to stay.
+    await main.evaluate((el) => Object.assign(el.lastChild!, { kept: true }))
+    await page.keyboard.type(", twice")
+    await expect(other).toContainText(/first please, twice$/)
+    expect(await main.evaluate((el) => "kept" in el.lastChild!)).toBe(true)
+  })
 
 test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
   await open(page, {}, searchScenario())
@@ -886,12 +1121,25 @@ test("flag on: a comment's chip opens its file by keyboard, and Remove stays bes
   await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
   await page.keyboard.press("Enter")
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+  const box = page.locator('[data-component="prompt-input"]')
+  await box.click()
+  await page.keyboard.type("Half a thought")
+  const sent: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/(prompt_async|message|command|shell)$/.test(path)) sent.push(path)
+  })
   await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
   await page.keyboard.press("Tab")
   await expect(chip.getByRole("button", { name: "Remove" })).toBeFocused()
   await page.keyboard.press("Enter")
+  await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
   await expect(chip).toHaveCount(0)
-  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+  // The second press of a double one was meant for Remove.
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(box).toHaveText("Half a thought")
+  expect(sent).toEqual([])
 })
 
 test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {

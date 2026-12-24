@@ -111,6 +111,7 @@ function setup(over: Partial<SessionContextCardProps> = {}) {
     subagent: false,
     running: false,
     compacting: false,
+    undone: false,
     onCompact: () => calls.push("compact"),
     mcp: { github: { status: "connected" } },
     switching: undefined,
@@ -208,6 +209,15 @@ describe("the context card", () => {
     expect(view.row("Rules files").textContent).toBe("Rules files3")
   })
 
+  test("a name written from right to left keeps to itself, so the count beside it stays readable", () => {
+    const items = ["\u05e9\u05dc\u05d5\u05dd", "\u202egnp.exe"].map((name) => ({ name, tokens: 100, tools: 6 }))
+    const view = render({ info: { ...info, groups: [{ key: "mcp", tokens: 200, tools: 12, items }] } })
+    const names = [...view.host.querySelectorAll('ul[aria-label="MCP tools"] .vector-context-card-name')]
+    expect(
+      names.map((name) => [name.querySelector("bdi")?.textContent, name.querySelector("small")?.textContent]),
+    ).toEqual(items.map((item) => [item.name, "6 tools"]))
+  })
+
   test("a server is turned off in its row, and turning it off can be undone", () => {
     const view = render()
     view.row("MCP tools").click()
@@ -286,6 +296,20 @@ describe("the context card", () => {
     view.button("Compacting")!.click()
     expect(view.calls).toEqual([])
     view.setProps({ running: false, compacting: false })
+    view.button("Compact now")!.click()
+    expect(view.calls).toEqual(["compact"])
+  })
+
+  test("Compact now waits while messages are rolled back, and says why from the keyboard too", () => {
+    const view = render({ undone: true })
+    const compact = view.button("Compact now")!
+    expect(compact.getAttribute("aria-disabled")).toBe("true")
+    expect(document.getElementById(compact.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Available when no messages are rolled back.",
+    )
+    compact.click()
+    expect(view.calls).toEqual([])
+    view.setProps("undone", false)
     view.button("Compact now")!.click()
     expect(view.calls).toEqual(["compact"])
   })

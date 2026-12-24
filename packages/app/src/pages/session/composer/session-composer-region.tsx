@@ -23,7 +23,8 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission, readable } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
-import { runningToolWords } from "@/pages/session/running-tool"
+import { runningTool, runningToolWords } from "@/pages/session/running-tool"
+import { useSessionKey } from "@/pages/session/session-layout"
 import { pathKey } from "@/utils/path-key"
 import {
   SignatureChildNotice,
@@ -40,12 +41,16 @@ import {
   SignatureTodoDock,
   SignatureToolAsk,
 } from "@/signature/composer/docks-session"
+import { askedSite } from "@/signature/composer/asked-site"
 import { useSignature } from "@/signature/flag"
 import { SignaturePromptSourceAsk } from "@/signature/screens/brain/in-session"
+import { browserControl } from "@/signature/screens/browser/control-store"
+import { isBrowserTool, plain, rowCall } from "@/signature/screens/browser/steps"
 import { PlanDock } from "@/signature/screens/plan/plan-dock"
 import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import { alwaysScope } from "./always-scope"
 import { createAnswerGuard } from "./answer-guard"
+import { commandReason } from "./terminal-permission-scope"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -56,6 +61,7 @@ export function SessionComposerRegion(props: {
   const sync = useSync()
   const sdk = useSDK()
   const signature = useSignature()
+  const session = useSessionKey()
   const controller = props.controller
   // A research_plan question is the plan card: the plan as Vector would run it is on its running part.
   const plan = (request: QuestionRequest) => {
@@ -96,9 +102,24 @@ export function SessionComposerRegion(props: {
     const messages = sync().data.message[controller.sessionID() ?? ""] ?? []
     const last = messages.findLast((message) => message.role === "assistant")
     if (!last || last.role !== "assistant" || typeof last.time.completed === "number") return
+    const running = runningTool(sync().data.part[last.id] ?? [])
+    const call =
+      running?.state.status === "running" && isBrowserTool(running)
+        ? rowCall(messages, (message) => sync().data.part[message] ?? [], running.state.input)
+        : undefined
+    if (call?.verb) return [language.t(call.verb), plain(call.target)].filter(Boolean).join(" ")
     const words = runningToolWords(sync().data.part[last.id] ?? [])
     return words && language.t(words.key, { target: words.target.replaceAll("$", "$$$$") })
   }
+  // The person has the browser's page: the run was stopped for them and goes on with "Give back".
+  const paused = () => {
+    const held = signature() && browserControl(session.sessionKey()).takenOver
+    return (
+      !!held && sync().data.message[controller.sessionID() ?? ""]?.findLast((item) => item.role === "user")?.id === held
+    )
+  }
+  // The browser's boards draw no work line over an ask of its own: nothing goes on until it is answered.
+  const browserAsk = () => !!controller.state.permissionRequest()?.permission.startsWith("browser_")
   const waiting = () =>
     signature() ? modelWait(sync().data.session_status[controller.sessionID() ?? ""], language.t) : undefined
   // The Signature work line always ends with what is happening: the retry notice, the computer line, what it waits for,
@@ -127,6 +148,7 @@ export function SessionComposerRegion(props: {
   // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does. Not
   // each tool: a turn runs dozens, some for less than a second.
   const spoken = createMemo(() => {
+    if (paused()) return `${language.t("vxs.browser.work.paused")} · ${language.t("vxs.browser.work.control")}`
     if (!signature() || !controller.working()) return ""
     const count = tasks()
     return [count > 0 && `${count} running task${count === 1 ? "" : "s"}`, computer(), phrase()]
@@ -139,14 +161,12 @@ export function SessionComposerRegion(props: {
     if (!request) return ""
     if (PermissionPolicy.handsAsk(request.permission))
       return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
+    const site = askedSite(request)
+    if (site) return `${language.t("notification.permission.title")}: ${language.t("vxs.browser.ask.site", { site })}`
     const key = `settings.permissions.tool.${request.permission}.description`
     const tool = language.t(key as Parameters<typeof language.t>[0])
-    const what =
-      request.permission === "bash"
-        ? PermissionPolicy.asked(request).map(readable).join(", ")
-        : tool === key
-          ? ""
-          : tool
+    const command = [PermissionPolicy.asked(request).map(readable).join(", "), commandReason(request)]
+    const what = request.permission === "bash" ? command.filter(Boolean).join(". ") : tool === key ? "" : tool
     return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
   }
   const questioned = () =>
@@ -212,8 +232,25 @@ export function SessionComposerRegion(props: {
           </div>
         </Show>
         <Show when={signature()} fallback={status()}>
-          <Show when={controller.working() && !planned()}>
-            <SignatureWorkLine>{status()}</SignatureWorkLine>
+          <Show
+            when={paused()}
+            fallback={
+              <Show when={controller.working() && !planned() && !browserAsk()}>
+                <SignatureWorkLine>{status()}</SignatureWorkLine>
+              </Show>
+            }
+          >
+            <SignatureWorkLine paused>
+              <div>
+                {[
+                  language.t("vxs.browser.work.paused"),
+                  controller.codium() && "Codium",
+                  language.t("vxs.browser.work.control"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </div>
+            </SignatureWorkLine>
           </Show>
         </Show>
 

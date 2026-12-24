@@ -32,6 +32,8 @@ export type TreeSession = {
   /** Waits for its turn or its scheduled time. */
   queued?: boolean
   unread?: boolean
+  /** Marked as unread by the person, who can do that on the open session too. */
+  marked?: boolean
   /** Meta text that is not an age (a scheduled time, "6:00"). */
   time?: string
   href?: string
@@ -143,7 +145,8 @@ export function secondLine(session: TreeSession, state = rowState(session)) {
 
 export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state = rowState(session)): TreeRow {
   const selected = session.id === input.selected
-  const unread = !session.archived && !selected && session.unread === true
+  // What ends in the open session is read there. A mark of the person's own shows at once.
+  const unread = !session.archived && (session.marked === true || (!selected && session.unread === true))
   const changed = (session.additions ?? 0) + (session.deletions ?? 0) > 0
   const says = secondLine(session, state)
   const two = state !== "archived" && (input.view.line === "all" || (input.second?.has(session.id) ?? !!says))

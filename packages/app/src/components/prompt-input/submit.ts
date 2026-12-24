@@ -60,6 +60,7 @@ import { NO_HELPERS, stopSession, type HelperTargets, type StopScope } from "@/f
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { WORKFLOW_EVENT, workflowOpen, type WorkflowOpenDetail } from "@/features/background-tasks/workflow-model"
 import { readSignatureMirror } from "@/signature/flag"
+import { messageSent } from "@/signature/frame/sent"
 import { fromToast, MESSAGE_BOX, TASKS_PANE } from "@/signature/frame/toast-focus"
 
 type PendingPrompt = {
@@ -1026,7 +1027,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Read at once: the person can be on another page by the time the session is there.
     const take = () => {
       const box = prompt.capture()
-      const terminal = input.mode() === "shell"
       const accept = !planMode.enabled() && input.autoAccept()
       const ask = input.askInSession?.()
       const cloud = input.elsewhere?.()
@@ -1046,11 +1046,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           keep(session.directory, session.id)
           // Another page of this server has its own copy of these choices by now, but every page asks the engine.
           if (accept || ask) void permission.settle(session.id, session.directory, client)
-          return void pass(terminal)
+          return void pass(false)
         }
         local.session.promote(session.directory, session.id)
         // Now, so that the history has the command by the time the session's composer reads it.
-        if (input.mode() === "shell") pass(true)
+        if (box.terminal()) pass(true)
         started.set(box, pass)
       }
     }
@@ -1096,7 +1096,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const result = await stopSession(target).catch((error: unknown) => {
       showToast({
         variant: "error",
-        title: language.t("prompt.toast.stopHelpersFailed.title"),
+        title: language.t("prompt.toast.stopFailed.title"),
         description: errorMessage(error),
       })
       return undefined
@@ -1177,7 +1177,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         description: language.t("prompt.toast.stopFailed.description"),
       })
     const left = target.targets.count
-    if (left === 0) return stopped
+    if (left === 0 || !stopped) return stopped
     showToast({
       title: language.t(left === 1 ? "prompt.toast.helpersLeft.title.one" : "prompt.toast.helpersLeft.title.other", {
         count: left,
@@ -1276,10 +1276,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       box.context.items().forEach(next.context.add)
     }
     // Saved with the session at once: Vector can be closed before its page is drawn, and the draft's own copy goes.
-    if (input.mode() !== "shell" && !box.shell()) copy()
+    if (!box.shell()) copy()
     return (terminal: boolean) => {
       started.delete(box)
-      // The session's box would send a terminal command as a message.
+      // The session's box would send a terminal command as a message. The box knows what it holds by now; the composer
+      // that asked for the session can be gone.
       const command = terminal || box.shell()
       if (command && box.dirty()) input.addToHistory(box.current(), "shell")
       if (command) next.reset()
@@ -1454,8 +1455,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       window.dispatchEvent(new CustomEvent<WorkflowOpenDetail>(WORKFLOW_EVENT, { detail: workflow }))
       return
     }
-    // Sent while the agent works: it steers the running turn, unless it queues below.
-    const busy = input.working()
 
     // Shell commands and custom commands carry no mention markers, so a pill there would be dropped silently. Deep
     // research and Quick mode answer with agents that have no computer tool (resolveExecutionAgent), so a pill there
@@ -1956,6 +1955,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
+    // Sent while the agent works: it steers the running turn, unless it queues below. Read now: a plan's button pressed
+    // a moment earlier can have started the run since.
+    const busy = input.working()
     // The engine refuses a shell command during a run and while a plan waits, so one typed there waits in the queue too.
     const blockedQueue = (mode === "normal" || busy || input.plan?.waiting()) && input.queueWhileBlocked?.()
     // A plan's button never waits in the queue: the plan would still offer it, and a second press would add another.
@@ -1972,6 +1974,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
       for (const item of queued.context) submission.target().context.remove(item.key)
       clearInput()
+      messageSent()
       return true
     }
     // A failed steer leaves the run it was joining as it was: still busy, never shown as idle.
@@ -1995,6 +1998,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
     }
     input.onSubmit?.()
+    // A first message has a session of its own, and another one may be open by now.
+    if (!isNewSession) messageSent()
 
     if (mode === "shell") {
       clearInput()

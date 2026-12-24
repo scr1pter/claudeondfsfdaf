@@ -10,6 +10,8 @@ import { useLayersAbove } from "../../context/dialog"
  *
  * Keyboard: Kobalte hands the focus back to a trigger only, and most dialogs are opened without one. When nothing has
  * taken it as the dialog goes, it returns to where it was: from a menu's row, to the button of that menu.
+ *
+ * It has the keyboard from the moment it opens. The control marked `data-vxs-focus` gets it, else the first one does.
  */
 
 export type VxsDialogProps = ParentProps<
@@ -51,6 +53,13 @@ export function VxsDialog(props: VxsDialogProps) {
       if (!content?.contains(document.activeElement)) before = document.activeElement
       // Opened from a menu row, the row goes away and the menu offers the focus to its trigger: that is where it was.
       if (!before || before === document.body || before.closest('[role="menu"]')) listen("addEventListener")
+      const first = content?.querySelector<HTMLElement>("[data-vxs-focus]")
+      if (first) {
+        event.preventDefault()
+        return first.focus()
+      }
+      // Kobalte chooses the first one a tick later. A key that comes before that is the dialog's too.
+      content?.focus({ preventScroll: true })
       if (!local.alert || !content?.querySelector("[data-vxs-safe]")) return
       event.preventDefault()
       // A tick later, as Kobalte does it: the Enter that asked must not press the safe answer too, and the focus trap

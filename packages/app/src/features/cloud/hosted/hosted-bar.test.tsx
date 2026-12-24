@@ -57,7 +57,7 @@ beforeAll(async () => {
   Bun.plugin({
     name: "hosted bar Solid DOM fixture",
     setup(build) {
-      build.onLoad({ filter: /packages\/(app|ui)\/src\/.*\.tsx$/ }, async (args) => ({
+      build.onLoad({ filter: /packages[\\/](app|ui)[\\/]src[\\/].*\.tsx$/ }, async (args) => ({
         contents:
           babel.transformSync(await Bun.file(args.path).text(), {
             filename: args.path,
@@ -132,7 +132,7 @@ const places = [
   {
     name: "the card in Tasks",
     signature: true,
-    view: (value: HostedComputer) => CloudCards({ computer: value, onOpen: nothing }),
+    view: (value: HostedComputer) => CloudCards({ computer: value, stops: [], onStops: () => undefined, onOpen: nothing }),
   },
 ]
 const mount = (place: (typeof places)[number], value: HostedComputer) => {

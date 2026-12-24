@@ -219,18 +219,16 @@ type Asked = {
 /**
  * What a question is about, for a person to read: its patterns or, for a command, the whole line and the folder it runs
  * in where that is not the conversation's own (metadata.workdir). The rules are asked about each command of a line, and
- * those alone would not say all that runs. The marks the engine puts on a line or a pattern stay: they say that it needs
- * a closer look.
+ * those alone would not say all that runs. The mark that makes the engine ask afresh is left out: metadata.reason says
+ * it in words.
  */
 export function asked(request: Asked): readonly string[] {
   const text = request.metadata?.exact ?? request.metadata?.command
   const line = typeof text === "string" ? trimmed(text) : ""
-  if (!SHELL_PERMISSIONS.has(request.permission) || line === "") return request.patterns
+  if (!SHELL_PERMISSIONS.has(request.permission) || line === "")
+    return [...new Set(request.patterns.map((item) => commandPattern(request.permission, item)))]
   const folder = request.metadata?.workdir
-  return [
-    typeof folder === "string" ? `${line} (in ${folder})` : line,
-    ...request.patterns.filter((item) => item.startsWith(AFTER_SCREEN_COMMAND_PREFIX)),
-  ]
+  return [typeof folder === "string" ? `${line} (in ${folder})` : line]
 }
 
 /**
@@ -249,7 +247,7 @@ export function allowsByName(permission: string, always: readonly string[]) {
 
 /** What such an "always" leaves to ask, in words. */
 export const BY_NAME_ASKS =
-  "Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env file."
+  "Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file."
 
 /**
  * Whether auto-accept or Full access may answer a request on its own. Never for the user's own terminals or another

@@ -16,7 +16,7 @@ import { computerAsk } from "@/features/computer/ask-model"
 import "./session-permission-dock.css"
 import { readWorkflowAsk, reasonLine } from "@/features/background-tasks/workflow-model"
 import { WorkflowPlanView } from "@/features/background-tasks/workflow-plan-view"
-import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
+import { commandReason, terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
 
 type PermissionDockProps = {
   request: PermissionRequest
@@ -24,6 +24,8 @@ type PermissionDockProps = {
   repository: string
   responding: boolean
   onDecide: (response: "once" | "always" | "reject") => void | Promise<boolean>
+  /** The new design's words for what is asked, instead of the tool's description and its patterns. */
+  words?: JSX.Element
 }
 
 export function SessionPermissionDock(props: PermissionDockProps) {
@@ -139,7 +141,8 @@ function GenericPermissionDock(props: PermissionDockProps) {
         </>
       }
     >
-      <Show when={toolDescription()}>
+      {props.words}
+      <Show when={!props.words && toolDescription()}>
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-hint">{toolDescription()}</div>
@@ -337,15 +340,27 @@ function GenericPermissionDock(props: PermissionDockProps) {
                 </pre>
               )}
             </For>
+            <Show when={commandReason(props.request)}>
+              {(reason) => <div data-slot="permission-hint">{reason()}</div>}
+            </Show>
           </div>
         </div>
       </Show>
 
-      <Show when={!cloudScope() && !workflow() && !unsandboxed() && !command() && props.request.patterns.length > 0}>
+      <Show
+        when={
+          !props.words &&
+          !cloudScope() &&
+          !workflow() &&
+          !unsandboxed() &&
+          !command() &&
+          props.request.patterns.length > 0
+        }
+      >
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
-            <For each={props.request.patterns}>
+            <For each={PermissionPolicy.asked(props.request)}>
               {(pattern) => (
                 <code class="text-12-regular text-text-base break-all">
                   {/* A tool of an MCP server or a plugin asks for "*" and has no description here: its name says more. */}

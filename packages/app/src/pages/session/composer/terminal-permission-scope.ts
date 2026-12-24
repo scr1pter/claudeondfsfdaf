@@ -49,3 +49,9 @@ export function unsandboxedPermissionScope(request: Pick<PermissionRequest, "per
   if (command === undefined && reason === undefined) return
   return { command, reason }
 }
+
+/** Why a command asks although a rule may allow it: the engine's words for one after the conversation used the computer. */
+export function commandReason(request: Pick<PermissionRequest, "permission" | "metadata">) {
+  const reason = request.permission === "bash" ? request.metadata.reason : undefined
+  return typeof reason === "string" ? reason.trim() || undefined : undefined
+}

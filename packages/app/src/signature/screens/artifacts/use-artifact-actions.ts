@@ -1,5 +1,7 @@
 import type { Artifact } from "@vectordevai/schema/artifact"
+import { PublicSession } from "@vectordevai/schema/public-session"
 import { createMediaQuery } from "@solid-primitives/media"
+import { Schema } from "effect"
 import { batch } from "solid-js"
 import { useSessionLink } from "@/components/session/session-actions"
 import { useFile } from "@/context/file"
@@ -141,23 +143,33 @@ export function useArtifactActions(input: {
       )
     },
     downloadReport: report,
-    /** Copies the link to the message in a session that is already public; otherwise the share dialog asks first. */
+    /**
+     * Copies the link to the message in a session that is already public, if its public copy is sure to hold it. A
+     * session that is not shared gets the share dialog, which asks first.
+     */
     copy(item: Artifact.Info) {
       const sessionID = item.sessionID
       const from = input.ctx.pathname()
       void attempt(
         (async () => {
-          const info = (await sdk().client.session.get({ sessionID }, { throwOnError: true })).data
-          const url = info.share?.url
-          const archive = url
-            ? (await sdk().client.session.sharePreview({ sessionID }, { throwOnError: false })).data
-            : undefined
-          const index = archive?.messages.findIndex((message) => message.id === item.messageID) ?? -1
-          if (!url || index < 0) {
+          const share = (await sdk().client.session.get({ sessionID }, { throwOnError: true })).data.share
+          if (!share) {
             if (input.ctx.pathname() === from) session.share(sessionID)
             return
           }
-          await navigator.clipboard.writeText(`${url}#message-${index + 1}`)
+          // The preview is what would be public now. Only a copy that follows the session has all of it, and only once
+          // it was sent after the artifact was made: a one-time copy can end anywhere, and does not say where.
+          const follows =
+            Schema.is(PublicSession.Info)(share) &&
+            share.updates &&
+            share.expiresAt > Date.now() &&
+            share.updatedAt >= item.updated
+          const archive = follows
+            ? (await sdk().client.session.sharePreview({ sessionID }, { throwOnError: false })).data
+            : undefined
+          const index = archive?.messages.findIndex((message) => message.id === item.messageID) ?? -1
+          if (index < 0) return input.notify(t("vxs.artifacts.copy.absent"), true)
+          await navigator.clipboard.writeText(`${share.url}#message-${index + 1}`)
           input.notify(t("vxs.artifacts.copied"))
         })(),
       )

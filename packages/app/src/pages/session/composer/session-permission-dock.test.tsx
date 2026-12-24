@@ -3,6 +3,7 @@ import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2"
 import { Hands } from "@vectordevai/schema/hands"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { dict } from "../../../i18n/en"
 import type { SessionPermissionDock } from "./session-permission-dock"
 import type { SessionQuestionDock } from "./session-question-dock"
@@ -355,6 +356,17 @@ describe("Hands permission dock", () => {
     expect(view.host.querySelector('[data-slot="permission-patterns"]')).toBeNull()
   })
 
+  test("a command after computer use says why it asks, and never shows the engine's marker", () => {
+    const patterns = ["git push", `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git push`]
+    const reason = PermissionPolicy.AFTER_SCREEN_COMMAND_REASON
+    const ask = { ...app(), permission: "bash", patterns, always: [] }
+    const view = mount({ ...ask, metadata: { command: "git push", reason } })
+    expect(view.host.textContent).toContain(reason)
+    expect(view.host.textContent).not.toContain("#after-screen")
+    const bare = mount({ ...ask, metadata: {} })
+    expect([...bare.host.querySelectorAll("pre")].map((line) => line.textContent)).toEqual(["git push"])
+  })
+
   test("a browser action that asks every time shows what it would do in the engine's words", () => {
     const pattern = "https://shop.example.com:click:#buy"
     const ask = { ...app("buy"), permission: "browser_sensitive", patterns: [pattern], always: [] }
@@ -406,7 +418,7 @@ describe("Hands permission dock", () => {
     })
     const button = view.button("Allow always")
     const words =
-      "Allows git status with any arguments in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env file."
+      "Allows git status with any arguments in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file."
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(words)
     const shown = () => document.querySelector('[data-component="tooltip"]')?.textContent
     expect(shown()).toBeUndefined()

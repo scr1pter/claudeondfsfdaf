@@ -435,13 +435,15 @@ export function ContextPane() {
               {language.t(
                 reading.working() && !compacting()
                   ? "vxs.context.compactBusy"
-                  : reading.current().length === 0
-                    ? "vxs.context.compactEmpty"
-                    : failed()
-                      ? "vxs.context.compactFailed"
-                      : isSummary(reading.current().at(-1))
-                        ? "vxs.context.compactDone"
-                        : "vxs.context.compactNote",
+                  : reading.info()?.revert
+                    ? "vxs.context.compactUndone"
+                    : reading.current().length === 0
+                      ? "vxs.context.compactEmpty"
+                      : failed()
+                        ? "vxs.context.compactFailed"
+                        : isSummary(reading.current().at(-1))
+                          ? "vxs.context.compactDone"
+                          : "vxs.context.compactNote",
               )}
             </span>
           </div>

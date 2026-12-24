@@ -96,7 +96,8 @@ export type CodeEditorView = {
     show: (selection: InlineEditSelection) => void
     type: (text: string) => void
     run: () => void
-    hide: () => void
+    /** Stops a running edit and keeps the words; closes the box while none runs. */
+    escape: () => void
   }
   back: () => void
 }

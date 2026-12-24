@@ -749,6 +749,11 @@ html[data-shell="signature"] [data-vxs-rail-tile][aria-current="page"]:hover {
   box-shadow: var(--vxs-row-selected-shadow);
 }
 
+/* An update that waits: the colour of the open sidebar's Update. */
+html[data-shell="signature"] [data-vxs-rail-button][data-rail="update"] {
+  color: var(--vxs-accent-text);
+}
+
 html[data-shell="signature"] [data-vxs-rail-button][data-rail="settings"] {
   margin: 2px 0 8px;
 }
@@ -801,11 +806,37 @@ html[data-shell="signature"] [data-vxs-part="rail-rule"] {
   background: var(--vxs-hairline);
 }
 
+/*
+ * The tiles give way and scroll, with the fades of the open sidebar; the buttons above and below them keep their size.
+ * The 4 px at the top are for the focus ring of the first tile.
+ */
+html[data-shell="signature"]
+  [data-vxs-sidebar][data-mode="rail"]
+  > :not([data-vxs-part="rail-tiles"], [data-vxs-part="rail-fill"]) {
+  flex-shrink: 0;
+}
+
 html[data-shell="signature"] [data-vxs-part="rail-tiles"] {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   align-items: center;
+  align-self: stretch;
   gap: 4px;
+  min-height: 0;
+  margin-top: -4px;
+  padding: 4px 0 12px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(180deg, #000 calc(100% - 12px), transparent 100%);
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-tiles"][data-scrolled] {
+  mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-tiles"] > [data-vxs-rail-tile] {
+  flex: none;
 }
 
 html[data-shell="signature"] [data-vxs-rail-tile] [data-slot="glyph"] {
@@ -849,6 +880,22 @@ html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
   display: flex;
   align-items: center;
   app-region: no-drag;
+}
+
+/* An update waits behind Show sidebar. */
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] [data-update] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] [data-update]::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-accent-text);
 }
 
 @media (prefers-reduced-motion: reduce) {

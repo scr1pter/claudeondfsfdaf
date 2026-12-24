@@ -9,13 +9,13 @@ const scope = (permission: string, patterns: string[], always: string[]) =>
 
 test("a command: the prefix with any arguments, or exactly the command, and what still asks", () => {
   expect(scope("bash", ["git status"], ["git status *"])).toBe(
-    "Allows git status with any arguments in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env file.",
+    "Allows git status with any arguments in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file.",
   )
   expect(scope("bash", ["ls src", "npm run build"], ["ls *", "npm run build"])).toBe(
-    "Allows ls with any arguments, exactly npm run build in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env file.",
+    "Allows ls with any arguments, exactly npm run build in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file.",
   )
   expect(scope("bash", ["ls", "sudo rm *"], ["ls *"])).toBe(
-    "Allows ls with any arguments in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env file. Still asks for sudo rm *.",
+    "Allows ls with any arguments in acme until Vector quits. Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file. Still asks for sudo rm *.",
   )
   expect(scope("bash", ["#unread eval \u202Ex"], ["#unread eval \u202Ex"])).toBe(
     "Allows exactly eval \\u{202e}x in acme until Vector quits.",

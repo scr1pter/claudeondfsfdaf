@@ -647,28 +647,8 @@ test("a dropped stream: the page re-reads the turn and its ask, and the ask is a
 test("the real layout leaves Hands asks and handoffs to main, and notifies once for check-ins and ordinary asks", async ({
   page,
 }) => {
-  // Record the browser platform's real notify() calls without opening owner OS notifications.
-  await page.addInitScript(() => {
-    const target = window as Window & { __computerNotifications?: { title: string; body: string }[] }
-    target.__computerNotifications = []
-    Object.defineProperty(document, "hasFocus", { value: () => false })
-    Object.defineProperty(window, "Notification", {
-      value: class {
-        static permission = "granted"
-        constructor(title: string, options?: NotificationOptions) {
-          target.__computerNotifications!.push({ title, body: options?.body ?? "" })
-        }
-        close() {}
-      },
-    })
-  })
+  const notifications = await recordNotifications(page)
   const journey = await openJourney(page, { script: ready, messages: firstRun() })
-  const notifications = () =>
-    page.evaluate(
-      () =>
-        (window as Window & { __computerNotifications?: { title: string; body: string }[] }).__computerNotifications ??
-        [],
-    )
   // Layout throttles every ask per conversation for five seconds, including those owned by desktop main.
   // Keep the stream live while moving the controlled clock between separate asks, so a throttle cannot hide
   // either a notification regression or the ordinary question/permission paths this case must observe.
@@ -735,6 +715,62 @@ test("the real layout leaves Hands asks and handoffs to main, and notifies once 
   await expect.poll(notifications).toHaveLength(2)
   expect((await notifications()).map((item) => item.title)).toEqual(["Question", "Permission required"])
 })
+
+for (const [how, title] of [
+  ["finished", "Response ready"],
+  ["stopped at a question", "Stopped"],
+  ["stopped in the chat", "Stopped"],
+] as const)
+  test(`the notice about a turn that ${how === "finished" ? "finished" : `was ${how}`} says "${title}"`, async ({
+    page,
+  }) => {
+    const notifications = await recordNotifications(page)
+    const journey = await openJourney(page, { script: ready, messages: firstRun() })
+    await journey.accept({ messageID: "msg_zy_notice", parts: [{ id: "prt_zy_notice", type: "text", text: "Go on" }] })
+    const step = await journey.step()
+    if (how === "stopped at a question")
+      await journey.part(
+        computer(
+          "prt_notice_1",
+          step,
+          { action: "click", ref: "ui_1" },
+          { action: "click", app: NUMBERS, code: "stopped", ended: true, executed: 0 },
+          false,
+          `The user stopped ${Hands.NAME}.`,
+        ),
+      )
+    await journey.end(
+      how === "stopped in the chat"
+        ? { error: { name: "MessageAbortedError", data: { message: "Aborted" } } }
+        : { finish: "stop" },
+    )
+    await journey.idle()
+    await expect.poll(async () => (await notifications()).map((item) => item.title)).toEqual([title])
+  })
+
+/** Records the browser platform's real notify() calls without opening the owner's notifications. */
+async function recordNotifications(page: Page) {
+  await page.addInitScript(() => {
+    const target = window as Window & { __computerNotifications?: { title: string; body: string }[] }
+    target.__computerNotifications = []
+    Object.defineProperty(document, "hasFocus", { value: () => false })
+    Object.defineProperty(window, "Notification", {
+      value: class {
+        static permission = "granted"
+        constructor(title: string, options?: NotificationOptions) {
+          target.__computerNotifications!.push({ title, body: options?.body ?? "" })
+        }
+        close() {}
+      },
+    })
+  })
+  return () =>
+    page.evaluate(
+      () =>
+        (window as Window & { __computerNotifications?: { title: string; body: string }[] }).__computerNotifications ??
+        [],
+    )
+}
 
 /** What a closed run says: the last step on today's card, the row's own words in the new design. */
 const lastStep = (card: Locator) => card.locator('[data-slot="computer-run-last"], [data-slot="vxs-hands-step"]')
@@ -950,6 +986,11 @@ async function openJourney(
       turn.steps.push(id)
       await message(assistant(id, turn.parentID, START + turn.steps.length * 1_000))
       return id
+    },
+    /** The engine is done with the turn, as it says after its last status. */
+    async idle() {
+      await status("idle")
+      await deliver(envelope("session.idle", { sessionID }))
     },
     /** The last step ends the turn: answered, or aborted as the desktop's Stop aborts it. */
     end: close,

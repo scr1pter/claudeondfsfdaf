@@ -90,7 +90,7 @@ export async function closeSettings(page: Page) {
   await expect(dialog.or(place).first()).toBeVisible()
   if (await dialog.isVisible()) await dialog.getByRole("button", { name: "Back", exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  if (await place.isVisible()) await place.getByRole("button", { name: "Close settings", exact: true }).click()
+  if (await place.isVisible()) await place.getByRole("button", { name: "Back to Vector", exact: true }).click()
   await expect(place).toHaveCount(0)
 }
 

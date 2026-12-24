@@ -57,9 +57,9 @@ import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
 import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
-import { useProviders } from "@/hooks/use-providers"
+import { connectedProviders, useProviders } from "@/hooks/use-providers"
 import { hostedServer, lacksSize, modelReady } from "@/features/local/local-model"
-import { useModels } from "@/context/models"
+import { listedModels, useModels } from "@/context/models"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { DialogSelectMcp } from "@/components/dialog-select-mcp"
 import { DialogSelectPlugins } from "@/components/dialog-select-plugins"
@@ -124,6 +124,7 @@ import {
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
 import { useTabs, type DraftTab } from "@/context/tabs"
+import { Worktree } from "@/utils/worktree"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -154,6 +155,7 @@ import { provideInstalledAgentHost } from "@/signature/screens/agents/session/ho
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { provideShellBridge, type Expected, type ShellBridge } from "@/signature/frame/shell-bridge"
 import { useShellSidebar } from "@/signature/frame/stores"
+import { leaveCover, windowCovered } from "@/signature/frame/window-cover"
 import { overlays, places, settingsPages } from "@/signature/registry/load.glob"
 import { parsePlacePath, placeHref } from "@/signature/registry/places"
 import { otherRunModels } from "@/signature/screens/workflows/runs/model"
@@ -771,13 +773,22 @@ export default function NewLayout(props: ParentProps) {
   const [parallelCompareRuntimes, setParallelCompareRuntimes] = createSignal(false)
   const [externalAgentStatuses, setExternalAgentStatuses] = createSignal<ExternalAgent.Detection[]>([])
   const [externalAgentsChecking, setExternalAgentsChecking] = createSignal(false)
+  // An agent's copy and its session are on this computer, whichever server is open.
+  const agentEngine = createMemo(() => {
+    const local =
+      server.list.find(ServerConnection.builtin) ??
+      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
+    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
+    const context = global.ensureServerCtx(local)
+    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
+  })
   // Claude Code, Codex and Cursor make their own connections, which Vector Local does not see, so they do not start
   // while it is on (desktop main refuses them too). Their tiles stay, labelled Off in Vector Local.
-  const localReader = useLocalStatus()
+  const localReader = useLocalStatus({ sdk: () => agentEngine().sdk })
   const externalOffInLocal = () => localReader.status()?.policy.enabled === true
   // They also send the prompt and files to providers Vector has no agreement for, so they do not start while zero data
   // retention is on or cannot be read (desktop main asks the engine again before every start).
-  const zdrReader = useZdrStatus()
+  const zdrReader = useZdrStatus({ server: () => agentEngine().connection })
   const externalOffInZdr = () =>
     hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
   const [parallelFilter, setParallelFilter] = createSignal("")
@@ -833,11 +844,19 @@ export default function NewLayout(props: ParentProps) {
         }),
     ]
   }
+  // What the launcher starts works on this computer, so it takes the models connected there, whichever server is
+  // open. Today's app takes the open server's.
+  const launchProviders = createMemo(() =>
+    signature() && agentEngine().key !== server.key
+      ? connectedProviders(agentEngine().sync.data.provider)
+      : byokProviders.connected(),
+  )
+  const launchModels = createMemo(() => listedModels(launchProviders()))
   const parallelModelState: ModelSelectorModelState = {
-    list: byokModels.list,
+    list: launchModels,
     visible: byokModels.visible,
     current: () =>
-      byokModels.list().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
+      launchModels().find((item) => item.provider.id === parallelProvider() && item.id === parallelModel()),
     set: (key) => {
       if (!key) return
       setParallelProvider(key.providerID)
@@ -893,8 +912,8 @@ export default function NewLayout(props: ParentProps) {
     },
     live: () => launchLiveModels(),
   })
-  const parallelModelOptions = createMemo(() =>
-    byokProviders.connected().flatMap((provider) =>
+  const modelOptions = (providers: ReturnType<typeof connectedProviders>) =>
+    providers.flatMap((provider) =>
       Object.values(provider.models).map((model) => ({
         providerID: provider.id,
         providerName: provider.name || provider.id,
@@ -907,8 +926,8 @@ export default function NewLayout(props: ParentProps) {
           auto: ModelPlanStatus.isAuto(model),
         },
       })),
-    ),
-  )
+    )
+  const parallelModelOptions = createMemo(() => modelOptions(launchProviders()))
   createEffect(() => {
     const options = parallelModelOptions()
     if (options.length === 0) return
@@ -1054,7 +1073,11 @@ export default function NewLayout(props: ParentProps) {
       title: language.t("command.settings.open"),
       category: language.t("command.category.settings"),
       keybind: "mod+comma",
-      onSelect: () => openSettings(),
+      // Pressed again, the shortcut goes back from Settings.
+      onSelect: (source) => {
+        if (source === "keybind" && leaveCover()) return
+        openSettings()
+      },
     },
     {
       id: "vector.navigation.toggle",
@@ -1064,7 +1087,10 @@ export default function NewLayout(props: ParentProps) {
           ? "Hide Vector sidebar"
           : "Show Vector sidebar",
       category: "Vector",
-      onSelect: () => (signature() ? shellSidebar.toggle() : setNavigationVisible((visible) => !visible)),
+      disabled: signature() && windowCovered(),
+      // The app menu asks here even while it is disabled.
+      onSelect: () =>
+        signature() ? !windowCovered() && shellSidebar.toggle() : setNavigationVisible((visible) => !visible),
     },
     // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).
     ...(!signature() && import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
@@ -1118,15 +1144,6 @@ export default function NewLayout(props: ParentProps) {
     parallelLauncherWasOpen = open
   })
 
-  // An agent's copy and its session are on this computer, whichever server is open.
-  const agentEngine = createMemo(() => {
-    const local =
-      server.list.find(ServerConnection.builtin) ??
-      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
-    if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
-    const context = global.ensureServerCtx(local)
-    return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
-  })
   const routeProjectPath = () => projectPathFromWorkspaceRoute(location.pathname)
   const routeSessionDirectory = () => {
     const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
@@ -1447,11 +1464,28 @@ export default function NewLayout(props: ParentProps) {
             tabs,
             draft,
             scope: target.sdk.scope,
-            create: () =>
-              target.sdk
-                .createClient({ directory: sourcePath, throwOnError: true })
+            create: async () => {
+              // The tab's own fields change when the draft is moved or its chip is used while this is under way.
+              const place = { server: draft.server, directory: draft.directory }
+              const client = target.sdk.createClient({ directory: sourcePath, throwOnError: true })
+              // "New worktree", as the first message would start it (prompt-input/submit.ts). Only git has worktrees.
+              const project =
+                draft.worktree === "create" ? await client.project.current().then((result) => result.data) : undefined
+              const folder =
+                project?.vcs === "git" && project.id !== "global"
+                  ? await client.worktree.create({ directory: sourcePath }).then((result) => result.data?.directory)
+                  : sourcePath
+              if (!folder) throw new Error(language.t("common.requestFailed"))
+              if (folder !== sourcePath) {
+                Worktree.pending(target.sdk.scope, folder)
+                // Should the session not be made, the draft starts in this one the next time.
+                if (draft.worktree === "create") tabs.updateDraft(draft.draftID, { worktree: folder }, place)
+              }
+              return target.sdk
+                .createClient({ directory: folder, throwOnError: true })
                 .session.create()
-                .then((result) => result.data ?? undefined),
+                .then((result) => result.data ?? undefined)
+            },
           }))
         if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
@@ -1741,7 +1775,10 @@ export default function NewLayout(props: ParentProps) {
     const handleDelegateParallel = (event: Event) => {
       const missions = (event as CustomEvent<{ missions?: string[] }>).detail?.missions
       if (!missions?.length) return
-      setParallelPrompt(missions.join("\n---\n"))
+      // After what is written there already, and a task that is there is not added again.
+      const written = parallelPrompt().trim()
+      const tasks = written.split("\n---\n")
+      setParallelPrompt([written, ...missions.filter((task) => !tasks.includes(task))].filter(Boolean).join("\n---\n"))
       openParallelWorkspaces()
       surfaces.launcher.show()
     }
@@ -3488,16 +3525,32 @@ export default function NewLayout(props: ParentProps) {
       for (const type of types) window.removeEventListener(type, hear, true)
     })
   })
-  const confirmTwice = (key: string, action: () => void) => {
+  let armedOn: string | undefined
+  /** What a press on this agent's work is about. One that still works changes it all the time, and is only stopped. */
+  const workShown = (record: ParallelWorkspaceRecord) =>
+    `${record.id}\n${isParallelWorkspaceRunning(record) ? "" : (record.diff ?? "")}`
+  // Today's page has no line that keeps such a sentence: its next reload empties the one it has.
+  const newChanges = (text: string) => void showToast({ title: "These changes are new", description: text })
+  const confirmTwice = (
+    key: string,
+    action: () => void,
+    shown?: string,
+    refuse: (text: string) => void = newChanges,
+  ) => {
     if (keyHeld) return
     if (armedAction() === key) {
       if (!armedActionReady) return
       if (armedActionTimer) clearTimeout(armedActionTimer)
       setArmedAction("")
+      if (armedOn !== shown)
+        return refuse(
+          "This agent's work changed after you pressed, so nothing was done. Look at it again, then confirm.",
+        )
       action()
       return
     }
     setArmedAction(key)
+    armedOn = shown
     armedActionReady = false
     clearTimeout(armedActionWait)
     armedActionWait = setTimeout(() => (armedActionReady = true), 400)
@@ -3699,10 +3752,12 @@ export default function NewLayout(props: ParentProps) {
       showToast({ variant: "error", title: "Selective merge blocked", description: merged.error })
       return
     }
-    showToast({
-      title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
-      description: merged.finalSummary || merged.lastAction,
-    })
+    // The new design's review sheet says it itself, in the place this notice would cover.
+    if (!signature() || !surfaces.review.open() || parallelSelectedID() !== record.id)
+      showToast({
+        title: merged.status === "merged" ? "Review merged" : "Approved changes merged",
+        description: merged.finalSummary || merged.lastAction,
+      })
     logParallelTimeline(
       "Selective review merged",
       "success",
@@ -4207,13 +4262,12 @@ export default function NewLayout(props: ParentProps) {
       const model = byokProviders.connected().find((item) => item.id === key.providerID)?.models[key.modelID]
       return !!model && !!hostedServer(byokProviders.hosted(), key) && lacksSize(model)
     }
+    const options = modelOptions(byokProviders.connected())
     // The model a new session takes: the last one used that is still connected.
     const recent = byokModels.recent
       .list()
-      .find((item) =>
-        parallelModelOptions().some((o) => o.providerID === item.providerID && o.modelID === item.modelID),
-      )
-    return modelReady(recent, parallelModelOptions(), unsized)
+      .find((item) => options.some((o) => o.providerID === item.providerID && o.modelID === item.modelID))
+    return modelReady(recent, options, unsized)
   }
   const onboardingProviderVerified = () => Boolean(onboardingFlags().providerVerified)
   const onboardingProviderDone = () => onboardingProviderVerified() || onboardingProviderConnected()
@@ -4385,6 +4439,8 @@ export default function NewLayout(props: ParentProps) {
 
   const replayTour = () => {
     surfaces.gettingStarted.hide()
+    // The tour shows the sidebar, the header and the message box, which Settings has off the screen.
+    leaveCover()
     openDoor("walkthrough", { source: "replay" }, () => {
       setTourStep(0)
       navigate("/")
@@ -4946,7 +5002,13 @@ export default function NewLayout(props: ParentProps) {
                   type="button"
                   class="h-9 rounded-[9px] border border-[color:var(--vx-line)] px-3 text-[11.5px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                   disabled={!record().changedFilesCount || finishBusy(record().id)}
-                  onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                  onClick={() =>
+                    confirmTwice(
+                      `pr-${record().id}`,
+                      () => void openWorkspacePullRequest(record()),
+                      workShown(record()),
+                    )
+                  }
                 >
                   {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                 </button>
@@ -4955,7 +5017,13 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] px-3 text-[11.5px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                 disabled={stepping(record().id)}
-                onClick={() => confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(
+                    `discard-${record().id}`,
+                    () => void discardParallelWorkspace(record()),
+                    workShown(record()),
+                  )
+                }
               >
                 {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
               </button>
@@ -4964,7 +5032,9 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] bg-emerald-300 px-4 text-[11.5px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                 disabled={!record().changedFilesCount || finishBusy(record().id)}
-                onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()), workShown(record()))
+                }
               >
                 {agentSteps()[record().id] === "merge"
                   ? "Merging…"
@@ -5059,7 +5129,8 @@ export default function NewLayout(props: ParentProps) {
         }),
       merging: (id) => agentSteps()[id] === "merge",
     },
-    confirm: confirmTwice,
+    confirm: (key, run, record) =>
+      record ? confirmTwice(key, run, workShown(record), agentFailed(record.id)) : confirmTwice(key, run),
     armed: (key) => armedAction() === key,
   })
   // What the Pull Requests panel is given, and what Vectorscope reads from the bridge.
@@ -5277,6 +5348,7 @@ export default function NewLayout(props: ParentProps) {
       branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
     },
     launcher: {
+      server: () => agentEngine().connection,
       mode: {
         get: parallelLaunchMode,
         set: (value) => {
@@ -5290,6 +5362,7 @@ export default function NewLayout(props: ParentProps) {
       runtimeLabel: parallelRuntimeLabel,
       runtimeReady: parallelRuntimeReady,
       hosts: hostLocallyRows,
+      hostsOff: { status: localReader.status, client: localReader.client, zdr: externalOffInZdr },
       checkHosts: async () => void (await detectExternalRuntimes({ refresh: true })),
       openHosts: openHostLocally,
       providerReady: () => parallelModelOptions().length > 0,
@@ -6675,7 +6748,13 @@ export default function NewLayout(props: ParentProps) {
                         type="button"
                         class="h-9 rounded-[10px] border border-[color:var(--vx-line)] px-3 text-[12px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                         disabled={!record().changedFilesCount || finishBusy(record().id)}
-                        onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                        onClick={() =>
+                          confirmTwice(
+                            `pr-${record().id}`,
+                            () => void openWorkspacePullRequest(record()),
+                            workShown(record()),
+                          )
+                        }
                       >
                         {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                       </button>
@@ -6685,7 +6764,11 @@ export default function NewLayout(props: ParentProps) {
                       class="h-9 rounded-[10px] px-3 text-[12px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                       disabled={stepping(record().id)}
                       onClick={() =>
-                        confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))
+                        confirmTwice(
+                          `discard-${record().id}`,
+                          () => void discardParallelWorkspace(record()),
+                          workShown(record()),
+                        )
                       }
                     >
                       {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
@@ -6695,7 +6778,13 @@ export default function NewLayout(props: ParentProps) {
                       type="button"
                       class="h-9 rounded-[10px] bg-emerald-300 px-4 text-[12px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                       disabled={!record().changedFilesCount || finishBusy(record().id)}
-                      onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                      onClick={() =>
+                        confirmTwice(
+                          `merge-${record().id}`,
+                          () => void mergeParallelWorkspace(record()),
+                          workShown(record()),
+                        )
+                      }
                     >
                       {agentSteps()[record().id] === "merge"
                         ? "Merging…"
@@ -8007,6 +8096,7 @@ export default function NewLayout(props: ParentProps) {
                                         void mergeParallelWorkspace(record(), true, {
                                           message: effectiveCommitMessage().trim(),
                                         }),
+                                      workShown(record()),
                                     )
                                   }
                                 >
@@ -8208,7 +8298,13 @@ export default function NewLayout(props: ParentProps) {
                               class="rounded-[10px] border border-rose-400/30 px-4 py-2 text-sm text-rose-200/85 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-rose-400/[0.1] disabled:opacity-40"
                               classList={{ "bg-rose-400/[0.14]": armedAction() === "discard" }}
                               disabled={stepping(record().id)}
-                              onClick={() => confirmTwice("discard", () => void discardParallelWorkspace(record()))}
+                              onClick={() =>
+                                confirmTwice(
+                                  "discard",
+                                  () => void discardParallelWorkspace(record()),
+                                  workShown(record()),
+                                )
+                              }
                             >
                               {armedAction() === "discard" ? "Discard — sure?" : "Discard"}
                             </button>
@@ -8219,7 +8315,13 @@ export default function NewLayout(props: ParentProps) {
                                 class="vx-pill bg-[color:var(--vx-purple)] px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:brightness-110 active:scale-[0.985]"
                                 classList={{ "!bg-[color:var(--vx-purple-bright)]": armedAction() === "merge" }}
                                 disabled={finishBusy(record().id)}
-                                onClick={() => confirmTwice("merge", () => void mergeParallelWorkspace(record()))}
+                                onClick={() =>
+                                  confirmTwice(
+                                    "merge",
+                                    () => void mergeParallelWorkspace(record()),
+                                    workShown(record()),
+                                  )
+                                }
                               >
                                 {agentSteps()[record().id] === "merge"
                                   ? "Merging…"

@@ -24,6 +24,8 @@ async function open(
     on: boolean
     session?: boolean
     model?: string
+    /** The draft's own answer to where it starts, as the branch chip saves it. */
+    worktree?: "create"
     /** The answer to the request that makes a session waits for this, or the first read of the made one does. */
     making?: Promise<void>
     reading?: Promise<void>
@@ -98,7 +100,7 @@ async function open(
         projects: { ...saved.projects, [servers.box]: [{ worktree: directory, expanded: true }] },
       }),
       "vector.window.browser.dat:tabs": JSON.stringify([
-        { type: "draft", draftID: "typed", server: servers[input.at], directory },
+        { type: "draft", draftID: "typed", server: servers[input.at], directory, worktree: input.worktree },
       ]),
     },
   })
@@ -272,6 +274,37 @@ for (const on of [true, false])
     await expect(box(page)).toHaveText("rm -rf dist")
   })
 
+// Terminal mode counts as it is when the session arrives, not as it was when Editor was pressed.
+for (const back of [false, true])
+  test(`a message typed after terminal mode was left goes into the session the Editor makes, ${back ? "on the draft opened again" : "with its page left"}`, async ({
+    page,
+  }) => {
+    const made = Promise.withResolvers<void>()
+    const asked = await open(page, { selected: "here", at: "here", on: true, making: made.promise })
+    const sidebar = page.locator("[data-vxs-sidebar]")
+    await box(page).click()
+    await page.keyboard.type("!")
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect.poll(() => asked).toEqual(["here"])
+    const leave = async () => {
+      await sidebar.getByRole("button", { name: "Settings", exact: true }).click()
+      await expect(page).toHaveURL(/\/place\/settings/)
+    }
+    if (back) {
+      await leave()
+      await sidebar.getByRole("button", { name: "Back", exact: true }).click()
+      await expect(page).toHaveURL(/new-session/)
+    }
+    await box(page).focus()
+    await page.keyboard.press("Escape")
+    await page.keyboard.type(words)
+    await expect(box(page)).toHaveText(words)
+    if (!back) await leave()
+    made.resolve()
+    await expect(page).toHaveURL(/ses_made/)
+    await expect(box(page)).toHaveText(words)
+  })
+
 test("a draft's model goes with it into the session the Editor makes", async ({ page }) => {
   // The repository's settings name a model, which a session without a choice of its own takes.
   await open(page, { selected: "here", at: "here", on: true, model: "vector-plan/claude-haiku-5-5" })
@@ -286,4 +319,90 @@ test("a draft's model goes with it into the session the Editor makes", async ({ 
   await expect(page).toHaveURL(/ses_made/)
   // The box beside the Editor is narrow: its model shows as a mark, with the name in its accessible name.
   await expect(page.locator('[data-chip="model"]:visible').first()).toHaveAccessibleName(/Sonnet 5\.5/)
+})
+
+for (const kind of ["git", "plain"] as const) {
+  const folder = `${directory}-worktrees/brave-otter`
+  const start = async (page: Page) => {
+    await open(page, { selected: "here", at: "here", on: true, worktree: "create" })
+    const asked: string[] = []
+    const json = (value: unknown) => ({ json: value, headers: { "access-control-allow-origin": "*" } })
+    await page.route(/\/project\/current(?:\?|$)/, (route) =>
+      route.fulfill(
+        json(
+          kind === "git"
+            ? { id: "proj_vector", worktree: directory, vcs: "git", time: { created: 1 } }
+            : { id: "global", worktree: "/", time: { created: 1 } },
+        ),
+      ),
+    )
+    await page.route(/\/experimental\/worktree(?:\?|$)/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      asked.push("worktree")
+      return route.fulfill(json({ name: "brave-otter", branch: "vector/brave-otter", directory: folder }))
+    })
+    page.on("request", (request) => {
+      const url = new URL(request.url())
+      if (request.method() !== "POST" || url.pathname !== "/session") return
+      asked.push(url.searchParams.get("directory") ?? decodeURIComponent(request.headers()["x-vector-directory"] ?? ""))
+    })
+    // Again, now that the answers above are in place.
+    await page.reload()
+    await expect(box(page)).toBeVisible()
+    return asked
+  }
+  const wanted = kind === "git" ? ["worktree", folder] : [directory]
+
+  test(`a draft set to New worktree in a ${kind} folder: the Editor's session starts there`, async ({ page }) => {
+    const asked = await start(page)
+    await mode(page).getByRole("button", { name: "Editor" }).click()
+    await expect(page).toHaveURL(/\/session\/ses_made/)
+    expect(asked).toEqual(wanted)
+  })
+
+  test(`a draft set to New worktree in a ${kind} folder: an agent's launch starts its session there`, async ({
+    page,
+  }) => {
+    const asked = await start(page)
+    await launch(page)
+    await expect.poll(() => launched(page)).toEqual(["ses_made"])
+    expect(asked).toEqual(wanted)
+  })
+}
+
+test("a session that could not be made after its worktree was: the next message starts in that worktree", async ({
+  page,
+}) => {
+  const folder = `${directory}-worktrees/brave-otter`
+  await open(page, { selected: "here", at: "here", on: true })
+  const json = (value: unknown, status = 200) => ({
+    status,
+    json: value,
+    headers: { "access-control-allow-origin": "*" },
+  })
+  const asked: string[] = []
+  await page.route(/\/project\/current(?:\?|$)/, (route) =>
+    route.fulfill(json({ id: "proj_vector", worktree: directory, vcs: "git", time: { created: 1 } })),
+  )
+  await page.route(/\/experimental\/worktree(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    asked.push("worktree")
+    return route.fulfill(json({ name: "brave-otter", branch: "vector/brave-otter", directory: folder }))
+  })
+  await page.route(/\/session(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    asked.push("session")
+    return route.fulfill(json({ name: "UnknownError", data: { message: "no" } }, 500))
+  })
+  await page.reload()
+  await expect(box(page)).toBeVisible()
+  // Chosen on the chip, so the page has a copy of the choice as well as the draft.
+  await page.locator('[data-chip="branch"]').click()
+  await page.getByRole("menuitemradio", { name: /New worktree/ }).click()
+  await mode(page).getByRole("button", { name: "Editor" }).click()
+  await expect.poll(() => asked).toEqual(["worktree", "session"])
+  await box(page).click()
+  await page.keyboard.type("Go on")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => asked).toEqual(["worktree", "session", "session"])
 })

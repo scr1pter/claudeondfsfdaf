@@ -114,10 +114,11 @@ test("a command's question shows the whole line and where it runs, not only what
   expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata: { command: line, exact: line } })).toBe(line)
   expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata })).toBe("cd src && touch g (in app)")
   expect(PermissionPolicy.whole({ permission: "edit", patterns, metadata })).toBeUndefined()
-  const marked = `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git status`
-  expect(
-    PermissionPolicy.asked({ permission: "bash", patterns: ["git status", marked], metadata: { exact: line } }),
-  ).toEqual([line, marked])
+  // The mark that makes the engine ask afresh is not part of a command. Another tool's own words stay as they are.
+  const marked = [`${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git status`, "git status"]
+  expect(PermissionPolicy.asked({ permission: "bash", patterns: marked, metadata: { exact: line } })).toEqual([line])
+  expect(PermissionPolicy.asked({ permission: "bash", patterns: marked })).toEqual(["git status"])
+  expect(PermissionPolicy.asked({ permission: "grep", patterns: marked })).toEqual(marked)
 })
 
 test("reads the link a read question names", () => {
