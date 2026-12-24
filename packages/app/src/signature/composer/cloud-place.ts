@@ -24,5 +24,7 @@ export type CloudPlace = {
   blocked: () => string | undefined
   /** Until the person picks this computer again, also while nothing may go there: then Send says why. */
   chosen: () => boolean
+  /** A run this conversation started is going on there. Its messages still go where they went. */
+  running: () => boolean
   choose: (cloud: boolean) => void
 }

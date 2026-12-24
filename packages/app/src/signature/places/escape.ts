@@ -15,6 +15,9 @@ const OVER = [
   '[data-vxs="popover"]',
 ].join(", ")
 
+/** What fades out hears no key any more: counted, it would swallow this one. */
+const isOpen = (element: Element) => element.checkVisibility() && !element.closest("[data-closed]")
+
 /** Longer words, which are lost for good: they count wherever the focus is. */
 const WRITING = "textarea, [contenteditable]:not([contenteditable='false'])"
 const FIELD = `input, ${WRITING}`
@@ -73,7 +76,7 @@ export function onLeftoverEscape(place: () => HTMLElement | undefined) {
   const first = (event: KeyboardEvent) => {
     window.removeEventListener("keydown", last)
     if (event.key !== "Escape" || event.isComposing || event.repeat) return
-    if ([...document.querySelectorAll(OVER)].some((element) => element.checkVisibility())) return
+    if ([...document.querySelectorAll(OVER)].some(isOpen)) return
     if (holdsText(event.target) || holdsPlace(place())) return
     window.addEventListener("keydown", last, { once: true })
   }

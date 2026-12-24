@@ -48,10 +48,12 @@ import { setPanelFacts } from "@/signature/session/panel-slots"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureHeader } from "@/signature/header"
+import { isBrowserShot } from "@/signature/screens/browser/steps"
 import { SessionNotFound } from "@/signature/screens/session-tools/not-found"
 import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
+import { ChatPlace } from "@/signature/session/chat-place"
 import { useOpeningWidth } from "@/signature/session/panel-width"
 import { TasksPane } from "@/signature/screens/tasks"
 import { GitOffer } from "@/signature/panels/git-offer"
@@ -650,7 +652,10 @@ export default function Page() {
   )
   const paneWidth = useOpeningWidth({
     open: desktopReviewOpen,
-    pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
+    pane: () => {
+      const pane = panels.forTab(tabs().active() ?? "review")
+      return { width: pane?.width ?? PANEL_WIDTH, chat: pane?.chat }
+    },
   })
   const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
@@ -667,8 +672,13 @@ export default function Page() {
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
     // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
-    if (desktopReviewOpen() && openingWidth() !== undefined)
-      return `max(280px, min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less})), calc(100% - ${openingWidth()}px${less}))`
+    const opening = desktopReviewOpen() ? openingWidth() : undefined
+    if (opening) {
+      const kept = opening.chat
+        ? `min(${opening.chat}px, calc(100% - ${MIN_REVIEW_PANEL_WIDTH}px${less}))`
+        : `min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less}))`
+      return `max(280px, ${kept}, calc(100% - ${opening.width}px${less}))`
+    }
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.
@@ -761,7 +771,8 @@ export default function Page() {
   )
   onCleanup(
     onComposerPrompt((request) => {
-      const open = !isChildSession() && !composer.blocked()
+      // The new design keeps its message box beside a question; a message sent then queues, as a typed one does.
+      const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
@@ -782,7 +793,12 @@ export default function Page() {
   const activeTab = tabState.activeTab
   const activeFileTab = tabState.activeFileTab
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
-  const timeline = createTimelineModel({ sessionID: () => params.id, revertMessageID })
+  const timeline = createTimelineModel({
+    sessionID: () => params.id,
+    revertMessageID,
+    // Long enough that a chat which is quick to read never shows its page empty first.
+    patience: () => (signature() ? 150 : undefined),
+  })
   const historyLoading = timeline.history.loading
   // The visit whose older messages could not be read. Nothing asks for them again until the connection returns, the
   // person scrolls, or the session is opened again: whatever waits for them would ask without end.
@@ -797,14 +813,22 @@ export default function Page() {
     on(
       () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
       (healthy, before) => {
-        if (healthy && before === false) retryHistory()
+        if (!healthy || before !== false) return
+        retryHistory()
+        if (timeline.failed()) timeline.retry()
       },
     ),
   )
   const lastUserMessage = timeline.lastUserMessage
   const messages = timeline.messages
   const messagesReady = timeline.ready
-  const sessionSync = timeline.resource
+  const sessionSync = () => {
+    const broken = timeline.broken()
+    if (broken) throw broken.error
+    const failed = timeline.failed()
+    if (failed && isCurrentSessionNotFoundError(failed.error, params.id)) throw failed.error
+    return timeline.resource()
+  }
   const userMessages = timeline.userMessages
   const visibleUserMessages = timeline.visibleUserMessages
 
@@ -1302,7 +1326,9 @@ export default function Page() {
     return (
       /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) ||
       target.isContentEditable ||
-      target.closest('[role="textbox"]') !== null
+      target.closest('[role="textbox"]') !== null ||
+      // The redesign's row of a step in the chat.
+      target.matches('[data-slot="collapsible-trigger"][role="button"]')
     )
   }
 
@@ -2221,7 +2247,13 @@ export default function Page() {
     })
   }
 
-  const followupText = (item: FollowupDraft) => previewText(item.prompt) ?? `[${language.t("common.attachment")}]`
+  const followupText = (item: FollowupDraft) => {
+    const shots = signature() ? item.prompt.filter(isBrowserShot).length : 0
+    const text = previewText(shots ? item.prompt.filter((part) => !isBrowserShot(part)) : item.prompt)
+    if (text) return text
+    if (shots) return language.t(shots === 1 ? "vxs.browser.queued.shot" : "vxs.browser.queued.shots", { count: shots })
+    return `[${language.t("common.attachment")}]`
+  }
 
   const queueFollowup = (draft: FollowupDraft) => {
     const server = followupServer()
@@ -2254,14 +2286,14 @@ export default function Page() {
     return true
   }
 
-  const followupDock = createMemo(() => {
+  // A row that says the same as before is the same row: drawn anew, it would drop the keyboard from its buttons.
+  const followupDock = createMemo<{ id: string; text: string; failed: boolean }[]>((before) => {
     const queue = followupQueue()
-    return (queue?.items ?? []).map((item) => ({
-      id: item.id,
-      text: followupText(item),
-      failed: queue?.failed === item.id,
-    }))
-  })
+    return (queue?.items ?? []).map((item) => {
+      const row = { id: item.id, text: followupText(item), failed: queue?.failed === item.id }
+      return before.find((old) => old.id === row.id && old.text === row.text && old.failed === row.failed) ?? row
+    })
+  }, [])
 
   // Send now and Retry: the item goes out at once (steering a running turn), and the queue resumes. An item can have
   // been queued before the engine knew modes, so it is told here too.
@@ -2555,6 +2587,7 @@ export default function Page() {
             ref={(el) => {
               inputRef = el
             }}
+            chat={timeline.arriving}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
             onNewSessionWorktreeMade={(directory, from) => {
@@ -2655,7 +2688,15 @@ export default function Page() {
             </div>
           </Match>
           <Match when={params.id}>
-            <Show when={messagesReady() ? params.id : undefined} keyed>
+            <Show
+              when={messagesReady() ? params.id : undefined}
+              keyed
+              fallback={
+                <Show when={signature() ? params.id : undefined} keyed>
+                  {(_id) => <ChatPlace failed={!!timeline.failed()} centered={centered()} onRetry={timeline.retry} />}
+                </Show>
+              }
+            >
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
@@ -2786,6 +2827,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
+            chat={timeline.arriving}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

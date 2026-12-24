@@ -30,22 +30,24 @@ failures. Every failure was run alone twice.
 Not repaired: if an engine answered `/local/requirement` without a model, the Vector Local setup would close the whole
 app (`use-local-setup.ts`, `modelName`). The engine's own definition always has it.
 
-### Part 6 on 4a04adf70: 540 of 560 passed, 20 failed, none repaired
+### Part 6: 540 of 560 passed on 4a04adf70; the 20 failures are repaired
 
-Seen once, on the packed app, with three tests at a time. They were **not** run alone and not on the development server,
-so any of them may be false. The cause column is what the test saw, not a cause that was found. The owner is read from
-the file's history.
+19 failed again each time they ran alone; "a row's menu and a repository's menu work by keyboard" (sidebar) passed alone
+twice. No fault of the app was found. After the repairs the five files pass on the packed app, and the repaired tests on
+the development server.
 
-| Test (line) | What it saw | Owner |
+| Test | Cause | Repair |
 | --- | --- | --- |
-| sidebar-sessions 244, 260, 281, 319, 360, 385 (two) | "Show more" has another count or other words: 15 for 16, "Show 7 more" for "Show 8 sessions" | the sidebar's sessions (41a0d01e5) |
-| sidebar 227 | After a row's menu the focus is not on its ⋯ button | sidebar (U57, 692082f23) |
-| stop-notice-focus 35 | After Dismiss the focus is not in the message box | U38B, or the notices of U56.2 |
-| two-servers 259 | Push, Finder and commands offered: another count | two servers (U31B) |
-| two-servers 493 (new design and switch off) | The message box does not appear | two servers (U31B) |
-| two-servers 602, 622 | "Models I host" and "Connect a custom provider" are not found | two servers (U31B) |
-| workflow-dialogs 596 | The model list has no lit row | U26B, U35 |
-| workflow-review 188, 828, 844, 857, 866 | The "Selective review" dialog does not open; one cause is likely | U26C, U25B |
+| sidebar-sessions, seven | The fake server told of a question in a session that its own list left out, so the app's count was one short | The fake leaves that question out too |
+| workflow-review "Selective review", five | The scenario opens the dialog through a `/src/` address, which only the development server has | `e2e/vite.config.ts` hands the two modules over |
+| two-servers "how many pages a PDF here has", two | Rewrote the app's entry as it was served, which only the development server does | `e2e/vite.config.ts` reads the engine the test names |
+| two-servers "Vector Local is set up", "the server a custom model is looked for on" | The fake has models since e958f662c, so nothing offers to connect one | A new session has none again |
+| the same "Vector Local is set up", development server | The fake answered the model recommendation with an empty list, and the setup closed the whole app | The fake answers as an engine does |
+| two-servers "offers to push" | On a desktop only the app's own engine may push; the test had an address. The programs come a moment after the menu | The test has the own engine, and waits for the menus |
+| workflow-dialogs "race: what was typed" | A search that finds nothing takes no Enter (40965da19, U24A) | The arrow reaches the row first |
+| stop-notice-focus "Dismiss" | A closed notice gives the keyboard back to where it was, and only then to the message box (43d864d78) | Both cases have a test |
 
-changes-reader 309 has its repair, but was not run on the packed app with it. The failures of all six parts were not run
-again on the newest joined version.
+changes-reader "folds stay open" passes on the packed app too.
+
+The Vector Local setup trusts what the engine answers: an answer without `roles` or without `model` closes the whole app
+(`setup-wizard.tsx`, `use-local-setup.ts`). No engine gives one, so it is left as it is.

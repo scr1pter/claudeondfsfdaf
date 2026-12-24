@@ -9,7 +9,17 @@ import { checkPost } from "./posting-check"
 import { scanSecretContent, secretsIn } from "./secret-scanner"
 import { agentEnvironment, outsideAgentPath, shimmedCommand, type AgentEnvironment } from "./external-agents"
 import { pullRequestTarget } from "./github-target"
-import { commitStaged, execGit, findStaged, gitEnvironment, outsideEnvironment, stageAll, type GitResult } from "./git"
+import { policyNow } from "./local-policy"
+import {
+  commitStaged,
+  execGit,
+  findStaged,
+  gitEnvironment,
+  held,
+  outsideEnvironment,
+  stageAll,
+  type GitResult,
+} from "./git"
 
 // Push a Vector project straight to GitHub. Two paths share the git plumbing:
 // - publishToGithub: BYOK via the USER's own `gh` CLI login (kept as fallback),
@@ -23,6 +33,7 @@ export type GithubStatus = {
   login?: string // gh username when authenticated
   hosts?: string[] // where it is signed in when authenticated: github.com, or a company's own GitHub server
   detail: string // human hint, e.g. "Run `gh auth login` in Terminal."
+  blocked?: string // why Vector Local kept the GitHub CLI from asking GitHub
 }
 
 export type GithubPublishInput = {
@@ -70,11 +81,15 @@ async function runGh(
   args: string[],
   opts: { cwd?: string; project?: string; timeoutMs?: number; environment?: AgentEnvironment } = {},
 ) {
+  policyNow()
   const own = opts.environment ?? agentEnvironment()
   const project = opts.cwd ?? opts.project
   const environment = opts.cwd === undefined ? outsideEnvironment(project, own) : gitEnvironment(opts.cwd, own)
   const executable = await outsideAgentPath("gh", project, own)
   if (!executable) return { stdout: "", stderr: "GitHub CLI was not found.", failed: true, code: null }
+  // Loaded only while Vector Local or zero data retention is on, like git.ts connectRefusal.
+  const blocked = Egress.recording() ? (await import("@vectordevai/core/git")).ghRefusal(args) : undefined
+  if (blocked) return held(blocked)
   const launch = shimmedCommand(executable, args)
   return new Promise<GitResult>((resolve) => {
     execFile(
@@ -117,6 +132,8 @@ export async function detectGithub(environment?: AgentEnvironment, project?: str
   // read both. It prints "Logged in to github.com account <login>" (newer) or
   // "Logged in to github.com as <login>" (older).
   const status = await runGh(["auth", "status"], { timeoutMs: 10_000, environment, project })
+  if (status.blocked)
+    return { ghInstalled: true, authenticated: false, detail: status.blocked, blocked: status.blocked }
   const output = `${status.stdout}\n${status.stderr}`
   const authenticated = /logged in to/i.test(output)
   const login = output.match(/logged in to \S+ account (\S+)/i)?.[1] ?? output.match(/logged in to \S+ as (\S+)/i)?.[1]
@@ -221,6 +238,7 @@ async function publishBranch(input: GithubPullRequestInput, logs: string[]): Pro
     }
 
   const github = await detectGithub(undefined, input.projectPath)
+  if (github.blocked) return { ok: false, log: "", error: github.blocked }
   if (!github.ghInstalled || !github.authenticated) {
     return {
       ok: false,
@@ -369,7 +387,7 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
     return stop(
       'This repository has several remotes, and Vector cannot read which GitHub repository "origin" is. Nothing was pushed. Give origin its full address, then try again.',
     )
-  if (listed.failed) return stop(unread)
+  if (listed.failed) return stop(listed.blocked ?? unread)
   const heads = new Map(
     listed.stdout.split("\n").flatMap((line) => {
       const [commit, ref] = line.trim().split("\trefs/heads/")
@@ -752,6 +770,7 @@ export async function publishToGithub(input: GithubPublishInput): Promise<Github
         }
       }
 
+      if (push.blocked) return { ok: false, log: logs.join("\n"), error: push.blocked }
       const output = `${push.stdout}\n${push.stderr}`
       const lower = output.toLowerCase()
       const error = /non-fast-forward|fetch first|rejected/.test(lower)
@@ -765,6 +784,7 @@ export async function publishToGithub(input: GithubPublishInput): Promise<Github
     // 4. Creating a new remote is the only operation that requires GitHub CLI.
     // Existing remotes use the user's normal Git credential helper or SSH agent.
     const github = await detectGithub(undefined, projectPath)
+    if (github.blocked) return { ok: false, log: logs.join("\n"), error: github.blocked }
     if (!github.ghInstalled) {
       return {
         ok: false,
@@ -928,6 +948,8 @@ export async function pushWithOauth(input: GithubOauthPushInput): Promise<Github
     )
     record(`git push ${pushUrl} HEAD:${branch}`, push)
     if (!push.failed) return { ok: true, url: htmlUrl, log: logs.join("\n") }
+
+    if (push.blocked) return { ok: false, log: logs.join("\n"), error: push.blocked }
 
     // 5. Map common git failures to friendly errors.
     const combined = `${push.stdout}\n${push.stderr}`

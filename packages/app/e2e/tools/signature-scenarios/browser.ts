@@ -43,6 +43,10 @@ export type BrowserOptions = ScenarioOptions & {
   chatCard?: boolean
   /** The turn edited a file, so its reply ends with the edited-files card. */
   edited?: boolean
+  /** What became of the run: stopped by the user, ended by a Deny, or a message steered into it while it works. */
+  after?: "stopped" | "denied" | "steered"
+  /** A message waits behind the run: words, or a screenshot alone. */
+  queued?: "text" | "screenshot"
 }
 /** Errors of the page in front, as the desktop tells them. */
 export const PAGE_ERRORS: PreviewReport.Issue[] = [
@@ -163,12 +167,16 @@ const calls = (state: BrowserState) => {
 
 const START = NOW - 4 * 60_000
 
-function transcript(state: BrowserState, interacting = false, edited = false) {
+/** The run is still on. */
+const runs = (options: BrowserOptions) =>
+  options.after !== "stopped" && options.after !== "denied" && ["driving", "control", "waiting"].includes(options.browser!)
+
+function transcript(state: BrowserState, interacting = false, edited = false, after?: BrowserOptions["after"]) {
   const user = "msg_3000_user"
   const assistant = "msg_3001_assistant"
   const model = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
   // "control" is a run the user takes over: it is still on when the panel opens.
-  const working = ["driving", "control", "waiting"].includes(state)
+  const working = runs({ browser: state, after })
   const text = (id: string, messageID: string, value: string) => ({
     id,
     sessionID: TABLET_ID,
@@ -180,7 +188,7 @@ function transcript(state: BrowserState, interacting = false, edited = false) {
   const list = interacting ? calls("driving").slice(0, 6) : calls(state)
   const typed = state === "idle" ? "site permissions" : "site permis"
   const tools = list.map((call, index) => {
-    const running = state === "driving" && index === list.length - 1
+    const running = working && state === "driving" && index === list.length - 1
     return {
       id: `prt_b${index}`,
       sessionID: TABLET_ID,
@@ -221,6 +229,15 @@ function transcript(state: BrowserState, interacting = false, edited = false) {
     tool: "browser",
     state: { status: "running", input: interacting ? { action: "click", ref: "ref_7" } : { action: "open_tab", url: DOCS }, time: { start: START + (interacting ? 13_000 : 11_000) } },
   }
+  const denied = {
+    ...pending,
+    state: {
+      ...pending.state,
+      status: "error",
+      error: "The user rejected permission to use this specific tool call.",
+      time: { ...pending.state.time, end: START + 15_000 },
+    },
+  }
   return [
     {
       info: { id: user, sessionID: TABLET_ID, role: "user", time: { created: START }, summary: { diffs: edited ? EDITED : [] }, agent: "build", model },
@@ -246,6 +263,9 @@ function transcript(state: BrowserState, interacting = false, edited = false) {
         path: { cwd: SITE.directory, root: SITE.directory },
         cost: 0,
         tokens: { input: 100, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
+        ...(after === "stopped"
+          ? { error: { name: "MessageAbortedError", data: { message: "The operation was aborted." } } }
+          : {}),
       },
       parts: [
         text(
@@ -258,11 +278,21 @@ function transcript(state: BrowserState, interacting = false, edited = false) {
           ? [text("prt_b4_said", assistant, "The Max and Ultra cards wrap their buttons at 768 px. Checking the docs next.")]
           : []),
         ...tools.slice(5),
-        ...(state === "waiting" ? [pending] : []),
+        ...(state === "waiting" ? [after === "denied" ? denied : pending] : []),
       ],
     },
+    ...(after === "steered"
+      ? [
+          {
+            info: { id: "msg_3002_user", sessionID: TABLET_ID, role: "user", time: { created: START + 15_000 }, summary: { diffs: [] }, agent: "build", model },
+            parts: [text("prt_b_steer", "msg_3002_user", FOLLOW)],
+          },
+        ]
+      : []),
   ]
 }
+
+const FOLLOW = "Check the phone width too."
 
 /** The Browser C board's session (1793-1826). */
 function inspectTranscript(state: BrowserState) {
@@ -756,11 +786,11 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       sessions,
       sessionStatus: {
         ...(inner.mock.sessionStatus as Record<string, unknown>),
-        ...(["driving", "control", "waiting"].includes(state) ? { [TABLET_ID]: { type: "busy" } } : {}),
+        ...(runs({ ...options, browser: state }) ? { [TABLET_ID]: { type: "busy" } } : {}),
       },
       permissions: [
         ...(Array.isArray(inner.mock.permissions) ? inner.mock.permissions : []),
-        ...(state === "waiting"
+        ...(state === "waiting" && !options.after
           ? [
               {
                 id: "per_tablet",
@@ -775,7 +805,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
           : []),
       ],
       pageMessages: (id, limit, before) =>
-        id === TABLET_ID ? { items: options.inspect ? inspectTranscript(state) : transcript(state, interacting, options.edited) } : messages(id, limit, before),
+        id === TABLET_ID ? { items: options.inspect ? inspectTranscript(state) : transcript(state, interacting, options.edited, options.after) } : messages(id, limit, before),
       ...(options.edited ? { vcsDiff: EDITED } : {}),
       fileList: () => [{ name: "pnpm-lock.yaml", path: "pnpm-lock.yaml", absolute: `${SITE.directory}/pnpm-lock.yaml`, type: "file", ignored: false }],
       fileContent: (path) => ({
@@ -815,6 +845,37 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
         if (url.origin === new URL(baseURL).origin) return route.fallback()
         return [DEV_SERVER, ...(options.two ? ["http://localhost:4331"] : [])].includes(url.origin) && server.up ? route.fulfill({ status: 200, body: "" }) : route.abort()
       })
+      // The queue is kept per server address (features/followup/followup-store.ts), as in session-docks.ts.
+      if (options.queued)
+        await page.addInitScript(
+          (input) => {
+            if (localStorage.getItem("vector.followup.dat:index")) return
+            localStorage.setItem("vector.followup.dat:index", JSON.stringify({ [input.server]: { [input.item.sessionID]: 1 } }))
+            localStorage.setItem(
+              `vector.followup.dat:queue:${encodeURIComponent(input.server)}:${encodeURIComponent(input.item.sessionID)}`,
+              JSON.stringify({ items: [input.item] }),
+            )
+          },
+          {
+            server: `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`,
+            item: {
+              id: "fol_browser",
+              sessionID: TABLET_ID,
+              sessionDirectory: SITE.directory,
+              prompt:
+                options.queued === "text"
+                  ? [{ type: "text", content: FOLLOW, start: 0, end: FOLLOW.length }]
+                  : [
+                      { type: "text", content: "", start: 0, end: 0 },
+                      { type: "image", id: "img_step", filename: "step-1.png", mime: "image/svg+xml", dataUrl: picture("codium", typed) },
+                    ],
+              context: [],
+              agent: "build",
+              model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+              variant: "medium",
+            },
+          },
+        )
       await page.addInitScript(fakeDesktop, {
         ...(options.inspect ? { logs: inspectLogs } : {}),
         picker: options.picker !== false,

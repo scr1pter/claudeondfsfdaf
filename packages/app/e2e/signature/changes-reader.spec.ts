@@ -3,6 +3,7 @@
 // not enter, so its words are read here line by line.
 // Run: bunx playwright test e2e/signature/changes-reader.spec.ts (CI only).
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
@@ -205,15 +206,45 @@ test("flag on: Open in editor shows the file in a tab of its own", async ({ page
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
-test("flag on: no change is marked as commented by the buttons of today's reader", async ({ page }) => {
+/** The violet mark beside a line's number, which says that the line has a comment. */
+const marked = (page: Page) =>
+  page
+    .locator(".vector-review-diff [data-code]")
+    .evaluate((code) =>
+      [...code.querySelectorAll("[data-column-number]")]
+        .filter((cell) => getComputedStyle(cell).boxShadow.includes("146, 116, 236"))
+        .map((cell) => cell.textContent?.trim()),
+    )
+
+test("flag on: a change has its Undo and Ask to redo, and only a comment has the violet mark", async ({ page }) => {
   await open(page, true)
-  // Undo and Redo of one change have no place on the board yet, and their rows would carry the comment's violet mark.
-  await expect(page.locator('[data-component="review-block-actions"]')).toHaveCount(0)
-  // The one comment that is there, the board's on line 145, has the only mark.
-  await expect(page.locator(".vector-review-diff [data-gutter-buffer='annotation']")).toHaveCount(1)
-  await expect(
-    page.locator(".vector-review-diff [data-gutter-buffer='annotation']").locator("xpath=preceding-sibling::*[1]"),
-  ).toHaveAttribute("data-column-number", "145")
+  const undos: unknown[] = []
+  await page.route(/\/file\/undo(?:\?|$)/, async (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback()
+    undos.push(route.request().postDataJSON())
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify({ id: "undo_1", file: AI_REVIEW, change: "block" }),
+    })
+  })
+  const block = page.getByRole("group", { name: "Changed block, lines 143-147" })
+  await expect(block).toHaveCSS("opacity", "0")
+  expect(await marked(page)).toEqual(["145"])
+
+  // Drawn again on a fold, the marks stay right.
+  await bar(page, 38).click()
+  await expect(folds(page)).toHaveText(["141 unmodified lines"])
+  expect(await marked(page)).toEqual(["145"])
+
+  await line(page, "const evidence = !verified").hover()
+  await expect(block).toHaveCSS("opacity", "1")
+  await expect(block.getByRole("button", { name: "Ask to redo" })).toBeVisible()
+  // An agent works in the folder, so the button says why it waits; pressed all the same, it asks the engine.
+  await block.getByRole("button", { name: "Undo block" }).click({ force: true })
+  await expect(page.getByText("Block undone")).toBeVisible()
+  expect(undos).toMatchObject([{ file: AI_REVIEW, source: "git", block: { line: 143 } }])
 })
 
 test("flag on: the mode control has the board's tooltip and menu width", async ({ page }) => {
@@ -374,7 +405,11 @@ test("flag on: folds stay open while the agent makes many edits of its own", asy
       Array.from({ length: 20 }, (_, index) => parse(`notes/${index}.md`))
       return parse(file) === first
     },
-    { module: `/@fs${path.resolve("../session-ui/src/components/session-diff.ts")}`, file: "notes/first.md" },
+    {
+      // On Windows the path has no slash of its own before the drive.
+      module: `/@fs${pathToFileURL(path.resolve("../session-ui/src/components/session-diff.ts")).pathname}`,
+      file: "notes/first.md",
+    },
   )
   expect(kept).toBe(false)
   await server.write()

@@ -50,7 +50,10 @@ export function BoardDialog(
             onOpenAutoFocus={(event: Event) => {
               if (!props.focus) return
               event.preventDefault()
-              // Later than the menu that opened the dialog, which gives the focus to its button as it closes.
+              // A field has it at once: the next letter can be typed before the next turn.
+              const first = props.focus(panel)
+              if (first?.matches("input, textarea")) return first.focus({ preventScroll: true })
+              // A button only a turn later: the Enter that opened the dialog must not press it too.
               setTimeout(() => props.focus?.(panel)?.focus({ preventScroll: true }))
             }}
           >

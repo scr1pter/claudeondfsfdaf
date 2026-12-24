@@ -9,12 +9,7 @@ import { createStore } from "solid-js/store"
 import { useGlobal } from "@/context/global"
 import { ServerConnection } from "@/context/server"
 import { automationsApi } from "@/features/scheduled/automations-api"
-import {
-  sortAutomations,
-  SUGGESTIONS,
-  type AutomationInput,
-  type Suggestion,
-} from "@/features/scheduled/schedule-model"
+import { SUGGESTIONS, type AutomationInput, type Suggestion } from "@/features/scheduled/schedule-model"
 import { useAutomationSources } from "@/features/scheduled/use-automation-sources"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { homeProjectFolders, useHomeServer } from "@/pages/home-data"
@@ -28,7 +23,7 @@ import { createClose } from "./close"
 import { keepDraft, takeDraft, type AutomationDraft } from "./draft"
 import { AutomationForm } from "./form"
 import { AutomationsHeadGlyph, CrossGlyph, DoneGlyph, PlusGlyph, WaitingGlyph } from "./glyphs"
-import { momentWords, standing, suggestionTask } from "./model"
+import { listOrder, momentWords, standing, suggestionTask } from "./model"
 
 export function AutomationsScreen() {
   const ctx = useFrameContext()
@@ -61,7 +56,7 @@ export function AutomationsScreen() {
   })
 
   const list = () => sharedAutomations()
-  const records = createMemo(() => sortAutomations(list()?.records() ?? []))
+  const records = createMemo(() => listOrder(list()?.records() ?? []))
   const now = () => list()?.now() ?? new Date()
   const subtitle = () => {
     if (!supported || !list()?.loaded()) return undefined

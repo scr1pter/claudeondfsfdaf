@@ -196,6 +196,8 @@ export async function pushWithOauth(input: GitlabOauthPushInput): Promise<Gitlab
     record(`git push ${pushUrl} HEAD:${branch}`, push)
     if (!push.failed) return { ok: true, url: htmlUrl, log: logs.join("\n") }
 
+    if (push.blocked) return { ok: false, log: logs.join("\n"), error: push.blocked }
+
     // 5. Map common git failures to friendly errors.
     const combined = `${push.stdout}\n${push.stderr}`
     const lower = combined.toLowerCase()

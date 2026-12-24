@@ -415,6 +415,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Zatrzymano automatyczne akceptowanie uprawnień",
   "toast.permissions.autoaccept.off.description": "Żądania uprawnień będą wymagały zatwierdzenia",
   "toast.permissions.mode.failed.title": "Vector nie mógł zmienić trybu",
+  "toast.permissions.mode.unknown.description":
+    "Vector nie mógł sprawdzić, czy przed zmianami i poleceniami pojawia się tu pytanie. Niczego nie wysłano ani nie zmieniono. Spróbuj ponownie.",
   "toast.permissions.mode.refused.description":
     "Ta rozmowa została ustawiona na Manual w innym oknie lub na innym komputerze. Zmień tryb tam albo rozpocznij nową rozmowę.",
   "toast.model.none.title": "Nie wybrano modelu",
