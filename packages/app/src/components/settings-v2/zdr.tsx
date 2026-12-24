@@ -53,7 +53,6 @@ export function SettingsZdrV2() {
   // after the owner said yes here, so a ZdrConfirmError means the config changed meanwhile.
   const send = async (run: (client: VectorClient) => Promise<{ data?: unknown; error?: unknown }>) => {
     const client = reader.client()
-    if (!client) return
     setPending(true)
     setError("")
     const outcome = await zdrChange(() => run(client))
@@ -76,7 +75,6 @@ export function SettingsZdrV2() {
   // Pushed over Settings, which is itself a dialog: show would close it.
   const agreement = (row: ProviderRow) => {
     const current = reader.client()
-    if (!current) return
     void dialog.push(() => (
       <DialogZdrAgreement
         providerID={row.id}

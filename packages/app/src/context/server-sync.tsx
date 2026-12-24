@@ -557,8 +557,14 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     reconnects,
     /** What this server's engine supports; every flag is off until it answers, and for an engine without the route. */
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
-    /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */
-    capabilitiesRead: () => !capabilitiesQuery.isPending,
+    /**
+     * What is known of the flags: "reading" while the engine is asked, "answered" once it said them, and "failed" when
+     * no engine answered the last time, so a flag that reads off may only be unread.
+     */
+    capabilitiesState: () => {
+      if (capabilitiesQuery.isPending || capabilitiesQuery.fetchStatus !== "idle") return "reading"
+      return !capabilitiesQuery.isError && capabilitiesQuery.data?.answered ? "answered" : "failed"
+    },
     mcp: {
       add: async (
         directory: string,

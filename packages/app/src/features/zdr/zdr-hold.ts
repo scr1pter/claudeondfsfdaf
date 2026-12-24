@@ -1,5 +1,6 @@
 import type { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import type { VectorClient, ZdrStatus } from "@vectordevai/sdk/v2/client"
+import { reportsCapabilities } from "@/features/background-tasks/engine-capabilities"
 
 // Whether zero data retention lets the app itself send a person's words to a service that is no model route: the cloud
 // computer, the help assistant. The engine holds its own model calls, so everything else in the app may read "not known"
@@ -30,9 +31,8 @@ export async function readPolicy(client: Client | undefined): Promise<ZdrPolicy>
   const capabilities = await client.experimental.capabilities
     .get(undefined, { throwOnError: false, signal: AbortSignal.timeout(READ_MS) })
     .catch(() => undefined)
-  // Every engine with the route reports backgroundSubagents, so its absence means something else answered.
-  if (!capabilities?.response?.ok || typeof capabilities.data?.backgroundSubagents !== "boolean") return "unknown"
-  return capabilities.data.zeroDataRetention === undefined ? "off" : "unknown"
+  if (!capabilities?.response?.ok || !reportsCapabilities(capabilities.data)) return "unknown"
+  return capabilities.data?.zeroDataRetention === undefined ? "off" : "unknown"
 }
 
 /** Whether an answer's status is the refusal an invited guest gets from the owner's own routes. */
