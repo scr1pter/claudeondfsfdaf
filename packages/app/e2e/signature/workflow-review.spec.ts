@@ -739,6 +739,19 @@ test("the selective review merges what is ticked in one agent and closes", async
   ])
 })
 
+test("Try again in the selective review keeps the keyboard in the dialog", async ({ page }) => {
+  const dialog = await openDialog(page, { workspace: SWARM_AGENT })
+  await dialog.getByRole("checkbox").click()
+  await page.evaluate(() => void (window.reviewDesk.fail.refresh = "The folder is busy."))
+  await button(dialog, "Merge approved").click()
+  const line = dialog.getByRole("alert")
+  await expect(line).toContainText("The folder is busy.")
+  await line.getByRole("button", { name: "Try again" }).press("Enter")
+  await expect(line).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-review]"))).toBe(true)
+  expect(await calls(page)).toEqual([])
+})
+
 test("the selective review of a run goes back to the run", async ({ page }) => {
   const dialog = await openDialog(page, { run: RUN })
   await expect(dialog).toContainText("Menu keyboard pass")

@@ -73,13 +73,26 @@ async function read(bridge: Bridge, id: string): Promise<ReviewNote | undefined>
   if (!done) return { key: "vxs.review.unread", tone: "warning", unread: true }
 }
 
-/** Reads the agent again, for a picked one, Refresh activity and Try again. */
+const [reading, setReading] = createSignal<Record<string, boolean>>({})
+const reads = new Map<string, number>()
+export const readingAgain = (id: string) => !!reading()[id]
+/**
+ * Reads the agent again, for a picked one, Refresh activity and Try again. A line that says it could not be read stays
+ * until the answer is there; any other line stays, as nobody may have read it yet. A running action reads for itself.
+ */
 export async function readAgain(bridge: Bridge, id: string) {
-  setReviewNote(id)
+  if (pending()[id]) return
+  const turn = (reads.get(id) ?? 0) + 1
+  reads.set(id, turn)
+  setReading((all) => ({ ...all, [id]: true }))
   bridge.workspaces.clearError()
   const note = await read(bridge, id)
+  if (reads.get(id) !== turn) return
+  setReading((all) => ({ ...all, [id]: false }))
+  if (pending()[id]) return
   bridge.workspaces.clearError()
-  if (note) setReviewNote(id, note)
+  // Once its review is closed nobody asks any more, and a change of task answers "not read" though nothing is wrong.
+  if (note ? watching.get(id) : reviewNote(id)?.unread) setReviewNote(id, note)
 }
 
 /** Whether the agent is still the one on screen; `holds` compares what it changed. */

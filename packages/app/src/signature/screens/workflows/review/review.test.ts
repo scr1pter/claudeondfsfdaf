@@ -420,12 +420,44 @@ describe("Merge all, Open PR and Discard", () => {
     expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
     expect(fake.calls).toEqual(["refresh"])
     expect(reviewNote(agent.id)).toEqual({ key: "vxs.review.unread", tone: "warning", unread: true })
+    const close = watchReview(agent.id)
+    expect(reviewNote(agent.id)).toBeDefined()
     await readAgain(fake.bridge, agent.id)
     expect(keyOf(agent.id)).toBe("vxs.review.unread")
     fake.state.unread = false
     await readAgain(fake.bridge, agent.id)
     expect(reviewNote(agent.id)).toBeUndefined()
+    close()
     expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(true)
+  })
+
+  test("reading again keeps what an action said, and says nothing once its review is closed", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    fake.state.branch = "feature"
+    expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "main" })).toBe(false)
+    await readAgain(fake.bridge, agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    const other = record()
+    fake.state.records = [other]
+    fake.state.unread = true
+    await readAgain(fake.bridge, other.id)
+    expect(reviewNote(other.id)).toBeUndefined()
+  })
+
+  test("an older read that fails late does not speak over a newer one", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    const close = watchReview(agent.id)
+    const answers: ((read: boolean) => void)[] = []
+    fake.bridge.workspaces.refresh = () => new Promise((resolve) => answers.push(resolve))
+    const both = [readAgain(fake.bridge, agent.id), readAgain(fake.bridge, agent.id)]
+    answers[1]!(true)
+    await both[1]
+    answers[0]!(false)
+    await both[0]
+    expect(reviewNote(agent.id)).toBeUndefined()
+    close()
   })
 
   test("the desktop is held to the branch that was named, and to none when none was read", async () => {

@@ -510,7 +510,13 @@ function Review(props: {
             </ActionButton>
           }
         >
-          <VxsButton kind="ghost" onClick={() => void readAgain(ctx.bridge, id())}>
+          <VxsButton
+            kind="ghost"
+            onClick={() => {
+              if (!step()) setReviewNote(id())
+              void readAgain(ctx.bridge, id())
+            }}
+          >
             {copy().refreshActivityLabel}
           </VxsButton>
         </Show>

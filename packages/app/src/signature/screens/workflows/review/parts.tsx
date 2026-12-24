@@ -3,7 +3,7 @@ import { Dialog } from "@kobalte/core/dialog"
 import { onCleanup, Show, splitProps, type JSX, type ParentProps } from "solid-js"
 import { VxsButton, type VxsButtonProps } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
-import { reviewNote } from "./actions"
+import { readingAgain, reviewNote } from "./actions"
 import { CloseGlyph } from "./glyphs"
 
 /** The keyboard starts on the panel itself, so a screen reader reads its title; it goes back where it was on close. */
@@ -84,7 +84,7 @@ export function ReviewNoteLine(props: { id: string; retry?: () => void; fallback
             <Show when={note().unread && props.retry}>
               {(retry) => (
                 <VxsButton kind="ghost" size={24} onKeyDown={onePress} onClick={() => retry()()}>
-                  {language.t("vxs.review.tryAgain")}
+                  {language.t(readingAgain(props.id) ? "vxs.review.refreshingMain" : "vxs.review.tryAgain")}
                 </VxsButton>
               )}
             </Show>

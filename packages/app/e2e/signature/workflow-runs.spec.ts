@@ -598,7 +598,9 @@ test("over a place, a launch still starts when its new session's draft is a sess
   const launcher = page.getByRole("dialog", { name: "New isolated agent" })
   await launcher.getByRole("textbox").last().fill("Fix the tests")
   await launcher.getByRole("button", { name: "Launch agent" }).click()
-  await expect.poll(async () => (await calls(page, "workspace.create")).length).toBe(1)
+  await expect
+    .poll(() => calls(page, "workspace.create"))
+    .toEqual([expect.objectContaining({ parentSessionId: "ses_late" })])
   expect(errors).toEqual([])
 })
 
