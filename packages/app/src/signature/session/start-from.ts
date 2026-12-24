@@ -33,6 +33,8 @@ export function createStartFrom(input: {
   worktrees: Accessor<readonly string[]>
   /** The repository's own folder, which the menu calls the local checkout. */
   root: Accessor<string>
+  /** The folder the draft is in. One inside the repository is no worktree of it: it is the local checkout too. */
+  opened: Accessor<string>
 }): Accessor<StartFrom> {
   const language = useLanguage()
   const serverSDK = useServerSDK()
@@ -68,7 +70,9 @@ export function createStartFrom(input: {
   const worktrees = () => {
     const value = input.value()
     const list = input.worktrees()
-    return ["main", "create", input.root()].includes(value) || list.includes(value) ? list : [...list, value]
+    return ["main", "create", input.root(), input.opened()].includes(value) || list.includes(value)
+      ? list
+      : [...list, value]
   }
   const running = { switch: undefined as Promise<boolean> | undefined }
   const change = (branch: string) => {

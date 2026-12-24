@@ -19,6 +19,8 @@ type Chips = {
   setDepth: (depth: Depth) => void
   scope: Accessor<Research.Scope>
   setScope: (scope: Research.Scope) => void
+  /** The cloud computer is chosen under "Run on"; the draft keeps that itself. */
+  cloud?: Accessor<boolean>
 }
 
 export type KeptSettings = ReturnType<typeof keepSettings>
@@ -37,6 +39,7 @@ export function keepSettings(chips: Chips) {
     speed: chips.speed.value(),
     depth: chips.depth(),
     scope: chips.scope(),
+    ...(chips.cloud?.() ? { cloud: true } : {}),
   }
 }
 
@@ -49,6 +52,7 @@ export function sameChoice(shown: KeptSettings, now: KeptSettings) {
   return (
     shown.shell === now.shell &&
     shown.access === now.access &&
+    !shown.cloud === !now.cloud &&
     (!shown.agent || shown.agent === now.agent) &&
     (!shown.model ||
       (!shown.picked && !now.picked && !!now.model && (now.hosted || (!shown.hosted && (now.free || !shown.free)))) ||

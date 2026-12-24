@@ -7,6 +7,11 @@ export const composer = {
   "vxs.composer.host.menu": "Host",
   "vxs.composer.host.heading": "Run on",
   "vxs.composer.host.ready": "Ready",
+  "vxs.composer.host.cloud": "Cloud computer",
+  "vxs.composer.host.cloud.gone":
+    "Your cloud computer cannot be reached here now. Choose this computer under “Run on”, or try again later.",
+  "vxs.composer.host.cloud.shell":
+    "A terminal command runs on this computer. Choose it under “Run on”, or say in words what the cloud computer should do.",
   "vxs.composer.host.move": "Run a job on Cloud computer…",
   "vxs.composer.project.choose": "Choose a repository",
   "vxs.composer.project.none": "No repositories yet",
@@ -25,6 +30,8 @@ export const composer = {
   "vxs.composer.branch.heading": "Start from",
   "vxs.composer.branch.local": "Local checkout",
   "vxs.composer.branch.worktree": "New worktree…",
+  "vxs.composer.branch.new": "New worktree",
+  "vxs.composer.branch.none": "No branch",
   "vxs.composer.branch.busy": "Vector is working in this folder. Switch branches once it is done.",
   "vxs.composer.model.aria": "Model: {{name}}",
   "vxs.composer.model.choose": "Choose a model",
