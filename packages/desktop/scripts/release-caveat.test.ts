@@ -62,8 +62,11 @@ describe("unversioned Hands preview notes", () => {
     expect(requiresReaskCaveat(true, selected)).toBe(false)
     const redesign = { ...environment, GITHUB_REF: "refs/heads/redesign" }
     expect(releaseCaveatEntry(document, "v1.99.112", { entry: draft, environment: redesign })).toBe(draft)
+    const beta = { ...environment, RELEASE_PRERELEASE: "true", VECTOR_CHANNEL: "beta" }
+    expect(releaseCaveatEntry(document, "v1.99.112", { entry: draft, environment: beta })).toBe(draft)
     for (const changed of [
       { RELEASE_DRY_RUN: "false" },
+      { RELEASE_DRY_RUN: "false", RELEASE_PRERELEASE: "true", VECTOR_CHANNEL: "beta" },
       { RELEASE_DRY_RUN: "" },
       { REQUESTED_UNSIGNED: "false" },
       { RELEASE_PRERELEASE: "true" },

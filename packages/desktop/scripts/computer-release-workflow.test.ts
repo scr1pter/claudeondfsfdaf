@@ -158,9 +158,11 @@ test("the actual preview guard permits only explicit unsigned same-repository di
     }).status
   expect(status({})).toBe(0)
   expect(status({ GITHUB_REF: "refs/heads/redesign" })).toBe(0)
+  // As Vector Beta it leaves the installed Vector and its data alone.
+  expect(status({ GITHUB_REF: "refs/heads/redesign", PRERELEASE: "true" })).toBe(0)
   for (const changed of [
     { REQUESTED_UNSIGNED: "false" },
-    { PRERELEASE: "true" },
+    { REQUESTED_UNSIGNED: "false", PRERELEASE: "true" },
     { GITHUB_EVENT_NAME: "push" },
     { GITHUB_REF: "refs/heads/hands" },
     { GITHUB_REF: "refs/heads/main-preview" },
@@ -172,6 +174,28 @@ test("the actual preview guard permits only explicit unsigned same-repository di
   ])
     expect(status(changed)).not.toBe(0)
   expect(status({ DRY_RUN: "false", GITHUB_REF: "refs/tags/v1.99.112", GITHUB_EVENT_NAME: "push" })).toBe(0)
+})
+
+test("a practice run is built without update checks, and no release is", () => {
+  const flag = String(record(release.env).VECTOR_PRACTICE_BUILD)
+  for (const prerelease of [false, true]) {
+    expect(expression(flag, true, {}, prerelease)).toBe(true)
+    expect(expression(flag, false, {}, prerelease)).toBe(false)
+  }
+  expect(source.match(/VECTOR_PRACTICE_BUILD/g)).toHaveLength(1)
+  expect(readFileSync(new URL("../electron.vite.config.ts", import.meta.url), "utf8")).toContain(
+    'process.env.VECTOR_PRACTICE_BUILD === "true"',
+  )
+})
+
+test("an unsigned beta stays impossible outside a practice run", () => {
+  const policy = steps(job("prepare")).find((step) => step.name === "Resolve the release signing policy")!
+  const script = String(policy.run)
+  const practice = script.indexOf('if [ "$RELEASE_DRY_RUN" = "true" ]; then')
+  const beta = script.indexOf('[ "$PRERELEASE" != "true" ] || {')
+  expect(practice).toBeGreaterThan(0)
+  expect(beta).toBeGreaterThan(practice)
+  expect(script.slice(beta)).toContain("exit 1")
 })
 
 test("missing release notes stop a release, and only warn in a practice run", async () => {

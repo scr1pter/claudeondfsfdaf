@@ -16,7 +16,7 @@ on:
         default: false
         type: boolean
       dry_run:
-        description: "Artifacts-only unsigned preview from the main or redesign branch"
+        description: "Artifacts-only unsigned preview from the main or redesign branch; with prerelease it is Vector Beta, beside the installed Vector"
         required: false
         default: false
         type: boolean
@@ -40,6 +40,8 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   RELEASE_PRERELEASE: ${{ inputs.prerelease || false }}
   RELEASE_DRY_RUN: ${{ inputs.dry_run || false }}
+  # A practice build never looks for an update.
+  VECTOR_PRACTICE_BUILD: ${{ inputs.dry_run || false }}
   VECTOR_CHANNEL: ${{ inputs.prerelease && 'beta' || 'prod' }}
   VECTOR_PRODUCT_NAME: ${{ inputs.prerelease && 'Vector Beta' || 'Vector' }}
   HELPER_ARTIFACT_SUFFIX: ${{ inputs.tag || github.ref_name }}${{ inputs.prerelease && '-beta' || '' }}
@@ -72,8 +74,8 @@ jobs:
           set -euo pipefail
           # HANDS_DRY_RUN_GUARD_BEGIN
           if [ "$DRY_RUN" = "true" ]; then
-            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || { [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/redesign" ]; } || [ "$REQUESTED_UNSIGNED" != "true" ] || [ "$PRERELEASE" = "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
-              echo "An artifacts-only preview requires same-repository workflow_dispatch on main or redesign with explicit allow_unsigned and the stable channel."
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ] || { [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/redesign" ]; } || [ "$REQUESTED_UNSIGNED" != "true" ] || [ -z "$GITHUB_REPOSITORY" ] || [ "$EVENT_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
+              echo "An artifacts-only preview requires same-repository workflow_dispatch on main or redesign with explicit allow_unsigned."
               exit 1
             fi
           fi
