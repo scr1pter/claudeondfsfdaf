@@ -58,7 +58,17 @@ function Launcher(props: OverlayProps) {
 
   onMount(() => {
     error.clear()
-    setPanel(root?.closest<HTMLElement>('[data-vxs="dialog"]') ?? undefined)
+    const dialog = root?.closest<HTMLElement>('[data-vxs="dialog"]') ?? undefined
+    setPanel(dialog)
+    // The instructions take the first focus, not the close button (Kobalte's own event, sent once after this).
+    dialog?.addEventListener(
+      "focusScope.autoFocusOnMount",
+      (event) => {
+        event.preventDefault()
+        root?.querySelector("textarea")?.focus({ preventScroll: true })
+      },
+      { once: true },
+    )
   })
   onCleanup(focusMore)
   // A launch that worked closes this at once, so what it could not save has nowhere else to be said.
@@ -277,7 +287,7 @@ function Sharing() {
   )
 }
 
-/** The name and the instructions. The instructions take the focus when the launcher opens, not the close button. */
+/** The name and the instructions. They take the focus when the launcher opens. */
 function Mission() {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
@@ -300,7 +310,6 @@ function Mission() {
       <textarea
         id="vector-agent-launcher-prompt"
         data-part="field"
-        data-vxs-focus
         data-run={run() ? "" : undefined}
         rows={run() ? 4 : 3}
         aria-label={ctx.t("vxs.launcher.prompt")}
