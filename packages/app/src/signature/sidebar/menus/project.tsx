@@ -91,6 +91,16 @@ export function ProjectActions(props: {
         .catch(() => undefined),
   )
 
+  // The repository's own server, whichever one the address names.
+  const marks = () => {
+    const conn = server.current
+    return conn && notification.ensureServerState(ServerConnection.key(conn)).project
+  }
+  const unread = () =>
+    [props.project.worktree, ...(props.project.sandboxes ?? [])].filter(
+      (directory) => (marks()?.unseenCount(directory) ?? 0) > 0,
+    )
+
   return (
     <>
       <button
@@ -151,15 +161,8 @@ export function ProjectActions(props: {
             )}
           </Show>
           <VxsMenuItem
-            onSelect={() => {
-              const conn = server.current
-              if (!conn) return
-              // The repository's own server, whichever one the address names.
-              const marks = notification.ensureServerState(ServerConnection.key(conn)).project
-              ;[props.project.worktree, ...(props.project.sandboxes ?? [])]
-                .filter((directory) => marks.unseenCount(directory) > 0)
-                .forEach((directory) => marks.markViewed(directory))
-            }}
+            disabled={unread().length === 0}
+            onSelect={() => unread().forEach((directory) => marks()?.markViewed(directory))}
           >
             {ctx.t("vxs.tree.project.clear")}
           </VxsMenuItem>
