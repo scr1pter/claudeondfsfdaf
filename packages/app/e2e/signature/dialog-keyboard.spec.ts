@@ -221,41 +221,6 @@ test("a dialog opened after the last button used is off gives the keyboard to th
   await expect(box).toBeFocused()
 })
 
-test("a closed dialog does not bring the keyboard to an answer that nobody chose", async ({ page }) => {
-  const setup = runsScenario({})
-  const connected = { "vector.signature.sample.v1": JSON.stringify({ more: { connected: true } }) }
-  await start(page, { ...setup, storage: { ...setup.storage, ...connected } })
-  const sidebar = page.locator("[data-vxs-sidebar]")
-  await sidebar.locator('[data-vxs-part="tree-row"] [data-component="vxs-tree-row"]').first().click()
-  const deny = page.locator("[data-vxs-ask]").getByRole("button", { name: "Deny" })
-  await expect(deny).toBeVisible()
-  await sidebar.getByRole("button", { name: "More", exact: true }).click()
-  await page.getByRole("menuitem", { name: /^Connected tools/ }).click()
-  await expect(page).toHaveURL(/\/place\/connections/)
-  await expect(deny).toHaveCount(0)
-  // Nobody has the keyboard as the ask comes up, so it goes to its first button.
-  await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    history.back()
-  })
-  await expect(deny).toBeFocused()
-  await page.keyboard.press("Control+o")
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(page.getByRole("dialog")).toHaveCount(0)
-  // Back to the last button the person used.
-  await expect(sidebar.getByRole("button", { name: "More", exact: true })).toBeFocused()
-
-  // Someone who went there with Tab comes back to it.
-  await page.locator("[data-vxs-ask] button:enabled").nth(1).focus()
-  await page.keyboard.press("Shift+Tab")
-  await expect(deny).toBeFocused()
-  await page.keyboard.press("Control+o")
-  await expect(page.getByRole("dialog")).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(deny).toBeFocused()
-})
-
 /**
  * The sidebar's menus: what opens each, the row, and the field that row brings. The other menus with such a row have
  * theirs in artifacts, brain, session-dialogs, session-tools and settings-servers.

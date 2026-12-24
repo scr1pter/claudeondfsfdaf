@@ -38,7 +38,6 @@ import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { sessionHref } from "@/utils/session-route"
 import { openChat, provideAsk } from "./ask-on-screen"
-import { givenFocus } from "./given-focus"
 
 /** Two presses this close, in pixels, are on one spot. A finger's two taps are further apart than a mouse's clicks. */
 const SPOT = { mouse: 8, finger: 40 }
@@ -147,7 +146,7 @@ export function SignatureAsk(props: {
       return stop(event)
     }
     // Space turns the page for someone who reads. On a button that got the focus by itself it was meant for that.
-    if (press && answers(event)) early = !keys() || (event.key === " " && event.target === givenFocus.button)
+    if (press && answers(event)) early = !keys() || (event.key === " " && event.target === given)
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
       return
@@ -193,7 +192,7 @@ export function SignatureAsk(props: {
     wait()
     called = true
     // The person has gone to the ask, so after the wait a Space there is an answer.
-    givenFocus.button = undefined
+    given = undefined
     const show = props.onShow ?? (() => start()?.focus({ preventScroll: true }))
     show()
     return true
@@ -228,7 +227,7 @@ export function SignatureAsk(props: {
     root.addEventListener("click", onClick, true)
     root.addEventListener("focusin", () => {
       held = true
-      if (tab) givenFocus.button = undefined
+      if (tab) given = undefined
     })
     root.addEventListener("focusout", (event) => {
       // While an answer is sent, the button or the field it came from is disabled and drops the focus: that is not
@@ -296,7 +295,8 @@ function seen(button: Element) {
 export function focusFree(button: Element | null | undefined) {
   if (!button || !seen(button)) return false
   const active = document.activeElement
-  if (!active || active === document.body) return true
+  // A button that its own press turned off has dropped the focus: the person is still there, not gone.
+  if (!active || active === document.body) return !(lastFocused?.isConnected && lastFocused.matches(":disabled"))
   if (button.matches(ANSWERS.permission)) return false
   if (active.matches("[data-vector-session-conversation] .scroll-view__viewport")) return true
   // Attached files are a draft too.
@@ -307,12 +307,20 @@ export function focusFree(button: Element | null | undefined) {
   )
 }
 
+/** What had the focus last, also before this session's page was opened. */
+let lastFocused: Element | undefined
+document.addEventListener("focusin", (event) => {
+  lastFocused = event.target instanceof Element ? event.target : undefined
+})
+
+/** The button an ask put the focus on by itself, until the person has gone to the ask with Tab. */
+let given: Element | undefined
+
 /** Puts the focus on an ask's first button when nobody has it (FRAME 7.1.2). */
 export function giveFocus(button: HTMLElement | null | undefined) {
   if (!focusFree(button)) return
-  // Before the focus moves: who hears of it asks whether the person went there.
-  givenFocus.button = button ?? undefined
   button?.focus({ preventScroll: true })
+  given = button ?? undefined
 }
 
 /** The round or square mark in front of an answer. */

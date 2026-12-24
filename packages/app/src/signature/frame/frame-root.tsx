@@ -10,7 +10,6 @@ import { createEffect, createMemo, on, onCleanup } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
-import { givenFocus } from "../composer/given-focus"
 import { commands, places } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { giveFocusBack } from "../settings/pages/give-focus-back"
@@ -90,7 +89,7 @@ function useDialogFocus() {
   makeEventListener(window, "pointerdown", () => (focus.used = true), { capture: true })
   makeEventListener(window, "keydown", (event) => event.repeat || (focus.used = true), { capture: true })
   makeEventListener(document, "focusin", (event) => {
-    if (!(event.target instanceof HTMLElement) || event.target === givenFocus.button) return
+    if (!(event.target instanceof HTMLElement)) return
     // What a menu's row opens gives the keyboard back to the menu's button, which a pointer opens without focusing it.
     const place = menuButton(event.target)
     if (place && !place.closest(PASSING)) focus.last = place
@@ -101,13 +100,9 @@ function useDialogFocus() {
   // reads on there: scrolling with the keys or a click on its text leaves the focus where it is.
   const restore = (last: HTMLElement | undefined, looks: number, wait: number, resting?: Element) => {
     focus.timer = setTimeout(() => {
-      // An ask that came up meanwhile put the keyboard on its first button. Nobody chose that, so it does not stay there.
-      const nobody = () =>
-        document.activeElement === document.body ||
-        (!!document.activeElement && document.activeElement === givenFocus.button && !focus.used)
-      const free = () => nobody() || (document.activeElement === resting && !focus.used)
+      const free = () => document.activeElement === document.body || (document.activeElement === resting && !focus.used)
       if (free() && last?.isConnected) last.focus({ preventScroll: true })
-      const fallback = nobody() && document.querySelector<HTMLElement>(FALLBACK)
+      const fallback = document.activeElement === document.body && document.querySelector<HTMLElement>(FALLBACK)
       if (fallback) fallback.focus({ preventScroll: true })
       const rests = fallback && fallback.matches(SETTINGS) ? fallback : resting
       if (looks > 1) return restore(last, looks - 1, 50, rests)
