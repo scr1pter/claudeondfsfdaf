@@ -42,6 +42,7 @@ import {
   type SiteAccess,
 } from "./browser-model"
 import { LocalServers } from "./browser-servers"
+import { onePress } from "./one-press"
 import { useStopWorkQuestion } from "./stop-work"
 
 function BrowserPage() {
@@ -221,12 +222,12 @@ function Access() {
                       size={24}
                       aria-label={ctx.t("vxs.settings.browser.site.removeNamed", { host: site().host })}
                       disabled={!loaded() || !mayRemove()}
-                      onClick={() =>
+                      onClick={onePress(() =>
                         save(
                           sitePatch(rules(), key, "removed"),
                           ctx.t("vxs.settings.browser.site.removed", { host: site().host }),
-                        )
-                      }
+                        ),
+                      )}
                     >
                       {ctx.t("vxs.settings.browser.site.remove")}
                     </VxsButton>

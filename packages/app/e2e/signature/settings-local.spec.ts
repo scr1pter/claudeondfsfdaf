@@ -96,6 +96,37 @@ test("a server is added after the question, says it is not encrypted first, and 
   expect(asked("local").at(-1)).toMatchObject({ endpoints: { remove: ["http://lab:9000"] } })
 })
 
+test("a double click on Remove takes that one server away, not the next one too", async ({ page }) => {
+  const asked = await open(page)
+  for (const origin of ["http://lab:9000", "http://den:9000"]) {
+    await button(page, "Add server").click()
+    const address = root(page).getByRole("textbox", { name: "Server address" })
+    await address.fill(origin)
+    await address.press("Enter")
+    await page.getByRole("alertdialog").getByRole("button", { name: "Apply" }).click()
+    await expect(root(page).getByText(origin, { exact: true })).toBeVisible()
+  }
+  const removes = root(page)
+    .getByRole("list", { name: "Model servers" })
+    .getByRole("button", { name: /^Remove / })
+  const before = await removes.count()
+  const first = removes.nth(before - 2)
+  await first.scrollIntoViewIfNeeded()
+  const spot = (await first.boundingBox())!
+  await page.mouse.move(spot.x + spot.width / 2, spot.y + spot.height / 2)
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(removes).toHaveCount(before - 1)
+  await expect(removes.last()).toBeEnabled()
+  // The other server stands under the pointer now.
+  expect((await removes.last().boundingBox())!.y).toBeCloseTo(spot.y, 0)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await page.waitForTimeout(300)
+  await expect(removes).toHaveCount(before - 1)
+  expect(asked("local").filter((body) => JSON.stringify(body).includes("remove"))).toHaveLength(1)
+})
+
 test("a server that gives no answer Vector knows says so, and no more", async ({ page }) => {
   await open(page, { down: [GPU] })
   await expect(row(page, GPU)).toContainText("No answer Vector recognises")

@@ -72,6 +72,7 @@ import {
 import { curly } from "../curly"
 import { AllowDialog, LoosenDialog, NetworkLogDialog, useLoosening } from "./local-dialogs"
 import { CheckMark, LocalSetup, plainText, useServerWords } from "./local-setup"
+import { onePress } from "./one-press"
 import "./local.css"
 
 /** The three roles the board lists; the others are under More roles. */
@@ -258,13 +259,13 @@ export default function LocalPage() {
                                   size={24}
                                   aria-label={ctx.t("vxs.settings.local.servers.remove", { server: curly(row.name) })}
                                   disabled={page.pending()}
-                                  onClick={() =>
+                                  onClick={onePress(() =>
                                     act(
                                       "allowed",
                                       { allow: { remove: [row.source] } },
                                       ctx.t("vxs.settings.local.allowed.done", { service: curly(row.name) }),
-                                    )
-                                  }
+                                    ),
+                                  )}
                                 >
                                   {ctx.t("vxs.settings.local.remove")}
                                 </VxsButton>
@@ -751,7 +752,7 @@ function ServerRow(props: {
           size={24}
           aria-label={ctx.t("vxs.settings.local.servers.remove", { server: name() })}
           disabled={props.servers.busy()}
-          onClick={() => void props.servers.remove(props.origin)}
+          onClick={onePress(() => void props.servers.remove(props.origin))}
         >
           {ctx.t("vxs.settings.local.remove")}
         </VxsButton>
