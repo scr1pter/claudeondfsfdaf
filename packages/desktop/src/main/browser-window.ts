@@ -12,6 +12,8 @@ const pills = new Map<BrowserWindow, WebContentsView>()
 const cards = new Map<BrowserWindow, { view: WebContentsView; route: string }>()
 /** Windows whose page is under a dialog or a menu of the app, and those watched for a page that starts anew. */
 const covered = new WeakSet<BrowserWindow>()
+// The windows whose chat card had the keyboard when it was hidden.
+const typing = new WeakSet<BrowserWindow>()
 const watched = new WeakSet<BrowserWindow>()
 
 function requireContext(id: unknown) {
@@ -122,11 +124,13 @@ function watch(window: BrowserWindow) {
   })
 }
 
+// Both come and go, and load again, while the user may be typing in the page under them.
+const NO_FOCUS = { focusOnNavigation: false }
 const CARD_RELOADS = 3
 const CARD_CRASHES_WITHIN = 60_000
 
 function addCard(window: BrowserWindow, route: string) {
-  const view = new WebContentsView({ webPreferences: SURFACE_PREFERENCES })
+  const view = new WebContentsView({ webPreferences: { ...SURFACE_PREFERENCES, ...NO_FOCUS } })
   const card = { view, route }
   loadSurface(view.webContents, "chat", route)
   // A crashed page is a blank card over the user's page. It loads again, and one that keeps crashing goes away.
@@ -175,7 +179,7 @@ export async function placeStepPill(event: IpcMainInvokeEvent, pill?: BrowserSte
 }
 
 function addPill(window: BrowserWindow) {
-  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } })
+  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, ...NO_FOCUS } })
   view.setBackgroundColor("#00000000")
   view.setBorderRadius(14)
   view.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
@@ -218,9 +222,13 @@ export function coverViews(event: IpcMainInvokeEvent, visible: boolean) {
   if (isChatCard(event.sender)) return false
   const window = BrowserWindow.fromWebContents(event.sender)
   if (!window) return true
+  const card = cards.get(window)?.view
+  // Hiding the card takes the keyboard from it: the user who was typing there goes on there.
+  if (!visible && !covered.has(window) && card?.webContents.isFocused()) typing.add(window)
   if (visible) covered.delete(window)
   else covered.add(window)
-  cards.get(window)?.view.setVisible(visible)
+  card?.setVisible(visible)
+  if (visible && typing.delete(window) && window.isFocused()) card?.webContents.focus()
   pills.get(window)?.setVisible(visible)
   return true
 }

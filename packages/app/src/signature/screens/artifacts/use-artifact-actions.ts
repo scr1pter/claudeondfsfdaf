@@ -1,11 +1,10 @@
 import type { Artifact } from "@vectordevai/schema/artifact"
 import { createMediaQuery } from "@solid-primitives/media"
 import { batch } from "solid-js"
-import { useSessionActions } from "@/components/session/session-actions"
+import { useSessionLink } from "@/components/session/session-actions"
 import { useFile } from "@/context/file"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
-import { useSync } from "@/context/sync"
 import { OPEN_PREVIEW } from "@/features/browser-agent/activity"
 import { downloadResearch, type ReportFormat } from "@/features/research/report-download"
 import { openSources } from "@/features/research/report-card"
@@ -14,7 +13,8 @@ import { uuid } from "@/utils/uuid"
 import type { PanelContext } from "../../registry/context"
 import { imageBlob, saveBlob, type BodyLoader } from "./artifact-body"
 import { fileName } from "./artifacts-model"
-import { openInSession, type SessionStep } from "./open"
+import { openInSession, type Cited, type SessionStep } from "./open"
+import { useFolderData } from "./folder-data"
 
 export type Notify = (text: string, failed?: boolean) => void
 
@@ -47,8 +47,12 @@ export function useSessionTarget() {
       )
     },
     addFile: (path: string) => prompt.context.add({ type: "file", path }),
-    attach: (part: { filename: string; mime: string; dataUrl: string }) =>
-      prompt.set([...prompt.current(), { type: "image", id: uuid(), ...part }], prompt.cursor()),
+    /** For something still to be loaded: it goes into this session's box, also when another is open by then. */
+    draft() {
+      const draft = prompt.capture()
+      return (part: { filename: string; mime: string; dataUrl: string }) =>
+        draft.set([...draft.current(), { type: "image", id: uuid(), ...part }], draft.cursor())
+    },
   }
 }
 
@@ -61,8 +65,8 @@ export function useArtifactActions(input: {
   target?: ReturnType<typeof useSessionTarget>
 }) {
   const sdk = useSDK()
-  const sync = useSync()
-  const session = useSessionActions()
+  const data = useFolderData()
+  const session = useSessionLink()
   // Below this a session has no side panel (session-side-panel.tsx), so nothing there could finish these.
   const wide = createMediaQuery("(min-width: 768px)")
   const t = input.ctx.t
@@ -96,8 +100,14 @@ export function useArtifactActions(input: {
       t("vxs.artifacts.report.exported"),
     )
 
-  const away = (item: Artifact.Info, then: SessionStep) =>
-    openInSession(input.ctx, { href: session.href(item.sessionID), sessionID: item.sessionID, id: item.id, then })
+  const away = (item: Artifact.Info, then: SessionStep, cited?: Cited) =>
+    openInSession(input.ctx, {
+      href: session.href(item.sessionID),
+      sessionID: item.sessionID,
+      id: item.id,
+      then,
+      cited,
+    })
 
   return {
     ready: () => input.target?.ready() ?? true,
@@ -159,10 +169,11 @@ export function useArtifactActions(input: {
         return
       }
       const filename = fileName(item, input.title(item))
+      const attach = target.draft()
       if (source.type !== "report") {
         void attempt(
           picture(item).then((dataUrl) =>
-            target.attach({ filename, mime: /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "image/png", dataUrl }),
+            attach({ filename, mime: /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "image/png", dataUrl }),
           ),
           added,
         )
@@ -177,14 +188,14 @@ export function useArtifactActions(input: {
           const text: unknown = result.data
           if (typeof text !== "string") throw new Error("The report did not arrive as text")
           const bytes = Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("")
-          target.attach({ filename, mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa(bytes)}` })
+          attach({ filename, mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa(bytes)}` })
         })(),
         added,
       )
     },
     /** The transcript scrolls to a person's message, so this goes to the one that led to the artifact. */
     async showInSession(item: Artifact.Info) {
-      const loaded = sync().data.message[item.sessionID]?.find((message) => message.id === item.messageID)
+      const loaded = data.message(item.sessionID)?.find((message) => message.id === item.messageID)
       const message =
         loaded ??
         (
@@ -193,20 +204,20 @@ export function useArtifactActions(input: {
             .catch(() => undefined)
         )?.data?.info
       // A helper's message is in the helper's session: the person's message before it is the one that led there.
-      const before = sync().data.message[item.sessionID]?.findLast(
-        (entry) => entry.role === "user" && entry.time.created <= item.created,
-      )
+      const before = data
+        .message(item.sessionID)
+        ?.findLast((entry) => entry.role === "user" && entry.time.created <= item.created)
       const id = message?.role === "assistant" ? message.parentID : (message ?? before)?.id
       input.ctx.navigate(`${session.href(item.sessionID)}${id ? `#message-${id}` : ""}`)
     },
-    sources(item: Artifact.Info, source?: { source: string; note: string }) {
+    sources(item: Artifact.Info, cited?: Cited) {
       if (item.source.type !== "report") return
       // The drawer lists the open session's research only.
       if (!input.target || item.sessionID !== input.ctx.session?.id) {
-        away(item, "sources")
+        away(item, "sources", cited)
         return
       }
-      openSources({ sessionID: item.sessionID, runID: item.source.runID, ...source })
+      openSources({ sessionID: item.sessionID, runID: item.source.runID, ...cited })
     },
     async forget(runID: string) {
       const done = await sdk()

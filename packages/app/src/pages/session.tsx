@@ -41,7 +41,9 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
+import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureHeader } from "@/signature/header"
+import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
@@ -108,6 +110,7 @@ import { ReviewPanelV2 } from "@/pages/session/v2/review-panel-v2"
 import { createReviewPanelV2State } from "@/pages/session/v2/review-panel-v2-state"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
 import { useTerminalRequests } from "@/features/agents/terminal-requests"
+import { messageAtCursor } from "@/pages/session/message-cursor"
 import { useComposerCommands } from "@/pages/session/use-composer-commands"
 import { SessionTaskCommands, useSessionCommands } from "@/pages/session/use-session-commands"
 import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
@@ -309,7 +312,9 @@ function TargetSessionPage() {
   const serverSDK = useServerSDK()
   return (
     <Show when={`${serverSDK().scope}\0${sdk().directory}`} keyed>
-      <SessionPage />
+      <RouteStage>
+        <SessionPage />
+      </RouteStage>
     </Show>
   )
 }
@@ -962,36 +967,7 @@ export default function Page() {
 
   const anchor = (id: string) => `message-${id}`
 
-  const cursor = () => {
-    const root = scroller
-    if (!root) return store.messageId
-
-    const box = root.getBoundingClientRect()
-    const line = box.top + 100
-    const list = [...root.querySelectorAll<HTMLElement>("[data-message-id]")]
-      .map((el) => {
-        const id = el.dataset.messageId
-        if (!id) return
-
-        const rect = el.getBoundingClientRect()
-        return { id, top: rect.top, bottom: rect.bottom }
-      })
-      .filter((item): item is { id: string; top: number; bottom: number } => !!item)
-
-    const shown = list.filter((item) => item.bottom > box.top && item.top < box.bottom)
-    const hit = shown.find((item) => item.top <= line && item.bottom >= line)
-    if (hit) return hit.id
-
-    const near = [...shown].sort((a, b) => {
-      const da = Math.abs(a.top - line)
-      const db = Math.abs(b.top - line)
-      if (da !== db) return da - db
-      return a.top - b.top
-    })[0]
-    if (near) return near.id
-
-    return list.filter((item) => item.top <= line).at(-1)?.id ?? list[0]?.id ?? store.messageId
-  }
+  const cursor = () => (scroller ? messageAtCursor(scroller) : undefined) ?? store.messageId
 
   function navigateMessageByOffset(offset: number) {
     const msgs = visibleUserMessages()
@@ -1457,7 +1433,11 @@ export default function Page() {
       if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
-    return <SessionReviewEmptyChangesV2 />
+    return (
+      <PlanChanges sessionID={params.id}>
+        <SessionReviewEmptyChangesV2 />
+      </PlanChanges>
+    )
   }
 
   const reviewContent = (input: {
@@ -2025,7 +2005,10 @@ export default function Page() {
   const queueing = {
     shouldQueue: shouldQueueFollowup,
     queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
-    onQueue: queueFollowup,
+    // Nothing sends what waits for a helper, and its chat shows no queue: there the words stay in the box.
+    get onQueue() {
+      return isChildSession() ? undefined : queueFollowup
+    },
     onAbort: () => {
       const id = params.id
       if (!id) return
@@ -2058,6 +2041,20 @@ export default function Page() {
     if (!sessionID) return
     if (followups.sending(followupServer(), sessionID) === id) return
     void followups.remove(followupServer(), sessionID, id)
+  }
+
+  const followupView = () => {
+    const sessionID = params.id
+    if (!sessionID || isChildSession()) return undefined
+    const paused = followupQueue()?.paused
+    return {
+      items: followupDock(),
+      sending: followups.sending(followupServer(), sessionID),
+      paused: paused ? pausedText(paused.reason, language.t) : undefined,
+      onSend: sendFollowup,
+      onDelete: removeFollowup,
+      onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
+    }
   }
 
   const halt = (sessionID: string) =>
@@ -2237,19 +2234,7 @@ export default function Page() {
         collapsed: () => view().todoCollapsed.get(),
         onToggle: () => view().todoCollapsed.set(!view().todoCollapsed.get()),
       },
-      followup: () => {
-        const sessionID = params.id
-        if (!sessionID || isChildSession()) return undefined
-        const paused = followupQueue()?.paused
-        return {
-          items: followupDock(),
-          sending: followups.sending(followupServer(), sessionID),
-          paused: paused ? pausedText(paused.reason, language.t) : undefined,
-          onSend: sendFollowup,
-          onDelete: removeFollowup,
-          onResume: () => void followups.resume(followupServer(), sessionID, lastRun()?.id),
-        }
-      },
+      followup: followupView,
       revert: () =>
         rolled().length > 0
           ? {
@@ -2503,7 +2488,6 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
-            queueing={signature() ? queueing : undefined}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

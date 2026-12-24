@@ -5,13 +5,15 @@ import {
   expect,
   harness,
   lastUserText,
+  type ModelServer,
   newSession,
   openProject,
   openSettings,
   sendPrompt,
+  setSwitch,
+  settingsRow,
   test,
   waitForReply,
-  type ModelServer,
 } from "../helpers"
 import {
   CHANGED,
@@ -22,8 +24,6 @@ import {
   reviewerReply,
   reviewProject,
   rootSession,
-  setSwitch,
-  settingsRow,
   trustWhenAsked,
 } from "./support"
 
@@ -177,7 +177,10 @@ test("code review after each task reviews a finished task's changes", async ({ p
   const project = await reviewProject("vs-after-task")
   const ask = "Change last() in src/list.ts to compute the index first"
   await model.queue(
-    { match: ask, tools: [{ name: "write", input: { filePath: path.join(project, "src/list.ts"), content: CHANGED } }] },
+    {
+      match: ask,
+      tools: [{ name: "write", input: { filePath: path.join(project, "src/list.ts"), content: CHANGED } }],
+    },
     { match: ask, text: "Changed last()." },
     reviewerReply({
       summary: "The new index is one past the end.",
@@ -233,7 +236,10 @@ test("with code review after each task off, a finished task is not reviewed", as
   const project = await reviewProject("vs-after-task-off")
   const ask = "Change last() in src/list.ts to compute the index first"
   await model.queue(
-    { match: ask, tools: [{ name: "write", input: { filePath: path.join(project, "src/list.ts"), content: CHANGED } }] },
+    {
+      match: ask,
+      tools: [{ name: "write", input: { filePath: path.join(project, "src/list.ts"), content: CHANGED } }],
+    },
     { match: ask, text: "Changed last() unreviewed." },
     reviewerReply({ summary: "Must not run.", files: ["src/list.ts"], findings: [] }),
   )
@@ -267,7 +273,9 @@ test("review memory: allow review use, add an entry, then erase it", async ({ pa
   const memory = panel.getByRole("region", { name: "Repository review memory" })
   await expect(memory).toBeVisible()
   await memory.getByRole("button", { name: "Refresh current memory" }).click()
-  await expect(memory.getByText("Use in supported reviews is off. Stored entries are not included in reviews yet.")).toBeVisible()
+  await expect(
+    memory.getByText("Use in supported reviews is off. Stored entries are not included in reviews yet."),
+  ).toBeVisible()
 
   const confirm = async () => {
     const preview = memory.getByRole("region", { name: "Exact memory change preview" })
@@ -280,7 +288,9 @@ test("review memory: allow review use, add an entry, then erase it", async ({ pa
   await memory.getByRole("button", { name: "Preview allowing review use" }).click()
   await confirm()
   await expect(
-    memory.getByText("Use of approved entries in supported reviews is allowed. Stored entries are not included in reviews yet."),
+    memory.getByText(
+      "Use of approved entries in supported reviews is allowed. Stored entries are not included in reviews yet.",
+    ),
   ).toBeVisible()
 
   await memory.getByLabel("Memory entry type").selectOption("preference")
@@ -294,7 +304,9 @@ test("review memory: allow review use, add an entry, then erase it", async ({ pa
 
   // The engine holds the entry for this repository.
   const inspect = async () => {
-    const response = await fetch(`${harness().engine}/experimental/review-memory?directory=${encodeURIComponent(project)}`)
+    const response = await fetch(
+      `${harness().engine}/experimental/review-memory?directory=${encodeURIComponent(project)}`,
+    )
     expect(response.ok, `GET review memory: ${response.status}`).toBe(true)
     return JSON.stringify(await response.json())
   }

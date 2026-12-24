@@ -44,7 +44,10 @@ export const markInstanceForReload = (ctx: InstanceContext, next: InstanceStore.
   Effect.gen(function* () {
     const marked = yield* mark(ctx)
     return yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-      Effect.as(Effect.uninterruptible(marked.bridge.run(marked.store.reload(next))), response),
+      Effect.suspend(() => {
+        GlobalLifecycle.keepTerminals(ctx.directory)
+        return Effect.as(Effect.uninterruptible(marked.bridge.run(marked.store.reload(next))), response)
+      }),
     )
   })
 

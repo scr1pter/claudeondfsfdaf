@@ -5,6 +5,7 @@
 // each adds its own values to `tweaks` and its own data to signature-scenarios/session-tools.ts or a file that wraps it.
 
 import { cloudHost, liveSample } from "./More"
+import { overlays } from "./session-overlays"
 import { SIDEBAR_KEY, type Action, type BoardStates } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
@@ -57,7 +58,7 @@ const states: BoardStates = {
         ],
       },
     },
-    overlay: { none: {} },
+    overlay: overlays,
   },
 }
 

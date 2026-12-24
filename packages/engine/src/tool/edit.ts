@@ -187,6 +187,7 @@ export const EditTool = Tool.define(
             metadata: {
               diff,
               filediff,
+              exists: !creating,
               diagnostics: {},
             },
           })
@@ -205,6 +206,8 @@ export const EditTool = Tool.define(
               diagnostics,
               diff,
               filediff,
+              // As `write` says it: a file this call created can be one of the session's artifacts.
+              exists: !creating,
               fileState,
               ...(guarded.links.length ? { [Instruction.LINKS]: guarded.links } : {}),
             },

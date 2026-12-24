@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
-import { expect, openHome, openSettings, test } from "../helpers"
-import { savedSettings, setSwitch, settingsSwitch } from "./support"
+import { expect, openHome, openSettings, setSwitch, settingsPanel, settingsSwitch, test } from "../helpers"
+import { savedSettings } from "./support"
 
 // Feature 76: Settings > Accessibility. UI scaling, high contrast, reduced motion, visible focus indicators and larger
 // click targets apply at once (context/settings.tsx writes them onto <html>, the CSS in index.css and
@@ -38,7 +38,7 @@ test("each Accessibility setting changes the page at once and is still on after 
   expect(before.slowest).toBeGreaterThan(0.05)
 
   const settings = await openSettings(page, "Accessibility")
-  const panel = settings.getByRole("tabpanel", { name: "Accessibility" })
+  const panel = settingsPanel(settings, "Accessibility")
   await expect(panel.getByRole("heading", { name: "Readable by default" })).toBeVisible()
 
   // UI scaling: the slider moves in 5% steps with the keyboard; the label and the page's root font size follow.
@@ -110,7 +110,7 @@ test("each Accessibility setting changes the page at once and is still on after 
   await expect(root(page)).toHaveAttribute("data-vector-larger-targets", "true")
   expect((await measure(page)).fontSize).toBe(17.5)
   const again = await openSettings(page, "Accessibility")
-  const reopened = again.getByRole("tabpanel", { name: "Accessibility" })
+  const reopened = settingsPanel(again, "Accessibility")
   await expect(reopened.locator(".settings-v2-range-value")).toHaveText("125%")
   await expect(settingsSwitch(reopened, "High contrast mode")).toBeChecked()
   await expect(settingsSwitch(reopened, "Reduced motion")).toBeChecked()

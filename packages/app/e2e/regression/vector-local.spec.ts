@@ -1,14 +1,15 @@
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type Page, type Route } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { OFF_IN_LOCAL } from "@vectordevai/schema/provider-unavailable"
+import { openLauncher, openSettings, openSpeeds } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
-// Vector Local in the app against a mocked engine standing for the fake model server: the setup wizard from Getting
-// started's "Models you host" to a first session on the model it set up, the composer's pill and popover, the model
+// Vector Local in the app against a mocked engine standing for the fake model server: the setup wizard from the
+// first-run card's row for models you host to a first session on the model it set up, the composer's pill and popover, the model
 // picker's Off in Vector Local group, Settings > Vector Local's Add server asking before it loosens, the Allow dialog
 // under a company lock, the Off in Vector Local labels where the features are, and a guest's view. The engine's side
 // (the Local API, Egress, the checks against the fake LLM server) has its own tests; here its answers are recorded
@@ -333,21 +334,42 @@ async function openSession(page: Page) {
 const composer = (page: Page) => page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
 const pill = (page: Page) => page.locator('[data-action="prompt-local-pill"]').filter({ visible: true }).first()
 
-async function openSettings(page: Page) {
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Vector Local", exact: true }).click()
-  return settings.locator('[data-component="settings-local"]')
+async function openLocalSettings(page: Page) {
+  return (await openSettings(page, "Vector Local")).locator('[data-component="settings-local"]')
 }
 
-test("the setup wizard goes from Models you host to a first Local session on the model it set up", async ({ page }) => {
-  const state = await setup(page, { onboarding: true })
-  await page.goto("/")
-  const card = page.locator('[data-component="onboarding-models-you-host"]')
-  await expect(card).toBeVisible({ timeout: 30_000 })
-  await expect(card).toContainText("Models you host (Vector Local)")
-  await card.getByRole("button", { name: "Set up" }).click()
+test.describe("the old design", () => {
+  test.use({ design: "old" })
 
+  test("the setup wizard goes from Models you host to a first Local session on the model it set up", async ({
+    page,
+  }) => {
+    const state = await setup(page, { onboarding: true })
+    await page.goto("/")
+    const card = page.locator('[data-component="onboarding-models-you-host"]')
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card).toContainText("Models you host (Vector Local)")
+    await card.getByRole("button", { name: "Set up" }).click()
+    await finishWizard(page, state)
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("the setup wizard goes from Models I host to a first Local session on the model it set up", async ({ page }) => {
+    const state = await setup(page, { onboarding: true })
+    await page.goto("/")
+    const card = page.getByRole("region", { name: "Get set up" })
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card).toContainText("models you host")
+    // One click from the first screen, as in the old design.
+    await card.getByRole("button", { name: "Models I host", exact: true }).click()
+    await finishWizard(page, state)
+  })
+})
+
+async function finishWizard(page: Page, state: Awaited<ReturnType<typeof setup>>) {
   const wizard = page.locator(".vector-local-setup")
   // Find servers: this computer only, then the server it found, chosen.
   await expect(wizard).toContainText("It never scans your network")
@@ -414,13 +436,7 @@ test("the setup wizard goes from Models you host to a first Local session on the
   // The first Local session: the pill, no Fast for a model on a server you host, and the prompt on that model.
   await openSession(page)
   await expect(pill(page)).toHaveText("Local · your network")
-  await page.locator('[data-action="prompt-execution-mode"]').filter({ visible: true }).first().click()
-  const menu = page.locator('[data-component="prompt-mode-menu"]')
-  await expect(menu).toBeVisible()
-  const labels = await menu
-    .locator("button")
-    .evaluateAll((items) => items.map((item) => item.querySelector("span span")?.textContent?.trim() ?? ""))
-  expect(labels).toEqual(["Normal", "Quick", "Deep researchPreview"])
+  expect(await openSpeeds(page)).toEqual(["Normal", "Quick", "Deep researchPreview"])
   await page.keyboard.press("Escape")
 
   await pill(page).click()
@@ -462,7 +478,7 @@ test("the setup wizard goes from Models you host to a first Local session on the
     model: { providerID: "ollama", modelID: "qwen3:30b" },
     executionMode: "normal",
   })
-})
+}
 
 test("Getting started says free models are off while Vector Local is on, beside Models you host", async ({ page }) => {
   await setup(page, { onboarding: true, policy: policy({ enabled: true, web: "ask" }) })
@@ -536,7 +552,7 @@ test("Settings > Vector Local asks before Add server loosens it, and lists every
     }),
   })
   await openSession(page)
-  const pane = await openSettings(page)
+  const pane = await openLocalSettings(page)
   await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeChecked()
   // Roles offers the models on the server added in Vector, though their own address is empty.
   const agent = pane.locator('[data-section="roles"]').getByLabel("Main agent", { exact: true })
@@ -565,9 +581,7 @@ test("Settings > Vector Local asks before Add server loosens it, and lists every
 
   // Cancelling sends nothing more. The field empties once the server is added, before it is typed in again.
   // The closing content disappears before its stack entry is popped; wait until Settings can take focus again.
-  await expect
-    .poll(() => pane.evaluate((element) => element.closest("[data-dialog-layer]")?.hasAttribute("inert")))
-    .toBe(false)
+  await expect.poll(() => pane.evaluate((element) => element.closest("[inert]") !== null)).toBe(false)
   await expect(servers.getByLabel("Server address")).toHaveValue("")
   // The dialog stack drops a closed confirmation 100 ms after it closes, and Settings stays inert until then. The
   // confirmation can leave the page and the field can read empty before that, while what is typed still goes nowhere
@@ -600,7 +614,7 @@ test("under a company lock the Allow dialog offers no Always allow, and the swit
   })
   await openSession(page)
   await expect(pill(page)).toHaveAttribute("data-locked", "")
-  const pane = await openSettings(page)
+  const pane = await openLocalSettings(page)
   await expect(pane.getByRole("switch", { name: "Vector Local" })).toBeDisabled()
   await expect(pane.locator('[data-section="switch"]')).toContainText(
     "Set by your company. Ask your administrator to change it.",
@@ -636,7 +650,7 @@ test("without a lock, Always allow saves the service with the owner's reason", a
     policy: policy({ enabled: true, web: "ask", endpoints: [{ origin, from: "user" }] }),
   })
   await openSession(page)
-  const pane = await openSettings(page)
+  const pane = await openLocalSettings(page)
   await pane
     .locator('[data-component="local-off"][data-source="github"]')
     .getByRole("button", { name: "Allow…" })
@@ -658,25 +672,17 @@ test("a guest sees whose Vector Local this is, no network log and no pill", asyn
   await openSession(page)
   await expect(composer(page)).toBeVisible()
   await expect(page.locator('[data-action="prompt-local-pill"]')).toHaveCount(0)
-  const pane = await openSettings(page)
+  const pane = await openLocalSettings(page)
   await expect(pane).toContainText("Vector Local and its network log are visible to the owner of this Vector.")
   await expect(pane.getByRole("button", { name: "Open" })).toHaveCount(0)
   await expect(pane.locator('[data-section="log"]')).toHaveCount(0)
 })
 
-test("the places Vector Local keeps a feature off say so: outside agents, Providers & keys, and Updates & about", async ({
-  page,
-}) => {
-  await setup(page, {
-    added: true,
-    policy: policy({ enabled: true, web: "ask", endpoints: [{ origin, from: "user" }] }),
-  })
-  await openSession(page)
+test("the launcher says outside agents are off in Vector Local", async ({ page }) => {
+  await openLocalSession(page)
 
   // The shared Host locally tile stays visible, with the Local refusal and no Allow….
-  await page.getByRole("button", { name: "New workspace", exact: true }).click()
-  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  await expect(launcher).toBeVisible()
+  const launcher = await openLauncher(page)
   await expect(launcher.getByRole("button", { name: /^Host locally:/ })).toBeVisible()
   const external = launcher.locator('[data-component="local-off"][data-source="external-agents"]')
   await expect(external).toContainText("Off in Vector Local")
@@ -686,21 +692,54 @@ test("the places Vector Local keeps a feature off say so: outside agents, Provid
   await expect(launcher).not.toContainText("Needs setup on this computer")
   await page.screenshot({ path: test.info().outputPath("10-external-agents-off.png"), animations: "disabled" })
   await page.keyboard.press("Escape")
+  await expect(launcher).toHaveCount(0)
+})
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Providers & keys", exact: true }).click()
-  const cloud = settings.locator('[data-component="local-off"][data-source="cloud-inference"]')
+test("Providers & keys says what Vector Local keeps off", async ({ page }) => {
+  await openLocalSession(page)
+  const providers = await openSettings(page, "Providers & keys")
+  const cloud = providers.locator('[data-component="local-off"][data-source="cloud-inference"]')
   await expect(cloud).toContainText("Off in Vector Local")
   await expect(cloud).toContainText("Cloud AI services")
-  await expect(settings.locator('[data-component="local-off"][data-source="chatgpt-signin"]')).toContainText(
+  await expect(providers.locator('[data-component="local-off"][data-source="chatgpt-signin"]')).toContainText(
     "ChatGPT sign-in",
   )
-
-  await settings.getByRole("tab", { name: "Updates & about", exact: true }).click()
-  await expect(settings.locator('[data-component="local-off"][data-source="updates"]')).toContainText("Asks first")
-  const notes = settings.locator('[data-component="local-off"][data-source="release-notes"]')
-  await expect(notes).toContainText("Off in Vector Local")
-  await expect(notes.getByRole("button", { name: "Allow…" })).toBeVisible()
-  await page.screenshot({ path: test.info().outputPath("11-updates-off.png"), animations: "disabled" })
 })
+
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("Updates & about says what Vector Local keeps off", async ({ page }) => {
+    await openLocalSession(page)
+    const about = await openSettings(page, "Updates & about")
+    await expect(about.locator('[data-component="local-off"][data-source="updates"]')).toContainText("Asks first")
+    const notes = about.locator('[data-component="local-off"][data-source="release-notes"]')
+    await expect(notes).toContainText("Off in Vector Local")
+    await expect(notes.getByRole("button", { name: "Allow…" })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath("11-updates-off.png"), animations: "disabled" })
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("Updates & about says what Vector Local keeps off", async ({ page }) => {
+    await openLocalSession(page)
+    const about = await openSettings(page, "Updates & about")
+    const held = about.locator('[data-vxs-about="update"] [data-part="local"]')
+    await expect(held.filter({ has: page.getByText("Updates", { exact: true }) })).toContainText("Asks first")
+    const notes = held.filter({ has: page.getByText("Release notes", { exact: true }) })
+    await expect(notes).toContainText("Off in Vector Local")
+    await expect(notes.getByRole("button", { name: "Allow Release notes in Vector Local" })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath("11-updates-off.png"), animations: "disabled" })
+  })
+})
+
+// A session with Vector Local on and one model server on its list.
+async function openLocalSession(page: Page) {
+  await setup(page, {
+    added: true,
+    policy: policy({ enabled: true, web: "ask", endpoints: [{ origin, from: "user" }] }),
+  })
+  await openSession(page)
+}

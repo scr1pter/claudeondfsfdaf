@@ -28,7 +28,9 @@ export function KnowledgeFooter(props: { parts: readonly PartType[] }) {
   )
   const summary = createMemo(() => {
     const current = recall()
-    return current ? used(current, cards.latest ?? new Map()) : undefined
+    // Read only once answered: `latest` before the first answer holds back the whole page around it.
+    const read = cards.state === "ready" || cards.state === "refreshing" ? cards.latest : undefined
+    return current ? used(current, read ?? new Map()) : undefined
   })
 
   return (
