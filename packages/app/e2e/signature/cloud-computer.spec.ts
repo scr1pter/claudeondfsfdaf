@@ -458,13 +458,14 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
   await installDoorFixtures(page, { overlays: ["walkthrough"], places: ["vectorscope"], toast: true })
   await open(page)
   await watch(page)
-  // A toast stands at the bottom of the window: only a tall one in a low window reaches the screen.
-  await page.setViewportSize({ width: 1520, height: 560 })
-  await expect(view(page)).toHaveCount(1)
+  // A toast stands over the chat's message box by itself, so this one is put over the screen.
+  const frame = (await pane(page).locator('[data-slot="screen"]').boundingBox())!
+  await page.addStyleTag({
+    content: `html [data-vxs="toast-region"][data-vxs] { left: ${frame.x}px !important; right: auto !important; top: ${frame.y + 20}px !important; bottom: auto !important }`,
+  })
   await page.evaluate(() =>
     (window as unknown as { showVxsToast(input: Record<string, unknown>): void }).showVxsToast({
       title: "Saved",
-      description: "The files are on this computer. ".repeat(6),
       dismissLabel: "Close",
       duration: 60_000,
     }),
@@ -472,7 +473,6 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
   const shown = toast(page).locator('[data-vxs="toast"]')
   await expect(shown).toBeVisible()
   const box = (await shown.boundingBox())!
-  const frame = (await pane(page).locator('[data-slot="screen"]').boundingBox())!
   const over = box.y < frame.y + frame.height && box.x < frame.x + frame.width && box.x + box.width > frame.x
   expect(over).toBe(true)
   await expect(view(page)).toHaveCount(0)

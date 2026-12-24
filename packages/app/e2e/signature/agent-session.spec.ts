@@ -426,6 +426,11 @@ test("Add files says why it can't in a window without file paths", async ({ page
   await open(page)
   await page.getByRole("button", { name: "Add files" }).click()
   await expect(page.getByText("Files can be added in the desktop app")).toBeVisible()
+  // The notice stands over the message box, not on it.
+  const top = (await page.locator('[data-vxs-agent="composer"]').boundingBox())!.y
+  await expect
+    .poll(() => page.locator('[data-vxs="toast"]').evaluate((el) => el.getBoundingClientRect().bottom))
+    .toBeLessThanOrEqual(top)
 })
 
 test("Add files names only what the agent's own copy holds with the same content", async ({ page }) => {

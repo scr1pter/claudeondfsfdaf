@@ -795,15 +795,6 @@ html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="su
   color: var(--vxs-text);
 }
 
-/* ---- Notices ---- */
-
-/* They lie over the message box, and two of them would hide what is asked and its answers. While an ask waits they
-   stand at the top of the chat instead. */
-html[data-shell="signature"]:has([data-vxs-ask]) [data-vxs="toast-region"] {
-  top: 56px;
-  bottom: auto;
-}
-
 /* ---------- The end of a turn that a denied step stopped ---------- */
 
 html[data-shell="signature"] [data-vxs-denied] {
