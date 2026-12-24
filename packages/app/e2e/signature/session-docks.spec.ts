@@ -395,6 +395,7 @@ test("under a question, a model that zero data retention refuses gets no message
         unreadable: [],
         legacy: [],
         review: { privacy: "standard", attested: [] },
+        log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
         models: [
           {
             providerID: "vector-plan",
