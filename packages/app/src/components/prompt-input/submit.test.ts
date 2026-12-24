@@ -2810,6 +2810,22 @@ describe("the first send of a draft", () => {
     expect(toasts).toEqual([])
   })
 
+  test("a first message that waits for its new worktree shows its session at work, so Stop is offered and brings it back", async () => {
+    const { stopWaits } = await import("@/utils/stop-signal")
+    search = { draftId: "draft-worktree" }
+    const box = written("fix this")
+    await composer({ prompt: box }).handleSubmit(enter)
+    expect(createdSessions).toEqual(["/repo/main/new-1"])
+    await until(() => statusSets.length > 0)
+    expect(statusSets.at(-1)).toEqual({ sessionID: "session-1", type: "busy" })
+    expect(box.text()).toBe("")
+    params.id = "session-1"
+    stopWaits("session-1")
+    await until(() => box.text() === "fix this")
+    expect(statusSets.at(-1)).toEqual({ sessionID: "session-1", type: "idle" })
+    expect(sentPrompts).toEqual([])
+  })
+
   for (const mode of ["normal", "shell"] as const)
     test(`a second Enter in a session while a slow engine answers sends nothing twice, ${mode}`, async () => {
       params = { id: "session-1" }

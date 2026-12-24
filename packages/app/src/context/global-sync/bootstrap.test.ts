@@ -198,7 +198,11 @@ describe("bootstrapDirectory", () => {
       app: { agents: async () => ({ data: [{ name: "build", mode: "primary" }] }) },
       config: { get: async () => ({ data: {} }) },
       session: {
-        status: async () => ({ data: { ses_busy: { type: "busy" } } }),
+        status: async () => {
+          // Sent while the engine answers: its answer does not know of it yet.
+          session.set("session_status", "ses_sent", { type: "busy" })
+          return { data: { ses_busy: { type: "busy" } } }
+        },
         get: () => stalled.promise,
       },
       vcs: { get: async () => ({ data: undefined }) },
@@ -220,6 +224,8 @@ describe("bootstrapDirectory", () => {
       time: { created: 1, updated: 1 },
     }
     session.remember(stale)
+    session.remember({ ...stale, id: "ses_sent" })
+    session.set("session_status", "ses_sent", { type: "idle" })
     session.set("session_status", stale.id, { type: "busy" })
 
     await bootstrapDirectory({
@@ -249,6 +255,7 @@ describe("bootstrapDirectory", () => {
 
     expect(session.data.session_status["ses_busy"]?.type).toBe("busy")
     expect(session.data.session_status[stale.id]).toBeUndefined()
+    expect(session.data.session_working("ses_sent")).toBe(true)
   })
 })
 

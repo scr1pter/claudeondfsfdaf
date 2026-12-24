@@ -2313,10 +2313,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const worktree = WorktreeState.get(sdk().scope, sessionDirectory)
       if (!worktree || worktree.status !== "pending") return true
 
-      if (sessionDirectory === projectDirectory) {
-        sync().set("session_status", session.id, { type: "busy" })
-      }
-
       pending.add(pendingKey(session.id))
 
       const timeoutMs = 5 * 60 * 1000
@@ -2353,7 +2349,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       draft,
       computer: platform.computer,
       messageID,
-      optimisticBusy: sessionDirectory === projectDirectory && !steering,
+      optimisticBusy: !steering,
       before: waitForWorktree,
       stop,
     }).then(
