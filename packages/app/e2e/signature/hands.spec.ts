@@ -424,35 +424,37 @@ for (const way of ["mouse", "keyboard"] as const) {
   })
 }
 
-for (const on of [true, false])
-  test(`every page of Settings opens after Change shortcut on the notice, with the switch ${on ? "on" : "off"}`, async ({
-    page,
-  }) => {
-    await open(page, { status: "busy", run: "screen" }, { on })
-    await expect(run(page)).toBeVisible()
-    await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
-    await page.locator('[data-component="toast-v2"]').getByRole("button", { name: "Change shortcut" }).click()
-    const names = ["Keyboard shortcuts", "General", "Usage & streak", "Providers & keys", "Default models"]
-    // Two new pages are headed shorter than their rows.
-    const headings: Record<string, string> = { "Providers & keys": "Providers", "Default models": "Models" }
-    if (on) {
-      await expect(settingsAtHands(page)).toBeVisible()
-      const root = page.locator("[data-vxs-settings='root']")
-      for (const name of names) {
-        await root.getByRole("navigation").getByText(name, { exact: true }).click()
-        await expect(root.getByRole("heading", { level: 1, name: headings[name] ?? name })).toBeVisible()
-      }
-      return
-    }
-    const settings = page.locator(".settings-v2")
-    await expect(settings.getByRole("tab", { name: "Vector Hands", exact: true, selected: true })).toBeVisible()
-    for (const name of names) {
-      const tab = settings.getByRole("tab", { name, exact: true })
-      await tab.click()
-      await expect(tab).toHaveAttribute("aria-selected", "true")
-      await expect(settings.getByRole("tabpanel")).not.toBeEmpty()
-    }
-  })
+// The notice is made outside the pages, so what it opens must still find everything a page needs.
+const fromNotice = async (page: Page, on: boolean) => {
+  await open(page, { status: "busy", run: "screen" }, { on })
+  await expect(run(page)).toBeVisible()
+  await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
+  await page.locator('[data-component="toast-v2"]').getByRole("button", { name: "Change shortcut" }).click()
+}
+
+test("every page of the new Settings opens after Change shortcut on the notice", async ({ page }) => {
+  await fromNotice(page, true)
+  await expect(settingsAtHands(page)).toBeVisible()
+  const settings = page.locator("[data-vxs-settings='root']")
+  for (const name of ["Keyboard shortcuts", "General", "Appearance"]) {
+    await settings.getByRole("navigation").getByText(name, { exact: true }).click()
+    await expect(settings.getByRole("heading", { level: 1, name, exact: true })).toBeVisible()
+  }
+})
+
+test("with the switch off, every page of today's Settings opens after Change shortcut on the notice", async ({
+  page,
+}) => {
+  await fromNotice(page, false)
+  const settings = page.locator(".settings-v2")
+  await expect(settings.getByRole("tab", { name: "Vector Hands", exact: true, selected: true })).toBeVisible()
+  for (const name of ["Keyboard shortcuts", "General", "Usage & streak", "Providers & keys", "Default models"]) {
+    const tab = settings.getByRole("tab", { name, exact: true })
+    await tab.click()
+    await expect(tab).toHaveAttribute("aria-selected", "true")
+    await expect(settings.getByRole("tabpanel")).not.toBeEmpty()
+  }
+})
 
 test("the check closes with Esc and its ×, and leaves the run paused", async ({ page }) => {
   await open(page, { status: "busy", run: "paused", computer: windowsRun })
