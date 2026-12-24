@@ -181,6 +181,8 @@ import type {
   FormatterStatusErrors,
   FormatterStatusResponses,
   FreeModelConsent,
+  GlobalConfigForgetErrors,
+  GlobalConfigForgetResponses,
   GlobalConfigGetErrors,
   GlobalConfigGetResponses,
   GlobalConfigUpdateErrors,
@@ -395,6 +397,7 @@ import type {
   PermissionApprovedListResponses,
   PermissionListErrors,
   PermissionListResponses,
+  PermissionObjectConfig,
   PermissionReplyErrors,
   PermissionReplyResponses,
   PermissionRespondErrors,
@@ -2860,6 +2863,32 @@ export class Config extends HeyApiClient {
     const params = buildClientParams([parameters], [{ args: [{ key: "config", map: "body" }] }])
     return (options?.client ?? this.client).patch<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError>({
       url: "/global/config",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Take back permission rules
+   *
+   * Take permission rules out of the global Vector configuration again, such as the ones an import of sign-ins added. A rule that says something else by now stays.
+   */
+  public forget<ThrowOnError extends boolean = false>(
+    parameters?: {
+      permission?: {
+        [key: string]: PermissionObjectConfig
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "body", key: "permission" }] }])
+    return (options?.client ?? this.client).post<GlobalConfigForgetResponses, GlobalConfigForgetErrors, ThrowOnError>({
+      url: "/global/config/forget",
       ...options,
       ...params,
       headers: {

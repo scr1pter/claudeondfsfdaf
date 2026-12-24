@@ -101,6 +101,7 @@ import { onTaskBoardChange } from "./task-board-events"
 import { initTaskRelay } from "./task-relay"
 import { readBrowserAgentLogs, runBrowserAgent } from "./browser-agent"
 import { browserSites, clearBrowserData, setRememberSignIns } from "./browser-data"
+import { clearWithImported, registerSigninImport } from "./cookie-import/electron"
 import {
   browserWindows,
   closeBrowserWindow,
@@ -660,7 +661,9 @@ export function registerIpcHandlers(deps: Deps) {
   )
   handle("browser-step-pill", (event: IpcMainInvokeEvent, pill?: BrowserStepPill) => placeStepPill(event, pill))
   handle("browser-data-sites", () => browserSites())
-  handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) => clearBrowserData(site))
+  handle("browser-data-clear", (_event: IpcMainInvokeEvent, site?: string) =>
+    clearWithImported(() => clearBrowserData(site), site),
+  )
   handle("browser-data-remember", (_event: IpcMainInvokeEvent, remember: boolean) => setRememberSignIns(remember))
   handle("browser-agent-logs", (_event: IpcMainInvokeEvent, contextId: string, tabId?: string) =>
     readBrowserAgentLogs(contextId, tabId),
@@ -1254,6 +1257,7 @@ export function registerIpcHandlers(deps: Deps) {
       relaunch: deps.relaunch,
     })
   })
+  registerSigninImport(handle, deps.awaitInitialization)
   // The Artifacts pane's picture of an HTML file: its text goes in, checked there, and only a PNG comes back.
   handle("artifact-capture", (_event, input: unknown) => captureArtifact(input))
 }

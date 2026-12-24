@@ -557,6 +557,18 @@ const api: ElectronAPI = {
   },
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
+  importSignins: {
+    supported: process.platform === "darwin",
+    imported: () => ipcRenderer.invoke("import-signins-imported"),
+    listProfiles: () => ipcRenderer.invoke("import-signins-profiles"),
+    listSites: (profile) => ipcRenderer.invoke("import-signins-sites", profile),
+    // Only shortly after a click or a key press, which Chromium records and a script cannot make up.
+    importSites: async (input) =>
+      navigator.userActivation.isActive
+        ? ipcRenderer.invoke("import-signins-import", input)
+        : { ok: false, reason: "failed" },
+    removeImported: () => ipcRenderer.invoke("import-signins-remove"),
+  },
   captureArtifact: (input) => ipcRenderer.invoke("artifact-capture", input),
 }
 

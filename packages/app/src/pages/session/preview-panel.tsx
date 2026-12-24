@@ -100,7 +100,8 @@ function ContextPreview(props: PreviewPanelProps) {
     return report
   }
 
-  const applyUrl = (next: string, allowExternal = false, focus = false) => {
+  // `auto`: the panel opens it by itself, not the user.
+  const applyUrl = (next: string, allowExternal = false, focus = false, auto = false) => {
     setLoading(true)
     setUrl(next)
     setDraftUrl(next)
@@ -112,7 +113,7 @@ function ContextPreview(props: PreviewPanelProps) {
     // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
     syncBrowserBounds()
     requestAnimationFrame(syncBrowserBounds)
-    void runBrowserCommand({ command: "openUrl", url: next, allowExternal, focus })
+    void runBrowserCommand({ command: "openUrl", url: next, allowExternal, focus, auto })
       .catch(() => undefined)
       .finally(() => setLoading(false))
   }
@@ -142,7 +143,7 @@ function ContextPreview(props: PreviewPanelProps) {
       }
     })()
     if (saved && !savedIsSelf && (await probePreviewUrl(saved))) {
-      if (!url()) applyUrl(saved)
+      if (!url()) applyUrl(saved, false, false, true)
       return
     }
     const candidates = PREVIEW_PROBE_PORTS.filter((port) => String(port) !== ownPort).map(
@@ -153,7 +154,7 @@ function ContextPreview(props: PreviewPanelProps) {
     )
     if (url()) return
     const hit = selectUnambiguousPreviewUrl(results)
-    if (hit) applyUrl(hit)
+    if (hit) applyUrl(hit, false, false, true)
   }
 
   let disposed = false

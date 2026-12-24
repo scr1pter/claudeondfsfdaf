@@ -309,6 +309,31 @@ const scenarios: Scenario[] = [
       "status",
     ),
   http.protected
+    .post("/global/config/forget", "global.config.forget")
+    .global()
+    .seeded(() =>
+      Effect.promise(() =>
+        Bun.write(
+          path.join(exerciseConfigDirectory, "vector.jsonc"),
+          JSON.stringify({ permission: { browser_external: { "*": "ask", "https://exercise.test": "ask" } } }, null, 2),
+        ),
+      ),
+    )
+    .at(() => ({
+      path: "/global/config/forget",
+      body: { permission: { browser_external: { "https://exercise.test": "ask" } } },
+    }))
+    .jsonEffect(
+      200,
+      (body) =>
+        Effect.gen(function* () {
+          check(body === true, "global config forget should say that the config changed")
+          const text = yield* Effect.promise(() => Bun.file(path.join(exerciseConfigDirectory, "vector.jsonc")).text())
+          check(!text.includes("exercise.test"), "global config forget should take the rule out of the config file")
+        }),
+      "status",
+    ),
+  http.protected
     .post("/global/dispose", "global.dispose")
     .global()
     .mutating()

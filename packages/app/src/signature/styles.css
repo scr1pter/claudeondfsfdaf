@@ -43,6 +43,7 @@
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";
+@import "./screens/browser/import-signins.css";
 @import "./screens/workflows/review/review.css";
 @import "./screens/workflows/runs/runs.css";
 @import "./screens/palette/palette.css";

@@ -12760,6 +12760,39 @@ export type GlobalConfigUpdateResponses = {
 
 export type GlobalConfigUpdateResponse = GlobalConfigUpdateResponses[keyof GlobalConfigUpdateResponses]
 
+export type GlobalConfigForgetData = {
+  body?: {
+    permission: {
+      [key: string]: PermissionObjectConfig
+    }
+  }
+  path?: never
+  query?: never
+  url: "/global/config/forget"
+}
+
+export type GlobalConfigForgetErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ConfigLocked | ForbiddenError
+   */
+  403: ConfigLocked | ForbiddenError
+}
+
+export type GlobalConfigForgetError = GlobalConfigForgetErrors[keyof GlobalConfigForgetErrors]
+
+export type GlobalConfigForgetResponses = {
+  /**
+   * Whether the global config changed
+   */
+  200: boolean
+}
+
+export type GlobalConfigForgetResponse = GlobalConfigForgetResponses[keyof GlobalConfigForgetResponses]
+
 export type GlobalDisposeData = {
   body?: never
   path?: never

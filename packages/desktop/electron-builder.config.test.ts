@@ -63,6 +63,7 @@ for (const channel of channels) {
       enableEmbeddedAsarIntegrityValidation: true,
       onlyLoadAppFromAsar: true,
       grantFileProtocolExtraPrivileges: false,
+      enableCookieEncryption: true,
     })
   })
 }
@@ -119,6 +120,7 @@ test("allows only an explicit unsigned production package to skip platform verif
   expect(config.electronFuses?.resetAdHocDarwinSignature).toBe(true)
   expect(config.electronFuses?.onlyLoadAppFromAsar).toBe(true)
   expect(config.electronFuses?.enableEmbeddedAsarIntegrityValidation).toBe(true)
+  expect(config.electronFuses?.enableCookieEncryption).toBe(true)
   expect(config.win?.signExecutable).toBe(false)
   expect(config.win?.verifyUpdateCodeSignature).toBe(false)
   expect(config.win?.signtoolOptions).toBeUndefined()

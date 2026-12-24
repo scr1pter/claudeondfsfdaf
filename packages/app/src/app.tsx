@@ -456,6 +456,7 @@ declare global {
       vectorLocal?: {
         status: () => Promise<import("@/utils/desktop-local").DesktopLocal>
       }
+      importSignins?: import("@/features/browser-agent/import-signins").ImportSigninsAPI
       voice?: {
         speak: (text: string) => Promise<{
           status: "spoken" | "unavailable" | "stopped" | "failed"
