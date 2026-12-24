@@ -279,6 +279,18 @@ test("the network log filters, shows a request's sizes, and says Clear erases bo
   await expect(root(page).getByText("Model calls: none yet")).toBeVisible()
 })
 
+test("a log erased in another window leaves the keyboard in the dialog", async ({ page }) => {
+  await open(page)
+  await root(page).getByRole("button", { name: "Open", exact: true }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await log.getByRole("button", { name: "Web reads" }).focus()
+  await page.evaluate((url) => fetch(url, { method: "DELETE" }), "http://127.0.0.1:4096/local/egress")
+  await expect(log.getByText("Nothing yet.")).toBeVisible({ timeout: 12_000 })
+  await expect.poll(() => log.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+  await page.keyboard.press("Tab")
+  await expect.poll(() => log.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+})
+
 test("in a narrow window the log's columns line up", async ({ page }) => {
   await open(page)
   await root(page).getByRole("button", { name: "Open", exact: true }).click()
