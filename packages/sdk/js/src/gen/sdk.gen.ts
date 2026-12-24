@@ -237,6 +237,9 @@ import type {
   FormatterStatusData,
   FormatterStatusErrors,
   FormatterStatusResponses,
+  GlobalConfigForgetData,
+  GlobalConfigForgetErrors,
+  GlobalConfigForgetResponses,
   GlobalConfigGetData,
   GlobalConfigGetErrors,
   GlobalConfigGetResponses,
@@ -2021,6 +2024,22 @@ export class Config extends HeyApiClient {
   public update<ThrowOnError extends boolean = false>(options?: Options<GlobalConfigUpdateData, ThrowOnError>) {
     return (options?.client ?? this.client).patch<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError>({
       url: "/global/config",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
+   * Take back permission rules
+   *
+   * Take permission rules out of the global Vector configuration again, such as the ones an import of sign-ins added. A rule that says something else by now stays.
+   */
+  public forget<ThrowOnError extends boolean = false>(options?: Options<GlobalConfigForgetData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<GlobalConfigForgetResponses, GlobalConfigForgetErrors, ThrowOnError>({
+      url: "/global/config/forget",
       ...options,
       headers: {
         "Content-Type": "application/json",

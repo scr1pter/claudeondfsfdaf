@@ -2,6 +2,7 @@ import { ComputerPrivacy } from "@vectordevai/server/computer-privacy"
 import { Config } from "@/config/config"
 import { GlobalBus, type GlobalEvent as GlobalBusEvent } from "@/bus/global"
 import { EffectBridge } from "@/effect/bridge"
+import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { EventV2 } from "@vectordevai/core/event"
 import { SiteRules } from "@vectordevai/core/permission/site-rules"
@@ -19,7 +20,7 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import * as Sse from "effect/unstable/encoding/Sse"
 import { RootHttpApi } from "../api"
 import { type Principal, RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
-import { GlobalUpgradeInput } from "../groups/global"
+import { GlobalForgetInput, GlobalUpgradeInput } from "../groups/global"
 import { configLocked } from "./config"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "@vectordevai/server/request-owner"
@@ -187,26 +188,41 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       return global
     })
 
+    // A choice about a site in Vector's browser holds from now on, also in a run that is already going: importing a
+    // sign-in sets its site to ask, and nothing said before the import may answer for it.
+    const settle = Effect.fnUntraced(function* (chosen: ConfigV1.Info) {
+      if (Option.isNone(permissions)) return
+      const named = siteRules(chosen)
+      const rules = yield* config.readGlobal().pipe(
+        Effect.map(siteRules),
+        Effect.catchCause(() => Effect.succeed(named)),
+      )
+      yield* permissions.value.settle(rules, named)
+    })
+
     // The global config as GET returns it after the save: every global file merged, not only the one the update
     // wrote, so a client can keep the response as its copy (the app's Settings switches do).
     const configUpdate = Effect.fn("GlobalHttpApi.configUpdate")(function* (ctx) {
       const locked = Config.lockedIn(ctx.payload, "global")
       if (locked.length > 0) return yield* configLocked(locked)
       const result = yield* config.updateGlobal(ctx.payload)
-      // A choice about a site in Vector's browser holds from now on, also in a run that is already going: importing a
-      // sign-in sets its site to ask, and nothing said before the import may answer for it.
-      if (Option.isSome(permissions)) {
-        const named = siteRules(ctx.payload)
-        const rules = yield* config.readGlobal().pipe(
-          Effect.map(siteRules),
-          Effect.catchCause(() => Effect.succeed(named)),
-        )
-        yield* permissions.value.settle(rules, named)
-      }
+      yield* settle(ctx.payload)
       if (result.changed) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
       // An update that wrote nothing keeps the cached config, which may predate an edit made outside Vector.
       if (!result.changed) yield* config.invalidate()
       return yield* configGet()
+    })
+
+    const configForget = Effect.fn("GlobalHttpApi.configForget")(function* (ctx: {
+      payload: typeof GlobalForgetInput.Type
+    }) {
+      const locked = Config.lockedIn(ctx.payload, "global")
+      if (locked.length > 0) return yield* configLocked(locked)
+      const result = yield* config.updateGlobal({}, ctx.payload.permission)
+      if (!result.changed) return false
+      yield* settle({})
+      bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
+      return true
     })
 
     const dispose = Effect.fn("GlobalHttpApi.dispose")(function* () {
@@ -280,6 +296,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handleRaw("event", event)
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)
+      .handle("configForget", configForget)
       .handle("dispose", dispose)
       .handleRaw("upgrade", upgradeRaw)
   }),

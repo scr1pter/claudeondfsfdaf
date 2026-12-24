@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { siteAddresses } from "../../../../app/src/features/browser-agent/import-signins"
-import { allAsk, askPatch, setToAsk } from "./ask"
+import { allowedBy, askAdded, askPatch, setToAsk, split, takeBack } from "./ask"
 
 type Config = Record<string, unknown>
 const isRecord = (value: unknown): value is Config => !!value && typeof value === "object" && !Array.isArray(value)
@@ -20,7 +20,7 @@ const after = (permission: Config, sites: string[], rest: Config = {}) => {
   const config = merged({ permission }, { permission: askPatch(permission, sites) })
   return {
     permission: config.permission as Record<string, Record<string, string>>,
-    asks: allAsk({ ...config, ...rest }, sites),
+    asks: allowedBy({ ...config, ...rest }, sites) === undefined,
   }
 }
 
@@ -98,8 +98,12 @@ describe("setting a site to ask", () => {
 
   test("an agent with looser rules of its own is noticed", () => {
     const agent = { helper: { permission: { browser_interact: "allow" } } }
-    expect(after({}, ["github.com"], { agent }).asks).toBe(false)
-    expect(after({}, ["github.com"], { mode: agent }).asks).toBe(false)
+    expect(allowedBy({ permission: askPatch({}, ["github.com"]), agent }, ["github.com"])).toBe(
+      "agent.helper.permission",
+    )
+    expect(allowedBy({ permission: askPatch({}, ["github.com"]), mode: agent }, ["github.com"])).toBe(
+      "mode.helper.permission",
+    )
     expect(after({}, ["github.com"], { agent: { helper: { permission: { browser_interact: "deny" } } } }).asks).toBe(
       true,
     )
@@ -120,7 +124,7 @@ test("rules that reach a site from outside its own name still count", () => {
   for (const pattern of ["https://*hub.com", "https://*.com", "*://*", "https://github.???", "https://docs.git*"]) {
     const rules = Object.fromEntries(siteAddresses("github.com").map((address) => [address, "ask"]))
     const permission = { browser_external: { "*": "ask", ...rules, [pattern]: "allow" } }
-    expect(allAsk({ permission }, ["github.com"])).toBe(false)
+    expect(allowedBy({ permission }, ["github.com"])).toBe("permission")
   }
   const denied = after({ browser_external: { "*": "allow", "https://*.com": "deny" } }, ["github.com"])
   expect(denied.permission.browser_external!["https://github.com"]).toBe("deny")
@@ -221,12 +225,17 @@ describe("what the person refused for a part of the site", () => {
 })
 
 describe("through the engine", () => {
-  const state: { config: Config; takes: boolean; asked: (string | null)[] } = { config: {}, takes: true, asked: [] }
+  const state = { config: {} as Config, takes: true, asked: [] as string[], forgotten: undefined as unknown }
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
-      state.asked.push(`${request.method} ${new URL(request.url).pathname} ${request.headers.get("authorization")}`)
+      const route = new URL(request.url).pathname
+      state.asked.push(`${request.method} ${route} ${request.headers.get("authorization")}`)
+      if (route === "/global/config/forget") {
+        state.forgotten = ((await request.json()) as Config).permission
+        return Response.json(true)
+      }
       if (request.method === "PATCH") {
         if (!state.takes) return Response.json({ message: "locked" }, { status: 403 })
         state.config = merged(state.config, (await request.json()) as Config)
@@ -239,15 +248,69 @@ describe("through the engine", () => {
 
   test("reads the rules, changes them and looks again", async () => {
     state.config = { permission: "allow" }
-    expect(await setToAsk(engine(), ["github.com"])).toBe(true)
+    const asks = Object.fromEntries(siteAddresses("github.com").map((address) => [address, "ask"]))
+    // Not the list's own start, which stands for other sites.
+    const added = { browser_external: asks, browser_interact: asks }
+    expect(await setToAsk(engine(), ["github.com"])).toEqual({ added, allowedBy: undefined } as never)
     const signed = `Basic ${btoa("vector:made-up")}`
     expect(state.asked).toEqual(["PATCH", "PATCH", "GET"].map((method) => `${method} /global/config ${signed}`))
   })
 
   test("says so when a rule stays loose, and stops when the change is refused", async () => {
     state.config = { agent: { helper: { permission: "allow" } } }
-    expect(await setToAsk(engine(), ["github.com"])).toBe(false)
+    expect(await setToAsk(engine(), ["github.com"])).toMatchObject({ allowedBy: "agent.helper.permission" })
     state.takes = false
     expect(setToAsk(engine(), ["github.com"])).rejects.toThrow("did not take")
+  })
+
+  test("gives back what was added, by site", async () => {
+    const { own, others } = split(askAdded({}, ["github.com", "other.test"]), ["github.com"])
+    expect(own).toEqual(askAdded({}, ["github.com"]))
+    expect(others).toEqual(askAdded({}, ["other.test"]))
+    await takeBack(engine(), own)
+    expect(state.asked.at(-1)).toStartWith("POST /global/config/forget Basic ")
+    expect(state.forgotten).toEqual(own)
+  })
+})
+
+describe("what an import added", () => {
+  const github = siteAddresses("github.com")
+
+  test("is only what was not there, and what asks", () => {
+    const rules = { "*": "allow", "https://github.com": "allow", "https://gist.github.com": "deny" }
+    const added = askAdded({ browser_external: rules, "browser_*": { "https://*.github.com": "ask" } }, ["github.com"])
+    // The one the person had stays, though it asks now, and so does the refusal written again behind it.
+    expect(Object.keys(added.browser_external)).toEqual(github.filter((pattern) => pattern !== "https://github.com"))
+    // What the new list took over from the rule for the whole browser is not the import's either.
+    expect(added.browser_interact).not.toHaveProperty(["https://*.github.com"])
+    expect(added.browser_interact).not.toHaveProperty(["*"])
+  })
+
+  test("is nothing the second time", () => {
+    const { permission } = after({ browser_external: { "*": "allow" } }, ["github.com"])
+    expect(askAdded(permission, ["github.com"])).toEqual({ browser_external: {}, browser_interact: {} })
+  })
+
+  test("taken back, every address is treated as before, or more strictly", () => {
+    const says = (rules: Record<string, string>, address: string) =>
+      Object.entries(rules).findLast(([pattern]) => Wildcard.match(address, pattern))?.[1] ?? "ask"
+    const strictness = ["allow", "ask", "deny"]
+    for (const [pattern, action] of [
+      ["https://*.github.com", "allow"],
+      ["https://*", "deny"],
+      ["*gist*", "deny"],
+      ["https://github.com", "ask"],
+    ] as const) {
+      const before = { "*": "allow", [pattern]: action }
+      const { permission } = after({ browser_external: before }, ["github.com"])
+      const added = askAdded({ browser_external: before }, ["github.com"]).browser_external
+      const left = Object.fromEntries(
+        Object.entries(permission.browser_external!).filter(([key, value]) => added[key] !== value),
+      )
+      for (const address of ["https://github.com", "https://gist.github.com", "http://github.com:81", "https://a.test"])
+        expect(strictness.indexOf(says(left, address))).toBeGreaterThanOrEqual(
+          strictness.indexOf(says(before, address)),
+        )
+    }
   })
 })

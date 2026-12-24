@@ -6,8 +6,9 @@ import path from "path"
 import { afterEach, describe, expect, test } from "bun:test"
 import { Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpRouter, HttpServer, HttpServerRequest } from "effect/unstable/http"
-import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/unstable/httpapi"
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { ServerAuth } from "../../src/server/auth"
+import { PublicApi } from "../../src/server/routes/instance/httpapi/public"
 import { Authorization, authorizationLayer } from "../../src/server/routes/instance/httpapi/middleware/authorization"
 import { allowsSession, allowsWorkspace, RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { EventPaths } from "../../src/server/routes/instance/httpapi/groups/event"
@@ -1716,15 +1717,34 @@ test("a guest's global config leaves out the owner's Vector Local block", async 
     // Nor the sites the owner decided on in Vector's browser: an imported sign-in is one of them.
     expect((await read(owner)).permission).toEqual(permission)
     expect(forGuest.permission).toEqual({ edit: "ask", "browser_*": {}, browser_sensitive: {}, "browser*": {} })
-    for (const route of ["/global/config", "/config", "/agent", "/api/agent"]) {
-      const text = async (headers: Record<string, string>) => {
-        const response = await call(route, { headers: { ...headers, "x-vector-workspace": "wrk_allowed" } })
-        expect([route, response.status]).toEqual([route, 200])
-        return response.text()
-      }
-      expect([route, (await text(owner)).includes("imported.test")]).toEqual([route, true])
-      expect([route, (await text(guest)).includes("imported.test")]).toEqual([route, false])
+    // The config says them once, and the lists of agents, each with all of them, do not say them again.
+    const text = async (route: string, headers: Record<string, string>) => {
+      const response = await call(route, { headers: { ...headers, "x-vector-workspace": "wrk_allowed" } })
+      expect([route, response.status]).toEqual([route, 200])
+      return response.text()
     }
+    for (const [route, said] of Object.entries({
+      "/global/config": true,
+      "/config": true,
+      "/agent": false,
+      "/api/agent": false,
+    }))
+      expect([route, (await text(route, owner)).includes("imported.test")]).toEqual([route, said])
+    // No route a guest can read says their names. Not asked: streams, which never end, and routes for one named thing.
+    const routes = Object.entries(OpenApi.fromApi(PublicApi).paths).flatMap(([route, methods]) =>
+      methods.get && !route.includes("{") && !route.endsWith("/event") ? [route] : [],
+    )
+    expect(routes.length).toBeGreaterThan(50)
+    const answers = await Promise.all(
+      routes.map(async (route) => {
+        const response = await call(route, { headers: { ...guest, "x-vector-workspace": "wrk_allowed" } })
+        return { route, status: response.status, names: (await response.text()).includes("imported.test") }
+      }),
+    )
+    expect(answers.filter((answer) => answer.names)).toEqual([])
+    expect(answers.filter((answer) => answer.status === 200).map((answer) => answer.route)).toEqual(
+      expect.arrayContaining(["/global/config", "/config", "/agent", "/api/agent"]),
+    )
   } finally {
     Flag.VECTOR_WORKSPACE_ID = previousWorkspaceID
     const restore = () =>

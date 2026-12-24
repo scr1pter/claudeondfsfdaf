@@ -34,8 +34,10 @@ export type SigninImportDeps = {
   remembers: () => boolean
   /** Whether Vector's browser seals the cookies it saves. Without that, nothing is imported. */
   sealed: () => Promise<boolean>
-  /** Sets the sites to ask before the agent uses them. False when that did not take. */
-  ask: (sites: readonly string[]) => Promise<boolean>
+  /** Sets the sites to ask before the agent uses them. Gives the setting that allows one all the same, if any. */
+  ask: (sites: readonly string[]) => Promise<string | undefined>
+  /** Takes back the rules `ask` added for these sites. */
+  unask: (sites: readonly string[]) => Promise<void>
   /** Takes back what the agent was allowed for these sites in pages that are open now. */
   unapprove: (sites: readonly string[]) => void
   /** Loads the open pages of these sites again: one could write its old sign-in back. */
@@ -62,6 +64,7 @@ export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAP
       (error: unknown) => ({
         ok: false as const,
         reason: error instanceof ImportProblem ? error.reason : ("failed" as ImportSigninsProblem),
+        ...(error instanceof ImportProblem && error.setting ? { setting: error.setting } : {}),
       }),
     )
     state.queue = turn
@@ -85,11 +88,24 @@ export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAP
     return still
   }
 
+  // Without its sign-in, a site needs no rule of the import's. One that stays only goes on asking.
+  const unask = async (sites: readonly string[]) => {
+    const record = deps.record.read()
+    const gone = sites.filter((site) => !record.includes(site))
+    if (gone.length > 0) await deps.unask(gone).catch(() => undefined)
+  }
+
   // Sets the sites to ask, then writes their cookies. Returns the ones Vector's browser took.
   const write = async (ready: { site: string; cookies: Opened[] }[], cleared: number) => {
     if (ready.length === 0) return new Set<string>()
     const names = ready.map((item) => item.site)
-    if (!(await deps.ask(names).catch(() => false))) throw new ImportProblem("rules")
+    return writeAsking(names, ready, cleared).finally(() => unask(names))
+  }
+  const writeAsking = async (names: string[], ready: { site: string; cookies: Opened[] }[], cleared: number) => {
+    const setting = await deps.ask(names).catch(() => {
+      throw new ImportProblem("rules")
+    })
+    if (setting !== undefined) throw new ImportProblem("rules", setting)
     const before = await imported()
     if (deps.cleared() !== cleared) throw new ImportProblem("cleared")
     deps.unapprove(names)
@@ -151,6 +167,7 @@ export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAP
         const kept = await held(deps.jar())
         const left = sites.filter((site) => kept.has(site))
         deps.record.write(left)
+        await unask(sites)
         if (left.length > 0) throw new ImportProblem("failed")
         return { removed: sites.length }
       }),

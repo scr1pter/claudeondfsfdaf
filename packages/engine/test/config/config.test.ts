@@ -667,6 +667,77 @@ it.effect("adds many rules to a jsonc config at once, in order, and keeps the co
   ),
 )
 
+it.effect("takes rules out of the config again, each only while it still says what was added", () =>
+  withGlobalConfig({ config: {}, name: "vector.jsonc" }, ({ dir }) =>
+    Effect.gen(function* () {
+      const file = path.join(dir, "vector.jsonc")
+      const write = (text: string) => FSUtil.use.writeFileString(file, text)
+      const read = FSUtil.use.readFileString(file)
+      const added = { "https://a.test": "ask", "https://b.test": "ask", "https://c.test": "deny" } as const
+      const forget = (rules: Record<string, "ask" | "allow" | "deny">) =>
+        Config.use.updateGlobal({}, { browser_external: rules, browser_interact: rules })
+      yield* write(`{
+  "$schema": "https://vectordev.ai/config.json",
+  "permission": {
+    "browser_external": {
+      "https://a.test": "ask", // About a.
+      "*": "allow",
+      "https://b.test": "allow", // By hand since.
+      "https://c.test": "deny"
+    },
+    "browser_interact": { "https://a.test": "ask", "*": "ask", "https://b.test": "ask", "https://c.test": "deny" }
+  }
+}
+`)
+      expect((yield* forget(added)).changed).toBe(true)
+      expect(yield* read).toBe(`{
+  "$schema": "https://vectordev.ai/config.json",
+  "permission": {
+    "browser_external": {
+      // About a.
+      "*": "allow",
+      "https://b.test": "allow" // By hand since.
+    },
+    "browser_interact": { "*": "ask" }
+  }
+}
+`)
+      expect((yield* forget(added)).changed).toBe(false)
+
+      // Many of them, all of a list, and a list that is one word.
+      yield* write(
+        `{ "$schema": "https://vectordev.ai/config.json", "permission": { "browser_external": { "https://a.test": "ask", "https://b.test": "ask" } } }`,
+      )
+      yield* forget(added)
+      expect(ConfigParse.jsonc(yield* read, file)).toHaveProperty("permission", { browser_external: {} })
+      yield* write(`{ "$schema": "https://vectordev.ai/config.json", "permission": { "browser_external": "ask" } }`)
+      expect((yield* forget(added)).changed).toBe(false)
+      const many = Object.fromEntries(Array.from({ length: 6_000 }, (_, at) => [`https://s${at}.test`, "ask" as const]))
+      yield* Config.use.updateGlobal({ permission: { browser_external: { "*": "ask", ...many } } })
+      const began = Date.now()
+      yield* forget(many)
+      expect(Date.now() - began).toBeLessThan(2_000)
+      expect(ConfigParse.jsonc(yield* read, file)).toHaveProperty("permission", { browser_external: { "*": "ask" } })
+    }),
+  ),
+)
+
+it.effect("takes rules out of a plain json config again", () =>
+  withGlobalConfig(
+    {
+      config: { permission: { browser_external: { "*": "ask", "https://a.test": "ask", "https://b.test": "deny" } } },
+      name: "vector.json",
+    },
+    ({ dir }) =>
+      Effect.gen(function* () {
+        const rules = { "https://a.test": "ask", "https://b.test": "ask" } as const
+        expect((yield* Config.use.updateGlobal({}, { browser_external: rules })).changed).toBe(true)
+        const text = yield* FSUtil.use.readFileString(path.join(dir, "vector.json"))
+        expect(JSON.parse(text).permission).toEqual({ browser_external: { "*": "ask", "https://b.test": "deny" } })
+      }),
+  ),
+)
+
 it.instance(
   "loads formatter boolean config",
   Effect.gen(function* () {

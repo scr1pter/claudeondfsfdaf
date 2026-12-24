@@ -163,6 +163,21 @@ describe("permission approvals HttpApi", () => {
       yield* save({ browser_external: { "https://imported.test": "allow" } })
       expect(yield* open(first, "https://imported.test/")).toEqual(Exit.succeed(undefined))
 
+      // An import's rules taken back leave the run's own rules to decide, and one that was changed since stays.
+      const forget = (rules: Record<string, string>) =>
+        requestIn(folders[0]!.path)("/global/config/forget", {
+          method: "POST",
+          body: JSON.stringify({ permission: { browser_external: rules } }),
+        })
+      expect(yield* forget({ "https://imported.test": "ask", "https://*.imported.test": "ask" })).toMatchObject({
+        status: 200,
+        body: true,
+      })
+      expect(yield* open(second, "https://news.imported.test/")).toEqual(Exit.succeed(undefined))
+      const kept = yield* requestIn(folders[0]!.path)("/global/config")
+      expect(kept.body.permission.browser_external).toEqual({ "*": "allow", "https://imported.test": "allow" })
+      expect(yield* forget({ "https://imported.test": "ask" })).toMatchObject({ status: 200, body: false })
+
       // The file's order decides, not the change's: a refusal further down goes on holding.
       yield* save({ browser_external: { "*https://imported.test": "deny" } })
       yield* save({ browser_external: { "https://imported.test": "allow" } })

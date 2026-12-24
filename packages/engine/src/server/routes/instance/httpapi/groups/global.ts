@@ -6,6 +6,7 @@ import "@vectordevai/core/account"
 import "@/server/event"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
+import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { ConfigLockedError, ConfigWithLocks } from "./config"
 import { described } from "./metadata"
 
@@ -63,10 +64,15 @@ const GlobalUpgradeResult = Schema.Union([
   }),
 ])
 
+export const GlobalForgetInput = Schema.Struct({
+  permission: Schema.Record(Schema.String, ConfigPermissionV1.Object),
+})
+
 export const GlobalPaths = {
   health: "/global/health",
   event: "/global/event",
   config: "/global/config",
+  forget: "/global/config/forget",
   dispose: "/global/dispose",
   upgrade: "/global/upgrade",
 } as const
@@ -111,6 +117,18 @@ export const GlobalApi = HttpApi.make("global").add(
           summary: "Update global configuration",
           description:
             "Update global Vector configuration settings and preferences. Under a company lock, a change to a key the company keeps fails with ConfigLocked; the parts of Vector Local the company leaves to you still change.",
+        }),
+      ),
+      HttpApiEndpoint.post("configForget", GlobalPaths.forget, {
+        payload: GlobalForgetInput,
+        success: described(Schema.Boolean, "Whether the global config changed"),
+        error: [HttpApiError.BadRequest, ConfigLockedError],
+      }).annotateMerge(
+        OpenApi.annotations({
+          identifier: "global.config.forget",
+          summary: "Take back permission rules",
+          description:
+            "Take permission rules out of the global Vector configuration again, such as the ones an import of sign-ins added. A rule that says something else by now stays.",
         }),
       ),
       HttpApiEndpoint.post("dispose", GlobalPaths.dispose, {

@@ -19,6 +19,9 @@ export const importSignins = {
   "vxs.browser.import.keychain":
     "macOS may ask for your Mac password so its own tool “security” can open “Chrome Safe Storage”. Vector never sees that password. Choose Allow, not Always Allow, or other programs could open it too.",
   "vxs.browser.import.run": "Import",
+  "vxs.browser.import.run.anyway": "Import anyway",
+  "vxs.browser.import.stops": "{{count}} background commands are running. This stops them.",
+  "vxs.browser.import.stops.one": "1 background command is running. This stops it.",
   "vxs.browser.import.cancel": "Cancel",
   "vxs.browser.import.running": "Importing",
   "vxs.browser.import.running.text":
@@ -54,6 +57,8 @@ export const importSignins = {
     "This build of Vector does not encrypt the cookies of its browser, so it takes none from Chrome.",
   "vxs.browser.import.stopped.rules":
     "Vector could not set these sites to Ask, so it imported nothing. A rule of yours or your organization's may allow them. Check Sites on this page, or pick fewer sites.",
+  "vxs.browser.import.stopped.setting":
+    "Vector could not set these sites to Ask, so it imported nothing. “{{setting}}” in your settings file allows them. Change it there, or pick fewer sites.",
   "vxs.browser.import.stopped.cleared": "The browsing data was cleared during the import, so Vector imported nothing.",
   "vxs.browser.import.stopped.busy": "Another import is still running.",
   "vxs.browser.import.unfinished": "The import did not finish",
@@ -64,9 +69,10 @@ export const importSignins = {
   "vxs.browser.import.remove": "Remove imported sign-ins",
   "vxs.browser.import.remove.confirm": "Confirm remove imported sign-ins",
   "vxs.browser.import.remove.text":
-    "Vector's browser is signed out of these sites, and their open pages load again. Chrome stays signed in.",
+    "Vector's browser is signed out of these sites, and their open pages load again. Sites the import set to Ask follow “New sites” again. Chrome stays signed in.",
   "vxs.browser.import.remove.yes": "Remove",
   "vxs.browser.import.remove.no": "Cancel",
+  "vxs.browser.import.remove.anyway": "Remove anyway",
   "vxs.browser.import.remove.done": "Imported sign-ins removed",
   "vxs.browser.import.remove.failed": "Could not remove every imported sign-in",
 }

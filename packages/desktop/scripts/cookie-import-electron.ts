@@ -40,7 +40,7 @@ app
         },
         ask: async (sites) => {
           asked.push(...sites)
-          return true
+          return undefined
         },
       },
     )

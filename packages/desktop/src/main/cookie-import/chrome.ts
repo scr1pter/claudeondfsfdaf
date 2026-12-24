@@ -12,7 +12,11 @@ import { isLocalBrowserUrl } from "../browser-navigation-policy"
 
 /** Why nothing could be read or imported. It holds a word for the window and nothing else. */
 export class ImportProblem extends Error {
-  constructor(readonly reason: ImportSigninsProblem) {
+  constructor(
+    readonly reason: ImportSigninsProblem,
+    /** The name of the setting that stands in the way, where one does. */
+    readonly setting?: string,
+  ) {
     super(`Import stopped: ${reason}`)
   }
 }

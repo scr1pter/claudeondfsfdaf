@@ -11,11 +11,12 @@ export type ImportSigninsAPI = {
   listSites: (profile: string) => Promise<ImportSigninsReply<{ sites: ChromeSite[] }>>
   /** Only from a click or a key press. macOS asks for "Chrome Safe Storage" while it runs. */
   importSites: (input: { profile: string; sites: string[] }) => Promise<ImportSigninsReply<{ sites: ImportedSite[] }>>
-  /** Signs Vector's browser out of every imported site. */
+  /** Signs Vector's browser out of every imported site, and takes back the rules the import set for them. */
   removeImported: () => Promise<ImportSigninsReply<{ removed: number }>>
 }
 
-export type ImportSigninsReply<T> = ({ ok: true } & T) | { ok: false; reason: ImportSigninsProblem }
+/** `setting` comes with "rules" where a setting of the person's own is in the way, such as agent.build.permission. */
+export type ImportSigninsReply<T> = ({ ok: true } & T) | { ok: false; reason: ImportSigninsProblem; setting?: string }
 
 export type ChromeProfile = { id: string; name: string }
 

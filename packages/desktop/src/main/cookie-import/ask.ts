@@ -14,59 +14,102 @@ type Rules = Record<string, unknown>
  * those that stand already too: the engine takes back earlier answers for what the change names.
  */
 export function askPatch(permissions: Rules, sites: readonly string[]) {
+  return changes(permissions, sites, (choices) => choices)
+}
+
+/**
+ * The rules of that change that were not there, which Remove takes back. Only those that ask: a refusal stays, and so
+ * does what a new list starts with.
+ */
+export function askAdded(permissions: Rules, sites: readonly string[]) {
+  return changes(permissions, sites, (choices, before) =>
+    choices.filter(([pattern, action]) => action === "ask" && !before.has(pattern)),
+  )
+}
+export type Added = ReturnType<typeof askAdded>
+
+function changes(
+  permissions: Rules,
+  sites: readonly string[],
+  pick: (choices: SiteRules.Choice[], before: ReadonlySet<string>) => SiteRules.Choice[],
+) {
   return Object.fromEntries(
     PERMISSIONS.map((permission) => {
       const { rules, start } = SiteRules.begin(permissions, permission)
-      return [
-        permission,
-        Object.fromEntries([
-          ...start,
-          ...SiteRules.ask(
-            rules,
-            sites.map((site) => ({ site, parts: siteAddresses(site) })),
-          ),
-        ]),
-      ]
+      const asks = SiteRules.ask(
+        rules,
+        sites.map((site) => ({ site, parts: siteAddresses(site) })),
+      )
+      return [permission, Object.fromEntries(pick([...start, ...asks], rules.own))]
     }),
   ) as Record<(typeof PERMISSIONS)[number], Record<string, SiteRules.Action>>
 }
 
-/** Whether every address of these sites asks or is refused, for the agent and for each agent with rules of its own. */
-export function allAsk(config: { permission?: unknown; agent?: unknown; mode?: unknown }, sites: readonly string[]) {
-  const agents = [...Object.values(record(config.agent)), ...Object.values(record(config.mode))]
-  return [[], ...agents.map((agent) => [record(agent).permission])].every((own) =>
-    PERMISSIONS.every((permission) => {
-      const rules = SiteRules.read([config.permission, ...own].map(rulesOf), permission)
-      return sites.every((site) => !SiteRules.allows(rules, site, siteAddresses(site)))
-    }),
+/**
+ * The setting that allows an address of these sites, for the agent or for one with rules of its own. Undefined when
+ * every address asks or is refused.
+ */
+export function allowedBy(config: { permission?: unknown; agent?: unknown; mode?: unknown }, sites: readonly string[]) {
+  const agents = (["agent", "mode"] as const).flatMap((kind) =>
+    Object.entries(record(config[kind])).map(([name, agent]) => ({
+      setting: `${kind}.${name}.permission`,
+      own: [record(agent).permission],
+    })),
   )
+  return [{ setting: "permission", own: [] }, ...agents].find((item) =>
+    PERMISSIONS.some((permission) => {
+      const rules = SiteRules.read([config.permission, ...item.own].map(rulesOf), permission)
+      return sites.some((site) => SiteRules.allows(rules, site, siteAddresses(site)))
+    }),
+  )?.setting
 }
 
-/** Sets the sites to ask in the local engine. False when they would not all ask afterwards. */
+/** Sets the sites to ask in the local engine, and says which rules it added and what still allows a site. */
 export async function setToAsk(engine: ServerReadyData, sites: readonly string[]) {
-  const call = async (init?: RequestInit) => {
-    const response = await fetch(new URL("/global/config", engine.url), {
-      ...init,
-      headers: {
-        "content-type": "application/json",
-        ...(engine.password
-          ? {
-              authorization: `Basic ${Buffer.from(`${engine.username ?? "vector"}:${engine.password}`).toString("base64")}`,
-            }
-          : {}),
-      },
-      signal: AbortSignal.timeout(20_000),
-    })
-    // A company lock on these rules answers with an error: the import then stops.
-    if (!response.ok) throw new Error(`The engine did not take the browser rules (${response.status}).`)
-    return record(await response.json())
-  }
-  const change = (patch: object) => call({ method: "PATCH", body: JSON.stringify(patch) })
+  const change = (patch: object) => call(engine, "/global/config", { method: "PATCH", body: JSON.stringify(patch) })
   // The engine keeps the rules it read earlier. An empty change makes it read its file again, where someone may have
   // blocked a site by hand since.
-  const permission = askPatch(rulesOf((await change({})).permission), sites)
-  await change({ permission })
-  return allAsk(await call(), sites)
+  const before = rulesOf(record(await change({})).permission)
+  await change({ permission: askPatch(before, sites) })
+  return { added: askAdded(before, sites), allowedBy: allowedBy(record(await call(engine, "/global/config")), sites) }
+}
+
+/** Takes rules out of the local engine's config again. One that says something else by now stays. */
+export const takeBack = (engine: ServerReadyData, permission: Added) =>
+  call(engine, "/global/config/forget", { method: "POST", body: JSON.stringify({ permission }) })
+
+async function call(engine: ServerReadyData, route: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(new URL(route, engine.url), {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      ...(engine.password
+        ? {
+            authorization: `Basic ${Buffer.from(`${engine.username ?? "vector"}:${engine.password}`).toString("base64")}`,
+          }
+        : {}),
+    },
+    signal: AbortSignal.timeout(20_000),
+  })
+  // A company lock on these rules answers with an error: the import then stops.
+  if (!response.ok) throw new Error(`The engine did not take the browser rules (${response.status}).`)
+  return response.json()
+}
+
+/** Rules in two parts: those for addresses of these sites, and the others. */
+export function split(rules: Added, sites: readonly string[]) {
+  const part = (own: boolean) =>
+    Object.fromEntries(
+      PERMISSIONS.map((permission) => [
+        permission,
+        Object.fromEntries(
+          Object.entries(record(rules[permission])).filter(
+            ([pattern]) => sites.some((site) => SiteRules.within(site, pattern)) === own,
+          ),
+        ),
+      ]),
+    ) as Added
+  return { own: part(true), others: part(false) }
 }
 
 const rulesOf = (value: unknown): Rules => (typeof value === "string" ? { "*": value } : record(value))

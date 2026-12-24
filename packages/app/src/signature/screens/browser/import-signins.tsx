@@ -7,6 +7,7 @@ import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
 import { createStore } from "solid-js/store"
+import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import {
   importSigninsApi,
   type ChromeProfile,
@@ -17,6 +18,7 @@ import {
 } from "@/features/browser-agent/import-signins"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsNote, SettingsRow, SettingsSelect } from "../../settings/parts"
+import { useStopWorkQuestion } from "../../settings/pages/stop-work"
 import { settingsRest } from "../../settings/search-index"
 import { lastSession, wantSite } from "./sign-in"
 
@@ -36,6 +38,8 @@ const nothing = {
   search: "",
   results: [] as ImportedSite[],
   problem: undefined as ImportSigninsProblem | undefined,
+  /** The setting that stood in the way, by its name in the settings file. */
+  setting: undefined as string | undefined,
 }
 // One for the window, not the page: an import goes on while Settings is left, and its result is there on the way back.
 const [store, setStore] = createStore({ ...nothing })
@@ -51,6 +55,24 @@ export function ImportSignins() {
   const ctx = useFrameContext()
   const api = importSigninsApi()
   const [asking, setAsking] = createSignal(false)
+  const work = useRunningWork()
+  const question = useStopWorkQuestion()
+  // The rules for the sites are saved in the engine's config. That stops background commands, so it asks first. Turns go
+  // on, and the rules hold in them at once (Permission.settle).
+  const confirm = (title: string, confirm: string, apply: () => void) =>
+    void work.currentWork().then((current) => {
+      const commands = current.commands ?? 0
+      if (commands === 0) return apply()
+      question.ask({
+        title,
+        work: current,
+        description: ctx.t(commands === 1 ? "vxs.browser.import.stops.one" : "vxs.browser.import.stops", {
+          count: commands,
+        }),
+        confirm,
+        onConfirm: apply,
+      })
+    })
   let button: HTMLButtonElement | undefined
   let removeButton: HTMLButtonElement | undefined
   onMount(() => {
@@ -69,7 +91,6 @@ export function ImportSignins() {
           count: imported().length - 3,
         })
   const remove = async () => {
-    setAsking(false)
     const reply = await api!.removeImported()
     await refreshImported()
     button?.focus()
@@ -117,7 +138,18 @@ export function ImportSignins() {
                 label={ctx.t("vxs.browser.import.remove.confirm")}
                 actions={
                   <>
-                    <VxsButton kind="danger" size={24} onClick={() => void remove()}>
+                    <VxsButton
+                      kind="danger"
+                      size={24}
+                      onClick={() => {
+                        setAsking(false)
+                        confirm(
+                          ctx.t("vxs.browser.import.remove"),
+                          ctx.t("vxs.browser.import.remove.anyway"),
+                          () => void remove(),
+                        )
+                      }}
+                    >
                       {ctx.t("vxs.browser.import.remove.yes")}
                     </VxsButton>
                     <VxsButton
@@ -140,6 +172,7 @@ export function ImportSignins() {
           <Show when={store.open}>
             <ImportDialog
               api={api()}
+              confirm={(apply) => confirm(ctx.t("vxs.browser.import"), ctx.t("vxs.browser.import.run.anyway"), apply)}
               onClose={() => {
                 setStore({ open: false })
                 void refreshImported()
@@ -147,6 +180,7 @@ export function ImportSignins() {
               }}
             />
           </Show>
+          {question.dialog()}
         </Show>
       )}
     </Show>
@@ -169,11 +203,16 @@ export function ImportSigninsLink() {
   )
 }
 
-function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
+function ImportDialog(props: {
+  api: ImportSigninsAPI
+  /** Asks first where the import would stop something. */
+  confirm: (apply: () => void) => void
+  onClose: () => void
+}) {
   const ctx = useFrameContext()
   let body: HTMLElement | undefined
 
-  const stop = (problem: ImportSigninsProblem) => setStore({ step: "stopped", problem })
+  const stop = (problem: ImportSigninsProblem, setting?: string) => setStore({ step: "stopped", problem, setting })
   const readSites = async (profile: string) => {
     setStore({ step: "pick", profile, sites: undefined, picked: [], search: "" })
     const reply = await props.api.listSites(profile)
@@ -194,7 +233,7 @@ function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
     const sites = [...store.picked]
     setStore("step", "running")
     const reply = await props.api.importSites({ profile: store.profile, sites })
-    if (!reply.ok) return stop(reply.reason)
+    if (!reply.ok) return stop(reply.reason, reply.setting)
     setStore({ step: "done", results: reply.sites })
   }
   onMount(() => {
@@ -248,6 +287,8 @@ function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
     if (store.step === "running") return ctx.t("vxs.browser.import.running.text")
     if (store.step === "stopped" && store.problem === "failed" && store.picked.length === 0)
       return ctx.t("vxs.browser.import.stopped.early")
+    if (store.step === "stopped" && store.problem === "rules" && store.setting)
+      return ctx.t("vxs.browser.import.stopped.setting", { setting: store.setting })
     if (store.step === "stopped") return ctx.t(`vxs.browser.import.stopped.${store.problem ?? "failed"}`)
     return count() > 0 ? ctx.t("vxs.browser.import.done.text") : undefined
   }
@@ -407,7 +448,11 @@ function ImportDialog(props: { api: ImportSigninsAPI; onClose: () => void }) {
               <VxsButton kind="ghost" onClick={close}>
                 {ctx.t("vxs.browser.import.cancel")}
               </VxsButton>
-              <VxsButton kind="primary" disabled={store.picked.length === 0} onClick={() => void run()}>
+              <VxsButton
+                kind="primary"
+                disabled={store.picked.length === 0}
+                onClick={() => props.confirm(() => void run())}
+              >
                 {ctx.t("vxs.browser.import.run")}
               </VxsButton>
             </Match>

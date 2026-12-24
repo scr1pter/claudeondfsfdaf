@@ -15,7 +15,7 @@ type Desktop = {
   profiles?: { id: string; name: string }[]
   sites?: Record<string, string[]>
   /** What `listProfiles` or `importSites` answers instead. */
-  problem?: { at: "profiles" | "import"; reason: ImportSigninsProblem }
+  problem?: { at: "profiles" | "import"; reason: ImportSigninsProblem; setting?: string }
   /** A profile that cannot be read. */
   unreadable?: string
   results?: ImportedSite[]
@@ -74,7 +74,7 @@ function fakeDesktop(input: Desktop) {
           state.calls.push(["import", request])
           return new Promise((resolve) => {
             state.answer = () => {
-              if (input.problem?.at === "import") return resolve({ ok: false, reason: input.problem.reason })
+              if (input.problem?.at === "import") return resolve({ ok: false, ...input.problem })
               const results = input.results ?? request.sites.map((site) => ({ site, ok: true as const }))
               state.imported = results.filter((item) => item.ok).map((item) => item.site)
               resolve({ ok: true, sites: results })
@@ -92,8 +92,11 @@ function fakeDesktop(input: Desktop) {
   })
 }
 
-async function openSettings(page: Page, desktop: Desktop = {}) {
-  const setup = scenario({ settings: "browser", board: "general" })
+async function openSettings(
+  page: Page,
+  desktop: Desktop = {},
+  setup = scenario({ settings: "browser", board: "general" }),
+) {
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await page.route(/\/global\/config(?:\?|$)/, (route) =>
@@ -274,6 +277,7 @@ test("an import goes on while Settings is left, and says how it went on the way 
   await page.keyboard.press("F9")
   await expect(dialog(page).getByText("If macOS asks to open “Chrome Safe Storage”")).toBeVisible()
   await page.goBack()
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
   await answer(page)
   await page.keyboard.press("F9")
   await expect(dialog(page).getByText("Imported 1 site")).toBeVisible()
@@ -299,6 +303,55 @@ test("a refusal says nothing was imported, and offers to sign in or try again", 
   await button(page, "Try again").click()
   await expect(dialog(page).locator('[data-step="pick"]')).toBeFocused()
   await expect(dialog(page).getByRole("checkbox", { name: "github.com" })).toBeChecked()
+})
+
+test("names the setting that keeps the sites from asking", async ({ page }) => {
+  await openSettings(page, { problem: { at: "import", reason: "rules", setting: "agent.build.permission" } })
+  await openDialog(page)
+  await dialog(page).getByRole("checkbox", { name: "github.com" }).check()
+  await button(page, "Import").click()
+  await answer(page)
+  await expect(dialog(page).getByText("“agent.build.permission” in your settings file allows them.")).toBeVisible()
+})
+
+test("Import and Remove ask before they stop a background command", async ({ page }) => {
+  const setup = scenario({ settings: "browser", board: "general" })
+  Object.assign(setup.mock, {
+    capabilities: { backgroundShells: true },
+    taskList: ({ sessionID }) => ({
+      tasks: [],
+      shells: sessionID === "ses_recheck" ? [{ status: "running" }] : [],
+    }),
+  } satisfies Partial<typeof setup.mock>)
+  await openSettings(page, {}, setup)
+  const question = (name: string) => page.getByRole("alertdialog", { name })
+  await openDialog(page)
+  await dialog(page).getByRole("checkbox", { name: "github.com" }).check()
+  await button(page, "Import").click()
+  const first = question("Import sign-ins from Chrome")
+  await expect(first).toContainText("1 background command is running. This stops it.")
+  await first.getByRole("button", { name: "Cancel" }).click()
+  await expect(first).toHaveCount(0)
+  // The dialog is as it was, with the focus on its button.
+  await expect(dialog(page).getByRole("checkbox", { name: "github.com" })).toBeChecked()
+  await expect(button(page, "Import")).toBeFocused()
+  expect(await calls(page, "import")).toEqual([])
+  await button(page, "Import").click()
+  await first.getByRole("button", { name: "Import anyway" }).click()
+  await answer(page)
+  await button(page, "Done").click()
+
+  await page.getByRole("button", { name: "Remove imported sign-ins" }).click()
+  const confirm = page.getByRole("group", { name: "Confirm remove imported sign-ins" })
+  await confirm.getByRole("button", { name: "Remove" }).click()
+  const second = question("Remove imported sign-ins")
+  await second.getByRole("button", { name: "Cancel" }).click()
+  expect(await calls(page, "remove")).toEqual([])
+  await page.getByRole("button", { name: "Remove imported sign-ins" }).click()
+  await confirm.getByRole("button", { name: "Remove" }).click()
+  await second.getByRole("button", { name: "Remove anyway" }).click()
+  await expect(page.getByRole("button", { name: "Remove imported sign-ins" })).toHaveCount(0)
+  expect(await calls(page, "remove")).toEqual([["remove"]])
 })
 
 test("no Chrome on this Mac", async ({ page }) => {

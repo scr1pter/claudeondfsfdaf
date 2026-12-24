@@ -330,6 +330,7 @@ describe("server authentication", () => {
     for (const route of ["/global/health", "/global/event", "/global/config", "/project", "/project/current"])
       expect(ServerAuth.isOwnerOnlyRoute("GET", route)).toBe(false)
     expect(ServerAuth.isOwnerOnlyRoute("PATCH", "/global/config")).toBe(true)
+    expect(ServerAuth.isOwnerOnlyRoute("POST", "/global/config/forget")).toBe(true)
     expect(ServerAuth.isOwnerOnlyRoute("POST", "/global/dispose")).toBe(true)
     expect(ServerAuth.isOwnerOnlyRoute("GET", "/project/:projectID/directories")).toBe(true)
     expect(ServerAuth.isOwnerOnlyRoute("PATCH", "/project/:projectID")).toBe(true)

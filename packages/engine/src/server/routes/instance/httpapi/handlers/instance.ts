@@ -131,14 +131,12 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
     // Agent options come from config and can carry keys. Every client of the
     // server reads this list, including guests invited with `vector invite`.
     const getAgent = Effect.fn("InstanceHttpApi.agent")(function* () {
-      const owner = yield* RequestOwner.owner
+      const hidden = (yield* RequestOwner.owner) ? SiteRules.single : SiteRules.names
       return (yield* agent.list()).map((item) => ({
         ...item,
         options: Redaction.redact(item.options),
-        // Nor does a guest learn the owner's sites in Vector's browser, as on GET /config.
-        permission: owner
-          ? item.permission
-          : item.permission.filter((rule) => !SiteRules.names(rule.permission, rule.pattern)),
+        // The config says the owner's sites in Vector's browser once, and a guest learns nothing of them, as there.
+        permission: item.permission.filter((rule) => !hidden(rule.permission, rule.pattern)),
       }))
     })
 

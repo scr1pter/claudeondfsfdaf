@@ -12,13 +12,18 @@ import { Wildcard } from "../util/wildcard"
 export const PERMISSIONS = ["browser_external", "browser_interact"] as const
 
 /**
+ * Whether a rule is one of Vector's browser for single sites. Thousands of sites may have been imported, so the lists of
+ * agents, which would say them again for each agent, leave these out: the config says them once.
+ */
+export const single = (permission: string, pattern: string) => pattern !== "*" && permission.startsWith("browser")
+
+/**
  * Whether a rule may name a site in Vector's browser, imported sign-ins among them: the owner's to know. One for more
  * than the browser counts where it can fit an address.
  */
 export const names = (permission: string, pattern: string) =>
-  pattern !== "*" &&
-  (permission.startsWith("browser") ||
-    (address(pattern) && PERMISSIONS.some((name) => Wildcard.match(name, permission))))
+  single(permission, pattern) ||
+  (pattern !== "*" && address(pattern) && PERMISSIONS.some((name) => Wildcard.match(name, permission)))
 
 const address = (pattern: string) => overlap(pattern, "http*://*")
 
