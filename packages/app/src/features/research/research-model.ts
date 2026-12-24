@@ -311,6 +311,9 @@ export function planEdits(proposed: Research.Plan, draft: Readonly<Draft>) {
   } satisfies NonNullable<Research.PlanAnswer["plan"]>
 }
 
+/** Why Start waits while words are typed in the plan's reply. */
+export const UNSENT_REPLY = "Send your reply, or clear it to start with this plan."
+
 /** Why the card cannot start yet, in the user's words, or nothing when it can. */
 export function planProblem(draft: Readonly<Draft>) {
   const subquestions = draft.subquestions.map((item) => item.trim()).filter(Boolean)
