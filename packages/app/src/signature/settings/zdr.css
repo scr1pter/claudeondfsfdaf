@@ -90,7 +90,7 @@ html[data-shell="signature"] [data-vxs-zdr="tag"][data-tag="ready"] {
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-zdr="page"] > [data-vxs-settings="note"] {
+html[data-shell="signature"] [data-vxs-zdr="page"][data-vxs-zdr] > [data-vxs-settings="note"] {
   margin-top: 16px;
 }
 
