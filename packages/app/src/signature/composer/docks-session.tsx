@@ -472,9 +472,12 @@ const STATES = {
 const isState = (status: string): status is keyof typeof STATES => status in STATES
 
 /** The agent's todo list: how far it is and what it is on, then the list, which the head opens and closes. */
-export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoDock>, "dockProgress">) {
+export function SignatureTodoDock(props: ComponentProps<typeof SessionTodoDock>) {
   const language = useLanguage()
   const summary = createTodoSummary(() => props.todos)
+  const progress = () => language.t("session.todo.progress", { done: summary.done(), total: summary.total() })
+  // The words fade while the region slides the dock open or shut.
+  const fade = () => ({ opacity: Math.max(0, Math.min(1, props.dockProgress)) })
   return (
     <div data-component="session-todo-dock" data-vxs-composer="todo">
       <section data-vxs-dock="" aria-label={language.t("session.todo.title")}>
@@ -485,10 +488,12 @@ export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoD
           title={props.collapsed ? props.expandLabel : props.collapseLabel}
           onClick={() => props.onToggle()}
         >
-          <span data-slot="count">
-            {language.t("session.todo.progress", { done: summary.done(), total: summary.total() })}
+          <span data-slot="count" aria-label={progress()} style={fade()}>
+            {progress()}
           </span>
-          <span data-slot="session-todo-preview">{summary.active()?.content}</span>
+          <span data-slot="session-todo-preview" style={fade()}>
+            {summary.active()?.content}
+          </span>
           <span
             data-action="session-todo-toggle-button"
             data-collapsed={props.collapsed ? "true" : "false"}
@@ -498,7 +503,7 @@ export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoD
           </span>
         </button>
         <Show when={!props.collapsed}>
-          <ul data-slot="session-todo-list">
+          <ul data-slot="session-todo-list" style={fade()}>
             <For each={props.todos}>
               {(todo) => (
                 <li data-state={todo.status} aria-current={todo.status === "in_progress" ? "step" : undefined}>
