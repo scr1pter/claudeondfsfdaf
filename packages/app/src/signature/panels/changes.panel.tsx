@@ -18,9 +18,9 @@ export default definePanel({
     createEffect(() => setPanelFacts("changes", files() || undefined))
     onCleanup(() => setPanelFacts("changes", undefined))
   },
-  // The chip counts what the list shows; the header keeps the working tree's count.
-  badge: () => {
-    const count = panelFacts.listed ?? panelFacts.changes
+  // The chip counts what the list shows; the Panels menu says the header's number, the working tree's count.
+  badge: (_, place) => {
+    const count = (place === "chip" ? panelFacts.listed : undefined) ?? panelFacts.changes
     return count ? { text: String(count) } : undefined
   },
   canOpen: (ctx) => !!ctx.session && panelFacts.review,
