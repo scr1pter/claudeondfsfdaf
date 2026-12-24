@@ -299,7 +299,7 @@ describe("a conversation in Manual", () => {
   const POSIX = process.platform !== "win32"
 
   it.instance(
-    "asks nothing for an Enter at the shell's own prompt, unless Vector cannot see who reads it",
+    "asks before every write to a terminal, also one that seems to run nothing, and not to read or stop",
     () =>
       Effect.gen(function* () {
         const { llm } = yield* project()
@@ -309,11 +309,37 @@ describe("a conversation in Manual", () => {
         yield* llm.text("open")
         yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), reject)
         const id = /pty_\w+/.exec(JSON.stringify(tools(yield* sessions.messages({ sessionID: chat.id }))))?.[0]
-        yield* llm.tool("terminal", { action: "wait", id, quiet: 500 })
-        yield* llm.tool("terminal", { action: "type", id, keys: ["enter"] })
-        yield* llm.text("done")
-        const { questions } = yield* asked(say(chat.id, "Press Enter", { size: "standard" }), once)
-        expect(questions).toHaveLength(POSIX ? 0 : 1)
+        const seen = yield* Effect.forEach(
+          [
+            { action: "wait", quiet: 500 },
+            { action: "type", text: "ech" },
+            { action: "type", text: "o hi" },
+            { action: "keys", keys: ["enter"] },
+            { action: "keys", keys: ["enter"] },
+            { action: "keys", keys: ["tab"] },
+            { action: "keys", keys: ["ctrl-c"] },
+            { action: "read" },
+          ],
+          (step) =>
+            Effect.gen(function* () {
+              yield* llm.tool("terminal", { id, ...step })
+              yield* llm.text("done")
+              const { questions } = yield* asked(say(chat.id, "Go on", { size: "standard" }), once)
+              const call = tools(yield* sessions.messages({ sessionID: chat.id })).at(-1)
+              expect(call?.state).toMatchObject({ output: expect.stringContaining(`Terminal ${id}`) })
+              return asks(questions).map((item) => item.at(-1))
+            }),
+        )
+        expect(seen).toEqual([
+          [],
+          ["#unread ech"],
+          ["#unread echo hi"],
+          ["echo hi"],
+          ["#unread [enter]"],
+          ["#unread [tab]"],
+          [],
+          [],
+        ])
       }),
     { git: true },
     60_000,
@@ -379,6 +405,17 @@ console.log("ready")`
             [
               ["bash", 'true \\"', '#unread true \\" "x'],
               ["bash", 'true "; touch f; true "', '#unread true "; touch f; true "'],
+            ],
+          ] as const,
+          [
+            "a line that the next one seems to go on with",
+            [
+              { text: "true \\", enter: true },
+              { text: "&& touch f", enter: true },
+            ],
+            [
+              ["bash", "true", "#unread true \\"],
+              ["bash", "true", "touch f"],
             ],
           ] as const,
           [

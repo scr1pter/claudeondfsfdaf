@@ -85,10 +85,10 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     that does not reach the engine is given again three times; then the question is shown.
 14. **Today's design takes the message box away while a question waits,** as before. There the mode is changed with the
     command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
-15. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
-    a single key. A line at a shell's prompt still asks when it is submitted, and ctrl-c, which only stops a program, does
-    not ask. On Windows Vector cannot tell who reads the keys, so there everything the agent types without Enter asks,
-    and so does Enter alone. Opening a terminal with no command asks nothing.
+15. **Everything the agent types into a terminal asks,** on every system: a line, text without Enter, a single key, and
+    Enter alone. Vector does not guess whether something runs yet. A line it types in two parts so asks twice, the second
+    time as a whole. Reading, waiting, closing and ctrl-c, which only stops a program, ask nothing, and neither does
+    opening a terminal with no command. "Always allow" there covers what the question shows, not the whole terminal.
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, agents of other makers started from Host locally, and the language server a repository's
