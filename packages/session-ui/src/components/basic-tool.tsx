@@ -19,7 +19,7 @@ import { Collapsible } from "@vectordevai/ui/collapsible"
 import type { IconProps } from "@vectordevai/ui/icon"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
-import { Orbit, StoppedGlyph, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
+import { AnsweredGlyph, Orbit, StoppedGlyph, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
 
 export type TriggerTitle = {
   title: string
@@ -64,6 +64,8 @@ export interface BasicToolProps {
   live?: boolean
   /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
   stopped?: boolean
+  /** Signature only: the questions were answered, so the green check takes the glyph's place. */
+  answered?: boolean
 }
 
 const SPRING = { type: "spring" as const, visualDuration: 0.35, bounce: 0 }
@@ -230,6 +232,9 @@ export function BasicTool(props: BasicToolProps) {
               </Match>
               <Match when={props.stopped}>
                 <StoppedGlyph />
+              </Match>
+              <Match when={props.answered}>
+                <AnsweredGlyph />
               </Match>
             </Switch>
           </span>

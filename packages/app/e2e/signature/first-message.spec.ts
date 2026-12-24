@@ -65,7 +65,8 @@ async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boo
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
   await page.route(/\/zdr(?:\?|$)/, async (route) => {
-    if (ofPage(route.request().url())) {
+    // Before the reload it is the message's own question, which is answered at once.
+    if (engine.reloaded && ofPage(route.request().url())) {
       read.started.resolve()
       await read.answer.promise
     }
@@ -235,4 +236,16 @@ test("a half-written message outlives turning the design off, and on again at th
   await box(page).click()
   await page.keyboard.press("Enter")
   await expectSession(page)
+})
+
+test("the new design: Send pressed by keyboard leaves the focus in the box of the session it opens", async ({
+  page,
+}) => {
+  await open(page, { on: true })
+  await page.keyboard.type(TEXT)
+  await page.locator('[data-action="prompt-submit"]').press("Enter")
+  await page.keyboard.press("Enter")
+  await expectSession(page)
+  await expect(box(page)).toHaveText("")
+  await expect(box(page)).toBeFocused()
 })

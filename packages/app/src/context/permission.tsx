@@ -186,7 +186,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         return false
       }
       const run = async () => {
-        const read = sync.capabilitiesState() === "read"
+        const read = sync.capabilitiesState() === "answered"
         const engine = read ? sync.capabilities() : (await sync.rereadCapabilities()).data
         if (!engine) return failed(undefined)
         if (!engine.permissionMode) return true
@@ -281,7 +281,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     function isAutoAccepting(sessionID: string, directory?: string) {
       if (wantsAutoAccept(sessionID, directory)) return true
       const sync = serverSync()
-      if (sync.capabilitiesState() === "read" && !sync.capabilities().permissionMode) return false
+      const reached = sync.capabilitiesState() !== "reading" && !sync.capabilitiesUnreached()
+      if (reached && !sync.capabilities().permissionMode) return false
       const mode = engineMode(sessionID, directory)
       return mode ? mode === "full" : working(sessionID, directory)
     }
@@ -488,8 +489,9 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
        */
       manualAsks: () => {
         if (allowsAll()) return "nothing" as const
-        if (serverSync().capabilitiesState() !== "read" || serverSync().capabilities().permissionMode)
-          return "mode" as const
+        const sync = serverSync()
+        if (sync.capabilitiesState() === "reading" || sync.capabilitiesUnreached()) return "mode" as const
+        if (sync.capabilities().permissionMode) return "mode" as const
         return "rules" as const
       },
       /**

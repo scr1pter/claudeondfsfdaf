@@ -6,6 +6,7 @@
 // header's Panels menu, after Changes, which the board's strip shows beside it in every state but `empty`.
 
 import { cloudHost, liveSample } from "./More"
+import type { WantedControl } from "../signature-controls"
 import { SIDEBAR_KEY, type Action, type BoardStates } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
@@ -43,6 +44,7 @@ const states: BoardStates = {
   base: {
     route: "session",
     scenario: "plan",
+    scenarioOptions: { modes: true },
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample, [LAYOUT_KEY]: layout },
     masks: [],
   },
@@ -66,5 +68,35 @@ const states: BoardStates = {
     },
   },
 }
+
+/** What differs from the board on purpose. Each is tested in e2e/signature/plan.spec.ts or plan-edit.spec.ts. */
+export const controls: WantedControl[] = [
+  ...["Open plan file", "Copy as Markdown", "Open in editor"].map((name) => ({
+    problem: "different" as const,
+    name,
+    state: "state=drafting",
+    reason: "Off until the plan is written: there is no file and nothing to copy yet.",
+  })),
+  {
+    problem: "different",
+    role: "menuitem",
+    name: "Earlier versions",
+    reason: "Off while the plan has only one version; with an earlier one it lists them.",
+  },
+  ...[1, 2, 3, 4, 5, 6].flatMap((step) =>
+    (["extra", "dead"] as const).map((problem) => ({
+      problem,
+      role: "button",
+      name: `Move step ${step}`,
+      reason: "The board's handle is only drawn. This one is dragged or moved with the arrow keys, so a click does nothing.",
+    })),
+  ),
+  {
+    problem: "dead",
+    role: "button",
+    name: "Open plan",
+    reason: "It opens the pane, which is open already in this state.",
+  },
+]
 
 export default states

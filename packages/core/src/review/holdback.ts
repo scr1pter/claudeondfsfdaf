@@ -70,7 +70,7 @@ type Read = (text: string) => string
 // text from an earlier review, which may have been made without holdback and quote a value.
 export type HoldbackContext = Pick<
   PromptInput,
-  "pr" | "related" | "history" | "humanComments" | "requirements" | "checks" | "prior"
+  "pr" | "related" | "history" | "humanComments" | "ownerNotes" | "requirements" | "checks" | "prior"
 >
 
 export function holdbackFiles(
@@ -190,6 +190,13 @@ export function holdbackContext(
           humanComments: context.humanComments
             .filter((comment) => comment.path === undefined || !dropped(comment.path))
             .map((comment) => ({ ...comment, body: read(comment.body) })),
+        }
+      : {}),
+    ...(context.ownerNotes
+      ? {
+          ownerNotes: context.ownerNotes
+            .filter((note) => note.path === undefined || !dropped(note.path))
+            .map((note) => ({ ...note, body: read(note.body) })),
         }
       : {}),
     ...(context.requirements !== undefined ? { requirements: read(context.requirements) } : {}),
