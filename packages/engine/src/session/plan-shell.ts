@@ -16,6 +16,12 @@ import type { InstanceContext } from "@/project/instance-context"
  */
 export const EXTRA = "vector.planning"
 
+/**
+ * The shell of a command run while planning, and the one its words are checked for: the person's own. The one a
+ * repository's settings name is a program of the repository, whatever its file is called.
+ */
+export const own = (config: { readonly shell?: string }) => Shell.acceptable(config.shell)
+
 type Kind = "posix" | "powershell" | "cmd"
 
 // What this shell needs beside the general rule, for the agent to write the command so that it runs.

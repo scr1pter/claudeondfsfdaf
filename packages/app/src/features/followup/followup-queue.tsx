@@ -1,5 +1,6 @@
 import { useNavigate } from "@solidjs/router"
 import { createSimpleContext } from "@vectordevai/ui/context"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import {
   createEffect,
@@ -13,6 +14,7 @@ import {
   untrack,
   type ParentProps,
 } from "solid-js"
+import { Option } from "effect"
 import { createStore, produce } from "solid-js/store"
 import { sendFollowupDraft, showComputerRefusal, type FollowupDraft } from "@/components/prompt-input/submit"
 import { useGlobal } from "@/context/global"
@@ -34,6 +36,7 @@ import {
   adopt,
   claim,
   enqueue,
+  lastRunBefore,
   lastRunEnded,
   legacyQueues,
   markFailed,
@@ -532,6 +535,7 @@ function ServerDrain() {
     gate(item) {
       const sync = serverSync()
       const info = sync.session.get(item.sessionID)
+      const plan = Option.getOrUndefined(SessionPlan.decodeSummary(info?.metadata?.plan))
       const sessions = directoryOf(info?.directory ?? item.sessionDirectory)?.data.session ?? []
       return {
         busy: sync.session.data.session_working(item.sessionID),
@@ -539,7 +543,11 @@ function ServerDrain() {
           !!sessionPermissionRequest(sessions, sync.session.data.permission, item.sessionID) ||
           !!sessionQuestionRequest(sessions, sync.session.data.question, item.sessionID),
         child: !!info?.parentID,
-        lastRun: lastRunEnded(sync.session.data.message[item.sessionID]),
+        lastRun: lastRunBefore(
+          item,
+          lastRunEnded(sync.session.data.message[item.sessionID]),
+          plan && ["drafting", "ready"].includes(plan.state) ? plan.messageID : undefined,
+        ),
       }
     },
     send(item, messageID) {

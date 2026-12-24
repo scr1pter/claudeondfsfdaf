@@ -2276,11 +2276,11 @@ export const ShellTool = Tool.define(
     return () =>
       Effect.gen(function* () {
         const cfg = yield* config.get()
-        const shell = Shell.acceptable(cfg.shell)
-        const name = Shell.name(shell)
+        const configured = Shell.acceptable(cfg.shell)
+        const name = Shell.name(configured)
         const limits = shellBudget(cfg, yield* trunc.limits())
         const prompt = ShellPrompt.render(name, process.platform, limits, defaultTimeoutMs)
-        yield* Effect.logInfo("shell tool using shell", { shell })
+        yield* Effect.logInfo("shell tool using shell", { shell: configured })
 
         return {
           description: prompt.description,
@@ -2288,6 +2288,7 @@ export const ShellTool = Tool.define(
           execute: (params: Parameters, ctx: Tool.Context) =>
             Effect.gen(function* () {
               const instanceCtx = yield* InstanceState.context
+              const shell = ctx.extra?.[PlanShell.EXTRA] ? PlanShell.own(yield* config.getGlobal()) : configured
               const cwd = params.workdir
                 ? yield* permission.resolvePath(params.workdir, instanceCtx.directory, shell)
                 : instanceCtx.directory

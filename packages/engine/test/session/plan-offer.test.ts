@@ -98,9 +98,9 @@ describe("offering the plan tools", () => {
         expect(list).not.toContain("edit")
 
         const child = yield* sessions.create({ title: "Child", parentID: chat.id })
-        expect(plans(yield* first(say(child.id, "Plan it", request)))).toEqual([])
+        expect((yield* say(child.id, "Plan it", request).pipe(Effect.exit))._tag).toBe("Failure")
         const internal = yield* sessions.create({ title: "Internal", internal: "test" })
-        expect(plans(yield* first(say(internal.id, "Plan it", request)))).toEqual([])
+        expect((yield* say(internal.id, "Plan it", request).pipe(Effect.exit))._tag).toBe("Failure")
       }),
     { git: true },
   )

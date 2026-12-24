@@ -1036,7 +1036,7 @@ const layer = Layer.effect(
             args: taskArgs,
             sessions,
             instance: ctx,
-            shell: Shell.acceptable((yield* config.get()).shell),
+            shell: PlanShell.own(yield* config.getGlobal()),
           })
         : undefined
       const execute: typeof taskTool.execute = refused
@@ -2660,6 +2660,8 @@ const layer = Layer.effect(
       InstanceType<typeof NamedError.Unknown>
     > {
       const root = !session.parentID && !session.internal
+      // A plan belongs to the conversation, and so does everything that holds a planning turn to reading.
+      if (!root && PlanMessage.opOf(given.parts)) return yield* refusePlan(session.id, PLAN_IN_HELPER)
       const words = root && Plan.spoken(given.parts)
       const agent = given.agent || (words ? yield* unnamed(session) : undefined)
       // What is said while the plan is asked for is part of the request, also when its sender knows nothing of plans.
@@ -2719,7 +2721,7 @@ const layer = Layer.effect(
           input.agent !== "plan" &&
           !Plan.spoken(input.parts) &&
           ((yield* plans(session)) ||
-            (PlanHold.waits(session.metadata) && (yield* status.get(session.id)).type === "idle"))
+            (PlanHold.waits(session.metadata) && (yield* unnamed(session)) === "plan"))
         )
           return { input: { ...input, agent: "plan", parts: PlanMessage.mark(input.parts, undefined) } }
         if (!PlanMessage.carries(input.parts)) return { input }
@@ -5232,17 +5234,20 @@ const layer = Layer.effect(
       const messageID = input.messageID ?? MessageID.ascending()
       const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
       const userAgent = isSubtask ? (sender ?? (yield* agents.defaultInfo()).name) : agent.name
+      if (!root && input.plan === true) return yield* refusePlan(input.sessionID, PLAN_IN_HELPER)
       const requested = root && (input.plan === true || bound === "plan")
       // Before any snippet runs: a command sent in Plan mode must not leave it by running on another agent.
       if (requested && (agent.name !== "plan" || userAgent !== "plan"))
         return yield* refusePlan(input.sessionID, "This command runs on another agent. Leave Plan mode to use it.")
 
-      const shell = Shell.acceptable((yield* config.get()).shell)
+      const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
+      const shell = planning
+        ? PlanShell.own(yield* config.getGlobal())
+        : Shell.acceptable((yield* config.get()).shell)
       const prepared = prepareCommandTemplate(yield* Effect.promise(async () => cmd.template), input.arguments, shell)
       // A command from the user's own config (global, or a project they trusted) runs its snippets when they invoke
       // it, without a prompt, except in Manual, where every command asks; only an explicit deny stops one. Snippets from
       // an MCP prompt or a skill came from elsewhere and are asked for like any other shell command.
-      const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
       const instance = yield* InstanceState.context
       const changes = planning
         ? prepared.shellCommands.map((command) => PlanShell.refusal({ command }, instance, shell)).find(Boolean)
@@ -5861,6 +5866,8 @@ function keptInstead(parts: PromptInput["parts"], file: { readonly id?: string; 
 function isFreeSelection(model: { providerID: string; modelID: string }) {
   return isFreeModelRef(model)
 }
+
+const PLAN_IN_HELPER = "Plan mode works in the main conversation, not in a helper's. Nothing was sent."
 
 // Whether a session has a plan, as far as its metadata and the messages in view say.
 /** The user messages that still count, with what each says to the plan: an undo hides some before they are removed. */

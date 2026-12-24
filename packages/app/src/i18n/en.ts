@@ -879,6 +879,7 @@ export const dict = {
   "session.interruptedDock.dismiss": "Dismiss",
   "followup.paused.budget": "the last run hit its spend limit",
   "followup.paused.aborted": "the last run was stopped",
+  "followup.paused.plan": "a plan waits for you, and this was queued before it",
   "followup.paused.error": "the last run ended with an error",
   "followup.toast.paused.title": "Queue paused: {{reason}}",
   "followup.toast.resume": "Resume",

@@ -461,7 +461,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                   args,
                   sessions,
                   instance,
-                  shell: Shell.acceptable((yield* config.get()).shell),
+                  shell: PlanShell.own(yield* config.getGlobal()),
                 })
               : undefined
             if (refused) throw new Error(refused)
