@@ -722,7 +722,6 @@ export function DialogConnectProvider(props: ConnectProviderProps) {
     <Dialog
       title={
         <IconButton
-          tabIndex={-1}
           icon="arrow-left"
           variant="ghost"
           onClick={goBack}
