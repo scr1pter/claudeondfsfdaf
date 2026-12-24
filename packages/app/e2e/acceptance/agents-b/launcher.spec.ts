@@ -235,12 +235,6 @@ desktopTest(
 )
 
 desktopTest("a launched Vector agent's session shows its work in Vector's chat", async ({ page, model, desktop }) => {
-  desktopTest.fail(true, "bug: a launched Vector agent's session opens empty; its answer never shows in Vector's chat")
-  // Repro: from a session in the desktop app, New workspace, Launch agent with instructions; the page opens the agent's
-  // session. The agent runs on the V2 session engine (desktop parallel-workspaces.ts prompts /api/session/<id>/prompt)
-  // and finishes, and GET /api/session/<id>/message holds its answer, but the session view reads the classic
-  // /session/<id>/message, which has no part with it: the view keeps "What can I do for you?", before and after a
-  // reload, while the workspace card says "needs review · 1 files".
   const project = await newProject("launcher-transcript")
   const hello = token("hello")
   const mission = token("transcript")
@@ -268,21 +262,29 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
     .toMatch(/^(complete|needs review)$/)
   const [workspace] = await stand.call<Workspace[]>("/parallel/list", { args: [] })
   expect(JSON.stringify(await engineJSON(`/api/session/${workspace.agentSessionId}/message?limit=20`))).toContain(answer)
+  // The agent can finish before the page has opened its session. A reload then comes back to the session it was launched
+  // from.
+  await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
   await page.reload()
   await expect(page.getByRole("button", { name: /^Branch vector-parallel\// })).toBeVisible()
   await expect(page.getByText(answer)).toBeVisible()
+  // Its requests are not measured: the ring reads the messages, and the pop-up says there is no breakdown.
+  const ring = page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
+  await ring.hover()
+  const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+  await expect(tooltip).toContainText(/Tokens\s*[1-9]/)
+  await ring.click()
+  const popup = page.getByRole("dialog", { name: "Context", exact: true })
+  await expect(popup).toContainText(/\d+% used/)
+  await expect(popup).toContainText("No breakdown for this session.")
+  await expect(popup.getByRole("button")).toHaveText(["Session details"])
 })
 
 desktopTest(
   "a launched Vector agent whose model cannot run is reported failed, not complete",
   async ({ page, model, desktop }) => {
-    desktopTest.fail(true, "bug: a launched Vector agent whose model cannot run is reported complete with no changes")
-    // Repro: from a session, launch a Vector agent (window.api.parallelWorkspaces.create, then run, as Launch agent does)
-    // on a model the engine cannot run, here scripted/retired-model. The engine logs "Failed to drain Session ...
-    // Model unavailable" and records no assistant message, so engineTurnFailure finds nothing to report and the
-    // workspace ends "complete", "Agent completed with no file changes": a green result for a run that never started.
-    // Expected: status "failed", with the engine's reason. The launcher always sends the session's own model, so the
-    // create call is made here directly: a model the picker no longer lists cannot be picked in the page.
+    // The launcher always sends the session's own model, so the create call is made here directly: a model the picker no
+    // longer lists cannot be picked in the page.
     const project = await newProject("launcher-retired")
     const hello = token("hello")
     const mission = token("retired")

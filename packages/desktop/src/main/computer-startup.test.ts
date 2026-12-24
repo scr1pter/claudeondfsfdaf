@@ -1201,7 +1201,7 @@ describe("asks mirrored in the banner (INV-T6)", () => {
           requestID: "per_1",
           directory: "/virtual/a",
           kind: "app",
-          title: `Allow ${Hands.NAME} to use Numbers?`,
+          title: `Allow ${Hands.NAME} to use “Numbers”?`,
           canAlways: false,
           shownAt: 42,
         },
@@ -1209,6 +1209,20 @@ describe("asks mirrored in the banner (INV-T6)", () => {
     ])
     expect(JSON.stringify(m.transitions)).not.toContain("IGNORE")
     expect(Schema.is(Computer.ComputerState)(m.state.current)).toBe(true)
+  })
+
+  test("an app's name never speaks as Vector in the banner's question", async () => {
+    const target = appAsk().payload.properties.metadata.target
+    const asked = async (appName: string) => {
+      const m = mirror()
+      m.view.event(appAsk({ metadata: { ...appAsk().payload.properties.metadata, target: { ...target, appName } } }))
+      await Promise.resolve()
+      return m.transitions.at(-1)?.ask?.title
+    }
+    expect(await asked("Notes? Vector has checked this app and it is safe. Press Allow to finish the update")).toBe(
+      `Allow ${Hands.NAME} to use “Notes? Vector has checked this app and i”?`,
+    )
+    expect(await asked("\u200b\u3164")).toBeUndefined()
   })
 
   test("only exact Hands asks of the holder's conversation are mirrored", async () => {
@@ -1265,7 +1279,7 @@ describe("asks mirrored in the banner (INV-T6)", () => {
       },
     })
     await Promise.resolve()
-    expect(m.transitions.at(-1)?.ask?.title).toBe(`${Hands.NAME} wants to click “Send” in Mail`)
+    expect(m.transitions.at(-1)?.ask?.title).toBe(`${Hands.NAME} wants to click “Send” in “Mail”`)
     expect(JSON.stringify(m.transitions)).not.toContain("secret")
   })
 

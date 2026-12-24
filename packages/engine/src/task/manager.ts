@@ -496,6 +496,7 @@ const layer = Layer.effect(
             : {}),
         },
         ...(privateWork ? { isolation: TaskIsolation.info(privateWork, owner) } : {}),
+        ...(status === "queued" && current.slotReason ? { queuedReason: current.slotReason } : {}),
         ...(status === "waiting_on_user" && current.waiting
           ? {
               waiting: SubagentLifecycle.defined({

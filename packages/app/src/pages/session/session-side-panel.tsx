@@ -98,6 +98,7 @@ import type { Message, Part, SnapshotFileDiff, VcsFileDiff } from "@vectordevai/
 import { Message as SessionMessage } from "@vectordevai/session-ui/message-part"
 import { ResearchSourcesTab } from "@/features/research/sources-tab"
 import { OPEN_SOURCES, researched, type OpenSources } from "@/features/research/research-model"
+import { escapeInPreview } from "@/features/preview-inspect/preview-inspect-model"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 
@@ -1866,7 +1867,6 @@ function previewAssetRefs(htmlPath: string, html: string) {
   return [...out]
 }
 
-/** How the code editor's message box queues for the open session, and what waits there: the editor covers the chat's. */
 export function CodespaceWorkbench(props: {
   modified: () => readonly string[]
   kinds: () => ReadonlyMap<string, Kind>
@@ -4779,8 +4779,9 @@ export function SessionSidePanel(props: {
     if ([...layers].some((layer) => !signature() || !inCode(layer))) return
     // This capture listener runs before everything else's Esc. Leave it to the
     // surfaces that close on their own: the diff find bar (portalled to the body),
-    // the Background tasks pane, and a field in the panel (the Changes filter clears
-    // first; once it is empty, Esc there leaves the field and the next one closes).
+    // the Background tasks pane, Preview's picking and its list of page errors, and a
+    // field in the panel (the Changes filter clears first; once it is empty, Esc there
+    // leaves the field and the next one closes).
     const target = event.target
     // Signature: Esc ends a drag of the sidebar's edge, belongs to its Tasks pane, and to the terminal and the
     // message box, which it draws beside the editor.
@@ -4795,6 +4796,7 @@ export function SessionSidePanel(props: {
       target.closest('[data-component="file-search"], .vector-bg-tasks, [data-vxs-screen="plan"][data-editing]')
     )
       return
+    if (escapeInPreview(target)) return
     if (
       target instanceof HTMLElement &&
       target.closest("#review-panel") &&
@@ -4892,6 +4894,7 @@ export function SessionSidePanel(props: {
           sessionKey={sessionKey()}
           contextId={params.id ?? sessionKey()}
           directory={sdk().directory}
+          composer
           onClose={() => {
             tabs().close("preview")
             view().reviewPanel.close()

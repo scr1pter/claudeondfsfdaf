@@ -169,9 +169,13 @@ test("General: Restore default settings works by keyboard and by mouse", async (
   await confirm.getByRole("button", { name: "Restore", exact: true }).press("Enter")
   await expect(select(page, "Follow-up behavior")).toContainText("Steer")
   await mousePick(page, "Follow-up behavior", "Queue")
+  // Crash diagnostics are kept outside the settings store and go back to off with the rest.
+  await toggle(page, "Share crash diagnostics").locator("xpath=..").click()
+  await expect(toggle(page, "Share crash diagnostics")).toBeChecked()
   await restore.click()
   await confirm.getByRole("button", { name: "Restore", exact: true }).click()
   await expect(select(page, "Follow-up behavior")).toContainText("Steer")
+  await expect(toggle(page, "Share crash diagnostics")).not.toBeChecked()
   await app.reload()
   await expect(select(page, "Follow-up behavior")).toContainText("Steer")
 })

@@ -1,0 +1,60 @@
+import { Popover as Kobalte } from "@kobalte/core/popover"
+import { onCleanup, type JSX } from "solid-js"
+import { contextPopup } from "./session-context-popup-state"
+import "./session-context-popup.css"
+
+const MARGIN = 16
+// Under the header's right end, where the ring usually is.
+const TOP = 56
+
+/**
+ * The context pop-up's own window: a labelled dialog that hangs from the ring, or from the window's top right corner
+ * while no ring is on screen (a session not started yet, the Changes view of a narrow window, the editor over the
+ * conversation). It does not trap the focus: Escape and a click elsewhere close it.
+ */
+export function ContextPopupSurface(props: { label: string; children: JSX.Element }) {
+  const state = { left: false }
+  onCleanup(contextPopup.close)
+
+  return (
+    <Kobalte
+      open={contextPopup.opened()}
+      onOpenChange={(open) => {
+        if (!open) contextPopup.close()
+      }}
+      anchorRef={contextPopup.ring}
+      getAnchorRect={(ring) => ring?.getBoundingClientRect() ?? { x: window.innerWidth - MARGIN, y: TOP }}
+      placement="bottom-end"
+      gutter={6}
+      overflowPadding={MARGIN}
+    >
+      <Kobalte.Portal>
+        <Kobalte.Content
+          class="vector-context-popup"
+          aria-label={props.label}
+          data-prevent-autofocus
+          onOpenAutoFocus={(event) => {
+            event.preventDefault()
+            state.left = false
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+          }}
+          onInteractOutside={(event) => {
+            // The ring closes it itself: closed here first, its click would open it again.
+            if (event.target instanceof Node && contextPopup.ring()?.contains(event.target)) {
+              event.preventDefault()
+              return
+            }
+            state.left = true
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            // A click elsewhere chose where the focus goes.
+            if (!state.left) contextPopup.returnTo()?.focus({ preventScroll: true })
+          }}
+        >
+          {props.children}
+        </Kobalte.Content>
+      </Kobalte.Portal>
+    </Kobalte>
+  )
+}

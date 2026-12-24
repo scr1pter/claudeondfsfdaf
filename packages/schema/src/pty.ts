@@ -26,6 +26,27 @@ export const Owner = Schema.Struct({
 }).annotate({ identifier: "PtyOwner" })
 export interface Owner extends Schema.Schema.Type<typeof Owner> {}
 
+/** The last command the user ran in a terminal of theirs, when it failed. */
+export const Failure = Schema.Struct({
+  // Counts up in its terminal, so a client can tell one failure from the next.
+  id: PositiveInt,
+  // As the user typed it, with what looks like a secret masked. Empty when the shell could not say which it was.
+  command: Schema.String,
+  // The folder it ran in.
+  cwd: Schema.String,
+  exitCode: Schema.Int,
+}).annotate({ identifier: "PtyFailure" })
+export interface Failure extends Schema.Schema.Type<typeof Failure> {}
+
+export const FailureOutput = Schema.Struct({
+  ...Failure.fields,
+  // The end of what it printed, as the terminal shows it, with what looks like a secret masked.
+  output: Schema.String,
+  // Whether it printed more than `output` holds.
+  truncated: Schema.Boolean,
+}).annotate({ identifier: "PtyFailureOutput" })
+export interface FailureOutput extends Schema.Schema.Type<typeof FailureOutput> {}
+
 export const Info = Schema.Struct({
   id: ID,
   title: Schema.String,
@@ -37,6 +58,8 @@ export const Info = Schema.Struct({
   exitCode: optional(NonNegativeInt),
   // Absent for the user's own terminals.
   owner: optional(Owner),
+  // Set from the end of a failed command until the user runs another or dismisses it.
+  failure: optional(Failure),
 }).annotate({ identifier: "Pty" })
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 
@@ -72,5 +95,7 @@ export const UpdateInput = Schema.Struct({
       cols: PositiveInt,
     }),
   ),
+  // The failure the user is done with. One that a newer command replaced stays.
+  dismissedFailure: optional(PositiveInt),
 })
 export interface UpdateInput extends Schema.Schema.Type<typeof UpdateInput> {}

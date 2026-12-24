@@ -188,6 +188,68 @@ test("retained failures remain errors and cancelled children are not automatical
   }
 })
 
+test("default resume reruns a stopped node in its own session and reuses the finished ones", async () => {
+  const spec = {
+    ...base,
+    stages: [
+      { id: "a", prompt: "Quick" },
+      { id: "b", prompt: "Slow" },
+    ],
+  }
+  const first = await Effect.runPromise(
+    harness(spec, {
+      launch: (request) =>
+        Effect.succeed(
+          request.marker.stage === "a"
+            ? { status: "completed" as const, output: { stage: "a" } }
+            : { status: "cancelled" as const, error: "Stopped by the user." },
+        ),
+    }).run,
+  )
+  const stopped = first.state.nodes.find((node) => node.stage === "b")!
+  expect(stopped).toMatchObject({ status: "cancelled", final: true })
+  expect(first.report).toContain("Failure in b: Stopped by the user.")
+  const second = harness(spec, { seed: first.state })
+  const resumed = await Effect.runPromise(second.run)
+  expect(second.calls.map((call) => [call.marker.stage, call.sessionID])).toEqual([["b", stopped.sessionID]])
+  expect(resumed.outcome).toBe("completed")
+  expect(resumed.state.nodes.map((node) => node.status)).toEqual(["completed", "completed"])
+  // The main agent reads this report, so a stage that finished must not still say it was stopped.
+  expect(resumed.state.nodes.map((node) => node.error)).toEqual([undefined, undefined])
+  expect(resumed.report).not.toContain("Failure in")
+})
+
+test("a stop the scheduler never read does not end the resumed run", async () => {
+  const spec = { ...base, stages: [{ id: "a", prompt: "Work" }] }
+  const first = await Effect.runPromise(
+    harness(spec, { launch: () => Effect.succeed({ status: "cancelled", error: "Stopped by the user." }) }).run,
+  )
+  const node = first.state.nodes[0]
+  // Stop interrupts the scheduler first, so the checkpoint still holds the agent as running and recovery adds its stop.
+  const seed = {
+    ...first.state,
+    nodes: [
+      {
+        ...node,
+        status: "running" as const,
+        final: false,
+        pendingResult: {
+          verifier: false,
+          round: 0,
+          result: { sessionID: node.sessionID, status: "cancelled" as const, error: "Stopped by the user." },
+        },
+      },
+    ],
+  }
+  const second = harness(spec, { seed })
+  const resumed = await Effect.runPromise(second.run)
+  expect(second.calls.map((call) => call.sessionID)).toEqual([node.sessionID])
+  expect(resumed.outcome).toBe("completed")
+  const third = harness(spec, { seed, retryFailed: false })
+  expect((await Effect.runPromise(third.run)).outcome).toBe("failed")
+  expect(third.calls).toHaveLength(0)
+})
+
 test("default resume reruns a failed final node in its own session and carries its earlier usage", async () => {
   const spec = { ...base, stages: [{ id: "a", prompt: "Work", retries: 0 }] }
   const first = await Effect.runPromise(
@@ -203,5 +265,7 @@ test("default resume reruns a failed final node in its own session and carries i
   expect(second.calls[0].sessionID).toBe(failed.sessionID!)
   expect(resumed.outcome).toBe("completed")
   expect(resumed.state.nodes[0]).toMatchObject({ status: "completed", final: true })
+  expect(first.report).toContain("Failure in a: Broken")
+  expect(resumed.report).not.toContain("Failure in")
   expect(resumed.state.usage).toMatchObject({ launched: 1, steps: 2, tokens: 20, spentUsd: 0.02 })
 })

@@ -432,6 +432,23 @@ describe("the Signature skin", () => {
           expect(view, `${phase} ${pause}`).toEqual(phase === "waiting" ? { ...classic!, tone: "ask" } : classic)
         }
   })
+
+  test("the hint says Resume only where the banner offers Resume, whatever has to be done first", () => {
+    const paused = (pause: Computer.PauseReason, problem: Computer.ComputerState["problem"]) =>
+      ComputerOverlayPage.bannerView(state({ phase: "paused", pause, problem }), "signature")!
+    for (const pause of ["input", "button"] as const) {
+      expect(paused(pause, "input_check")).toEqual(
+        ComputerOverlayPage.bannerView(state({ phase: "paused", pause, problem: "input_check" }))!,
+      )
+      for (const problem of [undefined, "helper_restart", "input_check", "stop_shortcut"] as const) {
+        const view = paused(pause, problem)
+        const resume = view.buttons.some((button) => button.action === "resume")
+        expect(view.hint, `${pause} ${problem}`).toBe(resume ? "Resume when you’re done" : undefined)
+      }
+    }
+    expect(paused("button", "helper_restart").hint).toBe("Resume when you’re done")
+    expect(paused("button", "input_check").buttons.map((button) => button.action)).toEqual(["check-input", "stop"])
+  })
 })
 
 test("the Signature banner narrows only where its words fit", () => {
@@ -458,6 +475,39 @@ test("the Signature banner is as tall as its question needs; every other banner 
   expect(height(long, 441)).toBe(40)
   for (const phase of PHASES.filter((phase) => !["asking", "handoff", "waiting"].includes(phase)))
     expect(ComputerOverlayPage.bannerHeight(state({ phase }), 441, "signature"), phase).toBe(40)
+})
+
+test("a question of wide characters gets the lines it needs", () => {
+  // A 640 px banner gives the question less than 380 px beside Deny, Allow once and Stop.
+  const lines = (label: string) => {
+    const title = `Vector Hands wants to click “${label}” in “Notes”`
+    const asking = state({ phase: "asking", ask: { ...ask("sensitive"), title } })
+    return (ComputerOverlayPage.bannerHeight(asking, 640, "signature") - 40) / 15 + 1
+  }
+  // At 12 px: the three-em dash is 36 px wide, U+FDFD about 146, a cuneiform sign up to 56 and U+01C4 about 18.
+  for (const [char, width] of [
+    ["\u2e3b", 36],
+    ["\ufdfd", 146],
+    ["\u{1242b}", 56],
+    ["\u01c4", 18],
+    ["\u0bf5", 27],
+    ["😀", 16],
+    ["漢", 12],
+  ] as const)
+    expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(Math.ceil((40 * width) / 380))
+  // The words people do read are not blown up.
+  expect(lines("設定を保存")).toBeLessThanOrEqual(2)
+  expect(lines("Größe übernehmen")).toBeLessThanOrEqual(2)
+  // Nor are a Mac's own keys in the shortcut beside them: an everyday question keeps its one line.
+  const title = "Allow Vector Hands to use “Microsoft Edge”?"
+  const allow = state({ phase: "asking", ask: ask("app", { title }) })
+  expect(ComputerOverlayPage.bannerView(allow, "signature")!.key).toBe("⌘⇧Esc")
+  expect(ComputerOverlayPage.bannerHeight(allow, 640, "signature")).toBe(40)
+})
+
+test("a question that is still too tall loses its end, never its start", () => {
+  const style = styleOf(ComputerOverlayPage.bannerPage("signature"))
+  expect(style).toMatch(/\[data-tone="ask"\] \.text \{[^}]*align-self: stretch;[^}]*justify-content: safe center;/)
 })
 
 describe("page script", () => {

@@ -3801,6 +3801,12 @@ export type PtysListOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
   }>
 }
 
@@ -3861,6 +3867,12 @@ export type PtysCreateOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
   }
 }
 
@@ -3887,6 +3899,12 @@ export type PtysGetOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
   }
 }
 
@@ -3898,8 +3916,18 @@ export type PtysUpdateInput = {
   readonly title?: {
     readonly title?: string
     readonly size?: { readonly rows: number; readonly cols: number }
+    readonly dismissedFailure?: number
   }["title"]
-  readonly size?: { readonly title?: string; readonly size?: { readonly rows: number; readonly cols: number } }["size"]
+  readonly size?: {
+    readonly title?: string
+    readonly size?: { readonly rows: number; readonly cols: number }
+    readonly dismissedFailure?: number
+  }["size"]
+  readonly dismissedFailure?: {
+    readonly title?: string
+    readonly size?: { readonly rows: number; readonly cols: number }
+    readonly dismissedFailure?: number
+  }["dismissedFailure"]
 }
 
 export type PtysUpdateOutput = {
@@ -3918,6 +3946,35 @@ export type PtysUpdateOutput = {
     readonly pid: number
     readonly exitCode?: number
     readonly owner?: { readonly kind: "agent"; readonly sessionID: string }
+    readonly failure?: {
+      readonly id: number
+      readonly command: string
+      readonly cwd: string
+      readonly exitCode: number
+    }
+  }
+}
+
+export type PtysFailureInput = {
+  readonly ptyID: { readonly ptyID: string }["ptyID"]
+  readonly location?: {
+    readonly location?: { readonly directory?: string | undefined; readonly workspace?: string | undefined } | undefined
+  }["location"]
+}
+
+export type PtysFailureOutput = {
+  readonly location: {
+    readonly directory: string
+    readonly workspaceID?: string
+    readonly project: { readonly id: string; readonly directory: string }
+  }
+  readonly data: {
+    readonly id: number
+    readonly command: string
+    readonly cwd: string
+    readonly exitCode: number
+    readonly output: string
+    readonly truncated: boolean
   }
 }
 

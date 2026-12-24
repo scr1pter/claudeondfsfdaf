@@ -72,6 +72,13 @@ export const ZdrStatus = Schema.Struct({
   }),
   /** Every model the providers list, decided under the agreements in effect, whether or not it is on. */
   models: Schema.Array(ZdrModel),
+  /** The network log (GET /local/egress), which lists every request Vector decides while it is on. */
+  log: Schema.Struct({
+    directory: Schema.String,
+    retain_days: Schema.Finite,
+    /** Why it is kept in memory only, when Vector could not write it to disk. */
+    problem: Schema.optional(Schema.String),
+  }),
 }).annotate({ identifier: "ZdrStatus" })
 
 export const ZdrUpdatePayload = Schema.Struct({

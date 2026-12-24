@@ -6,6 +6,7 @@ import {
   harness,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   restartEngine,
   sendPrompt,
@@ -136,6 +137,7 @@ test.describe("with the desktop spend ledger", () => {
     const prompts = promptBodies(page)
     await model.tool("bash", { command: "echo first step", description: "First step" }, "Should never be reached.")
     await newSession(page)
+    await pickMode(page, "Full access")
     await sendPrompt(page, "Run a command, then answer")
     await expect(page.locator("[data-budget-stop]")).toBeVisible()
     expect(prompts.map((body) => body.budget)).toEqual([{ usd: 0.01, warnAt: 0.5 }])
