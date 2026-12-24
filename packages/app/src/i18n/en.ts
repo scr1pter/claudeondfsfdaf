@@ -654,6 +654,7 @@ export const dict = {
   "context.parts.compacting": "Compacting",
   "context.parts.compactNote": "Replaces the conversation so far with a summary.",
   "context.parts.compactBusy": "Available when the run is done.",
+  "context.parts.compactUndone": "Available when no messages are rolled back.",
   "context.parts.compactedAgo": "Compacted {{ago}}.",
   "context.parts.compactedNow": "Compacted just now.",
   "context.parts.measured": "Part sizes are estimates.",
@@ -1019,6 +1020,14 @@ export const dict = {
   "session.revertDock.collapse": "Collapse rolled back messages",
   "session.revertDock.expand": "Expand rolled back messages",
   "session.revertDock.restore": "Restore message",
+  "session.undoFiles.title": "Some files changed since the undo",
+  "session.undoFiles.description": "Each of these files stays as it is, unless you tick “Use the old version” for it.",
+  "session.undoFiles.use": "Use the old version",
+  "session.undoFiles.useNone": "Use the old version: the file did not exist then, so it is deleted",
+  "session.undoFiles.uncovered":
+    "Files that the repository ignores, or that are larger than 2 MB, are not covered: they stay as they are now.",
+  "session.undoFiles.restore": "Restore",
+  "session.undoFiles.undo": "Undo",
 
   "session.new.title": "What should we work on?",
   "session.new.project.new": "Choose a repository",

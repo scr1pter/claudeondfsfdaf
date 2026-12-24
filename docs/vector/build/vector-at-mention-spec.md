@@ -1018,7 +1018,7 @@ The engine's agent phase (and the Codium review path) maps the session's final e
 | 402 `MODEL_PLAN_CAPACITY`; 403 `MODEL_PLAN_BLOCKED`, `CODIUM_PERK_REQUIRED` | draft, not retried | "Codium is unavailable for this binding" |
 | 429 `MODEL_PLAN_CONCURRENCY` | wait: retried for up to 15 min, then draft as busy | "Codium was busy" |
 | 429 `MODEL_PLAN_BUSY`, 503 `MODEL_PLAN_RENEWING` | wait: existing client retries, then draft as busy | "Codium was busy" |
-| 403 `MODEL_PLAN_UPGRADE_REQUIRED` | draft | "the chosen model isn't included" |
+| 403 `MODEL_PLAN_UPGRADE_REQUIRED` | draft | "the chosen model can't run on this plan" |
 | 426 `CODIUM_UPDATE_REQUIRED` | draft; comment tells the user to update the workflow or CLI | "Vector needs updating" |
 | 503 `MODEL_PLANS_DISABLED`, `MODEL_PLAN_MODEL_UNAVAILABLE` | draft | "Codium is unavailable right now" |
 | heartbeat `stop: true`, or the local deadline (`dl − 180 s`) | draft | "the run reached its time limit" |

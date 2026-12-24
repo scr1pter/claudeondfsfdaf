@@ -4,7 +4,7 @@
 // Run: bunx playwright test e2e/signature/plan-edit.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import type { SessionPlan } from "@vectordevai/schema/session-plan"
-import { installScenario, projects, WARN_ID } from "../tools/signature-scenarios/base"
+import { installScenario, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
 import scenario, { PLAN, PLAN_FILE, planMessages, type PlanOptions } from "../tools/signature-scenarios/plan"
 import { seedSignature } from "./flag"
 
@@ -30,18 +30,18 @@ function posts(request: Request) {
   return new RegExp(`/session/${WARN_ID}/(prompt_async|message)$`).test(new URL(request.url()).pathname)
 }
 
-async function open(page: Page, options: PlanOptions & { older?: () => number; newest?: Promise<void> } = {}) {
+/** The first page of the conversation's messages, and the older ones. */
+const READS = new RegExp(`/session/${WARN_ID}/message\\?`)
+
+/** With `read` the messages wait for it and the pane stays closed: nothing of the conversation shows before them. */
+async function open(
+  page: Page,
+  options: PlanOptions & { older?: () => number; read?: () => Promise<void>; first?: string } = {},
+) {
   const setup = scenario(options)
   const queue: unknown[] = []
   const first = setup.mock.events?.() ?? []
-  // Asked again only once the answer before was read to its end.
-  const state = { taken: 0, answered: false }
-  setup.mock.events = () => {
-    state.answered = state.taken > 0 && queue.length === 0
-    if (queue.length === 0) return first
-    state.taken += 1
-    return queue.splice(0)
-  }
+  setup.mock.events = () => (queue.length > 0 ? queue.splice(0) : first)
   setup.mock.eventRetry = 150
   const older = options.older
   if (older) {
@@ -63,18 +63,15 @@ async function open(page: Page, options: PlanOptions & { older?: () => number; n
         ? route.fallback()
         : route.fulfill({ status: older(), headers: { "access-control-allow-origin": "*" }, json: {} }),
     )
-  const newest = new RegExp(`/session/${WARN_ID}/message\\?`)
-  const asked = options.newest && page.waitForRequest(newest)
-  if (options.newest)
-    await page.route(newest, async (route) => {
-      await options.newest
+  if (options.read)
+    await page.route(READS, async (route) => {
+      await options.read?.()
       await route.fallback()
     })
   await seedSignature(page, { storage: setup.storage })
-  await page.goto(setup.paths.session)
+  await page.goto(setup.paths.session.replace(WARN_ID, options.first ?? WARN_ID))
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await asked
-  if (!asked) {
+  if (!options.read) {
     await page.locator('[data-vxs-tool="panels"]').click()
     await page.getByRole("menuitemradio", { name: /^Plan/ }).click()
     await expect(pane(page)).toBeVisible()
@@ -96,8 +93,11 @@ async function open(page: Page, options: PlanOptions & { older?: () => number; n
   }
   return {
     sent,
-    /** Whether the app has read every event given to it so far. */
-    delivered: () => queue.length === 0 && state.answered,
+    /** The app has read every event so far: it asks for the next ones only after it. */
+    heard: async () => {
+      await expect.poll(() => queue.length).toBe(0)
+      await page.waitForRequest(/\/global\/event(\?|$)/)
+    },
     works: (type: "busy" | "idle") => push("session.status", { status: { type } }),
     /** A message of the person's with a plan marker, from this window or another. */
     user: (id: string, op: unknown) =>
@@ -528,18 +528,32 @@ test("an edited plan is still there when the conversation is opened again, with 
   await expect(chips(page)).toContainText(NOTE)
 })
 
-test("a message that arrives before the conversation is read takes no comment away", async ({ page }) => {
-  const newest = Promise.withResolvers<void>()
-  const app = await open(page, { newest: newest.promise })
-  app.user("msg_2000_user", undefined)
-  // The conversation is drawn once it is read, so until then the note is only in the app's store.
-  await expect.poll(app.delivered).toBe(true)
-  newest.resolve()
-  await expect(dockApprove(page)).toBeVisible()
-  await expect(page.getByText("A note", { exact: true })).toBeVisible()
-  await expect(chips(page)).toContainText("Plan · Step 3")
-  await expect(chips(page)).toContainText(NOTE)
-})
+// Another window or a helper can write while the conversation's own messages are still read. The session itself is
+// always there before them: the page takes its folder from it.
+for (const first of [WARN_ID, "ses_installer"])
+  test(`a message that comes before the messages of the ${first === WARN_ID ? "open" : "next"} conversation are read takes no comment away`, async ({
+    page,
+  }) => {
+    const read = Promise.withResolvers<void>()
+    const asked = Promise.withResolvers<void>()
+    const app = await open(page, {
+      first,
+      read: () => {
+        asked.resolve()
+        return read.promise
+      },
+    })
+    if (first === WARN_ID) await asked.promise
+    app.user("msg_2000_user", undefined)
+    await app.heard()
+    if (first !== WARN_ID) await page.getByText(WARN_TITLE, { exact: true }).first().click()
+    await asked.promise
+    await app.heard()
+    read.resolve()
+    await expect(dockApprove(page)).toBeVisible()
+    await expect(chips(page)).toContainText("Plan · Step 3")
+    await expect(chips(page)).toContainText(NOTE)
+  })
 
 test("while an edit has changes the dock cannot run the version before it, with the pane closed too", async ({
   page,

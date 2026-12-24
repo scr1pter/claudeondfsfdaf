@@ -2,10 +2,20 @@
 // right (model, mode, effort, speed, then the Codium ring). One row, never wrapping: `createChipFit` measures the
 // labels and applies the fewest compaction steps that fit, and the chips read the step from here.
 
-import { Show, createContext, createMemo, createSignal, useContext, type Accessor, type JSX } from "solid-js"
+import {
+  Show,
+  createContext,
+  createMemo,
+  createSignal,
+  useContext,
+  type Accessor,
+  type ComponentProps,
+  type JSX,
+} from "solid-js"
 import { createStore } from "solid-js/store"
 import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { createComposerMode, createEffort, createSpeed } from "@/components/prompt-input/chip-state"
+import type { LocalStatusPill } from "@/features/local/status-pill"
 import { createChipFit, type ChipFit, type ChipLabels } from "./chip-fit"
 import { EffortChip } from "./effort-chip"
 import { ModeChip } from "./mode-chip"
@@ -16,11 +26,14 @@ import { SpeedChip } from "./speed-chip"
 import { RetentionChip, type Retention } from "./zdr"
 
 type WhereLabels = { project?: string; branch?: string }
+type Local = Omit<ComponentProps<typeof LocalStatusPill>, "place">
 
 const ChipRowContext = createContext<{
   fit: Accessor<ChipFit>
   /** A where chip names its label, so the fit counts it; undefined when the chip leaves. */
   setWhere: (chip: keyof WhereLabels, label: string | undefined) => void
+  /** Vector Local, for the place chip: while it is on, that chip says so. */
+  local: Accessor<Local | undefined>
 }>()
 
 /** The row a where chip sits in; undefined outside one. */
@@ -53,6 +66,7 @@ export function SignatureChipRow(props: {
   terminal: boolean
   /** The where group's chips. */
   where: JSX.Element
+  local?: Local
   /**
    * For a composer in a narrow place that already names the host and project (the floating chat card): no where
    * group, no Codium ring, and the model name at most 96 px wide. The how group keeps to the right.
@@ -83,7 +97,9 @@ export function SignatureChipRow(props: {
   }))
   const fit = createChipFit(row, labels, () => !!props.compact)
   return (
-    <ChipRowContext.Provider value={{ fit, setWhere: (chip, label) => setWhere(chip, label) }}>
+    <ChipRowContext.Provider
+      value={{ fit, setWhere: (chip, label) => setWhere(chip, label), local: () => props.local }}
+    >
       <div
         ref={setRow}
         data-component="vxs-chip-row"

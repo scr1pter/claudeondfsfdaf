@@ -356,6 +356,8 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-ic
   width: 16px;
   height: 16px;
   color: var(--vxs-needs);
+  /* The sign is drawn from a shared symbol: a rule for its path does not reach it, what it inherits does. */
+  stroke-width: 1.75;
 }
 /* The old shell's icon, with the line of this one's. */
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-icon"] path {
@@ -366,6 +368,18 @@ html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-ic
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-header-title"] {
   font: 500 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] {
+  margin-top: 6px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  overflow-wrap: anywhere;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] strong {
+  font-weight: 600;
+}
+html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-open"] + [data-slot="permission-hint"] {
+  color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-vxs-composer="ask"] [data-slot="permission-hint"] {
   margin-top: 4px;
@@ -762,6 +776,11 @@ html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="text"]
 html[data-shell="signature"] [data-vxs-composer="suggestion"] [data-slot="choice"] {
   color: var(--vxs-text);
 }
+html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-slot="caution"] {
+  flex: none;
+  white-space: nowrap;
+  color: var(--vxs-needs);
+}
 /* 20 px to look at, 24 px to hit. */
 html[data-shell="signature"] [data-vxs-composer="suggestion"] > button {
   position: relative;
@@ -793,6 +812,12 @@ html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="su
 }
 html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="suggestion-dismiss"]:hover {
   color: var(--vxs-text);
+}
+
+/* "Workflow started" has a place of its own over the message box. While an ask waits there it takes the measured one, as
+   every other notice does (frame/toast-place.ts). */
+html[data-shell="signature"]:has([data-vxs-ask]) [data-vxs="toast-region"]:has([data-vxs-workflow-started]) {
+  bottom: var(--vxs-toast-y2, 20px);
 }
 
 /* ---------- The end of a turn that a denied step stopped ---------- */

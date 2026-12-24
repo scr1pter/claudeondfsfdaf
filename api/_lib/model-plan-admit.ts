@@ -1,4 +1,4 @@
-import type { EntitlementSnapshot } from "../../packages/schema/src/codium-entitlements.js"
+import { ENTITLEMENTS, type EntitlementSnapshot } from "../../packages/schema/src/codium-entitlements.js"
 import { randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
 import { codiumKey } from "./codium-keys.js"
@@ -22,6 +22,7 @@ import {
   runPoolKey,
 } from "./codium-spend-ledger.js"
 import { ApiError } from "./http.js"
+import { planDayMicro } from "./model-plan-config.js"
 import { persistentStore } from "./persistent-store.js"
 
 export type AdmissionTicket = {
@@ -143,6 +144,8 @@ export async function admitModelPlan(
   if (result === "ok") return admission
   if (result === "monthly") throw monthlyShortfall()
   if (result === "stale") throw modelSpendStale()
+  const day = { totalMicro: input.funding.totalMicro, dailyShare: input.snapshot.caps.dailyShare }
+  if (result === "daily" && input.requiredMicro > planDayMicro(day)) throw dayTooSmall(input)
   if (typeof result === "string" && result in REFUSALS) {
     const refusal = REFUSALS[result as keyof typeof REFUSALS]
     throw new ApiError(refusal.status, refusal.code, refusal.message, {
@@ -151,6 +154,33 @@ export async function admitModelPlan(
     })
   }
   throw modelSpendUnavailable()
+}
+
+/**
+ * A request larger than the whole day allowed now, so "tomorrow" would be refused as well. The answer names the plan
+ * only when the plan's normal day, on the month as sold, is too small too. A new Max or Ultra subscription can start
+ * with a smaller pool, and Ultra with a smaller daily share (POOL_RAMP), and test mode caps the pool: a larger plan is
+ * not what those need. None of them ends at the next midnight, so this 429 gives no retry-after.
+ */
+function dayTooSmall(input: ModelPlanAdmission) {
+  const plan = input.snapshot.plan
+  const normal =
+    plan &&
+    planDayMicro({
+      totalMicro: input.funding.soldMicro ?? input.funding.totalMicro,
+      dailyShare: ENTITLEMENTS[plan].dailyShare,
+    })
+  if (normal !== null && input.requiredMicro <= normal)
+    return new ApiError(
+      429,
+      "MODEL_PLAN_DAILY_LIMIT",
+      "A new Codium plan can start with lower limits, and this request does not fit yours yet. Shorten the conversation or choose another model for now.",
+    )
+  return new ApiError(
+    403,
+    "MODEL_PLAN_UPGRADE_REQUIRED",
+    "This request needs more than your Codium plan allows in a day. Shorten the conversation, or choose another model or a larger plan.",
+  )
 }
 
 export async function settleModelPlan(

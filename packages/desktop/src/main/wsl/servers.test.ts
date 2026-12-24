@@ -137,6 +137,29 @@ test("ignores stale background engine checks after removing a WSL server", async
   expect(controller.getState().vectorChecks).toEqual({})
 })
 
+test("names every configured server before initialization, and starts none", async () => {
+  persistedServers = [{ id: "wsl:Debian", distro: "Debian" }]
+  const spawned: string[] = []
+  const controller = createWslServersController(
+    "1.16.2",
+    async (distro) => {
+      spawned.push(distro)
+      return new Promise<never>(() => undefined)
+    },
+    testControllerOptions(),
+  )
+  const heard: string[][] = []
+  controller.subscribe((event) => heard.push(event.state.servers.map((item) => item.config.id)))
+  expect(controller.getState().servers).toEqual([
+    { config: { id: "wsl:Debian", distro: "Debian" }, runtime: { kind: "stopped" } },
+  ])
+  await controller.replaceAccount("vct_synthetic")
+  await controller.probeAddable(["Ubuntu"])
+  expect(spawned).toEqual([])
+  expect(heard.length).toBeGreaterThan(0)
+  expect(heard.every((ids) => ids.join() === "wsl:Debian")).toBe(true)
+})
+
 test("ignores stale startup engine checks after removing a WSL server", async () => {
   persistedServers = [{ id: "wsl:Debian", distro: "Debian" }]
   releaseVectorResolve = undefined

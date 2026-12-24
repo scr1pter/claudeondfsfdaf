@@ -668,7 +668,11 @@ describe("sales follow Vector's OpenRouter balance", () => {
     })
     expect(String(emails[0]!.text)).toContain("Credits customers already bought keep working.")
 
-    const paused = { code: "CODIUM_SALES_PAUSED", statusCode: 503 }
+    const paused = {
+      code: "CODIUM_SALES_PAUSED",
+      statusCode: 503,
+      message: "New Codium purchases are temporarily unavailable. Existing plans keep working. Please try again later.",
+    }
     await expect(modelPlanCheckout(user, "vector-10", fetcher)).rejects.toMatchObject(paused)
     expect(stripe.sessions.size).toBe(1)
     // Credits already bought keep working while sales are paused.

@@ -23,12 +23,11 @@ import {
   type ReviewRequest,
   type WorkingTreeFile,
 } from "@/features/pull-requests/ai-review"
+import { REMEMBER, REMEMBERED } from "@/features/pull-requests/finding-actions"
 import { pullRequestErrorMessage } from "@/features/pull-requests/pull-request-actions"
 import {
   countOpenPullRequests,
   createPullRequests,
-  REMEMBER,
-  REMEMBERED,
   type PullRequestDetail,
   type PullRequestsProps,
   type ReviewDone,

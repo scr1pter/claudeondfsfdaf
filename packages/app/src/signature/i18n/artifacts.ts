@@ -77,6 +77,7 @@ export const artifacts = {
   "vxs.artifacts.cancel": "Cancel",
   "vxs.artifacts.close": "Close",
   "vxs.artifacts.copied": "Link copied",
+  "vxs.artifacts.copy.absent": "This session’s public copy may not include this artifact, so there is no link to copy.",
   "vxs.artifacts.saved": "Saved {{file}} to Downloads",
   "vxs.artifacts.added": "Added to chat",
   "vxs.artifacts.failed": "Something went wrong",

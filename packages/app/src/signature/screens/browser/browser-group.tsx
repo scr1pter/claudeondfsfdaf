@@ -15,11 +15,11 @@ import { askCopies, browserControl, surface } from "./control-store"
 import { browserWindowApi } from "./desktop-window"
 import { PausedGlyph } from "./glyphs"
 import { addShot } from "./shot-queue"
-import { currentTurn, isBrowserTool, rowCall } from "./steps"
+import { currentTurn, isBrowserTool, rowCall, plain } from "./steps"
 
 /** The pictures the row shows before it only counts them. */
 const SHOWN = 3
-const OPENED: string[] = ["vxs.browser.step.open", "vxs.browser.step.openTab"]
+const OPENED: string[] = ["vxs.browser.step.open", "vxs.browser.step.openTab", "vxs.browser.step.opening"]
 
 export function BrowserGroup(props: {
   parts: ToolPart[]
@@ -83,11 +83,20 @@ export function BrowserGroup(props: {
     const device = width < 600 ? "phone" : width < 1024 ? "tablet" : "desktop"
     return [label(opened), size && t(`vxs.browser.row.${device}`, { size })].filter(Boolean).join(" · ")
   }
+  /** The page the last step is on. One that still runs has not said, so it is where the steps before it were. */
+  const page = () => {
+    const step = last()
+    const on = steps()
+      .slice(0, step ? steps().indexOf(step) + 1 : 0)
+      .findLast((item) => item.where || OPENED.includes(item.verb ?? ""))
+    return on?.where || on?.target
+  }
   const detail = () => {
     const step = last()
     if (!step || step.status === "pending") return ""
-    if (paused()) return [t("vxs.browser.row.paused"), step.where || step.target].filter(Boolean).join(" · ")
-    return visit() ?? [label(step), step.where].filter(Boolean).join(" · ")
+    if (paused()) return [t("vxs.browser.row.paused"), page() || step.target].filter(Boolean).join(" · ")
+    const words = step.verb ? [t(step.verb), plain(step.target ?? "")].filter(Boolean).join(" ") : label(step)
+    return visit() ?? [words, page() === step.target ? "" : page()].filter(Boolean).join(" · ")
   }
   const shots = createMemo(() =>
     steps().flatMap((step, index) => (step.shot ? [{ ...step, n: index + 1, shot: step.shot }] : [])),

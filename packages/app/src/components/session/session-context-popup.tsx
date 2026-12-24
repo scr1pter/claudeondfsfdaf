@@ -147,6 +147,7 @@ function Body(props: Pick<ComponentProps<typeof SessionContextCard>, "switching"
       subagent={params.id !== undefined && sync().session.get(params.id)?.parentID !== undefined}
       running={running()}
       compacting={running() && latest()?.summary === true && latest()?.time.completed === undefined}
+      undone={!!(params.id && sync().session.get(params.id)?.revert)}
       onCompact={() => command.trigger("session.compact")}
       mcp={sync().data.mcp ?? {}}
       switching={props.switching}
