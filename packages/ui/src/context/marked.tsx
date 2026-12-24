@@ -1,9 +1,9 @@
-import { marked } from "marked"
+import { Marked, marked, type MarkedExtension } from "marked"
 import markedShiki from "marked-shiki"
 import katex from "katex"
 import { bundledLanguages, type BundledLanguage } from "shiki"
 import { createSimpleContext } from "./helper"
-import { colourCode } from "./marked-code"
+import { colourCode, plainCode, SMALL } from "./marked-code"
 import { katexExtension } from "./marked-math"
 import { getSharedHighlighter, registerCustomTheme, ThemeRegistrationResolved } from "@pierre/diffs"
 
@@ -440,16 +440,35 @@ function renderMathExpressions(html: string): string {
     .join("")
 }
 
-async function highlightCodeBlocks(html: string): Promise<string> {
-  const codeBlockRegex = /<pre><code(?:\s+class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g
-  const matches = [...html.matchAll(codeBlockRegex)]
-  if (matches.length === 0) return html
-
+async function highlight(code: string, lang = "text") {
   const highlighter = await getSharedHighlighter({
     themes: ["Vector"],
     langs: [],
     preferredHighlighter: "shiki-wasm",
   })
+  const language = lang in bundledLanguages ? lang : "text"
+  const loaded = () => language === "text" || highlighter.getLoadedLanguages().includes(language)
+  const loading = loaded()
+    ? undefined
+    : highlighter.loadLanguage(language as BundledLanguage).then(
+        () => undefined,
+        () => undefined,
+      )
+  // Longer code is coloured in a worker, which loads the language itself. One that cannot be loaded leaves the code
+  // plain, and the other blocks their colours.
+  if (code.length <= SMALL) await loading
+  if (code.length <= SMALL && !loaded()) return plainCode(code)
+  return colourCode(code, language, (name, part = code) =>
+    name !== "text" && !loaded()
+      ? undefined
+      : highlighter.codeToHtml(part, { lang: name, theme: "Vector", tabindex: false }),
+  )
+}
+
+async function highlightCodeBlocks(html: string): Promise<string> {
+  const codeBlockRegex = /<pre><code(?:\s+class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g
+  const matches = [...html.matchAll(codeBlockRegex)]
+  if (matches.length === 0) return html
 
   let result = html
   for (const match of matches) {
@@ -461,60 +480,33 @@ async function highlightCodeBlocks(html: string): Promise<string> {
       .replace(/&quot;/g, '"')
       .replace(/&#39;/g, "'")
 
-    let language = lang || "text"
-    if (!(language in bundledLanguages)) {
-      language = "text"
-    }
-    if (!highlighter.getLoadedLanguages().includes(language)) {
-      await highlighter.loadLanguage(language as BundledLanguage)
-    }
-
-    const highlighted = await colourCode(code, language, (lang, part = code) =>
-      highlighter.codeToHtml(part, { lang, theme: "Vector", tabindex: false }),
-    )
+    const highlighted = await highlight(code, lang)
     result = result.replace(fullMatch, () => highlighted)
   }
 
   return result
 }
 
+const links: MarkedExtension = {
+  renderer: {
+    link({ href, title, text }) {
+      // Without this an address or a title could end its attribute and add others.
+      const plain = (value: string) => value.replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+      const titleAttr = title ? ` title="${plain(title)}"` : ""
+      return `<a href="${plain(href)}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
+    },
+  },
+}
+
+/** The same Markdown with its code left plain. It waits for nothing: no highlighter and no language is loaded. */
+const uncoloured = new Marked(links, katexExtension, { renderer: { code: (token) => plainCode(token.text) + "\n" } })
+
 export type NativeMarkdownParser = (markdown: string) => Promise<string>
 
 export const { use: useMarked, provider: MarkedProvider } = createSimpleContext({
   name: "Marked",
   init: (props: { nativeParser?: NativeMarkdownParser }) => {
-    const jsParser = marked.use(
-      {
-        renderer: {
-          link({ href, title, text }) {
-            // Without this an address or a title could end its attribute and add others.
-            const plain = (value: string) =>
-              value.replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
-            const titleAttr = title ? ` title="${plain(title)}"` : ""
-            return `<a href="${plain(href)}"${titleAttr} class="external-link" target="_blank" rel="noopener noreferrer">${text}</a>`
-          },
-        },
-      },
-      katexExtension,
-      markedShiki({
-        async highlight(code, lang) {
-          const highlighter = await getSharedHighlighter({
-            themes: ["Vector"],
-            langs: [],
-            preferredHighlighter: "shiki-wasm",
-          })
-          if (!(lang in bundledLanguages)) {
-            lang = "text"
-          }
-          if (!highlighter.getLoadedLanguages().includes(lang)) {
-            await highlighter.loadLanguage(lang as BundledLanguage)
-          }
-          return colourCode(code, lang || "text", (name, part = code) =>
-            highlighter.codeToHtml(part, { lang: name, theme: "Vector", tabindex: false }),
-          )
-        },
-      }),
-    )
+    const jsParser = marked.use(links, katexExtension, markedShiki({ highlight }))
 
     if (props.nativeParser) {
       const nativeParser = props.nativeParser
@@ -524,9 +516,15 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
           const withMath = renderMathExpressions(html)
           return highlightCodeBlocks(withMath)
         },
+        async parsePlain(markdown: string): Promise<string> {
+          return renderMathExpressions(await nativeParser(markdown))
+        },
       }
     }
 
-    return jsParser
+    return {
+      parse: async (markdown: string): Promise<string> => jsParser.parse(markdown),
+      parsePlain: async (markdown: string): Promise<string> => uncoloured.parse(markdown),
+    }
   },
 })

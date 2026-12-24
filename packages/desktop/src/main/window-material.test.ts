@@ -131,7 +131,7 @@ function fakeWindow(calls: unknown[][]) {
   }
 }
 
-function setup(input: { platform?: string; release?: string; stored?: unknown } = {}) {
+function setup(input: { platform?: string; release?: string; stored?: unknown; byDefault?: boolean } = {}) {
   const system = { reducedTransparency: false, highContrast: false, forcedColors: false, dark: true }
   const store = { value: input.stored, writes: [] as (WindowDesign | undefined)[], full: false }
   const materials = createWindowMaterials({
@@ -142,6 +142,7 @@ function setup(input: { platform?: string; release?: string; stored?: unknown } 
     dark: () => system.dark,
     background: () => "#today",
     updateTitlebar: () => void calls.push(["titlebar"]),
+    signatureByDefault: input.byDefault,
     read: () => store.value,
     write(design) {
       if (store.full) throw new Error("ENOSPC")
@@ -306,6 +307,33 @@ describe("the switch at run time", () => {
     state.fullScreen = false
     emit("window:leave-full-screen")
     expect(taken()).toEqual([["lights", { x: 16, y: 16 }], ["titlebar"]])
+  })
+})
+
+describe("a build that opens in the new design", () => {
+  test("the first window has it before its page says a word, and nothing is stored twice", () => {
+    const { materials, store, open, taken } = setup({ byDefault: true })
+    const { win, look } = open()
+    expect(look.options).toEqual({
+      backgroundColor: "#00000000",
+      vibrancy: "sidebar",
+      visualEffectState: "followWindow",
+      trafficLightPosition: { x: 16, y: 16 },
+    })
+    for (const design of [on, on]) materials.set(win, design)
+    expect(taken()).toEqual([
+      ["send", "window-material", "vibrancy"],
+      ["send", "window-material", "vibrancy"],
+    ])
+    expect(store.writes).toEqual([on])
+  })
+
+  test("a page that has it off is remembered, so the next window opens without it", () => {
+    const { materials, store, open } = setup({ byDefault: true })
+    const { win } = open()
+    for (const design of [off, off]) materials.set(win, design)
+    expect(store.writes).toEqual([off])
+    expect(open().look.options).toEqual({ backgroundColor: "#today", trafficLightPosition: { x: 12, y: 14 } })
   })
 })
 

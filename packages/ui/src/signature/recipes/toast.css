@@ -25,7 +25,7 @@
 html[data-shell="signature"] [data-vxs="toast-region"] {
   position: fixed;
   /* The frame moves it clear of the message box, dialogs and the tour's card (signature/frame/toast-place.ts). */
-  left: var(--vxs-toast-x, var(--vxs-toast-left, 0px));
+  left: var(--vxs-toast-x, var(--vxs-stage-left, 0px));
   right: var(--vxs-toast-x2, 0px);
   top: var(--vxs-toast-y, auto);
   bottom: var(--vxs-toast-y2, 20px);

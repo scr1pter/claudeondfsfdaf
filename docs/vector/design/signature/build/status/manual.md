@@ -74,7 +74,8 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
 9. **"Always allow" covers what the person saw, and no more.** In Manual a line that may run something the scan does not
    see (`packages/engine/src/tool/shell/uncertain.ts`), and a key or a line typed to a program that is not the shell, are
    approved only as written. A link counts as the file it leads to as well. A repository's tool named after an edit or a
-   command has a permission of its own (`custom:edit`), and a terminal that opens the repository's own shell asks.
+   command has a permission of its own (`custom:edit`). A program that a repository's settings name as the shell is not
+   used in Manual, as the question shows only the command: this computer's shell of that name runs it.
 10. **The command question shows the whole command** and the folder it runs in, where that is not the conversation's.
     Before, it showed only the parts the rules match.
 11. **Plan mode in today's design** still saves its own plan file unasked. Its commands ask where the conversation is in
@@ -93,10 +94,19 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
 16. **One set of settings for each window, and every window hears of a choice.** The pages of a window share this
     computer's own Full access settings, so none can save an older copy over them. A choice made before the desktop has
     read them from the disk is put on top of them. Another window hears of it at once: with an engine that knows no
-    modes it would else have answered a question of a conversation that was set to Manual here.
+    modes it would else have answered a question of a conversation that was set to Manual here. The latest choice counts
+    in all of them, and Manual where two are made in the same moment. A window that opens later asks the others for it.
+    A choice on its way stays when its page goes.
 17. **A queued message goes out only in a conversation that has a mode.** Send now, Retry and Resume tell the engine the
     mode first; one that goes out by itself does so where the conversation has none yet. `run-starters.test.ts` lists
     every route and every button that starts work, and fails for a new one until somebody has decided about it.
+18. **The window reads the mode again before it answers a question by itself.** Another window or computer may have chosen
+    Manual while this one had no connection. If the engine does not say it, the question is the person's.
+19. **A first message goes in the mode the box showed when it was sent,** also when the folder gets Full access while the
+    worktree for it is still being made.
+20. **A mode picked while words wait is in the engine before they go.** A message can wait for its last answers, and a
+    queued one goes by itself. Both now wait for a mode on its way, so neither starts while the box says "Switching to
+    Manual".
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, agents of other makers started from Host locally, and the language server a repository's

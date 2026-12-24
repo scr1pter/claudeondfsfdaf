@@ -21,6 +21,7 @@ import { useGlobal } from "@/context/global"
 import { directoryKey } from "@/context/global-sync/utils"
 import { useLanguage } from "@/context/language"
 import { PermissionProvider, usePermission } from "@/context/permission"
+import { mayLeave } from "@/context/permission-mode"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection, useServer } from "@/context/server"
 import { ServerSDKProvider, useServerSDK } from "@/context/server-sdk"
@@ -87,8 +88,11 @@ export type DrainEnv = {
   known(item: FollowupItem): boolean
   /** Waits for that when the user sends the item; false, and the user told, when the engine could not say it. */
   check(item: FollowupItem): Promise<boolean>
-  /** sendFollowupDraft with this message ID. */
-  send(item: FollowupItem, messageID: string): Promise<boolean>
+  /**
+   * sendFollowupDraft with this message ID. What it asks first can take seconds: `running` says, right before the words
+   * leave, whether the queue still goes on. Stop and an undo pause it, which takes the message back.
+   */
+  send(item: FollowupItem, messageID: string, running: () => Promise<boolean>): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
   delivered(item: FollowupItem, messageID: string): Promise<boolean>
   notFound(error: unknown, sessionID: string): boolean
@@ -193,7 +197,7 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID)
+      const sent = await env.send(head, messageID, async () => !(await store.read(server, session))?.paused)
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"
@@ -298,7 +302,8 @@ export function createFollowupDrain(input: {
  * turn instead: that send marks nothing busy, and when it fails it never shows the running session idle (5.I.1).
  * `settle` sees to it that the conversation has a mode in the engine: an item an older version queued can wait in one
  * that has none. Where the engine does not take it, the item fails and stays for Retry. `allowed` is the last question
- * before the words leave: what zero data retention says by then. A no leaves the item where it is.
+ * before the words leave: what zero data retention says by then. A no leaves the item where it is. `changing`: a mode
+ * the person picked meanwhile, which the item waits for.
  */
 export async function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
@@ -310,10 +315,11 @@ export async function sendQueued(input: {
   messageID: string
   settle: () => Promise<boolean>
   allowed: () => Promise<boolean>
+  changing: () => Promise<boolean> | undefined
   t: (key: string) => string
 }) {
   if (!(await input.settle())) throw new Error(input.t("toast.permissions.mode.failed.title"))
-  if (!(await input.allowed())) return false
+  if (!(await mayLeave(input.allowed, input.changing))) return false
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
     client: input.client,
@@ -586,7 +592,7 @@ function ServerDrain() {
       })
       return false
     },
-    async send(item, messageID) {
+    async send(item, messageID, running) {
       // The claim took time, and an engine that reloaded its settings meanwhile is being asked again.
       if (!env.known(item)) return false
       const sync = directoryOf(item.sessionDirectory)
@@ -605,7 +611,8 @@ function ServerDrain() {
         settle: async () =>
           permission.hasMode(item.sessionID, item.sessionDirectory) ||
           permission.settle(item.sessionID, item.sessionDirectory, client),
-        allowed: async () => item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS)),
+        allowed: async () => (item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS))) && (await running()),
+        changing: () => permission.changing(item.sessionID, item.sessionDirectory),
         t: language.t,
       })
     },

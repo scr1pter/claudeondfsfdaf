@@ -417,6 +417,20 @@ for (const on of [true, false]) {
   })
 }
 
+test("flag on: a commit message corrected while it is checked is the one that is committed", async ({ page }) => {
+  await open(page, { on: true })
+  const at = await commitDialog(page, true)
+  await at.message.fill("Fix teh retry")
+  await at.commit.click()
+  await expect(at.checking).toBeVisible()
+  await at.message.fill("Fix the retry")
+  at.answer()
+  await expect(at.commit).toBeEnabled()
+  await at.commit.click()
+  await expect(at.dialog).toHaveCount(0)
+  await expect.poll(() => at.commits).toEqual(["vector: Fix the retry"])
+})
+
 test("flag on: the commit dialog commits the repository it was opened for, whichever is behind it by then", async ({
   page,
 }) => {

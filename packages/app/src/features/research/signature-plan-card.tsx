@@ -23,6 +23,7 @@ import {
 } from "./research-model"
 import { REPLY_LIMIT } from "./use-plan-question"
 import { PreviewPill } from "./signature-parts"
+import { speakForResearch } from "./speaking"
 
 /**
  * The research plan above the message box in the Signature shell. The question, its parts, the sites to prefer and the
@@ -91,6 +92,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
     setDraft("prefer_domains", (list) => [...list, value].slice(0, 50))
   }
 
+  speakForResearch(() => true)
   return (
     <section data-vxs-research="plan" aria-label={language.t("vxs.research.plan.title")}>
       <header data-slot="head">

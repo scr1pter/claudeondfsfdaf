@@ -88,6 +88,8 @@ export function createWindowMaterials(deps: {
   background(): string
   /** Redraws the Windows caption buttons, whose size and colour follow `signature(win)`. */
   updateTitlebar(win: BrowserWindow): void
+  /** The build opens in the new design until a page says otherwise (packages/app/src/signature/default.js). */
+  readonly signatureByDefault?: boolean
   /** What a page last said, for the next window. */
   read(): unknown
   write(design: WindowDesign | undefined): void
@@ -159,7 +161,8 @@ export function createWindowMaterials(deps: {
   return {
     /** The look a new main window opens with. */
     opening() {
-      const design = readDesign(deps.read()) ?? { signature: false, translucent: false }
+      const first = deps.signatureByDefault === true
+      const design = readDesign(deps.read()) ?? { signature: first, translucent: first }
       const material = resolve(design, false)
       const background = backgroundOf(design, material, deps.dark())
       const options: BrowserWindowConstructorOptions = {
@@ -213,8 +216,9 @@ export function createWindowMaterials(deps: {
       tell(win, state)
       // Last, because a full disk makes it throw.
       const stored = readDesign(deps.read())
-      if (!design.signature && stored) deps.write(undefined)
-      if (design.signature && (!stored?.signature || stored.translucent !== design.translucent)) deps.write(design)
+      // Off is stored only where a window without a stored design opens in the new one.
+      const next = design.signature || deps.signatureByDefault ? design : undefined
+      if (stored?.signature !== next?.signature || stored?.translucent !== next?.translucent) deps.write(next)
     },
     refresh,
     refreshAll() {

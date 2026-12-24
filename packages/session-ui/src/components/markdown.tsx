@@ -52,6 +52,12 @@ type RenderResult = {
   blocks: RenderedBlock[]
 }
 
+// Colours need the highlighter, a language's file and sometimes a worker, and any of them can be late or never come. A
+// message stands with plain code until then, and one that has its colours is not drawn plain again for a short wait.
+const FIRST_COLOURS = 100
+// Longer than a block waits for the worker (markdown-colours.ts).
+const NEXT_COLOURS = 6_000
+
 const renderedCodeTokens = new WeakMap<HTMLDivElement, RenderedCodeState>()
 
 function escape(text: string) {
@@ -387,10 +393,52 @@ export function Markdown(
   )
   // Drawn before all its colours were there: it is drawn again when they come.
   const [waits, setWaits] = createSignal(false)
+  type Colouring = { raw: string; full: Promise<string | undefined>; html?: string; plain: boolean }
+  const colouring = new Map<string, Colouring>()
+  const coloured = new Set<string>()
+  // Changes when the colours of a block that was drawn plain are there.
+  const [arrived, setArrived] = createSignal(0)
+  const startColouring = (blockKey: string, block: Block) => {
+    const own: Colouring = {
+      raw: block.raw,
+      plain: false,
+      // Also when it fails: what cannot be coloured is still Markdown.
+      full: marked.parse(block.src).catch(() => undefined),
+    }
+    colouring.set(blockKey, own)
+    void own.full.then((html) => {
+      own.html = html
+      if (own.plain && html !== undefined && colouring.get(blockKey) === own) setArrived((value) => value + 1)
+    })
+    return own
+  }
+  const parse = async (blockKey: string, block: Block) => {
+    const known = colouring.get(blockKey)
+    const own = known?.raw === block.raw ? known : startColouring(blockKey, block)
+    if (!own.plain) {
+      const time = Promise.withResolvers<undefined>()
+      const timer = setTimeout(time.resolve, coloured.has(blockKey) ? NEXT_COLOURS : FIRST_COLOURS)
+      await Promise.race([own.full, time.promise])
+      clearTimeout(timer)
+    }
+    if (own.html === undefined) {
+      own.plain = true
+      return { html: await marked.parsePlain(block.src), plain: true }
+    }
+    if (colouring.get(blockKey) === own) colouring.delete(blockKey)
+    coloured.add(blockKey)
+    return { html: own.html, plain: false }
+  }
   const [html] = createResource(
     () => {
       const projected = projection()
-      return { text: projected.text, key: local.cacheKey, projection: projected, late: waits() ? lateColours() : 0 }
+      return {
+        text: projected.text,
+        key: local.cacheKey,
+        projection: projected,
+        late: waits() ? lateColours() : 0,
+        arrived: arrived(),
+      }
     },
     async (src) => {
       if (isServer)
@@ -448,12 +496,14 @@ export function Markdown(
           }
 
           const hash = checksum(block.raw)
-          const parsed = awaitsColours(await Promise.resolve(marked.parse(block.src)))
+          const read = await parse(blockKey, block)
+          const parsed = awaitsColours(read.html)
           const safe = sanitizeMarkdown(limitColours(parsed.html))
           if (parsed.waits) setWaits(true)
-          if (key && hash && !parsed.waits) touchCachedMarkdown(key, { raw: block.raw, hash, html: safe })
+          if (key && hash && !parsed.waits && !read.plain)
+            touchCachedMarkdown(key, { raw: block.raw, hash, html: safe })
           // Another hash, so that the page takes the same text again when its colours come.
-          const drawn = parsed.waits ? `${hash}:waits` : (hash ?? "")
+          const drawn = read.plain ? `${hash}:plain` : parsed.waits ? `${hash}:waits` : (hash ?? "")
           return { key: blockKey, mode: block.mode, raw: block.raw, hash: drawn, html: safe }
         }),
       )
@@ -526,6 +576,7 @@ export function Markdown(
     if (copyCleanup) copyCleanup()
     activeCodeKeys.forEach(disposeCode)
     completedCode.clear()
+    colouring.clear()
   })
 
   return (

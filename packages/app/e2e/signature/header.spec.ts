@@ -319,6 +319,49 @@ test("flag on: the branch search names the row Enter takes, and none before a ke
   await expect(marked).toHaveText("Create branch")
 })
 
+test("flag on: Enter before the branches are read takes the branch with that name, and makes none", async ({
+  page,
+}) => {
+  const idle = scenario()
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  const read = Promise.withResolvers<void>()
+  const asked: unknown[] = []
+  await open(page, {
+    setup: {
+      ...idle,
+      setup: async (page, baseURL) => {
+        await idle.setup?.(page, baseURL)
+        await page.route(/\/session\/status(?:\?|$)/, (route) => route.fulfill({ json: {}, headers }))
+        await page.route(/\/vcs\/branches(?:\?|$)/, async (route) => {
+          await read.promise
+          return route.fulfill({
+            json: {
+              current: SIM_BRANCH,
+              branches: [
+                { name: SIM_BRANCH, current: true },
+                { name: "main", current: false },
+              ],
+            },
+            headers,
+          })
+        })
+        await page.route(/\/vcs\/switch(?:\?|$)/, (route) => {
+          if (route.request().method() === "POST") asked.push(route.request().postDataJSON())
+          return route.fulfill({ json: { branch: "main" }, headers })
+        })
+      },
+    },
+  })
+  await page.locator('[data-vxs-part="branch-chip"]').click()
+  const dialog = page.getByRole("dialog", { name: "Switch branch" })
+  await dialog.getByRole("combobox").fill("main")
+  await expect(dialog.locator("[data-active]")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  read.resolve()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => asked).toEqual([{ branch: "main", create: false }])
+})
+
 test("flag on: the branch chip opens Switch branch with the search field focused", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-part="branch-chip"]').click()

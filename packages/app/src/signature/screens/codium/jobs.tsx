@@ -78,11 +78,14 @@ function JobCard(props: {
   const [open, setOpen] = createSignal(false)
   // A job that left the list is drawn as it was until its card goes.
   const job = createMemo<HostedJob>((last) => props.job ?? last, props.job!)
-  const connected = () => held(props.computer.linked)?.some((item) => item.id === job().id) ?? false
+  const connected = () =>
+    props.computer.returned(job().id) || (held(props.computer.linked)?.some((item) => item.id === job().id) ?? false)
   const waiting = () => job().state === "queued" || job().state === "running"
-  // A waiting job already connected needs no button; one that is not (its queue answer was lost) can be connected here.
+  // A waiting or cancelled job already connected needs no button; one that is not (its queue answer was lost) can be
+  // connected here.
   const returns = () =>
-    Boolean(props.computer.sessionID()) && (!waiting() || (props.computer.linked.state !== "pending" && !connected()))
+    Boolean(props.computer.sessionID()) &&
+    ((!waiting() && job().state !== "cancelled") || (props.computer.linked.state !== "pending" && !connected()))
   const recorded = () => (job().recording?.until ?? 0) > now()
   const busy = () => props.work.busy(job().id) || undefined
   const minutes = () => (open() ? (props.work.recordings()[job().id] ?? []) : [])
@@ -103,8 +106,9 @@ function JobCard(props: {
   }
   const line = () => {
     const report = job().report
+    // The state already says it for a job the person cancelled.
     if (!report)
-      return [jobStateLabel(job()), aims(), jobReasonLine(job())]
+      return [jobStateLabel(job()), aims(), job().reason === "cancelled" ? undefined : jobReasonLine(job())]
         .filter(Boolean)
         .map((part) => typeset(part!))
         .join(" · ")
