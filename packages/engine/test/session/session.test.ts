@@ -8,7 +8,10 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionArchive } from "@vectordevai/core/share/archive"
 import { AbsolutePath } from "@vectordevai/core/schema"
-import { DateTime, Deferred, Effect, Exit, Layer, Logger, Schema } from "effect"
+import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
+import { asc, eq } from "drizzle-orm"
+import { Database } from "@vectordevai/core/database/database"
+import { EventTable } from "@vectordevai/core/event/sql"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, type SessionID } from "../../src/session/schema"
@@ -26,6 +29,7 @@ import { InstanceBootstrap } from "@/project/bootstrap"
 const it = testEffect(
   AppNodeBuilder.build(
     LayerNode.group([
+      Database.node,
       SessionNs.node,
       EventV2.node,
       SessionArchive.node,
@@ -301,6 +305,116 @@ describe("unarchiving", () => {
         undefined,
       ])
       expect((yield* session.get(info.id)).time.archived).toBeUndefined()
+      yield* session.remove(info.id)
+    }),
+  )
+})
+
+describe("archiving while an agent updates the session", () => {
+  /** Runs `late` up to where it has read the session and is about to write, then all of `first`, then the rest of `late`. */
+  const race = (first: Effect.Effect<void>, late: Effect.Effect<void>) =>
+    Effect.gen(function* () {
+      const events = yield* EventV2Bridge.Service
+      const publish = events.publish
+      const read = yield* Deferred.make<void>()
+      const go = yield* Deferred.make<void>()
+      const held: typeof publish = (definition, data, options) => {
+        Object.assign(events, { publish })
+        return Deferred.succeed(read, undefined).pipe(
+          Effect.andThen(Deferred.await(go)),
+          Effect.andThen(publish(definition, data, options)),
+        )
+      }
+      Object.assign(events, { publish: held })
+      yield* Effect.addFinalizer(() => Effect.sync(() => Object.assign(events, { publish })))
+      const fiber = yield* Effect.forkScoped(late)
+      yield* awaitDeferred(read, "the late update never came to its write")
+      yield* first
+      yield* Deferred.succeed(go, undefined)
+      yield* Fiber.join(fiber)
+    })
+
+  /** What the apps are told about the session, in order. */
+  const told = (sessionID: SessionID) =>
+    Effect.gen(function* () {
+      const updates: Array<{ title: string; archived?: number; unarchived?: true }> = []
+      const listener = (event: { payload: { type?: string; properties?: unknown } }) => {
+        if (event.payload.type !== SessionNs.Event.Updated.type) return
+        const data = event.payload.properties as typeof SessionNs.Event.Updated.data.Type
+        if (data.sessionID !== sessionID) return
+        updates.push({ title: data.info.title, archived: data.info.time.archived, unarchived: data.unarchived })
+      }
+      GlobalBus.on("event", listener)
+      yield* Effect.addFinalizer(() => Effect.sync(() => GlobalBus.off("event", listener)))
+      return updates
+    })
+
+  it.instance("an update that read the session before it was unarchived does not archive it again", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const info = yield* session.create({ title: "before" })
+      yield* session.setArchived({ sessionID: info.id, time: 5 })
+      const updates = yield* told(info.id)
+
+      yield* race(
+        session.setArchived({ sessionID: info.id, time: null }),
+        session.setTitle({ sessionID: info.id, title: "after" }),
+      )
+
+      const stored = yield* session.get(info.id)
+      expect(stored.title).toBe("after")
+      expect(stored.time.archived).toBeUndefined()
+      expect(updates).toEqual([
+        { title: "before", archived: undefined, unarchived: true },
+        { title: "after", archived: undefined, unarchived: undefined },
+      ])
+      yield* session.remove(info.id)
+    }),
+  )
+
+  it.instance("an update that read the session before it was archived still tells that it is archived", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const info = yield* session.create({ title: "before" })
+      const updates = yield* told(info.id)
+
+      yield* race(
+        session.setArchived({ sessionID: info.id, time: 5 }),
+        session.setTitle({ sessionID: info.id, title: "after" }),
+      )
+
+      const stored = yield* session.get(info.id)
+      expect(stored.title).toBe("after")
+      expect(stored.time.archived).toBe(5)
+      expect(updates).toEqual([
+        { title: "before", archived: 5, unarchived: undefined },
+        { title: "after", archived: 5, unarchived: undefined },
+      ])
+      yield* session.remove(info.id)
+    }),
+  )
+
+  it.instance("only an update that archives the session writes an archive time into its history", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const { db } = yield* Database.Service
+      const info = yield* session.create({ title: "history" })
+      yield* session.setArchived({ sessionID: info.id, time: 5 })
+      yield* session.touch(info.id)
+      yield* session.setMetadata({ sessionID: info.id, metadata: { step: 1 } })
+
+      const history = yield* db
+        .select()
+        .from(EventTable)
+        .where(eq(EventTable.aggregate_id, info.id))
+        .orderBy(asc(EventTable.seq))
+        .all()
+        .pipe(Effect.orDie)
+      const times = history
+        .filter((event) => event.type.startsWith(SessionNs.Event.Updated.type))
+        .map((event) => (event.data as { info: { time: { archived?: number } } }).info.time.archived)
+      expect(times).toEqual([5, undefined, undefined])
+      expect((yield* session.get(info.id)).time.archived).toBe(5)
       yield* session.remove(info.id)
     }),
   )
