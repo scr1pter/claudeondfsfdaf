@@ -412,7 +412,6 @@ type InstructionMemory = {
 }
 
 export interface Interface {
-  /** Locally size the fresh review helper's model-visible request, before creating or admitting a session. */
   /**
    * What a new session's first Work request on `model` takes before any conversation: its system prompt and tools, as
    * the session assembles them in this directory, with every learned skill it could list. `fixed` is counted as the
@@ -423,6 +422,7 @@ export interface Interface {
     readonly fixed: number
     readonly tools: readonly { readonly name: string; readonly description?: string; readonly parameters: unknown }[]
   }>
+  /** Locally size the fresh review helper's model-visible request, before creating or admitting a session. */
   readonly reviewFirstRequest?: (
     input: ReviewFirstRequest,
   ) => Effect.Effect<{ promptTokens: number; cached?: boolean } | undefined>
