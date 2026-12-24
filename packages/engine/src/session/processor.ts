@@ -1140,7 +1140,15 @@ const layer = Layer.effect(
             ctx.sessionID,
             Effect.gen(function* () {
               const from = start ?? (opening ? yield* result(opening) : undefined)
-              if (from) yield* recordPatch(from)
+              if (!from || !(yield* recordPatch(from))) return
+              // No closing snapshot was recorded for this step, so the request's changes are counted up to now.
+              yield* summary
+                .summarize({
+                  sessionID: ctx.sessionID,
+                  messageID: ctx.assistantMessage.parentID,
+                  to: yield* snapshot.track(),
+                })
+                .pipe(Effect.ignore)
             }),
           )
           yield* Fiber.await(work)

@@ -34,10 +34,11 @@ import { LLMEvent, Usage } from "@vectordevai/llm"
 import { Snapshot } from "../../src/snapshot"
 import { Permission } from "../../src/permission"
 
+const summarized: Parameters<SessionSummary.Interface["summarize"]>[0][] = []
 const summary = Layer.succeed(
   SessionSummary.Service,
   SessionSummary.Service.of({
-    summarize: () => Effect.void,
+    summarize: (input) => Effect.sync(() => void summarized.push(input)),
     diff: () => Effect.succeed([]),
     computeDiff: () => Effect.succeed([]),
   }),
@@ -289,6 +290,23 @@ const stalledSnapshot = () => {
     }),
   )
 }
+// A step whose tools changed a file: its opening snapshot is "before", the next one "after".
+const changedSnapshot = () => {
+  let calls = 0
+  return Layer.succeed(
+    Snapshot.Service,
+    Snapshot.Service.of({
+      init: () => Effect.void,
+      cleanup: () => Effect.void,
+      track: () => Effect.sync(() => (++calls === 1 ? "before" : "after")),
+      patch: (hash) => Effect.succeed({ hash, files: ["/repo/a.ts"] }),
+      restore: () => Effect.void,
+      revert: () => Effect.void,
+      diff: () => Effect.succeed(""),
+      diffFull: () => Effect.succeed([]),
+    }),
+  )
+}
 const billedLLM = Layer.succeed(
   LLM.Service,
   LLM.Service.of({
@@ -328,6 +346,9 @@ const unfinishedLLM = Layer.succeed(
         )
       }),
   }),
+)
+const itStopped = testEffect(
+  LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM], [Snapshot.node, changedSnapshot()]]),
 )
 const itUnfinished = testEffect(LayerNode.compile(root, [...replacements, [LLM.node, unfinishedLLM]]))
 // A Vector Codium step that settles, reporting an OpenRouter charge that would price any other unpriced model, or one
@@ -1493,6 +1514,52 @@ itFragmentFailure.live("session.processor effect tests retain partial legacy par
         expect(seen).toContain(MessageV2.Event.PartUpdated.type)
         expect(seen).toContain(Session.Event.Error.type)
         expect(seen.filter((type) => type.startsWith("session.next."))).toEqual([])
+      }),
+    { trusted: true, config: cfg },
+  ),
+)
+
+itStopped.live("session.processor effect tests count what a stopped step changed", () =>
+  provideTmpdirInstance(
+    (dir) =>
+      Effect.gen(function* () {
+        const { processors, session, provider } = yield* boot()
+        const chat = yield* session.create({})
+        const parent = yield* user(chat.id, "stop")
+        const msg = yield* assistant(chat.id, parent.id, path.resolve(dir))
+        const model = yield* provider.getModel(ref.providerID, ref.modelID)
+        const handle = yield* processors.create({ assistantMessage: msg, sessionID: chat.id, model })
+        const run = yield* handle
+          .process({
+            user: {
+              id: parent.id,
+              sessionID: chat.id,
+              role: "user",
+              time: parent.time,
+              agent: parent.agent,
+              model: ref,
+            },
+            sessionID: chat.id,
+            model,
+            agent: agent(),
+            system: [],
+            messages: [{ role: "user", content: "stop" }],
+            tools: {},
+          })
+          .pipe(Effect.forkChild)
+        yield* waitFor(
+          session.messages({ sessionID: chat.id }).pipe(
+            Effect.map((messages) =>
+              messages.find((message) => message.info.id === msg.id)?.parts.find((part) => part.type === "text"),
+            ),
+            Effect.orDie,
+          ),
+          "the step never began",
+        )
+        yield* Fiber.interrupt(run)
+        expect(summarized.filter((item) => item.sessionID === chat.id)).toEqual([
+          { sessionID: chat.id, messageID: parent.id, to: "after" },
+        ])
       }),
     { trusted: true, config: cfg },
   ),
