@@ -864,12 +864,34 @@ async function verifyMaterialized(directory: string, current: Snapshot) {
   }
   for (const source of new Set([...current[capturedDirectories], ...current[executionDirectories]])) {
     const target = path.join(directory, materializedRelativePath(source))
+    await addMissingDirectory(directory, target)
     const stat = await fs.lstat(target).catch(() => undefined)
     if (!stat?.isDirectory() || stat.isSymbolicLink()) {
       throw new Error(`Trusted workspace cache ${directory} is missing ${target}`)
     }
   }
   await ensureEmptyBunConfig(directory)
+}
+
+// The approved fingerprint covers files alone, so the same approval holds once an empty folder appears (`.vector`, made
+// for the first plan). The copy gets that folder too, empty and private. Nothing that is there is touched, and a parent
+// that is a link or a file stops it, so the check after this still refuses anything but a real folder.
+async function addMissingDirectory(directory: string, target: string) {
+  const relative = path.relative(directory, target)
+  if (!relative || !contains(directory, target)) return
+  const steps = relative.split(path.sep).map((_, index, all) => path.join(directory, ...all.slice(0, index + 1)))
+  for (const step of steps) {
+    const existing = await fs.lstat(step).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    // Another process may make it first.
+    if (!existing)
+      await fs.mkdir(step, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "EEXIST") throw error
+      })
+    const stat = existing ?? (await fs.lstat(step))
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return
+  }
 }
 
 async function ensureEmptyBunConfig(directory: string) {

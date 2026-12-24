@@ -43,12 +43,12 @@ export function releaseCaveatEntry(
     environment.RELEASE_PRERELEASE !== "false" ||
     environment.VECTOR_CHANNEL !== "prod" ||
     environment.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
-    environment.GITHUB_REF !== "refs/heads/hands" ||
+    (environment.GITHUB_REF !== "refs/heads/main" && environment.GITHUB_REF !== "refs/heads/redesign") ||
     !environment.GITHUB_REPOSITORY ||
     environment.EVENT_REPOSITORY !== environment.GITHUB_REPOSITORY
   )
     throw new Error(
-      "Hands draft notes require an explicit unsigned same-repository stable artifacts-only dispatch on hands.",
+      "Hands draft notes require an explicit unsigned same-repository stable artifacts-only dispatch on main or redesign.",
     )
   return preview.entry
 }

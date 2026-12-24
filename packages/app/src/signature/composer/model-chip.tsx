@@ -1,15 +1,18 @@
 // The model chip. It opens the model popover itself, with the open state held here, so the "Choose model" command
 // opens the same popover from the keyboard.
 
-import { Show, createSignal, onCleanup } from "solid-js"
+import { Show, createSignal } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
-import { registerModelPickerOpener } from "@/components/model-picker-state"
 import { useLanguage } from "@/context/language"
 
 export function ModelChip(props: {
   name: string
+  /** No model is chosen: the name asks for one, in the accent colour. */
+  missing?: boolean
+  /** There is no model to choose from: the chip opens this instead of its picker. */
+  onConnect?: () => void
   /** The hover line: "Choose model", with the free-model note when there is one. */
   title: string
   /** The "Choose model" shortcut. */
@@ -23,13 +26,20 @@ export function ModelChip(props: {
 }) {
   const language = useLanguage()
   const [open, setOpen] = createSignal(false)
-  onCleanup(registerModelPickerOpener(() => setOpen(true)))
+  const show = (next: boolean) => {
+    if (next && props.onConnect) return props.onConnect()
+    setOpen(next)
+  }
+  const label = () => {
+    if (props.onConnect) return language.t("vxs.composer.model.connect")
+    return props.glyph ? `${props.name} · ${props.title}` : props.title
+  }
   return (
-    <VxsTooltip label={props.glyph ? `${props.name} · ${props.title}` : props.title} keys={props.keys} placement="top">
+    <VxsTooltip label={label()} keys={props.onConnect ? undefined : props.keys} placement="top">
       <ModelSelectorPopoverV2
         model={props.selection}
         open={open()}
-        onOpenChange={setOpen}
+        onOpenChange={show}
         placement="top-end"
         triggerAs="button"
         triggerProps={{
@@ -39,7 +49,8 @@ export function ModelChip(props: {
           "data-chip": "model",
           "data-action": "prompt-model",
           "data-cc": props.glyph ? "" : undefined,
-          "aria-label": language.t("vxs.composer.model.aria", { name: props.name }),
+          "data-missing": props.missing ? "" : undefined,
+          "aria-label": props.missing ? props.name : language.t("vxs.composer.model.aria", { name: props.name }),
         }}
         onClose={props.onClose}
       >

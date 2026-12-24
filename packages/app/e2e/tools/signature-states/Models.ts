@@ -31,7 +31,7 @@ const states: BoardStates = {
   defaults: { view: "picker", account: "codium", local: "false", limit: "false" },
   base: {
     route: "session",
-    scenario: "models",
+    scenario: "model-picker",
     actions: [
       { do: "wait", selector: CHIP },
       { do: "click", selector: CHIP },
@@ -63,11 +63,27 @@ const states: BoardStates = {
     account: {
       free: {
         scenarioOptions: { account: "free" },
-        masks: [{ x: 1062, y: 485, width: 304, height: 84, note: "free models 2 to 4, grey bars on the board; their tags and context sizes go with them" }],
+        masks: [
+          {
+            x: 1062,
+            y: 485,
+            width: 304,
+            height: 84,
+            note: "free models 2 to 4, grey bars on the board; their tags and context sizes go with them",
+          },
+        ],
       },
       keys: {
         scenarioOptions: { account: "keys" },
-        masks: [{ x: 947, y: 491, width: 294, height: 112, note: "the key's models 2 to 5, grey bars on the board; their context sizes go with them" }],
+        masks: [
+          {
+            x: 947,
+            y: 491,
+            width: 294,
+            height: 112,
+            note: "the key's models 2 to 5, grey bars on the board; their context sizes go with them",
+          },
+        ],
       },
     },
     local: { true: { scenarioOptions: { local: true } } },

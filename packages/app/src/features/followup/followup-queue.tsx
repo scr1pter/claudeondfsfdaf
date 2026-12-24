@@ -567,7 +567,11 @@ function ServerDrain() {
     failed(item, error) {
       if (error instanceof ComputerSendGate.Refusal) {
         const computer = platform.computer
-        showComputerRefusal(error, language.t, computer ? () => void openComputerSetup(dialog, computer) : undefined)
+        showComputerRefusal(
+          error,
+          language.t,
+          computer ? (target) => void openComputerSetup(dialog, computer, { target }) : undefined,
+        )
         return
       }
       showToast({
@@ -670,10 +674,13 @@ function ServerDrain() {
   )
 }
 
-function DrainFor(props: { conn: ServerConnection.Any }) {
+/** By its key: a drainer goes on when its server gets a new name or password. */
+function DrainFor(props: { server: ServerConnection.Key }) {
+  const global = useGlobal()
+  const conn = createMemo(() => global.servers.list().find((item) => ServerConnection.key(item) === props.server))
   return (
-    <ServerSDKProvider server={() => props.conn}>
-      <ServerSyncProvider server={() => props.conn}>
+    <ServerSDKProvider server={conn}>
+      <ServerSyncProvider server={conn}>
         <ServerDrain />
       </ServerSyncProvider>
     </ServerSDKProvider>
@@ -696,15 +703,7 @@ export function FollowupBackgroundDrains() {
     [],
     { equals: (a, b) => a.length === b.length && a.every((value, index) => value === b[index]) },
   )
-  return (
-    <For each={keys()}>
-      {(key) => (
-        <Show when={global.servers.list().find((conn) => ServerConnection.key(conn) === key)} keyed>
-          {(conn) => <DrainFor conn={conn} />}
-        </Show>
-      )}
-    </For>
-  )
+  return <For each={keys()}>{(key) => <DrainFor server={key} />}</For>
 }
 
 /** The selected server's drainer and the background ones. Mounted once, in the router root. */
@@ -712,8 +711,8 @@ export function FollowupDrains(): JSX.Element {
   const server = useServer()
   return (
     <>
-      <Show when={server.current} keyed>
-        {(conn) => <DrainFor conn={conn} />}
+      <Show when={server.current && ServerConnection.key(server.current)} keyed>
+        {(key) => <DrainFor server={key} />}
       </Show>
       <FollowupBackgroundDrains />
     </>

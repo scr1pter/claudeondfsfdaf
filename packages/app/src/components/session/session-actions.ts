@@ -6,11 +6,14 @@ import { useNavigate } from "@solidjs/router"
 import { useMutation } from "@tanstack/solid-query"
 import { publicShareError } from "@vectordevai/schema/public-share"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createComponent } from "solid-js"
+import type { Session } from "@vectordevai/sdk/v2/client"
+import { batch, createComponent } from "solid-js"
 import { produce } from "solid-js/store"
 import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
@@ -21,9 +24,21 @@ import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { DialogDeleteSession, DialogRenameSession, type DeleteSessionResult } from "./session-action-dialogs"
-import { sessionAfterRemoval, sessionTreeIDs, transcriptView, type TranscriptView } from "./session-actions-model"
+import {
+  archivedTreeIDs,
+  sessionAfterRemoval,
+  sessionTreeIDs,
+  transcriptView,
+  type TranscriptView,
+} from "./session-actions-model"
 
-export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
+export function useSessionActions(
+  options: {
+    onTitleSaved?: () => void
+    /** The route segment of the sessions' own server, for a list that stays on screen on another server's route. */
+    serverKey?: () => string | undefined
+  } = {},
+) {
   const navigate = useNavigate()
   const sdk = useSDK()
   const sync = useSync()
@@ -34,6 +49,8 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   const pinned = useShellPinned()
   const { params, sessionKey } = useSessionKey()
   const ownership = createSessionOwnership(sessionKey)
+  const serverSDK = useServerSDK()
+  const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -45,7 +62,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   }
 
   const href = (id: string) =>
-    params.serverKey ? sessionHref(requireServerKey(params.serverKey), id) : legacySessionHref(sdk().directory, id)
+    serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id)
   const visibleSessions = () =>
     (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
 
@@ -76,7 +93,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   }))
 
   const navigateAfterRemoval = (sessionID: string, parentID?: string, nextSessionID?: string) => {
-    if (params.id !== sessionID) return
+    if (params.id !== sessionID || params.serverKey !== serverKey()) return
     if (parentID) {
       navigate(href(parentID))
       return
@@ -92,18 +109,22 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     navigate(`/${params.dir}/session`)
   }
 
-  const dropFromList = (removed: Set<string>) => {
-    sync().set(
+  // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
+  const origin = () => ({ sync: sync(), directory: sdk().directory, server: ServerConnection.key(serverSDK().server) })
+
+  const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
+    from.sync.set(
       produce((draft) => {
         draft.session = draft.session.filter((s) => !removed.has(s.id))
       }),
     )
-    for (const id of removed) sync().session.evict(id)
-    notifySessionTabsRemoved({ directory: sdk().directory, sessionIDs: [...removed] })
+    for (const id of removed) from.sync.session.evict(id)
+    notifySessionTabsRemoved({ server: from.server, directory: from.directory, sessionIDs: [...removed] })
   }
 
   const deleteSession = async (sessionID: string, acknowledgePublicShares = false): Promise<DeleteSessionResult> => {
-    const session = sync().session.get(sessionID)
+    const from = origin()
+    const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
 
@@ -129,14 +150,15 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     if (!result) return false
     if (result !== true) return result
 
-    const removed = sessionTreeIDs(sync().data.session, sessionID)
+    const removed = sessionTreeIDs(from.sync.data.session, sessionID)
     navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
-    dropFromList(removed)
+    dropFromList(from, removed)
     return true
   }
 
   const archive = async (sessionID: string) => {
-    const session = sync().session.get(sessionID)
+    const from = origin()
+    const session = from.sync.session.get(sessionID)
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
     const done = await sdk()
@@ -150,12 +172,46 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
         return false
       })
     if (!done) return false
+    const data = from.sync.data
     navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
-    dropFromList(sessionTreeIDs(sync().data.session, sessionID))
+    dropFromList(
+      from,
+      archivedTreeIDs(
+        data.session,
+        sessionID,
+        (id) => data.session_working(id) || !!data.permission[id]?.length || !!data.question[id]?.length,
+      ),
+    )
     return true
   }
 
-  const pinServer = () => params.serverKey ?? "local"
+  /**
+   * Takes a session out of the archive. `restored` runs together with its return to the session list, so a list that
+   * shows it does not draw a moment without it.
+   */
+  const unarchive = async (sessionID: string, restored?: (session: Session) => void) => {
+    // The server can be switched before the answer comes; the session is this one's.
+    const target = sync()
+    const before = target.session.get(sessionID)?.time.archived
+    // null clears the archive time.
+    const result = await sdk()
+      .client.session.update({ sessionID, time: { archived: null } }, { throwOnError: false })
+      .catch(() => undefined)
+    if (!result?.data?.id) {
+      showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
+      return
+    }
+    // Another window can archive it again before this answer arrives; its event has been applied by then.
+    const now = target.session.get(sessionID)?.time.archived
+    if (now && now !== before) return
+    const session = result.data
+    batch(() => {
+      restored?.(session)
+      target.session.remember(session)
+    })
+  }
+
+  const pinServer = () => serverKey() ?? "local"
 
   return {
     share,
@@ -172,6 +228,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
       dialog.show(() => createComponent(DialogDeleteSession, { sessionID, onDelete: deleteSession })),
     deleteSession,
     archive,
+    unarchive,
     /** The route of another session in this checkout (the subagent breadcrumb's parent). */
     href,
     open: (sessionID: string) => navigate(href(sessionID)),

@@ -1,9 +1,9 @@
-import { Show, type JSX } from "solid-js"
+import { createMemo, Show, type JSX } from "solid-js"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { ResearchPlanCard } from "@/features/research/plan-card"
-import { planCard, planPart } from "@/features/research/research-model"
+import { planCard, planPart, stickyMode } from "@/features/research/research-model"
 import { SessionPermissionDock } from "@/pages/session/composer/session-permission-dock"
 import { SessionQuestionDock } from "@/pages/session/composer/session-question-dock"
 import { SessionFollowupDock } from "@/pages/session/composer/session-followup-dock"
@@ -13,8 +13,10 @@ import { SessionWorkingStatus } from "@/pages/session/composer/session-working-s
 import { SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { workingLine } from "@/features/background-tasks/computer-card-model"
+import { computerAsk } from "@/features/computer/ask-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { Hands } from "@vectordevai/schema/hands"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
@@ -26,6 +28,8 @@ import {
   SignatureWorkLine,
 } from "@/signature/composer/docks"
 import { useSignature } from "@/signature/flag"
+import { PlanDock } from "@/signature/screens/plan/plan-dock"
+import { shownPlan } from "@/signature/screens/plan/plan-shown"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -61,24 +65,64 @@ export function SessionComposerRegion(props: {
     const agents = backgroundTasks?.cards().flatMap((card) => card.agents) ?? []
     return agents.find((agent) => agent.status === "running")?.task?.currentStep
   }
-  // The Signature work line always ends with what is happening: the retry notice, the computer line, the running
-  // helper's step, or "Thinking".
+  // "Writing the plan", or the file a running plan is editing (U44).
+  const planLine = () => {
+    const plan = shownPlan(controller.sessionID())
+    if (plan?.view.state === "drafting") return language.t("vxs.plan.work")
+    return plan?.editing && language.t("vxs.plan.step.editing", { file: getFilename(plan.editing) })
+  }
+  // The turn went to Deep research. Its researchers have rows of their own in the chat, so the line does not count them.
+  const researching = () =>
+    signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", what
+  // the plan is at, the running helper's step, or "Thinking".
+  const phrase = () =>
+    controller.phrase() ??
+    (signature() && !computer()
+      ? researching()
+        ? language.t("vxs.research.working")
+        : (planLine() ?? step() ?? language.t("ui.sessionTurn.status.thinking"))
+      : undefined)
+  const tasks = () => (researching() ? 0 : runningTasks())
   const status = () => (
     <SessionWorkingStatus
+      silent={signature()}
       working={controller.working}
       startedAt={controller.startedAt}
       tokens={controller.tokens}
       codium={controller.codium}
-      runningTasks={runningTasks}
+      runningTasks={tasks}
       computer={computer}
-      phrase={() =>
-        controller.phrase() ??
-        (signature() && !computer() ? (step() ?? language.t("ui.sessionTurn.status.thinking")) : undefined)
-      }
+      phrase={phrase}
     />
   )
-  // Signature keeps the box under a permission ask, as the board draws it; a question still takes its place.
-  const boxed = () => signature() && !!controller.state.permissionRequest() && !controller.state.questionRequest()
+  // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does.
+  const spoken = createMemo(() => {
+    if (!signature() || !controller.working()) return ""
+    const count = tasks()
+    return [count > 0 && `${count} running task${count === 1 ? "" : "s"}`, computer(), phrase()]
+      .filter(Boolean)
+      .join(" · ")
+  })
+  // A permission ask in words: the command, or what the tool does. The patterns of other asks are keys, not words.
+  const asked = () => {
+    const request = controller.state.permissionRequest()
+    if (!request) return ""
+    if (PermissionPolicy.handsAsk(request.permission))
+      return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
+    const key = `settings.permissions.tool.${request.permission}.description`
+    const tool = language.t(key as Parameters<typeof language.t>[0])
+    const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
+    return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
+  }
+  // Signature keeps the box under a permission ask and a research plan, as the boards draw it; any other question still
+  // takes its place.
+  const planned = () => {
+    const request = controller.state.questionRequest()
+    return !!request && !!plan(request)
+  }
+  const boxed = () =>
+    signature() && (controller.state.questionRequest() ? planned() : !!controller.state.permissionRequest())
   // Signature stacks every dock 8 px above the next (FRAME 7.0); the ones that keep the old skin are marked for it.
   const legacy = () => (signature() ? "legacy" : undefined)
   const project = () => {
@@ -102,8 +146,26 @@ export function SessionComposerRegion(props: {
           "md:max-w-200 md:mx-auto 2xl:max-w-[1000px]": controller.centered(),
         }}
       >
+        <Show when={signature()}>
+          <PlanDock
+            sessionID={controller.sessionID()}
+            hidden={
+              controller.child() || !!controller.state.questionRequest() || !!controller.state.permissionRequest()
+            }
+          />
+          <div role="status" class="sr-only">
+            {spoken()}
+          </div>
+          {/* The turn stands still until a permission ask is answered. Its dock takes the focus only from someone who
+              is not writing, so it is said as well. */}
+          <div role="alert" class="sr-only">
+            <Show when={controller.state.permissionRequest()?.id} keyed>
+              <span>{asked()}</span>
+            </Show>
+          </div>
+        </Show>
         <Show when={signature()} fallback={status()}>
-          <Show when={controller.working()}>
+          <Show when={controller.working() && !planned()}>
             <SignatureWorkLine>{status()}</SignatureWorkLine>
           </Show>
         </Show>

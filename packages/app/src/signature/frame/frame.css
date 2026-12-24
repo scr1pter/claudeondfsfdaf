@@ -168,7 +168,6 @@ html[data-shell="signature"] [data-vxs-session-route] [data-vector-session-panel
 }
 
 html[data-shell="signature"] [data-vxs-new-session],
-html[data-shell="signature"] [data-vxs-home],
 html[data-shell="signature"] [data-vxs-place] {
   position: relative;
   box-sizing: border-box;
@@ -180,24 +179,96 @@ html[data-shell="signature"] [data-vxs-place] {
   background: var(--vxs-main);
 }
 
-html[data-shell="signature"] [data-vxs-part="new-session-body"],
-html[data-shell="signature"] [data-vxs-part="home-body"],
+/* Today's drawers, sheets and dialogs stand as high as 165; the toasts stay above them, as today's region does. */
+html[data-shell="signature"] body [data-vxs="toast-region"] {
+  z-index: 1000;
+}
+
+/* A toast of today's app (utils/toast.tsx) in the look of recipes/toast.css. Its buttons stay under the words.
+   vector-premium.css styles these parts with !important, so the same properties need it here. */
+html[data-shell="signature"] [data-vxs="toast-region"] [data-component="toast-v2"] {
+  box-sizing: border-box;
+  width: 360px;
+  max-width: 100%;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px !important;
+  background: var(--vxs-menu) !important;
+  border: 1px solid var(--vxs-raised-border) !important;
+  box-shadow: var(--vxs-menu-shadow) !important;
+  color: var(--vxs-text) !important;
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-component="toast-v2"][data-opened] {
+  animation: vxs-ov-toast-in var(--vxs-dur-pop-in) var(--vxs-ease) both;
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-component="toast-v2"][data-closed] {
+  animation: vxs-ov-toast-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) both;
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-content"] {
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-title"] {
+  font: var(--vxs-type-menu);
+  color: var(--vxs-text);
+  white-space: normal;
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-description"] {
+  font: var(--vxs-type-menu-2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-icon"] [data-component="icon"] {
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-actions"] {
+  gap: 6px;
+  padding-left: 0;
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-actions"] [data-component="button-v2"] {
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  background: transparent;
+  box-shadow: none;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-actions"] [data-component="button-v2"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-close-button"] {
+  width: 24px;
+  height: 24px;
+  margin: -2px 0;
+  border-radius: 6px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-slot="toast-v2-close-button"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs="toast-region"] [data-component="toast-v2"] {
+    animation: none;
+  }
+}
+
 html[data-shell="signature"] [data-vxs-part="place-body"] {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-}
-
-html[data-shell="signature"] [data-vxs-part="new-session-body"] {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-html[data-shell="signature"] [data-vxs-part="new-session-column"] {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 720px;
-  padding: 0 24px;
 }

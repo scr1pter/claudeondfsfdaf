@@ -7,17 +7,17 @@ import { showToast } from "@/utils/toast"
 
 // A page the Sources tab asked Preview to open, for the browser context it names.
 const [previewRequest, setPreviewRequest] = createSignal<{ contextId: string; url: string }>()
-export { setPreviewRequest }
+export { previewRequest, setPreviewRequest }
 
-const PREVIEW_URL_STORAGE_PREFIX = "vector.preview.url.v1:"
+export const PREVIEW_URL_STORAGE_PREFIX = "vector.preview.url.v1:"
 // Lovable-style app preview: no chrome by default — Vector finds the running
 // dev server on its own and just shows the app. A manual URL lives behind the
 // slim top bar. Publishing lives in Vector Cloud, reached from Home.
 // 5000 deliberately excluded: macOS AirPlay Receiver listens there by default
 // and answers HTTP, so probing it produces a false-positive "dev server found".
-const PREVIEW_PROBE_PORTS = [5173, 3000, 3001, 5174, 4321, 8080, 8000, 4000, 4173, 1420]
+export const PREVIEW_PROBE_PORTS = [5173, 3000, 3001, 5174, 4321, 8080, 8000, 4000, 4173, 1420]
 
-async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
+export async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
   try {
     await fetch(candidate, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) })
     return true
@@ -29,7 +29,7 @@ async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
 // The panels on screen for each browser context. A panel closed while its attach was in flight detaches again once
 // the attach lands, but not while a newer panel shows that context: the desktop's detach is for the context, not the
 // panel, so it would park the browser that panel has just attached.
-const openPanels = new Map<string, number>()
+export const openPanels = new Map<string, number>()
 
 type PreviewPanelProps = {
   sessionKey: string
@@ -100,7 +100,7 @@ function ContextPreview(props: PreviewPanelProps) {
     return report
   }
 
-  const applyUrl = (next: string, allowExternal = false) => {
+  const applyUrl = (next: string, allowExternal = false, focus = false) => {
     setLoading(true)
     setUrl(next)
     setDraftUrl(next)
@@ -109,8 +109,10 @@ function ContextPreview(props: PreviewPanelProps) {
     } catch {
       // Local convenience only.
     }
+    // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
+    syncBrowserBounds()
     requestAnimationFrame(syncBrowserBounds)
-    void runBrowserCommand({ command: "openUrl", url: next, allowExternal })
+    void runBrowserCommand({ command: "openUrl", url: next, allowExternal, focus })
       .catch(() => undefined)
       .finally(() => setLoading(false))
   }
@@ -277,7 +279,7 @@ function ContextPreview(props: PreviewPanelProps) {
           class="mx-1 flex h-8 min-w-0 flex-1 items-center rounded-[9px] border border-[color:var(--vx-line)] bg-black/25 px-2.5 transition focus-within:border-[rgba(147,116,236,0.5)] focus-within:bg-black/35 focus-within:ring-2 focus-within:ring-[rgba(147,116,236,0.16)]"
           onSubmit={(event) => {
             event.preventDefault()
-            applyUrl(resolveBrowserAddress(draftUrl()), true)
+            applyUrl(resolveBrowserAddress(draftUrl()), true, true)
             event.currentTarget.querySelector("input")?.blur()
           }}
         >

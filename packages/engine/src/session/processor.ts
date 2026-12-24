@@ -5,6 +5,7 @@ import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Image } from "@/image/image"
 import { ComputerSession } from "@/computer/session"
 import { ComputerNativeActions } from "@/computer/native-actions"
+import { ComputerKeys } from "@vectordevai/core/computer/keys"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Context, Scope, Schema, Semaphore } from "effect"
 import * as Stream from "effect/Stream"
@@ -15,6 +16,7 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import { Session } from "./session"
+import { PlanSummary } from "./plan-summary"
 import { LLM } from "./llm"
 import { MessageV2 } from "./message-v2"
 import { isOverflow, refusal } from "./overflow"
@@ -61,6 +63,8 @@ const COMPUTER_OBSERVATIONS = new Set([
   "list_apps",
 ])
 
+const MOVES = new Set(["tab", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown"])
+
 // Screenshot labels, capture IDs and encoded pixels change even when the desktop does not. Both loop guards
 // compare the action's actual target and perceptual frame hash instead. Observations always count as new work.
 function computerSignature(
@@ -83,17 +87,25 @@ function computerSignature(
     }
   }
   const actions = Array.isArray(input.actions) && input.actions.length ? input.actions.filter(isRecord) : [input]
-  const frame = isRecord(metadata.frame) ? metadata.frame.hash : undefined
-  const repeat =
-    actions.length > 0 &&
-    !actions.every((action) => COMPUTER_OBSERVATIONS.has(String(action.action))) &&
-    typeof frame === "string" &&
-    frame.length > 0
+  const frame = isRecord(metadata.frame) && typeof metadata.frame.hash === "string" ? metadata.frame.hash : ""
+  // A model that cannot see pictures gets no frame: the tool keeps a digest of the text it read back instead.
+  const reading = !frame && typeof metadata.reading === "string" ? metadata.reading : ""
+  // Every read numbers the controls anew, so the tool also says what each ref named.
+  const refs: unknown[] = reading && Array.isArray(metadata.refs) ? metadata.refs : []
+  const observes = (action: Record<string, unknown>) => {
+    if (COMPUTER_OBSERVATIONS.has(String(action.action))) return true
+    if (!reading || action.action !== "key") return false
+    // Page keys are how such a model scrolls, and moving around a list or canvas can leave its text as it was.
+    const pressed = ComputerKeys.resolve(String(action.keys).split("+"))
+    return !!pressed && MOVES.has(pressed.key) && pressed.modifiers.every((modifier) => modifier === "shift")
+  }
+  const seen = frame || reading
+  const repeat = actions.length > 0 && !actions.every(observes) && seen.length > 0
   const target = isRecord(metadata.target) ? metadata.target : undefined
   const point = isRecord(metadata.point) ? metadata.point : undefined
   const app = isRecord(metadata.app) ? metadata.app.key : undefined
   const signature = JSON.stringify(
-    actions.map((action) => ({
+    actions.map((action, index) => ({
       action: action.action,
       member: action.member,
       app: actions.length === 1 ? (app ?? action.app) : action.app,
@@ -101,7 +113,7 @@ function computerSignature(
       display: actions.length === 1 ? (metadata.display ?? action.display) : action.display,
       target: actions.length === 1 && target ? { role: target.role, name: target.name } : undefined,
       point: actions.length === 1 && point ? { x: point.x, y: point.y } : { x: action.x, y: action.y },
-      ref: actions.length === 1 && point ? undefined : action.ref,
+      ref: actions.length === 1 && point ? undefined : (refs[index] ?? action.ref),
       path: Array.isArray(action.path)
         ? action.path.map((item) => (isRecord(item) ? { x: item.x, y: item.y } : item))
         : undefined,
@@ -121,7 +133,7 @@ function computerSignature(
   return {
     input: signature,
     output: createHash("sha256")
-      .update(repeat ? `${signature}\n${frame}` : id)
+      .update(repeat ? `${signature}\n${seen}` : id)
       .digest("hex"),
     repeat,
   }
@@ -151,6 +163,8 @@ type Input = {
   assistantMessage: SessionV1.Assistant
   sessionID: SessionID
   model: Provider.Model
+  /** A planning step: it changes no file, and git starts the programs a submodule's own settings name for a snapshot. */
+  planning?: boolean
 }
 
 export interface Interface {
@@ -252,9 +266,10 @@ const layer = Layer.effect(
       Fiber.await(fiber).pipe(Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value : undefined)))
 
     const create = Effect.fn("SessionProcessor.create")(function* (input: Input) {
+      const track = input.planning ? Effect.succeed(undefined) : snapshot.track()
       // The opening snapshot is taken while the request is built and sent rather than before it. The AI SDK may run
       // tools before it emits start-step, so tools are held until it lands instead (see `gate` in process).
-      const opening = yield* enqueue(input.sessionID, snapshot.track())
+      const opening = yield* enqueue(input.sessionID, track)
       // The line this model's requests wait in at its server, read the way the provider holds them, so every request
       // that waits in it is named: the user's turn, or a subagent's in a child session. On a server someone hosts the
       // agent also needs its fixed prompt to fit, and its errors come with their fix. A cloud API with no configured
@@ -328,7 +343,7 @@ const layer = Layer.effect(
       // The hash of the step's opening snapshot, taking one if this step has none yet.
       const opened = Effect.fnUntraced(function* () {
         if (ctx.snapshot) return ctx.snapshot
-        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, snapshot.track()))
+        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, track))
         ctx.opening = undefined
         ctx.snapshot = yield* result(fiber)
         return ctx.snapshot
@@ -448,6 +463,8 @@ const layer = Layer.effect(
             attachments: output.attachments,
           },
         })
+        if (match.part.tool === "plan_write" || match.part.tool === "plan_step")
+          yield* PlanSummary.sync(session, ctx.sessionID)
         if (match.part.tool === "computer")
           yield* computerSessions.markCompleted(ctx.sessionID, ctx.assistantMessage.parentID)
         yield* settleToolCall(toolCallID)
@@ -928,7 +945,7 @@ const layer = Layer.effect(
                 const work = yield* enqueue(
                   ctx.sessionID,
                   Effect.gen(function* () {
-                    const closing = yield* snapshot.track()
+                    const closing = yield* track
                     if (closing) yield* session.updatePart({ ...stepFinish, snapshot: closing })
                     const from = start ?? (opening ? yield* result(opening) : undefined)
                     const changed = from ? yield* recordPatch(from) : false

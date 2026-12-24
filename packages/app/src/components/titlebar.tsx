@@ -14,7 +14,8 @@ import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
-import { applyPath, backPath, forwardPath } from "./titlebar-history"
+import { useSignature } from "@/signature/flag"
+import { applyPath, backPath, followPath, forwardPath } from "./titlebar-history"
 import { desktopWindowCommands } from "./titlebar-window-commands"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
@@ -58,6 +59,8 @@ export function Titlebar() {
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
+  const signature = useSignature()
+  const tabs = useTabs()
   const theme = useTheme()
   const server = useServer()
   const navigate = useNavigate()
@@ -101,9 +104,10 @@ export function Titlebar() {
 
   createEffect(() => {
     const current = path()
+    const drafts = signature() ? tabs.drafts() : undefined
 
     untrack(() => {
-      const next = applyPath(history, current)
+      const next = signature() ? followPath(history, current, drafts, tabs.sentTo) : applyPath(history, current)
       if (next === history) return
       setHistory(next)
     })
@@ -340,7 +344,8 @@ export function Titlebar() {
                 id: "home.toggle",
                 title: language.t("home.title"),
                 category: language.t("command.category.view"),
-                keybind: "mod+b",
+                // In the Signature shell ⌘B is the sidebar's: once that gets another key, it must not turn into "go Home".
+                keybind: signature() ? undefined : "mod+b",
                 hidden: true,
                 onSelect: toggleHome,
               },

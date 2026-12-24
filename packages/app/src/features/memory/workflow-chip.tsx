@@ -5,6 +5,7 @@ import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useSDK } from "@/context/sdk"
+import { openDoor } from "@/signature/frame/doors"
 import { WORKFLOW_CHIP, changed, chipLabel, insightsPlace } from "./workflow"
 import "./workflow-chip.css"
 
@@ -33,12 +34,13 @@ function WorkflowChip(props: { message: AssistantMessage }) {
     setNotice(stopped ? WORKFLOW_CHIP.stopped : WORKFLOW_CHIP.failed)
   }
 
-  const insights = async () => {
-    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-    const { requestMemoryTab } = await import("@/components/settings-v2/memory")
-    requestMemoryTab("workflow")
-    void dialog.show(() => <DialogSettings section="memory" {...insightsPlace(props.message)} />)
-  }
+  const insights = () =>
+    openDoor("settings", { rest: "memory/workflow" }, async () => {
+      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+      const { requestMemoryTab } = await import("@/components/settings-v2/memory")
+      requestMemoryTab("workflow")
+      void dialog.show(() => <DialogSettings section="memory" {...insightsPlace(props.message)} />)
+    })
 
   return (
     <Show when={props.message.workflow}>
@@ -60,7 +62,7 @@ function WorkflowChip(props: { message: AssistantMessage }) {
               <p data-slot="workflow-chip-reason">{workflow().reason}</p>
               <p data-slot="workflow-chip-meta">{WORKFLOW_CHIP.own}</p>
               <div data-slot="workflow-chip-actions">
-                <ButtonV2 size="small" variant="ghost" onClick={() => void insights()}>
+                <ButtonV2 size="small" variant="ghost" onClick={insights}>
                   {WORKFLOW_CHIP.link}
                 </ButtonV2>
                 <ButtonV2 size="small" variant="ghost" onClick={() => void stop()}>

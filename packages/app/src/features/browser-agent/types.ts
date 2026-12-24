@@ -2,6 +2,8 @@ export type BrowserAgentBounds = { x: number; y: number; width: number; height: 
 
 export type BrowserAgentPageEvent = {
   contextId: string
+  /** The tab in front, which this describes. A tab that just opened has no address yet. */
+  tabId?: string
   url: string
   title: string
   canGoBack: boolean
@@ -55,6 +57,8 @@ export type BrowserAgentCommand =
   | "openTab"
   | "switchTab"
   | "closeTab"
+  | "setShared"
+  | "setHeld"
   | "readLogs"
 
 export type BrowserAgentInput = {
@@ -62,6 +66,8 @@ export type BrowserAgentInput = {
   command?: BrowserAgentCommand
   url?: string
   allowExternal?: boolean
+  /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
+  focus?: boolean
   selector?: string
   /**
    * A ref_N handle from observePage, for clickRef, typeRef, selectOption and hover, or for inspectDom to name what a
@@ -74,8 +80,12 @@ export type BrowserAgentInput = {
   deltaY?: number
   bounds?: BrowserAgentBounds
   visible?: boolean
-  /** A tab handle from listTabs (tab_N), for switchTab and closeTab. */
+  /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string
+  /** setShared, from the panel only: false keeps the page from Vector, true shares it again. */
+  shared?: boolean
+  /** setHeld, from the panel only: whether the user has the page now, taken over or handed to them. */
+  held?: boolean
   /** selectOption: the option values or visible labels to select. */
   values?: string[]
   /** click and clickRef: 2 for a double click (1 by default). */
@@ -90,7 +100,15 @@ export type BrowserAgentInput = {
   settle?: boolean
 }
 
-export type BrowserAgentTab = { id: string; url: string; title: string; active: boolean; loading: boolean }
+export type BrowserAgentTab = {
+  id: string
+  url: string
+  title: string
+  active: boolean
+  loading: boolean
+  /** The user keeps this page from Vector (setShared). */
+  private?: boolean
+}
 
 export type BrowserAgentDialog = {
   type: "alert" | "confirm" | "prompt" | "beforeunload"
@@ -197,15 +215,4 @@ export function normalizeBrowserUrl(value: string) {
   return `http://${trimmed}`
 }
 
-export function isLocalBrowserUrl(value: string) {
-  try {
-    const url = new URL(value)
-    if (url.protocol !== "http:" && url.protocol !== "https:") return false
-    const host = url.hostname.toLowerCase()
-    return (
-      host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost")
-    )
-  } catch {
-    return false
-  }
-}
+export { isLocalBrowserUrl } from "@vectordevai/schema/local-url"

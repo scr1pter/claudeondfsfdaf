@@ -7,8 +7,8 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, type Accessor } from "solid-js"
-import { useTabs } from "@/context/tabs"
+import { batch, createSignal, type Accessor } from "solid-js"
+import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
@@ -44,6 +44,8 @@ import { NO_VISION } from "@/features/local/local-model"
 import { cachedSpendPolicy, promptRunBudget } from "@/features/economics/spend-limits-api"
 import { AGENT as RESEARCH, requireResearch, sizeOf, type Depth } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
+import type { SessionPlan } from "@vectordevai/schema/session-plan"
+import { planTarget, providePlanComposer, withPlan, type PlanMessage } from "./plan-send"
 import { requireLocalEngine } from "@/features/local/engine-compatibility"
 import { BrainSchema } from "@vectordevai/core/brain/schema"
 import type { Computer } from "@vectordevai/schema/computer"
@@ -124,6 +126,8 @@ export type FollowupDraft = {
   pasted?: [number, number][]
   // Shell-mode input queued while Vector worked: it runs as a shell command when sent, never as a prompt.
   shell?: true
+  // What this message does to the session's plan (the Signature shell's Plan pane).
+  plan?: SessionPlan.Op
   // Set when the draft is queued, always mid-session: it goes out without the desktop's repository file map, even when
   // the page that sends it has not loaded the session's replies (5.I.1).
   replied?: true
@@ -175,6 +179,8 @@ type FollowupSendInput = {
 
 const draftText = (prompt: Prompt) => prompt.map((part) => ("content" in part ? part.content : "")).join("")
 
+const runsPlan = (op: SessionPlan.Op | undefined) => op?.op === "approve" || op?.op === "continue"
+
 /** A slash command the engine knows, as sendFollowupDraft and the composer send it: `/name` followed by its arguments. */
 export function isCommand(text: string, commands: readonly { name: string }[]) {
   const head = text.split(" ")[0]
@@ -207,6 +213,8 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
   const images = draftImages(input.draft.prompt)
   const messages = input.sync.data.message?.[input.draft.sessionID] ?? []
   const difficulty =
+    // "Approve and run" and "Continue the plan" start real work, however short they are.
+    (runsPlan(input.draft.plan) ? ("standard" as const) : undefined) ??
     // A cached composer hint can predate computer-aware sizing. The structured draft is authoritative at dispatch.
     (ComputerSendGate.marked(input.draft.prompt) ? undefined : input.draft.difficulty) ??
     classifyTaskDifficulty(text, {
@@ -315,6 +323,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
         model: `${input.draft.model.providerID}/${input.draft.model.modelID}`,
         variant: input.draft.variant,
         executionMode: input.draft.executionMode,
+        ...(input.draft.plan?.op === "request" ? { plan: true } : {}),
         ...(budget ? { budget } : {}),
         ...(judge ? { judge } : {}),
         ...(secondOpinion ? { secondOpinion } : {}),
@@ -336,18 +345,21 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
 
   const messageID = input.messageID ?? Identifier.ascending("message")
   const baseParts = withPasted(
-    withResearchOptions(
-      buildRequestParts({
-        prompt: input.draft.prompt,
-        context: input.draft.context,
-        images,
-        text,
-        sessionID: input.draft.sessionID,
-        messageID,
-        sessionDirectory: input.draft.sessionDirectory,
-        syntheticSlots: SYNTHETIC_SLOTS,
-      }),
-      agent === RESEARCH ? input.draft.research : undefined,
+    withPlan(
+      withResearchOptions(
+        buildRequestParts({
+          prompt: input.draft.prompt,
+          context: input.draft.context,
+          images,
+          text,
+          sessionID: input.draft.sessionID,
+          messageID,
+          sessionDirectory: input.draft.sessionDirectory,
+          syntheticSlots: SYNTHETIC_SLOTS,
+        }),
+        agent === RESEARCH ? input.draft.research : undefined,
+      ),
+      input.draft.plan,
     ),
     input.draft.pasted,
   )
@@ -680,7 +692,13 @@ function merge(spans: readonly [number, number][]) {
     }, [])
 }
 
-type RefusalCopy = ComputerSendGate.RefusalKey | "computer.action.setUp" | "computer.action.switchModel"
+type RefusalCopy =
+  | ComputerSendGate.RefusalKey
+  | "computer.action.setUp"
+  | "computer.action.switchModel"
+  | "computer.action.checkInput"
+  | "computer.inputCheck.needed"
+  | "computer.action.changeShortcut"
 
 /**
  * Tells the user why a computer-marked message stayed in the composer: the setup toast with [Set up] when onboarding
@@ -690,15 +708,31 @@ type RefusalCopy = ComputerSendGate.RefusalKey | "computer.action.setUp" | "comp
 export function showComputerRefusal(
   refusal: ComputerSendGate.Refusal,
   t: (key: RefusalCopy, params: Record<string, string>) => string,
-  openSetup?: () => void,
+  openSetup?: (target: ComputerSendGate.SetupTarget) => void,
   switchModel?: () => void,
 ) {
   const params = { name: Hands.NAME, mention: Hands.MENTION }
+  if (refusal.kind === "input")
+    return showToast({
+      title: t("computer.inputCheck.needed", params),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.checkInput", params), onClick: () => openSetup("input") }] }
+        : {}),
+    })
+  if (refusal.kind === "shortcut")
+    return showToast({
+      title: t(refusal.key, params),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.changeShortcut", params), onClick: () => openSetup("shortcut") }] }
+        : {}),
+    })
   if (refusal.kind === "setup")
     return showToast({
       title: t("computer.mention.setupFirst", params),
       ...(refusal.key === "computer.mention.setupFirst" ? {} : { description: t(refusal.key, params) }),
-      ...(openSetup ? { actions: [{ label: t("computer.action.setUp", params), onClick: openSetup }] } : {}),
+      ...(openSetup
+        ? { actions: [{ label: t("computer.action.setUp", params), onClick: () => openSetup("setup") }] }
+        : {}),
     })
   if (refusal.kind === "engine")
     return showToast({ title: "This engine cannot run this request", description: t(refusal.key, params) })
@@ -761,6 +795,40 @@ export function showZdrRefusal(message: string, zdr?: ZdrSend, model?: { provide
  */
 export type ForegroundHold = { promote?: () => Promise<boolean> }
 
+/** How long Stop waits for a research plan to close before it aborts the turn. */
+const PLAN_CLOSE_MS = 3_000
+
+// First sends of a new session that are under way, by draft. Kept outside the composer: a draft that is left and opened
+// again while its worktree or its session is being made gets a new composer, and must not send a second time.
+const [firstSends, setFirstSends] = createSignal<ReadonlySet<string>>(new Set())
+/** How many sends of each draft have ended. One that began before the last of them ended is the same send again. */
+const endedSends = new Map<string, number>()
+
+function firstSend(key: string) {
+  const before = endedSends.get(key) ?? 0
+  const own = { held: false }
+  return {
+    /** False when another send of this draft is under way, or ended since this one began. */
+    take: () => {
+      if (firstSends().has(key) || (endedSends.get(key) ?? 0) !== before) return false
+      own.held = true
+      setFirstSends((keys) => new Set([...keys, key]))
+      return true
+    },
+    release: () => {
+      if (!own.held) return
+      endedSends.set(key, before + 1)
+      setFirstSends((keys) => new Set([...keys].filter((item) => item !== key)))
+    },
+  }
+}
+
+/** `from` is the repository the draft was in when it was sent: it may be in another by now. */
+export type NewSessionWorktreeMade = (
+  directory: string,
+  from: { draft?: { id: string; server: DraftTab["server"] }; directory: string },
+) => void
+
 type PromptSubmitInput = {
   prompt: ReturnType<typeof usePrompt>
   info: Accessor<{ id: string } | undefined>
@@ -769,6 +837,8 @@ type PromptSubmitInput = {
   autoAccept: Accessor<boolean>
   mode: Accessor<"normal" | "shell">
   working: Accessor<boolean>
+  /** The Signature shell is on: a message sent in Plan mode asks for a plan in the Plan pane. */
+  signature?: Accessor<boolean>
   editor: () => HTMLDivElement | undefined
   queueScroll: () => void
   promptLength: (prompt: Prompt) => number
@@ -777,11 +847,16 @@ type PromptSubmitInput = {
   setMode: (mode: "normal" | "shell") => void
   setPopover: (popover: "at" | "slash" | null) => void
   newSessionWorktree?: Accessor<string | undefined>
-  onNewSessionWorktreeReset?: () => void
+  /** The session exists, so the choice of where it starts is used up. */
+  onNewSessionWorktreeReset?: (draftID: string | undefined) => void
+  /** No session came of it, but its new worktree is there: the next send starts in that one. */
+  onNewSessionWorktreeMade?: NewSessionWorktreeMade
   /** queueEnabled for the open session, given whether Alt+Enter flipped the mode for this message. */
   shouldQueue?: (alternate: boolean) => boolean
   queueWhileBlocked?: Accessor<boolean>
   onQueue?: (draft: FollowupDraft) => boolean | void
+  /** The research plan this session waits on. Stop closes it, and the turn ends on its own with nothing searched. */
+  plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
@@ -809,7 +884,7 @@ type PromptSubmitInput = {
   /** Vector Local is on: the models offered are only those on the servers the user listed. */
   localMode?: Accessor<boolean>
   /** Opens onboarding from the setup toast; the draft stays in the composer. */
-  openComputerSetup?: () => void
+  openComputerSetup?: (target: ComputerSendGate.SetupTarget) => void
   /** Opens the model picker from the may-train refusal; the draft stays in the composer. */
   switchModel?: () => void
   /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
@@ -896,6 +971,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
   }
 
+  // Sessions whose waiting plan Stop is closing.
+  const closing = new Set<string>()
+
+  // The person has just pressed Send, so the one thing missing opens at once; the message stays in the composer.
+  const refuseComputer = (refusal: ComputerSendGate.Refusal) => {
+    if (refusal.kind === "input" && input.openComputerSetup) return input.openComputerSetup("input")
+    showComputerRefusal(refusal, language.t, input.openComputerSetup)
+  }
+
   /**
    * Stops the open session. Without a scope it uses the Stop button setting, so Esc, Ctrl+G and Stop agree. The main
    * turn alone is the unchanged abort; after it, a toast says how many helpers still work and offers to stop them too.
@@ -903,11 +987,23 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
+    // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
-
-    serverSync().session.set("todo", sessionID, [])
-
+    const todos = serverSync().session
+    // What waits in the queue is held first. After a plan closes the turn goes on to its end by itself.
     input.onAbort?.()
+    // A second Stop while the plan is closing goes straight to the abort.
+    if (scope !== "all" && input.plan?.waiting() && !closing.has(sessionID)) {
+      closing.add(sessionID)
+      const closed = await Promise.race([
+        input.plan.close(),
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), PLAN_CLOSE_MS)),
+      ])
+      if (!closing.delete(sessionID) || closed) return
+    }
+    closing.delete(sessionID)
+
+    todos.set("todo", sessionID, [])
 
     const key = pendingKey(sessionID)
     const queued = pending.get(key)
@@ -918,13 +1014,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return Promise.resolve()
     }
     if (scope === "all") return stopAll(target)
-    await target.client.session
+    const stopped = await target.client.session
       .abort({
         sessionID,
       })
-      .catch(() => {})
+      .then(
+        () => true,
+        () => false,
+      )
     const left = target.targets.count
-    if (left === 0) return
+    if (left === 0) return stopped
     showToast({
       title: language.t(left === 1 ? "prompt.toast.helpersLeft.title.one" : "prompt.toast.helpersLeft.title.other", {
         count: left,
@@ -936,6 +1035,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         { label: language.t("prompt.toast.helpersLeft.showTasks"), onClick: () => backgroundTasksPane.open() },
       ],
     })
+    return stopped
   }
 
   const restoreCommentItems = (
@@ -951,6 +1051,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         commentID: item.commentID,
         commentOrigin: item.commentOrigin,
         preview: item.preview,
+        plan: item.plan,
       })
     }
   }
@@ -981,12 +1082,42 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     return head.startsWith("/") && sync().data.command.some((command) => command.name === head.slice(1))
   }
 
+  // A draft keeps its key when it is moved to another repository or server while its message is on its way.
+  const firstSendKey = () => {
+    if (params.id) return undefined
+    return search.draftId ? `draft:${search.draftId}` : ScopedKey.from(sdk().scope, `directory:${sdk().directory}`)
+  }
+
+  /** The first message of this draft is on its way: its worktree or its session is being made. */
+  const sending = () => {
+    const key = firstSendKey()
+    return !!key && firstSends().has(key)
+  }
+
   /** `alternate`: Alt+Enter, which flips Steer and Queue for this one message. */
   const handleSubmit = async (event: Event, options?: { alternate?: boolean }) => {
-    event.preventDefault()
-    const alternate = options?.alternate === true
+    await send(event, options)
+  }
 
-    const target = prompt.capture()
+  /** `prepared`: the Plan pane's own message, sent in place of what the editor holds. Resolves true once it is sent. */
+  const send = (event: Event, options?: { alternate?: boolean; prepared?: PlanMessage }) => {
+    event.preventDefault()
+    if (sending()) return Promise.resolve(undefined)
+    const key = firstSendKey()
+    const first = key ? firstSend(key) : undefined
+    return submit(options, first).finally(() => first?.release())
+  }
+
+  const submit = async (
+    options: { alternate?: boolean; prepared?: PlanMessage } | undefined,
+    first: ReturnType<typeof firstSend> | undefined,
+  ) => {
+    // Read once, before anything is awaited: the chip can change while the message is on its way.
+    const worktreeSelection = input.newSessionWorktree?.() || "main"
+    const alternate = options?.alternate === true
+    const prepared = options?.prepared
+
+    const target = prepared ? planTarget(prepared) : prompt.capture()
     const submission = createPromptSubmissionState({
       target,
       prompt: target.current(),
@@ -995,10 +1126,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const currentPrompt = submission.prompt
     const context = submission.context
     const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
-    const images = input.imageAttachments().slice()
+    const images = prepared ? [] : input.imageAttachments().slice()
     const isPlanMode = planMode.enabled()
-    const mode = isPlanMode ? "normal" : input.mode()
-    const requestedExecutionMode = input.executionMode?.() ?? "normal"
+    const mode = isPlanMode || prepared ? "normal" : input.mode()
+    const chosenExecutionMode = input.executionMode?.() ?? "normal"
+    // An approved plan is built, whichever lane the composer's next message would take.
+    const requestedExecutionMode = prepared && chosenExecutionMode !== "fast" ? "normal" : chosenExecutionMode
     const executionMode = requestedExecutionMode === "fast" ? "fast" : "normal"
 
     if (text.trim().length === 0 && images.length === 0 && input.commentCount() === 0) {
@@ -1054,6 +1187,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // the send started on is the one promoted to the new session.
     const sessionID = params.id
     const draftID = search.draftId
+    const from = {
+      ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
+      directory: destination.directory,
+    }
     if (marked) {
       if (gate?.prompt === currentPrompt && !gate.settled) return
       const own = { prompt: currentPrompt, settled: false }
@@ -1067,7 +1204,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
       if (gate !== own) return
       if (refusal) {
-        showComputerRefusal(refusal, language.t, input.openComputerSetup)
+        refuseComputer(refusal)
         return
       }
       // The user kept editing while the gate read: the composer now holds a newer draft than this message.
@@ -1123,7 +1260,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // after a plan from Plan mode carries the plan out.
     const messages = params.id ? (sync().data.message?.[params.id] ?? []) : []
     const difficulty =
-      mode === "normal" && !text.trim().startsWith("/")
+      mode === "normal" && !prepared && !text.trim().startsWith("/")
         ? classifyTaskDifficulty(text, {
             open: workOpen(messages, (id) => sync().data.part?.[id]),
             plan: planPending(messages),
@@ -1232,15 +1369,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
+    if (first && !first.take()) return
 
-    input.addToHistory(currentPrompt, mode)
-    input.resetHistoryNavigation()
+    if (!prepared) {
+      input.addToHistory(currentPrompt, mode)
+      input.resetHistoryNavigation()
+    }
 
     const projectDirectory = destination.directory
 
-    const isNewSession = !params.id
+    const isNewSession = !!first
     const shouldAutoAccept = !isPlanMode && isNewSession && input.autoAccept()
-    const worktreeSelection = input.newSessionWorktree?.() || "main"
 
     let sessionDirectory = projectDirectory
     let client = destination.client
@@ -1265,7 +1404,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           })
           return
         }
-        WorktreeState.pending(sdk().scope, createdWorktree.directory)
+        WorktreeState.pending(destination.scope, createdWorktree.directory)
         sessionDirectory = createdWorktree.directory
       }
 
@@ -1280,8 +1419,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         })
         serverSync().child(sessionDirectory)
       }
-
-      input.onNewSessionWorktreeReset?.()
     }
 
     let session = input.info()
@@ -1310,13 +1447,15 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           })
           return undefined
         })
+      if (!created && worktreeSelection === "create") input.onNewSessionWorktreeMade?.(sessionDirectory, from)
       if (created) {
+        input.onNewSessionWorktreeReset?.(draftID)
         seed(sessionDirectory, created)
         session = created
         if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
         local.session.promote(sessionDirectory, session.id)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
-        if (draftID) tabs.promoteDraft(draftID, { server: tabs.draft(draftID).server, sessionId: session.id })
+        if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })
         else navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
       }
@@ -1349,6 +1488,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
     }
     const pasted = takePastes(target, text)
+    const plan =
+      prepared?.op ?? (input.signature?.() && isPlanMode && agent === "plan" ? { op: "request" as const } : undefined)
     const draft: FollowupDraft = {
       sessionID: session.id,
       sessionDirectory,
@@ -1366,10 +1507,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(requestedExecutionMode === "quick" && agent === "quick" ? { size: "chat" as const } : {}),
       ...(researchSize ? { size: researchSize } : {}),
       ...(researchScope ? { research: { scope: researchScope } } : {}),
+      ...(plan ? { plan } : {}),
     }
 
     const clearInput = () => {
       submission.clear()
+      if (prepared) return
       input.setMode("normal")
       input.setPopover(null)
     }
@@ -1379,6 +1522,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!restored) return false
       restored.target.set(restored.prompt, input.promptLength(restored.prompt))
       restorePastes(restored.target, text)
+      if (prepared) return true
       if (!submission.current(prompt.capture())) return true
       input.setMode(mode)
       input.setPopover(null)
@@ -1393,8 +1537,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
-    const blockedQueue = mode === "normal" && input.queueWhileBlocked?.()
+    // The engine refuses a shell command while a plan waits, so one typed there waits in the queue as well.
+    const blockedQueue = (mode === "normal" || input.plan?.waiting()) && input.queueWhileBlocked?.()
+    // A plan's button never waits in the queue: the plan would still offer it, and a second press would add another.
     if (
+      !prepared &&
       !isNewSession &&
       (blockedQueue || (!isPlanMode && queues(input.shouldQueue, { alternate, command: mode === "shell" || slash })))
     ) {
@@ -1404,7 +1551,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       }
       clearContext(submission.target())
       clearInput()
-      return
+      return true
     }
     // A failed steer leaves the run it was joining as it was: still busy, never shown as idle.
     const steering = busy && !isNewSession
@@ -1460,6 +1607,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             model: `${model.providerID}/${model.modelID}`,
             variant,
             executionMode,
+            ...(plan ? { plan: true } : {}),
             ...(judge ? { judge } : {}),
             ...(secondOpinion ? { secondOpinion } : {}),
             ...(codeReview ? { codeReview } : {}),
@@ -1554,7 +1702,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
-    void sendFollowupDraft({
+    const sending = sendFollowupDraft({
       client,
       sync: sync(),
       serverSync: serverSync(),
@@ -1567,7 +1715,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       (sent) => {
         // A steer joins the run at its next step boundary, which a foreground subagent holds until it finishes its own
         // step (5.I.1).
-        if (!sent || !hold) return
+        if (!sent || !hold) return sent
         const promote = hold.promote
         showToast({
           title: language.t("prompt.toast.steerWaits.title"),
@@ -1575,6 +1723,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
             ? { actions: [{ label: language.t("prompt.toast.steerWaits.background"), onClick: () => void promote() }] }
             : {}),
         })
+        return sent
       },
       (err) => {
         pending.delete(pendingKey(session.id))
@@ -1582,7 +1731,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           sync().set("session_status", session.id, { type: "idle" })
         }
         const refused = zdrRefusal(err)
-        if (err instanceof ComputerSendGate.Refusal) showComputerRefusal(err, language.t, input.openComputerSetup)
+        if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.
         else if (refused) showZdrRefusal(refused, input.zdr?.(), model)
         // A prompt the engine refused is also the session's error, which the notifications show.
@@ -1593,12 +1742,28 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           })
         removeOptimisticMessage()
         if (restoreInput()) restoreCommentItems(submission.target(), commentItems)
+        return false
       },
     )
+    // The composer is ready for the next message at once; only the Plan pane waits for this one to go out.
+    return { sending }
   }
+
+  const outcome = async (event: Event, options?: { prepared?: PlanMessage }) => {
+    const result = await send(event, options)
+    return typeof result === "object" ? result.sending : result === true
+  }
+  providePlanComposer({
+    sessionID: () => params.id,
+    send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
+    submit: () => outcome(new Event("submit", { cancelable: true })),
+    focus: () => input.editor()?.focus({ preventScroll: true }),
+    stop: async () => (await abort("turn")) !== false,
+  })
 
   return {
     abort,
     handleSubmit,
+    sending,
   }
 }

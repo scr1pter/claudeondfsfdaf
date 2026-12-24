@@ -1,0 +1,433 @@
+// Every opener reaches the redesign's place or overlay once one is registered, and today's surface until then or with
+// the switch off (frame/doors.ts). The places, overlays, pages and panes here are stand-ins (doors-fixture.ts); the
+// openers are the app's own. Also: feeds run once, one toast region, the pane commands and the panel's opening width.
+// Run: bunx playwright test e2e/signature/doors.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import scenario, { installScenario, projects } from "../tools/signature-scenarios/base"
+import { installDoorFixtures, type DoorFixtures } from "./doors-fixture"
+import { seedSignature } from "./flag"
+
+const PLACES = ["settings", "vectorscope", "agent-dashboard", "connections", "automations", "search"]
+const OVERLAYS = [
+  "launcher",
+  "coordinated-runs",
+  "getting-started",
+  "help-drawer",
+  "feedback",
+  "walkthrough",
+  "palette",
+]
+
+async function open(
+  page: Page,
+  fixtures: DoorFixtures,
+  input: { on?: boolean; storage?: Record<string, string>; settings?: Record<string, unknown>; path?: string } = {},
+) {
+  const setup = scenario()
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await installDoorFixtures(page, fixtures)
+  await seedSignature(page, {
+    on: input.on ?? true,
+    settings: input.settings,
+    storage: { ...setup.storage, ...input.storage },
+  })
+  await page.goto(input.path ?? setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  return setup
+}
+
+const door = (page: Page, id: string) => page.locator(`[data-door="${id}"]`)
+const verb = (page: Page, name: string) =>
+  page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: new RegExp(`^${name}`) })
+const footer = (page: Page, name: string) =>
+  page.locator("[data-vector-nav-footer]").getByRole("button", { name, exact: true })
+const mod = (page: Page) => page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+const more = async (page: Page, name: string) => {
+  await verb(page, "More").click()
+  await page.getByRole("menuitem", { name: new RegExp(`^${name}`) }).click()
+}
+const help = async (page: Page, name: string) => {
+  await footer(page, "Help").click()
+  await page.getByRole("menuitem", { name, exact: true }).click()
+}
+
+test("flag on: the sidebar's openers reach the registered places", async ({ page }) => {
+  await open(page, { places: PLACES, settings: ["general"] })
+  for (const [name, id] of [
+    ["Search", "search"],
+    ["Automations", "automations"],
+    ["Vectorscope", "vectorscope"],
+  ] as const) {
+    await verb(page, name).click()
+    await expect(door(page, `place:${id}`)).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/place/${id}$`))
+  }
+  await more(page, "Agent Dashboard")
+  await expect(door(page, "place:agent-dashboard")).toBeVisible()
+  await more(page, "MCP")
+  await expect(door(page, "place:connections")).toHaveAttribute("data-rest", "mcp")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+test("flag on: Settings opens the place once the page is there", async ({ page }) => {
+  const setup = await open(page, { places: PLACES, settings: ["general"] })
+  await footer(page, "Settings").click()
+  await expect(door(page, "place:settings")).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+
+  await page.goto(setup.paths.session)
+  await page.keyboard.press(`${await mod(page)}+Comma`)
+  await expect(door(page, "place:settings")).toBeVisible()
+})
+
+test("flag on: Settings opens today's dialog while the page is not built", async ({ page }) => {
+  await open(page, { places: PLACES, settings: ["usage"], unbuilt: ["general"] })
+  await page.keyboard.press(`${await mod(page)}+Comma`)
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
+})
+
+test("flag on: the overlays' openers reach the registered overlays", async ({ page }) => {
+  await open(
+    page,
+    { overlays: OVERLAYS, runs: { total: 2, running: 1 } },
+    {
+      storage: {
+        "vector.onboarding.v1": JSON.stringify({ tour: true }),
+      },
+    },
+  )
+  await verb(page, "Search").click()
+  await expect(door(page, "overlay:palette")).toBeAttached()
+  await more(page, "Getting started")
+  await expect(door(page, "overlay:getting-started")).toBeAttached()
+  await more(page, "Coordinated runs")
+  await expect(door(page, "overlay:coordinated-runs")).toBeAttached()
+  await help(page, "Send feedback")
+  await expect(door(page, "overlay:feedback")).toBeAttached()
+  await help(page, "Take the tour")
+  await expect(door(page, "overlay:walkthrough")).toBeAttached()
+  // The composer hands several tasks to the launcher with this event.
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests", "Update the docs"] } }),
+    ),
+  )
+  await expect(door(page, "overlay:launcher")).toBeAttached()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+})
+
+test("flag on, nothing registered: the openers still open today's surfaces", async ({ page }) => {
+  await open(page, { unbuilt: ["general"] })
+  await help(page, "Send feedback")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await footer(page, "Settings").click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
+})
+
+test("flag off: registered places and overlays change nothing", async ({ page }) => {
+  await open(page, { places: PLACES, overlays: OVERLAYS, settings: ["general"], panes: ["plan"] }, { on: false })
+  await page.keyboard.press(`${await mod(page)}+Comma`)
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
+  await expect(page.locator("[data-door]")).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.dataset.feed)).toBeUndefined()
+})
+
+test("flag on: a place opened over a draft keeps acting on the draft's repository", async ({ page }) => {
+  await open(page, { places: ["vectorscope"] })
+  // The last project of the list, so neither the first one nor a default can stand in for it.
+  const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
+  await page.goto(`/${base64Encode(directory)}/session`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page).toHaveURL(/draftId=/)
+  await verb(page, "Vectorscope").click()
+  await expect(door(page, "place:vectorscope")).toBeVisible()
+  // Today's MCP dialog asks for the servers of the repository in front.
+  const asked = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith("/mcp"))
+  await more(page, "MCP")
+  const request = await asked
+  const sent = request.headers()["x-vector-directory"] ?? new URL(request.url()).searchParams.get("directory") ?? ""
+  expect(decodeURIComponent(sent)).toBe(directory)
+})
+
+for (const deleted of [false, true])
+  test(`flag on: agents launched from a place over a draft stay with the session it becomes${deleted ? ", until it is deleted" : ""}`, async ({
+    page,
+  }) => {
+    // The desktop's agent workspaces: what was asked for, and the records it made.
+    await page.addInitScript(() => {
+      const created: Record<string, unknown>[] = []
+      const find = async (id: string) => created.find((record) => record.id === id)
+      Object.assign(window, {
+        created,
+        api: {
+          parallelWorkspaces: {
+            list: async (scope?: { parentSessionId?: string }) =>
+              created.filter((record) => record.parentSessionId === scope?.parentSessionId),
+            create: async (input: Record<string, unknown>) => {
+              const now = new Date().toISOString()
+              const record = {
+                ...input,
+                id: `ws${created.length}`,
+                isolatedPath: `/tmp/isolated${created.length}`,
+                status: "running",
+                mergeState: "none",
+                changedFiles: [],
+                changedFilesCount: 0,
+                activity: [],
+                lastAction: "",
+                createdAt: now,
+                updatedAt: now,
+              }
+              created.push(record)
+              return record
+            },
+            run: find,
+            refresh: find,
+          },
+        },
+      })
+    })
+    await open(page, { places: ["vectorscope"] })
+    const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
+    await page.route(/\/session(\?.*)?$/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      return route.fulfill({
+        json: {
+          id: "ses_launched",
+          title: "New",
+          directory,
+          projectID: "p",
+          version: "1",
+          time: { created: 1, updated: 1 },
+        },
+      })
+    })
+    await page.goto(`/${base64Encode(directory)}/session`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page).toHaveURL(/draftId=/)
+    const draft = new URL(page.url()).searchParams.get("draftId")!
+    await verb(page, "Vectorscope").click()
+    await expect(door(page, "place:vectorscope")).toBeVisible()
+    const made = () =>
+      page.evaluate(() =>
+        (window as unknown as { created: { sourcePath: string; parentSessionId: string }[] }).created.map((record) => [
+          record.sourcePath,
+          record.parentSessionId,
+        ]),
+      )
+    for (const count of [1, 2]) {
+      await page.evaluate(() =>
+        window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
+      )
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: /^Launch/ })
+        .last()
+        .click()
+      await expect.poll(made).toEqual(Array.from({ length: count }, () => [directory, "ses_launched"]))
+      await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
+      await expect(door(page, "place:vectorscope")).toBeVisible()
+    }
+    if (!deleted) {
+      // The browser's Back is the session the draft became, and Forward the place again.
+      await page.goBack()
+      await expect(page).toHaveURL(/\/session\/ses_launched/)
+      await page.goForward()
+      await expect(door(page, "place:vectorscope")).toBeVisible()
+      // The sidebar's own Back too.
+      await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
+      await expect(page).toHaveURL(/\/session\/ses_launched/)
+      return
+    }
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new CustomEvent("vector:session-tabs-removed", { detail: { directory: "", sessionIDs: ["ses_launched"] } }),
+      ),
+    )
+    // Its session is gone, so Back leads Home, as for any draft that is no longer there, and Home is a new session.
+    await page.goBack()
+    await expect(page).toHaveURL((url) => ![null, draft].includes(url.searchParams.get("draftId")))
+    await expect(page).not.toHaveURL(/ses_launched|place\/vectorscope/)
+  })
+
+test("flag on: the /mcp command reaches the same place as the More menu", async ({ page }) => {
+  await open(page, { places: ["connections"] })
+  await page.keyboard.press(`${await mod(page)}+Semicolon`)
+  await expect(door(page, "place:connections")).toHaveAttribute("data-rest", "mcp")
+})
+
+test("flag on: feeds run while their screen is closed", async ({ page }) => {
+  await open(page, { places: ["search"] })
+  await expect(page.locator("html")).toHaveAttribute("data-feed", "ran")
+})
+
+type ShowToast = (options: { title: string; actions?: { label: string; onClick: () => void }[] }) => void
+
+test("flag on: a toast of either kind shows once, in the redesign's one region, and its buttons work", async ({
+  page,
+}) => {
+  await open(page, { toast: true }, { path: "/place/artifacts" })
+  const region = page.locator('[data-vxs="toast-region"]')
+  await expect(region).toHaveCount(1)
+  await expect(page.locator('[data-component="toast-v2-region"]')).toHaveCount(0)
+  // Today's: without a task there is nothing to launch agents for, and the launcher says so in a toast.
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
+  )
+  const today = region.getByRole("status").filter({ hasText: "Open a repository first" })
+  await expect(today).toHaveCount(1)
+  await expect(page.getByText("Open a repository first", { exact: true })).toHaveCount(1)
+  // The redesign's, while today's is still there.
+  await page.evaluate(() =>
+    (globalThis as unknown as { showVxsToast: ShowToast }).showVxsToast({
+      title: "Saved",
+      actions: [{ label: "Undo", onClick: () => (document.documentElement.dataset.undone = "yes") }],
+    }),
+  )
+  const saved = region.getByRole("status").filter({ hasText: "Saved" })
+  await expect(saved).toHaveCount(1)
+  await expect(today).toHaveCount(1)
+  // One look: the same card.
+  const look = (node: Element) => {
+    const style = getComputedStyle(node)
+    return [style.width, style.backgroundColor, style.borderRadius, style.borderTopColor, style.boxShadow]
+  }
+  expect(await today.evaluate(look)).toEqual(await saved.evaluate(look))
+  // Today's launcher opens all the same; the toasts stay above it and their buttons work.
+  await expect(page.locator("[data-vector-agent-launcher-overlay]")).toBeVisible()
+  await saved.getByRole("button", { name: "Undo" }).click()
+  await expect(page.locator("html")).toHaveAttribute("data-undone", "yes")
+  await expect(saved).toHaveCount(0)
+  await today.getByRole("button", { name: "Dismiss" }).click()
+  await expect(today).toHaveCount(0)
+})
+
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a first launch ${on ? "leaves today's checklist closed" : "opens the checklist"}`, async ({
+    page,
+  }) => {
+    await open(page, {}, { on, path: "/", storage: { "vector.onboarding.v1": "{}" } })
+    const checklist = page.getByRole("button", { name: "Close getting started" })
+    if (!on) return expect(checklist).toBeVisible()
+    // It opens 600 ms after the start.
+    await page.waitForTimeout(1_500)
+    await expect(checklist).toHaveCount(0)
+  })
+
+test("flag on: a shortcut the person recorded replaces the default one", async ({ page }) => {
+  await open(page, {}, { settings: { keybinds: { "sidebar.toggle": "mod+shift+u" } } })
+  const sidebar = page.locator('[data-vxs-part="sidebar-verbs"]')
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press(`${await mod(page)}+KeyB`)
+  await page.waitForTimeout(300)
+  await expect(sidebar).toBeVisible()
+  await page.keyboard.press(`${await mod(page)}+Shift+KeyU`)
+  await expect(sidebar).toBeHidden()
+})
+
+const chat = (page: Page) =>
+  page.locator("[data-vector-session-conversation]").evaluate((node) => (node as HTMLElement).offsetWidth)
+
+test("flag on: the panel opens as wide as its first pane's board and keeps that width", async ({ page }) => {
+  await open(page, { panes: ["plan"] })
+  const stage = await page.locator("[data-vector-session-split]").evaluate((node) => (node as HTMLElement).offsetWidth)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitemradio", { name: /^More/ }).click()
+  await expect(door(page, "pane:plan")).toBeVisible()
+  await expect.poll(() => chat(page)).toBe(stage - 656)
+  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+  await expect(strip.getByRole("img", { name: "2 of 5 steps" })).toHaveText("2/5")
+
+  // Another tab keeps it.
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(() => chat(page)).toBe(stage - 656)
+
+  // Opened again with Changes first, it is Changes' width.
+  await strip.getByRole("button", { name: "Close panel" }).click()
+  await expect.poll(() => chat(page)).toBe(stage)
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect.poll(() => chat(page)).toBe(stage - 537)
+
+  // A drag starts from the width on screen, and wins from then on.
+  const edge = await page.locator("#review-panel").evaluate((node) => node.getBoundingClientRect().x)
+  await page.mouse.move(edge, 400)
+  await page.mouse.down()
+  await page.mouse.move(edge - 60, 400, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(() => chat(page)).toBe(stage - 537 - 60)
+  await strip.getByRole("button", { name: "Close panel" }).click()
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.getByRole("menuitemradio", { name: /^More/ }).click()
+  await expect.poll(() => chat(page)).toBe(stage - 537 - 60)
+})
+
+test("flag on: a pane's command opens it, runs onCommand, and from the palette hides it again", async ({ page }) => {
+  await open(page, { panes: ["plan"] })
+  // ⌘K also searches files; the scenario's own answer is no list.
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  const run = async () => {
+    await page.keyboard.press(`${await mod(page)}+KeyK`)
+    await page.getByRole("dialog").getByRole("combobox").fill("Toggle More")
+    await page.getByRole("dialog").getByText("Toggle More").first().click()
+  }
+  await run()
+  await expect(door(page, "pane:plan")).toBeVisible()
+  await expect(page.locator("html")).toHaveAttribute("data-pane-command", "palette")
+  await run()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+})
+
+test("flag on: Escape answers the update question over a full-screen page and stays on that page", async ({ page }) => {
+  await page.route(/\/session\/status(\?.*)?$/, (route) => route.fulfill({ json: { ses_busy: { type: "busy" } } }))
+  await open(page, { update: "9.9.9" })
+  await page.evaluate(() => {
+    history.pushState({}, "", "/cloud")
+    dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await expect(page).toHaveURL(/\/cloud$/)
+  // The stand-in arrives after the sidebar's first drawing, and only an updater would announce it: draw it again.
+  await page.getByRole("button", { name: "Hide sidebar" }).click()
+  await page.getByRole("button", { name: "Show sidebar" }).click()
+  await page.locator("[data-vector-update]").click()
+  const question = page.getByRole("alertdialog", { name: "Restart to update to Vector 9.9.9?" })
+  await expect(question.getByRole("button", { name: "Later" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(question).toHaveCount(0)
+  await expect(page).toHaveURL(/\/cloud$/)
+})
+
+test("flag on: the Agent and Editor switch says what the session on screen shows", async ({ page }) => {
+  await open(page, {})
+  const mode = page.locator('[data-vxs-part="mode-switch"]')
+  const editor = page.locator("[data-vxs-code-editor]")
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByRole("button", { name: /^Recheck keyboard focus/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  await mode.getByRole("button", { name: "Editor" }).click()
+  await expect(editor).toBeVisible()
+  await expect(mode).toHaveAttribute("data-mode", "editor")
+
+  await page.goBack()
+  await expect(page).not.toHaveURL(/ses_recheck/)
+  await expect(editor).toHaveCount(0)
+  await expect(mode).toHaveAttribute("data-mode", "agent")
+
+  // In the session it was opened in, the Editor is still open.
+  await page.goForward()
+  await expect(editor).toBeVisible()
+  await expect(mode).toHaveAttribute("data-mode", "editor")
+  await page.getByRole("button", { name: "Back to Vector Agent" }).click()
+  await expect(editor).toHaveCount(0)
+  await expect(mode).toHaveAttribute("data-mode", "agent")
+})

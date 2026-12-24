@@ -51,6 +51,16 @@ describe("chip widths", () => {
     expect(chipWidths(5, text(), 72).model).toBe(26)
   })
 
+  test("a model name shorter than 72 px still takes 72, until only the glyph shows", () => {
+    expect(chipWidths(0, text(), 40).model).toBe(47 + 72)
+    expect(chipWidths(4, text(), 40).model).toBe(47 + 72)
+    expect(chipWidths(5, text(), 40).model).toBe(26)
+    const short = { text: { ...text(), model: 40 }, project: TW.vector }
+    // It is never cut, and the row steps as it does for a name of 72.
+    expect(chipFit({ ...short, composer: 465 }).model).toBeUndefined()
+    expect(steps(short)).toEqual(steps({ ...short, text: { ...text(), model: 72 } }))
+  })
+
   test("speed keeps its label while it is not Normal, and Deep research is capped at 184", () => {
     const fast = { ...text(), speed: { width: TW.Fast, normal: false, research: false } }
     expect(chipWidths(4, fast, 72).speed).toBeCloseTo(23 + TW.Fast, 5)
@@ -108,6 +118,25 @@ describe("FRAME 8.4 steps table", () => {
     expect([720, 705, 536].map((composer) => chipFit({ ...input, composer }).step)).toEqual([0, 0, 0])
     expect(chipFit({ ...input, composer: 465 }).step).toBe(3)
     expect(chipFit({ ...input, composer: 363 }).step).toBe(5)
+  })
+})
+
+describe("the project's chevron", () => {
+  const research = { ...text(), speed: { width: TW["Deep research"], normal: false, research: true } }
+
+  test("stays at every width the Chat board draws", () => {
+    for (const composer of [720, 536, 465, 363])
+      expect(chipFit({ text: text(), project: TW.vector, composer }).project).toBeUndefined()
+  })
+
+  test("waits for hover beside a pane with Deep research on, and then every label fits", () => {
+    const fit = chipFit({ text: research, project: TW["vectordev.ai"], composer: 417 })
+    expect(fit).toEqual({ step: 5, branch: false, model: undefined, project: "quiet" })
+    expect(whereWidth(TW["vectordev.ai"]) - 16 + 12 + chipWidths(5, research, 72).how).toBeLessThanOrEqual(417)
+  })
+
+  test("is not counted in a row without a project", () => {
+    expect(chipFit({ text: research, composer: 200 }).project).toBeUndefined()
   })
 })
 

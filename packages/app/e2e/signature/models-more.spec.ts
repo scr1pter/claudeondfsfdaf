@@ -7,7 +7,7 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import { FREE_MODEL_TRAINING_QUESTION } from "../../src/utils/free-model-policy-notice"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
-import models, { type ModelsOptions } from "../tools/signature-scenarios/models"
+import models, { type ModelsOptions } from "../tools/signature-scenarios/model-picker"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 

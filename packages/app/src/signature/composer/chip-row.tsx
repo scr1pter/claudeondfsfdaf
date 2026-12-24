@@ -10,7 +10,8 @@ import { createChipFit, type ChipFit, type ChipLabels } from "./chip-fit"
 import { EffortChip } from "./effort-chip"
 import { ModeChip } from "./mode-chip"
 import { ModelChip } from "./model-chip"
-import { RingChip, useRing } from "./ring-chip"
+import { useRing } from "./ring"
+import { RingChip } from "./ring-chip"
 import { SpeedChip } from "./speed-chip"
 
 type WhereLabels = { project?: string; branch?: string }
@@ -29,9 +30,12 @@ export function useChipRow() {
 export function SignatureChipRow(props: {
   model: {
     name: string
+    /** No model is chosen: the name asks for one, in the accent colour. */
+    missing?: boolean
+    /** There is no model to choose from: the chip opens this instead of its picker. */
+    onConnect?: () => void
     title: string
     keys: string
-    providerID: string | undefined
     selection: ModelSelectorModelState
     /** The providers are still loading: the model and effort chips wait. */
     loading: boolean
@@ -52,8 +56,7 @@ export function SignatureChipRow(props: {
 }) {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
-  const account = useRing(() => props.model.providerID)
-  const ring = () => (props.compact ? undefined : account())
+  const ring = props.compact ? () => undefined : useRing()
   const effort = () => !props.model.loading && props.effort.visible()
   const labels = createMemo<ChipLabels>(() => ({
     model: props.model.name,
@@ -88,6 +91,8 @@ export function SignatureChipRow(props: {
             <Show when={!props.model.loading}>
               <ModelChip
                 name={props.model.name}
+                missing={props.model.missing}
+                onConnect={props.model.onConnect}
                 title={props.model.title}
                 keys={props.model.keys}
                 selection={props.model.selection}
