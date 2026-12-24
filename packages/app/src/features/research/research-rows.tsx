@@ -70,6 +70,27 @@ export function useLanes(group: () => RunGroup | undefined, load: () => boolean 
       if (task.kind === "researcher" && task.session) void sync().session.sync(task.session)
     }
   })
+  // A session is first read from its end only. The sources are counted in all of it, so the rest is read too.
+  const asked = new Set<string>()
+  const rest = (id: string): Promise<unknown> => {
+    const history = sync().session.history
+    if (!history.more(id) || history.loading(id)) return Promise.resolve()
+    return history.loadMore(id).then(() => rest(id))
+  }
+  createEffect(() => {
+    if (!load()) return
+    const history = sync().session.history
+    for (const task of group()?.tasks ?? []) {
+      const id = task.kind === "researcher" ? task.session : undefined
+      if (!id || !history.more(id) || history.loading(id) || asked.has(id)) continue
+      asked.add(id)
+      // One that could not be read stays asked, or it would be asked for ever.
+      void rest(id).then(
+        () => asked.delete(id),
+        () => {},
+      )
+    }
+  })
   // Reconciled by task, so one researcher's next page does not draw every row again.
   const [store, setStore] = createStore<{ lanes: Lane[] }>({ lanes: [] })
   createComputed(() =>
@@ -86,6 +107,7 @@ export function useLanes(group: () => RunGroup | undefined, load: () => boolean 
             working,
             aborted: last?.role === "assistant" && last.error?.name === "MessageAbortedError",
             finished: last?.role === "assistant" && !last.error && last.time.completed !== undefined,
+            partial: !sync().session.history.complete(id),
           }
         }),
         { key: "key" },

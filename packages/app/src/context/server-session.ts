@@ -1268,6 +1268,8 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
         !meta.complete[sessionID] &&
         !!meta.cursor[sessionID],
       loading: (sessionID: string) => meta.loading[sessionID] ?? false,
+      /** Every message of the session is here, so what is counted in them is all there is. */
+      complete: (sessionID: string) => meta.complete[sessionID] ?? false,
       async loadMore(sessionID: string, count = historyMessagePageSize) {
         touch(sessionID)
         if (meta.loading[sessionID] || meta.complete[sessionID] || !meta.cursor[sessionID]) return
