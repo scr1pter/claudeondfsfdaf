@@ -1422,6 +1422,7 @@ const layer = Layer.effect(
                 provider: input.model.providerID,
                 parse,
                 set: (info) => {
+                  admission?.retrying?.()
                   return status.set(ctx.sessionID, {
                     type: "retry",
                     attempt: info.attempt,

@@ -45,7 +45,7 @@ import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import { assertExternalDirectoryEffect, readPatterns } from "@/tool/external-directory"
+import { assertExternalDirectoryEffect, readPatterns, readsUnasked } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "../mcp"
@@ -91,6 +91,7 @@ import { eq } from "drizzle-orm"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionReminders } from "./reminders"
 import { UndoNotes } from "./undo-notes"
+import { FileState } from "@/tool/file-state"
 import { Plan } from "@vectordevai/core/session/plan"
 import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
@@ -2737,6 +2738,12 @@ const layer = Layer.effect(
         working: (yield* status.get(session.id)).type !== "idle",
       })
       if (refused) return yield* refusePlan(session.id, refused)
+      // The conversation's mode is what runs, and another window or an older app may have left it at Full access.
+      if (op.op === "approve" && op.mode === "manual" && (yield* Manual.mode(sessions, session)) === "full")
+        return yield* refusePlan(
+          session.id,
+          "This plan was approved to run in Manual, but the conversation is in Full access. Choose the mode again. Nothing was sent.",
+        )
       const text = PlanMessage.hidden(op, view)
       const name = PlanFile.named(view, messages)
       const runner = PlanMessage.plans(op) ? "plan" : yield* carrier(input.agent)
@@ -2777,6 +2784,13 @@ const layer = Layer.effect(
       const human = input.parts.some((part) => part.type !== "text" || !part.synthetic)
       // The user writing again lifts "stop including helpers": their notes may start turns again.
       if (human) yield* taskNotes.unfence(input.sessionID)
+      // The notes of what the user undid hold a file's text only where this session has read or written that file, and its
+      // agent may read it, under every name it may have had, without asking.
+      const place = yield* InstanceState.context
+      const reader = input.agent ? yield* agents.get(input.agent) : yield* agents.defaultInfo()
+      const own = reader ? Permission.merge(reader.permission, session.permission ?? []) : []
+      const held = PlanGuard.held(session.permission)
+      const rules = held || reader?.name === "plan" ? PlanGuard.rules(held ? "helper" : "plan", own) : own
       const recovered = human
         ? yield* SubagentLifecycle.recover(sessions, database, input.sessionID, messageID).pipe(Effect.orDie)
         : []
@@ -2792,7 +2806,20 @@ const layer = Layer.effect(
           parts: [
             ...recovered,
             ...input.parts,
-            ...(undone.length > 0 ? [{ type: "text" as const, synthetic: true, text: UndoNotes.render(undone) }] : []),
+            ...(undone.length > 0
+              ? [
+                  {
+                    type: "text" as const,
+                    synthetic: true,
+                    text: UndoNotes.render(
+                      undone,
+                      (note) =>
+                        FileState.known(input.sessionID, note.target, [])?.stamp !== undefined &&
+                        !!note.names?.every((file) => readsUnasked(rules, place, file)),
+                    ),
+                  },
+                ]
+              : []),
           ],
         },
         options,
@@ -3319,6 +3346,8 @@ const layer = Layer.effect(
         const planner = lastUser.agent === "quick" && (yield* plans(live, msgs))
         const agentName = onBuild(lastUser) ? (planner ? "plan" : "build") : lastUser.agent
         const planning = yield* planningOf(live, agentName, msgs)
+        const above = planning === "helper" ? yield* rootSession(live) : undefined
+        const approved = above !== undefined && !PlanHold.waits(above.metadata) && !(yield* plans(above))
         const task = tasks.pop()
         // The request a root session's subagent launches count against (5.B.2): the message that opened it, or for a
         // Chat message a completion note made work, the request that launched that subagent.
@@ -3709,7 +3738,7 @@ const layer = Layer.effect(
             session: planning ? { ...session, permission: [] } : session,
             model,
             processor: handle,
-            ...(planning && !quick ? { planning } : {}),
+            ...(planning && !quick ? { planning, approved } : {}),
             ...(plan?.tool ? { plan: plan.tool } : {}),
             invokedAgents,
             messages: msgs,
@@ -4827,8 +4856,9 @@ const layer = Layer.effect(
     // memory tool, so a session that is shared, exported or opened by an invited guest later does not carry them, and
     // forgetting an entry or a document takes it out of later requests too, old sessions included. Each request fills
     // them in from the brain where allowed: personal memory and private documents only while personal memory is allowed
-    // for the request, the repository's own docs always. Lines are the same from step to step (cards keep the bytes the
-    // session was first shown), so the provider's cache still holds.
+    // for the request, the repository's own docs always. What a recall part has saved is never sent as it was: its lines
+    // are read again by id, so an edited entry says what it says now. Lines are the same from step to step (cards keep
+    // the bytes the session was first shown), so the provider's cache still holds.
     const withheldRecall = Effect.fn("SessionPrompt.withheldRecall")(function* (
       sessionID: SessionID,
       msgs: SessionV1.WithParts[],
@@ -4840,7 +4870,7 @@ const layer = Layer.effect(
       const parts = msgs.flatMap((message) => message.parts)
       const recalls = parts.flatMap((part) => {
         const recall = SessionMemory.recall(part)
-        return recall && (recall.cards.length > 0 || (personal && recall.personal.length > 0)) ? [recall] : []
+        return recall && recall.ids.length > 0 ? [recall] : []
       })
       const known = parts.flatMap((part) => {
         const value = SessionMemory.knowledge(part)
@@ -4944,7 +4974,7 @@ const layer = Layer.effect(
         parts: message.parts.flatMap((part): SessionV1.Part[] => {
           if (instead.has(part.id)) return []
           const recall = SessionMemory.recall(part)
-          if (part.type === "text" && recall && (recall.cards.length > 0 || (personal && recall.personal.length > 0))) {
+          if (part.type === "text" && recall && recall.ids.length > 0) {
             const lines = recall.ids.flatMap((id) => cards.get(id) ?? memory.get(id) ?? [])
             if (recall.review) {
               // Recall renders scope paths as well as screened note text. Use the estimator's redaction on the block.

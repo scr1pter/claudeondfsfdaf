@@ -87,4 +87,108 @@ describe("createLocalMemoryEditor", () => {
         expect(editor.busy()).toBe(false)
       },
     ))
+
+  // The file as the desktop keeps it: a save against other text than it holds is refused with what it holds.
+  const file = (content: string) => {
+    const disk = { content }
+    return {
+      disk,
+      api: {
+        read: async () => stored(disk.content),
+        write: async (next: string, expected: string) => {
+          if (disk.content !== expected) return { ...stored(disk.content), conflict: true as const }
+          disk.content = next
+          return stored(next)
+        },
+        clear: async () => empty(),
+      } satisfies LocalMemoryApi,
+    }
+  }
+
+  test("a file changed meanwhile is not overwritten: the text stays, the file is shown, and saving again replaces it", () => {
+    const memory = file("- Use Bun")
+    return withEditor(memory.api, async (editor) => {
+      await editor.refresh()
+      editor.edit()
+      editor.setDraft("- Use Bun and pnpm")
+      memory.disk.content = "- Use Bun\n- From the other window"
+
+      await editor.save()
+      expect(memory.disk.content).toBe("- Use Bun\n- From the other window")
+      expect(editor.editing()).toBe(true)
+      expect(editor.draft()).toBe("- Use Bun and pnpm")
+      expect(editor.conflict()).toBe(true)
+      expect(editor.state()?.content).toBe("- Use Bun\n- From the other window")
+      expect(editor.error()).toContain("changed on disk")
+
+      await editor.save()
+      expect(memory.disk.content).toBe("- Use Bun and pnpm")
+      expect(editor.editing()).toBe(false)
+      expect(editor.conflict()).toBe(false)
+      expect(editor.error()).toBe("")
+    })
+  })
+
+  test("text left unsaved when the panel closes is there when it opens again, and cancel ends it", async () => {
+    const memory = file("- Use Bun")
+    await withEditor(memory.api, async (editor) => {
+      await editor.refresh()
+      editor.edit()
+      editor.setDraft("- Use Bun, half typed")
+      editor.leave()
+    })
+    memory.disk.content = "- Changed meanwhile"
+    await withEditor(memory.api, async (editor) => {
+      await editor.refresh()
+      editor.resume()
+      expect(editor.editing()).toBe(true)
+      expect(editor.draft()).toBe("- Use Bun, half typed")
+      // It was typed over the older file, so that is what a save is held against.
+      await editor.save()
+      expect(memory.disk.content).toBe("- Changed meanwhile")
+      expect(editor.conflict()).toBe(true)
+      editor.cancelEdit()
+      editor.leave()
+    })
+    await withEditor(memory.api, async (editor) => {
+      editor.resume()
+      expect(editor.editing()).toBe(false)
+      expect(editor.draft()).toBe("")
+    })
+  })
+
+  test("a panel closed with nothing changed opens closed", () =>
+    withEditor(file("- Use Bun").api, async (editor) => {
+      await editor.refresh()
+      editor.edit()
+      editor.leave()
+      editor.resume()
+      expect(editor.editing()).toBe(false)
+    }))
+
+  test("a file that could not be read is not saved over as if it were empty", () => {
+    const expected: string[] = []
+    return withEditor(
+      {
+        read: async () => {
+          throw new Error("Error invoking remote method 'local-memory-read': Error: permission denied")
+        },
+        write: async (content, opened) => {
+          expected.push(opened)
+          return { ...stored("- What was there"), conflict: true }
+        },
+        clear: async () => empty(),
+      },
+      async (editor) => {
+        await editor.refresh()
+        expect(editor.error()).toBe("Vector could not load local memory: permission denied")
+        editor.edit()
+        editor.setDraft("- New")
+        await editor.save()
+        expect(expected).toEqual([""])
+        expect(editor.draft()).toBe("- New")
+        expect(editor.state()?.content).toBe("- What was there")
+      },
+    )
+  })
 })

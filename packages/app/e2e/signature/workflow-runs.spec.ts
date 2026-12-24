@@ -858,22 +858,29 @@ for (const kind of ["agent", "run"] as const)
     expect(created.filter((path) => path === "/session")).toEqual([])
   })
 
-test("with another server open, an agent launched from this computer's session belongs to that session", async ({
-  page,
-}) => {
-  const created = await besideBox(page)
-  await page.addInitScript((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
-  const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
-  await page.goto(`/server/${base64Encode(here)}/session/${WARN_ID}`)
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page.getByRole("main").getByRole("textbox").first()).toBeVisible()
-  await page.keyboard.press("ControlOrMeta+Shift+W")
-  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  await expect(launcher).toBeVisible()
-  await launcher.getByRole("textbox").last().fill("Fix the tests")
-  await launcher.getByRole("button", { name: "Launch agent" }).click()
-  await expect
-    .poll(async () => JSON.stringify(await calls(page, "workspace.create")))
-    .toContain(`"parentSessionId":"${WARN_ID}"`)
-  expect(created.filter((path) => path === "/session")).toEqual([])
-})
+for (const [name, address] of [
+  ["session", WARN_ID],
+  [
+    "agent's own chat",
+    `ses_installer?${new URLSearchParams({ project: projects[0]!.directory, parentSession: WARN_ID })}`,
+  ],
+] as const)
+  test(`with another server open, an agent launched from this computer's ${name} belongs to its task`, async ({
+    page,
+  }) => {
+    const created = await besideBox(page)
+    await page.addInitScript((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+    const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+    await page.goto(`/server/${base64Encode(here)}/session/${address}`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page.getByRole("main").getByRole("textbox").first()).toBeVisible()
+    await page.keyboard.press("ControlOrMeta+Shift+W")
+    const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+    await expect(launcher).toBeVisible()
+    await launcher.getByRole("textbox").last().fill("Fix the tests")
+    await launcher.getByRole("button", { name: "Launch agent" }).click()
+    await expect
+      .poll(async () => JSON.stringify(await calls(page, "workspace.create")))
+      .toContain(`"parentSessionId":"${WARN_ID}"`)
+    expect(created.filter((path) => path === "/session")).toEqual([])
+  })

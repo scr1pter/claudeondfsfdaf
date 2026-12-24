@@ -5,7 +5,8 @@ import { createEffect, onCleanup, untrack } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
-import { foldersOf, readRootSessions } from "./read-sessions"
+import { projectFolders } from "../../data/live-items"
+import { readRootSessions } from "./read-sessions"
 
 /** How long after a list could not be read it is asked for once more. */
 export const RETRY_MS = 5_000
@@ -42,6 +43,6 @@ export function useCatchUp() {
       // Also with a folder that failed twice: a worktree may be long gone.
       caughtUp.set(sync, count)
     }
-    untrack(() => void read(layout.projects.list().flatMap(foldersOf), true))
+    untrack(() => void read(layout.projects.list().flatMap(projectFolders), true))
   })
 }

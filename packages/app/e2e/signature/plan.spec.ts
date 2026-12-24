@@ -407,6 +407,42 @@ for (const where of ["dock", "pane"] as const)
       await expect(chips(page)).toHaveCount(answer === "sent" ? 0 : 1)
     })
 
+test("ready: an approval whose mode is set only after another session was opened is not sent as that one", async ({
+  page,
+}) => {
+  const gate = Promise.withResolvers<void>()
+  const told: string[] = []
+  const sent = await open(page, {
+    tune: (mock) => {
+      mock.capabilities = { permissionMode: true }
+      // A conversation that has a mode is asked to change it before anything is sent.
+      for (const session of mock.sessions.filter((item) => item.id === WARN_ID))
+        session.metadata = { ...Object(session.metadata), "vector.mode": { mode: "manual", by: "" } }
+    },
+    intercept: (page) =>
+      page.route(new RegExp(`/session/${WARN_ID}/mode(?:\\?|$)`), async (route) => {
+        told.push(route.request().postDataJSON().mode)
+        await gate.promise
+        return route.fallback()
+      }),
+  })
+  await openPane(page)
+  await footer(page).getByRole("button", { name: "Run in Manual", exact: true }).click()
+  await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+  await footer(page).getByRole("button", { name: "Approve and run", exact: true }).click()
+  await expect.poll(() => told).toEqual(["full"])
+  await page.getByText("Release 1.99.114 checklist", { exact: true }).first().click()
+  await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+  gate.resolve()
+  // The person is told, and the session it was pressed in is back in Manual, its plan still waiting.
+  await expect(page.getByText("Couldn’t send. Try again.", { exact: true })).toBeVisible()
+  await expect.poll(() => told).toEqual(["full", "manual"])
+  await page.waitForTimeout(500)
+  expect(sent).toEqual([])
+  await page.goBack()
+  await expect(readyDock(page)).toBeVisible()
+})
+
 test("drafting: Discard while Vector asks a question stops the run too, in its own session", async ({ page }) => {
   const calls: string[] = []
   page.on("request", (request) => {

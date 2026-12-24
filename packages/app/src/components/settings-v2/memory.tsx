@@ -419,7 +419,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
               </div>
             }
           >
-            <LocalMemoryPanel />
+            <LocalMemoryPanel onChanged={refresh} />
           </Show>
         </Show>
 

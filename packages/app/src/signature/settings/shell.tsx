@@ -17,6 +17,7 @@ import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
 import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue } from "./search-index"
+import { SettingsServerGate } from "./server-scope"
 
 export function SettingsShell(props: { rest: string }) {
   const ctx = useFrameContext()
@@ -130,7 +131,9 @@ export function SettingsShell(props: { rest: string }) {
           >
             {(def) => (
               <Suspense>
-                <Dynamic component={def.component} />
+                <SettingsServerGate page={def.id}>
+                  <Dynamic component={def.component} />
+                </SettingsServerGate>
               </Suspense>
             )}
           </Show>

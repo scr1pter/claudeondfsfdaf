@@ -18,7 +18,20 @@ import type { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SessionStatus } from "@/session/status"
 import { testEffect } from "../lib/effect"
-import { asked, layer, mcpReaders, mcpRuns, model, patchModel, planned, project, say, tools, tree } from "../lib/plan"
+import {
+  approve,
+  asked,
+  layer,
+  mcpReaders,
+  mcpRuns,
+  model,
+  patchModel,
+  planned,
+  project,
+  say,
+  tools,
+  tree,
+} from "../lib/plan"
 
 const it = testEffect(layer)
 
@@ -213,6 +226,86 @@ describe("a conversation in Manual", () => {
     60_000,
   )
 
+  // A program like an editor: it changes a file on a key, with no Enter.
+  const KEYS = `process.stdin.setRawMode(true)
+process.stdin.on("data", (data) => String(data).includes("Z") && require("fs").writeFileSync("kept.txt", "gone"))
+console.log("ready")`
+  const RUN = `${process.execPath} keys.js`
+
+  for (const [name, steps, expected] of [
+    // The shell reads no continuation in a comment, and neither does a program that is not a shell.
+    ["a line that ends in a comment with a backslash", [{ text: "touch f #\\", enter: true }], [["bash", "touch f"]]],
+    [
+      "the line after one that ends in a comment with a backslash",
+      [
+        { text: "true #\\", enter: true },
+        { text: "touch f", enter: true },
+      ],
+      [
+        ["bash", "true"],
+        ["bash", "touch f", "#unread touch f"],
+      ],
+    ],
+    [
+      "keys a program started in the shell acts on without Enter",
+      [{ text: RUN, enter: true }, { text: "Z" }],
+      [
+        ["bash", RUN],
+        ["bash", "Z", "#unread Z"],
+      ],
+    ],
+    [
+      "keys sent along with the line that starts the program",
+      [{ text: `${RUN}\nZ` }],
+      [
+        ["bash", RUN],
+        ["bash", "Z", "#unread Z"],
+      ],
+    ],
+    [
+      "keys for a program that took the shell's place",
+      [{ text: `exec ${RUN}`, enter: true }, { text: "Z" }],
+      [
+        ["bash", `exec ${RUN}`],
+        ["bash", "Z", "#unread Z"],
+      ],
+    ],
+  ] as const)
+    it.instance(
+      `asks before ${name} in a terminal`,
+      () =>
+        Effect.gen(function* () {
+          const { directory, llm } = yield* project()
+          const sessions = yield* Session.Service
+          yield* Effect.promise(() => Bun.write(path.join(directory, "keys.js"), KEYS))
+          const before = yield* tree(directory)
+          const chat = yield* conversation("manual")
+          yield* llm.tool("terminal", { action: "open" })
+          yield* llm.text("open")
+          yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), reject)
+          const id = /pty_\w+/.exec(JSON.stringify(tools(yield* sessions.messages({ sessionID: chat.id }))))?.[0]
+          const seen = yield* Effect.forEach(steps, (step, index) =>
+            Effect.gen(function* () {
+              yield* llm.tool("terminal", { action: "type", id, ...step })
+              if (index < steps.length - 1) {
+                yield* llm.tool("terminal", { action: "wait", id, quiet: 1500 })
+                yield* llm.text("done")
+              }
+              // The last question of the last step is the one refused.
+              const { questions } = yield* asked(say(chat.id, "Type it", { size: "standard" }), (question) =>
+                asks([question])[0].join() === expected[expected.length - 1].join() ? reject() : once(),
+              )
+              return asks(questions)
+            }),
+          )
+          expect(seen.flat()).toEqual(expected.map((item) => [...item]))
+          yield* Effect.sleep("500 millis")
+          expect(yield* tree(directory)).toBe(before)
+        }),
+      { git: true },
+      60_000,
+    )
+
   it.instance(
     "remembers Always allow: a command's pattern, and every edit, for the repository",
     () =>
@@ -397,6 +490,55 @@ describe("helpers and plans", () => {
       { git: true },
       60_000,
     )
+
+  it.instance(
+    "a helper that read for the plan asks before its commands once the plan runs, and still only reads",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("manual")
+        const launch = { description: "Look", prompt: "look", subagent_type: "explore", background: false }
+        yield* llm.tool("task", launch)
+        yield* llm.tool("bash", bash("git status"))
+        yield* llm.text("report")
+        const plan = yield* asked(planned(chat.id), reject)
+        expect(asks(plan.questions)).toEqual([])
+        const child = (yield* sessions.children(chat.id))[0]
+        yield* llm.reset
+        yield* llm.tool("task", { ...launch, task_id: child.id })
+        yield* llm.tool("bash", bash("git status"))
+        yield* llm.tool("bash", bash("touch f"))
+        yield* llm.text("report")
+        yield* llm.text("done")
+        const built = yield* asked(approve(chat.id, plan.value.version), once)
+        expect(asks(built.questions)).toEqual([["bash", "git status"]])
+        expect(yield* exists(directory, "f")).toBe(false)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a plan approved to run in Manual does not start while the conversation has Full access",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const chat = yield* conversation("full")
+        const plan = yield* planned(chat.id)
+        yield* llm.reset
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        const refused = yield* approve(chat.id, plan.version).pipe(Effect.flip)
+        expect(JSON.stringify(refused)).toContain("the conversation is in Full access")
+        expect(yield* exists(directory, "f")).toBe(false)
+        yield* set(chat.id, "manual")
+        const built = yield* asked(approve(chat.id, plan.version), once)
+        expect(asks(built.questions)).toEqual([["edit", "f"]])
+      }),
+    { git: true },
+    60_000,
+  )
 })
 
 describe("the mode of a conversation", () => {
@@ -518,6 +660,123 @@ describe("the mode of a conversation", () => {
         expect(yield* modeOf(chat.id)).toBe("manual")
         yield* set(chat.id, "full", OTHER)
         expect(yield* modeOf(chat.id)).toBe("full")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "Full access chosen in a helper's view does not outlast Manual in its conversation",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const chat = yield* conversation("manual")
+        yield* llm.tool("task", { description: "Make", prompt: "make", subagent_type: "maker", background: false })
+        yield* llm.tool("bash", bash("touch a"))
+        yield* llm.tool("bash", bash("touch b"))
+        yield* llm.text("made")
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Make a thing", { size: "thorough" }), (question) =>
+          question.patterns.includes("touch a")
+            ? set(question.sessionID, "full").pipe(
+                Effect.andThen(set(chat.id, "manual")),
+                Effect.orDie,
+                Effect.as("once" as const),
+              )
+            : reject(),
+        )
+        expect(asks(questions)).toEqual([
+          ["bash", "touch a"],
+          ["bash", "touch b"],
+        ])
+        expect(yield* exists(directory, "b")).toBe(false)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "chosen in a helper's view is its conversation's, so the helper follows the next change too",
+    () =>
+      Effect.gen(function* () {
+        yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("full")
+        const child = yield* sessions.create({ parentID: chat.id, title: "Helper" })
+        const below = yield* sessions.create({ parentID: child.id, title: "Helper of the helper" })
+        const modes = Effect.forEach([chat.id, child.id, below.id], modeOf)
+        expect((yield* set(below.id, "manual")).id).toBe(chat.id)
+        expect(yield* modes).toEqual(["manual", "manual", "manual"])
+        expect((yield* set(child.id, "full")).id).toBe(chat.id)
+        expect(yield* modes).toEqual(["full", "full", "full"])
+        yield* set(chat.id, "manual")
+        expect(yield* modes).toEqual(["manual", "manual", "manual"])
+
+        // One of Vector's own runs follows no conversation, and nothing below it changes the one above.
+        const run = yield* sessions.create({ parentID: chat.id, internal: "vectorscope.reviewer" })
+        const inside = yield* sessions.create({ parentID: run.id })
+        expect((yield* set(inside.id, "full")).id).toBe(inside.id)
+        expect(yield* modeOf(chat.id)).toBe("manual")
+      }),
+    { git: true },
+    60_000,
+  )
+
+  for (const [name, change] of [
+    ["under another conversation", (other: SessionID) => ({ parentID: other })],
+    ["among Vector's own runs", () => ({ internal: "swarm.planner" })],
+    ["among runs without a name", () => ({ internal: "" })],
+  ] as const)
+    it.instance(
+      `a replayed update cannot put a helper ${name}, where Manual would not reach it`,
+      () =>
+        Effect.gen(function* () {
+          yield* project()
+          const sessions = yield* Session.Service
+          const events = yield* EventV2Bridge.Service
+          const { db } = yield* Database.Service
+          const chat = yield* conversation("manual")
+          const child = yield* sessions.create({ parentID: chat.id, title: "Helper" })
+          const info = { ...child, title: "Renamed", ...change((yield* conversation(undefined)).id) }
+          yield* events.replay(
+            {
+              id: EventV2.ID.create(),
+              aggregateID: child.id,
+              seq: (yield* EventV2.latestSequence(db, child.id)) + 1,
+              type: `${SessionV1.Event.Updated.type}.1`,
+              data: JSON.parse(JSON.stringify({ sessionID: child.id, info })),
+            },
+            { strictOwner: true },
+          )
+          const after = yield* sessions.get(child.id)
+          expect(after).toMatchObject({ title: "Renamed", parentID: chat.id })
+          expect(after.internal).toBeUndefined()
+          expect(yield* modeOf(child.id)).toBe("manual")
+        }),
+      { git: true },
+      60_000,
+    )
+
+  it.instance(
+    "an update from before the mode was set tells every window the mode that stands",
+    () =>
+      Effect.gen(function* () {
+        yield* project()
+        const sessions = yield* Session.Service
+        const events = yield* EventV2Bridge.Service
+        const before = yield* conversation(undefined)
+        const mark = (yield* set(before.id, "manual")).metadata
+        const heard: unknown[] = []
+        const stop = yield* events.listen((event) =>
+          Effect.sync(() => {
+            if (event.type === SessionV1.Event.Updated.type)
+              heard.push((event.data as { info: Session.Info }).info.metadata)
+          }),
+        )
+        yield* Effect.addFinalizer(() => stop)
+        yield* events.publish(SessionV1.Event.Updated, { sessionID: before.id, info: { ...before, title: "Renamed" } })
+        expect(heard).toEqual([mark])
+        expect((yield* sessions.get(before.id)).metadata).toEqual(mark)
       }),
     { git: true },
     60_000,

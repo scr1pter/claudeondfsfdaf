@@ -6,13 +6,15 @@ A working list, kept by the lead while units are joined. The wording is the owne
 
 - The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page.
 - Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
-- "Allow always" saves exactly what the question shows. (both)
+- "Allow always" saves exactly what the question shows, except for a short list of commands that only read or print. A command from that list asks again as soon as it leads outside the folder or to a file with secrets. (both)
+- In Manual every write to a terminal asks; "Always allow" there holds for that one terminal until it closes or Vector quits. (both)
 - Vector Hands: `/hands` lets Vector use this computer, after you agree once and with a question for each app. Typing `/computer` still works.
 - Plan is a document you can edit, comment on and approve; words without an agent are about the plan until it is approved or discarded. Approving runs it on your own agent. A message from a phone never starts a plan.
 - Artifacts: every file and page Vector made, in one place.
 - What fills the context, at the ring beside the message box; what left this computer, with Vector Local; a failed command can be sent to Vector; elements can be picked in Preview; one edit can be undone. (both)
 - Quick tour, Getting started, Help and feedback. The Help assistant works only with an engine that reports zero data retention.
-- Closing the window keeps running agents going, and Quit asks first. (both)
+- Closing the last window keeps running agents going, and a session that waits for an answer keeps Vector open. Quit asks first when something would stop. (both)
+- "Waiting for you" in the header when a session waits for an answer; a turn that waits for a busy model server says so.
 - Notifications can be cleared and marked unread.
 
 ## Works differently
@@ -23,6 +25,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A pull request made from an agent's work is one commit with exactly the reviewed files; the repository's commit hooks do not run for it. (both)
 - Merging an agent's work asks again when the target branch moved, and refuses folders that have become links. Merged work cannot be discarded. (both)
 - While one action on an agent's work runs, every other one waits. (both)
+- An agent whose work was merged while its folder was kept can be removed later.
+- A turn that changed one file can be reviewed and rewound from its row.
 - Buttons that delete or stop need a second, real press. (both)
 - Automations follow this computer's time zone. A one-time run that was paused past its time needs "Run now". (both)
 - Terminals keep running when settings change; a paste cannot end the terminal's paste mode. (both)
@@ -45,6 +49,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Long chats scroll faster, and no text can freeze the chat. (both)
 - The message box is no longer hidden while zero data retention is being read. (both)
 - Stop is no longer reported as an error. (both)
+- The number on Changes counts what is left after an undo or a restore. (both)
+- A terminal command that was typed but not sent stays a terminal command, also after a restart. (both)
 - Erased memory leaves the disk too. (both)
 
 ## Limits to name
