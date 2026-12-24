@@ -143,6 +143,15 @@ test("treats WSL sidecars as remote server connections", () => {
   expect(ServerConnection.local({ type: "http", http: { url: "https://server.example.test" } })).toBe(false)
 })
 
+test("only the desktop's own engine has this computer's folders; an address at localhost can be a tunnel", () => {
+  const own = { type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } } as const
+  const tunnel = { type: "http", http: { url: "http://localhost:4096" } } as const
+  expect(ServerConnection.here("desktop", own)).toBe(true)
+  expect(ServerConnection.here("desktop", tunnel)).toBe(false)
+  expect(ServerConnection.here("web", tunnel)).toBe(true)
+  expect(ServerConnection.here("desktop", undefined)).toBe(false)
+})
+
 test("active server removal falls back across built-in and persisted servers", () => {
   const local = { type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } } as const
   const debian = {

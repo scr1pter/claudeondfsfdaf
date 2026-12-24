@@ -245,6 +245,7 @@ const snapshots = Layer.succeed(
     files: ({ from, to }) => Effect.succeed(from === to ? [] : [RelativePath.make("progress.txt")]),
     diff: () => Effect.succeed([]),
     preview: () => Effect.succeed([]),
+    changed: () => Effect.succeed([]),
     restore: () => Effect.void,
     checkout: () => Effect.void,
   }),

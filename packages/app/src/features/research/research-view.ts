@@ -109,8 +109,20 @@ export type RunGroup = {
   readonly reported: boolean
   /** The last turn that worked on it ended early, and nothing has gone on since. */
   readonly ending?: Ending
+  /** That turn, by the message that began it. */
+  readonly turn?: string
+  /** The session's last turn is the run's too, so what the session does now it does for the run. */
+  readonly current?: boolean
   readonly start?: number
   readonly end?: number
+}
+
+/** A message as `runGroups` reads it: `sent` begins the turn, the others are its steps. */
+type RunMessage = {
+  readonly parts: readonly Part[]
+  readonly turn?: string
+  readonly sent?: boolean
+  readonly ending?: Ending
 }
 
 /**
@@ -118,14 +130,15 @@ export type RunGroup = {
  * (one for each step), and how it ended is on one of them, so it is looked up for all of them.
  */
 export function runGroups(
-  messages: readonly { readonly parts: readonly Part[]; readonly turn?: string; readonly ending?: Ending }[],
+  messages: readonly RunMessage[],
   planOf: (metadata: Record<string, unknown>) => Research.Plan | undefined,
 ): RunGroup[] {
   const endings = new Map(
     messages.flatMap((message) => (message.turn && message.ending ? [[message.turn, message.ending] as const] : [])),
   )
-  return messages.reduce<RunGroup[]>((groups, message) => {
+  const found = messages.reduce<RunGroup[]>((groups, message) => {
     const ending = message.ending ?? endings.get(message.turn ?? "")
+    const turn = message.turn
     return message.parts.reduce((all, part) => {
       if (part.type !== "tool") return all
       const metadata = "metadata" in part.state ? (part.state.metadata ?? {}) : {}
@@ -138,16 +151,16 @@ export function runGroups(
         if (known)
           return [
             ...all.filter((group) => group !== known),
-            { ...known, plan: plan ?? known.plan, reported: false, end: undefined, ending },
+            { ...known, plan: plan ?? known.plan, reported: false, end: undefined, ending, turn },
           ]
         return [
           ...all,
-          { runID, planID: part.id, plan, tasks: [], reported: false, ending, start: part.state.time.end },
+          { runID, planID: part.id, plan, tasks: [], reported: false, ending, turn, start: part.state.time.end },
         ]
       }
       const last = all.at(-1)
       if (!last) return all
-      const replace = (change: Partial<RunGroup>) => [...all.slice(0, -1), { ...last, ending, ...change }]
+      const replace = (change: Partial<RunGroup>) => [...all.slice(0, -1), { ...last, ending, turn, ...change }]
       const tasks = researchTasks(part, last.plan?.subquestions)
       if (tasks.length > 0)
         return replace({
@@ -167,6 +180,33 @@ export function runGroups(
       })
     }, groups)
   }, [])
+  return found.map((group) => ({ ...group, current: goesOn(messages, group) }))
+}
+
+/**
+ * Whether the last turn before `end` is the run's: it worked on the run, one of the run's researchers came back in it,
+ * or it only carries on with such a turn, being the engine's own or written before that turn was over.
+ */
+function goesOn(messages: readonly RunMessage[], group: RunGroup, end = messages.length): boolean {
+  const turn = messages[end - 1]?.turn
+  if (turn === group.turn) return true
+  const at = messages.findLastIndex((message, index) => index < end && message.sent && message.turn === turn)
+  const parts = messages[at]?.parts ?? []
+  if (parts.length === 0) return false
+  if (parts.some((part) => group.tasks.some((task) => task.session && task.session === returned(part)))) return true
+  const step = messages.findLast((message, index) => index < at && !message.sent)
+  // The engine takes another step after every one that called a tool.
+  const open = !step?.ending && step?.parts.some((part) => part.type === "tool")
+  const automatic = parts.every(
+    (part) => (part.type === "text" && part.synthetic) || (part.type === "compaction" && part.auto),
+  )
+  return (open || automatic) && goesOn(messages, group, at)
+}
+
+/** The background task whose end the engine's note tells of. */
+function returned(part: Part) {
+  const note = part.type === "text" ? part.metadata?.taskNotification : undefined
+  return note && typeof note === "object" && "taskID" in note ? text(note.taskID) : undefined
 }
 
 /** Where a run stands. The store keeps a run as `running` when its turn was stopped, broke or ended with no report. */

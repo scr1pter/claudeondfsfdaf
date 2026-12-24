@@ -1,4 +1,4 @@
-import { onMount } from "solid-js"
+import { onCleanup, onMount } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { showToast } from "@/utils/toast"
 import { type ContentPart, type ImageAttachmentPart, type usePrompt } from "@/context/prompt"
@@ -202,6 +202,10 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
   }
 }
 
+// The old code editor has a message box of its own. The chat's stays behind it with the same draft, as narrow as it gets.
+const editors = new Set<() => HTMLDivElement | undefined>()
+const onScreen = () => [...editors].sort((a, b) => (b()?.offsetWidth ?? 0) - (a()?.offsetWidth ?? 0))[0]
+
 export function createPromptAttachments(input: PromptAttachmentsInput) {
   const language = useLanguage()
   const attachments = createPromptAttachmentsCore({
@@ -249,6 +253,7 @@ export function createPromptAttachments(input: PromptAttachmentsInput) {
 
     event.preventDefault()
     input.setDraggingType(null)
+    if (onScreen() !== input.editor) return
 
     const plainText = event.dataTransfer?.getData("text/plain")
     const filePrefix = "file:"
@@ -265,6 +270,8 @@ export function createPromptAttachments(input: PromptAttachmentsInput) {
     await attachments.addAttachments(Array.from(dropped))
   }
 
+  editors.add(input.editor)
+  onCleanup(() => editors.delete(input.editor))
   onMount(() => {
     makeEventListener(document, "dragover", handleGlobalDragOver)
     makeEventListener(document, "dragleave", handleGlobalDragLeave)
