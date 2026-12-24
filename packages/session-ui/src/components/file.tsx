@@ -560,16 +560,15 @@ function keepFocus(viewer: Viewer, below: (line: number, side: DiffSelectionSide
     const end = below(Number(place[2]), place[1] === "deletions" ? "deletions" : "additions")
     if (end !== undefined) root.scrollTop += top(viewer.container) + end - wanted
   }
-  const shows = () => {
-    const view = root?.getBoundingClientRect()
-    const box = held.getBoundingClientRect()
-    return !view || (box.bottom > view.top && box.top < view.bottom)
-  }
-  const seen = shows()
-  // The editor can be back above or below the view. Its place is final once the drawing has settled.
+  const start = top(held)
+  /** How much of the editor may be cut off by the view's edges, in pixels, before this is false. */
+  const inView = (cut: number) =>
+    !root || (top(held) >= -cut && top(held) + held.offsetHeight <= root.clientHeight + cut)
+  const seen = inView(held.offsetHeight - 1)
+  // The editor can be back above or below the view, or half out of it. Its place is final once the drawing has settled.
   const look = (frames: number) => {
     if (frames > 0) return void requestAnimationFrame(() => look(frames - 1))
-    if (document.activeElement === held && seen && !shows()) follow()
+    if (root && document.activeElement === held && seen && !inView(0)) root.scrollTop += top(held) - start
   }
   const giveBack = (frames: number) => {
     if (document.activeElement === document.body) viewer.wrapper.focus({ preventScroll: true })
@@ -1180,8 +1179,8 @@ function DiffViewer<T>(props: DiffFileProps<T>) {
       const drawn = instance
       if (!(drawn instanceof VirtualizedFileDiff)) return
       const [above, at, after] = [line - 1, line, line + 1].map((item) => drawn.getLinePosition(item, side))
-      // Lines folded away have their bar's place, and a bar stands for two lines at least.
-      if (!at || at.top === above?.top || at.top === after?.top) return
+      // Lines folded away have their bar's place, and a bar stands for two lines at least. Line 0 answers as line 1.
+      if (!at || at.top === after?.top || (line > 1 && at.top === above?.top)) return
       return at.top + at.height
     })
 

@@ -220,6 +220,13 @@ test("flag off: today's reader keeps four lines of context, its own bars and no 
 
 const draft = (page: Page) => page.getByPlaceholder("Add context for this change")
 
+/** Scrolls the reader, and nothing around it, until the comment being typed is just below its top edge. */
+async function toEdge(page: Page) {
+  const reader = slot(page, "diff-scroll")
+  const [box, view] = [await draft(page).boundingBox(), await reader.boundingBox()]
+  await reader.evaluate((node, by) => node.scrollBy(0, by), box!.y - view!.y - 10)
+}
+
 /** The reader with a server that says when a file was written: another file grows, or the open one does. */
 async function openWritten(
   page: Page,
@@ -386,10 +393,13 @@ test("flag on: a comment that a write moved just above the view is followed", as
   await page.locator('[data-column-number="125"]').click()
   await expect(draft(page)).toBeFocused()
   await page.keyboard.type("Half a ")
+  // Close to the top edge, where a few pixels too far would hide it.
+  await toEdge(page)
+  const before = await draft(page).boundingBox()
   await server.write("severity: raw.level,")
-  await expect(bar(page, 101)).toBeVisible()
+  await expect(bar(page, 101)).toBeAttached()
   await expect(draft(page)).toBeFocused()
-  await expect(draft(page)).toBeInViewport()
+  await expect.poll(async () => Math.round((await draft(page).boundingBox())!.y)).toBe(Math.round(before!.y))
   await page.keyboard.type("comment")
   await expect(draft(page)).toHaveValue("Half a comment")
 })
@@ -402,7 +412,7 @@ test("flag off: a write that folds a comment's line away does not move the reade
   await page.locator('[data-column-number="130"]').last().click()
   await expect(draft(page)).toBeFocused()
   // Scrolled down, so that a move back up to the closed fold would show.
-  await draft(page).evaluate((node) => node.scrollIntoView({ block: "start" }))
+  await toEdge(page)
   const before = await place()
   expect(before.top).toBeGreaterThan(100)
   await server.write("severity: raw.level,")
