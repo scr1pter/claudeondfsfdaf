@@ -200,6 +200,7 @@ export function useSessionActions(
     return true
   }
 
+  /** True once the session is archived, and false when it is not: refused, or taken out again meanwhile. */
   const archive = async (sessionID: string) => {
     const from = origin()
     const session = from.sync.session.get(sessionID) ?? (await read(sessionID))
@@ -227,7 +228,7 @@ export function useSessionActions(
     if (!done) return false
     // Another window has taken it out of the archive again, and the events have put it back in the list.
     const ours = told.findIndex((item) => item.archived === at)
-    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return true
+    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return false
     const data = from.sync.data
     // On another server by now: the same id there is another session.
     if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
