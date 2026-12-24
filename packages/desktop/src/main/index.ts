@@ -79,7 +79,14 @@ import { setupSecureRuntimeSecrets } from "./secure-runtime"
 import { loggedAddress } from "./security-redaction"
 import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
 import { registerManagedVectorAccount, vectorAccount } from "./vector-account-runtime"
-import { backgroundModeStatus, clearQuitRequest, createWorkWatch, requestQuit, workInProgress } from "./background-mode"
+import {
+  clearQuitRequest,
+  createWorkWatch,
+  requestQuit,
+  runsInProgress,
+  watchWithoutWindows,
+  workInProgress,
+} from "./background-mode"
 import {
   onScheduledAgentRunFinished,
   onScheduledAgentsChanged,
@@ -87,7 +94,15 @@ import {
   scheduledAgentWorkState,
   setAllScheduledAgentsPaused,
 } from "./scheduled-agents"
-import { createTray, destroyTray, notifyScheduledRunFinished, notifyStillWorking, updateTray } from "./tray"
+import {
+  createTray,
+  destroyTray,
+  forgetNotices,
+  noticeShown,
+  notifyScheduledRunFinished,
+  notifyStillWorking,
+  updateTray,
+} from "./tray"
 import { startComputer, type ComputerRuntime } from "./computer-startup"
 import { electronComputerDeps } from "./computer-electron"
 import { setComputerService } from "./computer-ipc"
@@ -343,14 +358,17 @@ const main = Effect.gen(function* () {
   let quitting = false
   let quitFinished = false
   let quitPending = false
-  // Everything background mode weighs, read when it is needed.
+  // Everything background mode weighs, read when it is needed. A session's turn counts whoever started it: this
+  // computer, a paired phone, a workspace or a swarm.
   const workState = () => {
     const engines = [keepAwake?.sessions() ?? { working: 0, waiting: 0 }, ...wslWork.sessions()]
     return {
       ...scheduledAgentWorkState(),
       agents: engines.reduce((sum, engine) => sum + engine.working, desktopRunCount()),
       agentsWaiting: engines.reduce((sum, engine) => sum + engine.waiting, 0),
+      agentsWorking: runsInProgress(),
       everywhereWaiting: waitingForEverywhereJobs(),
+      noticeShown: noticeShown(),
     }
   }
   const quitQuestion = createQuitQuestion({
@@ -402,22 +420,26 @@ const main = Effect.gen(function* () {
 
   app.on("will-quit", () => {
     quitting = true
+    withoutWindows.stop()
     destroyTray()
     setAppQuitting()
     void stopSidecars()
   })
 
   // With no window open, background mode decides whether Vector stays running.
-  const settleWithoutWindows = () =>
-    void backgroundModeStatus(workState()).then((status) => {
+  const withoutWindows = watchWithoutWindows({
+    windowless: () => getMainWindows().length === 0,
+    state: workState,
+    quit: () => app.quit(),
+    decided: (status) => {
       logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
       void updateTray()
-      if (!status.keepAlive) app.quit()
-    })
+    },
+  })
   // Work ended or began: the tray says so, and with no window open background mode decides again.
   const workWatch = createWorkWatch({
     windows: () => (trayReady ? getMainWindows().length : 1),
-    settle: settleWithoutWindows,
+    settle: () => void withoutWindows.settle(),
   })
   const workChanged = () => {
     void updateTray()
@@ -445,6 +467,7 @@ const main = Effect.gen(function* () {
       if (process.platform !== "darwin") app.quit()
       return
     }
+    forgetNotices()
     const work = workInProgress(workState())
     if (work && !isAppQuitting() && process.platform !== "darwin") notifyStillWorking(work)
     workWatch.closed()
@@ -883,7 +906,7 @@ const main = Effect.gen(function* () {
     void updateTray()
     // A run in progress kept Vector running after its last window closed; once it is done, background mode decides
     // again, so "Never" (or "Auto" with nothing else scheduled) quits rather than staying on.
-    if (trayReady && getMainWindows().length === 0) settleWithoutWindows()
+    if (trayReady && getMainWindows().length === 0) void withoutWindows.settle()
   })
 
   const windows = restoreMainWindows()

@@ -685,8 +685,73 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-i
   color: #a9b7f2;
 }
 
+/* Vector Hands, or one of its apps: a chip with the hand, the name and a × (Commands board). */
 html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="computer"] {
-  color: var(--vxs-accent-text);
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 4px 0 6px;
+  border-radius: 6px;
+  background: var(--vxs-row-selected);
+  font: 500 12px/16px var(--vxs-font-ui);
+  vertical-align: -1px;
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="computer"]::before {
+  content: "";
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
+  background: var(--vxs-accent-text);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.25 10.42V4.79C6.25 4.1 6.81 3.54 7.5 3.54C8.19 3.54 8.75 4.1 8.75 4.79V9.38M8.75 9.38V3.33C8.75 2.64 9.31 2.08 10 2.08C10.69 2.08 11.25 2.64 11.25 3.33V9.38M11.25 9.38V4.38C11.25 3.68 11.81 3.13 12.5 3.13C13.19 3.13 13.75 3.68 13.75 4.38V11.04M6.25 10.42L5.07 9.06C4.61 8.54 3.81 8.49 3.29 8.94C2.81 9.37 2.73 10.09 3.11 10.61L6.04 14.61C6.98 15.89 8.48 16.67 10.08 16.67H11.25M13.33 12.92L17.92 14.58L15.83 15.42L15 17.5L13.33 12.92Z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+/* Still part of the text, as it is sent and copied. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-sigil"] {
+  font-size: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-remove"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-text-2);
+  user-select: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-slot="pill-remove"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-component="prompt-input"]
+  [data-slot="pill-remove"]::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 
 /* The drop overlay covers the box, border and all, and keeps its corners. */

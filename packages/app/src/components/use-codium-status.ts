@@ -7,7 +7,7 @@ import { sendPhoneAlert } from "@/context/phone-alerts"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { codiumChanged, newestRead, onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
-import { sendUsageAlert, usageAlertsSent } from "./codium-usage-alert"
+import { sendUsageAlert } from "./codium-usage-alert"
 import { createUsageRefresh } from "./settings-v2/codium-usage-model"
 
 export function useCodiumStatus() {
@@ -51,7 +51,6 @@ export function useCodiumStatus() {
       desktop: settings.codium.alert80(),
       // The paired phones' own switch (Settings → Notifications, WP A41), apart from this computer's.
       phone: settings.notifications.event("usage"),
-      sent: usageAlertsSent,
       platform,
       sendPhone: (alert) => sendPhoneAlert(platform, settings.notifications, alert),
     })

@@ -635,9 +635,13 @@ export function applySessionEvent(rows: SessionRow[], projects: readonly Project
   return next.sort((a, b) => b.updated - a.updated)
 }
 
-/** An answer the computer refused, in words. */
+/**
+ * An answer the computer refused, in words: its own, or the engine's when zero data retention refused a prompt before
+ * anything was saved or sent.
+ */
 export function refusalText(answer: { status: number; body: unknown }) {
-  const error = answer.body && typeof answer.body === "object" ? (answer.body as { error?: unknown }).error : undefined
+  const body = answer.body && typeof answer.body === "object" ? (answer.body as Record<string, unknown>) : {}
+  const error = body.kind === "ZeroDataRetention" ? body : body.error
   const message = error && typeof error === "object" ? (error as { message?: unknown }).message : undefined
   if (typeof message === "string" && message.trim()) return message.slice(0, 300)
   return answer.status === 404 ? "That was already answered." : "The computer did not do that."

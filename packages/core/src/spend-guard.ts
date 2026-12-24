@@ -431,8 +431,9 @@ export interface Interface {
   // armed budget does, and one armed only this way is held to begin()'s `fallback` too.
   readonly tighten: (sessionID: SessionID, budget: RunBudget.Info) => Effect.Effect<void>
   // Starts a run for a root session with the armed budget, else `fallback`. A no-op while the run is active.
-  // `carried` is a stopped run the new one carries on from, in place of `fallback`: the new run keeps its budget, which
-  // stays the owner's when the owner armed it, so replaceFallback() moves it only when it was a fallback too.
+  // `carried` is a stopped run the new one carries on from: a budget the owner armed for it stays, as the owner's. One
+  // that ran under a fallback starts under `fallback`, held to every budget tighten() gave it, or under the same budget
+  // when none is given, and replaceFallback() may still move it.
   readonly begin: (
     rootID: SessionID,
     fallback?: RunBudget.Info,
@@ -821,7 +822,14 @@ const layer = Layer.effect(
           const armed = new Map(current.armed)
           armed.delete(rootID)
           const held = current.armed.get(rootID)
-          const base = carried ? carried.budget : fallback
+          // A carried run that ran under a fallback takes the one given now, as the user may have changed it since.
+          const base = !carried
+            ? fallback
+            : !carried.fallback || !fallback
+              ? carried.budget
+              : carried.fallback.tightened
+                ? tighter(fallback, carried.fallback.tightened)
+                : fallback
           const budget = held ? (held.tighten ? tighter(base, held.budget) : held.budget) : (base ?? {})
           // What replaceFallback() may move: begin()'s fallback, or the carried run's budget when that was one, held to
           // every budget tighten() gave either. A budget the owner armed, for this run or the one it carries on from,

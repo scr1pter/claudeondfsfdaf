@@ -2,6 +2,7 @@
 import { Eye, EyeOff } from "lucide-react"
 import { type SubmitEventHandler, useEffect, useMemo, useRef, useState } from "react"
 import {
+  LINK_EXPIRED,
   rememberAccountReturnPath,
   requestPasswordReset,
   safeReturnPath,
@@ -46,7 +47,12 @@ export function AuthPage() {
   const [visible, setVisible] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
-  const [notice, setNotice] = useState("")
+  // /account sends the person here with this flag when the email link they opened no longer works.
+  const [notice, setNotice] = useState(() =>
+    new URLSearchParams(globalThis.location?.search ?? "").get("link") === "expired"
+      ? `${LINK_EXPIRED} Log in, or enter your email and choose Forgot password? for a new one.`
+      : "",
+  )
   const firstRevealed = useRef<HTMLInputElement>(null)
   const returnTo = useMemo(
     () => safeReturnPath(new URLSearchParams(globalThis.location?.search ?? "").get("returnTo")),
@@ -132,7 +138,8 @@ export function AuthPage() {
       })
   }
 
-  // The notice is the same whatever Supabase answers, so this never tells anyone which emails have an account.
+  // The notice is the same whatever Supabase answers, so this never tells anyone which emails have an account. A
+  // request that never reached it is an error, and the form keeps what was typed.
   const forgot = () => {
     setError("")
     setNotice("")

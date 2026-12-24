@@ -156,8 +156,9 @@ test("a compaction that was undone is not one any more", async ({ page }) => {
   await openPane(page, { options: { compacted: 3, undone: 14, measured: {} } })
   await expect(pane(page).getByText("50% of context used")).toBeVisible()
   await expect(pane(page)).not.toContainText("Compacted")
-  await expect(compact(page)).not.toHaveAttribute("aria-disabled", "true")
-  await expect(compact(page)).toHaveAccessibleDescription("Summarises the conversation so far to free space.")
+  // Not "Nothing new to summarise yet." either: the button waits for the rolled back messages, as it says.
+  await expect(compact(page)).toHaveAttribute("aria-disabled", "true")
+  await expect(compact(page)).toHaveAccessibleDescription("Available when no messages are rolled back.")
 })
 
 test("files read are only told apart from other tool output once every message is loaded", async ({ page }) => {

@@ -371,6 +371,7 @@ export const vectorscope = {
   "vxs.vectorscope.finding.checked": "Double-checked",
   "vxs.vectorscope.finding.checked.tip": "Double-checked at {{head}}, the reviewed head.",
   "vxs.vectorscope.finding.checked.tipChanges": "A second pass re-read the code and confirmed this is real.",
+  "vxs.vectorscope.finding.double.tip": "A second reviewer confirmed this finding",
   "vxs.vectorscope.finding.missing": "Not double-checked",
   "vxs.vectorscope.finding.missing.tip": "No evidence on record for this finding.",
   "vxs.vectorscope.finding.stale": "Evidence may be stale",
@@ -406,6 +407,10 @@ export const vectorscope = {
   "vxs.vectorscope.finding.dismiss.note": "Dismiss with a reason. It is left out of what you post.",
   "vxs.vectorscope.finding.dismiss.note.changes": "Dismiss with a reason.",
   "vxs.vectorscope.finding.undo": "Undo",
+  "vxs.vectorscope.finding.dismissedFor": "Dismissed · {{reason}}",
+  "vxs.vectorscope.finding.changes": "Open Changes at this file",
+  "vxs.vectorscope.findings.more.one": "Show 1 more finding",
+  "vxs.vectorscope.findings.more": "Show {{count}} more findings",
   "vxs.vectorscope.finding.rule": "To see it again, take its rule out of that file.",
 
   "vxs.vectorscope.post.comment": "Comment",
