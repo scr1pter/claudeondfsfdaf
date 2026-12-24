@@ -16,6 +16,7 @@ import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
+import { createToastPlace } from "./toast-place"
 import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
@@ -161,6 +162,8 @@ export function SignatureFrame() {
   )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
+  const toasts = createToastPlace()
+
   return (
     <>
       {/* A copy of the app draws one part of its session: no sidebar, which would read every repository, nor its keys. */}
@@ -169,7 +172,12 @@ export function SignatureFrame() {
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}
-      <VxsToastRegion label={language.t("vxs.frame.toasts")} />
+      <VxsToastRegion
+        ref={toasts.ref}
+        label={language.t("vxs.frame.toasts")}
+        dismissLabel={language.t("common.dismiss")}
+        onShown={toasts.shown}
+      />
     </>
   )
 }

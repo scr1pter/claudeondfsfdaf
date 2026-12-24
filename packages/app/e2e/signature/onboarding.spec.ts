@@ -41,7 +41,7 @@ const card = (page: Page) => page.getByRole("region", { name: "Get set up" })
 const button = (page: Page, name: string) => card(page).getByRole("button", { name })
 const dialog = (page: Page, name: string | RegExp) => page.getByRole("dialog", { name })
 const tree = (page: Page) => page.locator("[data-vxs-sidebar]")
-const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"]')
+const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
 
 /** Answers every request to one path, the reads as `read` says when they differ. */
 async function engine(page: Page, path: RegExp, status: number, body: unknown, read?: unknown) {
@@ -79,7 +79,7 @@ const readable = (page: Page) =>
     [
       document.documentElement.outerHTML,
       ...[...document.querySelectorAll<HTMLInputElement>("input, textarea")].map((field) => field.value),
-      ...[...document.querySelectorAll('[data-component="toast"], [data-component="toast-v2"]')].map(
+      ...[...document.querySelectorAll('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')].map(
         (item) => item.textContent,
       ),
       JSON.stringify({ ...localStorage }),
