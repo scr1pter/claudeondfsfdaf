@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Connect } from "@vectordevai/schema/connect"
+import { Hands } from "@vectordevai/schema/hands"
 import type { RemoteRequest } from "./client"
 import {
   applyApprovalEvent,
@@ -778,6 +779,26 @@ describe("connected tools (CW-23c)", () => {
     })
     expect(ask("connect_write", { runID: "cr_01", description: fix, diff: "" })).toMatchObject({ denyOnly: true })
     expect(ask("connect_write", { runID: "cr_01", description: fix, diff })?.denyOnly).toBeUndefined()
+  })
+
+  test("a Vector Hands question can only be denied here, and says where it is answered", () => {
+    const ask = (permission: string, pattern: string) =>
+      permissionView({ id: "per_1", sessionID: "ses_1", permission, patterns: [pattern], metadata: {} }, "/repo")!
+    const card = {
+      id: "per_1",
+      sessionID: "ses_1",
+      directory: "/repo",
+      detail: "Open Vector on your computer to review this request. Here you can only deny it.",
+      denyOnly: true,
+    }
+    expect(ask("computer_app", "app:macos:com.apple.mail")).toEqual({
+      ...card,
+      title: `${Hands.NAME} wants to use an app`,
+    })
+    expect(ask("computer_sensitive", "app:macos:com.apple.mail:send")).toEqual({
+      ...card,
+      title: `${Hands.NAME} asks before a step`,
+    })
   })
 
   test("the open conversation's connected-tools asks: read once, then followed through events", () => {
