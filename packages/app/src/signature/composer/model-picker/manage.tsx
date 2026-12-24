@@ -8,7 +8,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { batch, createMemo, createSignal, For, Show } from "solid-js"
+import { batch, createMemo, createSignal, For, onMount, Show } from "solid-js"
 import { useManageModels } from "@/components/manage-models-parts"
 import { useOffInLocal } from "@/components/model-picker-parts"
 import { useLanguage } from "@/context/language"
@@ -40,6 +40,9 @@ export function SignatureManageModels() {
   // Read once, so the order of models by age cannot change while the dialog is open.
   const now = Date.now()
   const searching = () => manage.search.filter().trim() !== ""
+
+  // As the picker does when it opens: models can have arrived, or the last read failed, since the list was read.
+  onMount(() => void sync().refreshProviders())
 
   // With Vector Local on, the providers it keeps off stay listed, each said to be off.
   const refused = createMemo(() => {
@@ -111,18 +114,16 @@ export function SignatureManageModels() {
   const count = (models: readonly PickerModel[]) =>
     language.t("vxs.manage.count", { shown: models.filter(manage.visible).length, count: models.length })
 
-  // Where a model's section holds more than one, the server it is on or the provider it comes from.
+  // On Vector Local, the server the model is on: that section holds the models of all of them.
   const tag = (group: ManageGroup, model: PickerModel) => {
     if (routes(model) === "codium") return language.t("vxs.manage.default")
     if (isLocked(model)) return model.codium?.locked?.name
     if (codiumBadge(model)) return codiumBadge(model)!.label
-    if (group.id === "local") {
-      const found = server(model)
-      if (found?.local) return language.t("vxs.models.server.here")
-      if (found) return URL.canParse(found.origin) ? new URL(found.origin).hostname : found.origin
-      return nameOf(model.provider)
-    }
-    if (searching() && group.providers.length > 1) return nameOf(model.provider)
+    if (group.id !== "local") return undefined
+    const found = server(model)
+    if (found?.local) return language.t("vxs.models.server.here")
+    if (found) return URL.canParse(found.origin) ? new URL(found.origin).hostname : found.origin
+    return nameOf(model.provider)
   }
 
   const Row = (props: { group: ManageGroup; model: PickerModel }) => {
@@ -335,11 +336,22 @@ export function SignatureManageModels() {
         </For>
         <Show when={groups().length === 0}>
           <div data-slot="empty" role="status">
-            {searching() ? language.t("vxs.manage.empty", { search: manage.search.filter().trim() }) : empty()}
+            {searching() && whole().length > 0
+              ? language.t("vxs.manage.empty", { search: manage.search.filter().trim() })
+              : empty()}
           </div>
         </Show>
         <div data-slot="connect">
-          <VxsButton kind="ghost" size={24} aria-haspopup="dialog" onClick={manage.connect}>
+          <VxsButton
+            kind="ghost"
+            size={24}
+            aria-haspopup="dialog"
+            // Shift+Tab from the first control comes here without scrolling the list.
+            onFocus={(event: FocusEvent & { currentTarget: HTMLElement }) =>
+              event.currentTarget.matches(":focus-visible") && event.currentTarget.scrollIntoView({ block: "nearest" })
+            }
+            onClick={manage.connect}
+          >
             {language.t("vxs.manage.connect")}
           </VxsButton>
         </div>

@@ -23,9 +23,9 @@ export type ManageGroup<T extends PickerModel = PickerModel> = {
   id: GroupID
   /** The provider's name, for a section of one provider's own. */
   provider?: string
-  /** The providers whose models it holds, in order. */
+  /** The providers whose models it holds, in order; in a search, those it found something of. */
   providers: T["provider"][]
-  /** Every model of the section, whatever a search leaves: what its switch turns. */
+  /** Every model of those providers in the section, found or not: what its switch turns. */
   items: T[]
   /** Those of them the picker can list, which the count is about. */
   listed: T[]
@@ -63,16 +63,16 @@ export function manageGroups<T extends PickerModel>(input: {
     const found = items.filter((item) => !input.found || input.found.has(pickerModelKey(item)))
     if (found.length === 0) return []
     const providers = Array.from(new Map(items.map((item) => [item.provider.id, item.provider])).values())
+    const shown = new Set(found.map((item) => item.provider.id))
+    const isShown = (item: T) => shown.has(item.provider.id)
     return [
       {
         id: group.id,
         provider: group.provider,
-        providers,
-        items,
-        listed: group.items,
-        parts: input.found
-          ? [{ id: group.id, first: found, more: [], last: [] }]
-          : parts(group.id, items, providers, group.tail),
+        providers: providers.filter((provider) => shown.has(provider.id)),
+        items: items.filter(isShown),
+        listed: group.items.filter(isShown),
+        parts: parts({ id: group.id, items: found, providers, tail: group.tail, searched: !!input.found }),
       },
     ]
   })
@@ -84,21 +84,35 @@ function besideProvider<T extends PickerModel>(items: readonly T[], model: T): T
   return last < 0 ? [...items, model] : items.toSpliced(last + 1, 0, model)
 }
 
-function parts<T extends PickerModel>(id: GroupID, items: T[], providers: T["provider"][], tail: T[]): ManagePart<T>[] {
+function parts<T extends PickerModel>(input: {
+  id: GroupID
+  /** The rows: all of the section, or what a search found, which has no button to wait behind. */
+  items: T[]
+  /** Those of the whole section, so that the only one a search leaves of several still says its name. */
+  providers: T["provider"][]
+  tail: T[]
+  searched: boolean
+}): ManagePart<T>[] {
   // As in the picker: the models meant for choosing by hand wait behind the button, those of a larger plan stay in view.
-  if (id === "codium") {
-    const byHand = items.filter((item) => !tail.includes(item) && item.codium?.manualOnly)
+  if (input.id === "codium" && !input.searched) {
+    const rest = input.items.filter((item) => !input.tail.includes(item))
     return [
-      { id, first: items.filter((item) => !tail.includes(item) && !byHand.includes(item)), more: byHand, last: tail },
+      {
+        id: input.id,
+        first: rest.filter((item) => !item.codium?.manualOnly),
+        more: rest.filter((item) => item.codium?.manualOnly),
+        last: input.tail,
+      },
     ]
   }
-  const lead = id === "key" || id.startsWith("provider:") ? LEAD : Infinity
+  const lead = !input.searched && (input.id === "key" || input.id.startsWith("provider:")) ? LEAD : Infinity
   // Vector Local stays one list, as the board draws it: each of its rows names the server the model is on.
-  if (providers.length === 1 || id === "local")
-    return [{ id, first: items.slice(0, lead), more: items.slice(lead), last: [] }]
-  return providers.map((provider) => {
-    const own = items.filter((item) => item.provider.id === provider.id)
-    return { id: `${id}:${provider.id}`, provider, first: own.slice(0, lead), more: own.slice(lead), last: [] }
+  if (input.providers.length === 1 || input.id === "local" || input.id === "codium")
+    return [{ id: input.id, first: input.items.slice(0, lead), more: input.items.slice(lead), last: [] }]
+  return input.providers.flatMap((provider) => {
+    const own = input.items.filter((item) => item.provider.id === provider.id)
+    if (own.length === 0) return []
+    return [{ id: `${input.id}:${provider.id}`, provider, first: own.slice(0, lead), more: own.slice(lead), last: [] }]
   })
 }
 

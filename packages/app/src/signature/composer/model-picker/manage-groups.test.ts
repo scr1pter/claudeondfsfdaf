@@ -115,6 +115,34 @@ describe("manageGroups", () => {
     )
   })
 
+  test("a search keeps providers apart, and leaves out those it found nothing of, also from what the switch turns", () => {
+    const own = (provider: string, count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        model(provider, `${provider}-${index}`, { source: "config", cost: undefined }),
+      )
+    const other = [model("openai", "o1"), model("openai", "o2")]
+    const [acme, zeta] = [own("acme", 3), own("zeta", 2)]
+    const groups = groupsOf([...keys, ...other, ...acme, ...zeta], [...other, zeta[1]!])
+    expect(groups.map((group) => [group.id, ids(group.items), ids(group.listed)])).toEqual([
+      ["key", ids(other), ids(other)],
+      ["custom", ids(zeta), ids(zeta)],
+    ])
+    expect(groups.map((group) => group.providers.map((item) => item.id))).toEqual([["openai"], ["zeta"]])
+    // The one provider that is left of several still says its name.
+    expect(
+      groups.flatMap((group) => group.parts.map((part) => [part.provider?.id, ids(part.first), part.more])),
+    ).toEqual([
+      ["openai", ids(other), []],
+      ["zeta", ["zeta-1"], []],
+    ])
+    // Both found: each has its own rows, all of them, without a button.
+    const both = groupsOf([...keys, ...other], [...keys, ...other])[0]!
+    expect(both.parts.map((part) => [part.provider?.id, part.first.length, part.more.length])).toEqual([
+      ["anthropic", 6, 0],
+      ["openai", 2, 0],
+    ])
+  })
+
   test("every model is somewhere, once", () => {
     const models = [...plan, embedding, ...keys, server, model("openai", "o1")]
     const shown = groupsOf(models).flatMap((group) =>
