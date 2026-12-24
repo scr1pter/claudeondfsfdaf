@@ -85,6 +85,18 @@ describe("computer notifications (INV-T6)", () => {
     expect(f.shown).toHaveLength(1)
   })
 
+  test("the start notification names the key that stops it: Esc only while it has the mouse and keyboard", () => {
+    const f = fixture()
+    f.notify.state(working(A))
+    // Alongside the person, Esc stays theirs, and only the Stop shortcut stops it.
+    f.notify.state({ ...idle, phase: "done" })
+    f.notify.state(working(B, { mode: "background", escStops: false }, 2))
+    expect(f.bodies().filter((body) => body.includes("to stop it"))).toEqual([
+      `${Hands.BANNER}. Press Esc or Stop to stop it.`,
+      `${Hands.BANNER}. Press ⌘⇧Esc or Stop to stop it.`,
+    ])
+  })
+
   test("the start notification is throttled to one per conversation per 5 minutes", () => {
     const f = fixture()
     f.notify.state(working(A))

@@ -1175,6 +1175,99 @@ export const TABLE: readonly AppMatcher[] = Object.freeze([
   ...CATEGORIZED_ENTRIES,
 ])
 
+/**
+ * Apps listed after the helper that is now measured was built. The helpers compile TABLE, and the Mac one is locked to
+ * its measurement, so only Vector's own checks know these; the desktop asks them before every step. Move them to their
+ * groups above when the helper gets its next version. An id with a * is the maker's prefix.
+ */
+export const ADDED = freezeAll([
+  {
+    key: "builtin:nomachine",
+    name: "NoMachine",
+    category: "remote-viewer",
+    macos: ["com.nomachine.*"],
+    windows: { binary: ["nxplayer.exe", "nxplayer.bin"] },
+  },
+  { key: "builtin:screens", name: "Screens", category: "remote-viewer", macos: ["com.edovia.screens*"] },
+  { key: "builtin:remotix", name: "Remotix", category: "remote-viewer", macos: ["com.nulana.*"] },
+  {
+    key: "builtin:remote-desktop-manager",
+    name: "Remote Desktop Manager",
+    category: "remote-viewer",
+    macos: ["com.devolutions.*"],
+    windows: { binary: ["RemoteDesktopManager*"] },
+  },
+  {
+    key: "builtin:mremoteng",
+    name: "mRemoteNG",
+    category: "remote-viewer",
+    windows: { binary: ["mRemoteNG.exe"] },
+  },
+  { key: "builtin:rdcman", name: "RDCMan", category: "remote-viewer", windows: { binary: ["RDCMan.exe"] } },
+  { key: "builtin:todesk", name: "ToDesk", category: "remote-viewer", windows: { binary: ["ToDesk*"] } },
+  { key: "builtin:ultraviewer", name: "UltraViewer", category: "remote-viewer", windows: { binary: ["UltraViewer*"] } },
+  { key: "builtin:supremo", name: "Supremo", category: "remote-viewer", windows: { binary: ["Supremo*"] } },
+  {
+    key: "builtin:screenconnect",
+    name: "ScreenConnect",
+    category: "remote-viewer",
+    windows: { binary: ["ScreenConnect*"] },
+  },
+  {
+    key: "builtin:keeweb",
+    name: "KeeWeb",
+    category: "password-manager",
+    macos: ["net.antelle.keeweb"],
+    windows: { binary: ["KeeWeb.exe"] },
+  },
+  {
+    key: "builtin:buttercup",
+    name: "Buttercup",
+    category: "password-manager",
+    macos: ["pw.buttercup.*"],
+    windows: { binary: ["Buttercup.exe"] },
+  },
+  {
+    key: "builtin:safeincloud",
+    name: "SafeInCloud",
+    category: "password-manager",
+    macos: ["com.safeincloud.*"],
+    windows: { binary: ["SafeInCloud*"] },
+  },
+  { key: "builtin:tera-term", name: "Tera Term", category: "terminal", windows: { binary: ["ttermpro.exe"] } },
+  {
+    key: "builtin:more-messaging-apps",
+    name: "More messaging apps",
+    category: "messaging",
+    macos: [
+      "com.facebook.archon*",
+      "com.kakao.KakaoTalkMac",
+      "com.alibaba.DingTalkMac",
+      "com.electron.lark*",
+      "com.tencent.qq",
+      "Mattermost.Desktop",
+      "com.automattic.beeper*",
+    ],
+    windows: {
+      aumid: ["FACEBOOK.317180B0BB486*"],
+      binary: [
+        "Messenger.exe",
+        "KakaoTalk.exe",
+        "DingTalk.exe",
+        "Lark.exe",
+        "Feishu.exe",
+        "QQ.exe",
+        "Mattermost.exe",
+        "Beeper.exe",
+      ],
+    },
+  },
+])
+
+/** What Vector's own checks read. */
+export const LISTED: readonly AppMatcher[] = Object.freeze([...TABLE, ...ADDED])
+const NEVER_LISTED = LISTED.filter((entry) => isNever(entry.category))
+
 function matchId(pattern: string, value: string | undefined) {
   if (!value) return false
   const expected = pattern.toLowerCase()
@@ -1216,16 +1309,16 @@ const stem = (name: string) => name.replace(/(?:\.exe)?(?:\.mui)?$/i, "")
  * then, where no signed name can be read, the entry for the file name.
  */
 function listedAs(app: AppIdentity, signals?: Signals): AppMatcher | undefined {
-  const verified = find(TABLE, app, signals)
+  const verified = find(LISTED, app, signals)
   if (app.platform !== "windows" || (verified && isNever(verified.category))) return verified
   const named = (entries: readonly AppMatcher[], names: readonly (string | undefined)[]) =>
     entries.find((entry) =>
       entry.windows?.binary?.some((id) => names.some((name) => name !== undefined && matchId(stem(id), stem(name)))),
     )
   return (
-    named(NEVER_ENTRIES, [app.kind === "exe" ? app.binary : undefined, fileName(app)]) ??
+    named(NEVER_LISTED, [app.kind === "exe" ? app.binary : undefined, fileName(app)]) ??
     verified ??
-    (app.kind === "exe" && !app.verified ? named(TABLE, [fileName(app)]) : undefined)
+    (app.kind === "exe" && !app.verified ? named(LISTED, [fileName(app)]) : undefined)
   )
 }
 
@@ -1247,7 +1340,7 @@ export function category(app: AppIdentity, signals?: Signals): AppCategory {
   if (nameless(app)) return "security"
   const listed = listedAs(app, signals)
   if (listed && isNever(listed.category)) return listed.category
-  if (signals?.childShell && find(TABLE, app, signals)?.category !== "developer") return "terminal"
+  if (signals?.childShell && find(LISTED, app, signals)?.category !== "developer") return "terminal"
   if (listed?.category === "system-ui") return "system-ui"
   if (app.system && !benign(app, signals) && !find(DEFAULT_BLOCKED, app, signals)) return "security"
   return listed?.category ?? "general"

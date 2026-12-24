@@ -173,7 +173,7 @@ export function setRangeEdge(parent: HTMLElement, range: Range, edge: "start" | 
   }
 }
 
-/** `remove`: the redesign's chip for Vector Hands and its apps: no "@" to be seen, and a press on this takes it out. */
+/** `remove`: the redesign's chip for Hands and its apps: no "@" to be seen, and a press on this takes it out. */
 export function createPill(
   part: FileAttachmentPart | AgentPart | ComputerPart,
   remove?: { label: string; title: string },

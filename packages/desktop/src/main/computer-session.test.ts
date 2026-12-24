@@ -969,6 +969,58 @@ describe("lease lifetime and queue isolation", () => {
     expect(await fake.session.acquire({ ...late.body, asked: undefined }, late.key)).toHaveProperty("lease")
   })
 
+  const lose: Record<string, (fake: ReturnType<typeof fixture>, scope: SessionScope) => void | Promise<void>> = {
+    "its turn ends": (fake) => fake.session.observe(status(ROOT.rootSessionID, "idle")),
+    "it gives the computer back": (fake, scope) => fake.session.release(scope),
+    "the engine falls silent": (fake) => fake.advance(11_000),
+    "the engine's events drop and come back": (fake) => {
+      fake.session.disconnect()
+      return fake.session.observe({ payload: { type: "server.connected", properties: {} } })
+    },
+  }
+  for (const [how, end] of Object.entries(lose))
+    test(`what the person took over stays theirs when ${how}, until they write again`, async () => {
+      const fake = fixture()
+      const wrote = 1_700_000_000_000 + fake.time.now()
+      const take = (asked: number, scope = ROOT) => {
+        const call = fake.request(scope, true)
+        return fake.session.acquire({ ...call.body, asked }, call.key).catch((error) => error)
+      }
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      const waiting = take(wrote, NEXT)
+      await flush()
+      fake.time.advance(1)
+      await fake.session.pause("input")
+      await end(fake, scope)
+      await fake.advance(3_000)
+      // Nobody in the line gets the mouse in the person's hand, and a late helper that wakes the turn does not either.
+      expect(await waiting).toMatchObject({ code: "stopped" })
+      expect(await take(wrote)).toMatchObject({ code: "stopped" })
+      expect(fake.session.state().holder).toBeUndefined()
+      expect(await take(1_700_000_000_000 + fake.time.now())).toHaveProperty("lease")
+    })
+
+  test("a message written after Take over counts when the run ends only later, and Resume clears the hold", async () => {
+    const fake = fixture()
+    const take = (asked: number) => {
+      const call = fake.request(ROOT)
+      return fake.session.acquire({ ...call.body, asked }, call.key).catch((error) => error)
+    }
+    const scope = await fake.acquire()
+    await fake.session.pause("button")
+    fake.time.advance(5)
+    const wrote = 1_700_000_000_000 + fake.time.now()
+    fake.time.advance(5)
+    await fake.session.release(scope)
+    const again = await take(wrote)
+    expect(again).toHaveProperty("lease")
+    await fake.session.pause("button")
+    await fake.session.resume()
+    await fake.session.release({ ...scope, lease: (again as { lease: number }).lease })
+    expect(await take(wrote)).toHaveProperty("lease")
+  })
+
   test("Stop in a conversation that waits for the computer takes it out of the line", async () => {
     const fake = fixture()
     await fake.acquire()
