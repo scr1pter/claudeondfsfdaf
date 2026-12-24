@@ -8,8 +8,7 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { useLocation } from "@solidjs/router"
-import { createEffect, createMemo, createResource, createRoot, createSignal, Show } from "solid-js"
+import { createMemo, createResource, createSignal, Show } from "solid-js"
 import { useProjectTrustDialog } from "@/components/project-trust-prompt"
 import { useGlobal } from "@/context/global"
 import { useLayout, type LocalProject } from "@/context/layout"
@@ -21,6 +20,7 @@ import { useTabs } from "@/context/tabs"
 import { useFrameContext } from "../../frame/frame-context"
 import { DotsGlyph, PlusGlyph } from "../tree/glyphs"
 import { EditRepositoryDialog } from "./edit-project"
+import { useLauncherIn } from "./launcher-in"
 
 export function ProjectActions(props: {
   project: LocalProject
@@ -30,7 +30,7 @@ export function ProjectActions(props: {
   onOpenChange: (open: boolean) => void
 }) {
   const ctx = useFrameContext()
-  const location = useLocation()
+  const launcherIn = useLauncherIn()
   const layout = useLayout()
   const server = useServer()
   const global = useGlobal()
@@ -59,24 +59,10 @@ export function ProjectActions(props: {
       ctx.bridge.open.launcher()
     })
 
-  // The launcher works in the repository of the open session or draft. From another repository's row a draft is opened
-  // there first, and the launcher waits for that draft, so an agent never starts in the wrong repository; going anywhere
-  // else ends the wait. The row takes these actions away when the pointer leaves it, so the wait has a root of its own.
   const newWorkspace = () => {
     const wanted = props.project.worktree
     if (ctx.bridge.repository() === wanted && ctx.bridge.sessionDirectory() === wanted) return launcher()
-    const from = location.pathname + location.search
-    const draftID = newSession()
-    if (!draftID) return
-    createRoot((dispose) =>
-      createEffect(() => {
-        const at = location.pathname + location.search
-        if (at === from) return
-        dispose()
-        if (new URLSearchParams(location.search).get("draftId") !== draftID) return
-        launcher()
-      }),
-    )
+    launcherIn(newSession, launcher)
   }
 
   // The repository's own server, whichever one the address names.

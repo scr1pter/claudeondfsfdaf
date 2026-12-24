@@ -49,7 +49,7 @@ export function createRead<T>(
         const data = result.error === undefined ? result.data : undefined
         batch(() => {
           if (data !== undefined) setStore(reconcile({ value: data }, { key: "id" }))
-          setState(data !== undefined ? "ready" : failure(result.response))
+          setState(data !== undefined ? "ready" : failure(result))
           setPending(false)
         })
       })
@@ -70,10 +70,16 @@ export function createRead<T>(
   }
 }
 
-function failure(response: Response | undefined): ReadState {
-  if (!response) return "offline"
-  if (response.status === 404) return "gone"
-  return response.status === 401 || response.status === 403 ? "refused" : "failed"
+function failure(result: Answer<unknown>): ReadState {
+  if (!result.response) return "offline"
+  if (result.response.status === 404 || missing(result.error)) return "gone"
+  return result.response.status === 401 || result.response.status === 403 ? "refused" : "failed"
+}
+
+/** The memory routes answer 400 for an entry or document that is not there any more, and say so in the error's code. */
+function missing(error: unknown) {
+  if (!error || typeof error !== "object" || !("data" in error)) return false
+  return !!error.data && typeof error.data === "object" && "code" in error.data && error.data.code === "not-found"
 }
 
 /**

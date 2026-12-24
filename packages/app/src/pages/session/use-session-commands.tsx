@@ -388,7 +388,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
     // As Stop does: a message sent now, one that waits or a queued one, would make the undo final.
     stopWaits(sessionID)
-    if (working || followups.sending(server, sessionID)) void followups.pause(server, sessionID, "aborted")
+    if (working || followups.sending(server, sessionID)) void followups.pause(server, sessionID, "aborted", working)
     if (working) {
       stopComputer(platform, sessionID)
       await client.session.abort({ sessionID }).catch(() => {})
@@ -799,7 +799,12 @@ export const useSessionTaskCommands = () => {
     stopWaits(sessionID)
     stopComputer(platform, sessionID)
     // Stop pauses the conversation's queue until Resume, as the composer's Stop does (I7).
-    void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
+    void followups.pause(
+      ServerConnection.key(serverSDK().server),
+      sessionID,
+      "aborted",
+      sync().data.session_working(sessionID),
+    )
     const result = await stopSession({
       client: sdk().client,
       sessionID,

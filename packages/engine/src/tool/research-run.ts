@@ -37,6 +37,7 @@ import { ZdrState } from "@/zdr/state"
 import { Instruction } from "../session/instruction"
 import { SessionMemory } from "../session/memory"
 import { SessionID } from "../session/schema"
+import { shownText } from "./memory"
 import { SubagentLifecycle } from "./subagent-lifecycle"
 import type { Tool } from "./tool"
 
@@ -374,7 +375,17 @@ const layer = Layer.effect(
       // decisions, lessons and facts, the repository's facts, and whatever was learned beside a private document are
       // private. A session an invited guest is in was shown none of the owner's own.
       const shown = new Set(
-        parts.flatMap((part) => [...(SessionMemory.recall(part)?.ids ?? []), ...SessionMemory.personal(part)]),
+        parts.flatMap((part) => [
+          ...(SessionMemory.recall(part)?.ids ?? []),
+          ...SessionMemory.personal(part),
+          ...SessionMemory.entries(part).map((item) => item.id),
+        ]),
+      )
+      // What the memory tool showed of the repository's entries, their evidence with it: private, as its output is.
+      const read = yield* Effect.forEach(
+        parts.filter((part) => part.type === "tool" && part.tool === "memory").flatMap(SessionMemory.entries),
+        (item) =>
+          brain.get(where, item.id, { personal: false }).pipe(Effect.map((detail) => shownText(item, detail) ?? "")),
       )
       const entries = (yield* brain.list(where, {})).filter(
         (entry) =>
@@ -444,6 +455,7 @@ const layer = Layer.effect(
           ...titles.flatMap((item) => (item.visibility === "private" ? [item.title] : [])),
           ...card(true),
           ...taken.flatMap((item) => item.private),
+          ...read,
           ...sources.closed,
           ...carried.private,
           ...prompts.flatMap((item) => (item.user ? [item.text] : [])),

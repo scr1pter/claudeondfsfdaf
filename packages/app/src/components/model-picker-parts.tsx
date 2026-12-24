@@ -9,7 +9,7 @@ import { useServerSync } from "@/context/server-sync"
 import { offInLocalProviders } from "@/features/local/local-model"
 import { DialogZdrAgreement } from "@/features/zdr/attest-dialog"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
-import { brandProviderName } from "@/utils/provider-brand"
+import { brandProviderName, type PickerModel } from "@/utils/provider-brand"
 
 /** Pointer highlight that follows real movement only. Rows render under a resting
     pointer (when the picker opens, on every keystroke, while the arrow keys scroll the
@@ -39,18 +39,28 @@ export function useOffInLocal(directory?: () => string | undefined) {
   })
 }
 
-/** The models zero data retention keeps out of the picker while it is on, each with why; none of them can be picked. */
-export function useNotZdr(directory?: () => string | undefined, options: { wait: boolean } = { wait: true }) {
+/**
+ * The models zero data retention keeps out of the picker while it is on, each with why; none of them can be picked.
+ * `started` is for a chat's own models: one that began under it keeps to it once it is off, and then the engine's list
+ * still has the models it will refuse that chat, so the picker leaves out what it `refuses`.
+ */
+export function useNotZdr(
+  directory?: () => string | undefined,
+  options: { wait: boolean; started?: () => boolean } = { wait: true },
+) {
   // Of the server this picker's chat runs on: agreeing would change another computer's setting otherwise.
   const reader = useZdrStatus({ directory, sdk: useServerSDK() })
   const serverSync = useServerSync()
   const dialog = useDialog()
+  // Reading the status before its first answer holds back the page around it. Without `wait` the rows come when it does.
+  const rows = createMemo<ReturnType<typeof pickerRows>>(
+    (rows) => (!options.wait && reader.loading() ? rows : pickerRows(reader.status(), options.started?.())),
+    [],
+  )
+  const keys = createMemo(() => new Set(rows().map((row) => row.key)))
   return {
-    // Reading the status before its first answer holds back the page around it. Without `wait` the rows come when it does.
-    rows: createMemo<ReturnType<typeof pickerRows>>(
-      (rows) => (!options.wait && reader.loading() ? rows : pickerRows(reader.status())),
-      [],
-    ),
+    rows,
+    refuses: (model: PickerModel) => keys().has(`${model.provider.id}/${model.id}`),
     /** "Needs your agreement" rows open the agreement dialog for their provider. */
     agreement: (row: PickerRow, before?: () => void, show = dialog.show) => {
       const client = reader.client()
