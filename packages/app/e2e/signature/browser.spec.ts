@@ -157,6 +157,16 @@ test("Private pressed while a new tab loads is for the page on screen, not for t
   await expect(share).toHaveText("Private")
 })
 
+test("the first address stays in the panel while its site has not answered", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  await browser(page).getByRole("textbox").first().fill("http://localhost:4321/hangs")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent(page, "openUrl")).toHaveLength(1)
+  await page.waitForTimeout(400)
+  await expect(browser(page).locator('[data-slot="viewport"]')).not.toHaveAttribute("data-blank")
+  await expect(browser(page).getByRole("textbox").first()).toHaveValue("http://localhost:4321/hangs")
+})
+
 test("many tab changes at once ask the desktop for its list once, and once more after", async ({ page }) => {
   await open(page, { browser: "idle" })
   await page.waitForTimeout(300)

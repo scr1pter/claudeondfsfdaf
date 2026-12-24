@@ -330,7 +330,7 @@ function fakeDesktop(seed: { parts: boolean; back: boolean; redirects: string; l
       now.active = `tab_${now.next++}`
       now.tabs = [{ id: now.active, url: "", title: "" }]
     }
-    if (input.command === "openUrl" && input.url && !refused)
+    if (input.command === "openUrl" && input.url && !refused && !input.url.endsWith("/hangs"))
       now.tabs = now.tabs.map((tab) => (tab.id === now.active ? { ...tab, url: input.url!, title: "" } : tab))
     if (input.command === "openTab" && input.url && !refused) {
       now.active = `tab_${now.next++}`

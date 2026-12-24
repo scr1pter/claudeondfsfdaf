@@ -229,7 +229,9 @@ export function createBrowserController(input: {
     const known = state.tabs.find((tab) => tab.active)
     setTabs(
       report.tabs.map((tab) =>
-        tab.active && known && addressParts(known.url).host === addressParts(tab.url).host
+        tab.active &&
+        known &&
+        (tab.url ? addressParts(known.url).host === addressParts(tab.url).host : !known.id || known.id === tab.id)
           ? { ...tab, url: known.url }
           : tab,
       ),
@@ -261,7 +263,15 @@ export function createBrowserController(input: {
   const syncBounds = () => {
     const rect = viewport()?.getBoundingClientRect()
     if (!rect || blank() || !state.attached) return
-    void quiet({ command: "setBounds", bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } })
+    // Its answer is not read: before the first page has loaded it lists that tab with no address, and the panel would go
+    // back to blank over the address the user just entered.
+    void api
+      ?.runBrowserAgent({
+        contextId: input.contextId,
+        command: "setBounds",
+        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      })
+      .catch(() => undefined)
   }
 
   const failed = (key: VxsKey, error?: unknown) =>

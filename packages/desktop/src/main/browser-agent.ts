@@ -866,6 +866,8 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
       )
     }
     context.hostWindow = win
+    // A panel that starts anew says itself, once it knows, that the user has the page.
+    context.held = false
     if (bounds) context.lastBounds = scaledBounds(event.sender, bounds)
     context.shown = true
     // Under an open dialog the view waits, hidden, for the dialog to close.
@@ -1204,14 +1206,18 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   pushAction(`Opened ${target}`)
 }
 
+function refuseFullBrowser() {
+  if (currentContext().tabs.length >= MAX_TABS)
+    throw new Error(`This browser already has ${MAX_TABS} tabs open, the most it holds. Close one first.`)
+}
+
 /** Opens a URL, with openUrl's rules, in a new tab that becomes the active one. */
 export async function openTab(url: string, allowExternal = false, focus = false) {
   const context = currentContext()
   safeUrl(url, allowExternal)
   pruneTabs(context)
   refuseOverPrivate(context)
-  if (context.tabs.length >= MAX_TABS)
-    throw new Error(`This browser already has ${MAX_TABS} tabs open, the most it holds. Close one first.`)
+  refuseFullBrowser()
   if (context.tabs.length === 0) ensureBrowserView(context)
   else activate(context, createTab(context))
   await openUrl(url, allowExternal, focus)
@@ -1971,6 +1977,7 @@ export async function runBrowserAgent(
   // is theirs to follow, as one after their own click on a link is.
   const user = event !== undefined && USER_COMMANDS.has(command)
   const automation = automationTurn(context.intent)
+  const immediate = PANEL_COMMANDS.has(command) || command === "closeBrowser" || user
   const agent = event === undefined
   // The page the command started on. The user can make it private, or put a private one in front, at any moment.
   const started: { tab?: BrowserTab } = {}
@@ -2000,7 +2007,8 @@ export async function runBrowserAgent(
       automation.end(Date.now())
     }
     ended.end = end
-    if (agent) context.endTurn = end
+    // Only the command that has its turn on the page: a close or a hide beside it must not take its place.
+    if (agent && !immediate) context.endTurn = end
     gone?.addEventListener("abort", end, { once: true })
     try {
       return await contextStorage.run(turn, () => runBrowserAgentInContext(event, input))
@@ -2010,7 +2018,6 @@ export async function runBrowserAgent(
       if (context.endTurn === end) context.endTurn = undefined
     }
   }
-  const immediate = PANEL_COMMANDS.has(command) || command === "closeBrowser" || user
   // The app's indicator shows a command running on the agent's browser; the Preview's own resizing says nothing.
   const announced = !PANEL_COMMANDS.has(command) && command !== "closeBrowser"
   context.busy++
@@ -2110,6 +2117,8 @@ async function runBrowserAgentInContext(
     // A tab whose file choosers Vector does not hold is not driven: a click or a key there could open one.
     if (CHOOSER_COMMANDS.has(command) && activeTab(currentContext())?.chooser !== true) throw new Error(CHOOSER_UNHELD)
     if (KEY_COMMANDS.has(command)) refuseKeyboard()
+    if (command === "openUrl" || command === "openTab") safeUrl(input.url ?? "", input.allowExternal)
+    if (command === "openTab") refuseFullBrowser()
     contextStorage.getStore()?.begin()
     const start = activeTab(currentContext())
     const before = { tab: start?.id, navigations: start?.navigations ?? 0 }

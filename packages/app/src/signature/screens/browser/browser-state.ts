@@ -60,13 +60,18 @@ export function applyPage(
 ) {
   const front = tabs.find((tab) => tab.active)
   const named = page.id ? tabs.find((tab) => tab.id === page.id) : undefined
+  // A tab has no address until its first page has loaded: the one the user entered for it stays till then.
   if (page.id && !named)
     return [
       ...tabs.filter((tab) => tab.id).map((tab) => ({ ...tab, active: false })),
-      { ...page, id: page.id, active: true },
+      { ...page, id: page.id, url: page.url || (tabs.find((tab) => !tab.id)?.url ?? ""), active: true },
     ]
   if (!named && !front) return [{ ...page, id: "", active: true }]
   const other = front?.url === page.url ? undefined : tabs.find((tab) => tab.url === page.url)
   const active = named ?? other ?? front
-  return tabs.map((tab) => (tab === active ? { ...tab, ...page, id: tab.id, active: true } : { ...tab, active: false }))
+  return tabs.map((tab) =>
+    tab === active
+      ? { ...tab, ...page, id: tab.id, url: page.url || tab.url, active: true }
+      : { ...tab, active: false },
+  )
 }

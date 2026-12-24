@@ -789,6 +789,37 @@ describe("tabs", () => {
     await run({ contextId, command: "closeBrowser" }, event)
   })
 
+  test("a panel that starts anew has not said that the user has the page", async () => {
+    const mine = panel()
+    const other = panel()
+    await run({ contextId: "ses_reloaded", command: "attach", bounds: BOUNDS }, mine.event)
+    await run({ contextId: "ses_reloaded", command: "openUrl", url: "http://localhost:3000/login" }, mine.event)
+    await run({ contextId: "ses_reloaded", command: "setHeld", held: true }, mine.event)
+    // As after a reload of the app: no detach came before.
+    await run({ contextId: "ses_reloaded", command: "attach", bounds: BOUNDS }, mine.event)
+    await run({ contextId: "ses_beside", command: "attach", bounds: BOUNDS }, other.event)
+    await run({ contextId: "ses_beside", command: "openUrl", url: "http://localhost:3000/form" })
+    expect(await run({ contextId: "ses_beside", command: "press", key: "F2" })).toMatchObject({ ok: true })
+    await run({ contextId: "ses_reloaded", command: "closeBrowser" }, mine.event)
+    await run({ contextId: "ses_beside", command: "closeBrowser" }, other.event)
+  })
+
+  test("an address Vector may not open, or one tab too many, leaves the user's own gesture as it was", async () => {
+    const { event } = panel()
+    const contextId = "ses_refused_url"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/login" }, event)
+    const login = latest().webContents
+    await Bun.sleep(5)
+    login.emit("input-event", {}, { type: "mouseDown" })
+    expect(await run({ contextId, command: "openTab", url: "https://elsewhere.test/" })).toMatchObject({ ok: false })
+    expect(await run({ contextId, command: "openUrl", url: "https://elsewhere.test/" })).toMatchObject({ ok: false })
+    const event2 = { prevented: false, preventDefault: () => (event2.prevented = true), url: "https://signin.test/" }
+    login.emit("will-navigate", event2, "https://signin.test/")
+    expect(event2.prevented).toBe(false)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
   test("typing does not take the keyboard once the user has put another tab in front", async () => {
     const { event } = panel()
     const contextId = "ses_keyboard"

@@ -108,6 +108,11 @@ describe("tabs and the address", () => {
       ["b", "http://localhost:1/", false],
       ["c", "", true],
     ])
+    // The address the user entered stays while its page has none yet.
+    const entered = applyPage([], { url: "http://localhost:1/", ...page })
+    const named = applyPage(entered, { id: "a", url: "", ...page })
+    expect(named.map((item) => [item.id, item.url])).toEqual([["a", "http://localhost:1/"]])
+    expect(applyPage(named, { id: "a", url: "", ...page })[0]!.url).toBe("http://localhost:1/")
   })
 
   test("the address splits into host and path, and only this computer is local", () => {
