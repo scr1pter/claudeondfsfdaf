@@ -142,15 +142,25 @@ export const LocalCheckResult = Schema.Struct({
 
 export const LocalRequirementQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
-  /** The model, as provider/model. */
-  model: Schema.String,
+  /** The model chosen for the role, as provider/model. Without one, the model a session would use. */
+  model: Schema.optional(Schema.String),
   /** The role whose prompt and tools are measured. Default: agent. */
   role: Schema.optional(LocalSettings.Role),
 })
 
 export const LocalRequirement = Schema.Struct({
+  /** The model a session would use for the role, as provider/model. */
+  model: Schema.String,
   /** The context the role needs on this model, in tokens: its fixed prompt and tools, plus room to work. */
   tokens: Schema.Finite,
+  /** The model's context size, or 0 when none is known. */
+  context: Schema.Finite,
+  /** The model's reply limit, or 0 when none is known. */
+  output: Schema.Finite,
+  /** Whether it is on a model server someone hosts. */
+  hosted: Schema.Boolean,
+  /** Whether it calls tools. */
+  tools: Schema.Boolean,
 }).annotate({ identifier: "LocalRequirement" })
 
 export const LocalGrantPayload = Schema.Struct({

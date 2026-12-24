@@ -3829,7 +3829,12 @@ export type LocalCheckResult = {
 }
 
 export type LocalRequirement = {
+  model: string
   tokens: number
+  context: number
+  output: number
+  hosted: boolean
+  tools: boolean
 }
 
 export type LocalSuggestion = {
@@ -16207,10 +16212,10 @@ export type LocalStartupReleaseResponse = LocalStartupReleaseResponses[keyof Loc
 export type LocalRequirementData = {
   body?: never
   path?: never
-  query: {
+  query?: {
     directory?: string
     workspace?: string
-    model: string
+    model?: string
     role?: "agent" | "subagent" | "review" | "judge" | "research"
   }
   url: "/local/requirement"

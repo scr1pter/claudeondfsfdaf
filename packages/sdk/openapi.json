@@ -8982,7 +8982,7 @@
             "schema": {
               "type": "string"
             },
-            "required": true
+            "required": false
           },
           {
             "name": "role",
@@ -44348,11 +44348,26 @@
       "LocalRequirement": {
         "type": "object",
         "properties": {
+          "model": {
+            "type": "string"
+          },
           "tokens": {
             "type": "number"
+          },
+          "context": {
+            "type": "number"
+          },
+          "output": {
+            "type": "number"
+          },
+          "hosted": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "boolean"
           }
         },
-        "required": ["tokens"],
+        "required": ["model", "tokens", "context", "output", "hosted", "tools"],
         "additionalProperties": false
       },
       "LocalSuggestion": {

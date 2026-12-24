@@ -3020,8 +3020,8 @@ export class Local extends HeyApiClient {
    *
    * How large a model's context must be for Vector to send it a role's requests, as Check models measures it. Nothing is sent to the model's server.
    */
-  public requirement<ThrowOnError extends boolean = false>(options: Options<LocalRequirementData, ThrowOnError>) {
-    return (options.client ?? this.client).get<LocalRequirementResponses, LocalRequirementErrors, ThrowOnError>({
+  public requirement<ThrowOnError extends boolean = false>(options?: Options<LocalRequirementData, ThrowOnError>) {
+    return (options?.client ?? this.client).get<LocalRequirementResponses, LocalRequirementErrors, ThrowOnError>({
       url: "/local/requirement",
       ...options,
     })

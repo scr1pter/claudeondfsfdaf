@@ -1413,7 +1413,10 @@ function explain(error: ReturnType<typeof MessageV2.fromError>, model: string, o
 
 // The part of every request an agent makes that does not change from step to step: the system prompt LLMRequestPrep
 // builds (the agent's own prompt or the model's, then the stable and per-session parts) and the tool definitions.
-const fixedTokens = (input: LLM.StreamInput) =>
+/** The tokens a request takes whatever its conversation: its system prompt and tool definitions. */
+export const fixedTokens = (
+  input: Pick<LLM.StreamInput, "tools" | "agent" | "model" | "stableSystem" | "system" | "user">,
+) =>
   Effect.promise(async () => {
     const tools = await Promise.all(
       Object.entries(input.tools).map(async ([name, item]) =>

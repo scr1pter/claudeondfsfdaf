@@ -13,17 +13,14 @@ import { LocalRecommend } from "@vectordevai/core/local-mode/recommend"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { ModelV2 } from "@vectordevai/core/model"
 import { PositiveInt } from "@vectordevai/core/schema"
-import { Token } from "@vectordevai/core/util/token"
 import { ConfigLocalV1 } from "@vectordevai/core/v1/config/local"
 import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Agent } from "@/agent/agent"
-import { Permission } from "@/permission"
 import { Provider } from "@/provider/provider"
-import { Instruction } from "@/session/instruction"
 import { requirement } from "@/session/overflow"
-import { SystemPrompt } from "@/session/system"
-import { ToolJsonSchema } from "@/tool/json-schema"
-import { ToolRegistry } from "@/tool/registry"
+import { SessionPrompt } from "@/session/prompt"
+import { MCP } from "@/mcp"
+import { Skill } from "@/skill"
 import { Config } from "./config"
 
 // Vector Local's settings as the Local API (PATCH /local) and `vector local` change them: what is in effect, a change
@@ -774,56 +771,75 @@ const ROLES: Record<Role, { readonly agent: string; readonly label: string }> = 
   research: { agent: "research", label: "Deep research" },
 }
 
-// What a role sends a model with every request, and the context it needs for that: its agent's prompt and tools.
+// What a role sends a model with every request, and the context it needs for that: its agent's first request, as a
+// session assembles it (SessionPrompt.firstRequest).
 const measure = Effect.fn("LocalSettings.measure")(function* (ref: ReturnType<typeof ModelV2.parse>, name: string) {
   const providers = yield* Provider.Service
   const agents = yield* Agent.Service
-  const registry = yield* ToolRegistry.Service
+  const sessions = yield* SessionPrompt.Service
   const agent = yield* agents.get(name)
-  const offered = yield* registry.tools({ providerID: ref.providerID, modelID: ref.modelID, agent })
-  // The tools the agent's own rules turn off are left out, as a session's request leaves them out (resolveTools).
-  const off = Permission.disabled(
-    offered.map((tool) => tool.id),
-    agent.permission,
-  )
-  const tools = offered
-    .filter((tool) => !off.has(tool.id))
-    .map((tool) => ({
-      name: tool.id,
-      description: tool.description,
-      parameters: ToolJsonSchema.fromTool(tool) as Record<string, unknown>,
-    }))
   const model = yield* providers.getModel(ref.providerID, ref.modelID).pipe(Effect.option)
-  const system = agent.prompt ? [agent.prompt] : Option.isSome(model) ? SystemPrompt.provider(model.value) : []
-  // A session's request also carries the environment, the repository's instructions and the skills list. Without them
-  // a context this calls large enough would still be refused at the first message.
-  const prompts = yield* SystemPrompt.Service
-  const instruction = yield* Instruction.Service
-  const env = Option.isSome(model)
-    ? yield* prompts.environment(model.value, { tools: tools.map((tool) => tool.name) })
-    : { stable: [], session: [] }
-  const skills = yield* prompts.skills(agent, { learned: [] })
-  const rest = [...env.stable, ...env.session, ...(yield* instruction.system().pipe(Effect.orDie)), skills ?? ""]
+  if (Option.isNone(model)) return { model, tools: [], required: 0 }
+  const request = yield* sessions.firstRequest({ agent, model: model.value })
   return {
-    tools,
     model,
-    required: requirement(
-      Token.estimate([...system, ...rest, ...tools.map((tool) => JSON.stringify(tool))].join("\n")),
-    ),
+    tools: request.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description ?? "",
+      parameters: tool.parameters as Record<string, unknown>,
+    })),
+    required: requirement(request.fixed),
   }
 })
 
-/** The context, in tokens, a role needs on a model, as Check models measures it. Nothing is sent to the model's server. */
+/**
+ * What a role's first message would meet: the model a session would use for it (the role's agent's own model, else
+ * `model`, else the configured one), the context the role needs on it, and what the model has. It only reads: it starts
+ * no MCP server, pulls no skills and fetches no instructions, so it is refused until the directory's are read.
+ */
 export const contextNeeded = Effect.fn("LocalSettings.contextNeeded")(function* (input: {
-  readonly model: string
+  readonly model?: string
   readonly role?: Role
 }) {
-  const ref = ModelV2.parse(input.model)
+  const config = yield* Config.Service
+  const agents = yield* Agent.Service
+  const providers = yield* Provider.Service
+  const mcp = yield* MCP.Service
+  const skill = yield* Skill.Service
+  const role = input.role ?? "agent"
+  const own = (yield* agents.get(ROLES[role].agent))?.model
+  const settings = yield* config.get()
+  // The main agent's own model wins over the default model a role choice saves; for the other roles the choice is what
+  // sets the agent's model.
+  const chosen =
+    (role === "agent" && own ? `${own.providerID}/${own.modelID}` : undefined) ??
+    input.model ??
+    (own ? `${own.providerID}/${own.modelID}` : settings.model)
+  if (!chosen)
+    return refused(
+      "not-found",
+      "Choose a model for Main agent: without one, Vector cannot know which model your first message goes to.",
+    )
+  const ref = ModelV2.parse(chosen)
   if (!ref.providerID || !ref.modelID)
     return refused("invalid", `Name the model as provider/model, such as ollama/qwen3-coder.`)
-  const measured = yield* measure(ref, ROLES[input.role ?? "agent"].agent)
-  if (Option.isNone(measured.model)) return refused("not-found", `Vector has no model called ${input.model}.`)
-  return { type: "measured" as const, tokens: measured.required }
+  if (
+    Object.values(mcp.snapshot ? yield* mcp.snapshot() : {}).some((item) => item.status === "uninitialized") ||
+    (settings.skills?.urls?.length && !(yield* skill.loaded()))
+  )
+    return refused("invalid", "Vector is still reading this repository's MCP servers and skills. Try again.")
+  const measured = yield* measure(ref, ROLES[role].agent)
+  if (Option.isNone(measured.model)) return refused("not-found", `Vector has no model called ${chosen}.`)
+  const model = measured.model.value
+  return {
+    type: "measured" as const,
+    model: chosen,
+    tokens: measured.required,
+    context: model.limit.input || model.limit.context,
+    output: model.limit.output,
+    hosted: (yield* providers.line(model))?.hosted === true,
+    tools: model.capabilities.toolcall,
+  }
 })
 
 /**

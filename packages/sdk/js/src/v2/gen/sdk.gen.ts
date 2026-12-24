@@ -5058,10 +5058,10 @@ export class Local extends HeyApiClient {
    * How large a model's context must be for Vector to send it a role's requests, as Check models measures it. Nothing is sent to the model's server.
    */
   public requirement<ThrowOnError extends boolean = false>(
-    parameters: {
+    parameters?: {
       directory?: string
       workspace?: string
-      model: string
+      model?: string
       role?: "agent" | "subagent" | "review" | "judge" | "research"
     },
     options?: Options<never, ThrowOnError>,

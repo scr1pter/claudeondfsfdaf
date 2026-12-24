@@ -145,7 +145,7 @@ export interface Interface {
    */
   readonly systemPaths: () => Effect.Effect<Set<string>, FSUtil.Error>
   /** The instruction texts for a prompt: systemPaths() without what a job's checkout holds, and remote instructions. */
-  readonly system: () => Effect.Effect<string[], FSUtil.Error>
+  readonly system: (options?: { readonly cached?: boolean }) => Effect.Effect<string[], FSUtil.Error>
   /**
    * What system() puts in a prompt, by whose it is: the repository's own instruction files are the work; the user's
    * (their global files, configured files outside the repository, remote instructions) private. Remote instructions
@@ -469,7 +469,8 @@ const layer: Layer.Layer<
       return new Set([...paths].filter(PromptTrust.allowed))
     })
 
-    const system = Effect.fn("Instruction.system")(function* () {
+    // `cached`: for a read that must send nothing, a URL's instructions are the last text a prompt was sent, or none.
+    const system = Effect.fn("Instruction.system")(function* (options?: { readonly cached?: boolean }) {
       const config = yield* cfg.get()
       const paths = yield* admitted()
       const urls = (config.instructions ?? []).filter(
@@ -477,9 +478,11 @@ const layer: Layer.Layer<
       )
 
       const files = yield* Effect.forEach(paths, read, { concurrency: 8 })
-      const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
+      const remote = options?.cached
+        ? urls.map((url) => fetched.get(url)?.at(-1) ?? "")
+        : yield* Effect.forEach(urls, fetch, { concurrency: 4 })
       urls.forEach((url, i) => {
-        if (!remote[i]) return
+        if (options?.cached || !remote[i]) return
         const known = (fetched.get(url) ?? []).filter((text) => text !== remote[i])
         fetched.delete(url)
         fetched.set(url, [...known, remote[i]].slice(-REMOTE_VERSIONS))

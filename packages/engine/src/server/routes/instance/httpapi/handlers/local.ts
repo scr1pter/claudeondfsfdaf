@@ -200,11 +200,12 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
     })
 
     const contextNeeded = Effect.fn("LocalHttpApi.requirement")(function* (ctx: {
-      query: { model: string; role?: LocalSettings.Role }
+      query: { model?: string; role?: LocalSettings.Role }
     }) {
       const outcome = yield* LocalSettings.contextNeeded(ctx.query)
       if (outcome.type === "refused") return yield* failure(outcome.reason, outcome.message)
-      return { tokens: outcome.tokens }
+      const { type: _, ...measured } = outcome
+      return measured
     })
 
     const recommend = Effect.fn("LocalHttpApi.recommend")(function* () {
