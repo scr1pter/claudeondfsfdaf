@@ -4,6 +4,7 @@ import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import type { HostedJob } from "@/features/cloud/hosted/hosted-model"
 import {
   groupOf,
+  isFreeRouter,
   keyedProviders,
   pickerGroups,
   pickerRecents,
@@ -84,7 +85,8 @@ export function outsidePlan<T extends PickerModel>(input: {
   )
   const firsts = pickerGroups({ ...input, models, term: "" })
     .toSorted((a, b) => place(a.id) - place(b.id))
-    .flatMap((item) => item.lead.slice(0, 1))
+    // Auto (free) leads its section, may train on prompts and picks another model each time: only a person chooses it.
+    .flatMap((item) => item.items.find((model) => !isFreeRouter(model)) ?? [])
   return [
     ...new Map(
       [...pickerRecents(models, input.recent, undefined), ...firsts].map((item) => [pickerModelKey(item), item]),

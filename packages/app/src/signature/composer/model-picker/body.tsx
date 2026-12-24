@@ -152,7 +152,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     if (props.fixed) return undefined
     return hostedServer(catalog().hosted, { providerID: model.provider.id, modelID: model.id })
   }
-  const { serverName, source } = useModelSource(server)
+  const sources = useModelSource(server)
 
   const models = createMemo(() =>
     props.model
@@ -174,7 +174,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       hosted: (model) => !!server(model),
     }),
   )
-  const limited = useFreeLimit(directory, now)
+  const limited = useFreeLimit(directory, () => now)
   // Above `entries`, which runs at once.
   const offEntries = () =>
     pickerEntries({
@@ -425,16 +425,18 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
       return isLocked(model) && !model.codium?.locked?.previewUntil ? model.codium!.locked!.name : listing.label
     if (entry.place === "current" || entry.place === "recent") {
       if (props.fixed || freeModelTrainingLabel(model) || routes(model)) return undefined
-      return source(groupOf(model, { hosted: (item) => !!server(item), keyed: keyed() }), model)
+      return sources.source(groupOf(model, { hosted: (item) => !!server(item), keyed: keyed() }), model)
     }
     const group = entry.group
     if (!group) return undefined
     if (group.id === "local") {
       const same = group.whole.filter((item) => pickerModelName(item) === pickerModelName(model))
-      return same.length > 1 ? serverName(model) : undefined
+      return same.length > 1 ? sources.serverName(model) : undefined
     }
     if (group.id !== "key" && group.id !== "custom") return undefined
-    return group.whole.some((item) => item.provider.id !== model.provider.id) ? source("provider:", model) : undefined
+    return group.whole.some((item) => item.provider.id !== model.provider.id)
+      ? sources.source("provider:", model)
+      : undefined
   }
   const second = (entry: EntryOf<"model">) => {
     const kind = routes(entry.item)
@@ -445,7 +447,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const sized = (text: string, model: PickerModel, from: string) =>
     from ? text.replace(from, language.t("vxs.models.context", { size: shortContext(model) })) : text
   const spoken = (entry: EntryOf<"model">) => {
-    const name = serverName(entry.item)
+    const name = sources.serverName(entry.item)
     return [
       sized(modelAriaLabel(entry.item, now), entry.item, `${contextLabel(entry.item.limit?.context)} context`),
       name ? language.t("vxs.models.server.aria", { server: name }) : "",

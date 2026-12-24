@@ -24,14 +24,14 @@ export function useModelSource(hosted: (model: PickerModel) => { origin: string;
 }
 
 /** Today's free limit is used, as the engine last said for this folder. */
-export function useFreeLimit(directory: () => string | undefined, now: number) {
+export function useFreeLimit(directory: () => string | undefined, now: () => number) {
   const notification = useNotification()
   return createMemo(() => {
     const dir = directory()
     if (!dir) return false
     return freeLimitUsed(
       notification.project.all(dir).flatMap((item) => (item.type === "error" ? [item.error] : [])),
-      now,
+      now(),
     )
   })
 }

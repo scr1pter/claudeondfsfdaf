@@ -600,6 +600,9 @@ test("the view hides under a tour, a toast that reaches it, and a place", async 
   await installDoorFixtures(page, { overlays: ["walkthrough"], places: ["vectorscope"], toast: true })
   await open(page)
   await watch(page)
+  // Low enough for a toast at the bottom of the window to reach the screen.
+  await page.setViewportSize({ width: 1520, height: 560 })
+  await expect(view(page)).toHaveCount(1)
   await page.evaluate(() =>
     (window as unknown as { showVxsToast(input: Record<string, unknown>): void }).showVxsToast({
       title: "Saved",
@@ -682,6 +685,21 @@ test("the place in the message box's row is the cloud computer while this chat's
   await page.keyboard.press("Escape")
   await button(page, "Stop").click()
   await button(page, "Stop now").click()
+  await expect(host).toHaveAccessibleName("This Mac")
+})
+
+test("the place stays the cloud computer until the last of this chat's runs is over", async ({ page }) => {
+  await open(page, { runs: TWO_RUNS })
+  const host = page.locator('[data-chip="host"]')
+  const of = (title: string, name: string) =>
+    bar(page).filter({ hasText: title }).getByRole("button", { name, exact: true })
+  await expect(bar(page)).toHaveCount(2)
+  for (const title of [CLOUD_TITLE, "Nightly import"]) {
+    await expect(host).toHaveAccessibleName("Cloud computer")
+    await of(title, "Stop").click()
+    await of(title, "Stop now").click()
+    await expect(bar(page).filter({ hasText: title })).toHaveCount(0)
+  }
   await expect(host).toHaveAccessibleName("This Mac")
 })
 

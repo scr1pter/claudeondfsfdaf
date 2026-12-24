@@ -435,6 +435,10 @@ html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"] [
 }
 
 html[data-shell="signature"] [data-vxs-codium="others"] [data-vxs="menu-item"] [data-part="meta"] {
+  flex: 0 1 auto;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   letter-spacing: 0;
   font-variant-numeric: normal;
 }

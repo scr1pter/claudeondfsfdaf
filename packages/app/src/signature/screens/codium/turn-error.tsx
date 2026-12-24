@@ -16,7 +16,12 @@ import { OtherModel } from "./other-model"
 const [known, setKnown] = createSignal<{ status?: ModelPlanStatus.Status; email?: string }>({})
 const reads = newestRead()
 
-export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.Action }) {
+export function CodiumTurnError(props: {
+  text: string
+  action: ModelPlanStatus.Action
+  /** A subagent's page: it has no message box, and its model follows the chat that started it. */
+  subagent: boolean
+}) {
   const platform = usePlatform()
   const refused = () => monthRefused(props.action, props.text)
   const now = useNow()
@@ -57,7 +62,7 @@ export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.A
         <CodiumLimitCard
           month={month()}
           changePlan={() => openDoor("settings", { rest: "account" })}
-          chooseModel={<OtherModel />}
+          chooseModel={props.subagent ? undefined : <OtherModel />}
         />
       )}
     </Show>

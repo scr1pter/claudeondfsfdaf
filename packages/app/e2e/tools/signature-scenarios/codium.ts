@@ -10,6 +10,9 @@ import cloudScenario, { installCloud, type CloudOptions, type CloudWindow, type 
 import sidebarScenario from "./sidebar"
 
 export { CLOUD_ID } from "./cloud"
+/** A subagent's session of the sample, which has no message box. */
+export const SUBAGENT_ID = "ses_hands_review"
+const NOTIFICATIONS = "vector.global.dat:notification"
 export const QUEUED_JOB = `jb_${"q".repeat(26)}`
 export const REPORTED_JOB = `jb_${"r".repeat(26)}`
 /** The id a job queued in the page gets. */
@@ -34,8 +37,10 @@ export type CodiumOptions = CloudOptions & {
   plan?: Partial<Plan> | null
   /** The last turn of the Warn session was refused with these words. */
   refused?: string
-  /** The models beside the plan: the board's two, `free` for one free model more, `none` for none of them. */
+  /** The models beside the plan: the board's two, `free` for the free ones alone, `none` for none. */
   outside?: "free" | "none"
+  /** Today's free limit is used until then. */
+  freeLimit?: number
   /** The queue. Default: the board's two jobs. */
   jobs?: Job[]
   queue?: "open" | "waiting" | "paused" | "closed"
@@ -269,26 +274,52 @@ function outside(options: CodiumOptions, inner: Scenario): Scenario {
     variants: {},
     ...fields,
   })
-  const provider = (source: string, item: ReturnType<typeof model>, name: string) => ({
-    id: item.providerID,
+  const provider = (source: string, items: ReturnType<typeof model>[], name: string) => ({
+    id: items[0]!.providerID,
     name,
     source,
     env: [],
     options: {},
-    models: { [item.id]: item },
+    models: Object.fromEntries(items.map((item) => [item.id, item])),
   })
   const paid = { cost: { input: 3, output: 3, cache: { read: 0, write: 0 } } }
-  const freeModel = { freeModel: { source: "shared", dataPolicy: "may-train" } }
-  const more = [
-    provider("config", model("gpu-box", "coder-medium", "coder-medium"), "GPU box"),
-    provider("api", model("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", paid), "Anthropic"),
-    ...(options.outside === "free"
-      ? [provider("custom", model("vector", "sample/north-coder:free", "North Coder", freeModel), "Vector")]
-      : []),
-  ]
+  const free = (id: string, name: string, dataPolicy: string) =>
+    model("vector", id, name, { freeModel: { source: "shared", dataPolicy } })
+  const more =
+    options.outside === "free"
+      ? [
+          provider(
+            "custom",
+            [
+              free("openrouter/free", "Free Models Router", "may-train"),
+              free("sample/north-coder:free", "North Coder", "may-train"),
+              free("sample/harbor-code:free", "Harbor Code", "no-training"),
+            ],
+            "Vector",
+          ),
+        ]
+      : [
+          provider("config", [model("gpu-box", "coder-medium", "coder-medium")], "GPU box"),
+          provider("api", [model("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", paid)], "Anthropic"),
+        ]
   const known = inner.mock.provider as { all: unknown[]; connected: string[]; default: Record<string, string> }
+  const notices = JSON.parse(inner.storage[NOTIFICATIONS] ?? '{"list":[]}') as { list: unknown[] }
+  const used = {
+    type: "error",
+    directory: inner.directory,
+    session: WARN_ID,
+    time: minutes(5),
+    viewed: true,
+    error: {
+      name: "FreeModelsLimitError",
+      data: { message: "The free limit is used.", reason: "user_daily", resetAt: options.freeLimit },
+    },
+  }
   return {
     ...inner,
+    ...(options.freeLimit
+      ? { storage: { ...inner.storage, [NOTIFICATIONS]: JSON.stringify({ list: [...notices.list, used] }) } }
+      : {}),
     mock: {
       ...inner.mock,
       provider: {
@@ -318,14 +349,22 @@ function chat(options: CodiumOptions): Scenario {
   if (!options.refused) return inner
   type Item = { info: Record<string, unknown>; parts: Record<string, unknown>[] }
   const user = "msg_2000_user"
+  const own = (id: string, page: unknown): { items: Item[] } => ({
+    ...(page as { items: Item[] }),
+    items: (page as { items: Item[] }).items.map((item) => ({
+      info: { ...item.info, sessionID: id },
+      parts: item.parts.map((part) => ({ ...part, sessionID: id })),
+    })),
+  })
   return {
     ...inner,
     mock: {
       ...inner.mock,
       pageMessages: (id, limit, before) => {
-        const page = inner.mock.pageMessages(id, limit, before) as { items: Item[] }
+        // The subagent's chat is refused as the Warn one is.
+        const page = own(id, inner.mock.pageMessages(id === SUBAGENT_ID ? WARN_ID : id, limit, before))
         const last = page.items.at(-1)
-        if (id !== WARN_ID || !last) return page
+        if ((id !== WARN_ID && id !== SUBAGENT_ID) || !last) return page
         const asked = page.items[0]!
         // The answer before it, so that the refused turn stands where the board draws it.
         const answered = {

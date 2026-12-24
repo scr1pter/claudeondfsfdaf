@@ -1,6 +1,7 @@
 // What the Codium board's cards say (U32). Run: bun test --isolate --preload ./happydom.ts <this file>
 import { describe, expect, test } from "bun:test"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { FREE_ROUTER_ID } from "@vectordevai/schema/free-model"
 import type { PickerModel } from "@/utils/provider-brand"
 import { aim, moment, monthRefused, outsidePlan, usedMonth } from "./codium-model"
 
@@ -86,11 +87,14 @@ describe("the models outside the plan", () => {
     } as unknown as PickerModel
   }
   const plan = model("vector-plan", "vector/codium-auto", { source: "custom", codium: { auto: {} } })
-  const free = model("vector", "free-one", {
-    source: "custom",
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    freeModel: { source: "shared" },
-  })
+  const shared = (id: string, dataPolicy: string) =>
+    model("vector", id, {
+      source: "custom",
+      cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+      freeModel: { source: "shared", dataPolicy },
+    })
+  const free = shared("free-one", "no-training")
+  const router = shared(FREE_ROUTER_ID, "may-train")
   const box = model("gpu-box", "coder", { source: "config" })
   const [first, second] = [model("anthropic", "own-one"), model("anthropic", "own-two")]
   const all = [plan, free, first, second, box]
@@ -123,6 +127,16 @@ describe("the models outside the plan", () => {
     ])
     // The rows keep their order whichever was used last.
     expect(offered({ recent: [first, box] })).toEqual(offered({ recent: [box, first] }))
+  })
+
+  test("the free one is never the router, which may train, unless the person used it", () => {
+    const models = [plan, router, shared("training-one", "may-train"), free]
+    expect(offered({ models })).toEqual([["free-one", "free"]])
+    expect(offered({ models: [plan, router] })).toEqual([])
+    expect(offered({ models, recent: [router] })).toEqual([
+      [FREE_ROUTER_ID, "free"],
+      ["free-one", "free"],
+    ])
   })
 
   test("no free model once today's free limit is used, and nothing without another model", () => {

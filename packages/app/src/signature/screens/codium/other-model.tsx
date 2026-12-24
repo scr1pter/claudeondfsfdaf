@@ -17,7 +17,7 @@ import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
 import { useSDK } from "@/context/sdk"
-import { onePress } from "@/features/cloud/hosted/signature-hosted-bar"
+import { onePress, useNow } from "@/features/cloud/hosted/signature-hosted-bar"
 import { popularProviders } from "@/hooks/use-providers"
 import { useFreeLimit, useModelSource } from "@/signature/composer/model-picker/source"
 import { pickerModelKey, pickerModelName, type PickerModel } from "@/utils/provider-brand"
@@ -32,19 +32,32 @@ export function OtherModel() {
   const command = useCommand()
   const local = useLocal()
   const sdk = useSDK()
-  const now = Date.now()
+  const now = useNow()
   const hosted = (model: PickerModel) => local.model.hosted(keyOf(model))
-  const { source } = useModelSource(hosted)
+  const sources = useModelSource(hosted)
   const freeUsed = useFreeLimit(() => sdk().directory, now)
-  const rows = createMemo(() =>
-    outsidePlan({
-      models: local.model.list().filter((model) => local.model.visible(keyOf(model))),
-      recent: local.model.recent(),
-      popular: popularProviders,
-      hosted: (model) => !!hosted(model),
-      now,
-      freeUsed: freeUsed(),
-    }),
+  // By key, so a list that is read again leaves the rows of an open menu where they are.
+  const rows = createMemo(
+    () =>
+      new Map(
+        outsidePlan({
+          models: local.model.list().filter((model) => local.model.visible(keyOf(model))),
+          recent: local.model.recent(),
+          popular: popularProviders,
+          hosted: (model) => !!hosted(model),
+          now: now(),
+          freeUsed: freeUsed(),
+        }).map((row) => [
+          pickerModelKey(row.model),
+          {
+            ...row,
+            // Where the prompts may be trained on, whoever pays for the model, that is what the row says.
+            meta:
+              freeModelTrainingLabel(row.model) ??
+              (row.group === "key" ? language.t("vxs.models.group.key") : sources.source(row.group, row.model)),
+          },
+        ]),
+      ),
   )
   const current = () => {
     const model = local.model.current()
@@ -56,7 +69,7 @@ export function OtherModel() {
   const next: { run?: () => void } = {}
   return (
     <Show
-      when={rows().length > 0}
+      when={rows().size > 0}
       // Nothing to offer yet: the picker is where a provider is connected.
       fallback={
         <VxsButton kind="secondary" aria-haspopup="dialog" onKeyDown={onePress} onClick={all}>
@@ -91,23 +104,24 @@ export function OtherModel() {
           <VxsMenuRadioGroup
             value={current()}
             onChange={(key) => {
-              const model = rows().find((row) => pickerModelKey(row.model) === key)?.model
+              const model = rows().get(key)?.model
               if (model) local.model.set(keyOf(model), { recent: true })
             }}
           >
             <VxsMenuHeading>{language.t("vxs.codium.limit.others")}</VxsMenuHeading>
-            <For each={rows()}>
-              {(row) => (
-                <VxsMenuRadioItem
-                  value={pickerModelKey(row.model)}
-                  meta={
-                    row.group === "key"
-                      ? language.t("vxs.models.group.key")
-                      : (freeModelTrainingLabel(row.model) ?? source(row.group, row.model))
-                  }
-                >
-                  {pickerModelName(row.model)}
-                </VxsMenuRadioItem>
+            <For each={[...rows().keys()]}>
+              {(key) => (
+                <Show when={rows().get(key)}>
+                  {(row) => (
+                    <VxsMenuRadioItem
+                      value={key}
+                      title={[pickerModelName(row().model), row().meta].filter(Boolean).join(" · ")}
+                      meta={row().meta}
+                    >
+                      {pickerModelName(row().model)}
+                    </VxsMenuRadioItem>
+                  )}
+                </Show>
               )}
             </For>
           </VxsMenuRadioGroup>

@@ -9,6 +9,7 @@ import scenario, {
   NEW_JOB,
   QUEUED_JOB,
   REPORTED_JOB,
+  SUBAGENT_ID,
   USED_UP,
   type CodiumOptions,
   type CodiumWindow,
@@ -21,6 +22,7 @@ import { answerRetention, BOX, BOX_CHAT, openBox, type Retention } from "./reten
 test.use({ timezoneId: "UTC", locale: "en-US" })
 
 type Seed = {
+  storage?: Record<string, string>
   on?: boolean
   width?: number
   height?: number
@@ -87,6 +89,7 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
     settings: seed.settings,
     storage: {
       ...setup.storage,
+      ...seed.storage,
       ...(seed.sidebar ? { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: seed.sidebar }) } : {}),
     },
   })
@@ -906,6 +909,44 @@ test("All models… opens the full model picker", async ({ page }) => {
   await expect(picker(page).getByRole("textbox", { name: "Search models" })).toBeFocused()
   await page.keyboard.type("sonnet")
   await expect(picker(page).getByRole("textbox", { name: "Search models" })).toHaveValue("sonnet")
+})
+
+test("of the free models one that does not train on prompts is offered, and none while today's limit is used", async ({
+  page,
+}) => {
+  await page.clock.install()
+  const freeLimit = NOW + 60_000
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP, outside: "free", freeLimit })
+  const choose = limit(page).getByRole("button", { name: "Choose another model" })
+  // Nothing is left to offer, so the button leads to the picker.
+  await expect(choose).toHaveAttribute("aria-haspopup", "dialog")
+  await page.clock.setFixedTime(freeLimit + 1000)
+  await page.clock.fastForward(31_000)
+  await expect(choose).toHaveAttribute("aria-haspopup", "true")
+  await choose.click()
+  await expect(others(page).getByRole("menuitemradio")).toHaveText(["Harbor CodeFree"])
+})
+
+test("a free model that may train on prompts says so once the person used it", async ({ page }) => {
+  const recent = [{ providerID: "vector", modelID: "sample/north-coder:free" }]
+  await open(
+    page,
+    { chat: true, plan: { left: 0 }, refused: USED_UP, outside: "free" },
+    { storage: { "vector.global.dat:model": JSON.stringify({ user: [], recent, variant: {} }) } },
+  )
+  await limit(page).getByRole("button", { name: "Choose another model" }).click()
+  await expect(others(page).getByRole("menuitemradio")).toHaveText([
+    "North CoderMay train on your prompts",
+    "Harbor CodeFree",
+  ])
+})
+
+test("a subagent's page has no model to choose: the card keeps Change plan alone", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  await expect(limit(page).getByRole("button")).toHaveText(["Change plan", "Choose another model"])
+  await page.goto(page.url().replace(/[^/]+$/, SUBAGENT_ID))
+  await expect(composer(page)).toHaveCount(0)
+  await expect(limit(page).getByRole("button")).toHaveText(["Change plan"])
 })
 
 test("without a model outside the plan, Choose another model is the full picker, where one can be connected", async ({
