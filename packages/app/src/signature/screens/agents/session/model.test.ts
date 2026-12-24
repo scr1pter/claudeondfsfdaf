@@ -17,12 +17,25 @@ const START: Record<string, string> = {
   "src/windows.txt": "one\r\ntwo\r\n",
 }
 
-/** A repository with the starting files committed, changed by `edit`, and the diff desktop would record for it. */
-async function worktree(edit: (folder: string) => Promise<unknown>) {
+/** Text as it stands on disk: with `windows`, every line ends with CRLF. */
+const onDisk = (text: string, windows: boolean) => (windows ? text.replace(/\r?\n/g, "\r\n") : text)
+
+/**
+ * A repository with the starting files committed, changed by `edit`, and the diff desktop would record for it. With
+ * `windows` its files are checked out as Git for Windows does by default: CRLF on disk, LF in the diff.
+ */
+async function worktree(edit: (folder: string) => Promise<unknown>, windows = false) {
   const folder = await mkdtemp(path.join(tmpdir(), "vector-rewind-"))
   folders.push(folder)
+  await $`git init -q && git config core.autocrlf false`.cwd(folder).quiet()
   await Promise.all(Object.entries(START).map(([file, text]) => Bun.write(path.join(folder, file), text)))
-  await $`git init -q && git add -A && git -c user.name=t -c user.email=t@localhost commit -qm start`.cwd(folder).quiet()
+  await $`git add -A && git -c user.name=t -c user.email=t@localhost commit -qm start`.cwd(folder).quiet()
+  if (windows) {
+    await $`git config core.autocrlf true && git rm -rq . && git reset -q HEAD -- . && git checkout -q -- .`
+      .cwd(folder)
+      .quiet()
+    expect(await Bun.file(path.join(folder, "src/copy.ts")).text()).toBe(onDisk(START["src/copy.ts"]!, true))
+  }
   await edit(folder)
   const tracked = (await $`git diff --no-ext-diff --binary HEAD --`.cwd(folder).text()).trim()
   const created = (await $`git ls-files --others --exclude-standard`.cwd(folder).text()).split("\n").filter(Boolean)
@@ -51,35 +64,44 @@ const rewind = async (tree: { folder: string; changedFiles: string[]; diff: stri
 }
 
 describe("rewindPatch", () => {
-  test("takes back edits, a new file, a deleted file and a mode change", async () => {
-    const tree = await worktree(async (folder) => {
+  for (const [checkout, windows] of [
+    ["", false],
+    [" in a Windows checkout", true],
+  ] as const) {
+    const save = (folder: string, file: string, text: string) =>
+      Bun.write(path.join(folder, file), onDisk(text, windows))
+
+    test(`takes back edits, a new file, a deleted file and a mode change${checkout}`, async () => {
       const text = START["src/copy.ts"]!
-      await Bun.write(path.join(folder, "src/copy.ts"), text.replace("line 2\n", "two\nand more\n").replace("line 28\n", ""))
-      await Bun.write(path.join(folder, "src/new file.ts"), "a\n\nb\n")
-      await $`rm src/gone.ts && chmod +x run.sh`.cwd(folder)
+      const tree = await worktree(async (folder) => {
+        await save(folder, "src/copy.ts", text.replace("line 2\n", "two\nand more\n").replace("line 28\n", ""))
+        await save(folder, "src/new file.ts", "a\n\nb\n")
+        await $`rm src/gone.ts && chmod +x run.sh`.cwd(folder)
+      }, windows)
+      expect(await rewind(tree)).toBe("")
+      expect(await Bun.file(path.join(tree.folder, "src/copy.ts")).text()).toBe(onDisk(text, windows))
     })
-    expect(await rewind(tree)).toBe("")
-    expect(await Bun.file(path.join(tree.folder, "src/copy.ts")).text()).toBe(START["src/copy.ts"]!)
-  })
 
-  test("restores blank context lines that trimming the diff removed", async () => {
-    expect(await rewind(await worktree((folder) => Bun.write(path.join(folder, "src/end.txt"), "one\n2\n\n\n")))).toBe("")
-  })
+    test(`restores blank context lines that trimming the diff removed${checkout}`, async () => {
+      const tree = await worktree((folder) => save(folder, "src/end.txt", "one\n2\n\n\n"), windows)
+      expect(await rewind(tree)).toBe("")
+    })
 
-  test("keeps a missing last newline missing", async () => {
-    const tree = await worktree((folder) => Bun.write(path.join(folder, "src/bare.txt"), "now with one\n"))
-    expect(await rewind(tree)).toBe("")
-  })
+    test(`keeps a missing last newline missing${checkout}`, async () => {
+      const tree = await worktree((folder) => save(folder, "src/bare.txt", "now with one\n"), windows)
+      expect(await rewind(tree)).toBe("")
+    })
 
-  test("keeps Windows line endings", async () => {
-    const tree = await worktree((folder) => Bun.write(path.join(folder, "src/windows.txt"), "one\r\n2\r\n3\r\n"))
-    expect(await rewind(tree)).toBe("")
-  })
+    test(`keeps Windows line endings${checkout}`, async () => {
+      const tree = await worktree((folder) => save(folder, "src/windows.txt", "one\r\n2\r\n3\r\n"), windows)
+      expect(await rewind(tree)).toBe("")
+    })
 
-  test("deletes a new file longer than the recorded diff", async () => {
-    const long = Array.from({ length: 900 }, (_, line) => `${line}`).join("\n")
-    expect(await rewind(await worktree((folder) => Bun.write(path.join(folder, "src/long.ts"), long)))).toBe("")
-  })
+    test(`deletes a new file longer than the recorded diff${checkout}`, async () => {
+      const long = Array.from({ length: 900 }, (_, line) => `${line}`).join("\n")
+      expect(await rewind(await worktree((folder) => save(folder, "src/long.ts", long), windows))).toBe("")
+    })
+  }
 
   test("refuses a file that is not text and a file the diff leaves out", async () => {
     const binary = await worktree((folder) => Bun.write(path.join(folder, "run.sh"), new Uint8Array([0, 1, 2, 0, 255])))
