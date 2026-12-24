@@ -96,7 +96,8 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
     const focused = document.activeElement
     if (state.fromButton && (!focused || focused === document.body || props.tools?.contains(focused)))
       refs.pick?.focus()
-    if (reason === "agent" || reason === "failed" || reason === "private") return tell(language.t(`preview.pick.${reason}`))
+    if (reason === "agent" || reason === "failed" || reason === "private")
+      return tell(language.t(`preview.pick.${reason}`))
     setSaid(language.t("preview.pick.stopped"))
   }
   const tell = (text: string) => {
@@ -170,6 +171,14 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
       .previewInspect({ contextId: props.contextId, command: "shortcut", keys: keys() })
       .catch(() => undefined)
   })
+
+  // The page has the keys back once nothing here listens for them.
+  onCleanup(
+    () =>
+      void props.api
+        .previewInspect({ contextId: props.contextId, command: "shortcut", keys: [] })
+        .catch(() => undefined),
+  )
 
   // Escape stops picking from this window too, before anything else here takes it.
   makeEventListener(
