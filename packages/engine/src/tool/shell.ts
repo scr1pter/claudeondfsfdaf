@@ -2459,7 +2459,10 @@ export const ShellTool = Tool.define(
               const scan = yield* permission.ask(ctx, { command: params.command, cwd, shell, lineage })
               // Reserve resolved targets only after every permission, before any process starts.
               yield* permission.admit(ctx, [scan])
-              const beforeSpawn = permission.beforeRun([scan])
+              // Stop may have come since the answer, while the ownership check or the environment took its time.
+              const beforeSpawn = Effect.suspend(() =>
+                ctx.abort.aborted ? Effect.interrupt : permission.beforeRun([scan]),
+              )
               if (params.background && Option.isSome(jobs) && ops)
                 return yield* background(
                   {
