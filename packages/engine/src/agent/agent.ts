@@ -11,6 +11,7 @@ import { Truncate } from "@/tool/truncate"
 import { Auth } from "../auth"
 import { ProviderTransform } from "@/provider/transform"
 import { SessionCodiumAuto } from "@/session/codium-auto"
+import { PlanFile } from "@/session/plan-file"
 import { Token } from "@/util/token"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 
@@ -544,8 +545,7 @@ const layer = Layer.effect(
                 },
                 edit: {
                   "*": "deny",
-                  [path.join(".vector", "plans", "*.md")]: "allow",
-                  [path.relative(ctx.worktree, path.join(Global.Path.data, path.join("plans", "*.md")))]: "allow",
+                  ...Object.fromEntries(PlanFile.patterns(ctx.worktree).map((file) => [file, "allow" as const])),
                 },
               }),
               user,
