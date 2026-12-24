@@ -6,6 +6,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { VectorAccount } from "@vectordevai/core/vector-account"
 import { Playbooks } from "@vectordevai/schema/playbooks"
 import { Auth } from "@/auth"
+import { PromptTrust } from "@/config/prompt-trust"
 import { CliOwnerGate } from "../owner-gate"
 import { CliError, effectCmd, fail } from "../effect-cmd"
 import { UI } from "../ui"
@@ -51,6 +52,7 @@ export const PlaybooksCommand = effectCmd({
         request: (url, init) => Egress.fetch("plans-catalog", String(url), init),
       }), catch: (error) => new CliError({ message: error instanceof Error ? error.message : "Cannot install Playbook." }),
     })
+    yield* PromptTrust.acceptInstalled(installed)
     UI.println(`Installed ${installed.name} ${installed.version}. Start it with /workflow ${installed.name}.`)
   }),
 })

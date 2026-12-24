@@ -5,7 +5,7 @@ import { encodeFilePath } from "@/context/file/path"
 import type { AgentPart, FileAttachmentPart, ImageAttachmentPart, PlanStepRef, Prompt } from "@/context/prompt"
 import { ComputerMention } from "@/features/computer/mention"
 import { Identifier } from "@/utils/id"
-import { createCommentMetadata, formatCommentNote, formatPlanNote } from "@/utils/comment-note"
+import { createCommentMetadata, formatCommentNote, formatPlanNote, formatRedoNote } from "@/utils/comment-note"
 import { marker, modeFor } from "./remember"
 
 type PromptRequestPart = (TextPartInput | FilePartInput | AgentPartInput) & { id: string }
@@ -19,6 +19,7 @@ type ContextFile = {
   commentID?: string
   commentOrigin?: "review" | "file"
   preview?: string
+  diff?: string
   plan?: PlanStepRef
 }
 
@@ -30,6 +31,11 @@ type BuildRequestPartsInput = {
   messageID: string
   sessionID: string
   sessionDirectory: string
+  /**
+   * The message goes to the engine on this computer, which is told where an attached file lies. Any other server gets the
+   * file's name only: the path says nothing there, and shows the names of this computer's user and folders.
+   */
+  paths?: boolean
   /** How many ids to hold right after the typed text for hidden instructions added later by `withSyntheticText`. */
   syntheticSlots?: number
 }
@@ -212,7 +218,9 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       {
         id: Identifier.ascending("part"),
         type: "text",
-        text: formatCommentNote({ path: item.path, selection: item.selection, comment }),
+        text: item.diff
+          ? formatRedoNote({ path: item.path, selection: item.selection, diff: item.diff })
+          : formatCommentNote({ path: item.path, selection: item.selection, comment }),
         synthetic: true,
         metadata: createCommentMetadata({
           path: item.path,
@@ -234,7 +242,7 @@ export function buildRequestParts(input: BuildRequestPartsInput) {
       type: "file",
       mime: attachment.mime,
       url: attachment.dataUrl,
-      filename: attachment.sourcePath ?? attachment.filename,
+      filename: (input.paths ? attachment.sourcePath : undefined) ?? attachment.filename,
     } satisfies PromptRequestPart
     const mode = modeFor(attachment)
     return mode ? [file, marker(Identifier.ascending("part"), file.id, mode) satisfies PromptRequestPart] : [file]

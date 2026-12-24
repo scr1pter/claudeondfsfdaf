@@ -38,14 +38,20 @@ const UP = Array.from({ length: 9 }, (_, index) => `up${index}.ops-smoke-site.co
 const DOWN = "down.ops-smoke-site.com"
 const LAPSED_HOST = "lapsed.ops-smoke-site.com"
 
+const began = Date.now()
+const since = (time) => `+${((time - began) / 1000).toFixed(3)} s`
+
 const failures = []
 async function check(name, run) {
+  const from = Date.now()
   try {
     await run()
     console.log(`ok   ${name}`)
   } catch (error) {
     failures.push(name)
     console.log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`)
+    console.log(`     (the check ran from ${since(from)} to ${since(Date.now())})`)
+    printCalls()
   }
 }
 
@@ -73,14 +79,41 @@ function signature(secret, { method, path: target, body, timestamp, nonce }) {
 // The outside world.
 const world = { inFlight: 0, maxInFlight: 0, probes: new Map(), dns: 0, reports: [], badReports: 0 }
 
+// Every outbound request in the order it arrived, with when it was answered. A failed check prints them: a stand-in
+// answer that stalled past the Worker's own timeout otherwise reads like a probe the Worker never sent.
+const calls = []
+
+function printCalls() {
+  console.log(`     ${calls.length} outbound requests so far (when it arrived, its answer, what was asked):`)
+  for (const call of calls) {
+    const answer =
+      call.answered === undefined
+        ? "no answer yet"
+        : `${call.status ?? "failed"} after ${call.answered - call.arrived} ms`
+    console.log(`     ${since(call.arrived)}  ${answer}  ${call.method} ${call.url}`)
+  }
+}
+
 async function outbound(request) {
+  const call = { method: request.method, url: request.url, arrived: Date.now() }
+  calls.push(call)
+  try {
+    const response = await answer(request)
+    call.status = response.status
+    return response
+  } finally {
+    call.answered = Date.now()
+  }
+}
+
+async function answer(request) {
   const url = new URL(request.url)
   if (url.origin === "https://cloudflare-dns.com") {
     world.dns++
     const type = url.searchParams.get("type")
-    const answer =
+    const records =
       type === "A" ? [{ name: url.searchParams.get("name"), type: 1, TTL: 300, data: "104.16.132.229" }] : []
-    return new MiniflareResponse(JSON.stringify({ Status: 0, Answer: answer }), {
+    return new MiniflareResponse(JSON.stringify({ Status: 0, Answer: records }), {
       headers: { "content-type": "application/dns-json" },
     })
   }
@@ -273,6 +306,7 @@ try {
 } catch (error) {
   failures.push(error instanceof Error ? error.message : String(error))
   console.log(`FAIL ${failures.at(-1)}`)
+  printCalls()
 } finally {
   await mf.dispose()
 }

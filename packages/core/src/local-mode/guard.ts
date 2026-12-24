@@ -67,6 +67,10 @@ type RequestBody = NonNullable<RequestInit["body"]>
 //   one the preload installed (`unfollow`), and a Worker started in a sealed thread is sealed too.
 // With Vector Local off, each wrap costs one call and logs nothing; a Worker still preloads the wraps, to follow.
 //
+// While zero data retention is on and Vector Local is off, the wraps only watch: a connection no call site labelled is
+// logged, with the frame that made it, and let through as it is. No name is looked up, no proxy is refused and
+// NO_PROXY is left alone. A redirect fetch follows is still followed hop by hop, so each hop is on the log.
+//
 // Strict mode, for tests (VECTOR_TEST_EGRESS=strict), refuses any connection off this computer and throws. Under Bun it
 // also runs a proxy of its own on 127.0.0.1 and points the proxy environment at it for every name but loopback's
 // (`127.0.0.1`, `localhost`, `[::1]` go direct), so Bun.fetch, a fetch captured before the guard was installed,
@@ -141,16 +145,20 @@ export type Recorded = {
   readonly attempt: Attempt
   readonly verdict: LocalPolicy.Verdict
   readonly scope: EgressAttribution.Scope | undefined
-  /** For a blocked connection: the first stack frame outside the guard. */
+  /** For a blocked connection, or one only listed for zero data retention: the first stack frame outside the guard. */
   readonly frame?: string
 }
 
 export type Options = {
   /** The policy in effect, read at every connection. */
   readonly policy: () => LocalMode.Policy
+  /** Zero data retention: while it is on, connections are listed even with Vector Local off. */
+  readonly zdr?: () => Zdr
   /** Gets each connection the guard decided itself, except the ones it allowed to this computer. */
   readonly record?: (input: Recorded) => void
 }
+
+type Zdr = { readonly enabled: boolean; readonly web: boolean }
 
 export type StrictOptions = {
   /** Names the caller pins to this computer itself, such as a test resolver's `*.web.test`. */
@@ -198,6 +206,7 @@ export const WORKER_POLICY = "VECTOR_EGRESS_WORKER_POLICY"
 const Handed = Schema.Union([
   Schema.Struct({
     policy: LocalMode.Policy,
+    zdr: Schema.optional(Schema.Struct({ enabled: Schema.Boolean, web: Schema.Boolean })),
     proxy: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   }),
   Schema.Struct({ sealed: Schema.Literal(true) }),
@@ -497,11 +506,19 @@ export function unfollow() {
 export function install(options: Options): Handle {
   if (state.handle) throw new Error("The egress guard is already installed.")
   const attempts: Attempt[] = []
+  // Whether connections are only listed, for zero data retention, and none is held to Vector Local's rules.
+  const watching = () => !options.policy().enabled
   const judge: Judge = (attempt) => {
     const policy = options.policy()
     const scope = EgressAttribution.current()
     const grant = scope?.grants?.find((item) => sameHost(item.host, attempt.host) && samePort(item.port, attempt.port))
-    if (grant) return keep(attempts, { ...attempt, allowed: true }, { within: grant.within })
+    if (grant) return keep(attempts, { ...attempt, allowed: true }, watching() ? {} : { within: grant.within })
+    if (watching()) {
+      const verdict = socketVerdict(policy, attempt).verdict
+      const outcome = { ...attempt, allowed: true }
+      if (verdict.class !== "this-computer") options.record?.({ attempt: outcome, verdict, scope, frame: frame() })
+      return keep(attempts, outcome, {})
+    }
     const decided = socketVerdict(policy, attempt)
     const verdict = decided.verdict
     const allowed = verdict.decision === "allow"
@@ -530,6 +547,7 @@ export function install(options: Options): Handle {
   // A request for this computer or your network goes around the proxy environment; under Bun one it would still
   // carry is refused, since Bun reaches the proxy past the socket wrap.
   const around = (attempt: Omit<Attempt, "allowed">, url: URL, given: FetchInit["proxy"]) => {
+    if (watching()) return undefined
     direct(url.hostname)
     if (!carried(url, given)) return undefined
     keep(attempts, { ...attempt, allowed: false }, {})
@@ -539,7 +557,7 @@ export function install(options: Options): Handle {
   // was decided on its target before it reaches that proxy.
   const proxied = (_target: URL, init: FetchInit | undefined) => {
     const given = typeof init?.proxy === "string" ? init.proxy : init?.proxy?.url
-    if (!given || !URL.canParse(given)) return undefined
+    if (watching() || !given || !URL.canParse(given)) return undefined
     const proxy = new URL(given)
     return judgeHop({ kind: "fetch", host: proxy.hostname, port: portOf(proxy), url: proxy.origin })
   }
@@ -559,14 +577,15 @@ export function install(options: Options): Handle {
     return new EgressBlocked(attempt.host, attempt.kind, "unlabelled", PROXY_HOP)
   }
   const socketJudge: Judge = (attempt) => {
-    if (configuredProxy(attempt.host, attempt.port)) {
+    if (!watching() && configuredProxy(attempt.host, attempt.port)) {
       const blocked = judgeHop(attempt)
       return blocked ? { blocked } : {}
     }
     return judge(attempt)
   }
   return wrap({
-    active: () => options.policy().enabled,
+    active: () => options.policy().enabled || options.zdr?.().enabled === true,
+    watching,
     judge,
     socketJudge,
     proxied,
@@ -586,7 +605,7 @@ export function install(options: Options): Handle {
           ;[...LOOPBACK, ...listed.filter((item) => URL.canParse(item)).map((item) => new URL(item).hostname)].forEach(
             direct,
           )
-          return { [WORKER_POLICY]: JSON.stringify({ policy, proxy: workerEnvironment() }) }
+          return { [WORKER_POLICY]: JSON.stringify({ policy, zdr: options.zdr?.(), proxy: workerEnvironment() }) }
         },
         always: true,
       },
@@ -669,6 +688,7 @@ export function installStrict(options: StrictOptions = {}): Handle {
   }
   const handle = wrap({
     active: () => true,
+    watching: () => false,
     judge,
     socketJudge: judge,
     proxied,
@@ -763,6 +783,8 @@ function methodOf(input: Parameters<Fetch>[0], init: FetchInit | undefined) {
 type Wrap = {
   /** Whether connections are decided at all; false passes every call straight through. */
   readonly active: () => boolean
+  /** Whether a connection is only listed and let through as it is (zero data retention, with Vector Local off). */
+  readonly watching: () => boolean
   readonly judge: Judge
   /** The judge for raw sockets, which also see the proxies a client was configured with. */
   readonly socketJudge: Judge
@@ -848,7 +870,12 @@ function wrap(input: Wrap): Handle {
     if (init?.unix || !URL.canParse(address)) return originalFetch(target, init)
     const url = new URL(address)
     if (LOCAL_PROTOCOLS.has(url.protocol)) return originalFetch(target, init)
-    // Any other scheme fetch reaches itself is decided as an address with no http or https host, which is refused.
+    // Any other scheme fetch reaches itself is decided as an address with no http or https host, which is refused, or
+    // listed while connections are only watched.
+    if (!WEB_PROTOCOLS.has(url.protocol) && input.watching()) {
+      input.judge({ kind: "fetch", host: url.host, url: `${url.protocol}//${url.host}` })
+      return originalFetch(target, init)
+    }
     if (!WEB_PROTOCOLS.has(url.protocol))
       return Promise.reject(
         input.judge({ kind: "fetch", host: `${url.protocol}//${url.host}`, url: `${url.protocol}//${url.host}` })
@@ -904,6 +931,9 @@ function wrap(input: Wrap): Handle {
     if (!input.active()) return originalConnect.apply(this, args)
     const destination = socketDestination(args)
     if (!destination) return originalConnect.apply(this, args)
+    // The socket of a request Bun's node:http client makes, which is listed once, as the request, below.
+    if (input.watching() && process.versions.bun && /node:_http_agent/.test(new Error().stack ?? ""))
+      return originalConnect.apply(this, args)
     const attempt = { kind: "socket" as const, ...destination }
     const judged = input.socketJudge(attempt)
     if (judged.blocked) return refuse(this, judged.blocked, input.throws)
@@ -926,7 +956,12 @@ function wrap(input: Wrap): Handle {
       if (!input.active() || decided.has(this) || this.socketPath) return original.apply(this, args)
       decided.add(this)
       const host = String(this.host ?? "localhost")
-      const attempt = { kind: "http" as const, host, port: numberOf(this.port), method: this.method }
+      // Bun's request may not say its port, which a request that is only listed takes from its Host header.
+      const named = input.watching() && this.port === undefined ? `http://${this.getHeader("host")}` : ""
+      const port = URL.canParse(named)
+        ? portOf(new URL(this.protocol === "https:" ? named.replace("http:", "https:") : named))
+        : numberOf(this.port)
+      const attempt = { kind: "http" as const, host, port, method: this.method }
       // Bun's client reads the proxy environment the way its fetch does.
       const address = `${this.protocol === "https:" ? "https" : "http"}://${bracketed(host)}${attempt.port === undefined ? "" : `:${attempt.port}`}`
       const around = URL.canParse(address) ? input.around(attempt, new URL(address), undefined) : undefined
@@ -1026,7 +1061,7 @@ function guardedWebSocket(Original: typeof globalThis.WebSocket, input: Wrap) {
         const proxy = proxyOption(protocols)
         const blocked = proxy === undefined ? undefined : input.proxied(target, { proxy })
         if (blocked) throw blocked
-        direct(target.hostname)
+        if (!input.watching()) direct(target.hostname)
       }
       super(url, protocols as never)
     }

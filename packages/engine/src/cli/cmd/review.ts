@@ -87,6 +87,7 @@ import { ReviewGit } from "@/review/git"
 import { ReviewMcpSnapshot } from "@/review/mcp-snapshot"
 import { concurrentBatchRecord, lockBatchFile, localBatchStore, uncertainBatchMonth, unknownOwnSpend } from "@/review/batch-local"
 import { redactDiagnosticData } from "@/review/checks"
+import { ZdrLog } from "@/zdr/log"
 import { ReviewTrivial } from "@/review/trivial"
 import { Brain } from "@vectordevai/core/brain/brain"
 import { Database } from "@vectordevai/core/database/database"
@@ -868,6 +869,10 @@ function localReview<RunR, ModelR>(
       ),
     )
     if ("refused" in resolved) {
+      ZdrLog.refusedCall({
+        providerID: Provider.parseModel(resolved.refused.model).providerID,
+        refusal: resolved.refused.refusal,
+      })
       const refusal: ReviewOutcome = {
         report: { summary: "", risk: "low", files: [], findings: [] },
         selection: {

@@ -1,8 +1,10 @@
 import { Schema } from "effect"
+import { Plan } from "@vectordevai/core/session/plan"
 import type { AgentPart as MessageAgentPart, FilePart, Part, TextPart } from "@vectordevai/sdk/v2"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { AgentPart, ComputerPart, FileAttachmentPart, ImageAttachmentPart, Prompt } from "@/context/prompt"
+import { foldShots } from "@/features/preview-inspect/preview-inspect-model"
 
 type Inline =
   | {
@@ -58,6 +60,13 @@ function textPartValue(parts: Part[]) {
     return best
   }, undefined)
 }
+
+/**
+ * What a message taken back leaves in the prompt input: its own words, but nothing for an approved plan. The button
+ * wrote that message, and sending its words again would approve nothing.
+ */
+export const takenBack = (parts: Part[], opts?: { directory?: string; attachmentName?: string }) =>
+  Plan.opOf(parts)?.op === "approve" ? extractPromptFromParts([]) : extractPromptFromParts(parts, opts)
 
 /**
  * Extract prompt content from message parts for restoring into the prompt input.
@@ -256,7 +265,7 @@ export function extractPromptFromParts(parts: Part[], opts?: { directory?: strin
   }
 
   if (images.length === 0) return result
-  return [...result, ...images]
+  return [...result, ...foldShots(images)]
 }
 
 const WORD = /[\p{L}\p{N}_]/u

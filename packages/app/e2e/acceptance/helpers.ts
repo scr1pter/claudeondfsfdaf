@@ -316,12 +316,8 @@ export async function openProject(page: Page, directory = harness().project, inp
     .getByRole("button", { name: "Add repository" })
     .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }).first())
     .click()
-  const dialog = page.getByRole("dialog", { name: "Open repository" })
   const relative = path.relative(path.join(harness().root, "home"), directory)
-  await dialog.getByPlaceholder("Search folders").fill(`~/${relative}`)
-  // A folder row reads as its parent path, then its name, then a slash: "~/projects/ acceptance /".
-  const row = new RegExp(`^~/${escape(path.dirname(relative))}/\\s*${escape(path.basename(relative))}\\s*/$`)
-  await dialog.getByRole("button", { name: row }).click()
+  await pickFolder(page, relative)
   await expect(
     page
       .getByRole("heading", { name: "Give Vector one concrete outcome." })
@@ -329,6 +325,21 @@ export async function openProject(page: Page, directory = harness().project, inp
   ).toBeVisible()
   // The new design has the message box on this same page, and sends once the repository's agents and models are read.
   if (input.settle && (await newHome(page).isVisible())) await engine.settled()
+}
+
+/** Chooses a folder of HOME in the open folder dialog: each design has its own. */
+async function pickFolder(page: Page, relative: string) {
+  if (await signature(page)) {
+    const dialog = page.getByRole("dialog", { name: "Open a folder" })
+    await dialog.getByLabel("Folder", { exact: true }).fill(`~/${relative}`)
+    await dialog.getByRole("button", { name: "Open", exact: true }).click()
+    return
+  }
+  const dialog = page.getByRole("dialog", { name: "Open repository" })
+  await dialog.getByPlaceholder("Search folders").fill(`~/${relative}`)
+  // A folder row reads as its parent path, then its name, then a slash: "~/projects/ acceptance /".
+  const row = new RegExp(`^~/${escape(path.dirname(relative))}/\\s*${escape(path.basename(relative))}\\s*/$`)
+  await dialog.getByRole("button", { name: row }).click()
 }
 
 /** From an opened project's Home, a new session's empty composer. */
@@ -353,6 +364,22 @@ export function terminal(page: Page) {
 
 export function transcript(page: Page) {
   return page.getByRole("region", { name: "scrollable content" })
+}
+
+/**
+ * Picks a mode from the message box's Mode menu and waits until its button names it. A new conversation starts in
+ * Manual, where Vector asks before every edit and command; a spec whose agent works by itself picks Full access.
+ */
+export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access") {
+  const trigger = page.locator('[data-action="prompt-mode"]').filter({ visible: true })
+  await trigger.click()
+  // Buttons in today's menu, radio rows in the new design's.
+  await page
+    .getByRole("group", { name: "Mode" })
+    .getByRole("button", { name: new RegExp(`^${mode}`) })
+    .or(page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }))
+    .click()
+  await expect(trigger).toHaveText(mode)
 }
 
 /** Types into the composer and sends with Enter, then waits for the message to show in the transcript. */

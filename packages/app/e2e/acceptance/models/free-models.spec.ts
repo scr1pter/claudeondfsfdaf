@@ -154,15 +154,26 @@ test("Accept and send records the consent and sends; the next prompt does not as
   await expect(question).toHaveCount(0)
   await stop(id)
 
-  // The free models card says it was accepted and offers to withdraw it.
+  // The free models card in the Help panel says it was accepted, at once and after a reload, and offers to withdraw it.
+  const help = page.getByRole("complementary", { name: "Vector Help AI Assistant" })
+  const accepted = help.locator('[data-component="free-models-card"] [data-slot="free-models-training-consent"]')
+  const openHelp = async () => {
+    await page.getByRole("button", { name: "Help", exact: true }).click()
+    // In a browser this row opens the Help panel; the desktop's saves its log instead.
+    await page.getByRole("dialog", { name: "Vector help" }).getByRole("button", { name: "Diagnostics" }).click()
+    await expect(help).toBeVisible()
+  }
+  await openHelp()
+  await expect(accepted).toBeVisible()
   await page.reload()
-  const card = page.locator('[data-component="free-models-card"]').filter({ visible: true }).first()
-  const accepted = card.locator('[data-slot="free-models-training-consent"]')
+  await openHelp()
   await expect(accepted).toBeVisible()
   await accepted.getByRole("button", { name: "Withdraw" }).click()
   await expect(accepted).toBeHidden()
   expect(existsSync(paths().trainingConsent)).toBe(false)
   expect(await consent()).toEqual({ training: false })
+  await help.getByRole("button", { name: "Close help" }).click()
+  await expect(help).toBeHidden()
 
   // Withdrawn, the next prompt asks again.
   await typeAndSend(page, "One more question")

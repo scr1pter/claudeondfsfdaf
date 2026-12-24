@@ -61,6 +61,8 @@ import { TaskJobs } from "@/task/jobs"
 import { InstanceRef } from "@/effect/instance-ref"
 import { SessionCleanup } from "./cleanup"
 import { PlanHold } from "@vectordevai/core/session/plan-hold"
+import { SessionMode } from "@vectordevai/core/session/mode"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PlanSummary } from "./plan-summary"
 import { ReviewLifecycle } from "@/review/lifecycle"
 import { ZdrState } from "@/zdr/state"
@@ -1049,7 +1051,9 @@ const layer: Layer.Layer<
       const ctx = yield* InstanceState.context
       const original = yield* get(input.sessionID)
       const title = getForkedTitle(original.title)
-      const metadata = structuredClone(original.metadata)
+      const mark = yield* SessionMode.stored(db, original.id)
+      // A copy of a helper has no conversation above it to follow, so the copy carries the mode in force itself.
+      const metadata = structuredClone(mark ? { ...original.metadata, [PermissionMode.KEY]: mark } : original.metadata)
       // A copy of a subagent fork is no fork: it does not inherit its parent's conversation (5.E.3).
       const subagent = metadata?.subagent
       if (subagent && typeof subagent === "object" && !Array.isArray(subagent) && "fork" in subagent)

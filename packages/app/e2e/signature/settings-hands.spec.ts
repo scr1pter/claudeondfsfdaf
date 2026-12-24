@@ -237,3 +237,16 @@ test("a click while the shortcut is being recorded still does its work", async (
   await expect(root(page).locator("[data-part='recorder']")).toHaveCount(0)
   await expect.poll(async () => (await changes(page)).length).toBeGreaterThan(before)
 })
+
+test("a press taken over by scrolling still closes the shortcut recorder", async ({ page }) => {
+  await open(page)
+  await button(page, "Change").click()
+  const recorder = root(page).locator("[data-part='recorder']")
+  await expect(recorder).toBeFocused()
+  await recorder.evaluate((input: HTMLElement) => {
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+    input.blur()
+    document.body.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true }))
+  })
+  await expect(recorder).toHaveCount(0)
+})

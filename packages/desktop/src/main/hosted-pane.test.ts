@@ -11,6 +11,7 @@ import {
   type PaneBounds,
   type PanePhase,
 } from "./hosted-pane"
+import { hasNativeView } from "./native-views"
 
 // U49.1: the cloud computer's screen beside the chat. The windows, views and pages here are fakes that throw once
 // they are destroyed, as Electron's do, and time is the test's own.
@@ -344,6 +345,31 @@ describe("opening", () => {
     expect(view.visible).toBe(true)
     it.place(false)
     expect(view.visible).toBe(false)
+  })
+
+  // A window with vibrancy must have given it up before the screen shows in it (window-material.ts).
+  test("its window is told before the screen shows, and again once it is hidden or closed", async () => {
+    const it = world()
+    const told = () => hasNativeView(as(it.window))
+    await it.open()
+    const view = it.views[0]!
+    const seen: unknown[] = []
+    view.setVisible = (visible) => void seen.push([visible, told()])
+    it.place(true)
+    expect(told()).toBe(false)
+    view.webContents.emit("dom-ready")
+    view.webContents.status = ""
+    await wait(500)
+    expect(told()).toBe(true)
+    it.place(false)
+    expect(told()).toBe(false)
+    expect(seen).toEqual([
+      [true, true],
+      [false, true],
+    ])
+    it.place(true)
+    it.panes.close(as(it.window), RUN)
+    expect(told()).toBe(false)
   })
 
   test("only the screen shows: the page's header, padding, border and rounding go, and the canvas fills the view", async () => {

@@ -77,6 +77,8 @@ test("the workflow permission dock shows the plan and every ceiling", async ({ p
     (request) =>
       request.method() === "POST" && new URL(request.url()).pathname === `/session/${rootID}/permissions/per_workflow`,
   )
+  // The new design counts no press in an ask's first moment, so that none is given by accident.
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
   await prompt.getByRole("button", { name: "Allow once", exact: true }).click()
   expect((await reply).postDataJSON()).toEqual({ response: "once" })
 })

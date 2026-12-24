@@ -19,6 +19,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { EventV2 } from "@vectordevai/core/event"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { EventTable } from "@vectordevai/core/event/sql"
+import { Integration } from "@vectordevai/core/integration"
 import { Project } from "@vectordevai/core/project"
 import { ProjectTable } from "@vectordevai/core/project/sql"
 import { QuestionV2 } from "@vectordevai/core/question"
@@ -162,7 +163,7 @@ const echo = Layer.effectDiscard(
   ),
 )
 const echoNode = makeLocationNode({ name: "test/session-runner-tools", layer: echo, deps: [ToolRegistry.node] })
-let modelResolveHook = Effect.void
+let modelResolveHook: Effect.Effect<void, SessionRunnerModel.Error> = Effect.void
 let currentModel = model
 const models = SessionRunnerModel.layerWith((session) =>
   modelResolveHook.pipe(Effect.as(session.model?.id === "replacement" ? replacementModel : currentModel)),
@@ -1750,6 +1751,64 @@ describe("SessionRunnerLLM", () => {
       yield* session.resume(sessionID)
       expect(requests.map((request) => request.model)).toEqual([model])
       expect(requests.map((request) => request.system.map((part) => part.text))).toEqual([["Initial context"]])
+    }),
+  )
+
+  // Nobody awaits a woken drain: the desktop reads the idle session, and took a turn with nothing in it for a finished
+  // one.
+  it.effect("records why a model could not run, and answers the next prompt once it can", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      const wanted = { providerID: ProviderV2.ID.make("fake"), modelID: ModelV2.ID.make("retired-model") }
+      modelResolveHook = Effect.fail(new SessionRunnerModel.ModelUnavailableError(wanted))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+
+      const exit = yield* session.resume(sessionID).pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(SessionRunnerModel.ModelUnavailableError)
+      expect(requests).toHaveLength(0)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "First" },
+        {
+          type: "assistant",
+          model: { providerID: "fake", id: "retired-model" },
+          content: [],
+          finish: "error",
+          error: { type: "unknown", message: "Model unavailable: fake/retired-model" },
+        },
+      ])
+
+      modelResolveHook = Effect.void
+      response = []
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Second" }), resume: false })
+      yield* session.resume(sessionID)
+      expect(requests).toHaveLength(1)
+      expect(requests[0]?.messages.map((message) => message.role)).toEqual(["user", "user"])
+    }),
+  )
+
+  it.effect("records a sign-in that could not be renewed with a reason to act on", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      yield* session.switchModel({
+        sessionID,
+        model: { providerID: ProviderV2.ID.make("fake"), id: ModelV2.ID.make("fake-model") },
+      })
+      modelResolveHook = Effect.fail(new Integration.AuthorizationError({ cause: new Error("Request failed: 401") }))
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "First" }), resume: false })
+
+      const exit = yield* session.resume(sessionID).pipe(Effect.exit)
+
+      expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBeInstanceOf(Integration.AuthorizationError)
+      expect(requests).toHaveLength(0)
+      expect((yield* session.context(sessionID)).at(-1)).toMatchObject({
+        type: "assistant",
+        content: [],
+        finish: "error",
+        error: { type: "unknown", message: expect.stringContaining("sign in again") },
+      })
     }),
   )
 

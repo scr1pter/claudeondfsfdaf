@@ -1,0 +1,56 @@
+# What the release notes of v2 must say
+
+A working list, kept by the lead while units are joined. The wording is the owner's. Every line is something a person will notice who comes from the last published version. Lines marked (both) also hold with the new design switched off.
+
+## New
+
+- The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page.
+- Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
+- "Allow always" saves exactly what the question shows. (both)
+- Vector Hands: `/hands` lets Vector use this computer, after you agree once and with a question for each app. Typing `/computer` still works.
+- Plan is a document you can edit, comment on and approve; words without an agent are about the plan until it is approved or discarded. Approving runs it on your own agent. A message from a phone never starts a plan.
+- Artifacts: every file and page Vector made, in one place.
+- What fills the context, at the ring beside the message box; what left this computer, with Vector Local; a failed command can be sent to Vector; elements can be picked in Preview; one edit can be undone. (both)
+- Quick tour, Getting started, Help and feedback. The Help assistant works only with an engine that reports zero data retention.
+- Vector can keep a running answer going when the last window closes.
+- Notifications can be cleared and marked unread.
+
+## Works differently
+
+- With zero data retention on, or while its state cannot be read, a cloud computer can be watched, not driven, and nothing is sent to help, automations or a new cloud job without that being known first. (both)
+- A cloud job is refused while the chat's engine has Vector Local on or cannot be read. (both)
+- A message goes to the server and session it was written for, once. One that could not be sent comes back into its message box. (both)
+- A pull request made from an agent's work is one commit with exactly the reviewed files; the repository's commit hooks do not run for it. (both)
+- Merging an agent's work asks again when the target branch moved, and refuses folders that have become links. Merged work cannot be discarded. (both)
+- While one action on an agent's work runs, every other one waits. (both)
+- Buttons that delete or stop need a second, real press. (both)
+- Automations follow this computer's time zone. A one-time run that was paused past its time needs "Run now". (both)
+- Terminals keep running when settings change; a paste cannot end the terminal's paste mode. (both)
+- Pages that open by themselves no longer take the keyboard. (both)
+- Editing a server no longer makes it the current one. (both)
+- A spend limit written with a comma ("0,50") is refused; it used to be read as 50. (both)
+- Drafts remember "New worktree". (both)
+- Files that are not text are read-only in the editor; a byte order mark is kept. (both)
+- Very slow or hostile Markdown stays plain text. (both)
+- A question that Vector had to ask again is listed once when a chat is shared. (both)
+- The dot of the status button shows the true state. (both)
+- Imported sign-ins: sites always ask before Vector uses them; a site set to Ask or Blocked holds at once, also in running work. Cookies of the built-in browser are encrypted on disk. (both)
+- A paired phone names the kind of question about Vector Hands, and shows no text from the screen. (both)
+
+## Faster or repaired
+
+- Start with many repositories; the start no longer keeps the computer busy while it waits for the engine. (both)
+- The saved layout survives a restart. (both)
+- Deleting the server of the open chat no longer freezes the window. (both)
+- Long chats scroll faster, and no text can freeze the chat. (both)
+- The message box is no longer hidden while zero data retention is being read. (both)
+- Stop is no longer reported as an error. (both)
+- Erased memory leaves the disk too. (both)
+
+## Limits to name
+
+- After a deletion the words of a session can stay readable in free space of the database, and in the prompt history behind the up arrow.
+- With the home folder itself open on Linux, changes in Documents, Desktop and Downloads do not show live.
+- With Vector Local on: pushes do not push submodules, a reset does not fetch missing ones, `vector pr` does not work, and a repository that an agent made inside an opened folder is not used until its note is deleted.
+- Reviews of private code through a model gateway on this computer are refused.
+- Going back to an older version: with zero data retention on it may refuse to start, saved browser sign-ins are lost, and settings of the new version are not read.

@@ -23,6 +23,7 @@ import type { OverlayProps } from "@/signature/registry/overlays"
 import {
   discardAll,
   finish,
+  readAgain,
   mergeAll,
   mergeApproved,
   openPullRequest,
@@ -58,12 +59,13 @@ import { createApprovals } from "./selection"
 
 type Agent = ParallelWorkspaceRecord
 type Mode = "agent" | "main" | "split"
-type Confirmed = Exclude<ReviewStep, "selection" | "remove">
+type Confirmed = Exclude<ReviewStep, "selection">
 const MODES: Mode[] = ["agent", "main", "split"]
 
 /** Today's time to answer "Confirm …", and the shortest time that counts as a second press, not a double click. */
 const CONFIRM_MS = 3500
 const SECOND_PRESS_MS = 400
+const REFRESHED_MS = 2_000
 
 export function ReviewSheet(props: OverlayProps) {
   const ctx = useFrameContext()
@@ -100,7 +102,7 @@ export function ReviewSheet(props: OverlayProps) {
             pick={(next) => {
               setID(next)
               ctx.bridge.workspaces.select(next)
-              void ctx.bridge.workspaces.refresh(next)
+              void readAgain(ctx.bridge, next)
             }}
           />
         )}
@@ -199,7 +201,8 @@ function Review(props: {
       disarm()
       // That the changes are new stays on screen until something is done with them.
       const note = reviewNote(id())
-      if (!note || !("key" in note) || note.key !== "vxs.review.changed") setReviewNote(id())
+      // So does what the desktop asked before it removes: that is what the next presses answer.
+      if (next !== "remove" && (!note || !("key" in note) || note.key !== "vxs.review.changed")) setReviewNote(id())
       setArmed({ step: next, id: id(), shown: changes() })
       const question = armed()
       const wait = () => {
@@ -213,6 +216,8 @@ function Review(props: {
     }
     if (!ready) return
     disarm()
+    if (next === "remove")
+      return void finish(ctx.bridge, current.id).then((removed) => (removed ? props.close() : keepFocus()))
     const done =
       next === "merge"
         ? mergeAll(ctx.bridge, current.id, current.shown, named())
@@ -269,6 +274,21 @@ function Review(props: {
       { defer: true },
     ),
   )
+  // An unchanged tree looks the same after a read, which is often over at once: the button says that it was read.
+  const [refreshed, setRefreshed] = createSignal(false)
+  let settle: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(settle))
+  const refreshMain = async () => {
+    clearTimeout(settle)
+    setRefreshed(false)
+    const owner = id()
+    await readMain()
+    if (owner !== id() || main().state !== "ready") return
+    setRefreshed(true)
+    clearTimeout(settle)
+    settle = setTimeout(() => setRefreshed(false), REFRESHED_MS)
+  }
+  createEffect(on(id, () => setRefreshed(false), { defer: true }))
   const show = (next: Mode) => {
     const before = mode()
     setMode(next)
@@ -414,8 +434,14 @@ function Review(props: {
             </For>
           </div>
           <Show when={mode() !== "agent"}>
-            <VxsButton kind="ghost" size={24} class="vxs-rv-refresh" onClick={() => void readMain()}>
-              {t(main().state === "loading" ? "vxs.review.refreshingMain" : "vxs.review.refreshMain")}
+            <VxsButton kind="ghost" size={24} class="vxs-rv-refresh" onClick={() => void refreshMain()}>
+              {t(
+                main().state === "loading"
+                  ? "vxs.review.refreshingMain"
+                  : refreshed()
+                    ? "vxs.review.refreshedMain"
+                    : "vxs.review.refreshMain",
+              )}
             </VxsButton>
           </Show>
         </div>
@@ -467,6 +493,7 @@ function Review(props: {
 
       <ReviewNoteLine
         id={id()}
+        retry={() => void readAgain(ctx.bridge, id()).then(keepFocus)}
         fallback={
           <Show when={props.missing}>
             <div class="vxs-rv-note" data-tone="warning" role="status">
@@ -488,6 +515,16 @@ function Review(props: {
         </div>
       </Show>
 
+      <Show when={armed()?.step === "remove" && !inPlace()}>
+        <div class="vxs-rv-note" role="status">
+          {t("vxs.review.removeLine", { folder: props.record.isolatedPath })}
+        </div>
+      </Show>
+      <Show when={armed()?.step === "pullRequest" && props.record.skipsCommitCheck}>
+        <div class="vxs-rv-note" role="status">
+          {t("vxs.review.skipsCheck")}
+        </div>
+      </Show>
       <Show when={(armed()?.step === "merge" || otherBranch()) && named()}>
         <div class="vxs-rv-note" role="status">
           {goesTo()}
@@ -510,7 +547,10 @@ function Review(props: {
         >
           <VxsButton
             kind="ghost"
-            onClick={() => void report(ctx.bridge, id(), async () => void (await ctx.bridge.workspaces.refresh(id())))}
+            onClick={() => {
+              if (!step()) setReviewNote(id())
+              void readAgain(ctx.bridge, id())
+            }}
           >
             {copy().refreshActivityLabel}
           </VxsButton>
@@ -547,6 +587,17 @@ function Review(props: {
             press={() => void finish(ctx.bridge, id()).then((done) => done && props.close())}
           >
             {t("vxs.review.done")}
+          </ActionButton>
+        </Show>
+        {/* Not for a discarded one: its folder is gone, or it is the folder its group still works in. */}
+        <Show when={props.record.mergeState === "merged" && !props.record.swarmRunId}>
+          <ActionButton
+            kind={armed()?.step === "remove" ? "danger" : undefined}
+            title={t("vxs.review.removeTip")}
+            off={props.missing || !!step()}
+            press={() => confirm("remove")}
+          >
+            {t(armed()?.step === "remove" ? "vxs.review.confirmRemove" : "vxs.review.remove")}
           </ActionButton>
         </Show>
         <Show when={!inPlace() && !closed() && !working()}>

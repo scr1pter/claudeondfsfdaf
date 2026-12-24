@@ -5,6 +5,8 @@ import {
   newProject,
   newSession,
   openProject,
+  openSettings,
+  pickMode,
   sendPrompt,
   test,
   transcript,
@@ -37,6 +39,7 @@ test("in a trusted project a write is formatted and an edit's type error is repo
   const trust = await answerTrustWhenAsked(page, "trust")
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await trust.answered()
   await expect.poll(async () => (await engineJSON<Trust>("/config/trust", project)).trusted).toBe(true)
   await expect
@@ -88,6 +91,11 @@ test("in a trusted project a write is formatted and an edit's type error is repo
     'is not assignable to declared type "int"',
   )
 
+  // The header shows the Status button once Settings > General > Server status is on.
+  const settings = await openSettings(page, "General")
+  await settings.locator('[data-action="settings-show-status"] [data-slot="switch-control"]').click()
+  await settings.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(settings).toBeHidden()
   await page.getByRole("button", { name: "Status", exact: true }).first().click()
   const lsp = page.getByRole("tab", { name: /1 LSP/ })
   await expect(lsp).toBeVisible()
@@ -103,6 +111,7 @@ test("in a project the user does not trust, nothing formats the file or checks i
   const trust = await answerTrustWhenAsked(page, "not now")
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await trust.answered()
   expect((await engineJSON<Trust>("/config/trust", project)).trusted).toBe(false)
 

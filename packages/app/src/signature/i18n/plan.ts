@@ -1,6 +1,6 @@
 // Plan pane copy (U44): the pane, its footer in every state, the plan dock and the rows in the conversation. The words
-// are the Plan board's. One differs on purpose: the board says Manual asks before edits and commands, which it does not
-// do today, so "Run in" describes neither mode in words that promise it.
+// are the Plan board's. `manualRules` is for an engine that does not ask by the mode, and for settings that allow
+// everything: there Manual promises no question.
 export const plan = {
   "vxs.plan.title": "Plan",
   "vxs.plan.chip.drafting": "Drafting",
@@ -59,7 +59,8 @@ export const plan = {
   "vxs.plan.footer.runIn": "Run in",
   "vxs.plan.footer.runInMode": "Run in {{mode}}",
   "vxs.plan.footer.manual": "Manual",
-  "vxs.plan.footer.manualAbout": "Uses your permission settings",
+  "vxs.plan.footer.manualAbout": "Ask before editing files or running commands",
+  "vxs.plan.footer.manualRules": "Uses your permission settings",
   "vxs.plan.footer.full": "Full access",
   "vxs.plan.footer.fullAbout": "Edit files, run commands, and use the browser without asking",
   "vxs.plan.footer.keep": "Keep planning",

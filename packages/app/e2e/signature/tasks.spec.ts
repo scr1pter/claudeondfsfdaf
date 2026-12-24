@@ -148,12 +148,22 @@ const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<L
     },
   },
   {
-    from: "the message box",
-    takes: true,
+    // The box stays under the question, and so does the sentence.
+    from: "a half-written message",
+    takes: false,
     focus: async (page) => {
       const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
       await box.click()
       await page.keyboard.type("Half a sen")
+      return box
+    },
+  },
+  {
+    from: "an empty message box",
+    takes: true,
+    focus: async (page) => {
+      const box = page.locator('[data-component="session-prompt-dock"] [contenteditable="true"]').first()
+      await box.click()
       return box
     },
   },
@@ -182,12 +192,12 @@ for (const { from, takes, focus } of arrivals)
     if (takes) return expect(option).toBeFocused()
     if (from === "an open menu") {
       // The menu hides the page from a screen reader, so the question waits until it closes.
-      await expect(page.getByRole("status").filter({ hasText: "Should the list include" })).toHaveCount(0)
+      await expect(page.locator('[role="alert"]').filter({ hasText: "Should the list include" })).toHaveCount(0)
       await expect(place).toBeFocused()
       await page.keyboard.press("Escape")
     }
     // It is said once the card has looked at the focus, so nothing takes it later.
-    await expect(page.locator('[data-component="session-question-dock"] [role="status"].sr-only')).toContainText(
+    await expect(page.locator('[data-component="session-prompt-dock"] [role="alert"]')).toContainText(
       "Should the list include",
     )
     await expect(from === "an open menu" ? page.getByRole("button", { name: "More options" }) : place).toBeFocused()
@@ -345,6 +355,42 @@ test("flag on: an interrupted helper keeps its details and actions", async ({ pa
   await expect(mark).toHaveAttribute("aria-expanded", "true")
   await expect(card(page, "Swarm worker 3").locator(".vector-bg-tasks-detail")).toContainText("Talk to this subagent")
   await expect(card(page, "Swarm worker 3").getByRole("button", { name: "Resume" })).toBeVisible()
+})
+
+for (const [name, action, after] of [
+  ["Resume", "resume", "Swarm worker 3"],
+  ["Resume all (1)", "resume", "Background tasks"],
+  ["Stop Release checklist", "stop", "Release checklist"],
+] as const)
+  test(`flag on: after ${name} by keyboard the focus stays in the pane`, async ({ page }) => {
+    const pane = await open(page)
+    const answered = Promise.withResolvers<void>()
+    const sent: string[] = []
+    await page.route(new RegExp(`/tasks/${action}(\\?|$)`), async (route) => {
+      sent.push(action)
+      await answered.promise
+      await route.fallback()
+    })
+    await pane.getByRole("button", { name, exact: true }).focus()
+    await page.keyboard.press("Enter")
+    // The button is off while the engine answers.
+    const focused = page.locator(".vxs-tasks-card:focus, #vector-bg-tasks-title:focus")
+    await expect(focused).toContainText(after)
+    await expect.poll(() => sent).toEqual([action])
+    answered.resolve()
+    await expect(pane.locator('[aria-busy="true"]')).toHaveCount(0)
+    await expect(focused).toHaveCount(1)
+    // The next Tab goes on from there, and not from the top of the window.
+    await page.keyboard.press("Tab")
+    await expect(pane.locator(":focus")).toHaveCount(1)
+  })
+
+test("flag on: when a task with the focus leaves the list, the pane keeps it", async ({ page }) => {
+  const pane = await open(page)
+  const row = card(page, "Swarm worker 3")
+  await row.getByRole("button", { name: "Resume" }).focus()
+  await row.evaluate((element) => element.remove())
+  await expect(pane.locator("#vector-bg-tasks-title")).toBeFocused()
 })
 
 test("flag on: every control takes presses from at least 24 px", async ({ page }) => {

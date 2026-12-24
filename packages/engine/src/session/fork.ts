@@ -47,7 +47,13 @@ export type Prefix = {
 }
 
 /** A prefix as kept: the instance directory and Vector Local state it was sent under, and when. */
-export type Remembered = Prefix & { readonly directory: string; readonly egress: boolean; readonly at: number }
+export type Remembered = Prefix & {
+  readonly directory: string
+  readonly egress: boolean
+  /** Whether the request counted what it carried for the network log (Egress.recording). */
+  readonly logged: boolean
+  readonly at: number
+}
 
 export type InheritInput = {
   readonly session: { readonly id: SessionID; readonly parentID?: SessionID }
@@ -201,6 +207,7 @@ const layer = Layer.effect(
         ...prefix,
         directory: yield* InstanceState.directory,
         egress: Egress.policy().enabled,
+        logged: Egress.recording(),
         at: yield* Clock.currentTimeMillis,
       })
       st.latest.set(prefix.sessionID, prefix.messageID)
@@ -295,6 +302,7 @@ const layer = Layer.effect(
         entry.personal === i.personal &&
         entry.audience === i.audience &&
         entry.egress === Egress.policy().enabled &&
+        entry.logged === Egress.recording() &&
         sameDirectory(entry.directory, yield* InstanceState.directory) &&
         !i.guest
       // A fresh copy every call: reminders are pushed into the messages a step sends, never into the kept history.

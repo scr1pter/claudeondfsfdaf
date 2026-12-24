@@ -47,6 +47,7 @@ describe("createRefCountMap", () => {
     expect(removed).toEqual(["C:/repo"])
   })
 
+  // The new chat page asks for a folder's events first and the session page second, then the first page goes.
   test("keeps an item's own subscriptions while a later owner still uses it", () => {
     const ended: string[] = []
     const map = createRefCountMap((key) => {

@@ -70,6 +70,7 @@ import type {
   ConnectRunsErrors,
   ConnectRunsResponses,
   EgressEvent,
+  EgressSetting,
   EventSubscribeErrors,
   EventSubscribeResponses,
   EventTuiCommandExecute,
@@ -170,6 +171,10 @@ import type {
   FileReadResponses,
   FileStatusErrors,
   FileStatusResponses,
+  FileUndoErrors,
+  FileUndoResponses,
+  FileUndoRestoreErrors,
+  FileUndoRestoreResponses,
   FileWriteErrors,
   FileWriteResponses,
   FindFilesErrors,
@@ -181,6 +186,8 @@ import type {
   FormatterStatusErrors,
   FormatterStatusResponses,
   FreeModelConsent,
+  GlobalConfigForgetErrors,
+  GlobalConfigForgetResponses,
   GlobalConfigGetErrors,
   GlobalConfigGetResponses,
   GlobalConfigUpdateErrors,
@@ -395,6 +402,7 @@ import type {
   PermissionApprovedListResponses,
   PermissionListErrors,
   PermissionListResponses,
+  PermissionObjectConfig,
   PermissionReplyErrors,
   PermissionReplyResponses,
   PermissionRespondErrors,
@@ -434,6 +442,8 @@ import type {
   PtyConnectTokenResponses,
   PtyCreateErrors,
   PtyCreateResponses,
+  PtyFailureErrors,
+  PtyFailureResponses,
   PtyGetErrors,
   PtyGetResponses,
   PtyListErrors,
@@ -507,6 +517,8 @@ import type {
   SessionChildrenResponses,
   SessionCommandErrors,
   SessionCommandResponses,
+  SessionContextErrors,
+  SessionContextResponses,
   SessionCreateErrors,
   SessionCreateResponses,
   SessionDeleteErrors,
@@ -527,6 +539,8 @@ import type {
   SessionMessageResponses,
   SessionMessagesErrors,
   SessionMessagesResponses,
+  SessionModeErrors,
+  SessionModeResponses,
   SessionPromptAsyncErrors,
   SessionPromptAsyncResponses,
   SessionPromptErrors,
@@ -661,6 +675,8 @@ import type {
   V2PtyConnectTokenResponses,
   V2PtyCreateErrors,
   V2PtyCreateResponses,
+  V2PtyFailureErrors,
+  V2PtyFailureResponses,
   V2PtyGetErrors,
   V2PtyGetResponses,
   V2PtyListErrors,
@@ -2853,13 +2869,50 @@ export class Config extends HeyApiClient {
    */
   public update<ThrowOnError extends boolean = false>(
     parameters?: {
+      reset?: "compaction.max_context"
       config?: Config3
     },
     options?: Options<never, ThrowOnError>,
   ) {
-    const params = buildClientParams([parameters], [{ args: [{ key: "config", map: "body" }] }])
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "reset" },
+            { key: "config", map: "body" },
+          ],
+        },
+      ],
+    )
     return (options?.client ?? this.client).patch<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError>({
       url: "/global/config",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Take back permission rules
+   *
+   * Take permission rules out of the global Vector configuration again, such as the ones an import of sign-ins added. A rule that says something else by now stays.
+   */
+  public forget<ThrowOnError extends boolean = false>(
+    parameters?: {
+      permission?: {
+        [key: string]: PermissionObjectConfig
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams([parameters], [{ args: [{ in: "body", key: "permission" }] }])
+    return (options?.client ?? this.client).post<GlobalConfigForgetResponses, GlobalConfigForgetErrors, ThrowOnError>({
+      url: "/global/config/forget",
       ...options,
       ...params,
       headers: {
@@ -3849,6 +3902,97 @@ export class File extends HeyApiClient {
   }
 
   /**
+   * Undo a block of a change
+   *
+   * Put one block of a changed file back to the version it is compared with, or a new or deleted file as a whole. Works on the file as it is on disk now: when the block is no longer exactly the one given, nothing is changed. Refused while a session in this directory is running.
+   */
+  public undo<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      file?: string
+      source?: "git" | "branch" | "turn"
+      sessionID?: string
+      messageID?: string
+      block?: {
+        /**
+         * First line of the block in the version the file is compared with
+         */
+        line: number
+        before: string
+        after: string
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "file" },
+            { in: "body", key: "source" },
+            { in: "body", key: "sessionID" },
+            { in: "body", key: "messageID" },
+            { in: "body", key: "block" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<FileUndoResponses, FileUndoErrors, ThrowOnError>({
+      url: "/file/undo",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Put an undone block back
+   *
+   * Take back an undo made with file.undo, for as long as this server runs. Nothing is changed when the block's place in the file changed since.
+   */
+  public undoRestore<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      id?: string
+      file?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "id" },
+            { in: "body", key: "file" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<FileUndoRestoreResponses, FileUndoRestoreErrors, ThrowOnError>({
+      url: "/file/undo/restore",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
    * Get file status
    *
    * Get the git status of all files in the project.
@@ -4223,12 +4367,13 @@ export class Command extends HeyApiClient {
   /**
    * List commands
    *
-   * Get a list of all available commands in the Vector system.
+   * Get a list of all available commands in the Vector system. With a session ID, the owner also gets the prompts of the MCP servers added for that session alone.
    */
   public list<ThrowOnError extends boolean = false>(
     parameters?: {
       directory?: string
       workspace?: string
+      sessionID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4239,6 +4384,7 @@ export class Command extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "sessionID" },
           ],
         },
       ],
@@ -4608,7 +4754,7 @@ export class Egress extends HeyApiClient {
   /**
    * List what Vector sent
    *
-   * The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.
+   * The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.
    */
   public list<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -4617,6 +4763,8 @@ export class Egress extends HeyApiClient {
       since?: number
       session?: string
       blocked?: boolean | "true" | "false"
+      setting?: EgressSetting
+      kept?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4630,6 +4778,8 @@ export class Egress extends HeyApiClient {
             { in: "query", key: "since" },
             { in: "query", key: "session" },
             { in: "query", key: "blocked" },
+            { in: "query", key: "setting" },
+            { in: "query", key: "kept" },
           ],
         },
       ],
@@ -4644,7 +4794,7 @@ export class Egress extends HeyApiClient {
   /**
    * Summarize what Vector sent
    *
-   * Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.
+   * While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.
    */
   public summary<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -4685,6 +4835,7 @@ export class Egress extends HeyApiClient {
       since?: number
       session?: string
       blocked?: boolean | "true" | "false"
+      setting?: EgressSetting
       format?: "jsonl" | "csv"
     },
     options?: Options<never, ThrowOnError>,
@@ -4699,6 +4850,7 @@ export class Egress extends HeyApiClient {
             { in: "query", key: "since" },
             { in: "query", key: "session" },
             { in: "query", key: "blocked" },
+            { in: "query", key: "setting" },
             { in: "query", key: "format" },
           ],
         },
@@ -4714,7 +4866,7 @@ export class Egress extends HeyApiClient {
   /**
    * Add events to the network log
    *
-   * Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.
+   * Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.
    */
   public report<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -5307,7 +5459,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Add MCP server
    *
-   * Dynamically add a new Model Context Protocol (MCP) server to the system.
+   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.
    */
   public add<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -5318,6 +5470,7 @@ export class Mcp extends HeyApiClient {
       secrets?: {
         [key: string]: string
       }
+      sessionID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -5331,6 +5484,7 @@ export class Mcp extends HeyApiClient {
             { in: "body", key: "name" },
             { in: "body", key: "config" },
             { in: "body", key: "secrets" },
+            { in: "body", key: "sessionID" },
           ],
         },
       ],
@@ -5410,13 +5564,14 @@ export class Mcp extends HeyApiClient {
   /**
    * Remove MCP server
    *
-   * Disconnect and remove a dynamically added Model Context Protocol (MCP) server.
+   * Disconnect and remove a dynamically added Model Context Protocol (MCP) server. A server added for one session takes that session's ID.
    */
   public remove<ThrowOnError extends boolean = false>(
     parameters: {
       name: string
       directory?: string
       workspace?: string
+      sessionID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -5428,6 +5583,7 @@ export class Mcp extends HeyApiClient {
             { in: "path", key: "name" },
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
+            { in: "query", key: "sessionID" },
           ],
         },
       ],
@@ -8160,6 +8316,7 @@ export class Pty extends HeyApiClient {
         rows: number
         cols: number
       }
+      dismissedFailure?: number
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -8173,6 +8330,7 @@ export class Pty extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "title" },
             { in: "body", key: "size" },
+            { in: "body", key: "dismissedFailure" },
           ],
         },
       ],
@@ -8186,6 +8344,38 @@ export class Pty extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(
+    parameters: {
+      ptyID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "ptyID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<PtyFailureResponses, PtyFailureErrors, ThrowOnError>({
+      url: "/pty/{ptyID}/failure",
+      ...options,
+      ...params,
     })
   }
 
@@ -9639,6 +9829,38 @@ export class Session2 extends HeyApiClient {
   }
 
   /**
+   * Get session context
+   *
+   * Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.
+   */
+  public context<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<SessionContextResponses, SessionContextErrors, ThrowOnError>({
+      url: "/session/{sessionID}/context",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
    * Get message diff
    *
    * Get the file changes (diff) that resulted from a specific user message in the session.
@@ -9926,6 +10148,47 @@ export class Session2 extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<SessionForkResponses, SessionForkErrors, ThrowOnError>({
       url: "/session/{sessionID}/fork",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Set the mode
+   *
+   * Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again.
+   */
+  public mode<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      mode?: "manual" | "full"
+      key?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "mode" },
+            { in: "body", key: "key" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<SessionModeResponses, SessionModeErrors, ThrowOnError>({
+      url: "/session/{sessionID}/mode",
       ...options,
       ...params,
       headers: {
@@ -13128,7 +13391,7 @@ export class Pty2 extends HeyApiClient {
   /**
    * Update PTY session
    *
-   * Update the title or viewport size of one PTY session.
+   * Update the title or viewport size of one PTY session, or dismiss its failed command.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -13142,6 +13405,7 @@ export class Pty2 extends HeyApiClient {
         rows: number
         cols: number
       }
+      dismissedFailure?: number
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -13154,6 +13418,7 @@ export class Pty2 extends HeyApiClient {
             { in: "query", key: "location" },
             { in: "body", key: "title" },
             { in: "body", key: "size" },
+            { in: "body", key: "dismissedFailure" },
           ],
         },
       ],
@@ -13167,6 +13432,39 @@ export class Pty2 extends HeyApiClient {
         ...options?.headers,
         ...params.headers,
       },
+    })
+  }
+
+  /**
+   * Get a terminal's failed command
+   *
+   * Get the command that last failed in the user's terminal, with its exit code, folder and the end of its output as text. Not found once another command runs or it is dismissed.
+   */
+  public failure<ThrowOnError extends boolean = false>(
+    parameters: {
+      ptyID: string
+      location?: {
+        directory?: string
+        workspace?: string
+      }
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "ptyID" },
+            { in: "query", key: "location" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<V2PtyFailureResponses, V2PtyFailureErrors, ThrowOnError>({
+      url: "/api/pty/{ptyID}/failure",
+      ...options,
+      ...params,
     })
   }
 

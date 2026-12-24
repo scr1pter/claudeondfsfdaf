@@ -1,7 +1,11 @@
 import { afterEach, describe, expect } from "bun:test"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Effect, Layer } from "effect"
+import { EventV2 } from "@vectordevai/core/event"
+import { SessionEvent } from "@vectordevai/core/session/event"
+import { SessionMessage } from "@vectordevai/core/session/message"
+import { SessionProjector } from "@vectordevai/core/session/projector"
+import { DateTime, Effect, Layer } from "effect"
 import { HttpClientResponse } from "effect/unstable/http"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
@@ -13,7 +17,12 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
 import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 
-const it = testEffect(Layer.mergeAll(LayerNode.compile(SessionNs.node), httpApiLayer))
+const it = testEffect(
+  Layer.mergeAll(
+    LayerNode.compile(LayerNode.group([SessionNs.node, EventV2.node, SessionProjector.node])),
+    httpApiLayer,
+  ),
+)
 
 const model = {
   providerID: ProviderV2.ID.make("lmstudio"),
@@ -75,6 +84,58 @@ const fill = Effect.fn("SessionMessagesTest.fill")(function* (
         return id
       }),
   )
+})
+
+/**
+ * What the V2 engine records for one prompt of a launched agent: an edit, then its answer, 10 ms apart from `at`. The
+ * prompt has the id the desktop gives it, which says nothing about when it was sent.
+ */
+const work = Effect.fn("SessionMessagesTest.work")(function* (sessionID: SessionID, text: string, at: number) {
+  const events = yield* EventV2.Service
+  const time = (step: number) => ({ sessionID, timestamp: DateTime.makeUnsafe(at + step * 10) })
+  const [edit, answer] = [SessionMessage.ID.create(), SessionMessage.ID.create()]
+  const step = {
+    agent: "build",
+    model: { providerID: model.providerID, id: model.modelID },
+  }
+  const settled = { cost: 0.25, tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 4, write: 3 } } }
+  yield* events.publish(SessionEvent.Prompted, {
+    ...time(0),
+    messageID: SessionMessage.ID.make(`msg_vector_${text}`),
+    prompt: { text, files: [{ uri: "data:text/plain;base64,aGk=", mime: "text/plain", name: "note.txt" }] },
+    delivery: "steer",
+  })
+  yield* events.publish(SessionEvent.Step.Started, { ...time(1), ...step, assistantMessageID: edit })
+  const call = { ...time(2), assistantMessageID: edit, callID: "call_1" }
+  yield* events.publish(SessionEvent.Tool.Input.Started, { ...call, name: "edit" })
+  yield* events.publish(SessionEvent.Tool.Called, {
+    ...call,
+    tool: "edit",
+    input: { path: "src/a.ts", oldString: "a", newString: "b" },
+    provider: { executed: false },
+  })
+  yield* events.publish(SessionEvent.Tool.Success, {
+    ...call,
+    structured: { files: [{ file: "src/a.ts", patch: "@@", additions: 1, deletions: 1 }], replacements: 1 },
+    content: [{ type: "text", text: "Edited src/a.ts" }],
+    provider: { executed: false },
+  })
+  yield* events.publish(SessionEvent.Step.Ended, {
+    ...time(3),
+    ...settled,
+    assistantMessageID: edit,
+    finish: "tool-calls",
+  })
+  yield* events.publish(SessionEvent.Step.Started, { ...time(4), ...step, assistantMessageID: answer })
+  yield* events.publish(SessionEvent.Text.Started, { ...time(5), assistantMessageID: answer, textID: "t" })
+  yield* events.publish(SessionEvent.Text.Ended, {
+    ...time(5),
+    assistantMessageID: answer,
+    textID: "t",
+    text: `Did ${text}`,
+  })
+  yield* events.publish(SessionEvent.Step.Ended, { ...time(6), ...settled, assistantMessageID: answer, finish: "stop" })
+  return { edit: MessageID.make(edit), answer: MessageID.make(answer) }
 })
 
 function request(path: string) {
@@ -173,6 +234,127 @@ describe("session messages endpoint", () => {
         const body = yield* json<unknown[]>(res)
         expect(Array.isArray(body)).toBe(true)
         expect(body).toHaveLength(1)
+      }),
+    ),
+    { git: true },
+  )
+
+  // The desktop's launched agents and automations run on the V2 engine, which keeps its own messages. Their sessions
+  // opened empty in the app, which reads this route.
+  it.instance(
+    "gives a session's V2 work in the classic shape",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const at = Date.now()
+        const ids = yield* work(session.id, "one", at)
+
+        const body = yield* json<SessionV1.WithParts[]>(yield* request(`/session/${session.id}/message`))
+
+        const prompt = body[0].info.id
+        // The app finds messages by id, so ids sort as the times do.
+        expect(prompt < ids.edit && ids.edit < ids.answer).toBe(true)
+        expect(body).toMatchObject([
+          {
+            info: { role: "user", sessionID: session.id, time: { created: at }, agent: "build", model },
+            parts: [
+              { type: "text", text: "one", messageID: prompt },
+              { type: "file", filename: "note.txt", mime: "text/plain", url: "data:text/plain;base64,aGk=" },
+            ],
+          },
+          {
+            info: { id: ids.edit, role: "assistant", parentID: prompt, finish: "tool-calls", cost: 0.25, ...model },
+            parts: [
+              {
+                type: "tool",
+                tool: "edit",
+                callID: "call_1",
+                messageID: ids.edit,
+                state: {
+                  status: "completed",
+                  input: { filePath: "src/a.ts", oldString: "a", newString: "b" },
+                  output: "Edited src/a.ts",
+                  metadata: { filediff: { file: "src/a.ts", patch: "@@", additions: 1, deletions: 1 } },
+                },
+              },
+            ],
+          },
+          {
+            info: {
+              id: ids.answer,
+              parentID: prompt,
+              finish: "stop",
+              time: { created: at + 40, completed: at + 60 },
+              tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 4, write: 3 } },
+            },
+            parts: [{ type: "text", text: "Did one" }],
+          },
+        ])
+        const parts = body.flatMap((message) => message.parts.map((part) => part.id))
+        expect(new Set(parts).size).toBe(parts.length)
+        const one = yield* json<SessionV1.WithParts>(yield* request(`/session/${session.id}/message/${prompt}`))
+        expect(one).toEqual(body[0])
+      }),
+    ),
+    { git: true },
+  )
+
+  it.instance(
+    "pages V2 work together with the classic messages of the same session",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const at = Date.now()
+        const before = yield* fill(session.id, 1, () => at - 1_000)
+        const ids = yield* work(session.id, "two", at)
+        const after = yield* fill(session.id, 1, () => at + 1_000)
+        const all = yield* json<SessionV1.WithParts[]>(yield* request(`/session/${session.id}/message`))
+        expect(all.map((item) => item.info.id)).toEqual([before[0], all[1].info.id, ids.edit, ids.answer, after[0]])
+
+        const newest = yield* request(`/session/${session.id}/message?limit=2`)
+        // This page starts in the middle of the V2 turn, and its step still names the prompt it answers.
+        expect(yield* json<SessionV1.WithParts[]>(newest)).toEqual(all.slice(3))
+        const middle = yield* request(
+          `/session/${session.id}/message?limit=2&before=${encodeURIComponent(newest.headers["x-next-cursor"]!)}`,
+        )
+        expect(yield* json<SessionV1.WithParts[]>(middle)).toEqual(all.slice(1, 3))
+        const oldest = yield* request(
+          `/session/${session.id}/message?limit=2&before=${encodeURIComponent(middle.headers["x-next-cursor"]!)}`,
+        )
+        expect(yield* json<SessionV1.WithParts[]>(oldest)).toEqual(all.slice(0, 1))
+        expect(oldest.headers["x-next-cursor"]).toBeUndefined()
+      }),
+    ),
+    { git: true },
+  )
+
+  it.instance(
+    "says why a V2 step failed",
+    withoutWatcher(
+      Effect.gen(function* () {
+        const session = yield* sessionScoped
+        const events = yield* EventV2.Service
+        const assistantMessageID = SessionMessage.ID.create()
+        const base = { sessionID: session.id, timestamp: DateTime.makeUnsafe(Date.now()), assistantMessageID }
+        yield* events.publish(SessionEvent.Step.Started, {
+          ...base,
+          agent: "build",
+          model: { providerID: model.providerID, id: model.modelID },
+        })
+        yield* events.publish(SessionEvent.Step.Failed, {
+          ...base,
+          error: { type: "unknown", message: "Model unavailable: lmstudio/test" },
+        })
+
+        expect(yield* json(yield* request(`/session/${session.id}/message?limit=2`))).toMatchObject([
+          {
+            info: {
+              finish: "error",
+              error: { name: "UnknownError", data: { message: "Model unavailable: lmstudio/test" } },
+            },
+            parts: [],
+          },
+        ])
       }),
     ),
     { git: true },
