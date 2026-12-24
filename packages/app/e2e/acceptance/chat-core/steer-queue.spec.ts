@@ -1,5 +1,6 @@
 import path from "node:path"
 import type { Page } from "@playwright/test"
+import { followups, signature } from "../../utils/app"
 import {
   composer,
   expect,
@@ -21,9 +22,16 @@ import { messageText, openSessionID, sessionMessages, submitButton } from "./sup
 // Queue holds it until the turn ends; Alt+Enter does the other for one message.
 
 const readme = () => ({ name: "read", input: { filePath: path.join(harness().project, "README.md") } })
-const dock = (page: Page) => page.locator('[data-component="session-followup-dock"]')
+const queued = (page: Page) => followups(page).locator('[data-component="session-followup-row"], [data-slot="row"]')
 const userBubble = (page: Page, text: string) =>
   transcript(page).locator('[data-component="user-message"]').filter({ hasText: text })
+
+/** `count` messages wait. The dock's name says so in the old design; the new one shows the rows alone. */
+async function expectQueued(page: Page, count: number) {
+  const words = count === 1 ? "1 queued message" : `${count} queued messages`
+  await expect(followups(page)).toHaveAttribute("aria-label", (await signature(page)) ? "Follow-up queue" : words)
+  await expect(queued(page)).toHaveCount(count)
+}
 
 /** Sends `text` from the composer with `key` while the turn runs, without waiting for it to show in the transcript. */
 async function follow(page: Page, text: string, key = "Enter") {
@@ -47,7 +55,7 @@ test("Enter while a turn runs steers: the message joins the turn's next step", a
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Send")
   await page.keyboard.press("Enter")
   await expect(userBubble(page, "Also mention the licence")).toBeVisible()
-  await expect(dock(page)).toHaveCount(0)
+  await expect(followups(page)).toHaveCount(0)
   await waitForReply(page, "Read it, and noted your follow-up.")
 
   // Two provider requests in one run: the second answers the tool's result and carries the steered message last.
@@ -79,15 +87,15 @@ test("Alt+Enter while a turn runs queues: the message waits in the dock and goes
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Stop")
 
   await follow(page, "Then list the open questions", "Alt+Enter")
-  await expect(dock(page)).toBeVisible()
-  await expect(dock(page)).toHaveAttribute("aria-label", "1 queued message")
-  await expect(dock(page).locator('[data-component="session-followup-row"]')).toHaveText(/Then list the open questions/)
+  await expect(followups(page)).toBeVisible()
+  await expectQueued(page, 1)
+  await expect(queued(page)).toHaveText(/Then list the open questions/)
   // Queued, not sent: the transcript does not show it while the turn runs.
   await expect(userBubble(page, "Then list the open questions")).toHaveCount(0)
 
   await expect(answers(page, "Finished the first request.")).toBeVisible()
   await expect(userBubble(page, "Then list the open questions")).toBeVisible()
-  await expect(dock(page)).toHaveCount(0)
+  await expect(followups(page)).toHaveCount(0)
   await waitForReply(page, "Answered the queued message.")
 
   // The turn's second step never saw the queued message; it went out as a turn of its own after the first ended.
@@ -119,15 +127,18 @@ test("with Queue chosen in Settings, Enter queues; Delete drops a queued message
   await page.keyboard.type("Drop this follow-up")
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Queue")
   await page.keyboard.press("Enter")
-  await expect(dock(page)).toHaveAttribute("aria-label", "1 queued message")
+  await expectQueued(page, 1)
   await follow(page, "Keep this follow-up")
-  await expect(dock(page)).toHaveAttribute("aria-label", "2 queued messages")
+  await expectQueued(page, 2)
 
-  const rows = dock(page).locator('[data-component="session-followup-row"]')
-  await rows.filter({ hasText: "Drop this follow-up" }).getByRole("button", { name: "Delete" }).click()
-  await expect(dock(page)).toHaveAttribute("aria-label", "1 queued message")
+  const rows = queued(page)
+  await rows
+    .filter({ hasText: "Drop this follow-up" })
+    .getByRole("button", { name: /^(Delete|Remove from queue)$/ })
+    .click()
+  await expectQueued(page, 1)
   await rows.filter({ hasText: "Keep this follow-up" }).getByRole("button", { name: "Steer" }).click()
-  await expect(dock(page)).toHaveCount(0)
+  await expect(followups(page)).toHaveCount(0)
   await expect(userBubble(page, "Keep this follow-up")).toBeVisible()
   await waitForReply(page, "Answered the steered follow-up.")
 

@@ -11,12 +11,16 @@ import {
   test,
   waitForReply,
 } from "../helpers"
+import { modelSearch } from "../../utils/app"
 import {
+  leaveSearch,
   modelButton,
+  modelSwitchName,
   openModelPicker,
   openSessionID,
   pickModel,
   pickerRows,
+  ROW,
   scriptedModel,
   setModelShown,
 } from "./support"
@@ -46,8 +50,17 @@ function variantButton(page: import("@playwright/test").Page) {
 
 async function setEffort(page: import("@playwright/test").Page, label: string) {
   await variantButton(page).click()
+  // The new design has a step for each effort, with its name on it.
+  const step = page.locator('[data-vxs-chips="effort"]').getByRole("radio", { name: label, exact: true })
   const effort = page.getByRole("slider", { name: "Model effort" })
-  await expect(effort).toBeVisible()
+  await expect(effort.or(step)).toBeVisible()
+  if (await step.isVisible()) {
+    await step.click()
+    await expect(step).toBeChecked()
+    await page.keyboard.press("Escape")
+    await expect(step).toBeHidden()
+    return expect(variantButton(page)).toHaveText(label)
+  }
   const max = Number(await effort.getAttribute("max"))
   // The slider's steps are the model's efforts in order; step until the one named shows.
   for (const index of Array.from({ length: max + 1 }, (_, i) => i)) {
@@ -71,8 +84,8 @@ test("the picker finds a model by search, its effort goes with the prompt, and a
 
   // Search narrows the list to the reasoning model; the plain models are not offered for "reason".
   const picker = await openModelPicker(page)
-  await picker.getByRole("searchbox").first().fill("reason")
-  const rows = picker.locator('[data-component="menu-v2-item"]')
+  await modelSearch(page).fill("reason")
+  const rows = picker.locator(ROW)
   await expect(rows.filter({ hasText: "Test Reasoner" }).first()).toBeVisible()
   await expect(rows.filter({ hasText: "Test Mini" })).toHaveCount(0)
   await rows.filter({ hasText: "Test Reasoner" }).first().click()
@@ -139,10 +152,11 @@ test("Settings > Default models: search filters, a switched-off model leaves the
   const panel = settingsPanel(settings, "Default models")
   await panel.getByPlaceholder("Search models").fill("mini")
   await expect(panel.getByRole("switch")).toHaveCount(1)
-  await expect(panel.getByRole("switch", { name: "Test Mini", exact: true })).toBeChecked()
-  await expect(panel.getByRole("switch", { name: "Test Reasoner", exact: true })).toHaveCount(0)
-  await page.keyboard.press("Escape")
-  await expect(settings).toBeHidden()
+  const own = async (name: string) =>
+    panel.getByRole("switch", { name: await modelSwitchName(page, name), exact: true })
+  await expect(await own("Test Mini")).toBeChecked()
+  await expect(await own("Test Reasoner")).toHaveCount(0)
+  await leaveSearch(page, settings)
   await setModelShown(page, "mini", "Test Mini", false)
 
   // The picker leaves it out, and so does a reload, which reads the choice back from this browser's storage.

@@ -3,7 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { crc32, deflateSync } from "node:zlib"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import { composer, expect, harness } from "../helpers"
 
 // Steps the chat-more specs share: the open session's ID, the engine's own HTTP API, the trust dialog, and the vector
@@ -213,4 +214,17 @@ export function png(width: number, height: number, rgb: [number, number, number]
     chunk("IDAT", deflateSync(rows)),
     chunk("IEND", Buffer.alloc(0)),
   ])
+}
+
+export function shareDialog(page: Page) {
+  return page.locator('[data-component="share-session-dialog"], [data-vxs-session-dialog="share"]')
+}
+
+/** Opens the transcript to read: a fold in today's dialog, the step before publishing in the new design's. */
+export async function reviewTranscript(dialog: Locator) {
+  const fold = dialog.getByText(/^Review included transcript \(\d+ messages\)$/)
+  if (!(await signature(dialog.page()))) return fold.click()
+  await expect(dialog.getByText(/^All \d+ messages, with reasoning and tool output\.$/)).toBeVisible()
+  await dialog.getByRole("button", { name: "Create public copy", exact: true }).click()
+  await expect(dialog.getByText(/^Included transcript, \d+ messages$/)).toBeVisible()
 }

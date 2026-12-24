@@ -104,9 +104,14 @@ test("vector import brings an exported session into another project, where the a
 
   // The app lists it in the target project and opens it with its transcript.
   await openProject(page, target)
-  const recent = page.getByRole("region", { name: "Recent sessions" })
-  await expect(recent).toContainText(info.title)
-  await recent.getByText(info.title, { exact: true }).first().click()
+  // Home's recent sessions, or the project's own rows in the new design's sidebar, by the session's id.
+  const listed = page
+    .getByRole("region", { name: "Recent sessions" })
+    .getByText(info.title, { exact: true })
+    .or(page.locator(`[data-vxs-sidebar] [data-vxs-key="${id}"]`).getByText(info.title, { exact: true }))
+    .first()
+  await expect(listed).toBeVisible()
+  await listed.click()
   await expect(page).toHaveURL(new RegExp(`/session/${id}`))
   await expect(transcript(page)).toContainText(prompt)
   await expect(transcript(page)).toContainText(reply)

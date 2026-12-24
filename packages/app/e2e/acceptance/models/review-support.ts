@@ -39,16 +39,6 @@ export async function trustWhenAsked(page: Page) {
   )
 }
 
-/** Opens the sidebar's Vectorscope panel; the sidebar shows inside a conversation. */
-export async function openVectorscope(page: Page) {
-  const item = page.locator("[data-vector-nav-item]").filter({ hasText: /^Vectorscope$/ })
-  await expect(item, "the sidebar shows Vectorscope").toBeVisible()
-  await item.click()
-  const panel = page.getByRole("dialog", { name: "Vectorscope" })
-  await expect(panel).toBeVisible()
-  return panel
-}
-
 function git(project: string, ...args: string[]) {
   const env = { PATH: process.env.PATH ?? "", HOME: `${harness().root}/home`, GIT_CONFIG_NOSYSTEM: "1" }
   return execFileSync("git", ["-c", "user.name=Acceptance", "-c", "user.email=acceptance@example.invalid", ...args], {

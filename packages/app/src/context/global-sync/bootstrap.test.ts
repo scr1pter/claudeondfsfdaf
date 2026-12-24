@@ -328,15 +328,21 @@ const PROVIDERS = { data: { all: [], connected: [], default: {} } }
 
 describe("coveredByBootstrap", () => {
   const now = 100_000
+  const event = "server.connected"
   test("the first stream that opens while the first load runs does not load everything again", () => {
-    expect(coveredByBootstrap({ connected: false, booting: true, bootedAt: 0, now })).toBe(true)
-    expect(coveredByBootstrap({ connected: false, booting: false, bootedAt: now - 1_000, now })).toBe(true)
+    expect(coveredByBootstrap({ event, connected: false, booting: true, bootedAt: 0, now })).toBe(true)
+    expect(coveredByBootstrap({ event, connected: false, booting: false, bootedAt: now - 1_000, now })).toBe(true)
   })
   test("a stream that opens later, or again, does", () => {
-    expect(coveredByBootstrap({ connected: false, booting: false, bootedAt: now - 5_000, now })).toBe(false)
-    expect(coveredByBootstrap({ connected: true, booting: true, bootedAt: 0, now })).toBe(false)
+    expect(coveredByBootstrap({ event, connected: false, booting: false, bootedAt: now - 5_000, now })).toBe(false)
+    expect(coveredByBootstrap({ event, connected: true, booting: true, bootedAt: 0, now })).toBe(false)
     // Lost again right after it was caught up: that load knows nothing of the second gap.
-    expect(coveredByBootstrap({ connected: true, booting: false, bootedAt: now - 1_000, now })).toBe(false)
+    expect(coveredByBootstrap({ event, connected: true, booting: false, bootedAt: now - 1_000, now })).toBe(false)
+  })
+  test("an engine that was reloaded is read again, also right after the first load", () => {
+    const reloaded = { event: "global.disposed", connected: false, now }
+    expect(coveredByBootstrap({ ...reloaded, booting: false, bootedAt: now - 1_000 })).toBe(false)
+    expect(coveredByBootstrap({ ...reloaded, booting: true, bootedAt: 0 })).toBe(false)
   })
 })
 

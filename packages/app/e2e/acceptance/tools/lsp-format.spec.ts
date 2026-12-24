@@ -1,17 +1,19 @@
 import { readFile } from "node:fs/promises"
 import path from "node:path"
+import type { Page } from "@playwright/test"
+import { signature } from "../../utils/app"
 import {
   expect,
   newProject,
   newSession,
   openProject,
-  openSettings,
   pickMode,
   sendPrompt,
   test,
   transcript,
   waitForReply,
 } from "../helpers"
+import { openStatus } from "../mcp-plugins/support"
 import { answerTrustWhenAsked, engineJSON, openSessionID, toolParts, toolResults, writeFiles } from "./support"
 
 // Feature 25: language-server diagnostics and formatting after an edit. Both run offline here: ruff formats Python
@@ -81,8 +83,7 @@ test("in a trusted project a write is formatted and an edit's type error is repo
   expect(patch).toContain('+value: int = "text"')
 
   // Opening the Edit card shows the error under its diff.
-  const edit = transcript(page).locator('[data-component="edit-tool"]')
-  await edit.locator('[data-component="tool-trigger"]').first().click()
+  const edit = await openEdit(page)
   const diagnostic = edit.locator('[data-component="diagnostics"] [data-slot="diagnostic"]')
   await expect(diagnostic).toHaveCount(1)
   await expect(diagnostic.locator('[data-slot="diagnostic-label"]')).toHaveText("Error")
@@ -92,15 +93,9 @@ test("in a trusted project a write is formatted and an edit's type error is repo
   )
 
   // The header shows the Status button once Settings > General > Server status is on.
-  const settings = await openSettings(page, "General")
-  await settings.locator('[data-action="settings-show-status"] [data-slot="switch-control"]').click()
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
-  await expect(settings).toBeHidden()
-  await page.getByRole("button", { name: "Status", exact: true }).first().click()
-  const lsp = page.getByRole("tab", { name: /1 LSP/ })
-  await expect(lsp).toBeVisible()
-  await lsp.click()
-  await expect(page.getByRole("tabpanel").getByText("pyright", { exact: true })).toBeVisible()
+  // The new design's tab does not count.
+  const status = await openStatus(page, (await signature(page)) ? /^LSP$/ : /1 LSP/)
+  await expect(status.getByText("pyright", { exact: true })).toBeVisible()
   await page.keyboard.press("Escape")
 })
 
@@ -130,8 +125,19 @@ test("in a project the user does not trust, nothing formats the file or checks i
   expect(toolResults(chats[2]).at(-1)).not.toContain("LSP errors detected")
   expect(await engineJSON<Server[]>("/lsp", project)).toEqual([])
   expect(await engineJSON<Formatter[]>("/formatter", project)).toEqual([])
-  const edit = transcript(page).locator('[data-component="edit-tool"]')
-  await edit.locator('[data-component="tool-trigger"]').first().click()
-  await expect(edit.locator('[data-component="edit-content"]')).toBeVisible()
+  const edit = await openEdit(page)
+  await expect(edit.locator('[data-component="edit-content"], [data-slot="vxs-edited-body"]')).toBeVisible()
   await expect(edit.locator('[data-component="diagnostics"]')).toHaveCount(0)
 })
+
+/** Opens the diff of the edited file: today's Edit card, or the file's row in the new design's card of edited files. */
+async function openEdit(page: Page) {
+  if (await signature(page)) {
+    const card = transcript(page).locator('[data-component="vxs-edited-card"]')
+    await card.locator('[data-slot="vxs-edited-path"]', { hasText: "calc.py" }).click()
+    return card
+  }
+  const edit = transcript(page).locator('[data-component="edit-tool"]')
+  await edit.locator('[data-component="tool-trigger"]').first().click()
+  return edit
+}

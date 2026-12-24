@@ -100,12 +100,16 @@ export function SignatureComposerBox(props: {
         <Show when={props.mic}>
           {(mic) => (
             <VxsTooltip label={mic().off ?? language.t("vxs.composer.dictation.start")} placement="top">
+              {/* Off, it stays in reach for the pointer and the keyboard, so its tooltip can say why. */}
               <VxsIconButton
                 data-action="prompt-mic"
                 label={language.t("vxs.composer.dictation.start")}
                 name="mic"
                 size={28}
-                onClick={mic().onStart}
+                aria-disabled={mic().off ? "true" : undefined}
+                onClick={() => {
+                  if (!mic().off) mic().onStart()
+                }}
               />
             </VxsTooltip>
           )}

@@ -46,8 +46,7 @@ export async function settingsAt(page: Page, tab?: string): Promise<Locator> {
     .getByRole("button")
     .filter({ has: page.getByText(tab, { exact: true }) })
   await row.click()
-  const own = row.and(page.locator('[aria-current="page"]'))
-  await expect(own).toBeVisible()
+  await expect(row.and(page.locator('[aria-current="page"]'))).toBeVisible()
   return place
 }
 
@@ -97,6 +96,8 @@ export async function openSidebarEntry(page: Page, entry: Locator) {
   await expect(entry.or(more).first()).toBeVisible()
   if (!(await entry.isVisible())) await more.click()
   await entry.click()
+  // A closing menu takes no keys, so what is pressed next would be lost.
+  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
 }
 
 /** The open Vectorscope: a sheet in the old design, a page in the new one. */

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import path from "node:path"
+import { signature } from "../../utils/app"
 import {
   README,
   composer,
@@ -47,8 +48,14 @@ test("a trusted project's own command is offered and runs with what is typed aft
   const greet = page.locator('[data-slash-id="custom.greet"]')
   await expect(greet).toContainText("/greet")
   await expect(greet).toContainText("Greet someone by name")
-  await expect(page.locator('[data-slash-id="custom.init"]')).toContainText("guided AGENTS.md setup")
-  await expect(page.locator('[data-slash-id="custom.review"]')).toContainText("review changes")
+  // The new design has words of its own for the engine's two.
+  const design = await signature(page)
+  await expect(page.locator('[data-slash-id="custom.init"]')).toContainText(
+    design ? "Set up AGENTS.md for this repository" : "guided AGENTS.md setup",
+  )
+  await expect(page.locator('[data-slash-id="custom.review"]')).toContainText(
+    design ? "Review the current changes" : "review changes",
+  )
   // Typing narrows the list to what matches.
   await page.keyboard.type("gre")
   await expect(greet).toBeVisible()
@@ -85,7 +92,11 @@ test("an untrusted project's own command is neither loaded nor offered", async (
   await expect(page.locator('[data-slash-id="custom.init"]')).toBeVisible()
   await expect(page.locator('[data-slash-id="custom.greet"]')).toHaveCount(0)
   await page.keyboard.type("greet")
-  await expect(page.getByText("No matching commands", { exact: true })).toBeVisible()
+  await expect(
+    page
+      .getByText("No matching commands", { exact: true })
+      .or(page.getByRole("listbox", { name: "Commands" }).getByText("No commands match", { exact: true })),
+  ).toBeVisible()
   const names = (await engineJSON<Command[]>("/command", project)).map((command) => command.name)
   expect(names).toEqual(expect.arrayContaining(["init", "review"]))
   expect(names).not.toContain("greet")
