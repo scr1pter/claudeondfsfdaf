@@ -21,12 +21,10 @@ export type PlanComposer = {
   /** Sends this message and leaves the draft in the editor alone. False when it was not sent. */
   send: (message: PlanMessage) => Promise<boolean>
   /** Sends what the composer holds, as Enter does. */
-  submit: () => Promise<boolean>
+  submit: () => Promise<void> | void
   focus: () => void
   /** Stops the turn, as the Stop button does. False when the engine could not be told. */
   stop: () => Promise<boolean>
-  /** Gives up a message that still waits to go out. Its words stay in the editor, and the person is told. */
-  giveUp: () => void
 }
 
 const [composers, setComposers] = createSignal<PlanComposer[]>([])

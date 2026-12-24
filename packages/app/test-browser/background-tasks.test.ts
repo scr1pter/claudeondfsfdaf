@@ -5,6 +5,7 @@ import type { Task } from "@vectordevai/schema/task"
 import type { retry } from "@vectordevai/core/util/retry"
 import type { DirectorySync } from "@/context/sync"
 import { createServerSession } from "@/context/server-session"
+import { stopSignal } from "@/utils/stop-signal"
 import { createBackgroundTasks, type BackgroundTasksInput } from "@/features/background-tasks/background-tasks"
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
 
@@ -386,6 +387,7 @@ describe("Stop", () => {
     const fake = engine()
     const task: Task.Info = {
       id: "workspace:one",
+      sessionID: "ses_desktop",
       parentSessionID: ROOT,
       source: "external",
       title: "Desktop worker",
@@ -420,7 +422,18 @@ describe("Stop", () => {
       },
     }
     const page = await open(fake, [ROOT, CHILD], { desktop })
-    await until(() => page.tasks.cards().some((card) => card.agents.some((agent) => agent.task?.id === task.id)))
+    const listed = () =>
+      page.tasks
+        .cards()
+        .flatMap((card) => card.agents)
+        .find((agent) => agent.task?.id === task.id)
+    await until(() => !!listed())
+    // One stopped by itself ends what waits to go out in its own chat as well.
+    const waits = stopSignal("ses_desktop")
+    await page.tasks.stopAgent(listed()!)
+    expect(state.stops).toBe(1)
+    expect(waits.aborted).toBe(true)
+    state.stops = 0
     state.failed = true
     page.reconnect()
     await until(() => Boolean(page.tasks.error()?.includes("Desktop task updates unavailable")))
