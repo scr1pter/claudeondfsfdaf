@@ -39,7 +39,7 @@ const { usePostingEngine } = await import("./posting-check")
 
 // Whatever a test gets wrong, git reaches only repositories on this computer.
 process.env.GIT_ALLOW_PROTOCOL = "file"
-const before = { PATH: process.env.PATH, SHELL: process.env.SHELL }
+const before = { PATH: process.env.PATH, SHELL: process.env.SHELL, GH_STAND_IN_HOSTS: "" }
 const local = (enabled: boolean) =>
   Egress.configure(enabled ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
 
@@ -83,14 +83,18 @@ async function standInGithubCli(folder: string) {
 printf '%s\\n' "$PWD" "$@" -- >> '${log}'
 case "$1 $2" in
   "--version ") echo "gh version 2.89.0";;
-  "auth status") echo "Logged in to github.com account owner";;
+  "auth status") for host in ${"${GH_STAND_IN_HOSTS:-github.com}"}; do echo "Logged in to $host account owner"; done;;
   "auth token") echo "gho_owner";;
   "pr view") git remote -v > /dev/null; exit 1;;
   "pr create")
     git status --porcelain > /dev/null
     echo "https://github.com/acme/app/pull/7";;
   "api --hostname")
-    case "$4" in */pulls) echo "https://github.com/acme/app/pull/7";; *) echo "trunk";; esac;;
+    case "$4" in
+      repos/gone/*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+      */pulls) echo "https://$3/acme/app/pull/7";;
+      *) echo "trunk";;
+    esac;;
   "repo create")
     git remote add origin https://github.com/acme/app.git && git push -q --set-upstream origin HEAD
     echo "https://github.com/acme/app";;
@@ -243,16 +247,101 @@ describe.skipIf(process.platform === "win32")("the GitHub CLI in a project", () 
     ])
   })
 
-  test("says that a branch was pushed when there is no repository to open its pull request in", async () => {
+  const places: [name: string, setup: (root: string) => void, request: string[]][] = [
+    [
+      "in the owner's fork, where they chose it over the original",
+      (root) => {
+        git(root, "remote", "add", "upstream", "https://github.com/bigco/app.git")
+        git(root, "config", "remote.origin.gh-resolved", "base")
+      },
+      ["github.com", "repos/acme/app/pulls", "head=acme:work"],
+    ],
+    [
+      "in another repository the owner chose",
+      (root) => git(root, "config", "remote.origin.gh-resolved", "bigco/app"),
+      ["github.com", "repos/bigco/app/pulls", "head=acme:work"],
+    ],
+    [
+      "for an address the settings shorten",
+      (root) => {
+        git(root, "config", "url.https://github.com/.insteadOf", "gh:")
+        git(root, "remote", "set-url", "origin", "gh:acme/app")
+      },
+      ["github.com", "repos/acme/app/pulls", "head=acme:work"],
+    ],
+    [
+      "for an account's own name in the ssh settings",
+      (root) => git(root, "remote", "set-url", "origin", "git@github-work:acme/app.git"),
+      ["github.com", "repos/acme/app/pulls", "head=acme:work"],
+    ],
+    [
+      "on a company's own server",
+      (root) => git(root, "remote", "set-url", "origin", "ssh://git@git.acme.test:2222/acme/app.git"),
+      ["git.acme.test", "repos/acme/app/pulls", "head=acme:work"],
+    ],
+    [
+      "not on a server without a sign-in",
+      (root) => git(root, "remote", "add", "upstream", "https://gitlab.com/bigco/app.git"),
+      ["github.com", "repos/acme/app/pulls", "head=acme:work"],
+    ],
+    [
+      "between two repositories of one owner",
+      (root) => git(root, "remote", "add", "upstream", "https://github.com/acme/original.git"),
+      ["github.com", "repos/acme/original/pulls", "head=acme:work", "head_repo=app"],
+    ],
+  ]
+  test.each(places)("opens a pull request %s", async (_name, setup, request) => {
+    await using tmp = await temporary()
+    const { root, remote } = await project(tmp.path)
+    const cli = await standInGithubCli(tmp.path)
+    // Knows the one name, and answers any other with the name itself, as ssh does.
+    await writeFile(
+      join(cli.bin, "ssh"),
+      `#!/bin/sh\n[ "$1" = -G ] || exit 1\ncase "$2" in github-work) echo "hostname github.com";; *) echo "hostname $2";; esac\n`,
+      { mode: 0o755 },
+    )
+    process.env.GH_STAND_IN_HOSTS = "github.com git.acme.test"
+    setup(root)
+    git(root, "config", "remote.origin.pushurl", remote)
+    git(root, "switch", "-q", "-c", "work")
+    refreshAgentEnvironment()
+    local(true)
+    const result = await github.createPullRequest({ projectPath: root, title: "A title" })
+    expect(result).toMatchObject({ ok: true, url: `https://${request[0]}/acme/app/pull/7` })
+    expect(git(remote, "branch", "--format=%(refname:short)")).toBe("work\n")
+    const sent = (await cli.calls()).filter((call) => call[1] === "api" && call[4]?.endsWith("/pulls"))
+    expect(sent).toHaveLength(1)
+    expect([sent[0]?.[3], sent[0]?.[4], ...(sent[0] ?? []).filter((word) => /^head(?:_repo)?=/.test(word))]).toEqual(
+      request,
+    )
+  })
+
+  const nowhere: [name: string, address: string | undefined, error: string][] = [
+    [
+      "none of its remotes leads to a server with a sign-in",
+      undefined,
+      "None of this project's remotes leads to github.com,",
+    ],
+    [
+      "GitHub does not show it",
+      "https://github.com/gone/app.git",
+      "Vector could not read gone/app on github.com, where the pull request goes. gh: Not Found (HTTP 404)",
+    ],
+  ]
+  test.each(nowhere)("commits and pushes nothing when %s", async (_name, address, error) => {
     await using tmp = await temporary()
     const { root, remote } = await project(tmp.path)
     await standInGithubCli(tmp.path)
-    git(root, "remote", "set-url", "origin", remote)
+    git(root, "remote", "set-url", "origin", address ?? remote)
+    git(root, "config", "remote.origin.pushurl", remote)
+    await writeFile(join(root, "new"), "new\n")
     local(true)
-    expect(await github.createPullRequest({ projectPath: root, title: "A title" })).toMatchObject({
-      ok: false,
-      error: "The branch was pushed, but Vector found no github.com repository to open its pull request in.",
-    })
+    const result = await github.createPullRequest({ projectPath: root, title: "A title" })
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain(error)
+    expect(git(remote, "branch")).toBe("")
+    expect(git(root, "rev-list", "--count", "main")).toBe("1\n")
+    expect(git(root, "status", "--porcelain")).toBe("?? new\n")
   })
 
   // It acts with the person's sign-in, and `gh auth token` hands it over.

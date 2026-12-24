@@ -7,16 +7,8 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { createRepo, getGithubToken } from "./github-auth"
 import { checkPost } from "./posting-check"
 import { agentEnvironment, outsideAgentPath, shimmedCommand, type AgentEnvironment } from "./external-agents"
-import { gitRemotes, pickBaseRemote } from "./github-api"
-import {
-  commitStaged,
-  execGit,
-  findStaged,
-  gitEnvironment,
-  outsideEnvironment,
-  stageAll,
-  type GitResult,
-} from "./git"
+import { pullRequestTarget } from "./github-target"
+import { commitStaged, execGit, findStaged, gitEnvironment, outsideEnvironment, stageAll, type GitResult } from "./git"
 
 // Push a Vector project straight to GitHub. Two paths share the git plumbing:
 // - publishToGithub: BYOK via the USER's own `gh` CLI login (kept as fallback),
@@ -28,6 +20,7 @@ export type GithubStatus = {
   ghInstalled: boolean
   authenticated: boolean
   login?: string // gh username when authenticated
+  hosts?: string[] // where it is signed in when authenticated: github.com, or a company's own GitHub server
   detail: string // human hint, e.g. "Run `gh auth login` in Terminal."
 }
 
@@ -113,6 +106,7 @@ export async function detectGithub(environment?: AgentEnvironment, project?: str
       ghInstalled: true,
       authenticated: true,
       login,
+      hosts: [...new Set([...output.matchAll(/logged in to (\S+)/gi)].map((match) => match[1]))],
       detail: login ? `Signed in to GitHub as ${login}.` : "Signed in to GitHub.",
     }
   }
@@ -226,6 +220,10 @@ async function openPullRequest(input: GithubPullRequestInput, logs: string[]): P
     return { ok: false, log: logs.join("\n"), error: "Vector could not determine the isolated workspace branch." }
   }
 
+  // Before anything is committed or pushed, so that nothing is left halfway.
+  const before = await findBase(input.projectPath, github.hosts ?? [])
+  if (before?.failed !== undefined) return { ok: false, log: logs.join("\n"), error: before.failed }
+
   const add = await stageAll({ cwd: input.projectPath, timeoutMs: 60_000 })
   record("git add -A", add)
   if (add.failed)
@@ -271,14 +269,17 @@ async function openPullRequest(input: GithubPullRequestInput, logs: string[]): P
   const existing = await viewPullRequestUrl(input.projectPath)
   if (existing) return { ok: true, url: existing, log: logs.join("\n") }
   const request = { branch, title: title || "Vector agent workspace", body }
-  const created = Egress.policy().enabled
-    ? await requestPullRequest(input.projectPath, request)
+  // Vector Local may have been turned on since.
+  const base = before ?? (await findBase(input.projectPath, github.hosts ?? []))
+  if (base?.failed !== undefined) return { ok: false, log: logs.join("\n"), error: base.failed }
+  const created = base
+    ? await base.request(request)
     : await runGh(["pr", "create", "--title", request.title, "--body", body], {
         cwd: input.projectPath,
         timeoutMs: 120_000,
       })
   record(`gh pr create --title "${title}"`, created)
-  const url = `${created.stdout}\n${created.stderr}`.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/)?.[0]
+  const url = `${created.stdout}\n${created.stderr}`.match(/https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/\d+/)?.[0]
   if (!created.failed && url) return { ok: true, url, log: logs.join("\n") }
   if (!created.failed) return { ok: true, url: await viewPullRequestUrl(input.projectPath), log: logs.join("\n") }
   return {
@@ -289,31 +290,43 @@ async function openPullRequest(input: GithubPullRequestInput, logs: string[]): P
 }
 
 /**
- * Opens a pull request for a branch just pushed to origin, with no repository around. `gh pr create` asks for the status
- * of the one it runs in, which looks inside the repositories in it (core git-guard.ts): older releases (2.45, 2.60)
- * whatever branch they are told, and the oldest (2.14) refuse to run in none. So gh only asks GitHub, for the same pull
- * request.
+ * Opens a pull request with no repository around, for a branch pushed to origin. `gh pr create` asks for the status of
+ * the one it runs in, which looks inside the repositories in it (core git-guard.ts): older releases (2.45, 2.60)
+ * whatever branch they are told, and the oldest (2.14) refuse to run in none. So with Vector Local on gh only asks
+ * GitHub, for the same pull request. This finds out in which repository and onto which branch, or why it cannot
+ * (`failed`), and leaves everything as it is. Undefined with Vector Local off, where `gh pr create` does all of it.
  */
-async function requestPullRequest(project: string, input: { branch: string; title: string; body: string }) {
-  const remotes = await gitRemotes(project)
-  const base = pickBaseRemote(remotes)?.repo
-  if (!base) {
-    const stderr = "The branch was pushed, but Vector found no github.com repository to open its pull request in."
-    return { stdout: "", stderr, failed: true, code: null }
+async function findBase(project: string, hosts: readonly string[]) {
+  if (!Egress.policy().enabled) return
+  const target = await pullRequestTarget(project, hosts)
+  if (target.refused !== undefined) return { failed: target.refused }
+  const { base, head } = target
+  const api = (args: string[]) => runGh(["api", "--hostname", base.host, ...args], { project, timeoutMs: 60_000 })
+  const branch = await api([`repos/${base.owner}/${base.name}`, "--jq", ".default_branch"])
+  if (branch.failed || !branch.stdout.trim())
+    return {
+      failed:
+        `Vector could not read ${base.owner}/${base.name} on ${base.host}, where the pull request goes. ${lastLines(`${branch.stdout}\n${branch.stderr}`, 4)}`.trim(),
+    }
+  return {
+    failed: undefined,
+    request: (input: { branch: string; title: string; body: string }) => {
+      const fields = {
+        title: input.title,
+        body: input.body,
+        head: `${head.owner}:${input.branch}`,
+        // An owner's name alone does not say which of two of its repositories the branch is in.
+        ...(head.owner === base.owner && head.name !== base.name ? { head_repo: head.name } : {}),
+        base: branch.stdout.trim(),
+      }
+      return api([
+        `repos/${base.owner}/${base.name}/pulls`,
+        ...["--method", "POST", "--jq", ".html_url"],
+        // Never --field, which reads a file where a value starts with "@".
+        ...Object.entries(fields).flatMap(([name, value]) => ["--raw-field", `${name}=${value}`]),
+      ])
+    },
   }
-  const repository = `repos/${base.owner}/${base.name}`
-  const api = (args: string[]) =>
-    runGh(["api", "--hostname", "github.com", ...args], { project, timeoutMs: 60_000 })
-  const target = await api([repository, "--jq", ".default_branch"])
-  if (target.failed) return target
-  const owner = pickBaseRemote(remotes.filter((remote) => remote.name === "origin"))?.repo.owner ?? base.owner
-  const fields = { title: input.title, body: input.body, head: `${owner}:${input.branch}`, base: target.stdout.trim() }
-  return api([
-    `${repository}/pulls`,
-    ...["--method", "POST", "--jq", ".html_url"],
-    // Never --field, which reads a file where a value starts with "@".
-    ...Object.entries(fields).flatMap(([name, value]) => ["--raw-field", `${name}=${value}`]),
-  ])
 }
 
 function remoteUrl(value: string): string | undefined {

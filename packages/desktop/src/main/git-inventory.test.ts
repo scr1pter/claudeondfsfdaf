@@ -41,6 +41,7 @@ const INVENTORY: Record<string, Entry> = {
     starts: 1,
     why: "gh, which reads the project's remotes and pushes with git; with Vector Local on never gh pr create, whose git status looks inside the repositories in it.",
   },
+  "github-target.ts": { git: "none", starts: 1, why: "ssh -G, for the server a name in the ssh settings stands for." },
   "image-convert.ts": { git: "none", starts: 1, why: "The system's image converter." },
   "ipc.ts": { git: "none", starts: 1, why: "The system's opener for a file or an app." },
   "mac-update-installer.ts": { git: "none", starts: 1, why: "The macOS update installer script." },
