@@ -23,7 +23,6 @@ import {
   focusMore,
   radioKeys,
   RadioMark,
-  useKeepFocus,
   useWorkspaceError,
 } from "../screens/workflows/runs/parts"
 
@@ -61,7 +60,6 @@ function LauncherOverlay(props: OverlayProps) {
     )
   })
   onCleanup(focusMore)
-  useKeepFocus(panel)
   // A launch that worked closes this at once, so what it could not save has nowhere else to be said.
   onCleanup(() => {
     const late = launching ? ctx.bridge.workspaces.error() : ""

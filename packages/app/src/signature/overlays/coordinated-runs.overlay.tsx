@@ -1,12 +1,13 @@
 // The coordinated runs drawer (Workflows board, surface "drawer"): the open agent workspaces, the runs, and the chosen
 // run's tasks with stop, resume, discard and merge. NewLayout polls the runs and does the work; this draws them.
 import { Dialog } from "@kobalte/core/dialog"
+import { useLayersAbove } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { openWorkspaces, runStatus, shownRuns, workspaceTone } from "../screens/workflows/runs/model"
-import { focusMore, forgetErrors, Keyed, useKeepFocus, useWorkspaceError } from "../screens/workflows/runs/parts"
+import { focusMore, forgetErrors, Keyed, useWorkspaceError } from "../screens/workflows/runs/parts"
 import { RunActionsBar, RunDetail } from "../screens/workflows/runs/run-detail"
 
 function CoordinatedRunsOverlay(props: OverlayProps) {
@@ -17,8 +18,8 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
   let panel: HTMLDivElement | undefined
   // The launcher or a review takes this one's place: it has the keyboard, so the drawer does not hand it back.
   let replaced = false
+  useLayersAbove({ panel: () => panel })
   onCleanup(focusMore)
-  useKeepFocus(() => panel)
   onCleanup(forgetErrors)
 
   const runs = () => shownRuns(ctx.bridge.swarmRuns())

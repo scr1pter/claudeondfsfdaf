@@ -114,14 +114,15 @@ function Walkthrough(props: WalkthroughProps) {
   )
 
   onMount(() => {
-    // Once per frame: the lit place is followed as the window changes, and focus that lands outside (the closing Help
-    // menu hands it to its button) is noted as the place to go back to, then taken in again.
+    // The closing Help menu gives its button the focus and hands it on in the same turn: that button is the place to go
+    // back to.
+    const noteFocus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement && !card?.contains(event.target)) back = event.target
+    }
+    document.addEventListener("focusin", noteFocus)
+    // Once per frame: the lit place is followed as the window changes, and focus that lands outside is taken in again.
     let frame = requestAnimationFrame(function follow() {
-      const active = document.activeElement
-      if (!card?.contains(active)) {
-        if (active instanceof HTMLElement && active !== document.body) back = active
-        primary?.focus({ preventScroll: true })
-      }
+      if (!card?.contains(document.activeElement)) primary?.focus({ preventScroll: true })
       measure()
       frame = requestAnimationFrame(follow)
     })
@@ -145,6 +146,7 @@ function Walkthrough(props: WalkthroughProps) {
     window.addEventListener("keydown", onKeyDown, true)
     onCleanup(() => {
       cancelAnimationFrame(frame)
+      document.removeEventListener("focusin", noteFocus)
       clearTimeout(settled)
       window.removeEventListener("keydown", onKeyDown, true)
       dropHeldKey()

@@ -275,6 +275,8 @@ export type WorkflowReviewOptions = ScenarioOptions & {
 export type ReviewDesk = {
   calls: string[]
   agents: Record<string, unknown>[]
+  /** What the list still answers when a folder changed and it has not noticed. */
+  listed?: Record<string, unknown>[]
   runs: Record<string, unknown>[]
   main: string
   /** The next call of this name fails with these words. */
@@ -326,7 +328,7 @@ function installDesk(input: {
       return !selection.files.includes(path) && !selection.hunkIds.includes(input.hunks[path]!)
     })
   const parallelWorkspaces = {
-    list: async () => copy(desk.agents),
+    list: async () => copy(desk.listed ?? desk.agents),
     refresh: async (id: string) => {
       await enter("refresh")
       return copy(desk.agents.find((item) => item.id === id)!)

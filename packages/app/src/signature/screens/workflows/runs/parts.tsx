@@ -60,34 +60,14 @@ export function useRunAction(id: () => string) {
 
 /**
  * After one of these overlays closed: when nothing else took the keyboard, it goes to More, where the drawer was opened
- * from. The menu row that was pressed there is gone by now, and so is the drawer when it opened the launcher.
+ * from. The menu row that was pressed there is gone by now, and so is the drawer when it opened the launcher. A menu
+ * still on its way out gives the keyboard to its own button.
  */
 export const focusMore = () =>
   setTimeout(() => {
-    if (document.activeElement !== document.body) return
+    if (document.activeElement !== document.body || document.querySelector('[data-vxs="menu"]')) return
     document.querySelector<HTMLElement>(MORE)?.focus({ preventScroll: true })
   })
-
-/**
- * The More menu gives the keyboard back to its button when its closing animation ends, which can be after the overlay
- * opened from it took the focus. The overlay's modal page would then have its focus behind it, so it is taken back.
- */
-export function useKeepFocus(panel: () => HTMLElement | undefined) {
-  let last: HTMLElement | undefined
-  const listen = (event: FocusEvent) => {
-    const target = event.target
-    if (!(target instanceof HTMLElement)) return
-    if (panel()?.contains(target)) {
-      last = target
-      return
-    }
-    if (!target.matches(MORE)) return
-    const back = last?.isConnected ? last : panel()
-    back?.focus({ preventScroll: true })
-  }
-  document.addEventListener("focusin", listen)
-  onCleanup(() => document.removeEventListener("focusin", listen))
-}
 
 const STEP: Record<string, number | undefined> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
 

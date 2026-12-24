@@ -115,11 +115,19 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
           </VxsMenuSubContent>
         </VxsMenuSub>
         <VxsMenuSeparator />
-        <VxsMenuItem
-          onSelect={() => void (archived() ? props.actions.unarchive(props.sessionID) : props.actions.archive(props.sessionID))}
+        {/* Two rows: one acts once the menu is closed, when `archived` follows the session again. */}
+        <Show
+          when={archived()}
+          fallback={
+            <VxsMenuItem onSelect={() => void props.actions.archive(props.sessionID)}>
+              {language.t("vxs.header.menu.archive")}
+            </VxsMenuItem>
+          }
         >
-          {language.t(archived() ? "vxs.tree.row.unarchiveItem" : "vxs.header.menu.archive")}
-        </VxsMenuItem>
+          <VxsMenuItem onSelect={() => void props.actions.unarchive(props.sessionID)}>
+            {language.t("vxs.tree.row.unarchiveItem")}
+          </VxsMenuItem>
+        </Show>
         <VxsMenuItem danger onSelect={() => props.actions.remove(props.sessionID)}>
           {language.t("vxs.header.menu.delete")}
         </VxsMenuItem>

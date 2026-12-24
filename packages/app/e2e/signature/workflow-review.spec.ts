@@ -34,7 +34,11 @@ async function open(page: Page, options: WorkflowReviewOptions = {}, input: { on
 async function fromDrawer(page: Page) {
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^More/ }).click()
   await page.getByRole("menuitem", { name: /^Coordinated runs/ }).click()
-  await page.locator("button", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
+  // On the name: the button that shows up covers the middle of the row.
+  await page
+    .locator("button", { hasText: "Swarm worker 2" })
+    .filter({ hasText: "3 files" })
+    .hover({ position: { x: 24, y: 12 } })
   await page
     .getByRole("button", { name: /^Review (&|and) merge/ })
     .first()
@@ -64,6 +68,13 @@ async function confirm(page: Page, panel: Locator, first: string, second: string
   await page.waitForTimeout(500)
   await button(panel, second).click()
 }
+/** The agent's folder gets another diff than the one on screen. */
+const changeFolder = (page: Page) =>
+  page.evaluate((id) => {
+    const agent = window.reviewDesk.agents.find((item) => item.id === id)!
+    agent.diff = String(agent.diff).replace("firstEnabled(items())", "somethingElse()")
+    agent.revision = Number(agent.revision) + 1
+  }, SWARM_AGENT)
 const focusInside = (panel: Locator) =>
   expect.poll(() => panel.evaluate((element) => element.contains(document.activeElement))).toBe(true)
 
@@ -125,20 +136,34 @@ test("Merge all by keyboard: a held Enter key arms it and no more, and an unansw
   expect(await calls(page)).toEqual([`merge ${SWARM_AGENT}`])
 })
 
+test("changes the list notices take the question back and say so", async ({ page }) => {
+  const sheet = await openSheet(page)
+  await button(sheet, "Merge all").click()
+  await changeFolder(page)
+  await expect(sheet.locator(".vxs-rv-changes")).toContainText("somethingElse()")
+  await expect(sheet.getByText("not the ones you were looking at")).toBeVisible()
+  // The next press asks again.
+  await sheet.locator("[data-vector-merge-action]").click()
+  await expect(sheet.locator("[data-vector-merge-action]")).toHaveText("Confirm merge")
+  expect(await calls(page)).toEqual([])
+})
+
 test("changes that arrive after the question stop the merge and say so", async ({ page }) => {
   const sheet = await openSheet(page)
   await button(sheet, "Merge all").click()
   // The folder changes without the list noticing: only the check right before the merge can see it.
-  await page.evaluate((id) => {
-    const agent = window.reviewDesk.agents.find((item) => item.id === id)!
-    agent.diff = String(agent.diff).replace("firstEnabled(items())", "somethingElse()")
-    agent.revision = Number(agent.revision) + 1
-  }, SWARM_AGENT)
+  await page.evaluate(() => {
+    window.reviewDesk.listed = structuredClone(window.reviewDesk.agents)
+  })
+  await changeFolder(page)
   await page.waitForTimeout(500)
   await sheet.locator("[data-vector-merge-action]").click()
   await expect(sheet.getByRole("alert")).toContainText("not the ones you were looking at")
   await expect(sheet.locator("[data-vector-merge-action]")).toHaveText("Merge all")
   expect(await calls(page)).toEqual([])
+  await page.evaluate(() => {
+    window.reviewDesk.listed = undefined
+  })
   // The new changes are on screen now, and can be merged after another look.
   await expect(sheet.locator(".vxs-rv-changes")).toContainText("somethingElse()")
   await confirm(page, sheet, "Merge all", "Confirm merge")
