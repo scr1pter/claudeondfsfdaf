@@ -92,7 +92,7 @@ export const ResearchReadTool = Tool.define<
             }
           // Not offered while research is offline; a run that began before it went offline reads no more pages, though a
           // saved source (above) is still read again, with no network call.
-          if (ResearchRun.offline())
+          if (ResearchRun.offline(ctx.sessionID))
             return {
               title: "Not read",
               output: ResearchRun.offlineMessage(),

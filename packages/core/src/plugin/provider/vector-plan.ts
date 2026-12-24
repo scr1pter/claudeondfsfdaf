@@ -2,6 +2,7 @@ import { Billing } from "@vectordevai/schema/billing"
 import { Effect, Stream } from "effect"
 import { EventV2 } from "../../event"
 import { Integration } from "../../integration"
+import { Location } from "../../location"
 import { FreeModels } from "../../free-models"
 import { ModelPlans } from "../../model-plans"
 import { define } from "../internal"
@@ -50,7 +51,7 @@ export const VectorPlanPlugin = define({
       const current = yield* plans.catalog(token, { wait: true })
       if (current.enabled && listed.enabled === false) yield* ctx.catalog.reload()
     }).pipe(Effect.forkScoped({ startImmediately: true }))
-    yield* events.subscribe(Integration.Event.Updated).pipe(
+    yield* Integration.changes(events, yield* Location.Service).pipe(
       Stream.runForEach(() => ctx.catalog.reload()),
       Effect.forkScoped({ startImmediately: true }),
     )

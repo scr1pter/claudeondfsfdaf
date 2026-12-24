@@ -33,6 +33,15 @@ export function planSummary(metadata: Record<string, unknown> | undefined) {
   return Option.getOrUndefined(SessionPlan.decodeSummary(metadata?.plan))
 }
 
+/**
+ * Whether a plan waits for the person, by the session alone. A turn that answers a question about the plan shows as
+ * working. Once it ended without a new plan, the one it was about waits again.
+ */
+export function planWaits(metadata: Record<string, unknown> | undefined, working: boolean) {
+  const plan = planSummary(metadata)
+  return !working && (plan?.state === "ready" || (plan?.state === "drafting" && !!plan.version))
+}
+
 /** `finished`: read a finished plan's older messages too. The pane does; every visit to its session need not. */
 export function usePlan(session: Accessor<PlanSession | undefined>, options: { finished: boolean }): UsePlan {
   const sync = useSync()

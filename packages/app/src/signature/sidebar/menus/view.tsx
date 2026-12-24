@@ -89,7 +89,8 @@ export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anc
           {ctx.t("vxs.tree.view.archived")}
         </VxsMenuCheckboxItem>
         <VxsMenuItem onSelect={() => props.tree.markAllRead(props.host)}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
-        <VxsMenuSub>
+        {/* It is tall: near the foot of the window it moves up as far as it has to, and never opens upwards. */}
+        <VxsMenuSub flip="left-start" overflowPadding={14}>
           <VxsMenuSubTrigger>{ctx.t("vxs.tree.view.legend")}</VxsMenuSubTrigger>
           <VxsMenuSubContent
             width={216}

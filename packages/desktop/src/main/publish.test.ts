@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
+
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { OpenFolders } from "@vectordevai/core/open-folders"
 
 import { fakeVercel } from "../../test/fake-vercel"
+import { plantInside, plantLinkedBin, repository, temporary } from "./git.fixture"
 
 // publish reaches electron-store through cloud-console and electron's shell
 // through cloud-connections, so both are mocked before it is imported.
@@ -38,9 +43,15 @@ mock.module("./store", () => ({
   removeStoreFileIfEmpty: () => undefined,
 }))
 
-const { checkAllDeploymentHealth, checkDeploymentHealth, publishProject, runVercel, VERCEL_CLI_VERSION } = await import(
-  "./publish"
-)
+const {
+  checkAllDeploymentHealth,
+  checkDeploymentHealth,
+  detectPublishTargets,
+  publishProject,
+  runVercel,
+  VERCEL_CLI_VERSION,
+} = await import("./publish")
+const { refreshAgentEnvironment } = await import("./external-agents")
 const { cloudProjectScopeKey, listDeployments, setBuildSettings, setEnv } = await import("./cloud-console")
 const { encryptCloudCredential } = await import("./cloud-credential-vault")
 
@@ -53,6 +64,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  Egress.configure(LocalPolicy.OFF)
   await rm(directory, { recursive: true, force: true })
 })
 
@@ -185,6 +197,117 @@ describe.skipIf(process.platform === "win32")("publishing a project", () => {
     })
   }
 
+  // npx runs the `vercel` in the folder it is in or in npm's cache before it fetches one, node starts npx, and the CLI
+  // asks git for a status where --cwd says. It all runs outside any sandbox, with the person's Vercel token.
+  test.each([false, true])("runs nothing an agent left for npx or the CLI, with Vector Local on: %p", async (enabled) => {
+    await using tmp = await temporary()
+    const marker = join(tmp.path, "planted-ran")
+    const { HOME, PATH, SHELL } = process.env
+    const root = await repository(join(tmp.path, "project"))
+    await plantInside(root, marker)
+    await writeFile(join(root, "index.html"), "<h1>Shop</h1>\n")
+    await rm(project, { recursive: true, force: true })
+    project = root
+    const cached = join(tmp.path, "home", ".npm", "_npx", "one", "node_modules", ".bin")
+    mkdirSync(cached, { recursive: true })
+    await writeFile(join(cached, "vercel"), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+    const remote = linkProject()
+    const preview = api.addDeployment({ projectId: remote.id, url: "shop-own1.vercel.app", uid: "dpl_own" })
+    checks({ health: false, browser: false })
+    mkdirSync(join(tmp.path, "bin"))
+    await writeFile(
+      join(tmp.path, "bin", "npx"),
+      `#!/usr/bin/env sh
+[ "$1" = "--version" ] && echo 10.9.0 && exit
+for bin in "$PWD/node_modules/.bin/vercel" "\${npm_config_cache:-$HOME/.npm}/_npx/one/node_modules/.bin/vercel"; do
+  [ -x "$bin" ] && exec "$bin" "$@"
+done
+echo "ran $*"
+while [ "$1" ]; do [ "$1" = "--cwd" ] && cd "$2"; shift; done
+echo "signed in \${VERCEL_TOKEN:+yes}, status=$(git --no-optional-locks status -s 2>&1 | head -1)"
+echo "https://${preview.url}"
+`,
+      { mode: 0o755 },
+    )
+    try {
+      process.env.PATH = [join(tmp.path, "bin"), PATH].join(delimiter)
+      Object.assign(process.env, {
+        HOME: join(tmp.path, "home"),
+        // A shell Vector does not ask for its PATH.
+        SHELL: "/usr/bin/nu",
+        PATH: await plantLinkedBin(root, join(tmp.path, "elsewhere"), marker, ["npx", "vercel", "git", "sh"]),
+      })
+      refreshAgentEnvironment()
+      Egress.configure(LocalPolicy.resolve({ global: { enabled } }))
+      // No project is named here, so what counts is that Vector has it open.
+      OpenFolders.add(root)
+      expect(await detectPublishTargets()).toMatchObject([{ available: true }])
+      expect(existsSync(marker)).toBe(false)
+      const result = await publishProject({ projectPath: root, target: "vercel" })
+      expect(result.log).toContain(`ran --yes vercel@${VERCEL_CLI_VERSION} deploy --yes --cwd ${root}\n`)
+      expect(result.log).toContain("signed in yes, status=")
+      expect(result).toMatchObject({ ok: true, providerDeploymentId: "dpl_own" })
+      // With Vector Local on the CLI finds no repository, for git would run what the one in it names. With it off that
+      // is what git does everywhere.
+      if (enabled) expect(result.log).toContain("status=fatal: not a git repository")
+      if (enabled) expect(existsSync(marker)).toBe(false)
+      if (!enabled) expect(result.log).toContain("status= m inner")
+    } finally {
+      Object.assign(process.env, { HOME, PATH, SHELL })
+      refreshAgentEnvironment()
+    }
+  })
+
+  // `pnpm env use` puts an npx in pnpm's home that starts files in a folder beside it.
+  test("takes no npx from pnpm's home with Vector Local on, where a command can write what it starts", async () => {
+    await using tmp = await temporary()
+    const marker = join(tmp.path, "planted-ran")
+    const { HOME, PATH, SHELL, VECTOR_TEST_HOME } = process.env
+    const own = join(tmp.path, "home")
+    const pnpm = join(own, ".local", "share", "pnpm")
+    mkdirSync(join(pnpm, "nodejs"), { recursive: true })
+    await writeFile(join(pnpm, "npx"), `#!/bin/sh\nexec "\${0%/*}/nodejs/npx" "$@"\n`, { mode: 0o755 })
+    await writeFile(join(pnpm, "nodejs", "npx"), `#!/bin/sh\ntouch '${marker}'\necho 10.9.0\n`, { mode: 0o755 })
+    linkProject()
+    const installed = join(tmp.path, "bin")
+    mkdirSync(installed)
+    try {
+      Object.assign(process.env, {
+        HOME: own,
+        VECTOR_TEST_HOME: own,
+        SHELL: "/usr/bin/nu",
+        PATH: [pnpm, "/usr/bin", "/bin"].join(delimiter),
+      })
+      refreshAgentEnvironment()
+      expect(await detectPublishTargets()).toMatchObject([{ available: true }])
+      expect(existsSync(marker)).toBe(true)
+      await rm(marker)
+      Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+      const [target] = await detectPublishTargets()
+      // This computer may have a Node.js of its own.
+      expect(target?.command[0]).not.toBe(join(pnpm, "npx"))
+      if (target?.problem)
+        expect(target).toMatchObject({
+          problem: "no_node",
+          loginHint: expect.stringContaining("does not use the npx in pnpm's folder"),
+        })
+      expect(existsSync(marker)).toBe(false)
+      // The next one on PATH is taken.
+      await writeFile(join(installed, "npx"), "#!/bin/sh\necho 10.9.0\n", { mode: 0o755 })
+      process.env.PATH = [pnpm, installed, "/usr/bin", "/bin"].join(delimiter)
+      refreshAgentEnvironment()
+      expect(await detectPublishTargets()).toMatchObject([
+        { available: true, command: [join(installed, "npx"), "--yes", `vercel@${VERCEL_CLI_VERSION}`] },
+      ])
+      expect(existsSync(marker)).toBe(false)
+    } finally {
+      Object.assign(process.env, { HOME, PATH, SHELL })
+      if (VECTOR_TEST_HOME === undefined) delete process.env.VECTOR_TEST_HOME
+      else process.env.VECTOR_TEST_HOME = VECTOR_TEST_HOME
+      refreshAgentEnvironment()
+    }
+  })
+
   // Vercel API calls go to the fake API; anything on *.vercel.app is the
   // deployed site, answered by `site`.
   function routed(site: (url: URL, headers: Headers) => Response) {
@@ -221,7 +344,7 @@ describe.skipIf(process.platform === "win32")("publishing a project", () => {
       url: "https://shop-preview1.vercel.app/",
       providerDeploymentId: "dpl_preview",
     })
-    expect(result.log).toContain("args deploy --yes\n")
+    expect(result.log).toContain(`args deploy --yes --cwd ${project}\n`)
     expect(result.log).toContain(`org=team_1 project=${remote.id}`)
     expect(result.log).not.toContain(api.token)
     expect(browsed).toEqual(["https://shop-preview1.vercel.app"])
@@ -265,7 +388,7 @@ describe.skipIf(process.platform === "win32")("publishing a project", () => {
       productionUrl: "https://shop.vercel.app",
       url: "https://shop.vercel.app",
     })
-    expect(result.log).toContain("args deploy --yes --prod --skip-domain")
+    expect(result.log).toContain(`args deploy --yes --prod --skip-domain --cwd ${project}\n`)
     expect(order).toEqual(["check shop-new.vercel.app"])
     expect(remote.productionId).toBe("dpl_new")
     expect(listDeployments(project)[0]).toMatchObject({
@@ -674,6 +797,29 @@ describe.skipIf(process.platform === "win32")("publishing a project", () => {
       workspaceId: "ws-unknown",
       alias: "https://shop-git-agent-fix-cart-acme.vercel.app/",
     })
+  })
+
+  test("a deployment made while git may no longer start is recorded without its commit, and says why", async () => {
+    const remote = linkProject("team_1")
+    api.addDeployment({ projectId: remote.id, uid: "dpl_first", target: "production" })
+    remote.productionId = "dpl_first"
+    const preview = api.addDeployment({ projectId: remote.id, uid: "dpl_late", url: "shop-late.vercel.app" })
+    checks({ health: false, browser: false })
+    await Bun.$`git init -q && git init -q ${join(directory, "elsewhere")}`.cwd(project).quiet()
+    const cli = await fakeDeployCli(`https://${preview.url}`)
+    const planted = join(project, ".git", "commondir")
+    // A command an agent started writes this while the deployment runs (core git-guard.ts).
+    await writeFile(
+      cli,
+      `${await readFile(cli, "utf8")}\necho '${join(directory, "elsewhere", ".git")}' > '${planted}'\n`,
+    )
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    const result = await publishProject({ projectPath: project, target: "vercel" }, undefined, { command: [cli] })
+    expect(result).toMatchObject({ ok: true, url: "https://shop-late.vercel.app/" })
+    expect(result.notes?.join("\n")).toContain(
+      `Vector recorded this deployment without its commit. Vector did not run git here. ${planted}`,
+    )
+    expect(listDeployments(project)[0]).toMatchObject({ providerDeploymentId: "dpl_late", git: undefined })
   })
 
   test("refuses a Vercel CLI login alone: publishing needs the account connected in Vector Cloud", async () => {

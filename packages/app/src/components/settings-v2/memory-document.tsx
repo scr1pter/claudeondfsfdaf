@@ -1,6 +1,7 @@
 import type { MemoryAnchor, MemoryDistillEstimate, MemoryRecord, VectorClient } from "@vectordevai/sdk/v2/client"
 import { For, Show, createMemo, createResource, createSignal } from "solid-js"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
+import { askEngine } from "@/features/zdr/ask"
 import {
   DISTILL,
   FORGET,
@@ -861,9 +862,9 @@ function FindMore(props: {
     const client = props.client()
     if (!client) return
     setBusy(true)
-    const result = await client.memory.distill
-      .run({ documentID: props.documentID })
-      .catch((cause: unknown) => ({ error: cause, data: undefined }))
+    const result = await askEngine(client, () => client.memory.distill.run({ documentID: props.documentID })).catch(
+      (cause: unknown) => ({ error: cause, data: undefined }),
+    )
     setBusy(false)
     setEstimate(undefined)
     if (!result.data) return props.onError(refusal(result.error).message ?? "Vector could not ask the model. Try again.")

@@ -814,12 +814,6 @@ html[data-shell="signature"] [data-vxs-composer="suggestion"] > [data-action="su
   color: var(--vxs-text);
 }
 
-/* "Workflow started" has a place of its own over the message box. While an ask waits there it takes the measured one, as
-   every other notice does (frame/toast-place.ts). */
-html[data-shell="signature"]:has([data-vxs-ask]) [data-vxs="toast-region"]:has([data-vxs-workflow-started]) {
-  bottom: var(--vxs-toast-y2, 20px);
-}
-
 /* ---------- The end of a turn that a denied step stopped ---------- */
 
 html[data-shell="signature"] [data-vxs-denied] {

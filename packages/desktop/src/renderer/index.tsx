@@ -294,6 +294,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     hosted: window.api.hosted,
     // The main process's answer says whether the alert went (remote-notify.ts); sendPhoneAlert reads it.
     phoneAlerts: window.api.phoneAlerts,
+    usageAlerts: window.api.usageAlerts,
     serverCredentials: window.api.serverCredentials,
 
     exportDebugLogs: () => window.api.exportDebugLogs(),

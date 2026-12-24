@@ -7,7 +7,6 @@ import { ConfigPermissionV1 } from "@vectordevai/core/v1/config/permission"
 import { EventV2 } from "@vectordevai/core/event"
 import { SiteRules } from "@vectordevai/core/permission/site-rules"
 import { Installation } from "@/installation"
-import { BrowserSites } from "@/server/browser-sites"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Redaction } from "@vectordevai/core/redaction"
@@ -21,7 +20,7 @@ import * as Sse from "effect/unstable/encoding/Sse"
 import { RootHttpApi } from "../api"
 import { type Principal, RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { GlobalForgetInput, GlobalUpgradeInput } from "../groups/global"
-import { configLocked } from "./config"
+import { configLocked, guestConfig } from "./config"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "@vectordevai/server/request-owner"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
@@ -181,10 +180,8 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const configGet = Effect.fn("GlobalHttpApi.configGet")(function* () {
       const global = { ...Redaction.redactConfig(yield* config.getGlobal()), locked: Config.lockedKeys() }
       // Vector Local's block is the owner's: their model servers' addresses, identities and the services they allowed.
-      // So is Vector everywhere's: this computer's project folders and limits. A guest loads the app from this route
-      // but cannot change it, so it gets the rest.
-      // Nor does it learn which sites the owner decided on in Vector's browser, those of imported sign-ins among them.
-      if (!(yield* RequestOwner.owner)) return BrowserSites.hideFromGuest(omit(global, ["local", "everywhere"]))
+      // A guest loads the app from this route but cannot change it, so it gets the rest (guestConfig).
+      if (!(yield* RequestOwner.owner)) return omit(guestConfig(global), ["local"])
       return global
     })
 
@@ -227,6 +224,10 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       yield* settle({})
       bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
       return true
+    })
+
+    const zdr = Effect.fn("GlobalHttpApi.zdr")(function* () {
+      return { enabled: ZdrState.current().enabled }
     })
 
     const dispose = Effect.fn("GlobalHttpApi.dispose")(function* () {
@@ -301,6 +302,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       .handle("configGet", configGet)
       .handle("configUpdate", configUpdate)
       .handle("configForget", configForget)
+      .handle("zdr", zdr)
       .handle("dispose", dispose)
       .handleRaw("upgrade", upgradeRaw)
   }),

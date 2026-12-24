@@ -5,6 +5,7 @@ import { statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { untrustedChildEnvironment } from "./child-environment"
+import { GitGuard } from "./git-guard"
 import { ProcessIsolation } from "./process-isolation"
 import { outsideRepository } from "./util/outside-repository"
 
@@ -67,10 +68,13 @@ export function outside(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ) {
-  return outsideRepository(platform === "win32" ? ["git.com", "git.exe"] : ["git"], cwd, env, platform)
+  return outsideRepository(platform === "win32" ? ["git.com", "git.exe"] : ["git"], cwd, env, { platform })
 }
 
-/** A git command's output, or "" when git is missing, the directory is not a repository, or the command fails. */
+/**
+ * A git command's output, or "" when git is missing or may not start there (GitGuard), the directory is not a
+ * repository, or the command fails.
+ */
 export function run(
   cwd: string,
   command: readonly string[],
@@ -78,14 +82,20 @@ export function run(
 ) {
   const git = outside(cwd, options.env)
   if (!git) return Promise.resolve("")
-  const isolated = ProcessIsolation.launch(git, args(command), { cwd })
+  const guarded = GitGuard.start(args(command), cwd, {
+    ...(options.env ?? untrustedChildEnvironment()),
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  })
+  if (guarded.refused !== undefined) return Promise.resolve("")
+  const isolated = ProcessIsolation.launch(git, guarded.args, { cwd })
   return new Promise<string>((resolve) =>
     execFile(
       isolated.file,
       isolated.args,
       {
         cwd,
-        env: { ...(options.env ?? untrustedChildEnvironment()), GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" },
+        env: guarded.env,
         timeout: options.timeout ?? 10_000,
         maxBuffer: options.maxBuffer ?? 64 * 1024 * 1024,
         windowsHide: true,

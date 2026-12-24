@@ -85,6 +85,18 @@ describe("ZdrPolicy.read", () => {
     }
     // Left out, web is off and that is no problem: it is off unless the owner turns it on.
     expect(ZdrPolicy.read({ enabled: true })).toStrictEqual({ policy: ON, problems: [] })
+    // A region is checked only on OpenRouter: elsewhere the agreement covers nothing, stays listed and says why.
+    const eu = { operator: "Operator", region: "eu", attestedAt: "2026-12-04" } as const
+    const regions = [
+      { id: "openrouter", ...eu },
+      { id: "anthropic", ...eu },
+    ]
+    expect(ZdrPolicy.read({ enabled: true, attested: regions })).toStrictEqual({
+      policy: { ...ON, attested: regions },
+      problems: [
+        'Agreement 2 ("anthropic") in "zdr.attested" names a region, which Vector can check only on OpenRouter, so it covers no request to another provider. If it covers every region you use, remove it and add it again without the region.',
+      ],
+    })
   })
 
   test("reads only the block's own keys, never inherited ones", () => {
@@ -209,6 +221,40 @@ describe("ZdrPolicy.read", () => {
       policy: ZdrPolicy.OFF,
       problems: [],
     })
+  })
+})
+
+describe("ZdrPolicy.raise", () => {
+  const own = (raw: unknown) => stated(raw)
+  const raise = (policy: ZdrPolicy.Info, raw: unknown) => ZdrPolicy.raise(policy, raw, "~/.vector/vector.json")
+
+  test("a file without a zdr block changes nothing", () => {
+    for (const policy of [ZdrPolicy.OFF, own({ enabled: true, web: true, attested: [VERTEX] })])
+      expect(raise(policy, undefined)).toStrictEqual({ policy, problems: [] })
+  })
+
+  test("it turns zero data retention on, and web off when it says so", () => {
+    expect(raise(ZdrPolicy.OFF, { enabled: true })).toStrictEqual({ policy: ON, problems: [] })
+    const open = own({ enabled: false, web: true, attested: [VERTEX] })
+    expect(raise(open, { enabled: true })).toStrictEqual({ policy: { ...open, enabled: true }, problems: [] })
+    expect(raise(open, { enabled: false, web: false })).toStrictEqual({ policy: { ...open, web: false }, problems: [] })
+    // Read fail-closed, as the user's own block is, naming the file.
+    expect(raise(ZdrPolicy.OFF, "yes")).toStrictEqual({
+      policy: ON,
+      problems: ['~/.vector/vector.json: "zdr" isn\'t an object, so zero data retention is on, with no agreements.'],
+    })
+  })
+
+  test("what would loosen it is not used, and reported without the agreement's project", () => {
+    const raised = raise(ON, { enabled: false, web: true, attested: [VERTEX] })
+    expect(raised.policy).toStrictEqual(ON)
+    expect(raised.problems).toStrictEqual([
+      '~/.vector/vector.json can only make zero data retention stricter, so Vector doesn\'t use this from its "zdr" block: turning it off, letting the agent use the web, its agreements. Set it in Settings → Zero data retention, or with vector zdr.',
+    ])
+    // What the user's own files already say is nothing to report.
+    const same = { enabled: true, web: true, attested: [VERTEX] }
+    expect(raise(own(same), same)).toStrictEqual({ policy: own(same), problems: [] })
+    expect(raise(ZdrPolicy.OFF, { enabled: false })).toStrictEqual({ policy: ZdrPolicy.OFF, problems: [] })
   })
 })
 

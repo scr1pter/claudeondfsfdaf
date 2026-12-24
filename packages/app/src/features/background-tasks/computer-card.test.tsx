@@ -480,6 +480,21 @@ describe("Hands Tasks card", () => {
     const later = mount()
     later.push(state({ phase: "paused", pause: "input" }))
     expect(later.button("Resume")!.disabled).toBe(false)
+    later.push(state())
+    later.push(state({ phase: "paused", pause: "input" }))
+    expect(later.button("Resume")!.disabled).toBe(true)
+  })
+
+  test("a pause that the desktop publishes again and again still gives Resume back after 1.5 s", () => {
+    const view = mount()
+    view.push(state())
+    for (const second of [0, 1]) {
+      view.push(state({ phase: "paused", pause: "input", queue: [] }))
+      expect(view.button("Resume")!.disabled, `${second}`).toBe(true)
+      vi.advanceTimersByTime(1_000)
+    }
+    view.push(state({ phase: "paused", pause: "input", queue: [] }))
+    expect(view.button("Resume")!.disabled).toBe(false)
   })
 
   test("a paused run that needs the mouse and keyboard check offers it in place of Resume, which it never presses", () => {

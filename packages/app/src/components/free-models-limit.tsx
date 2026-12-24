@@ -15,6 +15,7 @@ import { useSDK } from "@/context/sdk"
 import { useSettleMode } from "@/context/settle-mode"
 import { useLocal } from "@/context/local"
 import { useLanguage } from "@/context/language"
+import { askModel } from "@/features/zdr/ask"
 import { formatServerError } from "@/utils/server-errors"
 
 /**
@@ -42,8 +43,7 @@ export function FreeModelsLimit(props: {
     const messageID = props.limit.messageID
     const client = sdk().client
     if (!(await settle(sessionID))) return setState("busy", false)
-    const result = await client.session
-      .resumeFreeModels({ sessionID, messageID, modelID })
+    const result = await askModel(local.zdr, () => client.session.resumeFreeModels({ sessionID, messageID, modelID }))
       .then((result) => {
         if (result.error) throw result.error
         return true

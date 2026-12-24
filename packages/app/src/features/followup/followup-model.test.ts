@@ -9,6 +9,7 @@ import {
   lastRunEnded,
   legacyQueues,
   markFailed,
+  lastRunBefore,
   nextToSend,
   parseQueue,
   pause,
@@ -91,6 +92,22 @@ describe("follow-up model: the gate", () => {
     expect(nextToSend(queueOf("a", "b"), open)).toEqual({ send: item("a") })
   })
 
+  test("words queued for another agent before a plan was written are no go-ahead for it", () => {
+    const ok = { id: "msg_4", ended: "ok" } as const
+    const queued = item("msg_2")
+    expect(lastRunBefore(queued, ok, "msg_3")).toEqual({ id: "msg_4", ended: "plan" })
+    // No plan waits, the plan was there already, or the words are for the plan itself.
+    expect(lastRunBefore(queued, ok, undefined)).toEqual(ok)
+    expect(lastRunBefore(queued, ok, "msg_1")).toEqual(ok)
+    expect(lastRunBefore({ ...queued, agent: "plan" }, ok, "msg_3")).toEqual(ok)
+    expect(lastRunBefore(queued, { id: "msg_4", ended: "aborted" }, "msg_3").ended).toBe("aborted")
+    // Resume is the person saying it may go now.
+    const queue = { items: [queued] }
+    const gate = { ...open, lastRun: lastRunBefore(queued, ok, "msg_3") }
+    expect(nextToSend(queue, gate)).toEqual({ hold: "ended", reason: "plan" })
+    expect(nextToSend(resume(pause(queue, "plan", 1), "msg_4") ?? queue, gate)).toEqual({ send: queued })
+  })
+
   test("holds on an empty queue", () => {
     expect(nextToSend(undefined, open)).toEqual({ hold: "empty" })
     expect(nextToSend({ items: [] }, open)).toEqual({ hold: "empty" })
@@ -114,7 +131,7 @@ describe("follow-up model: the gate", () => {
     expect(nextToSend(markFailed(queueOf("a", "b"), "b"), open)).toEqual({ send: item("a") })
   })
 
-  test.each(["budget", "aborted", "error"] as const)(
+  test.each(["budget", "aborted", "error", "plan"] as const)(
     "holds and asks for a pause when the last run ended %s",
     (ended) => {
       expect(nextToSend(queueOf("a"), { ...open, lastRun: { id: "msg_run", ended } })).toEqual({

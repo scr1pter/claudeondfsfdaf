@@ -42,3 +42,9 @@ export function commitWarning(result: Exclude<CommitCheck, { status: "clean" }>)
     button: "Commit as is",
   }
 }
+
+/** What the owner is told when a commit was made and Git left some of the changes out of it. */
+export function leftOutText(files: readonly string[]) {
+  const named = files.slice(0, SHOWN).join(", ") + (files.length > SHOWN ? ` and ${files.length - SHOWN} more` : "")
+  return `The other changes are in the new commit, but Git left out ${named}. That happens when a folder has become a link, which you can commit from your own terminal with git add -A and git commit, and with changes inside another repository, which has to commit them itself.`
+}

@@ -20,6 +20,7 @@ import {
   type PlanStage,
   type WorkflowClient,
 } from "./workflow-model"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
 
 const plan = {
   title: "Review changes",
@@ -276,7 +277,11 @@ describe("the /workflow form", () => {
 })
 
 describe("owner routes", () => {
-  function client(handlers: Partial<Record<"saved" | "validate" | "start", (...args: any[]) => Promise<unknown>>>) {
+  /** `zdr`: whether zero data retention is on; undefined when the engine does not say. */
+  function client(
+    handlers: Partial<Record<"saved" | "validate" | "start", (...args: any[]) => Promise<unknown>>>,
+    zdr: { enabled?: boolean } = { enabled: false },
+  ) {
     const calls: { route: string; args: unknown[] }[] = []
     const wrap =
       (route: "saved" | "validate" | "start") =>
@@ -287,7 +292,12 @@ describe("owner routes", () => {
     return {
       calls,
       client: {
-        experimental: { workflow: { saved: wrap("saved"), validate: wrap("validate"), start: wrap("start") } },
+        global: { health: async () => ({}) },
+        zdr: { get: async () => ({ data: { ...zdr, models: [], held: [] }, response: new Response() }) },
+        experimental: {
+          capabilities: { get: async () => ({ response: new Response(null, { status: 500 }) }) },
+          workflow: { saved: wrap("saved"), validate: wrap("validate"), start: wrap("start") },
+        },
       } as unknown as WorkflowClient,
     }
   }
@@ -315,6 +325,20 @@ describe("owner routes", () => {
       sessionID: "ses_root",
       workflowStartInput: { name: "review-changes", inputs: {} },
     })
+  })
+
+  test("nothing starts while the engine does not say whether zero data retention is on", async () => {
+    const started = { data: { runID: "ses_run", title: "Review changes", plan } }
+    const unknown = client({ start: async () => started }, {})
+    expect(
+      await startRequest({ client: unknown.client, sessionID: "ses_root", name: "review-changes", inputs: {} }),
+    ).toEqual({ ok: false, kind: "other", message: ZDR_UNKNOWN })
+    expect(unknown.calls).toEqual([])
+    // On, the engine itself runs only the models it allows.
+    const on = client({ start: async () => started }, { enabled: true })
+    expect(
+      await startRequest({ client: on.client, sessionID: "ses_root", name: "review-changes", inputs: {} }),
+    ).toMatchObject({ ok: true })
   })
 
   test("busy, owner-only and invalid starts are told apart", async () => {
