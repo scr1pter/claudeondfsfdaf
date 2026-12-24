@@ -709,15 +709,17 @@ const layer = Layer.effect(
       (input: { repository: Repository; files: ReadonlyMap<RelativePath, TreeID> }) =>
         locked(
           input.repository,
-          Effect.forEach(
-            input.files,
-            ([file, tree]) =>
-              Effect.gen(function* () {
-                if (yield* entry(input.repository, tree, file)) {
-                  yield* repositoryOperation("restore", input.repository, ["checkout", tree, "--", file])
-                  return
-                }
-                yield* fs.remove(path.join(input.repository.worktree, file), { recursive: true, force: true }).pipe(
+          Effect.gen(function* () {
+            const absent = yield* Effect.filter(input.files, ([file, tree]) =>
+              entry(input.repository, tree, file).pipe(Effect.map((found) => !found)),
+            )
+            const gone = new Set(absent.map(([file]) => file))
+            // Removed before anything is written: on a disk that takes two spellings for one file, removing the one
+            // would delete what was just written under the other.
+            yield* Effect.forEach(
+              gone,
+              (file) =>
+                fs.remove(path.join(input.repository.worktree, file), { recursive: true, force: true }).pipe(
                   Effect.mapError(
                     (cause) =>
                       new OperationError({
@@ -727,10 +729,18 @@ const layer = Layer.effect(
                         cause,
                       }),
                   ),
-                )
-              }),
-            { discard: true },
-          ),
+                ),
+              { discard: true },
+            )
+            yield* Effect.forEach(
+              input.files,
+              ([file, tree]) =>
+                gone.has(file)
+                  ? Effect.void
+                  : repositoryOperation("restore", input.repository, ["checkout", tree, "--", file]),
+              { discard: true },
+            )
+          }),
         ),
     )
 
