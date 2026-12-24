@@ -309,6 +309,33 @@ test("never reads what is typed into fields, and refuses a password or card fiel
   expect(named(read.attributes, "action")).toBe("/pay")
 })
 
+test("what stands in an editor was typed, whichever of its elements is pointed at", async ({ page }) => {
+  const picker = await open(
+    page,
+    `<div id="rich" contenteditable="true"><p id="line">rich-private</p></div>
+      <div id="box" role="textbox"><p id="part">box-private</p></div>
+      <div id="otp" contenteditable="true"><p id="code">code-private</p></div>
+      <iframe id="design" src="/design"></iframe><p id="own">Own words</p>`,
+    { pages: { [`${SITE}/design`]: `<p id="note">design-private</p>` } },
+  )
+  await page.frameLocator("#design").locator("#note").waitFor()
+  await page.evaluate(() => {
+    ;(document.querySelector("#design") as HTMLIFrameElement).contentDocument!.designMode = "on"
+  })
+  for (const selector of ["#line", "#part"]) {
+    expect(await picker.at(...(await centre(page, selector)))).toMatchObject({ label: `p${selector}`, secret: false })
+    expect(JSON.stringify(await picker.read())).not.toContain("private")
+  }
+  const note = (await page.frameLocator("#design").locator("#note").boundingBox())!
+  expect((await picker.at(note.x + 5, note.y + 5))?.label).toBe("p#note")
+  expect(JSON.stringify(await picker.read())).not.toContain("private")
+  // An editor for a code is refused as a code field is, and so is what stands in it.
+  expect(await picker.at(...(await centre(page, "#code")))).toMatchObject({ label: "p#code", secret: true })
+  expect(await picker.read()).toBeUndefined()
+  await picker.at(...(await centre(page, "#own")))
+  expect((await picker.read()).text).toBe("Own words")
+})
+
 test("a picture has neither the outline nor what is typed into fields, and the page is put back as it was", async ({
   page,
 }) => {
@@ -337,6 +364,33 @@ test("a picture has neither the outline nor what is typed into fields, and the p
   expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
   expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
   expect(await page.locator("#name").evaluate((element) => getComputedStyle(element).color)).toBe("rgb(0, 0, 255)")
+})
+
+test("a picture has nothing typed in a document that is an editor, nor in text with a colour of its own", async ({
+  page,
+}) => {
+  const picker = await open(
+    page,
+    `<section id="box"><div contenteditable="true"><p class="own">MMMM</p></div><iframe id="design" src="/design"></iframe><b id="seen">Seen</b></section>`,
+    {
+      head: "#box,iframe{display:block}iframe{border:0;width:400px;height:60px}p{margin:0;color:#00f;font:900 40px sans-serif}.own{-webkit-text-fill-color:#00f}",
+      pages: { [`${SITE}/design`]: `<p id="note">MMMM</p>` },
+    },
+  )
+  await page.frameLocator("#design").locator("#note").waitFor()
+  await page.evaluate(() => {
+    ;(document.querySelector("#design") as HTMLIFrameElement).contentDocument!.designMode = "on"
+  })
+  const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 0, 0])).count).toBeGreaterThan(0)
+  expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
+  expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
 })
 
 test("a selector finds its element alone, by names people gave it before its place in the page", async ({ page }) => {

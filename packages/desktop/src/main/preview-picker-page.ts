@@ -297,12 +297,16 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
     textSecurity: styleOf(element).getPropertyValue("-webkit-text-security"),
   })
   const FIELDS = new Set(["input", "textarea", "select"])
-  const secretField = (element: Element) =>
-    (FIELDS.has(tagOf(element)) || editable(element)) && isCredentialField(describeField(element))
-  const editable = (element: Element) => {
-    const value = attribute(element, "contenteditable")
-    return (value !== null && value.toLowerCase() !== "false") || attribute(element, "role") === "textbox"
+  const secretField = (element: Element) => {
+    const field = FIELDS.has(tagOf(element)) ? element : editorOf(element)
+    return !!field && isCredentialField(describeField(field))
   }
+  // The editor an element is, or is in: what stands in one was typed, whichever of its elements holds it.
+  const editorOf = (element: Element) =>
+    call<Element | null>(element, "closest", '[contenteditable]:not([contenteditable="false" i]), [role="textbox"]')
+  // A document in design mode is an editor as a whole, and none of its elements says so.
+  const editable = (element: Element) =>
+    editorOf(element) !== null || get<string>(get<Document>(element, "ownerDocument"), "designMode") === "on"
 
   const target = (): PageTarget | undefined => {
     if (!state.current) return undefined
@@ -840,7 +844,13 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         if (tag === "input")
           return !BUTTONS.has((attribute(node, "type") ?? "text").toLowerCase()) && get<string>(node, "value") !== ""
         if (tag === "textarea") return get<string>(node, "value") !== ""
-        return tag === "select" || (editable(node) && (get<string | null>(node, "textContent") ?? "") !== "")
+        return (
+          tag === "select" ||
+          (editable(node) &&
+            (get<string | null>(node, "textContent") ?? "") !== "" &&
+            // What is in an editor hidden already takes this from it, unless it has a colour of its own.
+            styleOf(node).getPropertyValue("-webkit-text-fill-color") !== "rgba(0, 0, 0, 0)")
+        )
       }
       const touches = (node: Element) => {
         const at = boxOf(node)
