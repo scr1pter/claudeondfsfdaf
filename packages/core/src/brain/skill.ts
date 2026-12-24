@@ -1269,6 +1269,7 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
         }),
       )
       .pipe(Effect.orDie)
+    yield* BrainDatabase.scrub(db)
     return "forgotten" as const
   })
 
