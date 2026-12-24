@@ -156,6 +156,8 @@ type Probe = {
   areas(): string[]
   frames(): number
   open(): boolean
+  /** For each control of the last list: something larger lies over it, as a dialog and its shade do. */
+  behind(): boolean[]
   hidden(): { path: string; host: string; control: Key; at: { x: number; y: number } }[]
   restAt(path: string): { x: number; y: number } | null
   focusAt(path: string): boolean
@@ -1294,6 +1296,32 @@ export function pageProbe() {
     areas: () => quietAreas,
     frames: () => all().filter((item) => ["iframe", "webview"].includes(item.localName) && drawn(item)).length,
     open: () => layers().length > 0,
+    behind: () =>
+      items.map((item) => {
+        if (layerOf(item.element)) return false
+        const box = clip(item.surface)
+        const hit = deepFromPoint(box.rect.x + box.rect.width / 2, box.rect.y + box.rect.height / 2)
+        if (!hit || holds(hit, item.surface) || holds(item.surface, hit)) return false
+        // The outermost part of what was hit that is not also around the control.
+        const over = [hit, ...ancestors(hit)].filter((near) => !holds(near, item.surface)).at(-1)!
+        // In a list that scrolls, a neighbour can lie where the control is cut off.
+        const host = ancestors(item.surface).find((near) =>
+          /auto|scroll/.test(`${getComputedStyle(near).overflowX} ${getComputedStyle(near).overflowY}`),
+        )
+        if (box.cut && host && holds(host, hit)) return false
+        return [hit, ...ancestors(hit)]
+          .filter((near) => holds(over, near))
+          .some((near) => {
+            const cover = near.getBoundingClientRect()
+            return (
+              cover.width * cover.height >= 20_000 &&
+              cover.left <= box.rect.x + 1 &&
+              cover.top <= box.rect.y + 1 &&
+              cover.right >= box.rect.x + box.rect.width - 1 &&
+              cover.bottom >= box.rect.y + box.rect.height - 1
+            )
+          })
+      }),
     hidden: () => {
       const listed = new Set(collect().map((control) => control.path))
       return all().flatMap((element) => {
@@ -1517,11 +1545,13 @@ export function pageProbe() {
     },
     enter: (index) => {
       const group = groupOf(items[index]!.element)
-      const stop =
-        group &&
-        [group, ...Array.from(group.querySelectorAll("*"))].find(
-          (item) => item instanceof HTMLElement && item.tabIndex >= 0 && drawn(item),
-        )
+      const stops = group
+        ? [group, ...Array.from(group.querySelectorAll("*"))].filter(
+            (item) => item instanceof HTMLElement && item.tabIndex >= 0 && drawn(item),
+          )
+        : []
+      // One of its own kind first: a search field in the group may move the choice and keep the focus.
+      const stop = stops.find((item) => roleOf(item) === items[index]!.control.role) ?? stops[0]
       // The list may be led from outside: a search field that points at one row after another.
       const leader = group?.id
         ? all().find(
@@ -1964,7 +1994,8 @@ async function collect(page: Page, origin: { x: number; y: number }) {
 }
 
 export type Listing = {
-  controls: Listed[]
+  /** `behind`: what is open lies over it. */
+  controls: (Listed & { behind?: boolean })[]
   areas: string[]
   frames: number
   /** A menu or dialog is open. */ covered: boolean
@@ -1979,15 +2010,19 @@ async function list(stage: Stage, region: Rect): Promise<Listing> {
     const base = await collect(page, origin)
     // By place and role: some rows change their words while the pointer is on them.
     const seen = new Set(base.map((control) => `${control.path}|${control.role}`))
-    const keep = (control: Control, steps: Step[]) => {
-      if (inRegion(control, region)) out.controls.push({ ...control, steps })
+    const keep = (control: Control, steps: Step[], behind = false) => {
+      if (inRegion(control, region)) out.controls.push({ ...control, steps, behind })
     }
-    for (const control of base) keep(control, [])
+    const covers = await page.evaluate(() => window.__controls!.behind())
+    base.forEach((control, index) => keep(control, [], covers[index]))
     out.areas = await page.evaluate(() => window.__controls!.areas())
     out.frames = await page.evaluate(() => window.__controls!.frames())
     const more = async (step: Step, group: Map<string, number>, scrolling = false) => {
-      const now = (await collect(page, origin)).map((control) => ({
+      const listed = await collect(page, origin)
+      const over = await page.evaluate(() => window.__controls!.behind())
+      const now = listed.map((control, index) => ({
         control,
+        behind: over[index],
         same: `${control.role}|${control.name}`,
         id: `${control.path}|${control.role}${scrolling ? `|${control.name}` : ""}`,
       }))
@@ -1999,7 +2034,7 @@ async function list(stage: Stage, region: Rect): Promise<Listing> {
         group.set(item.same, spare - 1)
         if (spare > 0 && !scrolling) continue
         seen.add(item.id)
-        keep(item.control, [step])
+        keep(item.control, [step], item.behind)
       }
     }
     const tally = (controls: Control[]) =>
@@ -2621,6 +2656,10 @@ export async function checkControls(input: CheckInput): Promise<Report> {
     input.board ? list(input.board, input.region) : undefined,
     list(input.app, input.region),
   ])
+  // What lies behind an open dialog, menu or drawer belongs to the state without it. The board draws the same but does
+  // not say that something is open, so the app's word counts for both.
+  if (app.covered)
+    for (const side of [app, ...(board ? [board] : [])]) side.controls = side.controls.filter((item) => !item.behind)
   const notes: string[] = []
   /** What the app says beyond the drawing. */
   const better: string[] = []
@@ -2650,7 +2689,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
     notes.push(`${area} listens for clicks but holds other controls or fills the window: not used by itself.`)
   if (app.covered || board?.covered)
     notes.push(
-      "A menu or dialog is open in this state: what the rest of the window shows only under the pointer is not listed.",
+      "A menu or dialog is open in this state: what lies behind it, and what the rest of the window shows only under the pointer, is not listed.",
     )
   if (app.hidden.length && !input.names?.length)
     notes.push(
@@ -2804,7 +2843,8 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       }
       wave = first(next)
     }
-    for (const [place, count] of again) notes.push(`${count} controls were used in ${place === input.id ? "this state already" : place}: not again here.`)
+    for (const [place, count] of again)
+      notes.push(`${count} controls were used in ${place === input.id ? "this state already" : place}: not again here.`)
     if (screens.length)
       notes.push(
         `${screens.length} controls go to another address. The screens there were not followed, check them on their own boards: ${screens.join(", ")}`,

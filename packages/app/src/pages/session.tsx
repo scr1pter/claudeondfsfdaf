@@ -70,7 +70,15 @@ import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { TerminalProvider, useTerminal } from "@/context/terminal"
 import { PromptInput } from "@/components/prompt-input"
-import { type FollowupDraft, queueEnabled, showComputerRefusal } from "@/components/prompt-input/submit"
+import {
+  type FollowupDraft,
+  isCommand,
+  queueEnabled,
+  restorePastes,
+  showComputerRefusal,
+  terminalBox,
+} from "@/components/prompt-input/submit"
+import { cameInFront, inFront, promptWords } from "@/components/prompt-input/submission-state"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { useGlobal } from "@/context/global"
@@ -120,7 +128,7 @@ import { useSessionHashScroll } from "@/pages/session/use-session-hash-scroll"
 import { diffs as list } from "@/utils/diffs"
 import { Persist, persisted } from "@/utils/persist"
 import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "@/utils/workspace-file-saved"
-import { extractPromptFromParts } from "@/utils/prompt"
+import { extractPromptFromParts, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -379,7 +387,7 @@ function SessionRouteFrame(props: ParentProps<{ padded?: boolean }>) {
     <div
       data-vector-session-route
       data-vxs-session-route={signature() ? "" : undefined}
-      class="relative size-full overflow-hidden flex flex-col"
+      class="relative size-full overflow-clip flex flex-col"
     >
       {props.children}
     </div>
@@ -1662,7 +1670,14 @@ export default function Page() {
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
     openReviewPanel()
     tabs().setActive("review")
-    if (path) return focusReviewDiff(path)
+    if (path) {
+      if (store.changes === "turn" || reviewDiffs().some((diff) => diff.file === path)) return focusReviewDiff(path)
+      // Edited a moment ago: the list is read again before it is asked for the file.
+      const key = sessionKey()
+      return void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+        if (sessionKey() === key && tabs().active() === "review") focusReviewDiff(path)
+      })
+    }
     setTree({ activeDiff: undefined, pendingDiff: undefined })
   }
   // The chat card has no side panel: the window it floats in opens the file.
@@ -1969,6 +1984,12 @@ export default function Page() {
       attachmentName: language.t("common.attachment"),
     })
 
+  const back = (id: string) =>
+    takenBack(sync().data.part[id] ?? [], {
+      directory: sdk().directory,
+      attachmentName: language.t("common.attachment"),
+    })
+
   const line = (id: string) => {
     const text = draft(id)
       .map((part) => (part.type === "image" ? `[image:${part.filename}]` : part.content))
@@ -2055,13 +2076,24 @@ export default function Page() {
     const server = followupServer()
     // Refused from this window's copy first, so the composer keeps a message the queue cannot take.
     if (followups.refusal(server, draft)) return false
+    // The message's own session: a reply to a plan can be queued after another one was opened.
+    const box = prompt.capture({ dir: base64Encode(sdk().directory), id: draft.sessionID })
     void followups.enqueue(server, draft).then((refused) => {
-      if (!refused || params.id !== draft.sessionID || prompt.dirty()) return
-      // Another window filled the queue first, or the storage refused: the message goes back into the composer.
-      prompt.set(
-        draft.prompt,
-        draft.prompt.reduce((length, part) => length + ("content" in part ? part.content.length : 0), 0),
-      )
+      // A terminal command stays in the history: here it would come back as a message to the model.
+      if (!refused || draft.shell) return
+      // Another window filled the queue first, or the storage refused: the message goes back into its own session's box,
+      // whichever is open now, in front of anything written there since.
+      const text = promptWords(draft.prompt)
+      const used = box.dirty()
+      // A terminal's box would run it as a command; it stays in the history.
+      if (terminalBox(box)) return
+      // A slash command shares the box with nothing: joined, it would no longer be one.
+      if (used && [text, promptWords(box.current())].some((words) => isCommand(words, sync().data.command))) return
+      const next = used ? inFront(draft.prompt, box.current()) : draft.prompt
+      if (used) cameInFront(box, box.current(), next)
+      box.set(next, promptWords(next).length)
+      restorePastes(box, text)
+      draft.context.forEach(box.context.add)
     })
     if (!steer() && firstSteerNotice(ServerConnection.key(serverSDK().server)))
       showToast({
@@ -2109,7 +2141,7 @@ export default function Page() {
       const client = sdk().client
       const target = sync()
       const last = target.session.get(input.sessionID)?.revert
-      const value = draft(input.messageID)
+      const value = back(input.messageID)
       await runPromptRollbackMutation({
         capturePrompt: prompt.capture,
         optimistic: (prompt) => {
@@ -2141,7 +2173,7 @@ export default function Page() {
         optimistic: (promptSession) => {
           roll(sessionID, next ? { messageID: next.id } : undefined, target)
           if (next) {
-            promptSession.set(draft(next.id))
+            promptSession.set(back(next.id))
             return
           }
           promptSession.reset()

@@ -56,7 +56,12 @@ const client = {
 }
 
 const marked = (id: string, mode?: PermissionMode.Mode, by = "", parentID?: string) =>
-  ({ id, parentID, directory: DIRECTORY, metadata: mode ? { [PermissionMode.KEY]: { mode, by } } : undefined }) as unknown as Session
+  ({
+    id,
+    parentID,
+    directory: DIRECTORY,
+    metadata: mode ? { [PermissionMode.KEY]: { mode, by } } : undefined,
+  }) as unknown as Session
 const seed = (...sessions: Session[]) =>
   sessions.forEach((session) => {
     engine.sessions[session.id] = session
@@ -74,6 +79,7 @@ beforeAll(async () => {
   }))
   mock.module("@solidjs/router", () => ({ useParams: () => ({}) }))
   mock.module("./platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
   mock.module("./language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
   mock.module("@/context/server-sdk", () => ({

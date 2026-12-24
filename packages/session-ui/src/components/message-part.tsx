@@ -42,7 +42,7 @@ import { BasicTool, GenericTool } from "./basic-tool"
 import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { getDiagnostics, type Diagnostic } from "./message-part-diagnostics"
-import { vxsCopy, vxsDuration, vxsShellResult } from "../signature/copy"
+import { vxsCopy, vxsDuration, vxsErrorResult, vxsShellResult } from "../signature/copy"
 import { refusal, refusedTitle } from "../signature/refused"
 import { Orbit, ToolGlyph } from "../signature/tool-glyph"
 import { Accordion } from "@vectordevai/ui/accordion"
@@ -1666,6 +1666,8 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     partMetadata().interrupted === true &&
     props.message.role === "assistant" &&
     props.message.error?.name === "MessageAbortedError"
+  // The word on a failed call's row: colour and an icon alone tell a screen reader nothing.
+  const errorResult = (error: string) => (vxs() ? vxsErrorResult({ error, metadata: partMetadata() }) : undefined)
   const stoppedInfo = () => getToolInfo(part().tool, input(), partMetadata())
   const render = createMemo(() => ToolRegistry.render(part().tool) ?? GenericTool)
   const controlledOpen = () => (props.onToolOpenChange ? (props.toolOpen ?? props.defaultOpen) : undefined)
@@ -1723,6 +1725,8 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                       : undefined)
                   }
                   href={taskHref()}
+                  // A refused step says it in its title.
+                  result={refused() ? undefined : errorResult(error())}
                 />
               )
             }}
@@ -1755,6 +1759,14 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}
                   onOpenChange={props.onToolOpenChange ? handleToolOpenChange : undefined}
+                  subtitle={
+                    vxs()
+                      ? error()
+                          .replace(/^Error:\s*/, "")
+                          .trim()
+                      : undefined
+                  }
+                  result={errorResult(error())}
                 />
               )}
             </Show>
@@ -2618,7 +2630,7 @@ ToolRegistry.register({
       if (pending()) return typeof start === "number" ? vxsDuration(now() - start) : undefined
       const end = props.time?.end
       return vxsShellResult({
-        exit: props.metadata.exit,
+        metadata: props.metadata,
         status: props.status,
         ms: typeof start === "number" && typeof end === "number" ? end - start : undefined,
       })

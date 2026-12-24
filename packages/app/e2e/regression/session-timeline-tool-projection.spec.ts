@@ -68,7 +68,7 @@ const PNG =
 const frame = { id: "frame_1", width: 200, height: 100, hash: "0123456789abcdef" }
 
 // The two designs draw a closed card their own way, so each has its own test of it. A failed call says "Failed" in the
-// old design and what went wrong in the new one. A Hands run in the new design is one line: Vector Hands, the last
+// old design, and what went wrong and then "Failed" in the new one. A Hands run in the new design is one line: Vector Hands, the last
 // step, and what the run counts or how long it took. It does not name the app, and a stopped run does not count its
 // actions; the opened steps name the app in both.
 test.describe("the old design", () => {
@@ -115,7 +115,7 @@ test.describe("the new design", () => {
   test("renders every tool error outcome without leaking hidden tools", async ({ page }) => {
     await toolErrors(page, async (row, message) => {
       const closed = row.getByRole("button")
-      await expect(closed).toHaveAccessibleName(new RegExp(`\\S ${message}$`))
+      await expect(closed).toHaveAccessibleName(new RegExp(`\\S ${message} Failed$`))
       await expect(row.locator('[data-slot="tool-error-card-content"]').filter({ visible: true })).toHaveCount(0)
       await closed.click()
       await expect(

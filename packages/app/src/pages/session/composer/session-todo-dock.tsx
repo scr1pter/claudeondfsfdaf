@@ -70,9 +70,7 @@ export function SessionTodoDock(props: {
   })
 
   const summary = createTodoSummary(() => props.todos)
-  const label = createMemo(() =>
-    language.t("session.todo.progress", { done: summary.done(), total: summary.total() }),
-  )
+  const label = createMemo(() => language.t("session.todo.progress", { done: summary.done(), total: summary.total() }))
   const progress = createMemo(() =>
     language
       .t("session.todo.progress", { done: doneToken, total: totalToken })

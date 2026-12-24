@@ -9,6 +9,7 @@ import { useFrameContext } from "@/signature/frame/frame-context"
 import type { OverlayProps } from "@/signature/registry/overlays"
 import {
   mergeApproved,
+  readAgain,
   mergeRunApproved,
   pendingStep,
   readTarget,
@@ -82,6 +83,13 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
     if (panel?.isConnected) leave()
   }
   let panel: HTMLElement | undefined
+  // The line leaves with its button: the keyboard then stays in the dialog.
+  const retry = () =>
+    void readAgain(ctx.bridge, id).then(() =>
+      requestAnimationFrame(() => {
+        if (panel?.isConnected && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true })
+      }),
+    )
 
   return (
     <ReviewModal kind="dialog" close={leave} ref={(element) => (panel = element)}>
@@ -103,7 +111,7 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
           />
         </Show>
       </div>
-      <ReviewNoteLine id={id} />
+      <ReviewNoteLine id={id} retry={run ? undefined : retry} />
       <Show when={otherBranch() && target()}>
         <div class="vxs-rv-note" role="status">
           {goesTo()}

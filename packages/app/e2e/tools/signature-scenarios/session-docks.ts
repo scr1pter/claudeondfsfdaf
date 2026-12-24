@@ -111,7 +111,12 @@ function later(reply: Message, options: Options): Message[] {
               time: { created: minutes(20) + 500, completed: minutes(12) },
               error: {
                 name: "BudgetStopError",
-                data: { reason: "steps", message: "Step limit reached: 60 of 60 steps used for this run.", steps: 60, maxSteps: 60 },
+                data: {
+                  reason: "steps",
+                  message: "Step limit reached: 60 of 60 steps used for this run.",
+                  steps: 60,
+                  maxSteps: 60,
+                },
               },
             },
             parts: [text("msg_1011_assistant", "Three app tests fail. I’ll take them one at a time.")],
@@ -229,30 +234,27 @@ export default function scenario(options: Options = {}): Scenario {
           })
         })
       if (options.tried)
-        await page.addInitScript(
-          (input) => localStorage.setItem(input.key, input.value),
-          {
-            // features/economics/economics-repository.ts
-            key: `vector.model-economics.v1.dat:outcomes:${checksum(directory)}`,
-            value: JSON.stringify(
-              [1, 2, 3].map((index) => ({
-                id: `out_${index}`,
-                projectId: directory,
-                provider: TRIED.providerID,
-                model: TRIED.modelID,
-                variant: { kind: "named", name: "medium" },
-                category: "bug-fix",
-                createdAt: minutes(index * 60),
-                hadChecks: true,
-                checksPassed: true,
-                execution: "completed",
-                changedFiles: 2,
-                costUsd: 0.04,
-                costPriced: true,
-              })),
-            ),
-          },
-        )
+        await page.addInitScript((input) => localStorage.setItem(input.key, input.value), {
+          // features/economics/economics-repository.ts
+          key: `vector.model-economics.v1.dat:outcomes:${checksum(directory)}`,
+          value: JSON.stringify(
+            [1, 2, 3].map((index) => ({
+              id: `out_${index}`,
+              projectId: directory,
+              provider: TRIED.providerID,
+              model: TRIED.modelID,
+              variant: { kind: "named", name: "medium" },
+              category: "bug-fix",
+              createdAt: minutes(index * 60),
+              hadChecks: true,
+              checksPassed: true,
+              execution: "completed",
+              changedFiles: 2,
+              costUsd: 0.04,
+              costPriced: true,
+            })),
+          ),
+        })
       if (!options.queue) return
       // The queue is kept per server address (features/followup/followup-store.ts), which only the page knows.
       const server = `http://127.0.0.1:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
@@ -260,7 +262,10 @@ export default function scenario(options: Options = {}): Scenario {
         (input) => {
           if (localStorage.getItem("vector.followup.dat:index")) return
           const key = `queue:${encodeURIComponent(input.server)}:${encodeURIComponent(input.session)}`
-          localStorage.setItem("vector.followup.dat:index", JSON.stringify({ [input.server]: { [input.session]: input.queue.items.length } }))
+          localStorage.setItem(
+            "vector.followup.dat:index",
+            JSON.stringify({ [input.server]: { [input.session]: input.queue.items.length } }),
+          )
           localStorage.setItem(`vector.followup.dat:${key}`, JSON.stringify(input.queue))
         },
         {

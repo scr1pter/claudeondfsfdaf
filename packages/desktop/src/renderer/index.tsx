@@ -468,7 +468,7 @@ function DesktopRoot(props: { windowState: DesktopWindowState }) {
 
   function Inner() {
     const cmd = useCommand()
-    menuTrigger = (id) => cmd.trigger(id)
+    menuTrigger = (id) => cmd.menu(id)
 
     const theme = useTheme()
 

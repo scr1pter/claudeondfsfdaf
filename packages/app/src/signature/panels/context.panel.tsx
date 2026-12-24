@@ -8,7 +8,16 @@ export default definePanel({
   id: "context",
   label: "vxs.panels.context",
   glyph: () => (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      aria-hidden="true"
+    >
       <circle cx="7" cy="7" r="5.5" opacity="0.4" />
       <path d="M7 1.5a5.5 5.5 0 0 1 4.6 2.5" />
     </svg>

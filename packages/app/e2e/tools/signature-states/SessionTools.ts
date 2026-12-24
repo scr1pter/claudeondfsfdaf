@@ -1,8 +1,12 @@
 // SessionTools board states (docs/vector/design/signature/canvas/SessionTools.dc.html): the session views no other
 // board draws. The app is shot at the board's window size, 1520 x 900, with the Signature flag on.
 //
-// U34B: view=editor (the board's default) and view=terminal. U34A: view=context, view=notfound
-// and view=child. U34C the docks, U35 the overlays:
+// Accepted, not faults, in the button check: the board's status chip opens the server configurations, in the app only
+// with Settings > "Server status" on, which is off by default (standing decision). And the board's Search opens with
+// "evidenceState" typed in, the app's with an empty field: with the same word typed both list the same lines.
+//
+// U34B: view=editor (the board's default) and view=terminal. U34A: view=context, view=notfound and view=child. U34C
+// the docks, U35 the overlays:
 // each adds its own values to `tweaks` and its own data to signature-scenarios/session-tools.ts or a file that wraps it.
 // The docks bring their own data (session-docks.ts), as does U34A (session-context.ts).
 
@@ -80,7 +84,6 @@ const context: StatePatch = {
     { do: "hover", selector: "[data-vxs-header]" },
   ],
 }
-
 const row = (path: string) => `[data-vxs-code-editor] [role="treeitem"][title="${path}"]`
 const COMPONENTS = "packages/app/src/components"
 const FEATURE = "packages/app/src/features/pull-requests"

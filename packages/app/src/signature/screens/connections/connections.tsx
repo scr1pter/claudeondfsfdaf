@@ -59,7 +59,10 @@ const SEGMENTS = ["all", ...PLACES] as const
 
 export default function ConnectionsScreen(props: PlaceProps) {
   const ctx = useFrameContext()
-  const directory = createMemo(() => ctx.bridge.repository() ?? ctx.bridge.lastRepository())
+  // The recent one stands in only when no task is open: what is switched here is never switched in another repository.
+  const directory = createMemo(
+    () => ctx.bridge.repository() ?? (ctx.bridge.taskOpen() ? undefined : ctx.bridge.lastRepository()),
+  )
   return (
     <Show when={directory()} keyed fallback={<Screen rest={props.rest} />}>
       {(path) => (
