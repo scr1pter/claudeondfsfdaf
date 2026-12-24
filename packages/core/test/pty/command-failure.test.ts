@@ -147,6 +147,47 @@ describe("the output of a failed command", () => {
     expect(output(printed.join("\r\n")).output.split("\n")).toEqual(printed)
   })
 
+  test("masks the whole of a secret, however the shell's quotes write it", () => {
+    const written = [
+      String.raw`FOO_TOKEN=$'Zq81Hunter9' deploy`,
+      String.raw`FOO_TOKEN='it'\''s Zq81Hunter9' deploy`,
+      String.raw`FOO_TOKEN="a\"Zq81Hunter9" deploy`,
+      'FOO_TOKEN="first line\nZq81Hunter9" deploy',
+      "deploy --password '$Zq81Hunter9'",
+      'deploy --password "$PREFIX"Zq81Hunter9',
+      String.raw`deploy --password "a\"Zq81Hunter9"`,
+      "curl -u 'me:two Zq81Hunter9' https://example.com",
+      `curl -u "me":"Zq81Hunter9" https://example.com`,
+      "curl -u me:'Zq81Hunter9' https://example.com",
+      String.raw`curl -H Authorization:\ Bearer\ Zq81Hunter9 https://example.com`,
+    ]
+    expect(written.filter((text) => command(text, "", true).includes("Zq81Hunter9"))).toEqual([])
+    // What stands for a value stays: the shell fills it in, or a person has to.
+    const same = [
+      'deploy --token "$DEPLOY_TOKEN" --env prod',
+      "sh -c 'deploy --token $DEPLOY_TOKEN'",
+      "deploy --token $(cat token.txt) --env prod",
+      "deploy --token <token>",
+    ]
+    expect(same.map((text) => command(text, "", true))).toEqual(same)
+  })
+
+  test("masking takes time in proportion to the text, however its parts repeat", () => {
+    const units = [
+      ...["a", "A_", "a-", "token", "-u", "u", "'", '"', "\\", '\\"', "$(", "$'", "https://", "?key=", "&sig=1"],
+      ...["A_KEY=", "x_token='", "echo a|", "login a password ", "| password ", "set a_token ", "a/", "Aa1/", "<token"],
+      ...["'--token', ", "FOO_KEY  ", "password:", "\\\n", "-----END PRIVATE KEY-----\n"],
+    ]
+    for (const unit of units) {
+      for (const before of ["", "curl -"]) {
+        const text = before + unit.repeat(Math.ceil(50_000 / unit.length))
+        const started = performance.now()
+        command(text, "", true)
+        expect(performance.now() - started, JSON.stringify([before, unit])).toBeLessThan(1_000)
+      }
+    }
+  })
+
   test("masks the headers curl -v prints", () => {
     const printed = output(
       [

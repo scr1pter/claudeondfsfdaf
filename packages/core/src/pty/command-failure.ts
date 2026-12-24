@@ -69,7 +69,7 @@ export function command(input: { command: string; sure: boolean; prompt: string;
   const text = input.command.trim()
   if (!text) return ""
   if (!input.sure && !typed(text, VisibleText.lines(input.prompt, input.size))) return ""
-  return masked(BrainScan.stripHidden(text), input.env)
+  return masked(BrainScan.stripHidden(text), input.env, true)
 }
 
 function typed(command: string, screen: string[]) {
@@ -126,8 +126,8 @@ function tail(raw: string) {
 // Reads the text as command output, which names keys and tokens far more often than it gives them: values that their
 // shape, their name or the terminal's own environment give away, and long mixed runs, which are as likely a key as a
 // checksum and are no use to a reader either way.
-function masked(text: string, env: Env) {
-  const named = BrainScan.named(passed(text), env, { code: true }).text
+function masked(text: string, env: Env, typed = false) {
+  const named = BrainScan.named(passed(text, typed), env, { code: true }).text
   return BrainScan.secrets(named, {}, { code: true })
     .map((item) => item.value)
     .filter((value) => value.length >= 32)
@@ -137,14 +137,33 @@ function masked(text: string, env: Env) {
 
 // Secrets as a command line or an HTTP client's log gives them, which memories and code seldom do. Of each pattern, the
 // first group is what comes before the secret and the second is the secret. An option that only some programs take a
-// secret with is read on their lines alone (`of`), a line that a backslash carries on being one with the next.
-const VALUE = String.raw`("[^"\n]*"|'[^'\n]*'|[^\s"']+)`
-const OPTION = String.raw`--?[\w-]*(?:password|passwd|passphrase|pass|pwd|secret|token|(?:api|access|secret|private)-?key)`
+// secret with is read on their lines alone (`of`), a line that a backslash or an open quote carries on being one with
+// the next.
+
+// A word as a shell reads it: quoted and bare pieces with nothing between them, and a command whose output it is. A
+// quote that nothing closes is a piece of its own, so a command that was cut inside one is still read.
+const piece = (bare: string) =>
+  String.raw`"(?:\\[\s\S]|[^"\\])*"|\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|\\[\s\S]|${bare}|["']`
+const VALUE = `((?:${piece(String.raw`[^\s"'\\]`)})+)`
+// A value given to a name ends where a shell, an address or a list would end it.
+const ASSIGNED = `((?:${piece(String.raw`[^\s"'\\;&|,]`)})+)`
+
+const NAME = String.raw`(?:pass(?:word|wd|phrase|code)|pwd|secret|token|(?:api|access|secret|private)[_-]?key)`
+const OPTION = String.raw`--?[\w-]{0,64}?(?:${NAME}|(?<!by|com)pass)`
 const CURL = /\bcurl\b/
-const PASSED: readonly { readonly of?: RegExp; readonly secret: RegExp }[] = [
+type Rule = { readonly of?: RegExp; readonly secret: RegExp }
+
+// `-u name:secret`, quoted whole, in parts or not at all.
+const account = (option: string): readonly RegExp[] => [
+  new RegExp(String.raw`(\s${option}(?:\s+|=)?"[^\s:"]+:)((?:\\[\s\S]|[^"\\])+)`, "g"),
+  new RegExp(String.raw`(\s${option}(?:\s+|=)?'[^\s:']+:)([^']+)`, "g"),
+  new RegExp(String.raw`(\s${option}(?:\s+|=)?(?:"[^\s:"]+"|'[^\s:']+'|[^\s:"']+):)${VALUE}`, "g"),
+]
+
+const PASSED: readonly Rule[] = [
+  { secret: new RegExp(String.raw`((?<![\w.$-])[\w.-]{0,128}?${NAME}=)${ASSIGNED}`, "gi") },
   { secret: new RegExp(String.raw`((?:^|\s)${OPTION}(?:\s|\\\n)+)(?!-)${VALUE}`, "gi") },
-  // `curl -u name:secret`, and the same for its proxy.
-  { of: CURL, secret: /(\s(?:-[A-Za-z]*u|--user|-U|--proxy-user)(?:\s+|=)?["']?[^\s:"']+:)([^\s"']+)/g },
+  ...account(String.raw`(?:-[A-Za-z]{0,16}?u|--user|-U|--proxy-user)`).map((secret) => ({ of: CURL, secret })),
   { of: CURL, secret: new RegExp(String.raw`(\s(?:-b|--cookie)(?:\s+|=)?)(?=["']?[^\s"'=]+=)${VALUE}`, "g") },
   // `mysql -psecret`: after a space, the next word is the database.
   { of: /\b(?:mysql|mariadb)/, secret: new RegExp(String.raw`(\s-p)(?!\d+:\d+)${VALUE}`, "g") },
@@ -155,26 +174,35 @@ const PASSED: readonly { readonly of?: RegExp; readonly secret: RegExp }[] = [
   },
   { of: /\bredis-cli\b/, secret: new RegExp(String.raw`(\s-a\s+)${VALUE}`, "g") },
   // Headers, in a command or in what `curl -v` prints: a token of any length, and every cookie of the line.
-  { secret: /(\bauthorization["']?:\s*["']?(?:basic|bearer|digest|token|apikey)\s+)([^\s"']+)/gi },
+  { secret: /(\bauthorization["']?:(?:\s|\\ )*["']?(?:basic|bearer|digest|token|apikey)(?:\s|\\ )+)([^\s"']+)/gi },
   { secret: /(\bauthorization["']?:\s*["']?)([^\s"']*\d[^\s"']*)/gi },
   { secret: /(\bcookie["']?:\s*["']?)([^\s"'=;:]+=[^"'\n]*)/gi },
 ]
-// What follows an option where nobody gave it a value: a variable, a slot to fill in, or the words of an error or a
-// usage text ("--token requires a value", "--password string").
-const NOT_GIVEN =
-  /^["']?(?:[$<%[{]|(?:a|an|and|are|argument|cannot|expects|file|flag|for|from|has|in|is|must|needs|not|on|option|or|path|requires|should|string|text|the|to|value|was|with)\W*$)/i
 
-function passed(text: string) {
-  return text
-    .split(/(?<!\\)\n/)
-    .map((line) =>
-      PASSED.filter((item) => !item.of || item.of.test(line)).reduce(
-        (out, item) =>
-          out.replace(item.secret, (match, before: string, secret: string) =>
-            NOT_GIVEN.test(secret) ? match : `${before}${REDACTED}`,
-          ),
-        line,
-      ),
-    )
-    .join("\n")
+// What stands where nobody gave a value: a variable or a command (in single quotes the shell reads neither, so there
+// only a name in capitals is one), a slot to fill in, or the words of an error or a usage text ("--token requires a
+// value", "--password string").
+const FILLED_IN = String.raw`(?:\$\{[^{}]*\}|\$\((?:[^()]|\([^()]*\))*\)|\$\w+|[:/.,@-])+`
+const NOT_GIVEN = [
+  new RegExp(String.raw`^(?:"${FILLED_IN}"|${FILLED_IN})[^\w"']*$`),
+  /^'?\$\{?[A-Z_][A-Z0-9_]*\}?'?\W*$/,
+  /^["']?(?:<[^<>]*>|\[[^[\]]*\]|\{+[^{}]*\}+|%\w+%|%[a-z])["']?\W*$/,
+  /^(?:[<[{][\w.-]*|["']*)$/,
+  /^["']?(?:a|an|and|are|argument|cannot|expects|file|flag|for|from|has|in|is|must|needs|not|on|option|or|path|requires|should|string|text|the|to|value|was|with)\W*$/i,
+]
+
+// The lines of a command, which go on inside a quote, and of what it printed.
+const COMMAND_LINES = /(?:\\[\s\S]|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|[^\n])+/g
+const OUTPUT_LINES = /(?:\\\n|[^\n])+/g
+
+function passed(text: string, typed: boolean) {
+  return text.replace(typed ? COMMAND_LINES : OUTPUT_LINES, (line) =>
+    PASSED.filter((item) => !item.of || item.of.test(line)).reduce(
+      (out, item) =>
+        out.replace(item.secret, (match, before: string, secret: string) =>
+          NOT_GIVEN.some((pattern) => pattern.test(secret)) ? match : `${before}${REDACTED}`,
+        ),
+      line,
+    ),
+  )
 }
