@@ -15,7 +15,10 @@ import { errorMessage } from "../util/error"
 import { GlobalBus } from "@/bus/global"
 import { Git } from "@/git"
 import { gitEnvironment, refusal } from "@vectordevai/core/git"
-import { Effect, Fiber, Layer, Path, Schema, Scope, Context, Option } from "effect"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { WorkTree } from "@vectordevai/core/util/work-tree"
+import { Effect, Fiber, Layer, Path, Schema, Scope, Context, Option, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { AppProcess } from "@vectordevai/core/process"
@@ -274,7 +277,7 @@ const layer: Layer.Layer<
         Effect.succeed({
           code: 1,
           text: "",
-          stderr: e instanceof Error ? e.message : String(e),
+          stderr: GitGuard.reason(e) ?? (e instanceof Error ? e.message : String(e)),
         } satisfies GitResult),
       ),
     )
@@ -1240,6 +1243,112 @@ const layer: Layer.Layer<
       return yield* git(["clean", "-ffdx"], { cwd: root })
     })
 
+    // With Vector Local on, no git runs with a submodule's own settings, which a command may have written (core
+    // git-guard.ts), so `git submodule` does not run: each submodule that is checked out is set to its commit without
+    // them. One that is not checked out stays so, because only `git submodule` can fetch it.
+    const resetSubmodules = Effect.fnUntraced(function* (worktreePath: string) {
+      if (Egress.policy().enabled) return yield* resetCheckedOut(worktreePath, WorkTree.gitFolder(worktreePath))
+
+      yield* gitExpect(
+        ["submodule", "update", "--init", "--recursive", "--force"],
+        { cwd: worktreePath },
+        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to update submodules" }),
+      )
+
+      yield* gitExpect(
+        ["submodule", "foreach", "--recursive", "git", "reset", "--hard"],
+        { cwd: worktreePath },
+        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to reset submodules" }),
+      )
+
+      yield* gitExpect(
+        ["submodule", "foreach", "--recursive", "git", "clean", "-fdx"],
+        { cwd: worktreePath },
+        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to clean submodules" }),
+      )
+    })
+
+    // The filter the files of a submodule's `commit` name that no config but its own defines, such as git-crypt's. `env`
+    // is the one git works in without that config. The attributes are the committed ones, read through an index of their
+    // own: what a command wrote beside them counts for nothing.
+    const ownFilter = Effect.fnUntraced(function* (input: {
+      top: string
+      gitFolder: string
+      commit: string
+      env: Record<string, string>
+    }) {
+      const at = { cwd: input.top, env: input.env }
+      const fields = (result: Git.Result) => result.text().split("\0").filter(Boolean)
+      const defined = (scope: string[]) =>
+        gitSvc
+          .run(["config", ...scope, "-z", "--name-only", "--get-regexp", "^filter\\."], at)
+          .pipe(Effect.map((result) => fields(result).map((key) => key.slice("filter.".length, key.lastIndexOf(".")))))
+      const shared = WorkTree.sharedFolder(input.gitFolder) ?? input.gitFolder
+      const own = yield* defined(["--file", pathSvc.join(shared, "config"), "--includes"])
+      if (own.length === 0) return undefined
+      const known = yield* defined([])
+      const index = {
+        ...at,
+        env: { ...input.env, GIT_INDEX_FILE: pathSvc.join(input.env.GIT_COMMON_DIR!, "committed") },
+      }
+      // Without the commit the checkout fails, and says so.
+      if ((yield* gitSvc.run(["read-tree", input.commit], index)).exitCode !== 0) return undefined
+      const files = yield* gitSvc.run(["ls-files", "-z"], index)
+      const named = yield* gitSvc.run(["check-attr", "--cached", "-z", "--stdin", "filter"], {
+        ...index,
+        stdin: Stream.make(files.stdout),
+      })
+      const used = new Set(fields(named).filter((_, field) => field % 3 === 2))
+      return own.find((name) => used.has(name) && !known.includes(name))
+    })
+
+    const resetCheckedOut: (
+      top: string,
+      owner: string | undefined,
+      env?: Record<string, string>,
+    ) => Effect.Effect<void, ResetFailedError> = Effect.fnUntraced(function* (top, owner, env) {
+      const listed = yield* git(["ls-files", "--stage", "-z"], { cwd: top, env })
+      if (listed.code !== 0)
+        return yield* new ResetFailedError({ message: listed.stderr || "Failed to read the submodules" })
+      for (const { file, commit } of GitGuard.submodules(listed.text)) {
+        const nested = pathSvc.join(top, file)
+        if (!(yield* fs.exists(pathSvc.join(nested, ".git")).pipe(Effect.orDie))) {
+          yield* Effect.logWarning("worktree reset left a submodule that is not checked out", { directory: nested })
+          continue
+        }
+        const gitFolder = WorkTree.gitFolder(nested)
+        // git keeps a submodule's Git folder inside its owner's, and its `.git` file names it there.
+        if (!gitFolder || !owner || !WorkTree.within(gitFolder, pathSvc.join(owner, "modules")))
+          return yield* new ResetFailedError({
+            message: `Vector did not reset the submodules. ${nested} is a repository of its own, so its settings may be a command's. Move it out of the worktree, then reset again.`,
+          })
+        yield* Git.withoutSettings({ top: nested, gitFolder }, (env) =>
+          Effect.gen(function* () {
+            const filter = yield* ownFilter({ top: nested, gitFolder, commit, env })
+            if (filter)
+              return yield* new ResetFailedError({
+                message: `Vector did not reset the submodule ${nested}. Its files go through the filter ${filter}, which only that submodule's own settings define, and while Vector Local is on Vector runs no Git with those: it would write the files as Git stores them. Run git submodule update --init --recursive --force in ${top} from your own terminal, or turn Vector Local off and reset again.`,
+              })
+            for (const args of [
+              ["checkout", "--force", "--detach", commit],
+              ["clean", "-ffdx"],
+            ]) {
+              const done = yield* git(args, { cwd: nested, env })
+              if (done.code !== 0)
+                return yield* new ResetFailedError({
+                  message: `Vector could not reset the submodule ${nested}: ${done.stderr.trim()}\nWhile Vector Local is on, it fetches nothing for a submodule. If the commit is missing, run git submodule update --init --recursive in ${top} from your own terminal, then reset again.`,
+                })
+            }
+            yield* resetCheckedOut(nested, gitFolder, env)
+          }),
+        ).pipe(
+          Effect.mapError((error) =>
+            error instanceof ResetFailedError ? error : new ResetFailedError({ message: error.message }),
+          ),
+        )
+      }
+    })
+
     const reset = Effect.fn("Worktree.reset")(function* (input: ResetInput) {
       const ctx = yield* InstanceState.context
       if (ctx.project.vcs !== "git") {
@@ -1298,23 +1407,7 @@ const layer: Layer.Layer<
         })
       }
 
-      yield* gitExpect(
-        ["submodule", "update", "--init", "--recursive", "--force"],
-        { cwd: worktreePath },
-        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to update submodules" }),
-      )
-
-      yield* gitExpect(
-        ["submodule", "foreach", "--recursive", "git", "reset", "--hard"],
-        { cwd: worktreePath },
-        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to reset submodules" }),
-      )
-
-      yield* gitExpect(
-        ["submodule", "foreach", "--recursive", "git", "clean", "-fdx"],
-        { cwd: worktreePath },
-        (r) => new ResetFailedError({ message: r.stderr || r.text || "Failed to clean submodules" }),
-      )
+      yield* resetSubmodules(worktreePath)
 
       const status = yield* git(["-c", "core.fsmonitor=false", "status", "--porcelain=v1"], { cwd: worktreePath })
       if (status.code !== 0) {

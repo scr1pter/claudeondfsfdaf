@@ -203,11 +203,52 @@ export const SHARE =
   "This conversation is under zero data retention, so it can't be shared. Sharing stores it on Vector's servers."
 
 /**
- * Why a remote MCP server is not started, or signed in to, while zero data retention is on and the agent may not use
- * the web: the server would see every tool call the agent makes to it, and it is not a model provider.
+ * Why a remote MCP server is not started, signed in to or called while zero data retention is on, or in a conversation
+ * that started under it, and the agent may not use the web: the server would see every tool call the agent makes to it,
+ * and it is not a model provider.
  */
-export function remoteMcp(name: string) {
-  return `Remote MCP server ${oneLine(name) ?? "this server"} is off: zero data retention is on and web access is off. Turn on “Let the agent use the web” in ${SETTINGS}.`
+export function remoteMcp(name: string, hold: "on" | "started" = "on") {
+  const held =
+    hold === "on"
+      ? "is off: zero data retention is on"
+      : "is off in this conversation: it started under zero data retention"
+  return `Remote MCP server ${oneLine(name) ?? "this server"} ${held} and web access is off. Turn on “Let the agent use the web” in ${SETTINGS}.`
+}
+
+/**
+ * Why zero data retention keeps a person's words from a service that is no model route, so no agreement covers it: it is
+ * on, the conversation started under it, or nothing has said yet that it is off. Whoever cannot tell holds.
+ */
+export type Hold = "on" | "started" | "unknown"
+
+const OUTSIDE = {
+  "cloud-computer": {
+    name: "Running on your cloud computer",
+    sends: "it sends your prompt to vectordev.ai",
+    instead: "",
+  },
+  "help-assistant": {
+    name: "The help assistant",
+    sends: "it sends your question to vectordev.ai",
+    instead: " The Vector docs answer most questions without it.",
+  },
+  "bug-report": { name: "Sending a bug report", sends: "it sends what you write to vectordev.ai", instead: "" },
+  // The browser version only: the desktop app writes speech out on this computer.
+  dictation: {
+    name: "Dictation",
+    sends: "your browser may send what you say to its maker's speech service",
+    instead: " The desktop app writes it out on your computer.",
+  },
+}
+
+/** What is off, why, and what to use instead, for a service zero data retention holds. */
+export function outside(service: keyof typeof OUTSIDE, hold: Hold) {
+  const item = OUTSIDE[service]
+  if (hold === "started")
+    return `${item.name} is off in this conversation, because it started under zero data retention and ${item.sends}.${item.instead}`
+  if (hold === "unknown")
+    return `Vector can't tell whether zero data retention is on. ${item.name} stays off until it can, because ${item.sends}.${item.instead}`
+  return `${item.name} is off while zero data retention is on, because ${item.sends}.${item.instead}`
 }
 
 /** A word or two for a model picker row or a provider row, such as "Free model" or "Needs your agreement". */

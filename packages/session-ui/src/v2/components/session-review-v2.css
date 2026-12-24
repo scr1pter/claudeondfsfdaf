@@ -890,6 +890,8 @@
 [data-slot="session-review-v2-empty-changes-description"] {
   flex: none;
   max-width: 282px;
+  overflow-wrap: anywhere;
+  user-select: text;
   font-size: 13px;
   font-weight: 440;
   line-height: 20px;

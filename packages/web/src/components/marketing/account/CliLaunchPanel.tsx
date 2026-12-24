@@ -33,7 +33,7 @@ export function CliLaunchPanel(props: { accessToken: string; previewToken?: stri
       .catch((cause) => setError(cause instanceof Error ? cause.message : "Vector could not prepare the CLI sign-in."))
   }, [props.accessToken, props.previewToken, minted])
 
-  const signOutEverywhere = () => {
+  const signOutTerminals = () => {
     setSignOut("working")
     setSignOutError("")
     void signOutAllTerminals(fetch, props.accessToken).then(
@@ -123,12 +123,13 @@ export function CliLaunchPanel(props: { accessToken: string; previewToken?: stri
         as a <code>VECTOR_CLI_TOKEN</code> secret on GitHub, which then stops working in your workflows. Each one has to
         sign in again. <code>vector logout</code> signs out the terminal you run it in. From the next CLI release it
         also stops its token, so a copy of that token saved as a <code>VECTOR_CLI_TOKEN</code> secret stops working too.
+        The Vector phone app and this website stay signed in.
       </p>
       <div className="acct-actions">
         {signOut === "confirm" ? (
           <>
-            <button type="button" className="acct-button" onClick={signOutEverywhere}>
-              Sign out everywhere
+            <button type="button" className="acct-button" onClick={signOutTerminals}>
+              Sign out terminals and apps
             </button>
             <button type="button" className="acct-button acct-button-secondary" onClick={() => setSignOut("")}>
               Cancel
@@ -147,7 +148,8 @@ export function CliLaunchPanel(props: { accessToken: string; previewToken?: stri
       </div>
       {signOut === "done" && (
         <p className="acct-fine" role="status">
-          Every terminal and app is signed out. The sign-in command above is new.
+          Every CLI token made before now is stopped. Terminals and the desktop app have to sign in again; the phone app
+          and this website stay signed in. The sign-in command above is new.
         </p>
       )}
       {signOutError && (

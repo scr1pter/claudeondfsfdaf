@@ -156,6 +156,8 @@ export interface Interface {
   /** Resolves approved project executable content to its private captured copy. */
   readonly executablePath?: (entry: Entry, input: string) => string
   readonly trust?: () => Effect.Effect<WorkspaceTrust.Status>
+  /** Whether this location runs the workspace's settings under an approval that was withdrawn since it loaded them. */
+  readonly revoked?: () => Effect.Effect<boolean>
   readonly approve?: () => Effect.Effect<void>
 }
 
@@ -372,6 +374,10 @@ const layer = Layer.effect(
       executablePath,
       trust: Effect.fn("Config.trust")(function* () {
         return yield* Effect.promise(() => WorkspaceTrust.status(global.state, trustSnapshot))
+      }),
+      revoked: Effect.fn("Config.revoked")(function* () {
+        if (trustedSnapshot === undefined) return false
+        return !(yield* Effect.promise(() => WorkspaceTrust.hasApproval(global.state, trustSnapshot)))
       }),
       approve: Effect.fn("Config.approve")(function* () {
         yield* Effect.promise(() => WorkspaceTrust.approve(global.state, trustSnapshot))

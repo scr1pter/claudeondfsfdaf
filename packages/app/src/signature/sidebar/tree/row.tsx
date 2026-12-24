@@ -113,6 +113,7 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
               title={props.row.title}
               directory={directory()}
               href={props.row.href}
+              strip={props.strip}
               anchor={button}
               open={open()}
               onOpenChange={menu}

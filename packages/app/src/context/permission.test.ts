@@ -106,7 +106,8 @@ beforeAll(async () => {
       child: () => [{ session: [], config: {} }],
       globalConfig: config,
       capabilities: () => engine.capabilities ?? { permissionMode: false },
-      capabilitiesState: () => (engine.read ? "read" : "unread"),
+      capabilitiesState: () => (engine.read ? "answered" : "reading"),
+      capabilitiesUnreached: () => false,
       rereadCapabilities: async () => ({ data: engine.capabilities }),
       session: {
         data: { permission: held, session_status: status },

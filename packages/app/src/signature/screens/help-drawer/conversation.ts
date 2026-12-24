@@ -1,11 +1,11 @@
 // The conversation with the help assistant. It outlives the drawer, as today's panel keeps it: closing the drawer while
 // an answer is on its way loses nothing.
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { batch } from "solid-js"
 import { createStore } from "solid-js/store"
-import { FLAGS, parseCapabilities } from "@/features/background-tasks/engine-capabilities"
-import { askAssistant, ZDR_REFUSAL, type HelpTurn } from "@/features/help/help-assistant"
-import { zdrChange } from "@/features/zdr/use-zdr"
+import { askAssistant, type HelpTurn } from "@/features/help/help-assistant"
+import { readPolicy, type ZdrPolicy } from "@/features/zdr/zdr-hold"
 
 const [conversation, setConversation] = createStore({
   turns: [] as HelpTurn[],
@@ -46,46 +46,55 @@ export async function askHelp(input: {
   // The box is empty now, and what is typed and erased meanwhile forgets whose session this was written beside.
   const written = [...beside]
   setConversation({ turns, draft: typed ? "" : conversation.draft, busy: true, error: undefined })
-  const held = await input.hold(typed)
-  if (held && typed) written.forEach((engine) => beside.add(engine))
   // A question that was never sent leaves the conversation, or the next one would take it along. It goes back to the
   // box, before whatever was typed since.
-  if (held)
-    return setConversation({
+  const keep = (why: string) => {
+    if (typed) written.forEach((engine) => beside.add(engine))
+    setConversation({
       turns: before,
       draft: typed ? [question, conversation.draft].filter(Boolean).join("\n") : conversation.draft || question,
       busy: false,
-      error: held,
+      error: why,
     })
-  const result = await askAssistant(turns, input.context, undefined).catch(
-    (): { reply?: string; error?: string } => ({}),
-  )
+  }
+  const held = await input.hold(typed)
+  if (held) return keep(held)
+  // Every engine it concerns was asked just now. The desktop app's main process asks its own once more.
+  const result: Partial<Awaited<ReturnType<typeof askAssistant>>> = await askAssistant(
+    turns,
+    input.context,
+    async () => undefined,
+  ).catch(() => ({}))
+  if (result.held) return keep(result.error ?? input.noAnswer)
   batch(() => {
     setConversation("busy", false)
-    if (!result.reply) return setConversation("error", result.error ?? input.noAnswer)
+    // The desktop's words for an outage end in an email address, which this design shows nowhere.
+    if (!result.reply)
+      return setConversation("error", result.error?.replace(/ Email \S+@\S+ [^.]*\.$/, "") ?? input.noAnswer)
     setConversation("turns", (items) => [...items, { role: "assistant" as const, content: result.reply! }])
   })
 }
 
 /**
  * Holds a question while zero data retention is on, or while an engine does not say (`unread`), which counts as on: the
- * assistant is a model no agreement covers. `engines` are those of servers.ts. Each is read at the moment of every
+ * assistant is a model no agreement covers. `engines` are those of zdr/on-screen.ts. Each is read at the moment of every
  * question, and all again when another one came on screen meanwhile. `elsewhere` is said when only the servers that the
  * question was written beside hold it.
  */
 export const retentionHold = (engines: () => Engine[], words: { unread: string; elsewhere: string }) => {
   const hold = async (typed: boolean): Promise<string | undefined> => {
     const shown = engines()
-    const answers = new Map(
+    const answers = new Map<Engine, ZdrPolicy>(
       await Promise.all(
         [...new Set([...shown, ...(typed ? beside : [])])].map(
-          async (engine) => [engine, engine ? await engineHold(engine, words.unread) : words.unread] as const,
+          async (engine) => [engine, await readPolicy(engine)] as const,
         ),
       ),
     )
-    const held = shown.map((engine) => answers.get(engine)).filter((answer) => answer !== undefined)
-    if (held.length > 0) return held.includes(ZDR_REFUSAL) ? ZDR_REFUSAL : words.unread
-    if ([...answers.values()].some(Boolean)) return words.elsewhere
+    const here = shown.map((engine) => answers.get(engine))
+    if (here.includes("on")) return ZdrCopy.outside("help-assistant", "on")
+    if (here.includes("unknown")) return words.unread
+    if ([...answers.values()].some((policy) => policy !== "off")) return words.elsewhere
     if (!engines().every((engine) => answers.has(engine))) return hold(typed)
     // Another question can stand there by now, or while a suggestion goes out.
     if (!conversation.draft.trim()) beside.clear()
@@ -93,21 +102,3 @@ export const retentionHold = (engines: () => Engine[], words: { unread: string; 
   }
   return hold
 }
-
-// An engine from before zero data retention counts as off only when it reports its other flags: an empty answer reaches
-// here as `{}`, and an error, a missing route or a page of HTML can come from a web server in front of it.
-async function engineHold(engine: VectorClient, unread: string) {
-  const options = () => ({ throwOnError: false as const, signal: AbortSignal.timeout(30_000) })
-  const flags = await engine.experimental.capabilities.get(undefined, options()).catch(() => undefined)
-  if (!flags?.response?.ok || !saysFlags(flags.data)) return unread
-  if (!parseCapabilities(flags.data).zeroDataRetention) return undefined
-  const outcome = await zdrChange(() => engine.zdr.get(undefined, options()))
-  if (!("status" in outcome)) return unread
-  return outcome.status.enabled ? ZDR_REFUSAL : undefined
-}
-
-const saysFlags = (data: unknown) =>
-  typeof data === "object" &&
-  data !== null &&
-  FLAGS.some((flag) => typeof Reflect.get(data, flag) === "boolean") &&
-  ["boolean", "undefined"].includes(typeof Reflect.get(data, "zeroDataRetention"))

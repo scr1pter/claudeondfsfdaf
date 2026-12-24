@@ -11,6 +11,7 @@ import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
 import { usePlatform } from "@/context/platform"
 import { useProviders } from "@/hooks/use-providers"
+import { askEngine } from "@/features/zdr/ask"
 import { onCodiumChange } from "@/vector-account"
 import { Persist, persisted } from "@/utils/persist"
 import {
@@ -179,7 +180,7 @@ export function SettingsMemoryBrain(props: {
           props.settings?.distillation === true
         )
       },
-      send: (request) => client.memory.distill.run(request),
+      send: (request) => askEngine(client, () => client.memory.distill.run(request)),
       result: (title, result) => {
         if (life.alive)
           setState("results", (current) => [

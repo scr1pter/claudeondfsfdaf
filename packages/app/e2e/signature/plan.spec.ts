@@ -765,6 +765,7 @@ test("ready: Live still says so after a follow-up that brought no new plan", asy
 
 test("ready: the pane's tab has a dot, the Panels menu says Ready, Live says the plan is ready", async ({ page }) => {
   await open(page)
+  await expect(page.locator('[data-vxs-part="header-status"]')).toHaveText("Waiting for you")
   const live = page.getByRole("region", { name: "Live" })
   await expect(live.getByText("Plan ready for you", { exact: true })).toBeVisible()
   // In Live and nowhere else in the sidebar.

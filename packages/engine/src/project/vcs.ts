@@ -3,6 +3,9 @@ import { Effect, Layer, Context, Schema } from "effect"
 import { formatPatch, structuredPatch } from "diff"
 import { InstanceState } from "@/effect/instance-state"
 import { Watcher } from "@vectordevai/core/filesystem/watcher"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitStage } from "@vectordevai/core/git-stage"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Git } from "@/git"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { EventV2 } from "@vectordevai/core/event"
@@ -286,6 +289,15 @@ const validBranchName = Effect.fnUntraced(function* (git: Git.Interface, cwd: st
   return result.exitCode === 0 && result.text().trim() === name
 })
 
+// Why no git starts in the folder with Vector Local on. Asked first, as each read answers it like no changes.
+const refusal = (cwd: string) =>
+  Egress.policy().enabled ? GitGuard.start(["status"], cwd, process.env).refused : undefined
+
+const readable = Effect.fnUntraced(function* (cwd: string) {
+  const refused = refusal(cwd)
+  if (refused !== undefined) return yield* new ReadError({ message: refused })
+})
+
 export const Mode = Schema.Literals(["git", "branch"])
 export type Mode = Schema.Schema.Type<typeof Mode>
 
@@ -335,6 +347,8 @@ export type CommitInput = Schema.Schema.Type<typeof CommitInput>
 export const CommitResult = Schema.Struct({
   committed: Schema.Boolean,
   sha: Schema.optional(Schema.String),
+  // The changed files Git left out of the commit, which still show as changes.
+  leftOut: Schema.optional(Schema.Array(Schema.String)),
 }).annotate({ identifier: "VcsCommitResult" })
 export type CommitResult = Schema.Schema.Type<typeof CommitResult>
 
@@ -376,9 +390,14 @@ export class SwitchError extends Schema.TaggedErrorClass<SwitchError>()("VcsSwit
   reason: SwitchReason,
 }) {}
 
+/** Why Vector's git may not read the folder, which would otherwise look like one without changes (core git-guard.ts). */
+export class ReadError extends Schema.TaggedErrorClass<ReadError>()("VcsReadError", {
+  message: Schema.String,
+}) {}
+
 export class PatchApplyError extends Schema.TaggedErrorClass<PatchApplyError>()("VcsPatchApplyError", {
   message: Schema.String,
-  reason: Schema.Literals(["non-git", "not-clean"]),
+  reason: Schema.Literals(["non-git", "not-clean", "refused"]),
 }) {}
 
 export class CommitError extends Schema.TaggedErrorClass<CommitError>()("VcsCommitError", {
@@ -390,11 +409,11 @@ export interface Interface {
   readonly init: () => Effect.Effect<void>
   readonly branch: () => Effect.Effect<string | undefined>
   readonly defaultBranch: () => Effect.Effect<string | undefined>
-  readonly status: () => Effect.Effect<FileStatus[]>
+  readonly status: () => Effect.Effect<FileStatus[], ReadError>
   /** The commit `mode` compares the files with, none before the first commit; undefined when it compares nothing. */
-  readonly base: (mode: Mode) => Effect.Effect<{ readonly ref?: string } | undefined>
-  readonly diff: (mode: Mode, options?: DiffOptions) => Effect.Effect<FileDiff[]>
-  readonly diffRaw: () => Effect.Effect<string>
+  readonly base: (mode: Mode) => Effect.Effect<{ readonly ref?: string } | undefined, ReadError>
+  readonly diff: (mode: Mode, options?: DiffOptions) => Effect.Effect<FileDiff[], ReadError>
+  readonly diffRaw: () => Effect.Effect<string, ReadError>
   readonly apply: (input: ApplyInput) => Effect.Effect<ApplyResult, PatchApplyError>
   readonly commit: (input: CommitInput) => Effect.Effect<CommitResult, CommitError>
   readonly branches: () => Effect.Effect<BranchList>
@@ -451,6 +470,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
       const value = yield* InstanceState.get(state)
       const ctx = yield* InstanceState.context
       if (ctx.project.vcs !== "git") return
+      yield* readable(ctx.directory)
       if (mode === "git") return (yield* git.hasHead(ctx.directory)) ? { ref: "HEAD" } : {}
       if (!value.root) return
       if (value.current && value.current === value.root.name) return
@@ -472,6 +492,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
       status: Effect.fn("Vcs.status")(function* () {
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return []
+        yield* readable(ctx.directory)
         const ref = (yield* git.hasHead(ctx.directory)) ? "HEAD" : undefined
         const [list, stats] = yield* Effect.all(
           [git.status(ctx.directory), ref ? git.stats(ctx.directory, ref) : Effect.succeed([])],
@@ -502,6 +523,7 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
       diffRaw: Effect.fn("Vcs.diffRaw")(function* () {
         const ctx = yield* InstanceState.context
         if (ctx.project.vcs !== "git") return ""
+        yield* readable(ctx.directory)
         const [hasHead, status] = yield* Effect.all([git.hasHead(ctx.directory), git.status(ctx.directory)], {
           concurrency: 2,
         })
@@ -522,6 +544,8 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
             reason: "non-git",
           })
         }
+        const refused = refusal(ctx.directory)
+        if (refused !== undefined) return yield* new PatchApplyError({ message: refused, reason: "refused" })
         const applied = yield* git.applyPatch(ctx.directory, input.patch)
         if (applied.exitCode !== 0) {
           return yield* new PatchApplyError({
@@ -541,10 +565,19 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
         }
         const cwd = ctx.directory
         const message = input.message.trim() || "Update"
+        const local = Egress.policy().enabled
 
-        // Never commit a clean tree — report a no-op instead of creating an empty commit.
+        // Never commit a clean tree — report a no-op instead of creating an empty commit. With Vector Local on, git may
+        // also find nothing because it did not start (core git-guard.ts), and then the reason is what matters.
         const changed = yield* git.status(cwd)
-        if (changed.length === 0) return { committed: false }
+        if (changed.length === 0) {
+          const started = local ? yield* git.run(["rev-parse", "--git-dir"], { cwd }) : undefined
+          if (!started || started.exitCode === 0) return { committed: false }
+          return yield* new CommitError({
+            message: started.stderr.toString("utf8").trim() || "Failed to read the changes",
+            reason: "commit-failed",
+          })
+        }
 
         // Capture a restore point BEFORE committing. A lightweight tag at the current
         // HEAD gives a named anchor to reset back to; the commit itself is reversible
@@ -554,7 +587,14 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           yield* git.run(["tag", "-f", `vector/pre-commit-${Date.now()}`, "HEAD"], { cwd })
         }
 
-        const staged = yield* git.run(["add", "-A", "--", "."], { cwd })
+        // With Vector Local on, neither `git add` nor `git commit` may look inside a repository in this one (core
+        // git-guard.ts): files are staged without it, and git commits only once something is found to be staged.
+        const files = local ? yield* git.run(GitStage.FILES, { cwd }) : undefined
+        const staged = !files
+          ? yield* git.run(["add", "-A", "--", "."], { cwd })
+          : files.exitCode !== 0
+            ? files
+            : yield* Git.stage(git, GitStage.names(files.stdout), { cwd })
         if (staged.exitCode !== 0) {
           return yield* new CommitError({
             message: staged.stderr.toString("utf8").trim() || "Failed to stage changes for commit",
@@ -562,13 +602,19 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           })
         }
 
+        if (local && (yield* git.run(["diff", "--cached", "--quiet", "--", "."], { cwd })).exitCode === 0)
+          return { committed: false }
+
         // Identity-safe commit: fall back to a Vector identity when git has none
         // configured, mirroring the desktop github.ts buildCommitArgs behaviour.
         const email = yield* git.run(["config", "user.email"], { cwd })
         const hasEmail = email.exitCode === 0 && email.text().trim().length > 0
         const identity = hasEmail ? [] : ["-c", "user.name=Vector", "-c", "user.email=noreply@vectordev.ai"]
 
-        const committed = yield* git.run([...identity, "commit", "-m", message, "--", "."], { cwd })
+        const committed = yield* git.run(
+          [...identity, "commit", ...(local ? ["--allow-empty"] : []), "-m", message, "--", "."],
+          { cwd },
+        )
         if (committed.exitCode !== 0) {
           return yield* new CommitError({
             message: committed.stderr.toString("utf8").trim() || "Failed to commit changes",
@@ -576,9 +622,34 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           })
         }
 
+        // What a commit of `.` holds, git takes from the work tree and not from what is staged, and it leaves out a folder
+        // that has become a link. Allowed to, it then makes a commit without any change, which is taken back here.
+        if (local) {
+          const made = yield* git.run(["rev-parse", "HEAD", "HEAD~1", "HEAD^{tree}", "HEAD~1^{tree}"], { cwd })
+          const [commit, parent, tree, before] = made.text().split("\n")
+          if (made.exitCode === 0 && tree === before) {
+            yield* git.run(["update-ref", "-m", "Vector: take back an empty commit", "HEAD", parent!, commit!], { cwd })
+            return yield* new CommitError({
+              message:
+                "Nothing was committed, because Git left the changes out of the commit. That happens when a folder has become a link. Commit it from your own terminal with git add -A and git commit.",
+              reason: "commit-failed",
+            })
+          }
+        }
+
         const head = yield* git.run(["rev-parse", "HEAD"], { cwd })
         const sha = head.exitCode === 0 ? head.text().trim() || undefined : undefined
-        return { committed: true, sha }
+        // Where something else changed too, git leaves such a folder out all the same and says that it committed.
+        const names = new Set(changed.map((item) => item.file))
+        const left = (yield* git.status(cwd)).filter((item) => names.has(item.file))
+        if (left.length === 0) return { committed: true, sha }
+        // A hook may have changed a file again after it was committed. That one was not left out.
+        const held = yield* git.run(["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "HEAD"], {
+          cwd,
+        })
+        const inside = new Set(held.text().split("\0"))
+        const leftOut = left.map((item) => item.file).filter((file) => !inside.has(file))
+        return { committed: true, sha, ...(leftOut.length > 0 ? { leftOut } : {}) }
       }),
       branches: Effect.fn("Vcs.branches")(function* () {
         const ctx = yield* InstanceState.context
@@ -615,6 +686,8 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
           })
         }
         const cwd = ctx.directory
+        const refused = refusal(cwd)
+        if (refused !== undefined) return yield* new SwitchError({ message: refused, reason: "switch-failed" })
         const name = input.branch.trim()
         if (!(yield* validBranchName(git, cwd, name))) {
           return yield* new SwitchError({ message: `"${name}" is not a valid branch name`, reason: "invalid-name" })

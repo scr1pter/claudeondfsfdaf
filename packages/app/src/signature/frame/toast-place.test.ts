@@ -28,3 +28,22 @@ test("the message box is not covered either when a dialog takes its place", () =
 test("a dialog that fills the window keeps its foot free", () => {
   expect(toastSpot({ ...base, keep: [{ left: 0, right: 1600, top: 0, bottom: 1000 }] })).toMatchObject({ y: 56 })
 })
+
+test("over a question that fills a low window it does not leave the window or cover the header", () => {
+  const low = { window: { width: 1600, height: 560 }, left: 383, toast: { width: 360, height: 120 }, keep: [] }
+  // Over the question it would end at 92 and so start above the window.
+  expect(toastSpot({ ...low, dock: { left: 383, right: 1063, top: 100, bottom: 560 } })).toMatchObject({
+    y2: 20,
+    align: "flex-end",
+  })
+})
+
+test("a narrow window beside an open sidebar gives it the whole width", () => {
+  const narrow = { window: { width: 480, height: 640 }, left: 383, toast: { width: 448, height: 60 }, keep: [] }
+  expect(toastSpot(narrow)).toMatchObject({ x: 0, x2: 0, y2: 20 })
+  expect(toastSpot({ ...narrow, dock: { left: 383, right: 480, top: 500, bottom: 640 } })).toMatchObject({
+    x: 0,
+    x2: 0,
+    y2: 148,
+  })
+})

@@ -7,6 +7,7 @@ import {
   engineCapabilitiesQuery,
   firstSteerNotice,
   parseCapabilities,
+  predatesCapabilities,
   readEngineCapabilities,
   steerSupported,
 } from "./engine-capabilities"
@@ -136,6 +137,37 @@ describe("engine capabilities", () => {
     await expect(readEngineCapabilities(refused.client)).rejects.toThrow("NetworkError")
   })
 
+  test("only an engine's own flags count as answered, so a flag that reads off may only be unread", async () => {
+    const answered = async (answer: Answer) => (await readEngineCapabilities(client(answer).client)).answered
+    expect(await answered({ data: { backgroundSubagents: false }, response: ok })).toBe(true)
+    expect(await answered({ data: { status: "ok" }, response: ok })).toBeUndefined()
+    expect(await answered({ data: "<html>Vector</html>", response: ok })).toBeUndefined()
+    for (const status of [401, 404, 500])
+      expect(await answered({ error: {}, response: { ok: false, status } })).toBeUndefined()
+  })
+
+  test("an engine that takes the request and never answers it reads as unanswered at the deadline", async () => {
+    const deadline = AbortSignal.timeout(20)
+    const silent = {
+      experimental: {
+        capabilities: {
+          get: ((_: unknown, options: { signal: AbortSignal }) =>
+            new Promise((_, reject) =>
+              options.signal.addEventListener("abort", () => reject(options.signal.reason)),
+            )) as never,
+        },
+      },
+    }
+    // With the signal the query gives, which only ends when the query is cancelled.
+    expect(await readEngineCapabilities(silent, new AbortController().signal, deadline)).toEqual(NO_CAPABILITIES)
+
+    const cancelled = AbortSignal.abort(new Error("cancelled"))
+    const listening = {
+      experimental: { capabilities: { get: (async () => ({ error: cancelled.reason })) as never } },
+    }
+    await expect(readEngineCapabilities(listening, cancelled)).rejects.toThrow("cancelled")
+  })
+
   test("the query is cached per server and never goes stale on its own", () => {
     const query = engineCapabilitiesQuery("server-a" as never, client({ data: {}, response: ok }).client)
     expect([...query.queryKey]).toEqual(["server-a", "capabilities"])
@@ -163,6 +195,14 @@ describe("engine capabilities", () => {
     expect((await queries.fetchQuery(query)).workflows).toBe(true)
     if (capabilitiesChanged("global.disposed", true)) await queries.refetchQueries({ queryKey: query.queryKey })
     expect(queries.getQueryData<{ workflows: boolean }>(query.queryKey)?.workflows).toBe(false)
+  })
+})
+
+describe("predatesCapabilities", () => {
+  test("only a known release from before the route has none of what it reports", () => {
+    for (const version of ["1.0.0", "1.99.2", "v1.99.98"]) expect(predatesCapabilities(version)).toBe(true)
+    for (const version of ["1.99.99", "1.99.100", "2.0.0", "local", "", undefined])
+      expect(predatesCapabilities(version)).toBe(false)
   })
 })
 

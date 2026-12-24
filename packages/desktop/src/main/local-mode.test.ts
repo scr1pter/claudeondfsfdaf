@@ -13,6 +13,8 @@ import { LocalStartup } from "@vectordevai/core/local-mode/startup"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { holdDebugger } from "./debugger-hold"
 import { createEgressFilter } from "./egress-filter"
+import { gitCommand, stageAll } from "./git"
+import { plantInside, repository } from "./git.fixture"
 import { VECTOR_DOWNLOADS } from "./update-feed"
 import { companyCertificates, trustCompanyCertificates } from "./local-certificates"
 import {
@@ -1160,6 +1162,74 @@ describe("the app and its engine", () => {
     expect(Egress.policy()).toMatchObject({ enabled: true, web: "ask" })
     connection.stop()
   })
+
+  test("applies what the app reads itself while the engine does not answer, where it is stricter", async () => {
+    Egress.configure(LocalPolicy.OFF)
+    const desktopLocal = { current: LocalPolicy.OFF }
+    const engineLocal: { current: LocalMode.Policy | undefined } = { current: LocalPolicy.OFF }
+    const changed: boolean[] = []
+    const connection = connectDesktopLocal({
+      engine,
+      log: () => undefined,
+      own: () => desktopLocal.current,
+      fetch: async (input, init) =>
+        engineLocal.current ? serving(engineLocal.current)(input, init) : new Response("busy", { status: 503 }),
+      events: silent,
+      changed: (policy) => void changed.push(policy.enabled),
+      interval: 600_000,
+    })
+    await connection.compared
+    engineLocal.current = undefined
+    await connection.compare()
+    expect(Egress.policy().enabled).toBe(false)
+    desktopLocal.current = on()
+    await connection.compare()
+    expect(Egress.policy().enabled).toBe(true)
+    // Only an engine that answers turns it off again.
+    desktopLocal.current = LocalPolicy.OFF
+    await connection.compare()
+    expect(Egress.policy().enabled).toBe(true)
+    engineLocal.current = LocalPolicy.OFF
+    await connection.compare()
+    expect(Egress.policy().enabled).toBe(false)
+    expect(changed).toEqual([true, false])
+    connection.stop()
+  })
+
+  test.skipIf(process.platform === "win32")(
+    "a git that stages, commits or pushes reads the app's own folders first",
+    async () => {
+      const dir = folder()
+      const root = await repository(path.join(dir, "project"))
+      const marker = path.join(dir, "planted-ran")
+      await plantInside(root, marker)
+      writeFileSync(path.join(root, "new"), "new\n")
+      Egress.configure(LocalPolicy.OFF)
+      const desktopLocal = { current: LocalPolicy.OFF }
+      const connection = connectDesktopLocal({
+        engine,
+        log: () => undefined,
+        own: () => desktopLocal.current,
+        fetch: (input, init) => serving(LocalPolicy.OFF)(input, init),
+        events: silent,
+        interval: 600_000,
+      })
+      await connection.compared
+      // Vector Local was just turned on, and nothing has told this process.
+      desktopLocal.current = on()
+      expect(await stageAll({ cwd: root })).toMatchObject({ failed: false })
+      expect(existsSync(marker)).toBe(false)
+      for (const command of ["add", "update-index", "commit", "push"]) {
+        Egress.configure(LocalPolicy.OFF)
+        gitCommand(["-c", "user.name=Test", command], root)
+        expect([command, Egress.policy().enabled]).toEqual([command, true])
+      }
+      connection.stop()
+      Egress.configure(LocalPolicy.OFF)
+      gitCommand(["push"], root)
+      expect(Egress.policy().enabled).toBe(false)
+    },
+  )
 
   test("sends what the app's own windows did to the engine's network log, in batches", async () => {
     const listeners = new Set<(event: LocalMode.Event) => void>()
