@@ -1,5 +1,8 @@
 // The conversation's own copy, from the Chat and SessionTools boards.
 export const conversation = {
+  "vxs.chatPlace.loading": "Loading this conversation…",
+  "vxs.chatPlace.failed": "Vector could not load this conversation.",
+  "vxs.chatPlace.retry": "Try again",
   "vxs.work.editing": "Editing {{target}}",
   "vxs.work.writing": "Writing {{target}}",
   "vxs.work.reading": "Reading {{target}}",

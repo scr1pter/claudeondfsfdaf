@@ -1,5 +1,5 @@
 import type { Message, UserMessage } from "@vectordevai/sdk/v2"
-import { createMemo, createResource, onCleanup, untrack, type Accessor } from "solid-js"
+import { createMemo, createResource, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { same } from "@/utils/same"
@@ -10,11 +10,27 @@ const sessionFreshness = 15_000
 export function createTimelineModel(input: {
   sessionID: Accessor<string | undefined>
   revertMessageID: Accessor<string | undefined>
+  /**
+   * How long a move to a session waits for its messages, in milliseconds. The page comes without them after that, and
+   * says itself when they cannot be read. Without a value it comes with them, and every other move waits as long.
+   */
+  patience?: () => number | undefined
 }) {
   const serverSync = useServerSync()
   const sync = useSync()
   let refreshFrame: number | undefined
   let refreshTimer: number | undefined
+
+  // The first reads that failed, by session. An open page is told here, because a read of its own would empty it.
+  const [failures, setFailures] = createSignal<Readonly<Record<string, { error: unknown } | undefined>>>({})
+  const read = (id: string) => {
+    setFailures((current) => ({ ...current, [id]: undefined }))
+    return sync()
+      .session.sync(id)
+      .catch((error: unknown) => {
+        setFailures((current) => ({ ...current, [id]: { error } }))
+      })
+  }
 
   const [resource] = createResource(
     () => input.sessionID(),
@@ -36,17 +52,31 @@ export function createTimelineModel(input: {
         }, 0)
       })
 
-      return sync().session.sync(id)
+      const patience = input.patience?.()
+      if (patience === undefined) return sync().session.sync(id)
+      return Promise.race([read(id), new Promise<void>((resolve) => setTimeout(resolve, patience))])
     },
   )
   const messages = createMemo(() => {
     const id = input.sessionID()
     return id ? (sync().data.message[id] ?? []) : []
   })
-  const ready = createMemo(() => {
+  // It names its session, so it is another value for each: during a move Solid reads a memo again only when the move
+  // changed it, and from one session that loads to the next the answer would be missed.
+  const state = createMemo(
+    () => {
+      const id = input.sessionID()
+      const ready = !id || sync().data.message[id] !== undefined
+      return { id, ready, failed: id && !ready ? failures()[id] : undefined }
+    },
+    undefined,
+    { equals: (a, b) => a.id === b.id && a.ready === b.ready && a.failed === b.failed },
+  )
+  const ready = () => state().ready
+  const retry = () => {
     const id = input.sessionID()
-    return !id || sync().data.message[id] !== undefined
-  })
+    if (id) void read(id)
+  }
   const userMessages = createMemo(() => selectUserMessages(messages()), emptyUserMessages, { equals: same })
   const visibleUserMessages = createMemo(
     () => {
@@ -79,11 +109,13 @@ export function createTimelineModel(input: {
   onCleanup(clearRefresh)
 
   return {
+    failed: () => state().failed,
     history: { loadOlder, loading, more },
     lastUserMessage: createMemo(() => visibleUserMessages().at(-1)),
     messages,
     ready,
     resource,
+    retry,
     userMessages,
     visibleUserMessages,
   }
