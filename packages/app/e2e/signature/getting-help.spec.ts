@@ -1022,9 +1022,8 @@ test.describe("the Help drawer", () => {
       await page.getByRole("menuitem", { name: "Disconnect" }).click()
       const servers = page.getByRole("dialog")
       const options = servers.locator('[data-slot="list-item"]').filter({ hasText: remote.name }).getByRole("button")
-      await options.press("Enter")
-      // By key: the mouse cannot reach this menu here, it lies under the server list.
-      await page.locator('[role="menuitem"]', { hasText: "Delete" }).press("Enter")
+      await options.click()
+      await page.getByRole("menuitem", { name: "Delete" }).click()
       await expect(host).toHaveCount(0)
       await page.keyboard.press("Escape")
       await expect(servers).toHaveCount(0)

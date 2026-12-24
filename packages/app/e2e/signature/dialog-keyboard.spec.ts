@@ -97,6 +97,34 @@ for (const reducedMotion of ["no-preference", "reduce"] as const)
     await expect(add(page)).toBeFocused()
   })
 
+for (const [which, index] of [
+  ["the open repository", 0],
+  ["another repository", 1],
+] as const)
+  for (const reducedMotion of ["no-preference", "reduce"] as const)
+    test(`the agent launcher opened from the menu of ${which} gives the keyboard back to that menu's button, motion: ${reducedMotion}`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion })
+      await start(page, runsScenario({}))
+      const row = page.locator('[data-vxs-part="tree-project"]').nth(index)
+      const more = row.getByRole("button", { name: /^More for / })
+      await row.locator('[data-component="vxs-tree-project"]').hover()
+      await more.focus()
+      await page.keyboard.press("Enter")
+      await page.getByRole("menuitem", { name: /^New workspace/ }).focus()
+      await page.keyboard.press("Enter")
+      const launcher = launcherOf(page)
+      await expect(launcher.getByLabel("Agent instructions")).toBeFocused()
+      await page.keyboard.type("Fix the focus order.")
+      await expect(launcher.getByLabel("Agent instructions")).toHaveValue("Fix the focus order.")
+      // The row's buttons show while the pointer is on the row or the keyboard in it.
+      await page.mouse.move(1500, 880)
+      await page.keyboard.press("Escape")
+      await expect(launcher).toHaveCount(0)
+      await expect(more).toBeFocused()
+    })
+
 test("a menu opened again while it closes has the keyboard", async ({ page }) => {
   await start(page, runsScenario({}))
   await add(page).click()

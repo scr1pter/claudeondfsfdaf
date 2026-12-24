@@ -395,6 +395,19 @@ test("the Codium helpers question: its words, and closing it turns nothing on", 
   await expect(consent(page)).toBeHidden()
 })
 
+test("the Codium helpers question: one that was neither answered nor closed is asked again", async ({ page }) => {
+  await open(page, { consent: true })
+  await expect(consent(page)).toBeVisible()
+  await page.reload()
+  await expect(consent(page)).toBeVisible()
+  await consent(page).getByRole("button", { name: "Close" }).click()
+  await expect(consent(page)).toBeHidden()
+  await page.reload()
+  await expect(turn(page)).toBeVisible()
+  await page.waitForTimeout(1_000)
+  await expect(consent(page)).toBeHidden()
+})
+
 for (const [button, choice] of [
   ["Keep Codium helpers off", "off"],
   ["Use Codium for Brain helpers", "on"],

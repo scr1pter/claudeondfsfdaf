@@ -450,8 +450,6 @@ export function CodiumBrainConsent() {
       })
     )
       return
-    // Remember presentation across restarts, even when dismissed. Only the engine's On/Off setting authorizes helpers.
-    setHistory("presented", current.key, true)
     setState("opening", true)
     const identityRevision = state.identityRevision
     void dialog.show(
@@ -465,9 +463,12 @@ export function CodiumBrainConsent() {
             client() === current.client
           }
           onSaved={refresh}
+          // Another dialog can take its place, which closes nothing: once that one is gone, it asks again.
+          onGone={() => setTimeout(() => setState("opening", false))}
         />
       ),
-      () => setState("opening", false),
+      // Answered or closed, which is remembered across restarts. Only the engine's On/Off setting authorizes helpers.
+      () => setHistory("presented", current.key, true),
     )
   })
   return null
@@ -478,6 +479,7 @@ function BrainConsentDialog(props: {
   account: string
   current: () => boolean
   onSaved: () => void
+  onGone: () => void
 }) {
   const platform = usePlatform(),
     dialog = useDialog()
@@ -485,6 +487,7 @@ function BrainConsentDialog(props: {
   const life = { alive: true }
   onCleanup(() => {
     life.alive = false
+    props.onGone()
   })
   const choose = async (codiumHelpers: "on" | "off") => {
     if (state.saving || !props.current()) return
