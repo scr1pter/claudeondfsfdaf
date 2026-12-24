@@ -317,6 +317,8 @@ const valkeyURL = process.env.VECTOR_TEST_REDIS_URL
 describe.skipIf(!valkeyURL)("A17 actual admission/settlement Lua on Valkey", () => {
   async function database(run: (fixture: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
     const redis = new RedisClient(valkeyURL!, { autoReconnect: false })
+    // Every account shares the global set, so a request another test file left unsettled would hold a slot in these tests.
+    await redis.send("DEL", [codiumKey("inflight", "global")])
     const keys = new Set<string>()
     const globalMembers = new Set<string>()
     const command = async (values: readonly (string | number)[]) => {

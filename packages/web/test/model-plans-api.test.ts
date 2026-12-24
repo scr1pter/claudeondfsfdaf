@@ -423,6 +423,8 @@ const catalogOptions = (): ModelPlanCatalogOptions => ({
       ? modelPlanReservation(selected, plan, request)
       : fixtureReservation(selected, plan),
 })
+/** Every chat request the server took, until its settlement is done. */
+const served: Promise<void>[] = []
 const server = createServer((request, response) => {
   // /chat is the gateway as the other tests call it; the /api/model-plans paths are what Vector itself requests.
   if (request.url === "/api/model-plans/models")
@@ -433,12 +435,14 @@ const server = createServer((request, response) => {
   if (request.url === "/api/model-plans/checkout") return void handleModelPlanCheckout(request, response, fetcher)
   if (request.url === "/api/model-plans/topup") return void handleModelTopupRemoved(request, response)
   if (request.url === "/api/model-plans/portal") return void handleModelPlanPortal(request, response, fetcher)
-  void handleModelPlanChat(request, response, state.gatewayFetcher ?? fetcher, {
-    ...catalogOptions(),
-    assertHostedSessionLive: state.hostedLive,
-    // Scoped service hooks for one test; production registrations are never replaced.
-    hooks: state.hooks,
-  })
+  served.push(
+    handleModelPlanChat(request, response, state.gatewayFetcher ?? fetcher, {
+      ...catalogOptions(),
+      assertHostedSessionLive: state.hostedLive,
+      // Scoped service hooks for one test; production registrations are never replaced.
+      hooks: state.hooks,
+    }),
+  )
 })
 
 beforeAll(async () => {
@@ -545,6 +549,9 @@ beforeEach(async () => {
 afterAll(async () => {
   server.closeAllConnections()
   server.close()
+  // The last settlements still write, so the shared Redis is emptied for the next test file only once they are done.
+  await Promise.allSettled(served)
+  await redis(["FLUSHDB"])
   upstream.stop(true)
   database?.close()
   if (processHandle) {
