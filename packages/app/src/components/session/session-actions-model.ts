@@ -57,10 +57,11 @@ export function sessionAfterRemoval<T extends { id: string }>(sessions: readonly
   return index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
 }
 
-export type SessionActivity = { status: "testing" | "working" | "ready"; label: string }
+export type SessionActivity = { status: "waiting" | "testing" | "working" | "ready"; label: string }
 
-/** The header's status word: a running verification wins over a working agent. */
-export function sessionActivity(input: { testing: boolean; working: boolean }): SessionActivity {
+/** The header's status word: a question for the person wins over a running verification, and that over a working agent. */
+export function sessionActivity(input: { waiting: boolean; testing: boolean; working: boolean }): SessionActivity {
+  if (input.waiting) return { status: "waiting", label: "Waiting for you" }
   if (input.testing) return { status: "testing", label: "Testing" }
   if (input.working) return { status: "working", label: "Agent working" }
   return { status: "ready", label: "Ready" }

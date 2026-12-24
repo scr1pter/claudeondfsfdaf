@@ -875,7 +875,7 @@ test("a task whose repository's folder is gone leaves the screen without one, ne
   await expect(screen(page).getByText(/^vector · /)).toHaveCount(0)
 })
 
-test("the folder of a draft for another server is not looked for on this computer", async ({ page }) => {
+test("over a draft for another server no tool of this computer passes for one of that repository", async ({ page }) => {
   await open(page, {
     path: "/new-session?draftId=away",
     storage: {
@@ -886,9 +886,19 @@ test("the folder of a draft for another server is not looked for on this compute
     other: "http://127.0.0.1:4999",
   })
   const asked = await folders(page, [projects[0]!.directory])
+  const here: string[] = []
+  page.on("request", (request) => {
+    const folder = new URL(request.url()).searchParams.get("directory") ?? request.headers()["x-vector-directory"] ?? ""
+    // Today's banner for held prompt files asks the server in use in both designs.
+    if (request.url().startsWith("http://127.0.0.1:4096") && !request.url().includes("/config/prompt-trust"))
+      if (decodeURIComponent(folder) === "/srv/packaging") here.push(request.url())
+  })
   await fromMore(page, /^Connected tools/)
-  await expect(screen(page).getByText(/^packaging · /)).toBeVisible()
+  await expect(screen(page).getByText(/^Open a repository to see/)).toBeVisible()
+  await expect(screen(page).getByText(/ · \d+ tools?$/)).toHaveCount(0)
+  // Nor is that folder looked for on this computer.
   expect(await asked()).not.toContain("/srv/packaging")
+  expect(here).toEqual([])
 })
 
 test("Vector Local turns cloud tools off and offers what can be allowed", async ({ page }) => {

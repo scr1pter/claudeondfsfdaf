@@ -1,25 +1,39 @@
 ---
-// More screens from the desktop app, rebuilt as pages rather than pasted in as
-// pictures: the browser beside a session and the Agent Dashboard. The agent
-// session itself is the hero's window. Each window is a ShotWindow, laid out at
-// the app's own size and scaled to fit.
-import ShotWindow from "./shots/ShotWindow.astro"
-import { sectionShots } from "./shots/shots"
+// More screens from the desktop app, beside the session in the hero: the browser and the Agent Dashboard. Each is one of
+// the app's design boards, playing in the page.
+import BoardDemo from "./BoardDemo.astro"
+
+const shots = [
+  {
+    id: "shot-browser",
+    kicker: "Browser",
+    title: "A browser next to the chat.",
+    text: "The agent opens your app while you watch. New sites need your approval.",
+    board: "Browser-A",
+    story: "allow",
+  },
+  {
+    id: "shot-dashboard",
+    kicker: "Agent Dashboard",
+    title: "Every agent on one board.",
+    text: "See what is running, what needs you and what is done.",
+    board: "AgentDashboard",
+    story: "agents",
+  },
+] as const
 ---
 
 <section id="inside" data-chapter="Inside Vector" class="shots" aria-labelledby="shots-title">
   <div class="shots-head" data-reveal-group>
     <p class="shots-kicker" data-reveal>Inside the app</p>
-    <h2 id="shots-title" class="shots-title" data-reveal>More of the app, rebuilt to&nbsp;click.</h2>
+    <h2 id="shots-title" class="shots-title" data-reveal>Try it&nbsp;here.</h2>
     <p class="shots-sub" data-reveal>
-      Not screenshots: like the window at the top of the page, each one below is the desktop app redrawn in HTML from
-      the app's design and run on sample data, so you can click it. The composer stays a picture — there is no
-      repository or model behind this page.
+      Screens from the next version, on sample data.
     </p>
   </div>
 
   {
-    sectionShots.map((shot) => (
+    shots.map((shot) => (
       <article id={shot.id} class="shot" aria-labelledby={`${shot.id}-title`}>
         <div class="shot-copy" data-reveal-group>
           <p class="shot-kicker" data-reveal>{shot.kicker}</p>
@@ -30,7 +44,7 @@ import { sectionShots } from "./shots/shots"
             {shot.text}
           </p>
         </div>
-        <ShotWindow shot={shot} />
+        <BoardDemo board={shot.board} story={shot.story} label={shot.title.slice(0, -1)} />
       </article>
     ))
   }

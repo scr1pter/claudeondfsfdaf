@@ -186,7 +186,11 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
     .poll(async () => {
       const [from, to] = [await ring.boundingBox(), await popup.boundingBox()]
       if (!from || !to) return undefined
-      return { width: to.width, gap: to.y - from.y - from.height, right: Math.round(to.x + to.width - from.x - from.width) }
+      return {
+        width: to.width,
+        gap: to.y - from.y - from.height,
+        right: Math.round(to.x + to.width - from.x - from.width),
+      }
     })
     .toEqual({ width: 360, gap: 6, right: 0 })
   await page.keyboard.press("Escape")
@@ -208,6 +212,43 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await pill.click()
   await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
   await expect(popup).toHaveCount(0)
+})
+
+test("flag on: the pop-up of the context stays open over the ring's hover card, and one Escape closes it", async ({
+  page,
+}) => {
+  await open(page)
+  const ring = page.getByRole("button", { name: "View context usage", exact: true })
+  const popup = page.getByRole("dialog", { name: "Context", exact: true })
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+
+  // The mouse has been on the ring for a while, comes for a quick click, or it is opened by keyboard.
+  const ways = [
+    async () => {
+      await ring.hover()
+      await expect(card).toBeVisible()
+      await ring.click()
+    },
+    () => ring.click(),
+    async () => {
+      await ring.focus()
+      await page.keyboard.press("Enter")
+    },
+  ]
+  for (const way of ways) {
+    await page.mouse.move(400, 500)
+    await way()
+    await expect(popup).toBeVisible()
+    // Longer than the hover card takes to come and go.
+    await page.waitForTimeout(900)
+    await expect(popup).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(popup).toHaveCount(0)
+    await expect(ring).toBeFocused()
+    await ring.blur()
+    await expect(card).toHaveCount(0)
+  }
 })
 
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {
