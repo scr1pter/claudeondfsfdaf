@@ -410,14 +410,16 @@ const INPUTS = new Set(["/dev/stdin", "/dev/zero", "/dev/random", "/dev/urandom"
 
 // The files a statement's redirects write. A redirect target is never one of the command's arguments, so without
 // this `git status > src/index.ts` would be checked only as `git status`. `<>` opens its file for writing too.
-function redirects(node: Node, ps: boolean) {
+// zsh's `>!` writes over a file as `>|` does, but the grammar takes the `!` for the name or its first letter.
+function redirects(node: Node, ps: boolean, zsh = false) {
   const targets = ps
     ? psRedirects(node, false)
     : node.descendantsOfType("file_redirect").flatMap((item) => {
         const redirect = item && bashRedirect(item)
         if (!redirect || !(WRITES.has(redirect.operator) || redirect.operator === "<>")) return []
         if (redirect.operator === ">&" && /^(\d+|-)$/.test(redirect.target)) return []
-        return [redirect.target]
+        if (!zsh || !redirect.target.startsWith("!")) return [redirect.target]
+        return [redirect.target.slice(1) || (redirect.rest[0]?.text ?? "")]
       })
   return targets.filter((target) => target && !DEVICES.has(target.toLowerCase()))
 }
@@ -1163,14 +1165,28 @@ function tail(text: string, maxLines: number, maxBytes: number) {
   }
 }
 
-const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean) {
+const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean, cmd = false) {
+  // The tree reads its text again for each node's `text`, which is the command as written.
+  const read = { text: cmd ? cmdLine(command) : command }
   // A poisoned runtime (TreeSitter.poison) may misread the command without failing, so it is not parsed at all.
   const tree = TreeSitter.poisoned()
     ? null
-    : yield* Effect.promise(() => (ps ? psParser() : bashParser()).then((parser) => parser.parse(command)))
+    : yield* Effect.promise(() =>
+        (ps ? psParser() : bashParser()).then((parser) => parser.parse((index) => read.text.slice(index))),
+      )
   if (!tree) throw new Error("Failed to parse command")
+  read.text = command
   return tree
 })
+
+// cmd is read with the bash grammar, so what only bash gives a meaning becomes a plain character, one for one: cmd has
+// no `#` comment, single quote, backtick, `$` expansion, backslash escape, `[[ ]]` test or heredoc, `^"` opens no quote,
+// and an open quote ends with its line. Otherwise the scan would miss a command cmd runs (`echo a # b & del c`).
+function cmdLine(command: string) {
+  return command
+    .replace(/"[^"\r\n]*"|\^?"/g, (text) => (/^".*"$/.test(text) ? text : "_".repeat(text.length)))
+    .replace(/[#'`$\\[]|<(?=<)/g, "_")
+}
 
 // The Vercel and Supabase CLI calls a command makes, including those in a
 // command line it runs from a string (`sh -c "vercel --prod"`, `eval ...`),
@@ -1997,7 +2013,7 @@ export const ShellPermission = Effect.gen(function* () {
     }
 
     // A target that cannot be resolved (`> "$OUT"`) is asked for as written, so a rule that denies edits denies it.
-    for (const target of redirects(root, ps)) {
+    for (const target of redirects(root, ps, Shell.name(shell) === "zsh")) {
       const resolved = yield* targetPath(target, cwd, ps, shell)
       if (resolved) scan.written.add(resolved)
       scan.writes.add(resolved ? path.relative(instance.worktree, resolved) : target)
@@ -2104,7 +2120,8 @@ export const ShellPermission = Effect.gen(function* () {
       const ps = Shell.ps(input.shell)
       return yield* Effect.scoped(
         Effect.gen(function* () {
-          const tree = yield* Effect.acquireRelease(parse(input.command, ps), (tree) =>
+          const kind = ShellID.toKind(Shell.name(input.shell))
+          const tree = yield* Effect.acquireRelease(parse(input.command, ps, kind === "cmd"), (tree) =>
             Effect.sync(() => tree.delete()),
           )
           const rootID = (input.lineage ?? (yield* lineage(ctx))).rootID
@@ -2129,7 +2146,6 @@ export const ShellPermission = Effect.gen(function* () {
           const scan = yield* collect(tree.rootNode, input.cwd, ps, input.shell, instance)
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           const line = PermissionPolicy.trimmed(input.command)
-          const kind = ShellID.toKind(Shell.name(input.shell))
           // `cd` to the folder the line starts in changes nothing.
           const words = plain(
             line.replace(/^cd (\.|\/[\w./-]*) *(?:&&|;) */, (all, to: string) =>
@@ -2620,7 +2636,10 @@ export const ShellTool = Tool.define(
               const scan = yield* permission.ask(ctx, { command: params.command, cwd, shell, lineage })
               // Reserve resolved targets only after every permission, before any process starts.
               yield* permission.admit(ctx, [scan])
-              const beforeSpawn = permission.beforeRun([scan])
+              // Stop may have come since the answer, while the ownership check or the environment took its time.
+              const beforeSpawn = Effect.suspend(() =>
+                ctx.abort.aborted ? Effect.interrupt : permission.beforeRun([scan]),
+              )
               if (params.background && Option.isSome(jobs) && ops)
                 return yield* background(
                   {
