@@ -364,6 +364,45 @@ test("a row opens on its own server, and this computer's rows keep their marks, 
   await expect(page.locator('[data-vxs-part="tree-pinned"]').getByText(/installer/)).toBeVisible()
 })
 
+test("a session of another server that is pinned stands in Pinned, says where it is and opens there", async ({
+  page,
+  box,
+}) => {
+  // The older one is in none of its server's lists; the last one is gone from that server.
+  box.sessions = [nightly(), ...old(), session("ses_far", "Far back", 300 * DAY)]
+  const pin = (server: string, id: string) => `${server}::${id}`
+  const pinned = page.locator('[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
+  const names = () => pinned.evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")))
+  await open(page, [box], {
+    "vector.global.dat:shell.pinned": JSON.stringify({
+      keys: [pin(box.url, "ses_far"), pin("local", "ses_installer"), pin(box.url, "ses_gone")],
+    }),
+  })
+  await expect.poll(names).toEqual([`Far back, Done, ${box.name}`, expect.stringMatching(/installer.*, Done/)])
+
+  await row(page, box.name, "Sign the nightly build, Done").click()
+  await expect(page).toHaveURL(/ses_box$/)
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  const own = pinned.filter({ hasText: "Sign the nightly build" })
+  await expect(own).toHaveAttribute("aria-label", `Sign the nightly build, Done, ${box.name}`)
+  await expect(own).toHaveAttribute("title", new RegExp(`^Sign the nightly build · Done · .* · ${box.name}$`))
+  await expect(own).toHaveAttribute("aria-current", "page")
+  await expect(pinned).toHaveCount(3)
+
+  // It follows its session, and opens it on its own server.
+  box.emit("session.status", { sessionID: "ses_box", status: { type: "busy" } })
+  await expect(own).toHaveAttribute("aria-label", `Sign the nightly build, Running, ${box.name}`)
+  await pinned.filter({ hasText: "Far back" }).click()
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box.url)}/session/ses_far$`))
+
+  await own.click()
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
+  await expect(own).toHaveCount(0)
+  await expect(pinned).toHaveCount(2)
+})
+
 /** The open tabs, as "server session". */
 const tabs = (page: Page) =>
   page.evaluate(() =>
@@ -494,6 +533,9 @@ test("Add server and Pair a phone open where servers and phones are set up", asy
   await page.getByRole("menuitem", { name: "Add server" }).click()
   await expect(settings.getByRole("heading", { level: 1, name: "Servers", exact: true })).toBeVisible()
   await expect(settings.getByText(box.name).first()).toBeVisible()
+  // Settings takes the whole window.
+  await settings.getByRole("button", { name: "Back to Vector" }).click()
+  await expect(settings).toHaveCount(0)
   await hostsMenu(page).focus()
   await page.keyboard.press("Enter")
   await page.getByRole("menuitem", { name: "Pair a phone" }).focus()

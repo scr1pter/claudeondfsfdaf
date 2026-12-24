@@ -210,7 +210,12 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
       },
     ]
   })
-  const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key), sort: () => view().sort })
+  const servers = useServerHosts({
+    open,
+    expanded: (key) => !closed().includes(key),
+    sort: () => view().sort,
+    pinned: (key) => pinnedOn(key),
+  })
 
   /** The session above this one. The tree's own copy is gone after the sidebar was closed; the session store's stays. */
   const parentOf = (session: Session) =>
@@ -679,7 +684,15 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     window.removeEventListener("pointerdown", move, true)
     window.removeEventListener("wheel", pointed.scroll, true)
   })
-  const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinNames(server.key, true)))
+  // A pin of another server stands among this one's, in the order they were pinned in.
+  const everyPin = createMemo(() =>
+    pinnedSessions(pinned.keys(), [
+      { key: home(), names: pinNames(server.key, true) },
+      ...servers.keys().map((key) => ({ key, names: pinNames(key, false) })),
+    ]),
+  )
+  const pinnedOn = (key: string) => everyPin().flatMap((pin) => (pin.server.key === key ? [pin.session] : []))
+  const pinnedIDs = createMemo(() => pinnedOn(home()))
   // The app holds each repository's recent sessions only; a pinned one from before that is read on its own. The
   // server's session store keeps it, so what happens to it later reaches its row; a reconnect reads it again.
   const pinnedOlder = createMemo(
@@ -693,10 +706,13 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
     sync.lookUp(pinnedOlder().filter((id) => !sync.session.get(id)))
   })
   const pins = createMemo(() =>
-    pinnedIDs().flatMap((id) => {
-      const alone = read[id] ?? serverSync().session.get(id)
-      const session = byID().get(id) ?? (alone ? entry(alone, alone.directory) : undefined)
-      if (!session || session.archived || inLive().has(id)) return []
+    everyPin().flatMap((pin) => {
+      const id = pin.session
+      const here = pin.server.key === home()
+      const elsewhere = here ? undefined : servers.session(pin.server.key, id)
+      const alone = here ? (read[id] ?? serverSync().session.get(id)) : undefined
+      const session = here ? (byID().get(id) ?? (alone ? entry(alone, alone.directory) : undefined)) : elsewhere?.row
+      if (!session || session.archived || inLive().has(session.id)) return []
       const value = rowState(session)
       const meta =
         (session.additions ?? 0) + (session.deletions ?? 0) > 0
@@ -709,8 +725,8 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost; 
           time: meta,
           href: session.href,
           selected: session.id === selected(),
-          label: `${session.title}, ${word(value)}`,
-          tip: `${session.title} · ${word(value)} · ${meta}`,
+          label: [session.title, word(value), ...(elsewhere ? [elsewhere.host] : [])].join(", "),
+          tip: [session.title, word(value), meta, ...(elsewhere ? [elsewhere.host] : [])].join(" · "),
         },
       ]
     }),
