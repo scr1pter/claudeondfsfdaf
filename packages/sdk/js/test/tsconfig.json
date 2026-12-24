@@ -1,8 +1,0 @@
-{
-  "extends": "../tsconfig.json",
-  "compilerOptions": {
-    "rootDir": "..",
-    "composite": false
-  },
-  "include": ["fetch-adapter.types.ts"]
-}
