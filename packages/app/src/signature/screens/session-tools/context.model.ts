@@ -64,9 +64,11 @@ export function sentMessages(input: { messages: readonly Message[]; parts: Parts
   const sent = input.messages.slice(0, input.messages.findIndex((message) => message.id === input.last) + 1)
   const summary = sent.slice(0, -1).findLast(isSummary)
   if (!summary) return { messages: sent, whole: !input.older }
-  const kept = input.parts[summary.parentID]?.find((part) => part.type === "compaction")?.tail_start_id
+  // What it kept is said by the message that asked for it. Not loaded, nobody knows.
+  const asked = input.parts[summary.parentID]
+  const kept = asked?.find((part) => part.type === "compaction")?.tail_start_id
   const start = sent.findIndex((message) => message.id === (kept ?? summary.id))
-  return { messages: sent.slice(Math.max(0, start)), whole: start >= 0 }
+  return { messages: sent.slice(Math.max(0, start)), whole: start >= 0 && (!!asked || !input.older) }
 }
 
 /**

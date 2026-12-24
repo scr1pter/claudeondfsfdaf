@@ -168,8 +168,9 @@ export function ContextPane() {
     const guess = contextFill({ messages: sent.messages, parts: sync().data.part, total: last.tokens })
     const size = (key: string) => guess.find((part) => part.key === key)?.tokens ?? 0
     // Only the messages tell files read from other tool output: all that were sent, and as they were sent. After a
-    // compaction the engine's parts are of a conversation that no request was made of yet.
-    const told = !!last.message && sent.whole && known?.state !== "estimated"
+    // compaction the engine's parts are of a conversation that no request was made of yet. Right after an undo the
+    // measured reply is one that no longer counts.
+    const told = sent.messages.length > 0 && sent.whole && known?.state !== "estimated"
     const fill = known
       ? measuredFill(known, told ? size("files") / (size("files") + size("output") || 1) : undefined)
       : guess
@@ -249,11 +250,16 @@ export function ContextPane() {
       ].join(" ")
     }
     if (!context()) return language.t(reading.unsized() ? "vxs.context.unsizedNote" : "vxs.context.emptyNote")
-    if (usage() === null) return language.t("vxs.context.noLimitNote")
-    if ((reading.measured()?.compact ?? sync().data.config.compaction)?.auto === false)
-      return language.t("vxs.context.autoOff")
     return [
-      language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto"),
+      language.t(
+        usage() === null
+          ? "vxs.context.noLimitNote"
+          : (reading.measured()?.compact ?? sync().data.config.compaction)?.auto === false
+            ? "vxs.context.autoOff"
+            : early()
+              ? "vxs.context.autoEarly"
+              : "vxs.context.auto",
+      ),
       ...(reading.measured()?.state === "estimated" ? [language.t("vxs.context.compactedEstimate")] : []),
     ].join(" ")
   }

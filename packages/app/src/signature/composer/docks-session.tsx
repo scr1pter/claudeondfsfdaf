@@ -27,7 +27,7 @@ import { SessionPermissionDock } from "@/pages/session/composer/session-permissi
 import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/composer/session-question-dock"
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { createTodoSummary, type SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
-import { closeSignatureOverlay } from "@/signature/frame/overlays"
+import { closeSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
@@ -224,16 +224,21 @@ export function SignatureAsk(props: {
   )
 }
 
-/** Whether a button is in sight from end to end. While the app starts, its splash screen lies over everything. */
+/**
+ * Whether a button is in sight: its middle, and beside Help, which a press puts away, all of it. Whatever else lies over
+ * an edge stays, as the sidebar does in a narrow window, so asking for all of it would lose every press. While the app
+ * starts, its splash screen lies over everything.
+ */
 function seen(button: Element) {
   const rect = button.getBoundingClientRect()
-  return [
-    [0.5, 0.5],
+  const corners = [
     [0.1, 0.2],
     [0.9, 0.2],
     [0.1, 0.8],
     [0.9, 0.8],
-  ].every(([across, down]) => {
+  ]
+  const help = openSignatureOverlays().some((item) => item.id === "help-drawer")
+  return [[0.5, 0.5], ...(help ? corners : [])].every(([across, down]) => {
     const top = document.elementFromPoint(rect.x + rect.width * across!, rect.y + rect.height * down!)
     return button.contains(top) || !!top?.closest("#vector-launch")
   })

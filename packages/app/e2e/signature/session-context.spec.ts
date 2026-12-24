@@ -214,6 +214,17 @@ test("a size the engine could only estimate says so without a compaction too", a
   await expect(pane(page)).toContainText("nears the limit. This size is an estimate until the next reply.")
 })
 
+test("and with auto-compact off", async ({ page }) => {
+  await openPane(page, { options: { measured: { state: "estimated", compact: { auto: false, reserved: 0 } } } })
+  await expect(pane(page)).toContainText("Auto-compact is off. This size is an estimate until the next reply.")
+})
+
+test("right after an undo, a measurement of a reply that is gone tells no files read", async ({ page }) => {
+  await openPane(page, { options: { undone: 12, measured: {} } })
+  await expect(part(page, "Tool calls and results, 20%")).toBeVisible()
+  await expect(pane(page)).not.toContainText("Files read")
+})
+
 test("Compact now runs today's compact command, by mouse and from the keyboard", async ({ page }) => {
   await openPane(page)
   const sent = await countSummaries(page)

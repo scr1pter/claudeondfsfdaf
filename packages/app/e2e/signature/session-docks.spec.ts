@@ -1009,6 +1009,22 @@ test("Space held on an answer that Help covers answers nothing when it is let go
   expect(app.answers()).toEqual([])
 })
 
+test("in a narrow window, the sidebar over the edge of an answer takes no press from it", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: commandAsk }, { width: 507, height: 700 })
+  await armed(page, commandAsk.patterns[0]!)
+  const once = page.getByRole("button", { name: "Allow once" })
+  const rect = (await once.boundingBox())!
+  expect(
+    await once.evaluate(
+      (button, rect) => button.contains(document.elementFromPoint(rect.x + 4, rect.y + rect.height / 2)),
+      rect,
+    ),
+  ).toBe(false)
+  await once.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "once" }])
+})
+
 test("the shortcut on a Submit that Help covers sends no answer", async ({ page }) => {
   const app = await open(page, busy, {
     questions: [{ header: "Order", question: "Which first?", options: [{ label: "One", description: "" }] }],

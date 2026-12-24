@@ -134,6 +134,8 @@ describe("sentMessages", () => {
   test("says when older messages are not loaded", () => {
     expect(ids({ last: "4", older: true })).toEqual({ ids: "1234", whole: false })
     expect(ids({ parts: { 5: compaction() }, older: true })).toEqual({ ids: "678", whole: true })
+    // The message that says what the compaction kept is not loaded itself.
+    expect(ids({ older: true, from: 5 })).toEqual({ ids: "678", whole: false })
     expect(ids({ parts: { 5: compaction({ tail_start_id: "3" }) }, older: true, from: 4 })).toEqual({
       ids: "5678",
       whole: false,
