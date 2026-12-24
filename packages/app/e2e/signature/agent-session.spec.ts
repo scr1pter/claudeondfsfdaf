@@ -401,7 +401,8 @@ test("the branch, host and repository chips open, and the repository's path copi
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Repository: vector", exact: true }).click()
   await page.getByRole("menuitem", { name: "Copy path" }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.sourcePath)
+  // The copy is written a moment after the press.
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.sourcePath)
 })
 
 test("Add files says why it can't in a window without file paths", async ({ page }) => {
