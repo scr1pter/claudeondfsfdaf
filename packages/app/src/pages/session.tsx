@@ -41,6 +41,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
+import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureHeader } from "@/signature/header"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
@@ -309,7 +310,9 @@ function TargetSessionPage() {
   const serverSDK = useServerSDK()
   return (
     <Show when={`${serverSDK().scope}\0${sdk().directory}`} keyed>
-      <SessionPage />
+      <RouteStage>
+        <SessionPage />
+      </RouteStage>
     </Show>
   )
 }

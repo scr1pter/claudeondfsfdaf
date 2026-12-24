@@ -5,6 +5,7 @@ import { createStore } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
 import { useTerminal } from "@/context/terminal"
 import { probePreviewUrl } from "@/pages/session/preview-panel"
+import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import type { PanelContext } from "../../registry/context"
 import { beginningServer, setBeginningServer, setStartedServer, startedServer } from "./control-store"
@@ -40,7 +41,7 @@ export function createDevServers(input: {
       return { servers: devServers(text), manager: packageManager(text, names) }
     },
   )
-  const list = createMemo(() => project.latest?.servers ?? [])
+  const list = createMemo(() => held(project)?.servers ?? [])
   const key = (server: DevServer) => `${sdk().directory}\n${server.script}`
   const address = (server: DevServer) => `localhost:${server.port}`
 
@@ -82,7 +83,7 @@ export function createDevServers(input: {
     const tab = await terminal.run(
       {
         title: server.name,
-        command: project.latest?.manager ?? "npm",
+        command: held(project)?.manager ?? "npm",
         args: ["run", server.script],
         cwd: sdk().directory,
       },

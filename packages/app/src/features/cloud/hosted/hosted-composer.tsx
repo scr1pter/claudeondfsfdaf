@@ -8,6 +8,7 @@ import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useSignature } from "@/signature/flag"
 import { onCodiumChange } from "@/vector-account"
+import { held } from "@/utils/resource"
 import { showToast } from "@/utils/toast"
 import {
   accessLine,
@@ -166,10 +167,10 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     () => platform.vectorAccount?.codium?.().catch(() => undefined),
   )
   onCleanup(onCodiumChange(() => void refetchPlan()))
-  const shown = createMemo(() => Boolean(platform.hosted) && computerShown(plan.latest))
-  const overnight = createMemo(() => shown() && overnightShown(plan.latest))
+  const shown = createMemo(() => Boolean(platform.hosted) && computerShown(held(plan)))
+  const overnight = createMemo(() => shown() && overnightShown(held(plan)))
   // An ended plan's kept disks (H1c): asked about only for a customer with `computer` listed and not in the plan.
-  const candidate = createMemo(() => Boolean(platform.hosted) && !shown() && keptCandidate(plan.latest))
+  const candidate = createMemo(() => Boolean(platform.hosted) && !shown() && keptCandidate(held(plan)))
   const mode = createMemo(() => (shown() ? "computer" : candidate() ? "kept" : undefined))
   const visible = () => mode() !== undefined
 
@@ -255,7 +256,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     refresh,
     request,
     sessionID,
-    linked,
+    linked: () => held(linked),
     prepareReturn,
     returnHere,
   }
@@ -763,7 +764,7 @@ export function DialogRunOnCloudComputer(props: {
         </div>
         <p class="hosted-ceiling" role="status">
           <Show when={!estimate.loading} fallback="Working out the most this job can use of your month…">
-            {estimate()?.band ? ceilingLine(estimate()!.band) : estimate()?.error}
+            {held(estimate)?.band ? ceilingLine(held(estimate)!.band) : held(estimate)?.error}
           </Show>
         </p>
         <For each={[accessLine(status()), rampLine(plan()), hoursLine(status())].filter(Boolean)}>
@@ -776,7 +777,7 @@ export function DialogRunOnCloudComputer(props: {
           </ButtonV2>
           <ButtonV2
             variant="contrast"
-            disabled={busy() || !canStart(status()) || !prompt().trim() || estimate()?.band?.share === "more than your month"}
+            disabled={busy() || !canStart(status()) || !prompt().trim() || held(estimate)?.band?.share === "more than your month"}
             onClick={() => void start()}
           >
             {mode() === "now" ? "Start" : "Queue it"}
@@ -839,12 +840,12 @@ export function DialogHostedJobs(props: { computer: HostedComputer }) {
   return (
     <Dialog title="Done by Morning" description="Jobs your cloud computer runs while you are away, and their reports." class="hosted-dialog">
       <div class="hosted-form" data-component="hosted-jobs">
-        <Show when={jobs()?.jobs ? queueLine(jobs()!.jobs) : jobs()?.error}>{(line) => <p class="hosted-muted">{line()}</p>}</Show>
+        <Show when={held(jobs)?.jobs ? queueLine(held(jobs)!.jobs) : held(jobs)?.error}>{(line) => <p class="hosted-muted">{line()}</p>}</Show>
         <Show when={problem()}>{(text) => <p class="hosted-error">{text()}</p>}</Show>
         <Show when={!jobs.loading} fallback={<p class="hosted-muted">Loading…</p>}>
-          <Show when={(jobs()?.jobs?.jobs.length ?? 0) > 0} fallback={<p class="hosted-muted">No jobs yet.</p>}>
+          <Show when={(held(jobs)?.jobs?.jobs.length ?? 0) > 0} fallback={<p class="hosted-muted">No jobs yet.</p>}>
             <ul class="hosted-jobs">
-              <For each={jobs()?.jobs?.jobs ?? []}>
+              <For each={held(jobs)?.jobs?.jobs ?? []}>
                 {(job) => (
                   <li class="hosted-job">
                     <div class="hosted-job-head">
