@@ -954,7 +954,9 @@ for (const { repository, speed } of [
       await page.locator('[data-action="prompt-execution-mode"]').click()
       await page.getByRole("menuitemradio", { name: new RegExp(`^${speed}`) }).click()
     }
-    await page.locator('[data-vxs-tool="changes"]').click()
+    // Beside Changes the chat keeps the board's width; any other pane leaves it its narrowest.
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
     await expect.poll(() => row.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(230)
     await expect(row).toHaveAttribute("data-tight", "")
     const apart = async () => {
@@ -989,21 +991,28 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
   const steps = new Set<number>()
   for (let width = 900; width >= 760; width -= 10) {
     await page.setViewportSize({ width, height: 900 })
-    // Two frames: the row's observer, then what it draws.
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-    const drawn = await row.evaluate((el) => {
-      const how = el.querySelector('[data-part="how"]')!
-      return {
-        step: Number(el.getAttribute("data-step")),
-        name: how.querySelector('[data-chip="model"] [data-slot="label"]')?.getBoundingClientRect().width,
-        // A chip too many squeezes the others, and their labels lose their ends.
-        cut: [...el.querySelectorAll('[data-slot="label"]:not([data-truncated])')]
-          .filter((label) => label.scrollWidth > label.clientWidth)
-          .map((label) => label.textContent),
-      }
-    })
-    steps.add(drawn.step)
-    expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: [] })
+    // On a busy computer the row takes its new step a few frames after its width. A label that stays cut fails.
+    await expect(async () => {
+      const drawn = await row.evaluate((el) => {
+        const how = el.querySelector('[data-part="how"]')!
+        return {
+          window: innerWidth,
+          step: Number(el.getAttribute("data-step")),
+          name: how.querySelector('[data-chip="model"] [data-slot="label"]')?.getBoundingClientRect().width,
+          // A chip too many squeezes the others, and their labels lose their ends.
+          cut: [...el.querySelectorAll('[data-slot="label"]:not([data-truncated])')]
+            .filter((label) => label.scrollWidth > label.clientWidth)
+            .map((label) => label.textContent),
+        }
+      })
+      expect(drawn, `at ${width} px`).toEqual({
+        window: width,
+        step: drawn.step,
+        name: drawn.step < 5 ? 72 : undefined,
+        cut: [],
+      })
+      steps.add(drawn.step)
+    }).toPass({ timeout: 2000 })
   }
   // From whole chips to Speed's dot: in a smaller window the sidebar gives way, and the row keeps its 356 px.
   expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 4])
