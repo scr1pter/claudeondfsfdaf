@@ -3,6 +3,7 @@
 // not enter, so its words are read here line by line.
 // Run: bunx playwright test e2e/signature/changes-reader.spec.ts (CI only).
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
@@ -402,7 +403,11 @@ test("flag on: folds stay open while the agent makes many edits of its own", asy
       Array.from({ length: 20 }, (_, index) => parse(`notes/${index}.md`))
       return parse(file) === first
     },
-    { module: `/@fs${path.resolve("../session-ui/src/components/session-diff.ts")}`, file: "notes/first.md" },
+    {
+      // On Windows the path has no slash of its own before the drive.
+      module: `/@fs${pathToFileURL(path.resolve("../session-ui/src/components/session-diff.ts")).pathname}`,
+      file: "notes/first.md",
+    },
   )
   expect(kept).toBe(false)
   await server.write()
