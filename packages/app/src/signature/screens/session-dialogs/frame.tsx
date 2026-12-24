@@ -231,9 +231,11 @@ export function RadioMark() {
 
 /**
  * Arrow keys, Home and End in a group of radios: the next one is chosen and takes the focus. They carry
- * `role="radio"`; `focus: false` leaves the focus where it is, for a search field above the rows.
+ * `role="radio"`; `focus: false` leaves the focus where it is, for a search field above the rows. A key that picks a
+ * word in an input method is not for the rows.
  */
 export function moveRadio(event: KeyboardEvent, group: HTMLElement | undefined, focus = true) {
+  if (event.isComposing) return
   const rows = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)') ?? [])]
   if (!rows.length || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
   const at = rows.findIndex((row) => row.getAttribute("aria-checked") === "true")

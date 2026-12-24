@@ -726,6 +726,23 @@ test("push: the chosen repository stays on show, above the others, while a searc
   }
 })
 
+test("an arrow key that picks a word in an input method leaves the choice below the search alone", async ({ page }) => {
+  await open(page, { github: { state: "repos" } })
+  const composing = { key: "ArrowUp", isComposing: true }
+  await pick(page, "Push to GitHub…")
+  const push = dialog(page, "push")
+  await push.getByRole("radio").first().click()
+  await push.getByRole("searchbox").dispatchEvent("keydown", composing)
+  await expect(push.getByRole("radio").first()).toBeChecked()
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  await pick(page, "Fork…")
+  const fork = dialog(page, "fork")
+  await expect(fork.getByRole("radio").nth(2)).toBeChecked()
+  await fork.getByRole("searchbox").dispatchEvent("keydown", composing)
+  await expect(fork.getByRole("radio").nth(2)).toBeChecked()
+})
+
 test("push: an account without repositories makes a private one", async ({ page }) => {
   await open(page, { github: { state: "empty" } })
   await pick(page, "Push to GitHub…")
