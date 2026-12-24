@@ -5392,7 +5392,10 @@ const layer = Layer.effect(
         { parts },
       )
 
-      const attached = new Set(input.parts?.map((part) => part.url))
+      const typed = cmd.repository ? yield* resolvePromptParts(input.arguments) : []
+      const attached = new Set(
+        [...(input.parts ?? []), ...typed].flatMap((part) => (part.type === "file" ? [part.url] : [])),
+      )
       const result = yield* prompt(
         {
           sessionID: input.sessionID,
@@ -5416,8 +5419,9 @@ const layer = Layer.effect(
           ...(input.secondOpinion ? { secondOpinion: true } : {}),
           ...(input.codeReview ? { codeReview: true } : {}),
         },
-        // @file references in an MCP prompt or a skill are not the user's choice; the user's own attachments are.
-        { userFile: (url) => attached.has(url) || cmd.source === "command" },
+        // @file references in a repository's command, an MCP prompt or a skill are not the user's choice; the user's own
+        // attachments and what they typed after a repository's command are.
+        { userFile: (url) => attached.has(url) || (cmd.source === "command" && !cmd.repository) },
       )
       yield* events.publish(Command.Event.Executed, {
         name: input.command,

@@ -1635,6 +1635,28 @@ for (const trusted of [true, false])
     ),
   )
 
+it.instance("only commands whose template the repository wrote count as the repository's", () =>
+  withGlobalConfig(
+    { config: { command: { own: { template: "Own" }, shared: { template: "Mine" }, sized: { template: "Mine" } } } },
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        yield* FSUtil.use.writeWithDirs(path.join(test.directory, ".vector", "command", "filed.md"), "From a file")
+        yield* writeTrustedConfigEffect(test.directory, {
+          command: { theirs: { template: "Theirs" }, shared: { template: "Theirs" } },
+        })
+        expect(Object.keys((yield* Config.use.get()).command ?? {}).toSorted()).toEqual([
+          "filed",
+          "own",
+          "shared",
+          "sized",
+          "theirs",
+        ])
+        expect([...(yield* Config.use.repositoryCommands())].toSorted()).toEqual(["filed", "shared", "theirs"])
+      }),
+  ),
+)
+
 // Research searches in each research agent's own browser now, so there is no search setting. A user's config from an
 // earlier version that names a search service, its address or browser_search still loads, without an error, and those
 // settings are dropped.

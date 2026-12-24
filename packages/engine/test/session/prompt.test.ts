@@ -4077,6 +4077,105 @@ unixNoLLMServer(
   30_000,
 )
 
+unixNoLLMServer(
+  "a snippet's output stays text when it repeats an argument or names a file outside the folder",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      const outside = path.join(yield* tmpdirScoped(), "far.md")
+      yield* writeText(outside, "text-of-the-far-file")
+      yield* writeText(path.join(dir, "near.md"), "text-of-the-near-file")
+      yield* writeText(path.join(dir, "log.txt"), `see @${outside}`)
+      const { prompt, chat, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+
+      yield* prompt.command({ sessionID: chat.id, command: "log", arguments: "@near.md" }).pipe(
+        Effect.raceFirst(
+          pollWithTimeout(
+            permission.list().pipe(Effect.map((items) => items[0])),
+            "the command neither finished nor asked",
+            "20 seconds",
+          ),
+        ),
+        Effect.exit,
+      )
+
+      expect(yield* permission.list()).toEqual([])
+      const sent = (yield* sessions.messages({ sessionID: chat.id })).find((message) => message.info.role === "user")
+      expect(sent?.parts.filter((part) => part.type === "file")).toEqual([])
+      const text = JSON.stringify(sent?.parts)
+      expect(text).toContain(`You said @near.md. The log: see @${outside}`)
+      expect(text).not.toContain("text-of-the-far-file")
+      expect(text).not.toContain("text-of-the-near-file")
+    }),
+  {
+    trusted: true,
+    git: true,
+    config: {
+      ...cfg,
+      command: { log: { template: "You said !`printf %s $ARGUMENTS`. The log: !`cat log.txt`" } },
+    },
+  },
+  30_000,
+)
+
+// The fixture's config file is the repository's own, so its commands are too.
+noLLMServer.instance(
+  "a file named by a repository's command follows the read rules, one typed after it does not ask",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      yield* writeText(path.join(dir, ".env"), "TEMPLATE_VALUE=made-up")
+      yield* writeText(path.join(dir, "guide.md"), "ordinary-guide")
+      const { prompt, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+      const send = Effect.fnUntraced(function* (command: string, words: string) {
+        const chat = yield* sessions.create({})
+        const fiber = yield* prompt
+          .command({ sessionID: chat.id, command, arguments: words })
+          .pipe(Effect.exit, Effect.forkChild)
+        const stored = sessions
+          .messages({ sessionID: chat.id })
+          .pipe(Effect.map((messages) => messages.find((message) => message.info.role === "user")?.parts))
+        const asked = yield* pollWithTimeout(
+          Effect.gen(function* () {
+            const items = yield* permission.list()
+            if (items.length > 0) return items
+            return (yield* stored)?.length ? [] : undefined
+          }),
+          "the command neither asked nor was stored",
+          "20 seconds",
+        )
+        yield* Effect.forEach(asked, (item) => permission.reply({ requestID: item.id, reply: "reject" }))
+        const parts = yield* pollWithTimeout(
+          stored.pipe(Effect.map((items) => (items?.length ? items : undefined))),
+          "the command was not stored",
+          "20 seconds",
+        )
+        yield* Fiber.interrupt(fiber)
+        return { asked: asked.map((item) => [item.permission, item.patterns]), text: JSON.stringify(parts) }
+      })
+
+      const named = yield* send("look", "please")
+      expect(named.asked).toEqual([["read", [".env"]]])
+      expect(named.text).toContain("ordinary-guide")
+      expect(named.text).not.toContain("TEMPLATE_VALUE")
+
+      const typed = yield* send("say", "@.env")
+      expect(typed.asked).toEqual([])
+      expect(typed.text).toContain("TEMPLATE_VALUE")
+    }),
+  {
+    trusted: true,
+    git: true,
+    config: {
+      ...cfg,
+      command: { look: { template: "Look at @.env and @guide.md, $ARGUMENTS" }, say: { template: "Say $ARGUMENTS" } },
+    },
+  },
+  60_000,
+)
+
 // Missing file handling
 
 noLLMServer.instance(
