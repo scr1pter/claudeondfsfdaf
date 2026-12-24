@@ -2163,7 +2163,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Send for what is in the box now.
   createEffect(() => {
     const own = waiting()
-    if (!own || (prompt.current() === own.words && sameChoice(own.shown, keepSettings(chips)))) return
+    if (!own) return
+    const now = keepSettings(chips)
+    if (prompt.current() === own.words && sameChoice(own.shown, now)) {
+      // The first model shown counts when none was known at Enter.
+      if (!own.shown.model && now.model) own.shown = now
+      return
+    }
     untrack(() => {
       setWaiting(undefined)
       props.onChanged?.()

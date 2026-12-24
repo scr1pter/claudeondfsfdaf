@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { sameChoice, type KeptSettings } from "./kept-settings"
+import { restoreSettings, sameChoice, type KeptSettings } from "./kept-settings"
 
 const model = (modelID: string) => ({ providerID: "p", modelID })
 const shown: KeptSettings = {
@@ -39,5 +39,46 @@ describe("a message that waits", () => {
   test("stays when the agent or the access changes", () => {
     expect(sameChoice(shown, { ...shown, agent: "plan" })).toBe(false)
     expect(sameChoice(shown, { ...shown, access: "full" as KeptSettings["access"] })).toBe(false)
+  })
+})
+
+describe("a message kept until a repository is chosen", () => {
+  const composer = (current: string) => {
+    const set: string[] = []
+    const chips = {
+      controls: () => ({
+        agents: { current: "build", options: ["build"], select: () => {} },
+        model: {
+          selection: {
+            current: () => ({ id: set.at(-1) ?? current, provider: { id: "p" } }),
+            set: (next: { modelID: string }) => set.push(next.modelID),
+            picked: () => set.length > 0,
+            variant: { current: () => undefined, set: () => {} },
+          },
+        },
+      }),
+      shell: () => false,
+      setShell: () => {},
+      access: () => shown.access,
+      setAccess: () => {},
+      speed: { value: () => shown.speed, set: () => {}, modes: () => [] },
+      depth: () => shown.depth,
+      setDepth: () => {},
+      scope: () => shown.scope,
+      setScope: () => {},
+    } as unknown as Parameters<typeof restoreSettings>[0]
+    return { chips, set }
+  }
+
+  test("keeps its model for good, also when the new composer shows the same one by itself", async () => {
+    const next = composer("default")
+    expect(await restoreSettings(next.chips, shown)).toBe(true)
+    expect(next.set).toEqual(["default"])
+  })
+
+  test("gets its model back when the new composer shows another", async () => {
+    const next = composer("config")
+    expect(await restoreSettings(next.chips, shown)).toBe(true)
+    expect(next.set).toEqual(["default"])
   })
 })

@@ -29,7 +29,8 @@ export function keepSettings(chips: Chips) {
     shell: chips.shell(),
     agent: chips.controls().agents.current,
     model: model && { providerID: model.provider.id, modelID: model.id },
-    free: !!model && isFreeModelSelection(model),
+    // A model on a server someone hosts costs nothing either, and the words stay there.
+    free: !!model && (isFreeModelSelection(model) || !!chips.controls().model.selection.hosted?.()),
     picked: chips.controls().model.selection.picked?.() ?? false,
     variant: model && chips.controls().model.selection.variant.current(),
     access: chips.access(),
@@ -41,7 +42,7 @@ export function keepSettings(chips: Chips) {
 
 /**
  * Whether the person left the chips as they were. What was not known yet (no agents read) may have come since, and a
- * model nobody picked may have become the one the repository's own config names, but never a paid one for a free one.
+ * model nobody picked may have become the one the repository's own config names, but never a paid one for a free or hosted one.
  */
 export function sameChoice(shown: KeptSettings, now: KeptSettings) {
   return (
@@ -68,8 +69,8 @@ export async function restoreSettings(chips: Chips, kept: KeptSettings) {
   const selection = chips.controls().model.selection
   const current = selection.current()
   const same = current?.provider.id === kept.model?.providerID && current?.id === kept.model?.modelID
-  // A picked one is picked here too, so that nothing read later replaces it.
-  if (kept.model && (!same || (kept.picked && !selection.picked?.()))) selection.set(kept.model)
+  // Set also when it is the current one: a config read later (after "Trust this repository") must not replace it.
+  if (kept.model && (!same || !selection.picked?.())) selection.set(kept.model)
   await startTransition(() => {})
   if (kept.model && selection.variant.current() !== kept.variant) selection.variant.set(kept.variant)
   await startTransition(() => {})
