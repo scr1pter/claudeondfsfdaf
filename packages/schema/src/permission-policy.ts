@@ -187,6 +187,31 @@ export function requiresApproval(permission?: string, always?: readonly string[]
   )
 }
 
+// An emoji with what joins or styles its parts, which is no hidden text there.
+const EMOJI =
+  /\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?(?:\u200D\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)*/u
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u
+const READABLE = new RegExp(`${EMOJI.source}|(${HIDDEN.source})`, "gu")
+
+/**
+ * A command, path or address as a person has to be able to read it before allowing it: each character that would hide or
+ * reorder what is there (control and direction marks, zero-width spaces) is spelled out, as `\u{202e}`. New lines, tabs
+ * and emoji stay.
+ */
+export function readable(text: string) {
+  return text.replace(READABLE, (match, hidden?: string) =>
+    hidden === undefined || hidden === "\n" || hidden === "\t" ? match : `\\u{${hidden.codePointAt(0)!.toString(16)}}`,
+  )
+}
+
+/** Whether an "always" allows a command by its name, with any arguments. It then still asks where one reaches further. */
+export function allowsByName(permission: string, always: readonly string[]) {
+  return SHELL_PERMISSIONS.has(permission) && always.some((rule) => rule.endsWith(" *"))
+}
+
+/** What such an "always" leaves to ask, in words. */
+export const BY_NAME_ASKS = "Still asks if a command may read outside the repository or a .env file."
+
 /**
  * Whether auto-accept or Full access may answer a request on its own. Never for the user's own terminals or another
  * session's (an ssh session to production, say: what the agent reads or types there is the user's to allow), nor for

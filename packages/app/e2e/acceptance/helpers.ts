@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
-import { settingsAt, signature } from "../utils/app"
+import { readPermission, settingsAt, signature } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
 import { lastUserText, type Hit, type Reply } from "./model-server"
@@ -314,11 +314,16 @@ export async function openHome(page: Page) {
 export async function openProject(page: Page, directory = harness().project, input = { settle: true }) {
   await openHome(page)
   const engine = engineRequests(page)
-  // The first-run card of the new design offers the folder too.
-  await page
+  // The first-run card of the new design offers the folder too. Once a repository is open there, the box's repository
+  // menu does.
+  const add = page
     .getByRole("button", { name: "Add repository" })
     .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }).first())
-    .click()
+  const chosen = newHome(page).getByRole("button", { name: /^Repository: / })
+  await expect(add.or(chosen).first()).toBeVisible()
+  const first = await add.isVisible()
+  if (!first) await chosen.click()
+  await (first ? add : page.getByRole("button", { name: "Open a folder…", exact: true })).click()
   const relative = path.relative(path.join(harness().root, "home"), directory)
   await pickFolder(page, relative)
   await expect(
@@ -428,7 +433,7 @@ export async function waitForIdle(page: Page) {
  */
 export async function answerPermission(page: Page, answer: "once" | "always" | "deny") {
   const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
-  await expect(dock).toBeVisible()
+  await readPermission(page)
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
   await dock.getByRole("button", { name: label, exact: true }).click()
   await expect(dock).toBeHidden()

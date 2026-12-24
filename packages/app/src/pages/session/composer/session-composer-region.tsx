@@ -20,10 +20,11 @@ import { useComputerState } from "@/features/computer/use-computer-state"
 import { Hands } from "@vectordevai/schema/hands"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { getFilename } from "@vectordevai/core/util/path"
-import { canAlwaysAllowPermission } from "@/context/permission-policy"
+import { canAlwaysAllowPermission, readable } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
 import { runningToolWords } from "@/pages/session/running-tool"
+import { pathKey } from "@/utils/path-key"
 import {
   SignatureChildNotice,
   SignatureCommandDock,
@@ -42,6 +43,8 @@ import {
 import { useSignature } from "@/signature/flag"
 import { PlanDock } from "@/signature/screens/plan/plan-dock"
 import { shownPlan } from "@/signature/screens/plan/plan-shown"
+import { alwaysScope } from "./always-scope"
+import { createAnswerGuard } from "./answer-guard"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -137,7 +140,7 @@ export function SessionComposerRegion(props: {
       return computerAsk(request, { t: language.t })?.title ?? language.t("notification.permission.title")
     const key = `settings.permissions.tool.${request.permission}.description`
     const tool = language.t(key as Parameters<typeof language.t>[0])
-    const what = request.permission === "bash" ? request.patterns.join(", ") : tool === key ? "" : tool
+    const what = request.permission === "bash" ? request.patterns.map(readable).join(", ") : tool === key ? "" : tool
     return [language.t("notification.permission.title"), what].filter(Boolean).join(": ")
   }
   const questioned = () =>
@@ -155,6 +158,14 @@ export function SessionComposerRegion(props: {
   const project = () => {
     const current = sync().project
     return current ? displayName(current) : getFilename(sdk().directory) || sdk().directory
+  }
+  // An Allow always counts in the folder the session works in: a worktree has its own.
+  const place = () => {
+    const current = sync().project
+    const folder = getFilename(sdk().directory) || sdk().directory
+    if (!current || current.id === "global") return folder
+    if (pathKey(current.worktree) === pathKey(sdk().directory)) return displayName(current)
+    return `${displayName(current)} (${folder})`
   }
 
   return (
@@ -232,7 +243,10 @@ export function SessionComposerRegion(props: {
         <Show when={controller.state.permissionRequest()?.id} keyed>
           {(requestID) => {
             const request = () => controller.state.permissionRequest()!
+            const early = createAnswerGuard()
             const decide = (response: "once" | "always" | "reject") => {
+              // Vector Hands' question keeps a delay of its own.
+              if (!PermissionPolicy.handsAsk(request().permission) && early()) return
               controller.onResponseSubmit()
               return controller.state.decide(response, requestID)
             }
@@ -245,6 +259,7 @@ export function SessionComposerRegion(props: {
                     <Dynamic
                       component={signature() ? SignatureToolAsk : SessionPermissionDock}
                       request={request()}
+                      repository={place()}
                       responding={controller.state.permissionResponding()}
                       onDecide={decide}
                     />
@@ -256,7 +271,11 @@ export function SessionComposerRegion(props: {
                     request={request()}
                     project={project()}
                     responding={controller.state.permissionResponding()}
-                    always={canAlwaysAllowPermission(request().permission, request().always)}
+                    always={
+                      canAlwaysAllowPermission(request().permission, request().always)
+                        ? alwaysScope(request(), place(), language.t)
+                        : undefined
+                    }
                     onDecide={(response) => void decide(response)}
                   />
                 </SignatureAsk>

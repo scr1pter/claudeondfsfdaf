@@ -87,3 +87,14 @@ test("connect_cloud always asks and can never be approved for good", () => {
     expect(PermissionPolicy.canAlwaysApprove(permission, ["vectorscope.review"], ["vectorscope.review"])).toBe(true)
   }
 })
+
+test("readable spells out what would hide or reorder text and leaves the rest", () => {
+  expect(PermissionPolicy.readable("git status\n\tls -la 'ünïcödé 日本 🙂'")).toBe(
+    "git status\n\tls -la 'ünïcödé 日本 🙂'",
+  )
+  expect(PermissionPolicy.readable("⚠\uFE0F ok 👩🏽\u200D💻 ❤\uFE0F")).toBe("⚠\uFE0F ok 👩🏽\u200D💻 ❤\uFE0F")
+  expect(PermissionPolicy.readable("rm 1\uFE0F a\u200D💻")).toBe("rm 1\\u{fe0f} a\\u{200d}💻")
+  expect(PermissionPolicy.readable("a\u202Eb\u2066c\u200Bd\u200Fe\u0000f\u001Bg\rh\u2028i\u3164j\u{E0041}k")).toBe(
+    "a\\u{202e}b\\u{2066}c\\u{200b}d\\u{200f}e\\u{0}f\\u{1b}g\\u{d}h\\u{2028}i\\u{3164}j\\u{e0041}k",
+  )
+})

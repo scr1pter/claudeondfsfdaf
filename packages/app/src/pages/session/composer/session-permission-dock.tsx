@@ -1,4 +1,4 @@
-import { createMemo, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Hands } from "@vectordevai/schema/hands"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -6,10 +6,12 @@ import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { Button } from "@vectordevai/ui/button"
 import { DockPrompt } from "@vectordevai/session-ui/dock-prompt"
 import { Icon } from "@vectordevai/ui/icon"
+import { Tooltip } from "@vectordevai/ui/tooltip"
 import { canConfirmConnectWrite, connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { useLanguage } from "@/context/language"
+import { alwaysScope } from "./always-scope"
 import { cloudPermissionScope, permissionStatements } from "./cloud-permission-scope"
-import { canAlwaysAllowPermission } from "@/context/permission-policy"
+import { canAlwaysAllowPermission, readable } from "@/context/permission-policy"
 import { computerAsk } from "@/features/computer/ask-model"
 import "./session-permission-dock.css"
 import { readWorkflowAsk, reasonLine } from "@/features/background-tasks/workflow-model"
@@ -18,6 +20,8 @@ import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-
 
 type PermissionDockProps = {
   request: PermissionRequest
+  /** Where an Allow always counts, by name. */
+  repository: string
   responding: boolean
   onDecide: (response: "once" | "always" | "reject") => void | Promise<boolean>
 }
@@ -38,7 +42,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
   const toolDescription = () => {
     // The engine says in words what a browser action that asks every time would do; its pattern names only the element.
     if (props.request.permission === "browser_sensitive" && typeof props.request.metadata.description === "string")
-      return props.request.metadata.description
+      return readable(props.request.metadata.description)
     const key = `settings.permissions.tool.${props.request.permission}.description`
     const value = language.t(key as Parameters<typeof language.t>[0])
     if (value === key) return ""
@@ -52,7 +56,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
     if (scope.action === "signal" && scope.signal)
       return language.t(`session.permission.terminal.signal.${scope.signal}`)
     if (scope.action === "rename" && scope.rename)
-      return language.t("session.permission.terminal.rename", { title: scope.rename })
+      return language.t("session.permission.terminal.rename", { title: readable(scope.rename) })
     if (scope.action) return language.t(`session.permission.terminal.action.${scope.action}`)
   }
   // A workflow ask carries its plan. Always allow shows only for a plan within the configured defaults ("run"); any
@@ -61,12 +65,18 @@ function GenericPermissionDock(props: PermissionDockProps) {
   // What an edit would change: its diff, or the shell command that writes the file.
   const change = () => {
     const diff = props.request.permission === "edit" ? props.request.metadata?.diff : connectConsentDiff(props.request)
-    if (typeof diff === "string" && diff) return { title: "Changes to apply", text: diff }
+    // Windows' line ends are no hidden text.
+    if (typeof diff === "string" && diff)
+      return { title: "Changes to apply", text: readable(diff.replaceAll("\r\n", "\n")) }
     const command = props.request.permission === "edit" ? props.request.metadata?.command : undefined
     if (typeof command === "string" && command)
-      return { title: language.t("session.permission.unsandboxed.command"), text: command }
+      return { title: language.t("session.permission.unsandboxed.command"), text: readable(command) }
   }
   const requiresConnectConfirmation = () => PermissionPolicy.requiresConnectConfirmation(props.request.permission)
+  // What Allow always saves, for its tooltip and for a screen reader.
+  const scope = () => alwaysScope(props.request, props.repository, language.t)
+  const described = createUniqueId()
+  const [reached, setReached] = createSignal(false)
   const canAlways = () => {
     if (requiresConnectConfirmation()) return false
     const ask = workflow()
@@ -93,14 +103,25 @@ function GenericPermissionDock(props: PermissionDockProps) {
               {language.t("ui.permission.deny")}
             </Button>
             <Show when={canAlways()}>
-              <Button
-                variant="secondary"
-                size="normal"
-                onClick={() => props.onDecide("always")}
-                disabled={props.responding}
-              >
-                {language.t("ui.permission.allowAlways")}
-              </Button>
+              <Tooltip placement="top" value={<span aria-hidden="true">{scope()}</span>} forceOpen={reached()}>
+                <Button
+                  variant="secondary"
+                  size="normal"
+                  aria-describedby={described}
+                  // Kobalte opens a tooltip on the focus of its own trigger, which is around the button.
+                  onFocus={(event: FocusEvent & { currentTarget: HTMLElement }) =>
+                    setReached(event.currentTarget.matches(":focus-visible"))
+                  }
+                  onBlur={() => setReached(false)}
+                  onClick={() => props.onDecide("always")}
+                  disabled={props.responding}
+                >
+                  {language.t("ui.permission.allowAlways")}
+                </Button>
+              </Tooltip>
+              <span id={described} class="sr-only">
+                {scope()}
+              </span>
             </Show>
             <Show when={!requiresConnectConfirmation() || canConfirmConnectWrite(props.request)}>
               <Button
@@ -179,7 +200,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
             <Show when={scope().summary}>
               <div data-slot="permission-row">
                 <span data-slot="permission-spacer" aria-hidden="true" />
-                <div data-slot="permission-hint">{scope().summary}</div>
+                <div data-slot="permission-hint">{readable(scope().summary ?? "")}</div>
               </div>
             </Show>
             <Show when={scope().rows.length > 0}>
@@ -189,7 +210,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
                   <For each={scope().rows}>
                     {(row) => (
                       <code class="text-12-regular text-text-base break-all">
-                        {row.label}: {row.value}
+                        {row.label}: {readable(row.value)}
                       </code>
                     )}
                   </For>
@@ -210,7 +231,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
                   <Show when={scope().terminal}>
                     {(terminal) => (
                       <code class="text-12-regular text-text-base break-all">
-                        {language.t("session.permission.terminal.name")}: {terminal()}
+                        {language.t("session.permission.terminal.name")}: {readable(terminal())}
                       </code>
                     )}
                   </Show>
@@ -226,7 +247,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
                 <div data-slot="permission-statement">
                   <div class="text-12-medium text-text-base">{language.t("session.permission.terminal.text")}</div>
                   <pre class="text-12-regular text-text-base max-h-48 overflow-auto whitespace-pre-wrap break-words">
-                    {scope().text}
+                    {readable(scope().text ?? "")}
                   </pre>
                   <Show when={scope().enter}>
                     <div data-slot="permission-hint">{language.t("session.permission.terminal.enter")}</div>
@@ -260,7 +281,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
                     {language.t("session.permission.unsandboxed.command")}
                   </div>
                   <pre class="text-12-regular text-text-base max-h-48 overflow-auto whitespace-pre-wrap break-words">
-                    {scope().command}
+                    {readable(scope().command ?? "")}
                   </pre>
                 </div>
               </div>
@@ -282,9 +303,9 @@ function GenericPermissionDock(props: PermissionDockProps) {
           <div data-slot="permission-row">
             <span data-slot="permission-spacer" aria-hidden="true" />
             <div data-slot="permission-statement">
-              <div class="text-12-medium text-text-base">{item.label}</div>
+              <div class="text-12-medium text-text-base">{readable(item.label)}</div>
               <pre class="text-12-regular text-text-base max-h-48 overflow-auto whitespace-pre-wrap break-words">
-                {item.sql}
+                {readable(item.sql)}
               </pre>
               <Show when={item.note}>
                 <div data-slot="permission-hint">{item.note}</div>
@@ -299,7 +320,12 @@ function GenericPermissionDock(props: PermissionDockProps) {
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
             <For each={props.request.patterns}>
-              {(pattern) => <code class="text-12-regular text-text-base break-all">{pattern}</code>}
+              {(pattern) => (
+                <code class="text-12-regular text-text-base break-all">
+                  {/* A tool of an MCP server or a plugin asks for "*" and has no description here: its name says more. */}
+                  {readable(pattern === "*" && !toolDescription() ? props.request.permission : pattern)}
+                </code>
+              )}
             </For>
           </div>
         </div>

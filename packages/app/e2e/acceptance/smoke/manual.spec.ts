@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
 import { seedSignature } from "../../signature/flag"
+import { readPermission } from "../../utils/app"
 import { busySessions } from "../chat-core/support"
 import { expect, newProject, newSession, openProject, pickMode, test } from "../helpers"
 
@@ -12,8 +13,10 @@ import { expect, newProject, newSession, openProject, pickMode, test } from "../
 /** The question over the message box: a command has its own dock in the new design, an edit the same one in both. */
 const question = (page: Page) =>
   page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
-const answer = (page: Page, name: "Allow once" | "Allow always" | "Deny") =>
-  question(page).getByRole("button", { name, exact: true }).click()
+async function answer(page: Page, name: "Allow once" | "Allow always" | "Deny") {
+  await readPermission(page)
+  await question(page).getByRole("button", { name, exact: true }).click()
+}
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
 const mode = (page: Page) => page.locator('[data-action="prompt-mode"]').filter({ visible: true })
 

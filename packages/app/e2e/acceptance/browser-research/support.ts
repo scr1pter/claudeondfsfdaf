@@ -7,6 +7,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Page } from "@playwright/test"
 import { composer, expect, harness, type ModelServer, newSession, openProject, sendPrompt, waitForReply } from "../helpers"
+import { readPermission } from "../../utils/app"
 
 // What the browser-research specs share: a fake web on 127.0.0.1, the desktop app's real browser agent running in
 // Electron under a virtual display, a stand-in for the desktop's research browsers, and reads of the engine's own API.
@@ -598,6 +599,7 @@ export async function answerAsk(page: Page, directory: string, pattern: string, 
   const pending = await engineJSON<Ask[]>("/permission", { directory })
   const ask = pending.find((item) => item.patterns.length === 1 && item.patterns[0] === pattern)
   expect(ask, `the engine's pending ask for ${pattern}`).toBeDefined()
+  await readPermission(page)
   await dock.getByRole("button", { name: answer === "once" ? "Allow once" : "Deny", exact: true }).click()
   await expect
     .poll(async () => (await engineJSON<Ask[]>("/permission", { directory })).some((item) => item.id === ask!.id))
