@@ -554,7 +554,8 @@ export function movePastes(from: object, to: object) {
 /**
  * An undo puts the message it took back into the box; with none left (`message` undefined) the box is emptied of it.
  * Words that were not sent stay, behind the message, which takes the place of the one an undo before put there (`held`:
- * the messages that can be). A terminal command shares the box with no message.
+ * the messages that can be). A terminal command shares the box with no message: it stays, and the message is the last
+ * one in the history.
  */
 export function putBack(
   box: ReturnType<ReturnType<typeof usePrompt>["capture"]>,
@@ -562,9 +563,13 @@ export function putBack(
   held: readonly Prompt[],
   parts: readonly Part[] = [],
 ) {
-  if (!message && terminalBox(box)) return
   const now = box.current()
-  const own = terminalBox(box) ? undefined : ownWords(now, held)
+  const terminal = terminalBox(box)
+  if (terminal && (!message || promptWords(now).trim())) {
+    if (message) shown.get(box)?.at(-1)?.remember(message)
+    return
+  }
+  const own = terminal ? undefined : ownWords(now, held)
   if (!own) {
     if (message) box.set(message)
     if (!message) box.reset()
@@ -916,11 +921,12 @@ const lastAsked = new Map<string, Promise<boolean>>()
 const stops = new Map<string, number>()
 export const stopsOf = (sessionID: string | undefined) => (sessionID ? (stops.get(sessionID) ?? 0) : 0)
 
-// The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
-const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
+// The composers that show each box: a draft can be left and opened again while its message is on its way.
+type Shown = { mode: Accessor<"normal" | "shell">; remember: (message: Prompt) => void }
+const shown = new WeakMap<object, readonly Shown[]>()
 /** Whether what this box holds, or what is typed into it now, goes to the terminal. */
 export const terminalBox = (box: { shell: () => boolean }) =>
-  box.shell() || !!shown.get(box)?.some((mode) => mode() === "shell")
+  box.shell() || !!shown.get(box)?.some((composer) => composer.mode() === "shell")
 // Boxes still shown after their first message went out, with what gives their session the words written there since.
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
@@ -1104,10 +1110,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // This composer can stay while the page goes from one box to another.
   createEffect(() => {
     const box = prompt.capture()
-    const mode = () => input.mode()
-    shown.set(box, [...(shown.get(box) ?? []), mode])
+    const own: Shown = { mode: () => input.mode(), remember: (message) => input.addToHistory(message, "normal") }
+    shown.set(box, [...(shown.get(box) ?? []), own])
     onCleanup(() => {
-      const others = shown.get(box)!.filter((item) => item !== mode)
+      const others = shown.get(box)!.filter((item) => item !== own)
       shown.set(box, others)
       if (others.length) return
       if (!started.get(box)?.(input.mode() === "shell")) return
