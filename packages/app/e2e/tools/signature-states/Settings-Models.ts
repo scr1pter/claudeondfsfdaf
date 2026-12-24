@@ -19,6 +19,7 @@ const states: BoardStates = {
     menu: "none",
     local: "false",
   },
+  always: { shell: "takeover" },
   base: {
     ...open,
     scenario: "models",

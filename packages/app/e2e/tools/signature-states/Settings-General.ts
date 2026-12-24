@@ -41,6 +41,7 @@ const states: BoardStates = {
     shell: "takeover",
     branches: "false",
   },
+  always: { shell: "takeover" },
   base: {
     ...open,
     scenario: "settings-general",
