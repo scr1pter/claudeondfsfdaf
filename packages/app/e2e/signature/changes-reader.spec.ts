@@ -109,8 +109,9 @@ test("flag on: Show full file, the change keys and the file keys", async ({ page
   await page.getByRole("button", { name: "More actions" }).click()
   await page.getByRole("menuitemcheckbox", { name: "Show full file" }).click()
   await expect(folds(page)).toHaveCount(0)
-  await page.keyboard.press("Escape")
+  // The choice closes the menu, and the focus is back on its button.
   await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "More actions" })).toBeFocused()
   await toTop(page)
   await expect.poll(async () => (await rows(page))[0]).toMatch(/^1 /)
 
@@ -249,6 +250,50 @@ test("flag on: the mode control has the board's tooltip and menu width", async (
   await expect(slot(page, "summary-label")).toHaveAttribute("title", "Choose which changes to show")
   await page.locator(".session-review-v2-mode").click()
   await expect.poll(async () => (await page.locator('[data-slot="select-v2-content"]').boundingBox())?.width).toBe(220)
+  const check = (name: string) => page.getByRole("option", { name }).locator('[data-slot="menu-v2-item-indicator"] svg')
+  await expect(check("Git changes")).toBeVisible()
+  await expect(check("Last turn changes")).toBeHidden()
+
+  // The chip counts the files listed, the header those of the working tree.
+  const badge = page.locator('[data-vxs-part="pane-badge"]')
+  await expect(badge.first()).toHaveText("6")
+  await page.getByRole("option", { name: "Last turn changes" }).click()
+  await expect(slot(page, "summary-label")).toContainText("1 file changed last turn")
+  await expect(badge.first()).toHaveText("1")
+  await expect(page.locator('[data-vxs-tool="changes"]')).toContainText("6")
+})
+
+test("flag on: an edited comment is saved with Comment, as on the board", async ({ page }) => {
+  await open(page, true)
+  await page.getByRole("button", { name: "Comment actions" }).click()
+  await page.getByRole("menuitem", { name: "Edit" }).click()
+  await page.locator('[data-slot="line-comment-v2-textarea"]').fill("Use the head commit's time.")
+  await page.locator('[data-slot="line-comment-v2-footer-actions"]').getByRole("button", { name: "Comment" }).click()
+  await expect(page.locator('[data-slot="line-comment-v2-text"]')).toHaveText("Use the head commit's time.")
+})
+
+test("flag on: Commit asks in the board's dialog and says only that it is done", async ({ page }) => {
+  await open(page, true)
+  await slot(page, "back").click()
+  const sent: string[] = []
+  await page.route(/\/memory\/posting-check(?:\?|$)/, (route) =>
+    route.request().method() === "POST" ? route.fulfill({ json: { status: "clean" } }) : route.fallback(),
+  )
+  await page.route(/\/vcs\/commit(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    sent.push(route.request().postDataJSON().message)
+    return route.fulfill({ json: { committed: true, sha: "0123456789" } })
+  })
+  await page.getByRole("button", { name: "Commit to scope-evidence", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Commit to scope-evidence" })
+  await expect(dialog.getByRole("textbox", { name: "Commit message" })).toBeFocused()
+  await expect.poll(async () => (await dialog.boundingBox())?.width).toBe(440)
+  await expect(dialog.getByRole("button")).toHaveText(["Cancel", "Commit to scope-evidence"])
+  await dialog.getByRole("button", { name: "Commit to scope-evidence" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText("Committed to scope-evidence", { exact: true })).toBeVisible()
+  await expect(page.getByText("Reversible with git reset")).toHaveCount(0)
+  expect(sent).toEqual(["Update 6 files"])
 })
 
 test("flag off: today's reader keeps four lines of context, its own bars and no chip", async ({ page }) => {

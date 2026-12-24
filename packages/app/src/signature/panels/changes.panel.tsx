@@ -17,7 +17,11 @@ export default definePanel({
     createEffect(() => setPanelFacts("changes", files() || undefined))
     onCleanup(() => setPanelFacts("changes", undefined))
   },
-  badge: () => (panelFacts.changes === undefined ? undefined : { text: String(panelFacts.changes) }),
+  // The chip counts what the list shows; the header keeps the working tree's count.
+  badge: () => {
+    const count = panelFacts.listed ?? panelFacts.changes
+    return count ? { text: String(count) } : undefined
+  },
   canOpen: (ctx) => !!ctx.session && panelFacts.review,
   render: () => <PanelSlot id="review" />,
 })

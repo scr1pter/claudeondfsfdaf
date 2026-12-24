@@ -502,13 +502,18 @@ test.describe("the menu of an agent", () => {
 })
 
 test.describe("search and filters", () => {
-  test("search narrows the agents, the summary and the messages, and Clear brings them back", async ({ page }) => {
+  test("search narrows the agents and leaves the counts, the conflict and the messages, as the board does", async ({
+    page,
+  }) => {
     await open(page)
     await dashboard(page).getByRole("searchbox", { name: "Search agents" }).fill("packaging")
     expect(await shown(page)).toEqual(["cloud:sample-0", "pw_packaging"])
-    await expect(dashboard(page)).toContainText("2 agents")
-    await expect(dashboard(page).getByRole("region", { name: "File conflicts" })).toHaveCount(0)
-    await expect(dashboard(page).getByRole("region", { name: "Messages between agents" })).toHaveCount(0)
+    await expect(dashboard(page)).toContainText("8 agents")
+    await expect(dashboard(page)).toContainText("1 file conflict")
+    await expect(dashboard(page).getByRole("region", { name: "File conflicts" })).toBeVisible()
+    await expect(dashboard(page).getByRole("region", { name: "Messages between agents" })).toBeVisible()
+    await dashboard(page).getByRole("searchbox").fill("Group: Menu")
+    expect(await shown(page)).toContain("pw_swarm2")
     await dashboard(page).getByRole("searchbox").fill("nobody works on this")
     await expect(dashboard(page)).toContainText("No matching agents")
     await dashboard(page).getByRole("button", { name: "Clear", exact: true }).click()

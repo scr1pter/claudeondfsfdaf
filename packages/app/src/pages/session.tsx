@@ -42,6 +42,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
+import { setPanelFacts } from "@/signature/session/panel-slots"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureHeader } from "@/signature/header"
@@ -472,8 +473,8 @@ function CommitDialog(props: {
   }
 
   return (
-    <Dialog title={props.label}>
-      <div class="flex flex-col gap-4 min-w-96">
+    <Dialog title={props.label} class="vector-commit-dialog">
+      <div data-slot="commit-form" class="flex flex-col gap-4 min-w-96">
         <TextField
           label="Commit message"
           multiline
@@ -501,11 +502,15 @@ function CommitDialog(props: {
             </div>
           )}
         </Show>
-        <div class="text-13-regular text-text-weak" style={{ "line-height": "var(--line-height-normal)" }}>
+        <div
+          data-slot="commit-note"
+          class="text-13-regular text-text-weak"
+          style={{ "line-height": "var(--line-height-normal)" }}
+        >
           Stages every change and commits it to the current branch. This is reversible with{" "}
           <code>git reset --soft HEAD~1</code>.
         </div>
-        <div class="flex justify-end gap-2">
+        <div data-slot="commit-actions" class="flex justify-end gap-2">
           <Button variant="ghost" onClick={() => dialog.close()}>
             Cancel
           </Button>
@@ -961,6 +966,11 @@ export default function Page() {
     return true
   }
 
+  createEffect(() =>
+    setPanelFacts("listed", signature() && store.changes !== "git" && reviewReady() ? reviewCount() : undefined),
+  )
+  onCleanup(() => setPanelFacts("listed", undefined))
+
   // The commit goes to the branch that is checked out, which its button, dialog and notice name.
   const target = (from = sync()) => commitTarget(from.data.vcs?.branch)
   // Only for the git working-tree view, with actual changes.
@@ -1005,9 +1015,12 @@ export default function Page() {
       showToast({
         variant: "success",
         title: `Committed${target(input.from)}`,
-        description: sha
-          ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
-          : "Changes committed to the current branch.",
+        // The board's toast is the title alone; its dialog has said how to undo a commit.
+        description: signature()
+          ? undefined
+          : sha
+            ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
+            : "Changes committed to the current branch.",
       })
     },
     onError: (error) => {
@@ -1294,7 +1307,7 @@ export default function Page() {
     moreLabel: language.t("common.moreOptions"),
     editLabel: language.t("common.edit"),
     deleteLabel: language.t("common.delete"),
-    saveLabel: language.t("common.save"),
+    saveLabel: language.t(signature() ? "ui.lineComment.submit" : "common.save"),
   }))
 
   const isEditableTarget = (target: EventTarget | null | undefined) => {
