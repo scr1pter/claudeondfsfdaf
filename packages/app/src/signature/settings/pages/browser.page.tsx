@@ -246,9 +246,11 @@ function Profile() {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const profile = platform.browserProfile
-  const [remember, setRemember] = createSignal(true)
+  // Nothing is claimed before it is read, nor when it cannot be: the switch then stands off and cannot be used.
+  const [remember, setRemember] = createSignal(profile ? undefined : true)
+  const [unread, setUnread] = createSignal(false)
   const [asking, setAsking] = createSignal(false)
-  void profile?.remembers().then(setRemember)
+  void profile?.remembers().then(setRemember, () => setUnread(true))
   return (
     <Show when={profile || desktopBrowser()}>
       <SettingsSection title="vxs.settings.browser.profile" description={ctx.t("vxs.settings.browser.profile.text")}>
@@ -256,7 +258,8 @@ function Profile() {
           title={ctx.t("vxs.settings.browser.remember")}
           description={[
             ctx.t("vxs.settings.browser.remember.text"),
-            remember() ? "" : ctx.t("vxs.settings.browser.remember.off"),
+            remember() === false ? ctx.t("vxs.settings.browser.remember.off") : "",
+            unread() ? ctx.t("vxs.settings.browser.remember.unread") : "",
           ]
             .filter(Boolean)
             .join(" ")}
@@ -264,7 +267,8 @@ function Profile() {
           {(row) => (
             <SettingsSwitch
               {...row}
-              checked={remember()}
+              checked={!!remember()}
+              disabled={remember() === undefined}
               onChange={(value) => {
                 setRemember(value)
                 void profile?.setRemember(value).then(
