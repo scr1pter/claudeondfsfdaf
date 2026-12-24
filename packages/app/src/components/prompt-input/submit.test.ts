@@ -2826,6 +2826,37 @@ describe("the first send of a draft", () => {
     expect(sentPrompts).toEqual([])
   })
 
+  for (const wait of ["its worktree is prepared", "the engine is told the mode"])
+    test(`a first message is in its conversation's box when the page is reloaded while ${wait}`, async () => {
+      const { Worktree } = await import("@/utils/worktree")
+      const gate = Promise.withResolvers<boolean>()
+      if (wait.startsWith("the engine")) modeTaken = gate.promise
+      search = { draftId: `draft-${wait}` }
+      const session = written("")
+      // A draft's words go from storage with its tab: only what is in the session's box is there after the reload.
+      const box = Object.assign(written("fix this"), { capture: (scope?: object) => (scope ? session : box) })
+      const page = createRoot((close) => ({ submit: composer({ prompt: box }), close }))
+      const sending = page.submit.handleSubmit(enter)
+      await until(() => settled.length === 1 && (wait.startsWith("the engine") || optimistic.length === 1))
+      expect(session.text()).toBe("")
+      window.dispatchEvent(new Event("pagehide"))
+      // No timer runs in a page that goes.
+      for (const _ of Array.from({ length: 50 })) await Promise.resolve()
+      expect(session.text()).toBe("fix this")
+      gate.resolve(true)
+      Worktree.ready(ServerScope.local, "/repo/main/new-1")
+      await sending
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(sentPrompts).toEqual([])
+      // Shown again without being loaded, the page sends it like any other.
+      modeTaken = true
+      params = { id: "session-1" }
+      search = {}
+      await composer({ prompt: session, info: () => ({ id: "session-1" }) }).handleSubmit(enter)
+      await until(() => sentPrompts.length === 1)
+      page.close()
+    })
+
   for (const mode of ["normal", "shell"] as const)
     test(`a second Enter in a session while a slow engine answers sends nothing twice, ${mode}`, async () => {
       params = { id: "session-1" }

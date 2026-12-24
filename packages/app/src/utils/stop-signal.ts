@@ -27,6 +27,14 @@ export function stopWaits(sessionID: string) {
   own?.abort()
 }
 
+// A message that waits is only in memory, so every wait ends with its page: the words are back in their box, which is
+// kept. Nobody pressed Stop, so the listeners hear nothing.
+window.addEventListener("pagehide", () => {
+  const waits = [...running.values()]
+  running.clear()
+  waits.forEach((own) => own.abort())
+})
+
 /** Told of every stop. The follow-up queue holds on it until the person resumes it. */
 export function onStop(listener: (sessionID: string) => void) {
   listeners.add(listener)
