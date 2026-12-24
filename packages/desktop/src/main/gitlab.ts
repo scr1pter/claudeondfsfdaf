@@ -53,6 +53,11 @@ async function prepareCommit(
     if (init.failed) return "Couldn't initialize a git repository in this folder."
   }
 
+  // A commit made now would belong to no branch, and the push would take another branch's commits, or put it on main.
+  const branch = await execGit(["branch", "--show-current"], { cwd: projectPath, timeoutMs: 10_000 })
+  if (!branch.failed && !branch.stdout.trim())
+    return "Your repository is on no branch right now, so nothing was committed or pushed. Switch to a branch, then try again."
+
   const add = await stageAll({ cwd: projectPath, timeoutMs: 60_000 })
   record("git add -A", add)
   if (add.failed) return lastLines(add.stderr, 4) || "Git could not stage your changes."

@@ -223,6 +223,19 @@ describe.skipIf(process.platform === "win32").each(buttons)("%s", (_name, press)
     }
   })
 
+  test("commits and pushes nothing while the repository is on no branch", async () => {
+    await using tmp = await temporary()
+    const { root, remote } = await project(tmp.path)
+    await standInGithubCli(tmp.path)
+    git(root, "switch", "-q", "--detach")
+    await writeFile(join(root, "new"), "new\n")
+    const result = await press(root)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("branch")
+    expect(git(remote, "branch")).toBe("")
+    expect(git(root, "rev-list", "--count", "HEAD")).toBe("1\n")
+  })
+
   test("says why when Vector Local does not let git start", async () => {
     await using tmp = await temporary()
     const { root, remote } = await project(tmp.path)
