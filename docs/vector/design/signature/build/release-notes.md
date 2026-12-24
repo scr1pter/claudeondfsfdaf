@@ -129,6 +129,11 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The Live list also holds the runs of your cloud computer; each opens its conversation or the list of jobs.
 - A finished terminal of an agent says with which code it ended.
 - A key removed right after the start is gone from the model list at once. (both)
+- A site that asks for a certificate in Vector's browser gets none of yours, and a page that goes full screen fills its own view. (both)
+- After "Stop automatic sharing", the public copies made automatically no longer follow their conversations, and one that never went through is withdrawn. (both)
+- What you type into a dialog that opens together with another page stays in that dialog.
+- Dictation leaves the keyboard in the message box.
+- A chat begun under zero data retention offers only the models it may use. (both)
 
 ## Limits to name
 
