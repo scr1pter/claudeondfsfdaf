@@ -1598,7 +1598,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         seed(sessionDirectory, created)
         session = created
         if (shouldAutoAccept) void permission.enableAutoAccept(session.id, sessionDirectory)
-        if (input.askInSession?.()) void permission.disableAutoAccept(session.id, sessionDirectory)
+        // The folder it starts in may be another one than the box spoke for, with Full access of its own.
+        if (input.askInSession?.() || (!input.autoAccept() && permission.wantsAutoAccept(session.id, sessionDirectory)))
+          void permission.disableAutoAccept(session.id, sessionDirectory)
         local.session.promote(sessionDirectory, session.id, upgraded)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         // Read before the page changes, which starts the new session's box as a message box.

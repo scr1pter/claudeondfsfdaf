@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on } from "solid-js"
 import type { Message, MemoryResearchSource, ResearchNote } from "@vectordevai/sdk/v2/client"
 import { ResearchSignals } from "@vectordevai/core/research/signals"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useSignature } from "@/signature/flag"
@@ -54,6 +55,7 @@ export type ResearchSourcesProps = {
 
 function LegacySources(props: ResearchSourcesProps) {
   const sdk = useSDK()
+  const permission = usePermission()
   const sync = useSync()
   const [picked, setPicked] = createSignal<string>()
   const [viewing, setViewing] = createSignal<{ source: string; note?: string }>()
@@ -91,6 +93,7 @@ function LegacySources(props: ResearchSourcesProps) {
     const last = (sync().data.message?.[lead] ?? []).findLast(
       (message): message is Extract<Message, { role: "user" }> => message.role === "user",
     )
+    if (!(await permission.settle(lead, sdk().directory))) return
     const result = await sdk()
       .client.session.promptAsync({
         sessionID: lead,

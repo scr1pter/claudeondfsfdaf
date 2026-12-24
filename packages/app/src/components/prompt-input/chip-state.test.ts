@@ -89,6 +89,20 @@ describe("access mode", () => {
     expect(chip("nothing", true).value()).toBe("plan")
   })
 
+  test("a choice still on its way can be taken back, though the box shows the mode the engine has", () => {
+    const set: boolean[] = []
+    const mode = createComposerMode({
+      plan: () => false,
+      setPlan: () => undefined,
+      accepting: () => true,
+      wanted: () => false,
+      toggleAccepting: (enabled) => void set.push(enabled),
+    })
+    expect(mode.value()).toBe("full")
+    mode.set("full")
+    expect(set).toEqual([true])
+  })
+
   test("Manual turns both off and never toggles what is already off", () => {
     const { state, mode } = switches({ plan: false, accepting: false })
     mode.set("manual")

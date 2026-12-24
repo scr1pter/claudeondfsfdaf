@@ -437,6 +437,8 @@ export function createBrowserController(input: {
     // A prompt sent while the run is still being stopped could be stopped with it.
     if (giving() || taking()) return
     setGiving(true)
+    // The handoff's answer goes on with a turn; a message starts one, in the mode the message box shows.
+    if (sessionID && !handoff() && !(await permission.settle(sessionID, sdk().directory))) return setGiving(false)
     const question = handoff()
     const user = turn().user
     const answer = question

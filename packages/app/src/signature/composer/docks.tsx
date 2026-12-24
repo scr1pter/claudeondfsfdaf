@@ -8,6 +8,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { useLanguage } from "@/context/language"
+import { commandPermissionScope } from "@/pages/session/composer/terminal-permission-scope"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
 const NAME = "\u0001"
@@ -40,6 +41,13 @@ export function SignatureCommandDock(props: {
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
   const language = useLanguage()
+  const scope = () => commandPermissionScope(props.request)
+  // The folder's name, then the way to where the command runs, or that place alone when it is outside.
+  const place = () => {
+    const workdir = scope()?.workdir
+    if (!workdir) return props.project
+    return /^([\\/]|[a-z]:)/i.test(workdir) ? workdir : `${props.project}/${workdir.replaceAll("\\", "/")}`
+  }
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
   let root: HTMLElement | undefined
   const editor = () =>
@@ -78,10 +86,12 @@ export function SignatureCommandDock(props: {
       </div>
       <p data-slot="hint">
         {hint()[0]}
-        <span data-slot="project">{props.project}</span>
+        <span data-slot="project">{place()}</span>
         {hint()[1]}
       </p>
-      <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
+      <For each={scope() ? [scope()!.command] : props.request.patterns}>
+        {(command) => <div data-slot="command">{command}</div>}
+      </For>
       <div data-slot="actions">
         <VxsButton kind="ghost" disabled={props.responding} onClick={() => decide("reject")}>
           {language.t("ui.permission.deny")}

@@ -68,8 +68,10 @@ export function createComposerMode(input: {
   plan: Accessor<boolean>
   setPlan: (enabled: boolean) => void
   accepting: Accessor<boolean>
-  /** Flips auto-accept for the session, or for the directory before a session exists. */
-  toggleAccepting: () => void
+  /** What the person chose, where the engine has yet to take it; `accepting` when left out. */
+  wanted?: Accessor<boolean>
+  /** Sets auto-accept for the session, or for the directory before a session exists. */
+  toggleAccepting: (enabled: boolean) => void
   /** What Manual asks here; "mode" when left out. */
   asks?: Accessor<ManualAsks>
 }) {
@@ -83,8 +85,8 @@ export function createComposerMode(input: {
     )
   })
   const setFullAccess = (enabled: boolean) => {
-    if (input.accepting() === enabled) return
-    input.toggleAccepting()
+    if (input.accepting() === enabled && (input.wanted ?? input.accepting)() === enabled) return
+    input.toggleAccepting(enabled)
   }
   return {
     options,

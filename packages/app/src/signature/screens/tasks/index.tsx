@@ -8,6 +8,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
@@ -66,6 +67,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
   const tasks = props.tasks
   const pane = backgroundTasksPane
   const sdk = useSDK()
+  const permission = usePermission()
   const sync = useSync()
   const settings = useSettings()
   const dialog = useDialog()
@@ -85,8 +87,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const sessionID = tasks.rootID()
     if (!sessionID || !tasks.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
+    const settle = () => permission.settle(sessionID, directory)
     void import("@/features/race/dialog").then((module) =>
-      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} />),
+      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} />),
     )
   }
 
