@@ -68,9 +68,11 @@ function readSaved(key: string) {
   }
 }
 
-function save(key: string, url: string) {
+/** Without an address it forgets the one it has. */
+function save(key: string, url: string | undefined) {
   try {
-    localStorage.setItem(key, url)
+    if (url) localStorage.setItem(key, url)
+    if (!url) localStorage.removeItem(key)
   } catch {
     // Local convenience only.
   }
@@ -156,6 +158,9 @@ export function createBrowserController(input: {
   const agentTab = createMemo(() => open().find((tab) => tab.active))
   /** The page on screen, which has no address yet while a new tab loads: what the Private switch is for. */
   const shown = createMemo(() => state.tabs.find((tab) => tab.active))
+  /** Keeps where the page is, to open there next time. That page is a shared one, so a private one's is not kept. */
+  const remember = () => save(storageKey, shown()?.private ? undefined : shown()?.url)
+  createEffect(on(() => !!shown()?.private, remember, { defer: true }))
 
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
@@ -351,7 +356,7 @@ export function createBrowserController(input: {
       if (!beside) setTabs(applyPage(state.tabs, { url, title: "", loading: true }))
       setState({ blank: false, loading: true })
     })
-    save(storageKey, url)
+    if (beside || !shown()?.private) save(storageKey, url)
     // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
     syncBounds()
     requestAnimationFrame(syncBounds)
@@ -443,22 +448,23 @@ export function createBrowserController(input: {
   }
 
   // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
-  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.
-  const follow = async (url: string) => {
-    // One that cannot open here opens in the default browser, so nothing is said of it.
-    if (!(await mine(true)) || disposed) return platform.openLink(url)
+  // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser, or
+  // wherever its asker says.
+  const follow = async (link: ReturnType<typeof takeLinks>[number]) => {
+    // One that cannot open here goes elsewhere, so nothing is said of it.
+    if (!(await mine(true)) || disposed) return link.elsewhere()
     batch(() => {
       setState("covers", "film", false)
       setState("film", -1)
     })
     const before = open().map((tab) => tab.id)
     // Not waited for: a site that hangs must not hold the next link.
-    void go(url, true, false, { own: true }).then((report) => {
+    void go(link.url, true, false, { own: true }).then((report) => {
       if (report?.ok) return
       // Its tab is there and in front, on a page that did not load: said here, not opened a second time.
       if (report?.tabs?.some((tab) => tab.url && !before.includes(tab.id)))
         return failed("vxs.browser.openFailed", report.error)
-      platform.openLink(url)
+      link.elsewhere()
     })
   }
   // One after the other: a second click must not open its page while the first is still stopping the run.
@@ -466,7 +472,7 @@ export function createBrowserController(input: {
   createEffect(() => {
     // Until the desktop has said which pages are open, a link would replace the one in front.
     if (!api || !(state.attached || state.blank)) return
-    takeLinks(input.contextId).forEach((url) => (line = line.then(() => follow(url))))
+    takeLinks(input.contextId).forEach((link) => (line = line.then(() => follow(link))))
   })
 
   const [giving, setGiving] = createSignal(false)
@@ -640,7 +646,7 @@ export function createBrowserController(input: {
           )
       })
       if (event.crashed && !input.watching) failed("vxs.browser.crashed", t("vxs.browser.crashed.detail"))
-      if (event.url) save(storageKey, event.url)
+      if (event.url) remember()
       requestAnimationFrame(syncBounds)
     })
     // While a blank tab is in front the page events stop, and this is how the panel hears of Vector's tabs. A report
@@ -652,6 +658,8 @@ export function createBrowserController(input: {
         // The desktop forgot this panel with the browser. Without a new attach the next page would open out of sight.
         return void attachPage()
       }
+      // Another window has the page now: a blank tab stands here, and choosing the page's tab takes it back.
+      if (event.shown && event.here === false && state.attached) setState("blank", true)
       if (event.tabs !== state.tabs.length) return void list()
       if (event.url && !state.attached)
         setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.busy }))

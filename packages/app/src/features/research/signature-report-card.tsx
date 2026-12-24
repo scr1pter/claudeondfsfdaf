@@ -12,6 +12,7 @@ import {
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useLanguage } from "@/context/language"
+import { oneClick } from "@/utils/one-press"
 import type { ReportFormat } from "./report-download"
 import { HELD } from "./research-model"
 import { readCount, reportHead, uncited } from "./research-view"
@@ -174,11 +175,12 @@ export function SignatureReportCard(
                 size={24}
                 kind="danger"
                 disabled={report.busy()}
-                onClick={() => {
+                // It takes the place of the button that asked.
+                onClick={oneClick(() => {
                   setAsking(false)
                   setLeaving(true)
                   void report.forget()
-                }}
+                })}
               >
                 {language.t("vxs.research.report.forget")}
               </VxsButton>

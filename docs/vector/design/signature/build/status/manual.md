@@ -42,7 +42,7 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
    An allow from Vector's defaults, a repository or the session becomes a question; a deny or an ask stays. Agent files in
    the global folder and `VECTOR_PERMISSION` do not count as their own words.
 3. **Tools from plugins and MCP servers ask too**, because Vector cannot see what they do. Only a tool that a server in the
-   person's own settings marks as read-only does not.
+   person's own settings, or one they added in Connections, marks as read-only does not.
 4. **If the person's own settings allow every edit and command,** the box shows Full access and Manual cannot be chosen;
    its row says why.
 5. **An engine that does not know the mode** (an older server, or one where this person is a guest): the message is sent,
@@ -62,6 +62,10 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     the conversation stood still. It was there before; with more questions it would have been met more often.
 11. **Today's design takes the message box away while a question waits,** as before. There the mode is changed with the
     command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
+12. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
+    a single key. A line at a shell's prompt still asks when it is submitted, and ctrl-c, which only stops a program, does
+    not ask. On Windows Vector cannot tell that a shell is running a program, so there this holds only for a terminal the
+    agent opened with the program itself.
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, and agents of other makers started from Host locally. A program that holds the server's

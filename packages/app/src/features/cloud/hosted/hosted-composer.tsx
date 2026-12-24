@@ -628,7 +628,12 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                         </ButtonV2>
                       }
                     >
-                      <ButtonV2 variant="danger" disabled={busy(session.id)} onClick={() => void stop(session)}>
+                      {/* The second click of a double click is no answer: nobody has read the question yet. */}
+                      <ButtonV2
+                        variant="danger"
+                        disabled={busy(session.id)}
+                        onClick={(event: MouseEvent) => event.detail < 2 && void stop(session)}
+                      >
                         Stop now
                       </ButtonV2>
                     </Show>
@@ -703,7 +708,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                               <ButtonV2
                                 variant="contrast"
                                 disabled={busy(KEPT)}
-                                onClick={() => void startDownload(item.computer)}
+                                onClick={(event: MouseEvent) => event.detail < 2 && void startDownload(item.computer)}
                               >
                                 Start the computer
                               </ButtonV2>
@@ -716,7 +721,10 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                   <Show
                     when={confirmingStart()}
                     fallback={
-                      <ButtonV2 variant="ghost" onClick={() => hideKeptOffer(view().until)}>
+                      <ButtonV2
+                        variant="ghost"
+                        onClick={(event: MouseEvent) => event.detail < 2 && hideKeptOffer(view().until)}
+                      >
                         Not now
                       </ButtonV2>
                     }

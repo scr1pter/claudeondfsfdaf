@@ -98,11 +98,14 @@ export function createBrain() {
     setAnswered(settings.value ? { ...settings.value } : undefined)
   })
 
-  // Every change goes through the engine, which checks the user's edits as it checks the agent's.
+  // Every change goes through the engine, which checks the user's edits as it checks the agent's. What it answers after
+  // the person moved on to another server or repository is not said there.
   const act: Act = async (run, done) => {
     const current = client()
     if (!current) return false
+    const here = place()
     const result = await run(current).catch((error: unknown) => ({ error, data: undefined }))
+    if (place() !== here) return !result.error
     if (result.error) {
       fail(errorMessage(result.error))
       return false
@@ -118,6 +121,8 @@ export function createBrain() {
     server,
     platform,
     directory,
+    /** Which server and repository the page is about. */
+    place,
     client,
     version,
     refresh,
@@ -141,16 +146,17 @@ export function createBrain() {
     /** Saves the owner's settings: what the engine kept shows at once, or what was there before when it refuses. */
     configure: async (change: Parameters<VectorClient["memory"]["settings"]["update"]>[0], done: string) => {
       const before = answered()
+      const here = place()
       if (before) setAnswered({ ...before, ...change, facets: { ...before.facets, ...change?.facets } })
       const saved = await act(
         (current) =>
           current.memory.settings.update(change).then((result) => {
-            if (result.data) setAnswered(result.data)
+            if (result.data && place() === here) setAnswered(result.data)
             return result
           }),
         done,
       )
-      if (!saved && before) setAnswered(before)
+      if (!saved && before && place() === here) setAnswered(before)
       return saved
     },
   }

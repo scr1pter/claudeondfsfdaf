@@ -121,7 +121,7 @@ export type BrowserTab = {
   driven?: boolean
   /** How often approvals had been taken back when it did. What it was allowed then does not count after another. */
   drivenAt?: number
-  /** Whether the page is told it is shown and focused while no Preview shows it (ensureDrawn). */
+  /** Whether the page is told it is shown and focused: to have it drawn in no Preview (ensureDrawn), or for Vector's keys. */
   emulated: boolean
   /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
   issues: IssueLog
@@ -666,7 +666,7 @@ export function setActivityTargets(targets: () => readonly BrowserWindow[]) {
 function emitActivity(context: BrowserContext, closed = false) {
   const tab = activeTab(context)
   const contents = tab && !tab.contents.isDestroyed() ? tab.contents : undefined
-  const payload: BrowserAgentActivity = {
+  const payload: Omit<BrowserAgentActivity, "here"> = {
     contextId: context.id,
     url: contents?.getURL() ?? "",
     title: contents?.getTitle() ?? "",
@@ -678,7 +678,8 @@ function emitActivity(context: BrowserContext, closed = false) {
   for (const window of activityTargets()) {
     if (window.isDestroyed()) continue
     try {
-      window.webContents.send("browser-agent-activity", payload)
+      const here = payload.shown && window === context.hostWindow
+      window.webContents.send("browser-agent-activity", { ...payload, here } satisfies BrowserAgentActivity)
     } catch {
       // A window closing as it is told: it has nothing left to show.
     }
@@ -691,13 +692,15 @@ let idleTimer: ReturnType<typeof setInterval> | undefined
 
 /**
  * Closes the browsers idle for IDLE_CLOSE_MS that no Preview shows and no command is using, as the research browsers
- * close when idle. A Preview showing one keeps it open. Returns the ids it closed.
+ * close when idle. A Preview showing one keeps it open, and so does a page the user keeps private: opened again, it
+ * would be shared. Returns the ids it closed.
  */
 export function closeIdleContexts(at = Date.now()) {
   const idle = Array.from(contexts.values()).filter(
     (context) =>
       context.busy === 0 &&
       !(context.hostWindow && !context.hostWindow.isDestroyed()) &&
+      !context.tabs.some((tab) => tab.private) &&
       at - context.lastUsedAt >= IDLE_CLOSE_MS,
   )
   idle.forEach(destroyContext)
@@ -885,6 +888,8 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     recordPageInput(context.intent, input.type, Date.now())
     if (context.intent.userInputAt === before) return
     Object.assign(tab, { gestureAt: context.intent.userInputAt, again: undefined, driven: false })
+    // The user is in the page now, so it hears the truth about its focus again.
+    if (tab.emulated) void emulateShown(tab, false)
   })
   contents.on("before-mouse-event", (event, input) => context.picking?.mouse(event, input))
   contents.on("before-input-event", (event, input) => previewKey(context, event, input))
@@ -1215,12 +1220,14 @@ async function attachView(event: IpcMainInvokeEvent, bounds?: { x: number; y: nu
     }
     if (!watchedWindows.has(win) && !ownWindows.has(win)) {
       watchedWindows.add(win)
-      // The browser a Preview shows closes with its window.
-      win.once("closed", () =>
+      // The browser a Preview shows closes with the last main window; while another is open, which may have the same
+      // session, its pages move to the park window as they are.
+      win.once("closed", () => {
+        const others = activityTargets().some((item) => item !== win && !item.isDestroyed() && !ownWindows.has(item))
         Array.from(contexts.values())
           .filter((item) => item.hostWindow === win)
-          .forEach(destroyContext),
-      )
+          .forEach((item) => (others && !leaving.now() ? letGo(item) : destroyContext(item)))
+      })
     }
     context.hostWindow = win
     // A panel that starts anew says itself, once it knows, that the user has the page.
@@ -1586,14 +1593,16 @@ function ensureView() {
 }
 
 /**
- * Puts the keyboard in the page for keys of the agent's. That brings the page's window forward too, so none is taken
- * while any task's panel shows a private page, or another task's shows one the user has: they may be typing a password.
+ * Readies the page for keys of the agent's. They are sent to the page itself, which is only told that it has the
+ * keyboard: the real one stays where the user types, in the message box or another program, or their next words and
+ * Enter would land in the page. No keys are sent while any task's panel shows a private page, or another task's shows
+ * one the user has: they may be typing a password.
  */
-function takeKeyboard() {
-  const contents = ensureView()
+async function takeKeyboard() {
+  const tab = ensureTab()
   refuseKeyboard()
   contextStorage.getStore()?.begin()
-  contents.focus()
+  if (!tab.emulated && !tab.contents.isFocused()) await emulateShown(tab, true)
 }
 
 // Nobody types in a page that crashed, or in a window that is minimized or not shown.
@@ -1816,7 +1825,7 @@ export async function type(selector: string, text: string) {
   // and a page's key handler can move it, so the characters after would land on another control.
   if (text.length > 0) {
     // The page may have answered slowly: it can be private, or another tab in front, by now.
-    takeKeyboard()
+    await takeKeyboard()
     const moved = await sendGuardedCharacters(
       text,
       () => runPageScript<boolean>(typingMoved, ref, isCredentialField),
@@ -1860,7 +1869,7 @@ export async function typeRef(ref: string, text: string) {
   await focusForKeys(ref, ref)
   if (text.length > 0) {
     // The page may have answered slowly: it can be private, or another tab in front, by now.
-    takeKeyboard()
+    await takeKeyboard()
     const moved = await sendGuardedCharacters(
       text,
       () => runPageScript<boolean>(typingMoved, ref, isCredentialField),
@@ -1917,11 +1926,11 @@ export async function press(key: string) {
   const guarded = async () => parsed.typesCharacter && (await credentialFocused())
   if (await guarded()) throw new Error(credentialRefusal("the focused field"))
   // The page may have answered slowly: it can be private, or another tab in front, by now.
-  takeKeyboard()
+  await takeKeyboard()
   try {
     // Electron's documented pattern: keyDown + char + keyUp. The char event is
     // what makes Enter actually submit forms and reach framework key handlers.
-    contents.sendInputEvent({ type: "keyDown", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
+    samePage(contents).sendInputEvent({ type: "keyDown", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
     if (parsed.char) samePage(contents).sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
