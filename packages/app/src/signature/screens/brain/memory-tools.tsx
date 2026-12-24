@@ -88,10 +88,11 @@ export function MemoryFile(props: { path?: string }) {
   const t = brain.t
   const editor = createLocalMemoryEditor(localMemoryApi)
   const [showing, setShowing] = createSignal(false)
+  // Unsaved words open the box with the page; only a press on Edit gives it the focus.
+  const [pressed, setPressed] = createSignal(false)
   onMount(() => {
     void editor.refresh()
-    // Text typed before the page was left waits here, unsaved.
-    editor.resume()
+    void editor.resume()
   })
   onCleanup(editor.leave)
   // The bridge edits this computer's file, which only the built-in server reads.
@@ -143,7 +144,7 @@ export function MemoryFile(props: { path?: string }) {
           )}
         </Show>
         <Show when={editor.editing()}>
-          <FileEditor editor={editor} />
+          <FileEditor editor={editor} focus={pressed()} />
         </Show>
         <Show when={editor.confirming()}>
           <Confirm
@@ -158,7 +159,13 @@ export function MemoryFile(props: { path?: string }) {
         </Show>
         <Show when={!editor.editing() && !editor.confirming()}>
           <div data-brain="buttons">
-            <Action kind="ghost" onClick={editor.edit}>
+            <Action
+              kind="ghost"
+              onClick={() => {
+                setPressed(true)
+                editor.edit()
+              }}
+            >
               {t(editor.state()?.exists === false ? "vxs.brain.file.add" : "vxs.brain.file.edit")}
             </Action>
             <Show when={editor.state()?.exists && editor.state()?.content}>
@@ -183,7 +190,7 @@ export function MemoryFile(props: { path?: string }) {
   )
 }
 
-function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor> }) {
+function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor>; focus: boolean }) {
   const brain = useBrain()
   const t = brain.t
   let root: HTMLDivElement | undefined
@@ -191,7 +198,7 @@ function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor> 
   return (
     <div ref={root} data-brain="editor" onKeyDown={(event) => escape(event, props.editor.cancelEdit)}>
       <textarea
-        ref={(element) => onMount(() => element.focus())}
+        ref={(element) => onMount(() => props.focus && element.focus())}
         aria-label={t("vxs.brain.file.edit")}
         rows={10}
         data-mono=""

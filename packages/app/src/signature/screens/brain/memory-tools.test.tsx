@@ -1,0 +1,170 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test"
+import { createRequire } from "node:module"
+import type { Component } from "solid-js"
+import type { LocalMemoryApi, LocalMemoryState } from "@/features/memory/local-memory-editor"
+import { signature, type VxsKey } from "../../i18n"
+
+// The Memory page's own parts on happy-dom: the real components, their words and the page's real reads and changes,
+// compiled with the installed Solid preset (as overlays.test.tsx does). The engine's answers, the desktop's bridge to
+// the memory file and the frame around the page are the test's. This is not browser acceptance.
+const compiler = createRequire(createRequire(import.meta.url).resolve("vite-plugin-solid"))
+const babel = compiler("@babel/core") as {
+  transformSync(source: string, options: object): { code?: string | null } | null
+}
+const browserSolid = "solid-js/dist/solid.js"
+const solid: typeof import("solid-js") = await import(browserSolid)
+mock.module("solid-js", () => solid)
+const browserWeb = "solid-js/web/dist/web.js"
+const web: typeof import("solid-js/web") = await import(browserWeb)
+mock.module("solid-js/web", () => web)
+const browserStore = "solid-js/store/dist/store.js"
+const store: typeof import("solid-js/store") = await import(browserStore)
+mock.module("solid-js/store", () => store)
+
+const loaded: { tools?: typeof import("./memory-tools"); brain?: typeof import("./brain") } = {}
+const engine: { memory: Record<string, unknown> } = { memory: {} }
+const cleanups: (() => void)[] = []
+// The whole page reads the learning settings; what they say does not matter here.
+const settings = { get: async () => ({ data: { learning: true } }) }
+
+beforeAll(async () => {
+  Bun.plugin({
+    name: "Memory page Solid DOM fixture",
+    setup(build) {
+      build.onLoad({ filter: /[\\/]packages[\\/](app|ui|session-ui)[\\/]src[\\/].*\.tsx$/ }, async (args) => ({
+        contents:
+          babel.transformSync(await Bun.file(args.path).text(), {
+            filename: args.path,
+            babelrc: false,
+            configFile: false,
+            parserOpts: { plugins: ["typescript", "jsx"] },
+            presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
+          })?.code ?? "",
+        loader: "ts",
+      }))
+    },
+  })
+  const server = await import("@/context/server")
+  mock.module("@/context/server", () => ({
+    ...server,
+    useServer: () => ({ key: "here", current: { type: "sidecar", variant: "base", http: { url: "http://here" } } }),
+  }))
+  mock.module("@/context/global", () => ({
+    useGlobal: () => ({ ensureServerCtx: () => ({ sdk: { createClient: () => engine } }) }),
+  }))
+  mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "desktop" }) }))
+  mock.module("../../frame/frame-context", () => ({ useFrameContext: () => ({ t: words }) }))
+  mock.module("../../settings/page-data", () => ({ useSettingsRepository: () => () => "/work/shop" }))
+  mock.module("../../registry/load.glob", () => ({ places: {}, commands: {}, panels: {}, settingsPages: {} }))
+  mock.module("@vectordevai/session-ui/markdown", () => ({ Markdown: () => null }))
+  loaded.brain = await import("./brain")
+  loaded.tools = await import("./memory-tools")
+})
+beforeEach(() => {
+  engine.memory = { settings }
+})
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  document.body.replaceChildren()
+  Reflect.deleteProperty(window, "api")
+  // What a closed box does with the focus comes a moment after it.
+  await Bun.sleep(0)
+})
+afterAll(() => {
+  Bun.plugin.clearAll()
+  mock.restore()
+})
+
+function words(key: VxsKey, values: Record<string, string | number> = {}) {
+  return Object.entries(values).reduce(
+    (text, [name, value]) => text.replaceAll(`{{${name}}}`, String(value)),
+    signature[key],
+  )
+}
+
+/** Draws a part of the page; what it gives back closes it. */
+function open(part: Component) {
+  const host = document.body.appendChild(document.createElement("div"))
+  const leave = web.render(() => {
+    const brain = loaded.brain!.createBrain()
+    return solid.createComponent(loaded.brain!.BrainContext.Provider, {
+      value: brain,
+      get children() {
+        return solid.createComponent(part, {})
+      },
+    })
+  }, host)
+  const close = () => {
+    leave()
+    host.remove()
+  }
+  cleanups.push(close)
+  return close
+}
+
+const button = (name: string) => {
+  const found = [...document.querySelectorAll("button")].find((item) => item.textContent?.trim() === name)
+  if (!found) throw new Error(`No button "${name}" in: ${document.body.textContent}`)
+  return found
+}
+const area = () => document.querySelector("textarea")
+const alert = () => document.querySelector('[role="alert"]')?.textContent ?? ""
+const type = (text: string) => {
+  area()!.value = text
+  area()!.dispatchEvent(new Event("input", { bubbles: true }))
+}
+/** Lets the bridge, the engine and the page answer each other. */
+const settle = () => Bun.sleep(20)
+
+/** The desktop's memory file: a save is held against what the editor opened, as the desktop holds it. */
+function disk(content: string) {
+  const file = { content, exists: true, held: undefined as Promise<void> | undefined }
+  const state = (): LocalMemoryState => ({
+    path: "/home/me/MEMORY.md",
+    exists: file.exists,
+    bytes: file.content.length,
+    entries: file.content ? file.content.split("\n").length : 0,
+    content: file.content,
+  })
+  const api: LocalMemoryApi = {
+    read: async () => state(),
+    write: async (next, expected) => {
+      await file.held
+      if (file.content !== expected) return { ...state(), conflict: true }
+      file.content = next
+      file.exists = true
+      return state()
+    },
+    clear: async () => {
+      file.content = ""
+      file.exists = false
+      return state()
+    },
+  }
+  Object.assign(window, { api: { localMemory: api } })
+  return file
+}
+
+test("words typed in the memory file and not saved are there when the page is opened again", async () => {
+  disk("- Use Bun")
+  const leave = open(loaded.tools!.MemoryFile)
+  await settle()
+  button("Edit local memory").click()
+  expect(document.activeElement).toBe(area())
+  type("- Use Bun\n- And tabs")
+  leave()
+
+  const elsewhere = document.body.appendChild(document.createElement("button"))
+  elsewhere.focus()
+  const again = open(loaded.tools!.MemoryFile)
+  await settle()
+  expect(area()?.value).toBe("- Use Bun\n- And tabs")
+  // Nobody asked for the box this time, so it leaves the focus where the person is.
+  expect(document.activeElement).toBe(elsewhere)
+
+  button("Cancel").click()
+  again()
+  open(loaded.tools!.MemoryFile)
+  await settle()
+  expect(area()).toBeNull()
+})
