@@ -17,7 +17,7 @@ const ENDED = `${PAGE}?code=${CODE}&state=${STATE}`
 type Call = { path: string; body: unknown }
 
 /** The app on another computer's engine, with everything the page sent, printed and opened. */
-async function open(page: Page, input: { path?: string; on?: boolean } = {}) {
+async function open(page: Page, input: { path?: string; on?: boolean; storage?: Record<string, string> } = {}) {
   const setup = scenario()
   // Set, the engine answers a sign-in's first request only once it resolves.
   const held: { until?: Promise<void> } = {}
@@ -68,6 +68,7 @@ async function open(page: Page, input: { path?: string; on?: boolean } = {}) {
       }),
       "vector.signature.sample.v1": JSON.stringify({ more: { connected: true }, connections }),
       "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }),
+      ...input.storage,
     },
   })
   await page.goto(input.path ?? (input.on === false ? setup.paths.session : "/place/connections"))
@@ -314,7 +315,7 @@ test("a second sign-in waits for the first, and each gets its own address", asyn
 })
 
 // The browser has just opened the sign-in's page, so this one does not wait: its address is to be pasted now.
-test("asked while a bug report is being written, it takes the report's place, and the report is back after it", async ({
+test("asked while a bug report is being written, it lies over the report, which keeps its words and the focus", async ({
   page,
 }) => {
   const app = await open(page)
@@ -330,7 +331,6 @@ test("asked while a bug report is being written, it takes the report's place, an
   await expect(report.getByRole("textbox")).toHaveValue("The panel jumps")
   engine.resolve()
   await expect(ask(page)).toBeVisible()
-  await expect(report).toHaveCount(0)
   await expect(field(page)).toBeFocused()
   await page.keyboard.type(ENDED)
   await expect(field(page)).toHaveValue(ENDED)
@@ -366,7 +366,30 @@ test("asked while the tour is shown, it ends the tour and has the focus", async 
   await finish(page).click()
   await expect(ask(page)).toHaveCount(0)
   await expect.poll(app.callbacks).toHaveLength(1)
-  await expect(help).toBeFocused()
+  // The row it was asked from: its Authorize button is gone, so its switch.
+  await expect(page.getByRole("switch", { name: "Turn docs on or off" })).toBeFocused()
+})
+
+test("asked while Getting started is open, it can be finished with the mouse and leaves it open", async ({ page }) => {
+  // Its More row is there until the steps are done or put away.
+  const app = await open(page, { storage: { "vector.onboarding.v1": JSON.stringify({ tour: true }) } })
+  const engine = Promise.withResolvers<void>()
+  app.held.until = engine.promise
+  await authorize(page).click()
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "More" }).click()
+  await page.getByRole("menuitem", { name: /^Getting started/ }).click()
+  const starting = page.locator('[data-vxs-dialog="getting-started"]')
+  await expect(starting).toBeVisible()
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  engine.resolve()
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.type(ENDED)
+  await finish(page).click()
+  await expect(ask(page)).toHaveCount(0)
+  await expect.poll(app.callbacks).toHaveLength(1)
+  await expect(starting).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(starting).toHaveCount(0)
 })
 
 test("asked late over another page, it gives the focus back to what was written there", async ({ page }) => {

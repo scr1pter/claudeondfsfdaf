@@ -6,16 +6,14 @@ import { useCommand } from "@/context/command"
 
 const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
 
-/** What had the focus before. Kept by the owner, it outlives a surface that leaves for a while and comes back. */
-export type Origin = { back?: HTMLElement }
-
 /**
  * The focus goes back to what had it. A menu that opened the surface closes while the surface is already up, and its
  * last act is to hand the focus to its own button: a drawer sees it arrive there, and a dialog's trap takes it straight
  * back, so both ends of a move count. Whatever took the focus on purpose as the surface left (the tour, another dialog,
  * a new message) keeps it.
  */
-export function returnFocus(surface: () => HTMLElement | undefined, place: Origin = {}) {
+export function returnFocus(surface: () => HTMLElement | undefined) {
+  const place = { back: undefined as HTMLElement | undefined }
   const note = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement) || target === document.body || surface()?.contains(target)) return
     if (target.closest('[role="menu"], [data-focus-trap]')) return

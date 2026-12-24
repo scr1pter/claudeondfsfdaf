@@ -9,6 +9,7 @@ import { useCommand } from "@/context/command"
 import { rectsDiffer } from "@/features/onboarding/spotlight-geometry"
 import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
+import { openSignatureOverlays } from "../frame/overlays"
 import { useShellSidebar } from "../frame/stores"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { useOwnKeys } from "../screens/getting-started/own-keys"
@@ -172,6 +173,9 @@ function Walkthrough(props: WalkthroughProps) {
   // (pages/layout-new.tsx). The tour gives way, and may be offered again, when a dialog comes that cannot wait, or when
   // something starts to wait for an answer: the question has to be seen and answered.
   dialog.hold(props.close)
+  createEffect(() => {
+    if (openSignatureOverlays().at(-1)?.id !== "walkthrough") props.close()
+  })
   createEffect(
     on(
       () =>
