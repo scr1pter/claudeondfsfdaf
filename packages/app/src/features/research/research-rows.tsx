@@ -283,8 +283,9 @@ function RunRows(props: { part: ToolPart; group: RunGroup }) {
   const working = () => !!props.group.current && sync().data.session_working(props.part.sessionID)
   const judge = createMemo(() => here().find((task) => task.kind === "judge"))
   const judging = () => judgeState(judge(), working())
-  // The judge reads the report, so it comes after it. The summary says what became of it.
-  const judgeShown = () => !!judge() && (!props.group.reported || judging() === "running")
+  // The judge reads the report, so it comes after it. The summary says what became of it. A run that Vector did alone has
+  // no summary, so its row stays.
+  const judgeShown = () => !!judge() && (!props.group.reported || judging() === "running" || summed().length === 0)
   const researchers = createMemo(() => props.group.tasks.filter((task) => task.kind === "researcher"))
   const last = () => !props.group.reported && researchers().at(-1)?.partID === props.part.id
   const ending = () => (working() ? undefined : props.group.ending)

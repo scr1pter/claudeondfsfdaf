@@ -4,6 +4,7 @@ import http from "node:http"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { composer, expect, harness, openSettings, settingsPanel } from "../helpers"
+import { modelPicker, modelSearch } from "../../utils/app"
 
 // Steps and stand-ins the models specs share. Playwright's workers run under Node, so every server here is node:http.
 
@@ -209,10 +210,13 @@ export function modelButton(page: Page) {
   return page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
 }
 
+/** A row of the open picker: a menu item in the old design; a radio of the short menu or a row of the list in the new. */
+const ROW = '[data-component="menu-v2-item"], [role="menuitemradio"], [data-slot="row"][data-place]'
+
 /** Opens the model picker from the composer's model button. */
 export async function openModelPicker(page: Page) {
   await modelButton(page).click()
-  const picker = page.locator(".vector-select-model-dialog")
+  const picker = modelPicker(page)
   await expect(picker).toBeVisible()
   return picker
 }
@@ -220,20 +224,22 @@ export async function openModelPicker(page: Page) {
 /** Picks a model by typing in the picker's search and clicking its row. */
 export async function pickModel(page: Page, search: string, name: string | RegExp) {
   const picker = await openModelPicker(page)
-  await picker.getByRole("searchbox").first().fill(search)
-  await picker.locator('[data-component="menu-v2-item"]').filter({ hasText: name }).first().click()
+  await modelSearch(page).fill(search)
+  await picker.locator(ROW).filter({ hasText: name }).first().click()
   await expect(picker).toBeHidden()
 }
 
 /** The rows the picker lists for `search`, by their model names. */
 export async function pickerRows(page: Page, search: string) {
   const picker = await openModelPicker(page)
-  await picker.getByRole("searchbox").first().fill(search)
+  await modelSearch(page).fill(search)
   // The list filters as the search changes; settle on what it shows.
   await page.waitForTimeout(300)
   // The footer's "Connect provider" is a row too; only the models count.
   const names = await picker
-    .locator('[data-component="menu-v2-item"]:not([data-slot="model-picker-footer"] *) [data-slot="model-row-name"]')
+    .locator(
+      '[data-component="menu-v2-item"]:not([data-slot="model-picker-footer"] *) [data-slot="model-row-name"], [role="menuitemradio"] [data-slot="name"], [data-slot="row"][data-place] [data-slot="name"]',
+    )
     .allInnerTexts()
   await page.keyboard.press("Escape")
   await expect(picker).toBeHidden()

@@ -1257,7 +1257,7 @@ export function MessageTimeline(props: {
                   >
                     {(action) => (
                       <Show when={vxs()} fallback={<CodiumError text={errorRow().text} action={action()} />}>
-                        <CodiumTurnError text={errorRow().text} action={action()} />
+                        <CodiumTurnError text={errorRow().text} action={action()} subagent={!!parentID()} />
                       </Show>
                     )}
                   </Show>

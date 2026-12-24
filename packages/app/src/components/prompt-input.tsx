@@ -1721,6 +1721,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       return hold === "started" ? language.t("vxs.commands.cloud.zdr.started") : undefined
     },
     chosen: () => signature() && !props.controls.session.id && cloudDraft(search.draftId),
+    running: () => cloudComputer.running() !== undefined,
     choose: (cloud) => {
       if (props.controls.session.id) return cloud ? void openCloud(delegationPromptText) : undefined
       if (search.draftId) setCloudDraft(search.draftId, cloud)
