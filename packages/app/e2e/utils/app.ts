@@ -107,6 +107,12 @@ export function modelSections(page: Page, label?: string) {
   return label ? heads.filter({ hasText: label }) : heads
 }
 
+/** A model in the open list by its accessible name, such as "Opus (latest), Claude Code". */
+export function modelRow(page: Page, name: string | RegExp) {
+  const named = { name, exact: typeof name === "string" }
+  return modelPicker(page).getByRole("menuitemradio", named).or(modelPicker(page).getByRole("button", named))
+}
+
 /** The rows of the composer's open Mode menu (Normal, Quick, Fast, Deep research). */
 export function speeds(page: Page) {
   const menu = page.locator('[data-component="prompt-mode-menu"]')
