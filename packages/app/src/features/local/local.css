@@ -455,3 +455,7 @@
 [data-component="settings-local"] [data-slot="local-check-layer"][data-status="fail"] {
   color: var(--vx-amber);
 }
+
+[data-slot="local-field"] [data-slot="local-input"] {
+  flex: none;
+}

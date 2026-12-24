@@ -20,6 +20,7 @@ declare global {
     __vectorE2E?: {
       computer?: FakeComputerScript
       computerControl?: ReturnType<typeof createFakeComputer>
+      surface?: Platform["surface"]
     }
   }
 }
@@ -216,6 +217,8 @@ async function bootstrap() {
     const fake = createFakeComputer(window.__vectorE2E.computer)
     platform.computer = fake
     window.__vectorE2E.computerControl = fake
+    // The desktop app says which of its copies this is (renderer/index.tsx); here a test does.
+    platform.surface = window.__vectorE2E.surface
   }
   if (!(root instanceof HTMLElement)) return
   const server: ServerConnection.Http = {

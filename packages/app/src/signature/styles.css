@@ -29,8 +29,14 @@
 @import "./screens/session-tools/terminal.css";
 @import "./screens/walkthrough/walkthrough.css";
 @import "./composer/model-picker/model-picker.css";
+@import "./composer/model-picker/models-more.css";
 @import "./settings/permissions.css";
 @import "./settings/zdr.css";
+@import "./screens/dialogs/dialogs.css";
+@import "./screens/getting-started/getting-started.css";
+@import "./screens/help-drawer/help-drawer.css";
+@import "./screens/feedback/feedback.css";
+@import "./screens/release-notes/release-notes.css";
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";
