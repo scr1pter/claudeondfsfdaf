@@ -113,3 +113,43 @@ for (const on of [true, false]) {
     await expect(offer).toHaveCount(0)
   })
 }
+
+const panel = (page: Page) => page.locator("#review-panel")
+const reader = (page: Page) => panel(page).locator('[data-component="session-review-v2"][data-view="file"]')
+
+test("flag on: Open diff on the Edited card opens that file, also over another pane", async ({ page }) => {
+  await open(page, { on: true })
+  const card = page.locator('[data-component="vxs-edited-card"]')
+  await card.getByRole("button", { name: /^Open diff for .*ai-review\.ts$/ }).click()
+  await expect(reader(page)).toBeVisible()
+  await expect(reader(page)).toContainText("ai-review.ts")
+
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
+  await card.getByRole("button", { name: /^Open diff for .*ai-review\.ts$/ }).click()
+  await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "review")
+  await expect(reader(page)).toBeVisible()
+})
+
+test("flag on: Review on the Edited card shows Changes over another pane", async ({ page }) => {
+  await open(page, { on: true })
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
+  await page
+    .locator('[data-component="vxs-edited-card"]')
+    .getByRole("button", { name: "Review", exact: true })
+    .click()
+  await expect(row(page, "ai-review.ts")).toBeVisible()
+})
+
+test("flag off: Review on today's card opens Changes on its list", async ({ page }) => {
+  await open(page, { on: false })
+  await page
+    .locator('[data-component="session-turn-diffs-group"]')
+    .getByRole("button", { name: "Review", exact: true })
+    .click()
+  await expect(row(page, "ai-review.ts")).toBeVisible()
+  await expect(reader(page)).toHaveCount(0)
+})

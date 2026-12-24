@@ -2315,7 +2315,12 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={openReviewPanel}
+                  onReviewChanges={(path) => {
+                    openReviewPanel()
+                    // The panel may be open on another pane.
+                    tabs().setActive("review")
+                    if (path) focusReviewDiff(path)
+                  }}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}

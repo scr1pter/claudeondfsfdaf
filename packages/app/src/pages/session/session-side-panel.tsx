@@ -4519,9 +4519,10 @@ export function SessionSidePanel(props: {
 
   const handleKeydown = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || !open() || event.defaultPrevented) return
+    // The last one is a drag of the Signature sidebar's edge, which Esc puts back.
     if (
       document.querySelector(
-        '[data-dialog-layer], [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]',
+        '[data-dialog-layer], [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-vxs-part="sidebar-resize"][data-dragging]',
       )
     )
       return
@@ -4530,7 +4531,7 @@ export function SessionSidePanel(props: {
     // the Background tasks pane, and a field in the panel (the Changes filter clears
     // first; once it is empty, Esc there leaves the field and the next one closes).
     const target = event.target
-    if (target instanceof Element && target.closest('[data-component="file-search"], .vector-bg-tasks')) return
+    if (target instanceof Element && target.closest('[data-component="file-search"], #vector-bg-tasks')) return
     if (
       target instanceof HTMLElement &&
       target.closest("#review-panel") &&

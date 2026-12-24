@@ -101,6 +101,19 @@ test("flag on: Escape closes the pane and gives focus back to its button", async
   await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: Escape in the pane closes it and leaves Changes open beside it`, async ({ page }) => {
+    const pane = await open(page, { on })
+    const panel = page.locator("#review-panel")
+    if (on) await page.locator('[data-vxs-tool="changes"]').click()
+    if (!on) await page.getByRole("button", { name: "Toggle review" }).click()
+    await expect(panel).toHaveAttribute("aria-hidden", "false")
+    await pane.getByRole("button", { name: "Close background tasks" }).focus()
+    await page.keyboard.press("Escape")
+    await expect(pane).toHaveCount(0)
+    await expect(panel).toHaveAttribute("aria-hidden", "false")
+  })
+
 test("flag on: a plain question is answered on the card", async ({ page }) => {
   const pane = await open(page)
   const sent: unknown[] = []
