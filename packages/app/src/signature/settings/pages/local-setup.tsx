@@ -109,8 +109,8 @@ export function LocalSetup(props: {
       added.length > 0 && added.length === state.chosen.length && added.every((item) => state.chosen.includes(item))
     )
   }
-  const next = () => {
-    if (setup.step() > 0 || settled()) return setup.next()
+  const next = (event: MouseEvent) => {
+    if (setup.step() > 0 || settled()) return setup.next(event)
     setChecked(false)
     void setup.add()
   }
@@ -458,7 +458,7 @@ export function LocalSetup(props: {
           fallback={
             <VxsButton
               kind="primary"
-              disabled={setup.step() === 0 && (state.adding || state.chosen.length === 0)}
+              disabled={state.saving || (setup.step() === 0 && (state.adding || state.chosen.length === 0))}
               onClick={next}
             >
               {ctx.t(state.adding ? "vxs.settings.local.setup.adding" : "vxs.settings.local.setup.next")}

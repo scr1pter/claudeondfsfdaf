@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 import { dict as ar } from "./ar"
 import { dict as br } from "./br"
@@ -29,5 +30,9 @@ describe("i18n parity", () => {
         expect(locale[key]).not.toBe(en[key])
       }
     }
+  })
+  test("every language calls the feature by its name where it says what still asks", () => {
+    for (const locale of [en, ...locales])
+      expect(locale["toast.permissions.autoaccept.on.description"]).toContain(Hands.NAME)
   })
 })

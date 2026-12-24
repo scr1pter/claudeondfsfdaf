@@ -1,4 +1,5 @@
 import type { EntitlementSnapshot } from "../../packages/schema/src/codium-entitlements.js"
+import { Hands } from "../../packages/schema/src/hands.js"
 import { ApiError } from "./http.js"
 import type { ModelPlanCaller } from "./model-plan-caller.js"
 import type { ModelPlanModel } from "./model-plan-config.js"
@@ -60,7 +61,7 @@ export async function beforeAdmit(
       (caller.run?.service === "cloud-agents" || caller.purpose === "cloud-agents") &&
       context.toolNames.some((name) => /^computer(?:$|[_-])/i.test(name))
     )
-      throw new ApiError(403, "MODEL_PLAN_BLOCKED", "Computer-use tools are not available to this run.")
+      throw new ApiError(403, "MODEL_PLAN_BLOCKED", `${Hands.NAME} is not available to this run.`)
     if (caller.run?.service === "hosted" || caller.purpose === "hosted") {
       const verify = options.assertHostedSessionLive ?? hosted.get()
       if (!verify || !caller.run?.sessionId)

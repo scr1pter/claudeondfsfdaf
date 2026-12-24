@@ -2,7 +2,6 @@
 // than the window's. The navigation and the pages are inside, so a page that uses the app's own contexts (useServer,
 // useServerSync, useServerSDK, useModels) is on the right server without knowing about this.
 import { QueryClientProvider } from "@tanstack/solid-query"
-import { useLocation } from "@solidjs/router"
 import { createMemo, Show, type ParentProps } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
@@ -11,8 +10,7 @@ import { PointedServerProvider, resolveRouteServer, ServerConnection, useServer 
 import { ServerSDKProvider } from "@/context/server-sdk"
 import { ServerSyncProvider } from "@/context/server-sync"
 import { useFrameContext } from "../frame/frame-context"
-import { parsePlacePath } from "../registry/places"
-import { parseSettingsRest } from "./search-index"
+import { SettingsServerName } from "./server-note"
 
 /** The pages that read or save something on the server. The others are about this computer, the account or the app. */
 const ON_SERVER = new Set([
@@ -74,41 +72,30 @@ export function SettingsServerScope(props: ParentProps) {
 }
 
 /**
- * Around the open page. With the task's server removed while Settings is open, a page that would read and save on it
- * says so: it never takes the window's server in its place.
+ * Around the open page, which says when it saves on another server than the window's. With the task's server removed
+ * while Settings is open, a page that would read and save on it says so: it never takes the window's in its place.
  */
 export function SettingsServerGate(props: ParentProps<{ page: string }>) {
   const bridge = useFrameContext().bridge
   const global = useGlobal()
   const language = useLanguage()
+  const server = useServer()
+  const name = () => (ON_SERVER.has(props.page) && server.key !== server.windowKey ? server.name : undefined)
   const gone = () => {
     const elsewhere = bridge.elsewhere()
     return !!elsewhere && ON_SERVER.has(props.page) && !resolveRouteServer(global.servers.list(), elsewhere.server)
   }
   return (
-    <Show when={gone()} fallback={props.children}>
+    <Show
+      when={gone()}
+      fallback={<SettingsServerName.Provider value={name}>{props.children}</SettingsServerName.Provider>}
+    >
       <div data-vxs-settings="page">
         <div data-part="column">
           <h1 data-part="title">{language.t("vxs.settings.server.gone")}</h1>
           <p data-part="subtitle">{language.t("vxs.settings.server.gone.text")}</p>
         </div>
       </div>
-    </Show>
-  )
-}
-
-/** Under a page's title, when what it saves goes to another server than the window's. */
-export function SettingsServerNote() {
-  const language = useLanguage()
-  const location = useLocation()
-  const server = useServer()
-  const name = () => {
-    const page = parseSettingsRest(parsePlacePath(location.pathname)?.rest ?? "").page
-    if (page && ON_SERVER.has(page) && server.key !== server.windowKey) return server.name
-  }
-  return (
-    <Show when={name()}>
-      {(name) => <p data-part="server">{language.t("vxs.settings.server", { name: name() })}</p>}
     </Show>
   )
 }

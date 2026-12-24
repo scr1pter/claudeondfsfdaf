@@ -992,7 +992,27 @@ test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a fre
   await expect(sidebar).toHaveCount(0)
 })
 
-test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page }) => {
+test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page, browser }) => {
+  const shortcuts = async (page: Page) => {
+    const settings = page.locator(".settings-v2-workspace")
+    await expect(async () => {
+      await page.keyboard.press("Meta+Comma")
+      await expect(settings).toBeVisible({ timeout: 1_000 })
+    }).toPass()
+    await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+    await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
+    return page
+      .locator("[data-keybind-id]")
+      .evaluateAll((rows) => rows.map((row) => `${row.getAttribute("data-keybind-id")}: ${row.parentElement?.textContent}`).sort())
+  }
+  // What today's app lists where the shell was never on. One of its commands is called "Toggle sidebar" too: a session
+  // link passes through the first layout, which has it.
+  const other = await browser.newContext()
+  const today = await other.newPage()
+  await open(today, {}, { on: false })
+  const never = await shortcuts(today)
+  await other.close()
+
   await open(page)
   const catalog = () =>
     page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
@@ -1000,14 +1020,8 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
   await seedSignature(page, { on: false })
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  expect(await shortcuts(page)).toEqual(never)
   const settings = page.locator(".settings-v2-workspace")
-  await expect(async () => {
-    await page.keyboard.press("Meta+Comma")
-    await expect(settings).toBeVisible({ timeout: 1_000 })
-  }).toPass()
-  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
-  await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
-  await expect(settings.getByText("Toggle sidebar", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
   // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.

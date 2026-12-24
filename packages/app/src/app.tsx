@@ -15,7 +15,7 @@ import { Splash } from "@vectordevai/ui/logo"
 import { ThemeProvider, useTheme } from "@vectordevai/ui/theme/context"
 import { MetaProvider } from "@solidjs/meta"
 import { type BaseRouterProps, Navigate, Route, Router, useParams, useSearchParams } from "@solidjs/router"
-import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
+import { QueryClientProvider } from "@tanstack/solid-query"
 import { Effect } from "effect"
 import {
   type Component,
@@ -43,6 +43,7 @@ import { ServerSyncProvider } from "@/context/server-sync"
 import { GlobalProvider, useGlobal } from "@/context/global"
 import { HighlightsProvider } from "@/context/highlights"
 import { LanguageProvider, type Locale, useLanguage } from "@/context/language"
+import { createQueryClient } from "@/utils/query-client"
 import { showToast } from "@/utils/toast"
 import { Hands } from "@vectordevai/schema/hands"
 import { LayoutProvider } from "@/context/layout"
@@ -514,15 +515,7 @@ declare global {
 }
 
 function QueryProvider(props: ParentProps) {
-  const client = new QueryClient({
-    defaultOptions: {
-      queries: {
-        refetchOnReconnect: false,
-        refetchOnMount: false,
-        refetchOnWindowFocus: false,
-      },
-    },
-  })
+  const client = createQueryClient()
   return <QueryClientProvider client={client}>{props.children}</QueryClientProvider>
 }
 

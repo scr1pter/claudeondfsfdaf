@@ -2,7 +2,7 @@
 // the switch off (frame/doors.ts). The places, overlays, pages and panes here are stand-ins (doors-fixture.ts); the
 // openers are the app's own. Also: feeds run once, one toast region, the pane commands and the panel's opening width.
 // Run: bunx playwright test e2e/signature/doors.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import scenario, { installScenario, projects } from "../tools/signature-scenarios/base"
 import newSession from "../tools/signature-scenarios/new-session"
@@ -546,7 +546,16 @@ test("flag on: a toast of either kind shows once, in the redesign's one region, 
   const today = region.getByRole("status").filter({ hasText: "Open a repository first" })
   await expect(today).toHaveCount(1)
   await expect(page.getByText("Open a repository first", { exact: true })).toHaveCount(1)
-  // The redesign's, while today's is still there.
+  const look = (node: Element) => {
+    const style = getComputedStyle(node)
+    return [style.width, style.backgroundColor, style.borderRadius, style.borderTopColor, style.boxShadow]
+  }
+  const first = await today.evaluate(look)
+  // Today's launcher opens all the same; the toast stays above it, and its button works.
+  await expect(page.locator("[data-vector-agent-launcher-overlay]")).toBeVisible()
+  await today.getByRole("button", { name: "Dismiss" }).click()
+  await expect(today).toHaveCount(0)
+  // The redesign's.
   await page.evaluate(() =>
     (globalThis as unknown as { showVxsToast: ShowToast }).showVxsToast({
       title: "Saved",
@@ -555,20 +564,41 @@ test("flag on: a toast of either kind shows once, in the redesign's one region, 
   )
   const saved = region.getByRole("status").filter({ hasText: "Saved" })
   await expect(saved).toHaveCount(1)
-  await expect(today).toHaveCount(1)
   // One look: the same card.
-  const look = (node: Element) => {
-    const style = getComputedStyle(node)
-    return [style.width, style.backgroundColor, style.borderRadius, style.borderTopColor, style.boxShadow]
-  }
-  expect(await today.evaluate(look)).toEqual(await saved.evaluate(look))
-  // Today's launcher opens all the same; the toasts stay above it and their buttons work.
-  await expect(page.locator("[data-vector-agent-launcher-overlay]")).toBeVisible()
+  expect(await saved.evaluate(look)).toEqual(first)
   await saved.getByRole("button", { name: "Undo" }).click()
   await expect(page.locator("html")).toHaveAttribute("data-undone", "yes")
   await expect(saved).toHaveCount(0)
-  await today.getByRole("button", { name: "Dismiss" }).click()
-  await expect(today).toHaveCount(0)
+})
+
+test("flag on: a toast keeps off the message box and off a dialog's buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page, { toast: true })
+  const toast = page.locator('[data-vxs="toast"]')
+  const show = () =>
+    page.evaluate(() =>
+      (globalThis as unknown as { showVxsToast(options: Record<string, unknown>): void }).showVxsToast({
+        title: "Update failed",
+        persistent: true,
+      }),
+    )
+  const box = async (target: Locator) => (await target.boundingBox())!
+  await show()
+  const dock = page.locator('[data-component="session-prompt-dock"]')
+  await expect
+    .poll(async () => (await box(dock)).y - ((await box(toast)).y + (await box(toast)).height))
+    .toBeCloseTo(8, 0)
+  // A dialog where the toast stands: it makes way, and comes back.
+  await page.evaluate(() => {
+    const dialog = document.createElement("div")
+    dialog.setAttribute("role", "dialog")
+    dialog.id = "over"
+    dialog.style.cssText = "position:fixed;left:400px;right:20px;top:300px;bottom:30px;z-index:300"
+    document.body.append(dialog)
+  })
+  await expect.poll(async () => (await box(toast)).y + (await box(toast)).height).toBeLessThanOrEqual(300)
+  await page.evaluate(() => document.getElementById("over")!.remove())
+  await expect.poll(async () => (await box(toast)).y).toBeGreaterThan(400)
 })
 
 // The model is connected and the repository open, but no answer has come yet: the card counts both as done.
@@ -583,16 +613,17 @@ test("flag on: More counts the first steps as the card does", async ({ page }) =
 })
 
 for (const on of [true, false])
-  test(`flag ${on ? "on" : "off"}: a first launch opens ${on ? "the redesign's" : "today's"} Getting started alone`, async ({
+  test(`flag ${on ? "on" : "off"}: a first launch has ${on ? "New session's Get set up card" : "today's Getting started"} alone`, async ({
     page,
   }) => {
     await open(page, {}, { on, path: "/", storage: { "vector.onboarding.v1": "{}" } })
     const checklist = page.getByRole("button", { name: "Close getting started", exact: true })
-    const dialog = page.locator('[data-vxs-dialog="getting-started"]')
-    await expect(on ? dialog : checklist).toBeVisible()
-    // Both would come 600 ms after the start.
+    const card = page.locator('[data-vxs-part="setup"]')
+    await expect(on ? card : checklist).toBeVisible()
+    // The checklist comes 600 ms after the start.
     await page.waitForTimeout(1_500)
-    await expect(on ? checklist : dialog).toHaveCount(0)
+    await expect(on ? checklist : card).toHaveCount(0)
+    await expect(page.locator('[data-vxs-dialog="getting-started"]')).toHaveCount(0)
   })
 
 test("flag on: a shortcut the person recorded replaces the default one", async ({ page }) => {

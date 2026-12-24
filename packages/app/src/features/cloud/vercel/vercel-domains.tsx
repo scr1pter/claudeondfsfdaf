@@ -1,5 +1,6 @@
 import { createEffect, For, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { vercelApi, vercelErrorText, type VercelDomain } from "./vercel-api"
 import { domainStatusLabel, domainStatusTone } from "./vercel-model"
 import { createConfirm, formatWhen, VercelLinkRequired, type VercelNotice } from "./vercel-ui"
@@ -220,7 +221,8 @@ export function VercelDomains(props: { projectPath: string; notice: VercelNotice
                   data-variant="danger"
                   type="button"
                   disabled={Boolean(state.busy)}
-                  onClick={() => confirm.request(`remove-${domain.name}`, () => void remove(domain))}
+                  onKeyDown={oneKey}
+                  onClick={oneClick(() => confirm.request(`remove-${domain.name}`, () => void remove(domain)))}
                 >
                   {confirm.armed(`remove-${domain.name}`) ? "Confirm remove?" : "Remove"}
                 </button>

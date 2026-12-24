@@ -194,3 +194,52 @@ describe("a terminal's screen, saved as the panel lets go of it", () => {
     expect(session.all()).toEqual([])
   })
 })
+
+describe("a terminal started again", () => {
+  test("takes its own tab, and none once that tab closed meanwhile", async () => {
+    const started: PromiseWithResolvers<{ data: { id: string; title: string } }>[] = []
+    const removed: string[] = []
+    const sdk = {
+      directory: "/repo",
+      client: {
+        pty: {
+          create: () => {
+            const next = Promise.withResolvers<{ data: { id: string; title: string } }>()
+            started.push(next)
+            return next.promise
+          },
+          list: () => Promise.resolve({ data: [] }),
+          remove: (input: { ptyID: string }) => {
+            removed.push(input.ptyID)
+            return Promise.resolve({ data: true })
+          },
+        },
+      },
+      event: { on: () => () => undefined },
+    } as unknown as DirectorySDK
+    const answer = (id: string) => started.at(-1)!.resolve({ data: { id, title: id } })
+    const session = solid.createRoot(() => createWorkspaceTerminalSession(sdk, "/repo-again", ServerScope.local))
+    const ids = () => session.all().map((pty) => pty.id)
+    for (const id of ["pty_1", "pty_2", "pty_3"]) {
+      const opened = session.new()
+      answer(id)
+      await opened
+    }
+
+    // The tab before it closes: the new terminal still takes the place of the one it stands for.
+    const second = session.clone("pty_2")
+    await session.close("pty_1")
+    answer("pty_4")
+    await second
+    expect(ids()).toEqual(["pty_4", "pty_3"])
+
+    // Its own tab closes: the others keep theirs, and the new terminal does not run on unseen.
+    const gone = session.clone("pty_4")
+    await session.close("pty_4")
+    answer("pty_5")
+    await gone
+    expect(ids()).toEqual(["pty_3"])
+    expect(session.active()).toBe("pty_3")
+    expect(removed).toEqual(["pty_1", "pty_4", "pty_5"])
+  })
+})

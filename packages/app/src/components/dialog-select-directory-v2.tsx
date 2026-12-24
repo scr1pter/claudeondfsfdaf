@@ -92,7 +92,7 @@ export function DialogSelectDirectoryV2(props: DialogSelectDirectoryV2Props) {
     if (!policy.includeFiles) return { query: value, items: directories.slice(0, 5) }
     const files = await sdk.client.find
       .files({ directory: root(), query: pickerFileSearchQuery(root(), value, home()), type: "file", limit: 20 })
-      .then((result) => result.data ?? [])
+      .then((result) => (Array.isArray(result.data) ? result.data : []))
       .catch(() => [])
     const results = [
       ...directories,
@@ -117,7 +117,7 @@ export function DialogSelectDirectoryV2(props: DialogSelectDirectoryV2Props) {
         if (!activeTreeNavigation(generation, navigation)) return Promise.resolve(undefined)
         return sdk.client.file
           .list({ directory: absolute, path: "" })
-          .then((result) => result.data ?? [])
+          .then((result) => (Array.isArray(result.data) ? result.data : undefined))
           .catch(() => undefined)
       })
     listings.set(key, request)
