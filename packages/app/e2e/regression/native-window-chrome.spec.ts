@@ -4,6 +4,9 @@ import { nativeWindowChromeLayout } from "../../src/components/native-window-chr
 
 const stylesheet = await readFile(new URL("../../src/components/native-window-chrome.css", import.meta.url), "utf8")
 const read = (path: string) => readFile(new URL(`../../src/signature/${path}`, import.meta.url), "utf8")
+const sheets = (
+  await Promise.all(["screens/workflows/runs/runs.css", "screens/workflows/review/review.css"].map(read))
+).join("\n")
 const signature = (
   await Promise.all(["frame/frame.css", "frame/session-tabs.css", "screens/session-tools/editor.css"].map(read))
 ).join("\n")
@@ -113,3 +116,25 @@ test("Signature's first row keeps its padding where the window draws no buttons"
   await expect(page.locator("[data-vxs-header]")).toHaveCSS("padding-right", "12px")
   await expect(page.locator("[data-vxs-session-tabs]")).toHaveCSS("padding-right", "8px")
 })
+
+for (const [name, html] of [
+  ["repository trust banner", '<div data-component="prompt-trust-banner" style="padding:8px 16px">ROW</div>'],
+  ["coordinated runs", '<section class="vxs-runs"><header>ROW</header></section>'],
+  [
+    "review sheet",
+    '<section data-vxs-review="sheet" style="position:fixed;top:0;right:0"><div class="vxs-rv-head">ROW</div></section>',
+  ],
+  [
+    "agent dashboard",
+    '<div style="position:fixed;inset:0"><header data-vector-agent-dashboard-header style="display:flex">ROW</header></div>',
+  ],
+] as const) {
+  test(`Windows buttons cover nothing of what opens at the top: ${name}`, async ({ page }) => {
+    const row = '<div style="display:flex;flex:1"><span style="flex:1"></span><button>Close</button></div>'
+    await page.setContent(`
+      <html data-shell="signature" data-vector-native-chrome="windows" style="--vector-native-chrome-right:138px">
+      <style>body{margin:0}${sheets}${stylesheet}</style>${html.replace("ROW", row)}</html>`)
+    const box = (await page.getByRole("button", { name: "Close" }).boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width - 138)
+  })
+}
