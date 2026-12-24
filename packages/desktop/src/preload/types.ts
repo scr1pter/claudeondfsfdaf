@@ -585,6 +585,8 @@ export type BrowserAgentTab = {
   loading: boolean
   /** The user keeps this page from Vector (setShared). */
   private?: boolean
+  /** Who opened the page's site here: the agent only after its asks. Absent once an import took that back. */
+  by?: "agent" | "user"
 }
 
 export type BrowserAgentDialog = {
