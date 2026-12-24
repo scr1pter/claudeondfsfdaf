@@ -117,6 +117,8 @@ export const workflowReview = {
   "vxs.review.inPlace":
     "This agent worked in your repository itself. Its changes are already there, so there is nothing to merge or discard.",
   "vxs.review.done": "Done",
+  "vxs.review.remove": "Remove from list",
+  "vxs.review.removeTip": "Takes the agent off the list, and deletes its own folder if that is still there.",
   "vxs.review.doneTip": "Takes the agent off the list. Its changes stay in your repository.",
   "vxs.review.alreadyClosed": "This agent's changes were already merged or discarded.",
   "vxs.review.runClosed": "This run is no longer waiting for review, so nothing was merged.",

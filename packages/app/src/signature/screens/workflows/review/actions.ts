@@ -92,7 +92,8 @@ export async function readAgain(bridge: Bridge, id: string) {
   if (pending()[id]) return
   bridge.workspaces.clearError()
   // Once its review is closed nobody asks any more, and a change of task answers "not read" though nothing is wrong.
-  if (note ? watching.get(id) : reviewNote(id)?.unread) setReviewNote(id, note)
+  if (note && !watching.get(id)) return
+  if (reviewNote(id)?.unread || (note && !reviewNote(id))) setReviewNote(id, note)
 }
 
 /** Whether the agent is still the one on screen; `holds` compares what it changed. */
@@ -248,7 +249,10 @@ export const mergeRunApproved = (
     return failure(error || after?.error || "", "vxs.review.failed")
   })
 
-/** Takes an agent that worked in the repository itself off the list. Its changes stay where they are. */
+/**
+ * Takes an agent off the list: one that worked in the repository itself, whose changes stay where they are, or a closed
+ * one, whose folder goes too if the desktop had to keep it. The desktop asks first when that deletes something.
+ */
 export const finish = (bridge: Bridge, id: string) =>
   exclusively(id, "remove", async () => {
     bridge.workspaces.clearError()

@@ -581,6 +581,15 @@ function Review(props: {
             {t("vxs.review.done")}
           </ActionButton>
         </Show>
+        <Show when={closed() && !props.record.swarmRunId}>
+          <ActionButton
+            title={t("vxs.review.removeTip")}
+            off={props.missing || !!step()}
+            press={() => void finish(ctx.bridge, id()).then((done) => (done ? props.close() : keepFocus()))}
+          >
+            {t("vxs.review.remove")}
+          </ActionButton>
+        </Show>
         <Show when={!inPlace() && !closed() && !working()}>
           <Show when={props.record.isolation === "git-worktree" && !props.record.pullRequestUrl}>
             <ActionButton

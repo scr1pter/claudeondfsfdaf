@@ -247,6 +247,22 @@ test("Open PR says when the repository's own check before a commit is skipped", 
   await expect(line).toBeVisible()
 })
 
+test("a merged agent whose folder was kept can be removed, after the desktop's question", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined, swarmRunId: undefined } })
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  const remove = button(sheet, "Remove from list")
+  await expect(remove).toBeVisible()
+  await page.evaluate(
+    () =>
+      void (window.reviewDesk.fail.remove = "1 file that git ignores is deleted too: data/big.db. Remove it again."),
+  )
+  await remove.click()
+  await expect(sheet.getByRole("alert")).toContainText("data/big.db")
+  await remove.click()
+  await expect(sheet).toHaveCount(0)
+  expect((await calls(page)).filter((call) => call.startsWith("remove"))).toHaveLength(2)
+})
+
 test("an agent that worked in the repository itself is only marked done", async ({ page }) => {
   const sheet = await openSheet(page, {
     agent: { swarmRole: undefined, isolatedPath: projects[0]!.directory, sourcePath: projects[0]!.directory },

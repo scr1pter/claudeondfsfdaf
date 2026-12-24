@@ -438,6 +438,12 @@ describe("Merge all, Open PR and Discard", () => {
     expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "main" })).toBe(false)
     await readAgain(fake.bridge, agent.id)
     expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    const close = watchReview(agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    fake.state.unread = true
+    await readAgain(fake.bridge, agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.branchChanged")
+    close()
     const other = record()
     fake.state.records = [other]
     fake.state.unread = true
