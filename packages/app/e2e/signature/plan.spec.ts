@@ -397,6 +397,20 @@ test("running: the pane's tab counts the steps, and Live does not say the plan i
   await expect(page.getByText("Plan ready for you", { exact: true })).toHaveCount(0)
 })
 
+test("ready: Live still says so after a follow-up that brought no new plan", async ({ page }) => {
+  await open(page, {
+    tune: (mock) => {
+      const row = mock.sessions.find((session) => session.id === WARN_ID)
+      // What the engine leaves behind when the turn answered in words.
+      Object.assign(row ?? {}, {
+        metadata: { plan: { state: "drafting", version: "plan_1", steps: 0, files: 0, done: 0, messageID: "msg_1" } },
+      })
+    },
+  })
+  const live = page.getByRole("region", { name: "Live" })
+  await expect(live.getByText("Plan ready for you", { exact: true })).toBeVisible()
+})
+
 test("ready: the pane's tab has a dot, the Panels menu says Ready, Live says the plan is ready", async ({ page }) => {
   await open(page)
   const live = page.getByRole("region", { name: "Live" })
