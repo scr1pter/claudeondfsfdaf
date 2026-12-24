@@ -1,3 +1,4 @@
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { NodeHttpServer } from "@effect/platform-node"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import fs from "fs/promises"
@@ -2099,6 +2100,17 @@ describe("event stream presence", () => {
         const seen = yield* next(other.events, "client.joined")
         expect(seen.properties.clientID).not.toBe(joined.properties.clientID)
         expect(JSON.stringify([joined, seen])).not.toMatch(/ada|grace/)
+
+        // A guest who learned the mark does not pass for the owner's window: relayed guests have the owner's name.
+        const guest = yield* openAbortableEventStream(directory, {
+          authorization: basic("vector", "anything"),
+          "x-vector-profile": "ada",
+          [GUEST_REQUEST_HEADER]: "1",
+        })
+        const unmasked = yield* next(first.events, "client.joined")
+        expect(unmasked.properties.clientID).not.toBe(joined.properties.clientID)
+        guest.close()
+        yield* next(first.events, "client.left")
 
         // An older app sends no mark and counts as before.
         const old = yield* window()

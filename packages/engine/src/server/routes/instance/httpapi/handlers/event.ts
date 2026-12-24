@@ -20,18 +20,20 @@ import { RequestOwner } from "@vectordevai/server/request-owner"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 
 type Presence = EventV2.Data<typeof ServerEvent.ClientJoined>
+type Peer = { presence: Presence; owner: boolean; profile?: string }
 
-// One random mark per app profile, which all its windows send. It stays here: no client is told another's.
-const PROFILE_HEADER = "x-vector-profile"
+// One random mark per app profile, which all its windows send. It stays here: no client is told another's, and
+// ../server.ts keeps it out of traces, because who knows it could stay unseen.
+export const PROFILE_HEADER = "x-vector-profile"
 
 // Who is connected to each directory's event stream, keyed by directory. Lives
 // for the process so a newcomer can be told about peers that arrived earlier.
-const rosters = new Map<string, Map<string, { presence: Presence; profile?: string }>>()
+const rosters = new Map<string, Map<string, Peer>>()
 
 function roster(directory: string) {
   const existing = rosters.get(directory)
   if (existing) return existing
-  const created = new Map<string, { presence: Presence; profile?: string }>()
+  const created = new Map<string, Peer>()
   rosters.set(directory, created)
   return created
 }
@@ -88,17 +90,20 @@ export function eventResponse(events: EventV2.Interface, request: HttpServerRequ
     const queue = yield* Queue.unbounded<EventV2.Payload>()
     const profile = request.headers[PROFILE_HEADER]
     // This connection and the same person's other windows: never announced to them. The name alone does not make two
-    // clients one person, as everyone on a server without passwords has the same.
+    // clients one person, as everyone on a server without passwords has the same; nor does the mark, which a guest
+    // could have learned.
     const own = new Set([self.clientID])
     const isOwn = (clientID: string) => {
       const peer = roster(instance.directory).get(clientID)
-      if (profile && peer?.profile === profile && peer.presence.username === self.username) own.add(clientID)
+      if (profile && peer?.profile === profile && peer.owner === owner && peer.presence.username === self.username)
+        own.add(clientID)
       return own.has(clientID)
     }
     const unsubscribe = yield* events.listen((event) =>
       Effect.sync(() => {
         const clientID = presenceClient(event)
-        if (!clientID || !isOwn(clientID)) Queue.offerUnsafe(queue, event)
+        if (!clientID || !isOwn(clientID)) return Queue.offerUnsafe(queue, event)
+        if (event.type === ServerEvent.ClientLeft.type) own.delete(clientID)
       }),
     )
     yield* Effect.addFinalizer(() => unsubscribe)
@@ -111,7 +116,7 @@ export function eventResponse(events: EventV2.Interface, request: HttpServerRequ
     const peers = [...roster(instance.directory).values()]
       .map((peer) => peer.presence)
       .filter((peer) => !isOwn(peer.clientID))
-    roster(instance.directory).set(self.clientID, { presence: self, profile })
+    roster(instance.directory).set(self.clientID, { presence: self, owner, profile })
     yield* events.publish(ServerEvent.ClientJoined, self, { location })
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
