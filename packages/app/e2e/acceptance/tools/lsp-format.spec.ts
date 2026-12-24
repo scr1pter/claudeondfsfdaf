@@ -6,6 +6,7 @@ import {
   newSession,
   openProject,
   openSettings,
+  pickMode,
   sendPrompt,
   test,
   transcript,
@@ -38,6 +39,7 @@ test("in a trusted project a write is formatted and an edit's type error is repo
   const trust = await answerTrustWhenAsked(page, "trust")
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await trust.answered()
   await expect.poll(async () => (await engineJSON<Trust>("/config/trust", project)).trusted).toBe(true)
   await expect
@@ -109,6 +111,7 @@ test("in a project the user does not trust, nothing formats the file or checks i
   const trust = await answerTrustWhenAsked(page, "not now")
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await trust.answered()
   expect((await engineJSON<Trust>("/config/trust", project)).trusted).toBe(false)
 

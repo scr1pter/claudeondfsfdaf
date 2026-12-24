@@ -714,6 +714,9 @@ import type {
   SessionMessagesData,
   SessionMessagesErrors,
   SessionMessagesResponses,
+  SessionModeData,
+  SessionModeErrors,
+  SessionModeResponses,
   SessionPromptAsyncData,
   SessionPromptAsyncErrors,
   SessionPromptAsyncResponses,
@@ -5006,6 +5009,22 @@ export class Session2 extends HeyApiClient {
   public fork<ThrowOnError extends boolean = false>(options: Options<SessionForkData, ThrowOnError>) {
     return (options.client ?? this.client).post<SessionForkResponses, SessionForkErrors, ThrowOnError>({
       url: "/session/{id}/fork",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    })
+  }
+
+  /**
+   * Set the mode
+   *
+   * Set the message box's mode for a session. In manual, every change to a file and every command asks first; full asks as the rules say. Only the server owner may set it, and only the window that set manual can set full again.
+   */
+  public mode<ThrowOnError extends boolean = false>(options: Options<SessionModeData, ThrowOnError>) {
+    return (options.client ?? this.client).post<SessionModeResponses, SessionModeErrors, ThrowOnError>({
+      url: "/session/{id}/mode",
       ...options,
       headers: {
         "Content-Type": "application/json",

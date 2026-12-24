@@ -408,6 +408,9 @@ export const dict = {
     "権限の要求は自動的に承認されます。Vector Cloud のアカウント変更、ブラウザーでの機密性の高い操作、コンピューター操作、繰り返されるツール呼び出しは引き続き確認を求めます。",
   "toast.permissions.autoaccept.off.title": "権限の自動承認を停止しました",
   "toast.permissions.autoaccept.off.description": "権限の要求には承認が必要になります",
+  "toast.permissions.mode.failed.title": "モードを変更できませんでした",
+  "toast.permissions.mode.refused.description":
+    "この会話は別のウィンドウまたは別のコンピューターで Manual に設定されました。そちらで変更するか、新しい会話を始めてください。",
   "toast.model.none.title": "モデルが選択されていません",
   "toast.model.none.description": "このセッションを要約するにはプロバイダーを接続してください",
   "toast.file.loadFailed.title": "ファイルの読み込みに失敗しました",
@@ -734,7 +737,7 @@ export const dict = {
   "settings.permissions.section.tools": "ツール",
   "settings.permissions.toast.updateFailed.title": "権限の更新に失敗しました",
   "settings.permissions.page.description":
-    "このフォルダーでの {{agent}} エージェントの各ツールのルールです。設定と Vector の既定値から決まります。ルールを変えるには、設定ファイルの permission を編集してください。",
+    "このフォルダーでの {{agent}} エージェントの各ツールのルールです。設定と Vector の既定値から決まります。ルールを変えるには、設定ファイルの permission を編集してください。 Manual では、ご自身の設定ファイルで許可していない編集とコマンドの前にも、毎回確認します。",
   "settings.permissions.approved.title": "常に許可済み",
   "settings.permissions.approved.description":
     "このフォルダーで「常に許可」と答えたものです。Vector を終了するまで許可されたままです。削除すると、もう一度確認されます。",

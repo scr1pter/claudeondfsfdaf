@@ -302,6 +302,11 @@ export interface Interface {
   readonly tools: () => Effect.Effect<Record<string, Tool>>
   /** Tools of Vercel's and Supabase's own MCP servers that ask under a vector_cloud permission, by tool key. */
   readonly cloudTools: () => Effect.Effect<Record<string, McpCloud.Request>>
+  /**
+   * The keys of the tools that say they only read (MCP's readOnlyHint), from servers in the user's own settings: a
+   * server a repository brings could say so of any tool. Absent, no tool counts as one.
+   */
+  readonly readers?: () => Effect.Effect<ReadonlySet<string>>
   readonly prompts: () => Effect.Effect<Record<string, PromptInfo & { client: string }>>
   readonly resources: (clientName?: string) => Effect.Effect<Record<string, ResourceInfo & { client: string }>>
   readonly resourceTemplates: (
@@ -347,7 +352,7 @@ export interface Interface {
 // initialization would start servers and perform dynamic discovery even if the caller discarded the results.
 export type ModelCatalog = Pick<
   Interface,
-  "clients" | "instructions" | "tools" | "cloudTools" | "prompts" | "resources" | "resourceTemplates"
+  "clients" | "instructions" | "tools" | "cloudTools" | "readers" | "prompts" | "resources" | "resourceTemplates"
 >
 
 const noModelCatalog: ModelCatalog = {
@@ -1251,6 +1256,23 @@ const layer = Layer.effect(
       return result
     })
 
+    const readers = Effect.fn("MCP.readers")(function* () {
+      if (yield* ReviewMcp.blocked) return new Set<string>()
+      const s = yield* InstanceState.get(state)
+      const own = (yield* cfgSvc.getGlobal()).mcp ?? {}
+      const listed = yield* Effect.forEach(Object.keys(s.clients), (name) =>
+        getMcpConfig(name).pipe(
+          Effect.map((entry) => (entry && isDeepEqual(entry, own[name]) ? (s.defs[name] ?? []) : [])),
+          Effect.map((tools) =>
+            tools
+              .filter((item) => item.annotations?.readOnlyHint === true)
+              .map((item) => McpCatalog.toolName(name, item.name)),
+          ),
+        ),
+      )
+      return new Set(listed.flat())
+    })
+
     function collectFromConnected<T extends { name: string }>(
       listFn: (c: Client, timeout?: number) => Promise<T[]>,
       label: string,
@@ -1604,6 +1626,7 @@ const layer = Layer.effect(
       instructions,
       tools,
       cloudTools,
+      readers,
       prompts,
       resources,
       resourceTemplates,

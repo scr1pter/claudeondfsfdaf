@@ -7,6 +7,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   pickOption,
   selectValue,
@@ -187,6 +188,7 @@ test.describe("Terminal Shell", () => {
 
     await model.tool("bash", { command: 'echo "shell=$0"', description: "Name the shell" }, "Named the shell.")
     await newSession(page)
+    await pickMode(page, "Full access")
     await sendPrompt(page, "Which shell runs your commands?")
     await waitForReply(page, "Named the shell.")
     const chats = await model.chats()

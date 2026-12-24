@@ -159,6 +159,8 @@ const CapabilitiesResponse = Schema.Struct({
   zeroDataRetention: Schema.optional(Schema.Boolean),
   // GET /session/:sessionID/context exists.
   sessionContext: Schema.optional(Schema.Boolean),
+  // POST /session/:sessionID/mode exists and this caller may use it: a conversation set to Manual asks first.
+  permissionMode: Schema.optional(Schema.Boolean),
 }).annotate({ identifier: "ExperimentalCapabilities" })
 
 const ToolIDs = Schema.Array(Schema.String).annotate({ identifier: "ToolIDs" })

@@ -58,6 +58,7 @@ import {
   InitPayload,
   ListQuery,
   MessagesQuery,
+  ModePayload,
   PermissionResponsePayload,
   PromptPayload,
   RevertPayload,
@@ -71,6 +72,8 @@ import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization
 import { ForbiddenError } from "@vectordevai/protocol/errors"
 import { isHelperName } from "@vectordevai/core/session/helper"
 import { RequestOwner } from "@vectordevai/server/request-owner"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
+import { Manual } from "@/session/manual"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { allowsSessionID, allowsSessionLocation } from "./session-access"
@@ -269,8 +272,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       if (marked === "invalid")
         return yield* new InvalidRequestError({ message: UnattendedShell.INVALID, field: "metadata" })
       if (ctx.payload?.parentID) yield* SessionAudienceHttp.admit(ctx.payload.parentID, owner)
+      // Only the message box sets the mode, through its own route: a session made with one could loosen its parent's.
+      const { [PermissionMode.KEY]: _, ...metadata } = ctx.payload?.metadata ?? {}
       const created = yield* shareSvc
-        .create(ctx.payload, owner ? "owner" : "guest")
+        .create(ctx.payload?.metadata ? { ...ctx.payload, metadata } : ctx.payload, owner ? "owner" : "guest")
         .pipe(
           Effect.catchDefect((error) =>
             error instanceof SessionAudience.Denied
@@ -397,6 +402,21 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const abort = Effect.fn("SessionHttpApi.abort")(function* (ctx: { params: { sessionID: SessionID } }) {
       yield* promptSvc.cancel(ctx.params.sessionID)
       return true
+    })
+
+    const mode = Effect.fn("SessionHttpApi.mode")(function* (ctx: {
+      params: { sessionID: SessionID }
+      payload: typeof ModePayload.Type
+    }) {
+      yield* requireSession(ctx.params.sessionID)
+      if (!(yield* RequestOwner.owner))
+        return yield* new ForbiddenError({ message: "Only the server owner can set a conversation's mode." })
+      return yield* Manual.set({ db: database.db, events, sessions: session }, ctx.params.sessionID, ctx.payload).pipe(
+        Effect.catchTags({
+          NotFoundError: (error) => Effect.fail(notFound(error.message)),
+          "Manual.RefusedError": (error) => Effect.fail(new ForbiddenError({ message: error.message })),
+        }),
+      )
     })
 
     const init = Effect.fn("SessionHttpApi.init")(function* (ctx: {
@@ -822,6 +842,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("update", update)
       .handleRaw("fork", forkRaw)
       .handle("abort", abort)
+      .handle("mode", mode)
       .handle("init", init)
       .handle("share", share)
       .handle("sharePreview", (ctx) =>

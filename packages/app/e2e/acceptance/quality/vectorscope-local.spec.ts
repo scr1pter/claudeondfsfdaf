@@ -8,6 +8,7 @@ import {
   type ModelServer,
   newSession,
   openProject,
+  pickMode,
   openSettings,
   restartEngine,
   sendPrompt,
@@ -221,6 +222,7 @@ test("code review after each task reviews a finished task's changes", async ({ p
     if (request.method() === "POST" && /\/prompt_async/.test(request.url())) bodies.push(request.postDataJSON())
   })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Changed last().")
   expect(await readFile(list, "utf8")).toBe(CHANGED)
@@ -265,6 +267,7 @@ test("with code review after each task off, a finished task is not reviewed", as
     if (request.method() === "POST" && /\/prompt_async/.test(request.url())) bodies.push(request.postDataJSON())
   })
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, ask)
   await waitForReply(page, "Changed last() unreviewed.")
   expect(await readFile(list, "utf8")).toBe(CHANGED)

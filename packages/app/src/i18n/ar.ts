@@ -399,6 +399,9 @@ export const dict = {
     "تتم الموافقة على طلبات الأذونات تلقائيًا. تغييرات حسابات Vector Cloud وإجراءات المتصفح الحساسة واستخدام الكمبيوتر واستدعاءات الأدوات المتكررة تظل تطلب الإذن.",
   "toast.permissions.autoaccept.off.title": "تم إيقاف قبول الأذونات تلقائيًا",
   "toast.permissions.autoaccept.off.description": "ستتطلب طلبات الأذونات موافقة",
+  "toast.permissions.mode.failed.title": "تعذر على Vector تغيير الوضع",
+  "toast.permissions.mode.refused.description":
+    "ضُبطت هذه المحادثة على Manual في نافذة أخرى أو على كمبيوتر آخر. غيّر الوضع هناك، أو ابدأ محادثة جديدة.",
   "toast.model.none.title": "لم يتم تحديد نموذج",
   "toast.model.none.description": "قم بتوصيل موفر لتلخيص هذه الجلسة",
   "toast.file.loadFailed.title": "فشل تحميل الملف",
@@ -721,7 +724,7 @@ export const dict = {
   "settings.permissions.section.tools": "الأدوات",
   "settings.permissions.toast.updateFailed.title": "فشل تحديث الأذونات",
   "settings.permissions.page.description":
-    "قاعدة كل أداة لوكيل {{agent}} في هذا المجلد، من إعداداتك وافتراضيات Vector. لتغيير قاعدة، عدّل permission في ملف إعداداتك.",
+    "قاعدة كل أداة لوكيل {{agent}} في هذا المجلد، من إعداداتك وافتراضيات Vector. لتغيير قاعدة، عدّل permission في ملف إعداداتك. في وضع Manual، يسأل Vector أيضًا قبل كل تعديل وكل أمر لا يسمح به ملف إعداداتك.",
   "settings.permissions.approved.title": "مسموح دائمًا",
   "settings.permissions.approved.description":
     "ما أجبت عنه بـ «السماح دائمًا» في هذا المجلد. يبقى مسموحًا حتى تغلق Vector. أزل أحدها ليُطلب منك مجددًا.",

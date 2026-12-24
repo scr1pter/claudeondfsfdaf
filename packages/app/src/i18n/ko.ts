@@ -404,6 +404,9 @@ export const dict = {
     "권한 요청이 자동으로 승인됩니다. Vector Cloud 계정 변경, 민감한 브라우저 작업, 컴퓨터 사용, 반복되는 도구 호출은 계속 확인을 요청합니다.",
   "toast.permissions.autoaccept.off.title": "권한 자동 수락 중지됨",
   "toast.permissions.autoaccept.off.description": "권한 요청에 승인이 필요합니다",
+  "toast.permissions.mode.failed.title": "모드를 변경하지 못했습니다",
+  "toast.permissions.mode.refused.description":
+    "이 대화는 다른 창이나 다른 컴퓨터에서 Manual로 설정되었습니다. 그곳에서 변경하거나 새 대화를 시작하세요.",
   "toast.model.none.title": "선택된 모델 없음",
   "toast.model.none.description": "이 세션을 요약하려면 공급자를 연결하세요",
   "toast.file.loadFailed.title": "파일 로드 실패",
@@ -727,7 +730,7 @@ export const dict = {
   "settings.permissions.section.tools": "도구",
   "settings.permissions.toast.updateFailed.title": "권한 업데이트 실패",
   "settings.permissions.page.description":
-    "이 폴더에서 {{agent}} 에이전트의 각 도구 규칙으로, 설정과 Vector 기본값에서 정해집니다. 규칙을 바꾸려면 설정 파일의 permission을 편집하세요.",
+    "이 폴더에서 {{agent}} 에이전트의 각 도구 규칙으로, 설정과 Vector 기본값에서 정해집니다. 규칙을 바꾸려면 설정 파일의 permission을 편집하세요. Manual에서는 본인의 설정 파일에서 허용하지 않은 모든 편집과 명령 전에도 Vector가 묻습니다.",
   "settings.permissions.approved.title": "항상 허용됨",
   "settings.permissions.approved.description":
     "이 폴더에서 '항상 허용'으로 답한 항목입니다. Vector를 종료할 때까지 허용됩니다. 다시 묻게 하려면 항목을 제거하세요.",

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Page } from "@playwright/test"
-import { expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
+import { expect, newProject, newSession, openProject, pickMode, sendPrompt, test, waitForReply } from "../helpers"
 import { engineJSON, git, openSessionID, toast } from "./support"
 
 // Feature 72: git in a session. The session header's branch chip lists the project's branches, switches to one and
@@ -119,6 +119,7 @@ test("the review panel shows uncommitted and branch changes, and Commit commits 
   )
   await openProject(page, project)
   await newSession(page)
+  await pickMode(page, "Full access")
   await sendPrompt(page, "Add a feature flag module")
   await waitForReply(page, "Added the feature flag.")
   await expect(picker(page)).toHaveAttribute("aria-label", "Branch topic. Switch branch")

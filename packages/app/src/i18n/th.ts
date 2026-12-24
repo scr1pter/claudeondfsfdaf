@@ -434,6 +434,9 @@ export const dict = {
     "คำขอสิทธิ์จะได้รับการอนุมัติโดยอัตโนมัติ การเปลี่ยนแปลงบัญชี Vector Cloud การดำเนินการที่ละเอียดอ่อนในเบราว์เซอร์ การใช้คอมพิวเตอร์ และการเรียกเครื่องมือซ้ำ ๆ จะยังคงขออนุญาต",
   "toast.permissions.autoaccept.off.title": "หยุดยอมรับสิทธิ์โดยอัตโนมัติแล้ว",
   "toast.permissions.autoaccept.off.description": "คำขอสิทธิ์จะต้องได้รับการอนุมัติ",
+  "toast.permissions.mode.failed.title": "Vector เปลี่ยนโหมดไม่ได้",
+  "toast.permissions.mode.refused.description":
+    "การสนทนานี้ถูกตั้งเป็น Manual ในหน้าต่างอื่นหรือคอมพิวเตอร์เครื่องอื่น เปลี่ยนโหมดที่นั่น หรือเริ่มการสนทนาใหม่",
 
   "toast.model.none.title": "ไม่ได้เลือกโมเดล",
   "toast.model.none.description": "เชื่อมต่อผู้ให้บริการเพื่อสรุปเซสชันนี้",
@@ -791,7 +794,7 @@ export const dict = {
   "settings.permissions.section.tools": "เครื่องมือ",
   "settings.permissions.toast.updateFailed.title": "ไม่สามารถอัปเดตสิทธิ์",
   "settings.permissions.page.description":
-    "กฎของแต่ละเครื่องมือสำหรับเอเจนต์ {{agent}} ในโฟลเดอร์นี้ จากการตั้งค่าของคุณและค่าเริ่มต้นของ Vector หากต้องการเปลี่ยนกฎ ให้แก้ไข permission ในไฟล์การตั้งค่าของคุณ",
+    "กฎของแต่ละเครื่องมือสำหรับเอเจนต์ {{agent}} ในโฟลเดอร์นี้ จากการตั้งค่าของคุณและค่าเริ่มต้นของ Vector หากต้องการเปลี่ยนกฎ ให้แก้ไข permission ในไฟล์การตั้งค่าของคุณ ในโหมด Manual นั้น Vector จะถามก่อนการแก้ไขและคำสั่งทุกครั้งที่ไฟล์การตั้งค่าของคุณเองไม่ได้อนุญาตไว้ด้วย",
   "settings.permissions.approved.title": "อนุญาตเสมอแล้ว",
   "settings.permissions.approved.description":
     "สิ่งที่คุณตอบว่าอนุญาตเสมอในโฟลเดอร์นี้ จะยังคงอนุญาตจนกว่าคุณจะปิด Vector ลบรายการออกเพื่อให้ถามอีกครั้ง",

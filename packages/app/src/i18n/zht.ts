@@ -430,6 +430,9 @@ export const dict = {
     "權限請求將被自動批准。Vector Cloud 帳戶變更、敏感的瀏覽器操作、電腦操作和重複的工具呼叫仍會請求確認。",
   "toast.permissions.autoaccept.off.title": "已停止自動接受權限",
   "toast.permissions.autoaccept.off.description": "權限請求將需要批准",
+  "toast.permissions.mode.failed.title": "Vector 無法變更模式",
+  "toast.permissions.mode.refused.description":
+    "此對話已在另一個視窗或另一台電腦上設為 Manual。請在該處變更，或開始新的對話。",
 
   "toast.model.none.title": "未選擇模型",
   "toast.model.none.description": "請先連線提供者以總結此工作階段",
@@ -781,7 +784,7 @@ export const dict = {
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新權限失敗",
   "settings.permissions.page.description":
-    "此資料夾中 {{agent}} 代理的每個工具規則，來自你的設定和 Vector 的預設值。要變更規則，請編輯設定檔中的 permission。",
+    "此資料夾中 {{agent}} 代理的每個工具規則，來自你的設定和 Vector 的預設值。要變更規則，請編輯設定檔中的 permission。在 Manual 模式下，凡是你自己的設定檔未允許的編輯和指令，Vector 也會先詢問。",
   "settings.permissions.approved.title": "永遠允許",
   "settings.permissions.approved.description":
     "你在此資料夾中回答「永遠允許」的項目。在你結束 Vector 之前都會保持允許。移除某項後會再次詢問。",

@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
-import type { Page } from "@playwright/test"
 import {
   composer,
   expect,
@@ -9,6 +8,7 @@ import {
   newProject,
   newSession,
   openProject,
+  pickMode,
   sendPrompt,
   terminal,
   test,
@@ -19,19 +19,6 @@ import { allText, openSessionID, sessionMessages, token, toolNames } from "./sup
 // Feature 37, Plan mode: the composer's Mode menu sends a request to the plan agent, which may read and plan but not
 // change the project's files (its plan under .vector/plans aside); Manual sends the same request to the agent that
 // edits. Plan mode lasts for the page only.
-
-/** Picks a mode from the composer's Mode menu and checks the menu's button now names it. */
-async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access") {
-  const trigger = page.locator('[data-action="prompt-mode"]')
-  await trigger.click()
-  const name = new RegExp(`^${mode}`)
-  await page
-    .getByRole("group", { name: "Mode" })
-    .getByRole("button", { name })
-    .or(page.getByRole("menu", { name: "Mode", exact: true }).getByRole("menuitemradio", { name }))
-    .click()
-  await expect(trigger).toHaveText(mode)
-}
 
 /** The agent the engine recorded for each prompt the session holds, oldest first. */
 async function promptAgents(id: string) {

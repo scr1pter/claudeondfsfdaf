@@ -335,14 +335,13 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       )
     })
 
-  const toggleAutoAccept = () => {
+  const toggleAutoAccept = async () => {
     const sessionID = params.id
-    if (sessionID) permission.toggleAutoAccept(sessionID, sdk().directory)
-    else permission.toggleAutoAcceptDirectory(sdk().directory)
-
-    const active = sessionID
-      ? permission.isAutoAccepting(sessionID, sdk().directory)
-      : permission.isAutoAcceptingDirectory(sdk().directory)
+    const directory = sdk().directory
+    const active = !isAutoAcceptActive()
+    if (!sessionID) permission.toggleAutoAcceptDirectory(directory)
+    // The engine did not take it, and the person was told why.
+    if (sessionID && !(await permission.toggleAutoAccept(sessionID, directory))) return
     showToast({
       title: active
         ? language.t("toast.permissions.autoaccept.on.title")

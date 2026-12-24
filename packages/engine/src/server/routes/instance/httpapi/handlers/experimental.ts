@@ -392,6 +392,7 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
         // The /zdr routes exist, and every model call is held to zero data retention while it is on.
         zeroDataRetention: true,
         sessionContext: true,
+        permissionMode: yield* RequestOwner.owner,
       }
     })
 

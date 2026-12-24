@@ -806,6 +806,9 @@ const PLAN_CLOSE_MS = 3_000
 // First sends of a new session that are under way, by draft. Kept outside the composer: a draft that is left and opened
 // again while its worktree or its session is being made gets a new composer, and must not send a second time.
 const [firstSends, setFirstSends] = createSignal<ReadonlySet<string>>(new Set())
+/** The conversations whose engine is being told the mode before a message goes out. */
+const settling = new Set<string>()
+
 /** How many sends of each draft have ended. One that began before the last of them ended is the same send again. */
 const endedSends = new Map<string, number>()
 
@@ -1594,8 +1597,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         input.onNewSessionWorktreeReset?.(draftID)
         seed(sessionDirectory, created)
         session = created
-        if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
-        if (input.askInSession?.()) permission.disableAutoAccept(session.id, sessionDirectory)
+        if (shouldAutoAccept) void permission.enableAutoAccept(session.id, sessionDirectory)
+        if (input.askInSession?.()) void permission.disableAutoAccept(session.id, sessionDirectory)
         local.session.promote(sessionDirectory, session.id, upgraded)
         layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         // Read before the page changes, which starts the new session's box as a message box.
@@ -1730,6 +1733,24 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         input.queueScroll()
       })
       return true
+    }
+
+    // Queued or sent, now or later: from here on the engine asks as the mode on the box says. The words are still in the
+    // box meanwhile, so a second Enter is the same message again.
+    if (settling.has(session.id)) {
+      restorePastes(target, "", marks)
+      return
+    }
+    const conversation = session.id
+    settling.add(conversation)
+    const taken = await permission
+      .settle(conversation, sessionDirectory, client)
+      .finally(() => settling.delete(conversation))
+    // The words never left their box. Those of a first message go on to the session that was made for it.
+    if (!taken) {
+      restorePastes(target, "", marks)
+      follow(mode === "shell")
+      return
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)

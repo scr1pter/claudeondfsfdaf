@@ -460,6 +460,9 @@ export const dict = {
     "Запити дозволів схвалюються автоматично. Зміни облікових записів Vector Cloud, чутливі дії в браузері, керування комп’ютером і повторювані виклики інструментів і далі потребують підтвердження.",
   "toast.permissions.autoaccept.off.title": "Автоматичне прийняття дозволів зупинено",
   "toast.permissions.autoaccept.off.description": "Запити дозволів вимагатимуть схвалення",
+  "toast.permissions.mode.failed.title": "Vector не вдалося змінити режим",
+  "toast.permissions.mode.refused.description":
+    "Цю розмову переведено в режим Manual в іншому вікні або на іншому комп'ютері. Змініть режим там або почніть нову розмову.",
 
   "toast.model.none.title": "Модель не вибрано",
   "toast.model.none.description": "Підключіть провайдера, щоб підсумувати цю сесію",
@@ -922,7 +925,7 @@ export const dict = {
   "settings.permissions.section.tools": "Інструменти",
   "settings.permissions.toast.updateFailed.title": "Не вдалося оновити дозволи",
   "settings.permissions.page.description":
-    "Правило кожного інструмента для агента {{agent}} у цій теці — з ваших налаштувань і типових значень Vector. Щоб змінити правило, відредагуйте permission у файлі налаштувань.",
+    "Правило кожного інструмента для агента {{agent}} у цій теці — з ваших налаштувань і типових значень Vector. Щоб змінити правило, відредагуйте permission у файлі налаштувань. У режимі Manual Vector також запитує перед кожною зміною і командою, яку не дозволяє ваш власний файл налаштувань.",
   "settings.permissions.approved.title": "Дозволено завжди",
   "settings.permissions.approved.description":
     "Те, на що ви відповіли «Дозволяти завжди» в цій теці. Це лишається дозволеним, доки ви не закриєте Vector. Видаліть пункт, щоб вас знову питали.",
