@@ -29,6 +29,7 @@ import {
   UpdateActionContext,
 } from "@/components/updater-action"
 import { pathKey } from "@/utils/path-key"
+import { ServerScope } from "@/utils/server-scope"
 import { listSwarmWorkers } from "@/utils/swarm-workers"
 import { samePolledRecords, sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 import { Persist, persisted } from "@/utils/persist"
@@ -143,6 +144,7 @@ import { readSignatureMirror, useSignature } from "@/signature/flag"
 import { FindBar } from "@/signature/screens/session-dialogs/find-bar"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
+import { createPresentFolder } from "@/signature/frame/present-folder"
 import { provideInstalledAgentHost } from "@/signature/screens/agents/session/host"
 import { closeSignatureOverlay, openSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
 import { provideShellBridge, type ShellBridge } from "@/signature/frame/shell-bridge"
@@ -1213,8 +1215,15 @@ export default function NewLayout(props: ParentProps) {
         coveredSessionID() ||
         parallelWorkspaceIDFromPath(location.pathname),
     )
+  // The desktop looks only at folders of this computer; another server's are not here to look at.
+  const folderCheck = () =>
+    signature() && server.scope() === ServerScope.local
+      ? (window as unknown as { api?: { pathExists?: (path: string) => Promise<boolean> } }).api?.pathExists
+      : undefined
+  const presentRepository = createPresentFolder(taskRepository, folderCheck)
+  const presentLastRepository = createPresentFolder(server.projects.last, folderCheck)
   /** What a settings page or dialog over a place acts on: never the recent project while a task is open. */
-  const placeRepository = () => taskRepository() ?? (taskOpen() ? undefined : server.projects.last())
+  const placeRepository = () => presentRepository() ?? (taskOpen() ? undefined : presentLastRepository())
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -4679,9 +4688,9 @@ export default function NewLayout(props: ParentProps) {
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
-    repository: taskRepository,
+    repository: presentRepository,
     taskOpen,
-    lastRepository: () => server.projects.last(),
+    lastRepository: presentLastRepository,
     sessionDirectory: taskDirectory,
     sessionDirectoryState: taskDirectoryState,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },
