@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { CommandFailure } from "@vectordevai/core/pty/command-failure"
 
 const size = { cols: 80, rows: 24 }
-const output = (raw: string, env: CommandFailure.Env = {}) => CommandFailure.output(raw, size, env)
+const output = (raw: string, env: Record<string, string | undefined> = {}) => CommandFailure.output(raw, size, env)
 const command = (text: string, prompt: string, sure = false) =>
   CommandFailure.command({ command: text, sure, prompt, size, env: {} })
 
@@ -177,6 +177,14 @@ describe("the output of a failed command", () => {
       ...["a", "A_", "a-", "token", "-u", "u", "'", '"', "\\", '\\"', "$(", "$'", "https://", "?key=", "&sig=1"],
       ...["A_KEY=", "x_token='", "echo a|", "login a password ", "| password ", "set a_token ", "a/", "Aa1/", "<token"],
       ...["'--token', ", "FOO_KEY  ", "password:", "\\\n", "-----END PRIVATE KEY-----\n"],
+      ...[
+        "password=echo a|'--token','",
+        "Cookie: ",
+        "value='token=[",
+        "token = a(",
+        "https://a/reset/",
+        "token:\n  a\n",
+      ],
     ]
     const texts = units.map((unit) => unit.repeat(Math.ceil(50_000 / unit.length)))
     for (const text of [...texts, `curl -${"u".repeat(50_000)}`]) {
@@ -185,6 +193,15 @@ describe("the output of a failed command", () => {
       expect(performance.now() - started, text.slice(0, 40)).toBeLessThan(1_000)
     }
   })
+
+  test.each(["'", '"', "=", "-", "\\", "aB3/", "password", "password="])(
+    "masking a megabyte of %s is done soon",
+    (unit) => {
+      const started = performance.now()
+      command(unit.repeat(1_000_000 / unit.length), "", true)
+      expect(performance.now() - started).toBeLessThan(4_000)
+    },
+  )
 
   test("masks a value whose name says it is a key, a credential or several secrets", () => {
     const written = [
@@ -348,6 +365,82 @@ describe("the output of a failed command", () => {
       "commit 8e22ed0c7f2a6b1d4c3e5f7a9b0c1d2e3f4a5b6c",
     ]
     expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+  })
+
+  test("masks whatever a name that smells of a secret is given, however it is quoted and wherever it stands", () => {
+    const written = [
+      "deploy --auth Zq81Hunter9",
+      "deploy --key Zq81Hunter9",
+      "deploy --password -Zq81Hunter9",
+      "deploy --token=(Zq81Hunter9)",
+      "SESSION_SALT=Zq81Hunter9 node x",
+      "PASS_FOR_DB=Zq81Hunter9 node x",
+      "authtoken=Zq81Hunter9 node x",
+      "curl 'https://example.com/a?to=%2Fcb%3Ftoken%3DZq81Hunter9'",
+      `curl -d '{"card":"4242 4242 4242 4242","cvc":"731"}' https://example.com`,
+      "kubectl create secret generic db --from-literal=dsn=Zq81Hunter9",
+      "vault login Zq81Hunter9",
+      "htpasswd -b .htpasswd me Zq81Hunter9",
+      "openssl enc -aes-256-cbc -k Zq81Hunter9 -in a",
+      "unrar x -pZq81Hunter9 a.rar",
+      "TOKEN=$(echo Zq81Hunter9) deploy",
+      "node -e \"const password = await login('Zq81Hunter9')\"",
+    ]
+    expect(written.filter((text) => /Zq81Hunter9|4242|731/.test(command(text, "", true)))).toEqual([])
+    const printed = [
+      "auth: Zq81Hunter9",
+      `{"auths":{"example.com":{"auth":"Zq81Hunter9"}}}`,
+      `{"tokens":["a1","Zq81Hunter9"]}`,
+      "tokens:\r\n  - Zq81Hunter9",
+      "password: |\r\n  Zq81Hunter9",
+      "apiVersion: v1\r\nkind: Secret\r\ndata:\r\n  db: Zq81Hunter9",
+      "Token created:\r\nZq81Hunter9",
+      "A temporary password is generated for root@localhost: Zq81Hunter9",
+      "Your one-time code is Zq81Hunter9",
+      "subprocess.CalledProcessError: Command '['mysql', '-ume', '-pZq81Hunter9', 'shop']' returned non-zero",
+      "db:5432:shop:me:Zq81Hunter9",
+      "example.com\tFALSE\t/\tTRUE\t0\tsid2\tZq81Hunter9",
+      "const password = await login('me', 'Zq81Hunter9')",
+      "const token = sign(payload, 'Zq81Hunter9')",
+      "POST https://example.com/webhooks/Zq81Hunter9-abc 404",
+    ]
+    expect(printed.filter((text) => output(text).output.includes("Zq81Hunter9"))).toEqual([])
+    const kept = [
+      "MONKEY=banana COMPASS=north AUTHOR=me BYPASS=all",
+      "passed: 12, tokenizer: fast",
+      "src/token.ts:41:7 - error TS2322",
+      "ID       STATUS   NAME",
+    ]
+    expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+  })
+
+  test("masks a token by its shape, also one that a program broke over two lines", () => {
+    const tokens = [
+      "gldt-abcdefghijklmnopqrs1",
+      "xapp-1-A111-222-abcdef0123",
+      "SG.abcdefghijklmnopqrstuv.abcdefghijklmnopqrstuv",
+      "whsec_abcdefghijklmnopqrstuvwx",
+      "ya29.a0AfH6SMBabcdefghijklmno",
+      "dckr_pat_abcdefghijklmnopqrst",
+      "hvs.CAESIJabcdefghijklmnop",
+      `AGE-SECRET-KEY-1${"Q".repeat(58)}`,
+    ]
+    expect(tokens.filter((token) => output(`got ${token}`).output.includes(token))).toEqual([])
+    expect(tokens.filter((token) => command(`x ${token}`, "", true).includes(token))).toEqual([])
+    expect(output("got ghp_aB3dE5fG7haB3dE\r\n5fG7haB3dE5fG7haB3dE5\r\ndone").output).toBe("got [redacted]\ndone")
+  })
+
+  test("masks what the terminal's environment gives away, also under other names, short or in another spelling", () => {
+    const env = {
+      PGPASSWORD: "swordfish/harbour",
+      DB_PASS: "sw0rdf1sh",
+      DATABASE_URL: "postgres://app:lantern-harbour@db/shop",
+      PWD: "/work/shop-frontend",
+    }
+    const text = "tried swordfish/harbour swordfish%2Fharbour c3dvcmRmaXNoL2hhcmJvdXI= sw0rdf1sh lantern-harbour"
+    expect(output(`${text} in /work/shop-frontend`, env).output).toBe(
+      "tried [redacted] [redacted] [redacted]= [redacted] [redacted] in /work/shop-frontend",
+    )
   })
 
   test("masks the headers curl -v prints", () => {

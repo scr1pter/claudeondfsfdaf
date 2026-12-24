@@ -1,0 +1,446 @@
+export * as CommandSecrets from "./command-secrets"
+
+import { BrainScan } from "../brain/scan"
+import { REDACTED } from "../review/redact"
+
+// Hides what looks like a secret in a command a person typed and in what a program printed, before either can go into a
+// message. A value is hidden whenever its name smells of a secret (a variable, an option, a setting, a header, a tag),
+// whatever its quoting, or when it looks like one itself. Where that is unsure it is hidden: a little output lost is
+// less than a secret shown. Everything here takes time in proportion to the text, however hostile.
+
+export type Env = Record<string, string | undefined>
+
+/** `typed` marks a command as a person wrote it: a shell's quotes hold over lines, and programs get secrets by place. */
+export function mask(text: string, env: Env, typed = false) {
+  const lines = keys(text.replace(SHAPES, REDACTED)).replace(typed ? TYPED_LINES : PRINTED_LINES, (line) =>
+    named(placed(line, typed)),
+  )
+  const mixed = short(env)
+    .reduce(
+      (out, value) => out.replaceAll(value, REDACTED),
+      BrainScan.named(blocks(lines), known(env), { code: true }).text,
+    )
+    .replace(RANDOM, (run) => (random(run) ? REDACTED : run))
+    .replace(ALONE, (line, run: string) => (mixes(run) && random(run) ? line.replace(run, REDACTED) : line))
+    .replace(CARD, (run) => (card(run) ? REDACTED : run))
+  return (
+    BrainScan.secrets(mixed, {}, { code: true })
+      // Of a path, only the parts that are as long: the rest is where to look.
+      .flatMap((item) => item.value.split("/"))
+      .filter((value) => value.length >= 32)
+      .toSorted((a, b) => b.length - a.length)
+      .reduce((out, value) => out.replaceAll(value, REDACTED), mixed)
+  )
+}
+
+// A call, whose arguments may be the secret.
+const CALL = /(?:(?:await|new)[ \t]+)?[A-Za-z_$]+(?:\??\.[A-Za-z_$]+)*(?=\()/y
+const SUBSTITUTION = /\$(?=\()/y
+// The lines of a command go on inside a quote, those of an output after a backslash alone.
+const TYPED_LINES = /(?:[^\n"'\\]+|\\[\s\S]|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^']*'|["'\\])+/g
+const PRINTED_LINES = /(?:[^\n\\]+|\\\n|\\)+/g
+
+// A word as a shell reads it: quoted and bare pieces with nothing between them, and a command whose output it is. A
+// quote that nothing closes is a piece of its own, so what was cut inside one is still read.
+const VALUE = String.raw`((?:[^\s"'\\$]+|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|\$'[^'\\]*(?:\\[\s\S][^'\\]*)*'|'[^']*'|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\\[\s\S]|[$"'])+)`
+
+// What stands where nobody gave a value: a variable or a command (in single quotes the shell reads neither, so there
+// only a name in capitals is one), a slot to fill in, a file that holds it, no letter or digit at all, or the words of
+// an error, a schema or a usage text ("--token requires a value", "password: string").
+const FILLED_IN = String.raw`(?:\$\{[^{}]*\}|\$\((?![^()]*\b(?:echo|printf)\b)(?:[^()\d]|\([^()\d]*\))*\)|\$\w+|[:/.,@-])+`
+const NOT_GIVEN = [
+  new RegExp(String.raw`^(?:"${FILLED_IN}"|${FILLED_IN})[^\w"']*$`),
+  /^["']?\$?\{?\$?[A-Z_]*\}\}?["']?\W*$/,
+  /^'?\$\{?[A-Z_][A-Z0-9_]*\}?'?\W*$/,
+  /^["']?(?:<[^<>\d]*>|\[[A-Za-z .-]*\]|\{+[A-Za-z .-]*\}+|%\w+%|%[a-z])["']?\W*$/,
+  /^[<[{][A-Za-z.-]*$/,
+  /^\W*$/,
+  /^["']?[\w./~-]+\.(?:json|ya?ml|toml|pem|key|crt|cert|p12|pfx|pub|txt|env|[cm]?[jt]sx?|py|rb|go|rs|java|kt|php|cs|html?|s?css|md)(?::\d+)*["']?\W*$/i,
+  /^["']?(?:a|an|and|are|argument|as|authentication|be|been|boolean|bytes|can|cannot|contains|could|does|enabled|disabled|empty|error|exceeded|expected|expects|expired|expires|failed|false|field|file|flag|for|found|from|has|have|header|if|in|incorrect|input|int|integer|invalid|is|it|just|length|login|mismatch|missing|must|needed|needs|new|no|none|not|null|number|object|of|ok|on|option|optional|or|path|please|protected|rejected|required|requires|resolving|see|set|should|string|text|than|that|the|this|to|too|true|type|undefined|unexpected|unknown|unset|use|using|value|variable|was|were|when|will|with|within|without|wrong|yes|you|your|add|check|fix|handle|refresh|remove|rename|support|update|validate|basic|bearer|oauth2?|sso)["']?\W*$/i,
+]
+// None of those is long, and only a short text is worth the patterns' time.
+const given = (value: string) =>
+  !value.startsWith(REDACTED) && (value.length > 512 || !NOT_GIVEN.some((pattern) => pattern.test(value)))
+
+// ---- Names
+
+const wordsOf = (name: string) =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+
+const SMELLS =
+  /^(?:pw|auth|dsn|creds?|otp|totp|pin|jwt|salt|cvc|cvv|sig|sid|sess|sessid|phpsessid|csrf|xsrf)$|(?<!by|com|en|over|sur|tres|under)pass$|(?:ssword|pass(?:wd|phrase|code|key)|pwd|token|secret|credential|bearer|authorization|signature|cookie|(?:api|auth|access|account|client|encryption|license|master|private|secret|service|session|shared|signing|storage)key)s?\d*$/
+// A `key` opens something, unless it finds something in a table, a list or a file.
+const FINDS = /^(?:cache|foreign|group|host|index|partition|primary|public|query|row|sort|unique)$/
+// What a word before or after makes of it: a switch, a count, a kind of it.
+const SWITCH =
+  /^(?:allow|ask|disable|enable|has|is|max|min|missing|need|needs|no|num|require|requires|show|skip|total|use|without)$/
+const ABOUT =
+  /^(?:board|code|codes|count|counts|down|error|errors|event|exception|field|fields|frame|helper|index|length|limit|limits|manager|method|mode|name|policy|press|prompt|protected|provider|rate|scheme|size|sock|stdin|through|type|types|up|usage)$/
+
+/** Whether a name says that it holds a secret, in any of its words. */
+function smells(name: string) {
+  const words = wordsOf(name)
+  if (SWITCH.test(words[0] ?? "") || SOURCE_FILE.test(name)) return false
+  return words.some((word, index) => {
+    if (ABOUT.test(words[index + 1] ?? "")) return false
+    if (/^keys?$/.test(word)) return (words.length > 1 || /^--?key/.test(name)) && !FINDS.test(words[index - 1] ?? "")
+    return SMELLS.test(word)
+  })
+}
+
+const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs)$/i
+// Three digits are no secret ("PASS=1"), and neither is any number of them ("tokens=4096", "key_id: 12045").
+const counted = (name: string, value: string) =>
+  !/cv[cv]$/i.test(name) &&
+  /^["']?[\d.,]{1,32}["']?\W*$/.test(value) &&
+  (value.replace(/\D/g, "").length <= 3 || /tokens$|(?:^|[^a-z])keys?(?:[^a-z]|$)/i.test(name))
+
+const hides = (name: string, value: string) =>
+  smells(name) &&
+  given(value) &&
+  !counted(name, value) &&
+  // The folder a shell is in.
+  !(/^(?:OLD)?PWD$/.test(name) && value.startsWith("/")) &&
+  // A usage text's "--token TOKEN".
+  !(/^[A-Z_]+\W*$/.test(value) && name.toUpperCase().replace(/\W/g, "_").endsWith(value.replace(/\W/g, "")))
+
+// ---- A value after its name
+
+// A name with its separator: "=", ":", "=>", "+=", or "=" as an address inside an address writes it. A path of a
+// language ("Token::new") is none. Read from the start of the name alone, so a long run of letters is read once.
+const NAMED =
+  /(?<![\w.$%-])(["']?(?:(?!%(?:25){0,3}3D)[\w.$%-])+)((?:\[\w{0,40}\])?[\\"'`]{0,8}[ \t]*(?:=>|\+=|={1,3}|:(?!:)|%(?:25){0,3}3[AD])(?:[ \t]|\\ )*)/gi
+const SCHEME = /(?:basic|bearer|digest|token|apikey)(?:[ \t]|\\ )+/iy
+const ESCAPED = /(\\{1,8}["'])[^\n]*?\1/y
+const WHOLE = new RegExp(VALUE, "y")
+const TO_QUOTE = /[^"'\n]+/y
+const PHRASE = /[^\n,;}"']+/y
+const TO_END = /\S[^\n]*/y
+
+function named(line: string) {
+  const out: string[] = []
+  const at = { copied: 0 }
+  NAMED.lastIndex = 0
+  for (let match = NAMED.exec(line); match; match = NAMED.exec(line)) {
+    const from = NAMED.lastIndex
+    const name = match[1]
+    if (!smells(name)) continue
+    const read = (pattern: RegExp, start = from) => {
+      pattern.lastIndex = start
+      return pattern.exec(line)?.[0]
+    }
+    const hide = (start: number, length: number, quote = "") => {
+      out.push(line.slice(at.copied, start), quote, REDACTED, quote)
+      at.copied = NAMED.lastIndex = start + length
+    }
+    // A header's: all of the line, after the scheme that says how to read it.
+    if (/(?:cookie2?|authorization)["']?$/i.test(name)) {
+      const start = from + (read(SCHEME)?.length ?? 0)
+      const value = read(TO_QUOTE, start) ?? read(TO_END, start)
+      if (
+        value &&
+        (start > from ||
+          value.length > 512 ||
+          (given(value) && (/=|\d/.test(value) || /authorization["']?$/i.test(name))))
+      )
+        hide(start, value.length)
+      continue
+    }
+    const escaped = read(ESCAPED)
+    if (escaped) {
+      const quote = /^\\+["']/.exec(escaped)![0]
+      if (hides(name, escaped.slice(quote.length, -quote.length))) hide(from, escaped.length, quote)
+      continue
+    }
+    const callee = read(CALL) ?? read(SUBSTITUTION)
+    if (callee) {
+      const call = callee + line.slice(from + callee.length, from + callee.length + nesting(line, from + callee.length))
+      hide(from, call.length)
+      continue
+    }
+    // A list or an object under such a name is hidden whole.
+    const nested = /[[{]/.test(line[from] ?? "") && !line.startsWith(REDACTED, from)
+    const whole = nested ? line.slice(from, from + nesting(line, from)) : (read(WHOLE) ?? read(TO_END))
+    if (!whole) continue
+    // What closes the list or the sentence it stands in is not part of it.
+    const value = nested || /^["']/.test(whole) ? whole : whole.replace(/(?<![,;)}\]])[,;)}\]]+$/, "")
+    if (!hides(name, value)) continue
+    // A password may be several words, up to the end of what it stands in.
+    const phrase = /pass|pwd/i.test(name) && /:\s*$/.test(match[2]) && !/^["'\\]/.test(value) ? read(PHRASE) : undefined
+    hide(from, Math.max(value.length, phrase?.trimEnd().length ?? 0))
+  }
+  return out.join("") + line.slice(at.copied)
+}
+
+/** How long the list, the object or the arguments are that open at `from`. */
+function nesting(text: string, from: number) {
+  const at = { depth: 0, quote: "" }
+  for (let index = from; index < text.length; index++) {
+    const char = text[index]
+    if (char === "\\") index++
+    else if (at.quote) at.quote = char === at.quote ? "" : at.quote
+    else if (/["'`]/.test(char)) at.quote = char
+    else if (/[[{(]/.test(char)) at.depth++
+    else if (/[\]})]/.test(char) && --at.depth <= 0) return index + 1 - from
+  }
+  return text.length - from
+}
+
+// ---- A value on the lines under its name
+
+const OPENS = /^([ \t]*(?:- )?)["']?([\w.-]{1,128})["']?[ \t]*[:=][ \t]*(?:[|>][-+]?|[[{]|"""|''')?[ \t]*$/
+
+/** YAML's `password: |`, a list or an object that goes on: what is set in under such a name is hidden line by line. */
+function blocks(text: string) {
+  if (!text.includes("\n")) return text
+  // A Kubernetes secret names its values freely.
+  const secret = /^[ \t]*["']?kind["']?:[ \t]*["']?Secret\b/m.test(text)
+  const at = { indent: -1, next: false }
+  return text
+    .split("\n")
+    .map((line) => {
+      const indent = line.length - line.trimStart().length
+      // "Token created:" and the token alone on the next line.
+      if (at.next && line.trim() !== "") {
+        at.next = false
+        if (/^\s*(?=\S{0,256}\d)\S{6,}\s*$/.test(line)) return line.replace(/\S+/, REDACTED)
+      }
+      if (at.indent >= 0 && (line.trim() === "" || indent > at.indent))
+        return line.replace(/\S.*$/, (rest) => (given(rest.trim()) ? REDACTED : rest))
+      at.indent = -1
+      if (line.length < 512 && /\b(?:pass(?:word|phrase|code)|token|secret|key|code)\b.*:\s*$/i.test(line))
+        at.next = true
+      const open = OPENS.exec(line)
+      if (open && (smells(open[2]) || (secret && /^(?:data|stringData)$/.test(open[2])))) at.indent = open[1].length
+      return line
+    })
+    .join("\n")
+}
+
+// ---- A value by its place
+
+// Of each pattern, the first group is what comes before the secret and the second is the secret. An option that only
+// some programs take a secret with is read on their lines alone (`of`), and what a printed text says as often of
+// something else on typed lines alone (`typed`).
+type Rule = { readonly of?: RegExp; readonly typed?: boolean; readonly secret: RegExp }
+
+const after = (before: string, flags = "g") => new RegExp(`(${before})${VALUE}`, flags)
+// `-u name:secret`, quoted whole, in parts or not at all.
+const account = (option: string): readonly RegExp[] => [
+  new RegExp(String.raw`(\s${option}(?:\s+|=)?"[^\s:"]+:)((?:\\[\s\S]|[^"\\])+)`, "g"),
+  new RegExp(String.raw`(\s${option}(?:\s+|=)?'[^\s:']+:)([^']+)`, "g"),
+  after(String.raw`\s${option}(?:\s+|=)?(?:"[^\s:"]+"|'[^\s:']+'|[^\s:"']+):`),
+]
+
+const PLACED: readonly Rule[] = [
+  ...account(String.raw`(?:-[A-Za-z]{0,16}?u|--user|-U|--proxy-user)`).map((secret) => ({
+    of: /\b(?:curl|curlie|wget)\b/,
+    secret,
+  })),
+  ...account(String.raw`(?:-a|--auth)`).map((secret) => ({ of: /\b(?:https?|xhs?)\s/, secret })),
+  { of: /\bcurl\b/, secret: after(String.raw`\s(?:-b|--cookie)(?:\s+|=)?(?=["']?[^\s"'=]+=)`) },
+  // `mysql -psecret`: after a space, the next word is the database.
+  { of: /\b(?:mysql|mariadb)/, secret: after(String.raw`\s-p(?!\d+:\d+)`) },
+  { of: /\bsshpass\b/, secret: after(String.raw`\bsshpass\s+-p\s*`) },
+  { of: /^(?=.*\b(?:docker|podman|nerdctl|helm|oras)\b).*\slogin\b/s, secret: after(String.raw`\s-p(?:\s*|=)`) },
+  // The same as the arguments of a call.
+  { of: /\b(?:mysql|mariadb|sshpass|7z|unrar|rar)/, secret: /(["']-p)([^"'\n]+)/g },
+  {
+    of: /\b(?:sshpass|mongo|login|redis-cli|zip|sqlcmd|ldap)/,
+    secret: /(["']-[apPw]["'],\s*["'])([^"'\n]+)/g,
+  },
+  { of: /\bredis-cli\b/, secret: after(String.raw`\s-a\s+`) },
+  { of: /\b(?:mongo\w*|az\s+login)\b/, secret: after(String.raw`\s-p(?:\s+|=)`) },
+  { of: /\b(?:7z[arz]?|unrar|rar)\s/, secret: after(String.raw`\s-p`) },
+  // Never the port of an scp on the same line.
+  { of: /\b(?:zip|unzip|sqlcmd|bcp)\s/, secret: after(String.raw`\s-P\s*(?!\d{1,5}(?:\s|$))`) },
+  { of: /\bssh-keygen\b/, secret: after(String.raw`\s-[NP]\s+`) },
+  { of: /\bldap[a-z]+\s/, secret: after(String.raw`\s-w\s*`) },
+  { of: /\bsmbclient\b/, secret: /(\s-U\s*["']?[^\s%"']+%)([^\s"']+)/g },
+  { of: /\bvercel\s/, secret: after(String.raw`\s-t\s+`) },
+  { of: /\bopenssl\s/, secret: after(String.raw`\s-k\s+`) },
+  { of: /\bopenssl\s/, secret: /(\bpass:)([^\s"']+)/g },
+  { of: /\bhtpasswd\s/, secret: after(String.raw`\s-\w{0,8}b\w{0,8}\s+\S+\s+\S+\s+`) },
+  { of: /\bgh\s+secret\s+set\b/, secret: after(String.raw`\s(?:-b|--body)(?:\s+|=)?`) },
+  // What a store of secrets is given, whatever it is called there.
+  {
+    of: /\b(?:secrets?\s+(?:set|put|create|add)|create\s+secret|vault\s+(?:kv\s+put|write))\b/,
+    secret: after(String.raw`(?<![\w.-])[\w.-]{1,128}=`),
+  },
+  { typed: true, secret: after(String.raw`\b(?:secrets?\s+put|env\s+add)\s+[\w.-]+\s+(?!-)`) },
+  { typed: true, secret: after(String.raw`\b(?:vault\s+login|bw\s+unlock|bw\s+login\s+\S+)\s+(?!-)`) },
+  { secret: after(String.raw`\blogin\s+\S{1,256}\s+password\s+`) },
+  // Written into a program that reads its password there, or into a file that keeps one.
+  {
+    of: /\bsudo\s[^\n|]{0,64}-\w{0,8}S\b|-stdin\b|--with-token\b|\bchpasswd\b|>{1,2}\s*\S{0,256}(?:token|secret|passw|credential|netrc|pgpass)/i,
+    typed: true,
+    secret: /(\b(?:echo|printf)\s+(?:-\w+\s+){0,4})((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\|>]|["'])+)/g,
+  },
+  { of: /-stdin|-S\b|token|passw|secret/i, typed: true, secret: after(String.raw`<<<\s*`) },
+  // A row of a password file and of a cookie jar.
+  { secret: /^([^\s:]{1,256}:(?:\d{2,5}|\*):[^\s:]{1,256}:[^\s:]{1,256}:)(\S+)$/g },
+  { secret: /(\b(?:TRUE|FALSE)\s+\/\S{0,256}\s+(?:TRUE|FALSE)\s+\d{1,16}\s+\S{1,256}\s+)(\S[^\n]*)/g },
+  // An address: a password, also one with a slash or an "@" in it, and a name that stands alone where a token would.
+  {
+    secret: /(\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s/@:"'<>[]{0,256}:)(?!\d{1,5}(?:[/?#\s"'<>]|$))([^\s"'<>]{1,256})(?=@)/gi,
+  },
+  { secret: /(\bhttps?:\/\/)(?!(?:git|hg|svn)@)([^\s:/@?#"'<>]{1,256})(?=@)/gi },
+  { secret: /(\b[a-z][a-z0-9+.-]{0,31}:\/\/)(?=[^\s:/@?#"'<>]{0,256}\d)([^\s:/@?#"'<>]{12,256})(?=@)/gi },
+  {
+    secret:
+      /(\bhttps?:\/\/(?:hooks\.[^\s"'<>/]{1,256}\/|[^\s"'<>]{1,256}?\/(?:webhooks?|reset|reset-password|invites?|verify|confirm|magic|share)\/))([^\s"'<>]{12,})/gi,
+  },
+  { secret: /([?&](?:key|code|state|ticket|nonce)=)(?=[^\s?&"'#]{0,256}\d)([^\s?&"'#]{6,})/gi },
+  { secret: /(\bBearer\s+)(?=[^\s"']{0,256}\d)([^\s"']{6,})/gi },
+  { secret: /(\bcode["']?\s{0,8}[:=]\s{0,8}["']?)(\d{6})(?!\d)/gi },
+  // "Your token is: …", "one-time code: …", "code 482913".
+  {
+    secret:
+      /(\b(?:password|passphrase|token|secret|key|code)\s+(?:is:?|[^\n:=]{1,64}:)\s+)(?=[^\s]{0,256}\d)(\S{4,})/gi,
+  },
+  { secret: /(\b(?:one-time|verification|device|user|login|security)\s+code:?\s+)([^\s"',;]{4,16})/gi },
+]
+
+// Where the name stands beside its value with no separator between them: an option, the arguments of a call as an error
+// prints them, a setting and its value, the row of a table, a tag and its text, a pair of a name and a value.
+const BESIDE: readonly (Rule & { readonly digit?: boolean })[] = [
+  { secret: new RegExp(String.raw`((?<![\w-])(--?[\w.-]{2,128})(?:[ \t]|\\\n)+)(?!--|-\w(?!\w))${VALUE}`, "g") },
+  { secret: /(["'`]--?([\w.-]{2,128})["'`],\s*["'`])(?!-)([^"'`\n]+)/g },
+  {
+    typed: true,
+    secret: new RegExp(
+      String.raw`((?<![\w-])(?:config|configure|config:set|set|setenv)[ \t]+(?:set[ \t]+)?(?:-[\w-]+[ \t]+)*([\w./:@-]{1,256})[ \t]+)${VALUE}`,
+      "g",
+    ),
+  },
+  { digit: true, secret: /((?<![\w.$-])([A-Za-z][\w.-]{1,128})(?:[ \t]{2,}|[ \t]*[|│][ \t]*))([^\s|│]+)/g },
+  { secret: /(<([\w:.-]{1,128})(?:\s[^<>\n]{0,256})?>)([^<>\n]+)(?=<\/)/g },
+  {
+    secret:
+      /(\b(?:key|name)["']?\s{0,8}[:=]\s{0,8}["']([\w:.-]{1,128})["'],?\s{1,8}["']?value["']?\s{0,8}[:=]\s{0,8}["'])([^"'\n]+)/gi,
+  },
+]
+const ACCOUNTS = /(["'](?:-u|--user|-U|--proxy-user|-a|--auth)["'],\s*["'][^\s:"',\d][^\s:"',]{0,256}:)([^"'\n]+)/g
+const VALUE_FIRST =
+  /(\bvalue["']?\s{0,8}[:=]\s{0,8}["'])([^"'\n]{1,512})(?=["'],?\s{1,8}["']?(?:key|name)["']?\s{0,8}[:=]\s{0,8}["']([\w:.-]{1,128})["'])/gi
+
+function placed(line: string, typed: boolean) {
+  const reads = (item: Rule) => (typed || !item.typed) && (!item.of || item.of.test(line))
+  const beside = BESIDE.filter(reads).reduce(
+    (out, item) =>
+      out.replace(item.secret, (match, before: string, name: string, value: string) =>
+        hides(name, value) && (!item.digit || /\d/.test(value)) ? `${before}${REDACTED}` : match,
+      ),
+    line,
+  )
+  return PLACED.filter(reads)
+    .reduce(
+      (out, item) =>
+        out.replace(item.secret, (match, before: string, value: string) =>
+          given(value) ? `${before}${REDACTED}` : match,
+        ),
+      beside,
+    )
+    .replace(ACCOUNTS, (_, before: string) => `${before}${REDACTED}`)
+    .replace(VALUE_FIRST, (match, before: string, value: string, name: string) =>
+      hides(name, value) ? `${before}${REDACTED}` : match,
+    )
+}
+
+// ---- A value by its look
+
+// The environment's secrets by the names BrainScan reads, also where they have others: PGPASSWORD, or DATABASE_URL with
+// a password in its address. A path is none ("SSH_KEY=/home/me/.ssh/id"). An address and a header write them otherwise.
+function known(env: Env): Env {
+  return Object.fromEntries(
+    Object.entries(env).flatMap(([name, value]) => {
+      if (!value) return []
+      const secret = smells(name) && !/^(?:~|[A-Za-z]:)?[\\/]/.test(value)
+      const password = /^[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]*:([^\s@]+)@/i.exec(value)?.[1]
+      return [
+        [name, value],
+        ...(secret
+          ? [
+              [`${name}_SECRET`, value],
+              [`${name}_ENCODED_SECRET`, encodeURIComponent(value)],
+              [`${name}_BASE64_SECRET`, Buffer.from(value).toString("base64").replace(/=+$/, "")],
+            ]
+          : []),
+        ...(password ? [[`${name}_PASSWORD`, password]] : []),
+      ]
+    }),
+  )
+}
+
+// The environment's secrets that are too short for BrainScan. One that could be a word ("postgres") is not looked for.
+const short = (env: Env) =>
+  Object.entries(env).flatMap(([name, value]) =>
+    value &&
+    value.length >= 6 &&
+    value.length < 12 &&
+    /[a-z]/i.test(value) &&
+    /[^a-z]/i.test(value) &&
+    hides(name, value)
+      ? [value]
+      : [],
+  )
+
+// Tokens of services that BrainScan has no shape for, and those it has that a program broke over lines.
+const SHAPES =
+  /\beyJ[\w-]{10,}(?:\.[\w-]*){0,2}(?:\n(?=[\w.-]*\d)[\w.-]{6,}(?=\n|$))*|\b(?:gh[a-z]_|github_pat_|gl[a-z]{2,5}-|npm_|sk[-_]|xox[a-z]-)(?=[\w-]*\d)[\w-]{12,}(?:\n(?=[\w-]*\d)[\w-]{6,}(?=\n|$))?|\b(?:AGE-SECRET-KEY-1[0-9A-Z]{20,}|xapp-\d-[\w-]{10,}|SG\.[\w-]{16,}\.[\w-]{16,}|whsec_[\w+/=-]{16,}|ya29\.[\w.-]{16,}|dckr_[a-z]{3}_[\w-]{20,}|hv[bsr]\.[\w-]{16,}|(?:nfp|sbp|lin_api|shp[a-z]{2}|dop_v1|pypi)[_-][\w-]{20,}|ASIA[0-9A-Z]{16})|\b1\/\/0[\w-]{20,}/g
+
+// Random letters in base64, which BrainScan leaves alone where slashes cut them into what could be the words of a path.
+// In random text most letters are of another kind than the one before (capital, small, digit or sign), in words few.
+const RANDOM = /(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{32,}={0,2}/g
+function random(run: string) {
+  // Hex is a commit as often as a key, which BrainScan tells by the words beside it.
+  if (/^[0-9a-f]+$/i.test(run)) return false
+  const kinds = run.replace(/[A-Z]/g, "A").replace(/[a-z]/g, "a").replace(/\d/g, "0")
+  const changes = Array.from(kinds).filter((kind, index) => index > 0 && kind !== kinds[index - 1]).length
+  return changes >= run.length * 0.4
+}
+
+// A shorter one that is alone on its line, where a program prints what it was asked for.
+const ALONE = /^[ \t]*([\w+/.=-]{12,64})[ \t]*$/gm
+const mixes = (run: string) => /[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run)
+
+// The number of a payment card: its length, how it begins and its check digit.
+const CARD = /(?<![\w.-])[2-6]\d{3}([ -]?)\d{4}\1\d{4}\1\d{1,7}(?![\w.-])/g
+const card = (run: string) =>
+  Array.from(run.replace(/\D/g, ""))
+    .toReversed()
+    .map((digit, index) => Number(digit) * (index % 2 ? 2 : 1))
+    .reduce((sum, value) => sum + (value > 9 ? value - 9 : value), 0) %
+    10 ===
+  0
+
+// The lines of a private key that BrainScan does not take for one: its start or its end is missing, or a number, a file
+// name or a mark stands before each line. Its last line may be of any length.
+const KEY_END = /-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----/
+const KEY_LINE = /(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]+)={0,2}(?=[^A-Za-z0-9+/=]*$)/
+function keys(text: string) {
+  if (!KEY_END.test(text)) return text
+  const lines = text.split("\n")
+  // How many lines of a key were read, going up from its end.
+  const read = { count: 0 }
+  for (const index of lines.keys().toArray().reverse()) {
+    const line = lines[index]
+    if (KEY_END.test(line)) {
+      read.count = 1
+      continue
+    }
+    const run = read.count === 0 ? undefined : KEY_LINE.exec(line)?.[1]
+    if (!run || line.includes("-----BEGIN") || (read.count > 1 && run.length < 16)) {
+      read.count = 0
+      continue
+    }
+    lines[index] = line.replace(KEY_LINE, REDACTED)
+    read.count += 1
+  }
+  return lines.join("\n")
+}
