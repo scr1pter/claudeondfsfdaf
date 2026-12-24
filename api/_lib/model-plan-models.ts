@@ -11,6 +11,7 @@ import { readSwitch } from "./codium-switches.js"
 import { snapshotPool } from "./model-plan-account.js"
 import { requireModelPlanCaller, requireModelPlanClient } from "./model-plan-caller.js"
 import {
+  cheapestPlan,
   planView,
   servedPlanModels,
   verifiedGatewayModel,
@@ -153,6 +154,7 @@ function planCatalog(
         // A public price ratio (DeepSeek = 1), rounded to two decimal places.
         weight: Math.round((model.weight ?? (model.inputPrice + model.outputPrice) / 1.5) * 100) / 100,
         role,
+        minPlan: cheapestPlan(model, options.qualify, now),
         manualOnly: view.manualOnly || undefined,
         locked: view.access
           ? undefined

@@ -34,7 +34,7 @@ const v2Catalog: ModelPlans.Catalog = {
   ...codiumCatalogV2,
   models: [
     ...codiumCatalogV2.models,
-    { ...codiumModel, id: "vendor/locked", locked: { plan: "vector-100", name: "Max" } },
+    { ...codiumModel, id: "vendor/locked", minPlan: "vector-100", locked: { plan: "vector-100", name: "Max" } },
     { ...codiumModel, id: "vendor/long", manualOnly: true },
   ],
 }
@@ -120,7 +120,7 @@ it.instance(
           lab: "deepseek",
           auto: { floor: codiumModel.id, default: codiumModel.id, ceiling: codiumModel.id },
         },
-        "vendor/locked": { locked: { plan: "vector-100", name: "Max" } },
+        "vendor/locked": { minPlan: "vector-100", locked: { plan: "vector-100", name: "Max" } },
         "vendor/long": { manualOnly: true },
       })
       // Listing them makes none of them a default.
