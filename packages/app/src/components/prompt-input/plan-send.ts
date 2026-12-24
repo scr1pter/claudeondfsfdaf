@@ -25,6 +25,8 @@ export type PlanComposer = {
   focus: () => void
   /** Stops the turn, as the Stop button does. False when the engine could not be told. */
   stop: () => Promise<boolean>
+  /** Gives up a message that still waits to go out. Its words stay in the editor, and the person is told. */
+  giveUp: () => void
 }
 
 const [composers, setComposers] = createSignal<PlanComposer[]>([])

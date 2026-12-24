@@ -1293,6 +1293,7 @@ function requiredSandbox(
     env: NodeJS.ProcessEnv
     workspaceRoot: string
     unattended: boolean
+    reads?: boolean
   },
   trusted: typeof Sandbox.rootOnly,
 ) {
@@ -1308,6 +1309,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   ctx: Tool.Context,
   offline: Sandbox.Offline | undefined,
   shown = command,
+  reads = false,
 ) {
   // With Vector Local's Web access None the command runs in the sandbox with no network but this computer's, whatever
   // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline), so on Windows, which has no sandbox, it is
@@ -1337,7 +1339,7 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   // sandbox to require, a command runs as before, and the engine notices a deleted saved copy of the confirmed block
   // instead (Config).
   if (Sandbox.sandboxEnabled() && !ProcessIsolation.required()) {
-    const wrapped = Sandbox.wrapCommand({ shell, command, cwd, env, workspaceRoot })
+    const wrapped = Sandbox.wrapCommand({ shell, command, cwd, env, workspaceRoot, reads })
     yield* Effect.logInfo("shell tool sandbox", {
       sandboxed: wrapped.sandboxed,
       mechanism: wrapped.mechanism,
@@ -2087,6 +2089,8 @@ export const ShellTool = Tool.define(
         unattended: boolean
         /** The command as it is started, where that has more to it than the one asked for and shown. */
         runs?: string
+        /** A planning step's, which only reads (Sandbox). */
+        reads?: boolean
       },
       ctx: Tool.Context,
       beforeSpawn: Effect.Effect<void>,
@@ -2159,6 +2163,7 @@ export const ShellTool = Tool.define(
             ctx,
             offline,
             input.command,
+            input.reads,
           )
           // Permission and environment hooks can wait while computer activity changes. Check after those waits.
           yield* beforeSpawn
@@ -2464,12 +2469,13 @@ export const ShellTool = Tool.define(
                     folders: instanceCtx,
                   })
                 : { command: params.command, env }
-              if (!guarded) return yield* Effect.die(new Error(PlanShell.UNPREPARED))
+              if (!guarded) return yield* Effect.die(new Error(PlanShell.unprepared(cwd, env)))
               return yield* run(
                 {
                   shell,
                   command: params.command,
                   runs: guarded.command,
+                  reads: !!ctx.extra?.[PlanShell.EXTRA],
                   env: guarded.env,
                   cwd,
                   timeout,

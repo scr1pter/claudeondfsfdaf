@@ -2364,6 +2364,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     submit: () => outcome(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
     stop: async () => (await abort("turn", true)) !== false,
+    giveUp: () => stopWaiting((own) => own.here()),
   })
 
   return {

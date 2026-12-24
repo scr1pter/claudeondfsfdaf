@@ -9,6 +9,9 @@ import { Effect, Fiber, Schedule } from "effect"
 import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { GitGuard } from "@vectordevai/core/git-guard"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
 import { Plan } from "@vectordevai/core/session/plan"
@@ -1736,7 +1739,11 @@ describe("what a waiting plan holds back", () => {
         const before = yield* tree(directory)
         const step = (yield* view(id)).plan!.steps[0]!
         const gate = Promise.withResolvers<void>()
-        yield* llm.push(reply().wait(gate.promise).tool("read", { filePath: path.join(directory, "kept.txt") }))
+        yield* llm.push(
+          reply()
+            .wait(gate.promise)
+            .tool("read", { filePath: path.join(directory, "kept.txt") }),
+        )
         yield* llm.tool("plan_step", { step: step.id, status: "running" })
         yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
         yield* llm.text("done")
@@ -1833,6 +1840,68 @@ describe("what a waiting plan holds back", () => {
         expect(yield* Effect.promise(() => Bun.file(ran).exists())).toBe(false)
       }),
     { git: true },
+    60_000,
+  )
+
+  // The stand-in bubblewrap runs the command as it is: what is looked at is what Vector makes before it.
+  posix(
+    "a sandbox makes no settings file or hooks folder for a plan's command",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const bin = yield* Effect.promise(async () => {
+          await $`git config core.hooksPath .githooks`.cwd(directory).quiet()
+          await $`git config include.path ../settings/shared.gitconfig`.cwd(directory).quiet()
+          // Outside the temporary folders, which a sandboxed command may write: no bubblewrap is taken from there.
+          const folder = await fs.mkdtemp("/var/tmp/vector-bwrap-")
+          await fs.writeFile(
+            path.join(folder, "bwrap"),
+            `#!/bin/bash\nwhile [ $# -gt 0 ]; do case "$1" in --chdir) cd "$2"; shift 2; exec "$@";; /bin/sh) exec "$@";; esac; shift; done\n`,
+            { mode: 0o755 },
+          )
+          return folder
+        })
+        const kept = { path: process.env.PATH, sandbox: process.env.VECTOR_SHELL_SANDBOX }
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            process.env.PATH = kept.path
+            if (kept.sandbox === undefined) delete process.env.VECTOR_SHELL_SANDBOX
+            if (kept.sandbox !== undefined) process.env.VECTOR_SHELL_SANDBOX = kept.sandbox
+            await fs.rm(bin, { recursive: true, force: true })
+          }),
+        )
+        const { llm } = yield* project()
+        process.env.PATH = `${bin}:${kept.path}`
+        process.env.VECTOR_SHELL_SANDBOX = "1"
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Sandbox" })
+        const before = yield* tree(directory)
+        yield* llm.tool("bash", { command: "git status --short", description: "Look" })
+        yield* llm.text("done")
+        yield* asked(say(chat.id, "Plan the change", request))
+        const call = tools(yield* sessions.messages({ sessionID: chat.id })).find((part) => part.tool === "bash")
+        expect(call?.state.status).toBe("completed")
+        expect(yield* tree(directory)).toBe(before)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  posix(
+    "a plan's git command that Vector may not start says why",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        yield* Effect.addFinalizer(() => Effect.sync(() => Egress.configure(LocalPolicy.OFF)))
+        Egress.configure(LocalPolicy.resolve({ global: { enabled: true, web: "ask" } }))
+        // A command ran there before the person made the repository.
+        GitGuard.remember([directory], [directory], process.env)
+        yield* Effect.promise(() => $`git init -q`.cwd(directory).quiet())
+        const why = PlanShell.unprepared(directory, process.env)
+        expect(why).toBe(GitGuard.start(["status"], directory, process.env).refused!)
+        expect(why).not.toContain("could not switch off")
+      }),
+    {},
     60_000,
   )
 })
