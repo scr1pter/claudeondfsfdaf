@@ -88,7 +88,6 @@ beforeAll(async () => {
   mock.module("./platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
   mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
   mock.module("./language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
-  mock.module("@/signature/flag", () => ({ useSignature: () => () => true }))
   mock.module("@/utils/toast", () => ({ showToast: (toast: { title?: string }) => void toasts.push(toast) }))
   mock.module("@/context/server-sdk", () => ({
     useServerSDK: () => () => ({
