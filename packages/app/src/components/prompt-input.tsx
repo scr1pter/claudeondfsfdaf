@@ -310,6 +310,11 @@ export interface PromptInputProps {
   reading?: "loading" | "failed" | "ready"
   /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
   onChanged?: () => void
+  /**
+   * The conversation while it is read for the first time; false when it cannot be read, and nothing is sent. The
+   * session's model and agent come with it, so a message waits for it and then goes out as if it had been here.
+   */
+  chat?: () => Promise<boolean> | undefined
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -2210,7 +2215,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  const sending = () => waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
+  // The words that wait for `props.chat`.
+  const [early, setEarly] = createSignal<Prompt>()
+  const sending = () =>
+    !!early() || waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
   const chips = {
     controls: () => props.controls,
     shell: () => store.mode === "shell",
@@ -2229,12 +2237,26 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
+    if (early())
+      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
     if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
     if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && waitingFirst()) return event.preventDefault()
+    const chat = needs || early() || send.blank() ? undefined : props.chat?.()
+    if (early()) return event.preventDefault()
+    if (chat) {
+      event.preventDefault()
+      const words = prompt.current()
+      setEarly(words)
+      return chat.then((came) => {
+        if (composerGone.value || early() !== words) return
+        setEarly(undefined)
+        if (came) return handleSubmit(event, options)
+      })
+    }
     const before = needs || send.blank() ? undefined : props.before?.()
     if (before) {
       event.preventDefault()
@@ -2254,6 +2276,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     event.preventDefault()
     if (!send.blank()) needs.open(keepSettings(chips))
   }
+
+  createEffect(() => {
+    const words = early()
+    if (!words || prompt.current() === words) return
+    setEarly(undefined)
+    showToast({
+      title: language.t("vxs.chatPlace.unsent"),
+      description: language.t("vxs.chatPlace.unsent.changed"),
+    })
+  })
 
   // The message goes out as it was, to what the chips showed when Send was pressed. Any change ends the wait and frees
   // Send for what is in the box now.

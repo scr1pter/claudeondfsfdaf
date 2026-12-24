@@ -759,7 +759,9 @@ export default function Page() {
     on(
       () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
       (healthy, before) => {
-        if (healthy && before === false) retryHistory()
+        if (!healthy || before !== false) return
+        retryHistory()
+        if (timeline.failed()) timeline.retry()
       },
     ),
   )
@@ -2341,6 +2343,7 @@ export default function Page() {
             ref={(el) => {
               inputRef = el
             }}
+            chat={timeline.arriving}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
             onNewSessionWorktreeMade={(directory, from) => {
@@ -2445,8 +2448,8 @@ export default function Page() {
               when={messagesReady() ? params.id : undefined}
               keyed
               fallback={
-                <Show when={signature()}>
-                  <ChatPlace failed={!!timeline.failed()} centered={centered()} onRetry={timeline.retry} />
+                <Show when={signature() ? params.id : undefined} keyed>
+                  {(_id) => <ChatPlace failed={!!timeline.failed()} centered={centered()} onRetry={timeline.retry} />}
                 </Show>
               }
             >

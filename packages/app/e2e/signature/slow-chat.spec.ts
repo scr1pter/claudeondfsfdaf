@@ -1,8 +1,8 @@
 // A session whose chat is slow to arrive (U53): a click always gets its page. The session shows itself after a moment,
 // with its title and its message box, and its messages come in when they arrive. No other page waits for them.
 // Run: bunx playwright test e2e/signature/slow-chat.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
-import { installScenario, minutes, WARN_TITLE } from "../tools/signature-scenarios/base"
+import { expect, test, type Locator, type Page } from "@playwright/test"
+import { installScenario, minutes, projects, WARN_TITLE } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/sidebar"
 import { seedSignature } from "./flag"
 
@@ -44,13 +44,44 @@ function questions(sessionID: string, count = 40) {
   })
 }
 
-/** Opens the Warn session. The messages of `held` wait for `answer`; while `fails` is on they are refused instead. */
-async function open(page: Page, held: string) {
+/** A conversation with another model than the one the app used last, which ends with a question of the agent. */
+const OWN = { providerID: "vector-plan", modelID: "kimi-k3-1-pro" }
+const ASKED = "I changed two files. Shall I go on and change the other three files too?"
+function asking(sessionID: string) {
+  const [question] = questions(sessionID, 1)
+  const root = projects[0]!.directory
+  const answer = {
+    id: "msg_answer",
+    sessionID,
+    role: "assistant",
+    parentID: question!.info.id,
+    ...OWN,
+    mode: "build",
+    agent: "build",
+    path: { cwd: root, root },
+    cost: 0,
+    tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: minutes(100), completed: minutes(99) },
+  }
+  return [
+    { ...question!, info: { ...question!.info, model: OWN } },
+    { info: answer, parts: [{ id: "prt_answer", sessionID, messageID: answer.id, type: "text", text: ASKED }] },
+  ]
+}
+
+/**
+ * Opens the Warn session. The messages of `held` wait for `answer`; while `fails` is on they are refused instead.
+ * `sent` has what is sent there, and `tell` is an event of the engine.
+ */
+async function open(page: Page, held: string, items: unknown[] = questions(held)) {
   const setup = scenario()
+  const news: { payload: { type: string; properties: unknown } }[] = []
+  const events = setup.mock.events
+  setup.mock.events = () => [...(events?.() ?? []), ...news.splice(0)]
+  setup.mock.eventRetry = 100
   const read = { asked: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>(), fails: false }
   const pageMessages = setup.mock.pageMessages
-  setup.mock.pageMessages = (id, limit, before) =>
-    id === held ? { items: questions(id) } : pageMessages(id, limit, before)
+  setup.mock.pageMessages = (id, limit, before) => (id === held ? { items } : pageMessages(id, limit, before))
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -61,11 +92,17 @@ async function open(page: Page, held: string) {
     if (!read.fails) return route.fallback()
     await route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} })
   })
+  const sent: { agent: string; model: unknown; parts: { text?: string }[] }[] = []
+  await page.route(new RegExp(`/session/${held}/prompt_async(?:\\?|$)`), async (route) => {
+    if (route.request().method() === "POST") sent.push(route.request().postDataJSON())
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
   await seedSignature(page, { on: true, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-header]").getByText(WARN_TITLE)).toBeVisible()
-  return { setup, read }
+  const tell = (type: string, properties: unknown) => void news.push({ payload: { type, properties } })
+  return { setup, read, sent, tell }
 }
 
 const row = (page: Page, id: string) =>
@@ -186,27 +223,119 @@ test("a read that is refused at once is said too, coming from a session that sti
   await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
 })
 
-test("a message sent before the chat arrived goes out once and stays below what arrives", async ({ page }) => {
+test("one message that comes by itself is not taken for the conversation", async ({ page }) => {
   const target = TARGETS[0]!
-  const { read } = await open(page, target.id)
-  const sent: string[] = []
-  await page.route(new RegExp(`/session/${target.id}/prompt_async`), async (route) => {
-    if (route.request().method() === "POST") sent.push(route.request().postData() ?? "")
-    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
-  })
+  const items = questions(target.id)
+  const { read, tell } = await open(page, target.id, items)
+  read.fails = true
   await row(page, target.id).click()
   await expect(loading(page)).toBeVisible()
-  await box(page).click()
-  await page.keyboard.type("Sent early")
-  await page.keyboard.press("Enter")
-  await expect.poll(() => sent.length).toBe(1)
-  await expect(question(page, "Sent early")).toBeVisible()
+  // From another window, while the chat is still being read.
+  const [any] = questions(target.id, 1)
+  const other = {
+    info: { ...any!.info, id: "msg_other", time: { created: minutes(1) } },
+    parts: [{ ...any!.parts[0]!, id: "prt_other", messageID: "msg_other", text: "From another window" }],
+  }
+  items.push(other)
+  tell("message.updated", { info: other.info })
+  tell("message.part.updated", { part: other.parts[0] })
+  await page.waitForTimeout(1_000)
+  await expect(loading(page)).toBeVisible()
+  await expect(question(page, "From another window")).toHaveCount(0)
   read.answer.resolve()
+  await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+  read.fails = false
+  await page.getByRole("button", { name: "Try again", exact: true }).click()
   await expect(question(page, LAST)).toBeVisible()
-  await expect(question(page, "Sent early")).toBeVisible()
-  const at = async (text: string) => (await question(page, text).boundingBox())!.y
-  expect(await at("Sent early")).toBeGreaterThan(await at(LAST))
-  expect(sent).toHaveLength(1)
+  await expect(question(page, "From another window")).toBeVisible()
+})
+
+test.describe("a message sent before the chat arrived", () => {
+  const target = TARGETS[0]!
+
+  async function send(page: Page, text: string, items?: unknown[]) {
+    const opened = await open(page, target.id, items)
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+    // Pressed twice it is still one message.
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(500)
+    expect(opened.sent).toEqual([])
+    await expect(box(page)).toHaveText(text)
+    return opened
+  }
+
+  test("goes out once with what the chat brings: its model, and what a short answer answers", async ({ page }) => {
+    const { read, sent } = await send(page, "ok", asking(target.id))
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toMatchObject({ agent: "build", model: OWN })
+    expect(sent[0]!.parts[0]!.text).toBe("ok")
+    await expect(box(page)).toHaveText("")
+    await expect(box(page)).toBeFocused()
+    const at = async (locator: Locator) => (await locator.boundingBox())!.y
+    expect(await at(question(page, "ok"))).toBeGreaterThan(await at(page.getByText(ASKED)))
+    await page.waitForTimeout(500)
+    expect(sent).toHaveLength(1)
+  })
+
+  test("stays in the box when the chat cannot be read, and Try again keeps the keyboard", async ({ page }) => {
+    const { read, sent } = await send(page, "Sent early", asking(target.id)).then((opened) => {
+      opened.read.fails = true
+      return opened
+    })
+    read.answer.resolve()
+    await expect(page.getByRole("alert").getByText(FAILED)).toBeVisible()
+    await expect(box(page)).toHaveText("Sent early")
+    const again = page.getByRole("button", { name: "Try again", exact: true })
+    await again.focus()
+    await page.keyboard.press("Enter")
+    // Read again, refused again: the button is there all the while and has the keyboard.
+    await expect(again).toHaveAttribute("aria-disabled", "true")
+    await expect(again).toBeFocused()
+    await expect(again).toHaveAttribute("aria-disabled", "false")
+    await expect(again).toBeFocused()
+    expect(sent).toEqual([])
+    read.fails = false
+    await page.keyboard.press("Enter")
+    await expect(page.getByText(ASKED)).toBeVisible()
+    // It was not sent behind anybody's back.
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await box(page).click()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]).toMatchObject({ agent: "build", model: OWN })
+  })
+
+  test("is not sent when its words change meanwhile, and says so", async ({ page }) => {
+    const { read, sent } = await send(page, "Sent early", asking(target.id))
+    await page.keyboard.type(" or late")
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("Sent early or late")
+  })
+
+  test("is not sent when the person leaves meanwhile, says so, and waits in its box", async ({ page }) => {
+    const { read, sent } = await send(page, "Sent early", asking(target.id))
+    await row(page, READY.id).click()
+    await expect(title(page)).toContainText(READY.title)
+    await expect(page.getByText("It is still in its message box.", { exact: false })).toBeVisible()
+    await expect(box(page)).toHaveText("")
+    read.answer.resolve()
+    await back(page).click()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await expect(box(page)).toHaveText("Sent early")
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+  })
 })
 
 test("a chat that is quick to read never shows its page without it", async ({ page }) => {

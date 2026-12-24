@@ -363,6 +363,35 @@ describe("server session", () => {
     expect(store.data.message.child).toEqual([])
   })
 
+  test("one message an event brings is not the conversation, until its messages are read", async () => {
+    const pending = deferredResponse()
+    const message = userMessage("message")
+    const store = createServerSession(messageClient(pending.promise))
+    expect(store.whole("child")).toBe(false)
+    store.apply({ type: "message.updated", properties: { info: userMessage("newest") } })
+    expect(store.data.message.child).toHaveLength(1)
+    expect(store.whole("child")).toBe(false)
+
+    const reading = store.sync("child")
+    expect(store.whole("child")).toBe(false)
+    pending.resolve(response([{ info: message, parts: [] }]))
+    await reading
+    expect(store.whole("child")).toBe(true)
+  })
+
+  test("an empty conversation that was read is whole, and so is a new one with only its first message", async () => {
+    const store = createServerSession(messageClient(response()))
+    await store.sync("child")
+    expect(store.data.message.child).toEqual([])
+    expect(store.whole("child")).toBe(true)
+
+    const message = userMessage("first", { sessionID: "new" })
+    store.optimistic.add({ sessionID: "new", message, parts: [textPart(message.id, { sessionID: "new" })] })
+    expect(store.whole("new")).toBe(true)
+    store.apply({ type: "message.updated", properties: { info: userMessage("other", { sessionID: "new" }) } })
+    expect(store.whole("new")).toBe(false)
+  })
+
   test("preserves remove then re-add when a refresh omits the message", async () => {
     const pending = deferredResponse()
     const message = userMessage("message")

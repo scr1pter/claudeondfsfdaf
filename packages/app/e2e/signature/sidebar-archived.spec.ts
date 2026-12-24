@@ -524,6 +524,34 @@ for (const by of ["key", "pointer"] as const)
     await expect(page.locator('[data-component="prompt-input"]')).toHaveText("next")
   })
 
+test("Delete that is answered with no takes no focus later, when the session is left", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const more = page.getByRole("button", { name: "More options" })
+  await more.click()
+  await page.getByRole("menuitem", { name: "Delete…", exact: true }).click()
+  await expect(page.getByRole("alertdialog")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(more).toBeFocused()
+  // For half a second after a dialog the frame looks after the keyboard (frame-root.tsx).
+  await page.waitForTimeout(700)
+  // Left without a click, so that nothing has the focus.
+  await page.evaluate(
+    (to) => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      history.pushState({}, "", to)
+      dispatchEvent(new PopStateEvent("popstate"))
+    },
+    server.setup.paths.session.replace(WARN_ID, "ses_installer"),
+  )
+  await expect(page).toHaveURL(new RegExp("ses_installer$"))
+  const box = page.locator('[data-component="prompt-input"]')
+  await expect(box).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(box).not.toBeFocused()
+})
+
 test("the open session keeps its chat, its approval and Stop while it is archived and works on", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)

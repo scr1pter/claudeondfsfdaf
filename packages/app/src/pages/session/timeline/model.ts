@@ -61,21 +61,31 @@ export function createTimelineModel(input: {
     const id = input.sessionID()
     return id ? (sync().data.message[id] ?? []) : []
   })
-  // It names its session, so it is another value for each: during a move Solid reads a memo again only when the move
-  // changed it, and from one session that loads to the next the answer would be missed.
-  const state = createMemo(
-    () => {
+  const ready = createMemo<{ id: string | undefined; done: boolean }>(
+    (before) => {
       const id = input.sessionID()
-      const ready = !id || sync().data.message[id] !== undefined
-      return { id, ready, failed: id && !ready ? failures()[id] : undefined }
+      if (!id) return { id, done: true }
+      if (sync().data.message[id] === undefined) return { id, done: false }
+      if (input.patience?.() === undefined) return { id, done: true }
+      // Once it is on screen it stays: the first message of a new session is soon the engine's, and no longer only ours.
+      return { id, done: (before.id === id && before.done) || serverSync().session.whole(id) }
     },
-    undefined,
-    { equals: (a, b) => a.id === b.id && a.ready === b.ready && a.failed === b.failed },
+    { id: undefined, done: false },
+    { equals: (a, b) => a.id === b.id && a.done === b.done },
   )
-  const ready = () => state().ready
+  const failed = () => {
+    const id = input.sessionID()
+    return id && !ready().done ? failures()[id] : undefined
+  }
   const retry = () => {
     const id = input.sessionID()
     if (id) void read(id)
+  }
+  /** What a message written before the chat is here waits for; it ends in whether the chat came. */
+  const arriving = () => {
+    const id = input.sessionID()
+    if (!id || input.patience?.() === undefined || ready().done) return undefined
+    return read(id).then(() => serverSync().session.whole(id))
   }
   const userMessages = createMemo(() => selectUserMessages(messages()), emptyUserMessages, { equals: same })
   const visibleUserMessages = createMemo(
@@ -109,11 +119,12 @@ export function createTimelineModel(input: {
   onCleanup(clearRefresh)
 
   return {
-    failed: () => state().failed,
+    arriving,
+    failed,
     history: { loadOlder, loading, more },
     lastUserMessage: createMemo(() => visibleUserMessages().at(-1)),
     messages,
-    ready,
+    ready: () => ready().done,
     resource,
     retry,
     userMessages,
