@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { followups } from "../utils/app"
+import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
@@ -215,7 +216,7 @@ test("a queued @Hands message is checked again when the queue sends it, and stay
   await page.keyboard.press("Enter")
   await composer.pressSequentially("open my receipts")
   await page.keyboard.press("Alt+Enter")
-  const dock = page.locator('[data-component="session-followup-dock"]')
+  const dock = followups(page)
   await expect(dock).toContainText("open my receipts")
   await expect(composer.locator('[data-type="computer"]')).toHaveCount(0)
   expect(prompts).toEqual([])
@@ -227,7 +228,9 @@ test("a queued @Hands message is checked again when the queue sends it, and stay
   await expect(page.getByText(`Set up ${Hands.NAME} first`)).toBeVisible()
   await expect(page.getByRole("button", { name: "Set up", exact: true })).toBeVisible()
   await expect(dock).toContainText("open my receipts")
-  await expect(dock.locator('[data-component="session-followup-row"][data-failed]')).toContainText("open my receipts")
+  await expect(
+    dock.locator('[data-component="session-followup-row"][data-failed], [data-slot="row"][data-failed]'),
+  ).toContainText("open my receipts")
   expect(prompts).toEqual([])
 
   // Turned on again, the failed row's Retry sends that message once, with its marker.
@@ -261,20 +264,24 @@ test("app rows that land late keep the files in view and the row the user moved 
   )
   const file = (path: string) => page.locator("button", { hasText: path.split("/").pop() })
   const chosen = file("docs/overview.md")
+  // The one row the arrow keys are on: today's list colours it, the new design's also says so to a screen reader.
+  const marked = page
+    .locator('button.bg-v2-overlay-simple-overlay-hover, [role="option"][aria-selected="true"]')
+    .filter({ visible: true })
   await composer.pressSequentially("@o")
   // @Hands matches "o" and leads; the files follow it while the app lookup is still out.
   await expect(page.locator('[data-computer-row="feature"]')).toBeVisible()
   await expect(chosen).toBeVisible()
   await page.keyboard.press("ArrowDown")
   await page.keyboard.press("ArrowDown")
-  await expect(chosen).toHaveClass(/bg-v2-overlay-simple-overlay-hover/)
+  await expect(marked).toHaveText(/overview\.md/)
 
   // When the apps land, at most three join the list beside file results, every file stays in view, and the row the
   // user moved to stays chosen.
   await page.evaluate(() => (window as ComputerTestWindow).__vectorE2E?.computerControl?.releaseApps())
   await expect(page.locator('[data-computer-row="app"]')).toHaveCount(3)
   for (const path of files) await expect(file(path)).toBeVisible()
-  await expect(chosen).toHaveClass(/bg-v2-overlay-simple-overlay-hover/)
+  await expect(marked).toHaveText(/overview\.md/)
   await page.keyboard.press("Enter")
   await expect(composer.locator('[data-type="file"]')).toHaveAttribute("data-path", "docs/overview.md")
 
@@ -299,7 +306,7 @@ test("a message sent while a queued @Hands message is checked at dispatch queues
   await page.keyboard.press("Enter")
   await composer.pressSequentially("open my receipts")
   await page.keyboard.press("Alt+Enter")
-  const dock = page.locator('[data-component="session-followup-dock"]')
+  const dock = followups(page)
   await expect(dock).toContainText("open my receipts")
   expect(prompts).toEqual([])
 
