@@ -117,7 +117,7 @@ export type BrowserTab = {
   coming?: "hand" | "page"
   /** The agent did something in this page, and the user nothing since. */
   driven?: boolean
-  /** Whether the page is told it is shown and focused while no Preview shows it (ensureDrawn). */
+  /** Whether the page is told it is shown and focused: to have it drawn in no Preview (ensureDrawn), or for Vector's keys. */
   emulated: boolean
   /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
   issues: IssueLog
@@ -862,6 +862,8 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     recordPageInput(context.intent, input.type, Date.now())
     if (context.intent.userInputAt === before) return
     Object.assign(tab, { gestureAt: context.intent.userInputAt, again: undefined, driven: false })
+    // The user is in the page now, so it hears the truth about its focus again.
+    if (tab.emulated) void emulateShown(tab, false)
   })
   contents.on("before-mouse-event", (event, input) => context.picking?.mouse(event, input))
   contents.on("before-input-event", (event, input) => previewKey(context, event, input))
@@ -1548,14 +1550,16 @@ function ensureView() {
 }
 
 /**
- * Puts the keyboard in the page for keys of the agent's. That brings the page's window forward too, so none is taken
- * while any task's panel shows a private page, or another task's shows one the user has: they may be typing a password.
+ * Readies the page for keys of the agent's. They are sent to the page itself, which is only told that it has the
+ * keyboard: the real one stays where the user types, in the message box or another program, or their next words and
+ * Enter would land in the page. No keys are sent while any task's panel shows a private page, or another task's shows
+ * one the user has: they may be typing a password.
  */
-function takeKeyboard() {
-  const contents = ensureView()
+async function takeKeyboard() {
+  const tab = ensureTab()
   refuseKeyboard()
   contextStorage.getStore()?.begin()
-  contents.focus()
+  if (!tab.emulated && !tab.contents.isFocused()) await emulateShown(tab, true)
 }
 
 // Nobody types in a page that crashed, or in a window that is minimized or not shown.
@@ -1771,7 +1775,7 @@ export async function type(selector: string, text: string) {
   // and a page's key handler can move it, so the characters after would land on another control.
   if (text.length > 0) {
     // The page may have answered slowly: it can be private, or another tab in front, by now.
-    takeKeyboard()
+    await takeKeyboard()
     const moved = await sendGuardedCharacters(
       text,
       () => runPageScript<boolean>(typingMoved, ref, isCredentialField),
@@ -1815,7 +1819,7 @@ export async function typeRef(ref: string, text: string) {
   await focusForKeys(ref, ref)
   if (text.length > 0) {
     // The page may have answered slowly: it can be private, or another tab in front, by now.
-    takeKeyboard()
+    await takeKeyboard()
     const moved = await sendGuardedCharacters(
       text,
       () => runPageScript<boolean>(typingMoved, ref, isCredentialField),
@@ -1872,11 +1876,11 @@ export async function press(key: string) {
   const guarded = async () => parsed.typesCharacter && (await credentialFocused())
   if (await guarded()) throw new Error(credentialRefusal("the focused field"))
   // The page may have answered slowly: it can be private, or another tab in front, by now.
-  takeKeyboard()
+  await takeKeyboard()
   try {
     // Electron's documented pattern: keyDown + char + keyUp. The char event is
     // what makes Enter actually submit forms and reach framework key handlers.
-    contents.sendInputEvent({ type: "keyDown", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
+    samePage(contents).sendInputEvent({ type: "keyDown", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
     if (parsed.char) samePage(contents).sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
