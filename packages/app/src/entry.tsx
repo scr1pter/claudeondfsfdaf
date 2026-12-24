@@ -21,6 +21,7 @@ declare global {
       computer?: FakeComputerScript
       computerControl?: ReturnType<typeof createFakeComputer>
       surface?: Platform["surface"]
+      browserProfile?: Platform["browserProfile"]
     }
   }
 }
@@ -219,6 +220,7 @@ async function bootstrap() {
     window.__vectorE2E.computerControl = fake
     // The desktop app says which of its copies this is (renderer/index.tsx); here a test does.
     platform.surface = window.__vectorE2E.surface
+    platform.browserProfile = window.__vectorE2E.browserProfile
   }
   if (!(root instanceof HTMLElement)) return
   const server: ServerConnection.Http = {

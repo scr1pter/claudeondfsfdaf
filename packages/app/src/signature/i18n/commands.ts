@@ -39,7 +39,15 @@ export const commands = {
   "vxs.commands.cloud.zdr": "Zero data retention is on and the web is off, so nothing goes to your cloud computer.",
   "vxs.commands.cloud.checking": "Checking zero data retention…",
   "vxs.commands.cloud.unread": "Vector could not read zero data retention, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.local": "Vector Local is on, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.local.server": "Vector Local is on for {{server}}, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.local.checking": "Checking Vector Local…",
+  "vxs.commands.cloud.local.unread": "Vector could not read Vector Local, so nothing goes to your cloud computer.",
+  "vxs.commands.cloud.local.unread.server":
+    "Vector could not read Vector Local on {{server}}, so nothing goes to your cloud computer.",
   "vxs.commands.cloud.again": "Try again",
+  "vxs.commands.cloud.refused": "The job was not started",
+  "vxs.commands.cloud.unsure": "Vector could not tell whether the job started",
   "vxs.commands.cloud.cut": "The job got only the start of your message. All of it is still in the message box.",
   "vxs.commands.stays.absent": "/{{command}} isn’t available here.",
 }

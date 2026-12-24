@@ -108,9 +108,7 @@ export async function openTasks(page: Page) {
 
 /** A card in the pane, by its title. */
 export function card(panel: Locator, title: string) {
-  return panel.locator("article.vector-bg-tasks-card").filter({
-    has: panel.page().locator(".vector-bg-tasks-card-title, .vector-bg-tasks-card-heading", { hasText: title }),
-  })
+  return panel.getByRole("article", { name: title })
 }
 
 /** Opens a card's agents: the Finished section and the card itself when it has finished, then its first phase. */
@@ -121,9 +119,10 @@ export async function openCard(panel: Locator, title: string) {
     if ((await finished.getAttribute("aria-expanded")) !== "true") await finished.click()
   }
   await expect(item).toBeVisible()
-  const toggle = item.locator(".vector-bg-tasks-card-toggle")
+  // Only a finished card has a button in its title.
+  const toggle = item.getByRole("heading", { level: 4 }).getByRole("button")
   if ((await toggle.count()) && (await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click()
-  const phase = item.locator(".vector-bg-tasks-phase-toggle").first()
+  const phase = item.locator('button[aria-controls$="-body"]').first()
   if ((await phase.getAttribute("aria-expanded")) !== "true") await phase.click()
   return item
 }
