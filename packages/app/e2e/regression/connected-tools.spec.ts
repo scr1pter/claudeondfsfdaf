@@ -21,11 +21,11 @@ async function connectedTools(page: Page) {
     .getByRole("region", { name: "Connected tools", exact: true })
     .getByRole("button", { name: "Open", exact: true })
   await expect(tools.or(row)).toBeVisible()
-  if (await tools.isVisible()) return tools
+  if (!(await row.isVisible())) return tools
+  // The new design's Settings leads to a page of its own, which takes the place of Settings.
   await row.click()
-  const screen = page.locator('[data-vxs-connections="screen"]')
-  await expect(screen).toBeVisible()
-  return screen
+  await expect(settings).toHaveCount(0)
+  return page.getByRole("region", { name: "Connected tools", exact: true })
 }
 
 /** What a review may cost, in dollars. */

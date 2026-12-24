@@ -182,6 +182,9 @@ export function createComputerSession(input: {
   const stops = new Map<string, number>()
   /** Stops that wait for the engine's answer; `over` once the turn is known to have ended meanwhile. */
   const endings = new Set<{ sessionID?: string; over: boolean }>()
+  const over = (sessionID: string) => {
+    for (const ending of endings) if (ending.sessionID === sessionID) ending.over = true
+  }
   const subscribers = new Set<(value: Computer.ComputerState) => void>()
 
   function base(): Computer.ComputerState {
@@ -636,7 +639,8 @@ export function createComputerSession(input: {
     const at = stops.get(request.rootSessionID)
     if (at !== undefined && !(request.asked !== undefined && request.asked > at))
       return Promise.reject(new ComputerError("stopped", `The user stopped ${Hands.NAME}.`))
-    stops.delete(request.rootSessionID)
+    // What the engine still answers about that Stop would now read as being about the new message.
+    if (stops.delete(request.rootSessionID)) over(request.rootSessionID)
     const active = state.run
     if (
       active &&
@@ -1160,9 +1164,9 @@ export function createComputerSession(input: {
       publish()
       void pump()
     },
-    release(value: SessionScope) {
+    release(value: SessionScope, stopped = false) {
       const run = requireRun(value)
-      retire(run, "done", true)
+      retire(run, stopped ? "stopped" : "done", true)
       return Promise.resolve()
     },
     heartbeat(value: SessionScope) {
@@ -1331,6 +1335,7 @@ export function createComputerSession(input: {
         : deletion?.sessionID
       if (deletedID && event.directory) {
         stops.delete(deletedID)
+        over(deletedID)
         for (const entry of [...queue.values()])
           if (
             entry.request.directory === event.directory &&
@@ -1372,7 +1377,7 @@ export function createComputerSession(input: {
         const status =
           info.status && typeof info.status === "object" ? (info.status as Record<string, unknown>).type : undefined
         if (typeof status === "string" && status !== "busy" && status !== "retry") {
-          for (const ending of endings) if (ending.sessionID === info.sessionID) ending.over = true
+          if (typeof info.sessionID === "string") over(info.sessionID)
           for (const entry of [...queue.values()])
             if (entry.request.rootSessionID === info.sessionID && entry.request.directory === event.directory)
               settle(entry, undefined, new ComputerError("stopped", "This computer request has ended."))
