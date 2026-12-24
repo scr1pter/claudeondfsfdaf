@@ -9,6 +9,7 @@ import { usageShare } from "@/components/settings-v2/codium-usage-model"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { openDoor } from "../frame/doors"
+import { held } from "@/utils/resource"
 import { onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
 
 // The ring's circumference at r 5.5, as the board rounds it.
@@ -40,7 +41,7 @@ export function useRing(providerID: Accessor<string | undefined>): Accessor<Ring
   onCleanup(onCodiumChange(() => void refetch()))
   onCleanup(onCodiumTurnEnd(() => void refetch()))
   return createMemo(() => {
-    const value = status.latest
+    const value = held(status)
     const share = usageShare(value?.left)
     if (!value || !share || !Billing.isCodium(providerID())) return undefined
     return { left: share.left, renewsAt: value.renewsAt }

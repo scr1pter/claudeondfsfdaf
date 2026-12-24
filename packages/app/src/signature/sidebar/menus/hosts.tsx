@@ -34,13 +34,15 @@ export function HostsMenu(props: {
 }) {
   const ctx = useFrameContext()
   const dialog = useDialog()
-  const words = (host: TreeHost) =>
-    [
+  const words = (host: TreeHost) => {
+    if (host.note) return `${host.name}, ${host.note}`
+    return [
       host.name,
       ctx.t(host.online ? "vxs.tree.hosts.ready" : "vxs.tree.hosts.offline"),
       ...(host.running ? [ctx.t("vxs.tree.hosts.running", { count: host.running })] : []),
       ...(host.needs ? [ctx.t("vxs.tree.hosts.needs", { count: host.needs })] : []),
     ].join(", ")
+  }
 
   return (
     <VxsMenu
@@ -87,7 +89,11 @@ export function HostsMenu(props: {
               >
                 <span data-vxs-part="menu-host">
                   <span data-slot="name">{host.name}</span>
-                  <span aria-hidden="true" data-vxs-part="tree-dot" data-offline={host.online ? undefined : ""} />
+                  <span
+                    aria-hidden="true"
+                    data-vxs-part="tree-dot"
+                    data-offline={host.online && !host.idle ? undefined : ""}
+                  />
                   <Show when={!host.online}>
                     <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
                   </Show>

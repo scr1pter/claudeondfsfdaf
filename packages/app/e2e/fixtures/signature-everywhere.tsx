@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/solid-query"
 import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
 import { DialogProvider } from "@vectordevai/ui/context/dialog"
 import "@vectordevai/ui/signature/styles"
-import { createEffect, onMount } from "solid-js"
+import { createEffect, onMount, Suspense } from "solid-js"
 import { render } from "solid-js/web"
 import { CommandProvider } from "../../src/context/command"
 import { GlobalProvider } from "../../src/context/global"
@@ -113,7 +113,15 @@ render(
                       <ServerSyncProvider>
                         <ProjectTrustProvider>
                           <MemoryRouter>
-                            <Route path="/*fixture" component={Fixture} />
+                            {/* Settings' own shell holds its pages in a Suspense with no fallback: whatever suspends blanks them. */}
+                            <Route
+                              path="/*fixture"
+                              component={() => (
+                                <Suspense>
+                                  <Fixture />
+                                </Suspense>
+                              )}
+                            />
                           </MemoryRouter>
                         </ProjectTrustProvider>
                       </ServerSyncProvider>

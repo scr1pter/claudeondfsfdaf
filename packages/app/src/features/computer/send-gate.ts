@@ -173,6 +173,21 @@ export async function check(input: {
 }
 
 /**
+ * What to open for someone who picked Hands and is not ready: only the part to do again, or the whole setup. A read
+ * without permissions cannot tell, so someone already set up is asked once more with them, as the setup itself would.
+ * Someone new goes to the setup at once.
+ */
+export async function setupTarget(
+  computer: Computer.ComputerPlatform | undefined,
+  known: Readiness,
+): Promise<SetupTarget> {
+  if (known.only) return known.only
+  const settings = await computer?.prefs().catch(() => undefined)
+  if (!settings?.prefs.enabled || !ComputerOnboarding.consented(settings.prefs.consentedAt)) return "setup"
+  return (await readiness(computer, { permissions: true })).only ?? "setup"
+}
+
+/**
  * Whether onboarding can make Hands ready: it is not set up, enabled or granted yet, a check failed, or Windows blocks
  * capture, its helper did not start or another app has the Stop shortcut. Anything else (company off, administrator,
  * macOS version, no desktop) only has its sentence.

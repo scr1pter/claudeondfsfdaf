@@ -81,7 +81,7 @@ const MARKS = [
 export default function SubagentsPage() {
   const ctx = useFrameContext()
   const serverSync = useServerSync()
-  const work = useRunningWork()
+  const work = useRunningWork({ settled: true })
   const scope = useVectorScopeAccess(work)
   const question = useStopWorkQuestion()
   const switches = useAgentSwitches({ currentWork: work.currentWork, ask: question.ask })

@@ -180,7 +180,7 @@ export const ConnectedGlyph = () => (
 /** The 14 px progress ring: a faint track and an accent arc for the share done. */
 export const ProgressRingGlyph = (props: { share: number }) => (
   <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-    <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--vxs-hairline-strong)" stroke-width="2" />
+    <circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--vxs-track)" stroke-width="2" />
     <circle
       cx="7"
       cy="7"

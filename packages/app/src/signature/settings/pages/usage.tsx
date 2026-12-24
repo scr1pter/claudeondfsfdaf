@@ -17,6 +17,7 @@ import {
 import { modelLabel, money, number, smallMoney, useLocalUsage } from "@/components/settings-v2/use-local-usage"
 import { useCodiumStatus } from "@/components/use-codium-status"
 import { useLanguage } from "@/context/language"
+import { ServerConnection, useServer } from "@/context/server"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
 import { formatServerError } from "@/utils/server-errors"
@@ -33,7 +34,7 @@ import {
   SettingsSection,
   SettingsSegmented,
 } from "../parts"
-import { activityWeeks, runLength, type ActivityDay, type ActivityView } from "./usage-model"
+import { activeInMap, activityWeeks, runLength, type ActivityDay, type ActivityView } from "./usage-model"
 import "./usage.css"
 
 /** "Dec 1": a renewal is at most a month away, so the board leaves the year out. */
@@ -46,6 +47,7 @@ export default function UsagePage() {
   const platform = usePlatform()
   const codium = useCodiumStatus()
   const local = useLocalUsage()
+  const countedText = useCountedText()
   // A refresh keeps the last counts on the page. Before the first answer `latest` would suspend it.
   const counted = () =>
     local.summary.state === "ready" || local.summary.state === "refreshing" ? local.summary.latest : undefined
@@ -58,11 +60,7 @@ export default function UsagePage() {
         <Show
           when={counted()}
           fallback={
-            <SettingsSection
-              title="vxs.settings.usage.activity"
-              description={ctx.t("vxs.settings.usage.activity.text")}
-              body="plain"
-            >
+            <SettingsSection title="vxs.settings.usage.activity" description={countedText()} body="plain">
               <Show
                 when={local.summary.error}
                 fallback={<SettingsNote live>{ctx.t("vxs.settings.usage.activity.loading")}</SettingsNote>}
@@ -402,8 +400,21 @@ function Metrics(props: { items: { value: string; label: string }[] }) {
   )
 }
 
+// The counts are the active server's: on another machine they are not this computer's.
+function useCountedText() {
+  const ctx = useFrameContext()
+  const server = useServer()
+  return () =>
+    ctx.t(
+      server.current && !ServerConnection.local(server.current)
+        ? "vxs.settings.usage.activity.server"
+        : "vxs.settings.usage.activity.text",
+    )
+}
+
 function Activity(props: { summary: DisplayUsageSummary }) {
   const ctx = useFrameContext()
+  const counted = useCountedText()
   const language = useLanguage()
   const [view, setView] = createSignal<ActivityView>("daily")
   const codium = () => props.summary.codiumResponses ?? 0
@@ -444,7 +455,7 @@ function Activity(props: { summary: DisplayUsageSummary }) {
   }
   return (
     <>
-      <SettingsSection title="vxs.settings.usage.activity" description={ctx.t("vxs.settings.usage.activity.text")}>
+      <SettingsSection title="vxs.settings.usage.activity" description={counted()}>
         <div data-part="activity">
           <Metrics
             items={[
@@ -529,7 +540,7 @@ function Activity(props: { summary: DisplayUsageSummary }) {
             <div
               data-part="grid"
               role="img"
-              aria-label={ctx.t("vxs.settings.usage.map.label", { active: days(props.summary.activeDays) })}
+              aria-label={ctx.t("vxs.settings.usage.map.label", { active: days(activeInMap(props.summary)) })}
             >
               <span />
               <div data-part="months" aria-hidden="true">
