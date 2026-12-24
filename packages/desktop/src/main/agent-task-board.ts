@@ -6,6 +6,7 @@ import {
   stopParallelWorkspace,
 } from "./parallel-workspaces"
 import { listSwarmRuns, stopSwarmRun, stopSwarmTask } from "./swarm-orchestrator"
+import { inProject } from "./project-path"
 import { swarmTasks, workspaceTask, workspaceTaskID } from "./agent-task-model"
 
 export type TaskScope = { parentSessionID: string; sourcePath: string }
@@ -50,7 +51,7 @@ export function listTaskWorkspaces(input: TaskScope) {
   const swarms = listSwarmRuns(filter)
   return listParallelWorkspaces().filter((record) => {
     if (!record.swarmRunId)
-      return record.sourcePath === filter.sourcePath && record.parentSessionId === filter.parentSessionId
+      return inProject(record, filter.sourcePath) && record.parentSessionId === filter.parentSessionId
     return swarms.some(
       (run) =>
         run.id === record.swarmRunId &&

@@ -223,7 +223,8 @@ export function createChildStoreManager(input: {
             },
             get provider_loaded() {
               showProviders()
-              return providerQuery.isSuccess
+              // A list that could not be read again is still there, and still this project's.
+              return providerQuery.isSuccess || providerQuery.dataUpdatedAt > 0
             },
             get provider() {
               const EMPTY = { all: new Map(), connected: [], default: {} }

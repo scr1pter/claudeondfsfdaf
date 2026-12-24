@@ -1,8 +1,12 @@
 // The model picker's data (U24A): the providers, plans and recent choices the Models board draws, on top of the sidebar
 // and header samples. The board names only some models and draws the rest as grey bars; those get made-up names here, so
-// a state masks their rows. base.ts, header.ts and sidebar.ts stay as they are; this file wraps what they build.
+// a state masks their rows. base.ts, header.ts and sidebar.ts stay as they are; this file wraps what they build. U24B
+// adds what the engine says about Vector Local (`sent`) and about the free models' training question (`accepted`).
 
 import type { Page, Route } from "@playwright/test"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
+import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { OFF_IN_LOCAL } from "@vectordevai/schema/provider-unavailable"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { minutes, NOW, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
@@ -19,6 +23,18 @@ export type ModelsOptions = ScenarioOptions & {
   zdr?: ZdrStatus["models"]
   /** Extra providers in the list, for the specs. */
   extra?: Record<string, unknown>[]
+  /** U24B: the engine's own answers about Vector Local, which is on. Left out, the engine has none, as before. */
+  sent?: {
+    web?: LocalMode.Web
+    /** A company set the policy. */
+    lock?: boolean
+    /** Changes to the person's config that wait for them. */
+    held?: string[]
+    /** The session's counters: the board's when left out, `none` when the engine has none, `slow` when it never answers. */
+    counters?: "none" | "slow"
+  }
+  /** U24B: whether "May train on your prompts" was accepted. Left out, the engine does not answer that question. */
+  accepted?: boolean
 }
 
 const CODIUM = "vector-plan"
@@ -146,6 +162,61 @@ const hosted = [
 
 const off = (id: string, why: string) => ({ id, reason: "off-in-local", message: `${id}: off in Vector Local. ${why}` })
 
+const SENT = {
+  requests: 24,
+  helper_requests: 4,
+  model_calls: { "http://gpu-box:8000": 14 },
+  pages: 2,
+  hosts: 3,
+  searches: 1,
+  carried: { personal: 0, documents: 0, repository: 2 },
+  blocked: { webfetch: 1 },
+}
+
+const reply = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body),
+  })
+
+/** Vector Local's routes: the status, a session's counters and its network log. */
+async function answerLocal(page: Page, sent: NonNullable<ModelsOptions["sent"]>) {
+  const policy = {
+    ...LocalPolicy.OFF,
+    enabled: true,
+    web: sent.web ?? "network",
+    lock: sent.lock ?? false,
+    endpoints: hosted.map((item) => ({ origin: item.origin, from: "user" })),
+  }
+  await page.route(/\/local(?:\?|$)/, (route) =>
+    reply(route, {
+      policy,
+      ...(sent.held ? { held: { proposed: policy, changes: sent.held } } : {}),
+      locked: [],
+      log: { directory: "/Users/you/.local/share/vector/local", retain_days: 30 },
+      agent: false,
+      sources: LocalSources.SOURCES,
+    }),
+  )
+  await page.route(/\/local\/egress\/summary(?:\?|$)/, (route) => {
+    if (sent.counters === "slow") return
+    if (sent.counters === "none") return reply(route, { name: "NotFoundError", data: {} }, 404)
+    return reply(route, SENT)
+  })
+  await page.route(/\/local\/egress(?:\?|$)/, (route) => reply(route, []))
+}
+
+/** The one acceptance for every free model that may train on prompts, kept by the engine. */
+async function answerConsent(page: Page, accepted: boolean) {
+  const state = { training: accepted }
+  await page.route(/\/provider\/free-models\/consent(?:\?|$)/, (route) => {
+    if (route.request().method() === "POST") state.training = true
+    return reply(route, state)
+  })
+}
+
 const CURRENT = {
   codium: { providerID: CODIUM, modelID: "vector/codium-auto" },
   free: { providerID: "vector", modelID: "openrouter/free" },
@@ -179,6 +250,9 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
                 off(CODIUM, OFF_IN_LOCAL.vector),
                 off("vector", OFF_IN_LOCAL.vector),
                 off("anthropic", OFF_IN_LOCAL.cloud("https://api.anthropic.com")),
+                ...((options.extra ?? []) as { id: string }[]).map((item) =>
+                  off(item.id, OFF_IN_LOCAL.cloud(`https://api.${item.id}.test`)),
+                ),
               ],
             }
           : {}),
@@ -266,6 +340,8 @@ export default function scenario(options: ModelsOptions = {}): Scenario {
           }),
         })
       })
+      if (options.sent) await answerLocal(page, options.sent)
+      if (options.accepted !== undefined) await answerConsent(page, options.accepted)
       if (!options.zdr) return
       const status: ZdrStatus = {
         enabled: true,

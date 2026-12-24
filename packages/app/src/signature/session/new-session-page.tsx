@@ -30,6 +30,7 @@ import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHostName } f
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
+import { lacksSize, modelReady } from "@/features/local/local-model"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -305,7 +306,12 @@ export function SignatureNewSessionPage(props: {
       card={
         <SetupCard
           steps={setupSteps({
-            model: sync().data.provider_loaded && local.model.list().length > 0,
+            model:
+              sync().data.provider_loaded &&
+              modelReady(local.model.current(), local.model.list(), (item) => {
+                const key = { providerID: item.provider.id, modelID: item.id }
+                return !!local.model.hosted(key) && lacksSize(item)
+              }),
             project: !!project(),
           })}
           modelsRead={sync().data.provider_loaded && !props.controls.model.loading}

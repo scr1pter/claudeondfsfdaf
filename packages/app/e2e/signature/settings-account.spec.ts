@@ -207,3 +207,16 @@ test("a plain browser says where the account is instead of checking for ever", a
   await expect(view(page).getByRole("status")).toHaveText("Your Vector account is in the desktop app.")
   await expect(view(page).getByRole("button", { name: "Sign in to Vector" })).toHaveCount(0)
 })
+
+test("signing out, in and cancelling by keyboard leave the focus on the button that took its place", async ({
+  page,
+}) => {
+  await open(page)
+  await button(page, "Sign out").focus()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Sign in to Vector")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Cancel sign-in")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Sign in to Vector")).toBeFocused()
+})

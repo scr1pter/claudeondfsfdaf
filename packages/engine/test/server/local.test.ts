@@ -190,6 +190,7 @@ describe("the Local API", () => {
       ["POST", "/local/grant", { source: "embedding-model" }],
       ["POST", "/local/startup/release"],
       ["GET", "/local/recommend"],
+      ["GET", "/local/requirement?model=ollama/qwen3"],
     ]
     for (const [method, route, body] of routes) {
       const response = await send(method, route, body, guest)
@@ -817,6 +818,29 @@ describe("the Local API", () => {
 
       const unknown = await send("POST", "/local/check", { model: "nowhere/model" })
       expect([unknown.status, (await json<Refusal>(unknown)).data.code]).toEqual([400, "invalid"])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  test("Check models sends the role's tools for a model the server has and the config does not list yet", async () => {
+    const fake = await LocalServers.serve("ollama", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
+    try {
+      const pin = (await json<Read>(await send("POST", "/local/probe", { url: fake.origin }))).server!.pin
+      await providers({
+        "ollama-test": {
+          npm: "@ai-sdk/openai-compatible",
+          name: "Ollama (test)",
+          options: { baseURL: `${fake.origin}/v1` },
+          models: { "qwen3-coder:30b": MODELS["qwen3-coder:30b"] },
+        },
+      })
+      await turnOn({ endpoints: { add: [fake.origin] }, pins: { [fake.origin]: pin } })
+      const checked = await json<Report>(
+        await send("POST", "/local/check", { model: "ollama-test/llama3.3:70b", confirmed: true }),
+      )
+      expect(checked.model).toMatchObject({ result: "works" })
+      expect(fake.hits().filter((hit) => hit.path === "/v1/chat/completions").length).toBeGreaterThan(0)
     } finally {
       await fake.close()
     }
