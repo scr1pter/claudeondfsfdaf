@@ -44,7 +44,7 @@ import {
   visibilityLabel,
   warningLabel,
 } from "./memory-documents-model"
-import { createRows, onReturn } from "./memory-rows"
+import { createRows, listedAfter, onReturn } from "./memory-rows"
 
 type Note = { id: number; tone: "ok" | "error" | "ask"; text: string; retry?: () => void; download?: boolean }
 
@@ -78,11 +78,10 @@ export function SettingsMemoryDocuments(props: {
       return client ? { client, version: version() } : false
     },
     (input, info) =>
+      // What stays listed while the engine is gone is a new object, so that polling goes on.
       input.client.memory.documents
         .list()
-        .then((result) => documentList(result.data))
-        // An engine that cannot be reached leaves what was listed, as a new object so that polling goes on.
-        .catch(() => info.value && { ...info.value }),
+        .then((result) => documentList(listedAfter(result, info.value && { ...info.value }))),
   )
 
   // What needs a look across the repository's documents, rules and memory: conflicts, drift and held content. An

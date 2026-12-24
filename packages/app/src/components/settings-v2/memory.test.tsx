@@ -21,7 +21,10 @@ const browserStore = "solid-js/store/dist/store.js"
 const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
-type Answer = { data?: unknown; error?: unknown }
+// A client answers an error it was given, and one with no response at all when the engine cannot be reached.
+type Answer = { data?: unknown; error?: unknown; response?: { status: number } }
+const GONE: Answer = { error: new TypeError("Failed to fetch"), response: undefined }
+const FORBIDDEN: Answer = { error: { name: "Forbidden" }, response: { status: 403 } }
 const FILES: MemoryFiles = {
   memory: "/home/me/.config/vector/MEMORY.md",
   rules: "/home/me/.config/vector/RULES.md",
@@ -127,7 +130,7 @@ function mount(
   input: {
     entries?: MemoryEntryView[]
     /** What the engine lists each time it is asked, instead of the same entries. */
-    list?: () => MemoryEntryView[]
+    list?: () => MemoryEntryView[] | Answer
     answers?: Answer[]
     server?: object
     tab?: "about"
@@ -139,15 +142,18 @@ function mount(
     calls.push({ name, input: value })
     return answers.shift() ?? { error: new Error(`unexpected ${name}`) }
   }
-  const listed = () => ({
-    entries: input.list?.() ?? input.entries ?? [],
-    files: FILES,
-    stats: { active: 1, review: 0, archived: 0, digestTokens: 0 },
-  })
+  const listed = (): Answer => {
+    const entries = input.list?.() ?? input.entries ?? []
+    if (!Array.isArray(entries)) return entries
+    return {
+      data: { entries, files: FILES, stats: { active: 1, review: 0, archived: 0, digestTokens: 0 } },
+      response: { status: 200 },
+    }
+  }
   contexts.server = { current: input.server ?? BUILTIN, key: "server" }
   contexts.client = {
     memory: {
-      list: async () => ({ data: listed(), response: { status: 200 } }),
+      list: async () => listed(),
       get: async () => ({ data: { evidence: [] } }),
       settings: { get: async () => ({ data: { learning: true, facets: {} } }), update: answer("settings") },
       create: answer("create"),
@@ -276,24 +282,73 @@ describe("Settings → Memory", () => {
     }
   })
 
-  test("returning to the window lists what changed meanwhile, and an engine that is gone leaves the page", async () => {
-    const answers: (() => MemoryEntryView[])[] = []
+  test("returning to the window lists what changed meanwhile, and what was listed stays while the engine is gone", async () => {
+    const state: { answer?: Answer; reads: number } = { reads: 0 }
     const kept = [entry(), entry({ id: "mem_2", text: "Write plain English." })]
-    const page = mount({ list: () => (answers.shift() ?? (() => kept))() })
-    const texts = () =>
-      [...page.host.querySelectorAll('[data-component="settings-memory-entry"]')].map((row) => row.textContent)
-    await until(() => texts().length > 1)
-    const gone = () => {
-      throw new Error("The engine is not running")
+    const page = mount({
+      list: () => {
+        state.reads++
+        return state.answer ?? kept
+      },
+    })
+    const row = (text: string) =>
+      [...page.host.querySelectorAll('[data-component="settings-memory-entry"]')].find((item) =>
+        item.textContent?.includes(text),
+      )
+    const back = async () => {
+      const before = state.reads
+      window.dispatchEvent(new Event("focus"))
+      // The list and what was learned are both read.
+      await until(() => state.reads === before + 2)
+      await new Promise((resolve) => setTimeout(resolve, 5))
     }
-    answers.push(gone, gone)
-    window.dispatchEvent(new Event("focus"))
-    await until(() => answers.length === 0 && page.host.textContent!.includes("Memory is not available."))
-    expect(texts().some((text) => text?.includes("Write plain English."))).toBe(true)
+    await until(() => Boolean(row("Write plain English.")))
+    ;[...row("Keep answers short.")!.querySelectorAll("button")]
+      .find((item) => item.textContent?.trim() === "Edit")!
+      .click()
+    page.type(row("mem_1")!.querySelector("textarea")!, "Keep answers short and")
+
+    state.answer = GONE
+    await back()
+    expect(page.host.textContent).toContain("Memory is not available.")
+    expect(row("Write plain English.")).toBeDefined()
+    expect(row("mem_1")?.querySelector("textarea")?.value).toBe("Keep answers short and")
+
+    state.answer = undefined
     kept.pop()
-    window.dispatchEvent(new Event("focus"))
-    await until(() => !texts().some((text) => text?.includes("Write plain English.")))
-    expect(texts().some((text) => text?.includes("Keep answers short."))).toBe(true)
+    await back()
     expect(page.host.textContent).not.toContain("Memory is not available.")
+    expect(row("Write plain English.")).toBeUndefined()
+    expect(row("mem_1")?.querySelector("textarea")?.value).toBe("Keep answers short and")
+
+    // An engine that refuses, as it does a guest, takes the list off the page.
+    state.answer = FORBIDDEN
+    await back()
+    expect(row("mem_1")).toBeUndefined()
+  })
+
+  test("About you keeps what it lists while the engine is gone, and shows a guest none of it", async () => {
+    const state: { answer?: Answer; reads: number } = { reads: 0 }
+    const page = mount({
+      tab: "about",
+      list: () => {
+        state.reads++
+        return state.answer ?? [entry()]
+      },
+    })
+    await until(() => page.host.textContent!.includes("Keep answers short."))
+    const back = async () => {
+      const before = state.reads
+      window.dispatchEvent(new Event("focus"))
+      await until(() => state.reads === before + 3)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    state.answer = GONE
+    await back()
+    expect(page.alert()).toContain("could not read what it learned about you")
+    expect(page.host.textContent).toContain("Keep answers short.")
+    state.answer = FORBIDDEN
+    await back()
+    expect(page.host.textContent).not.toContain("Keep answers short.")
   })
 })
