@@ -106,6 +106,30 @@ it.instance("20 saves of a repository's settings at once are all there afterward
   }),
 )
 
+it.instance(
+  "servers switched, added and removed in Connections at once are all in the integration store afterwards",
+  () =>
+    Effect.gen(function* () {
+      const store = Config.integrationStore((yield* TestInstance).directory)
+      yield* Config.use.updateMcpLocal("gone", { type: "local", command: ["gone"] })
+      yield* Effect.all(
+        [
+          ...names.map((name) => Config.use.updateMcpLocal(name, { enabled: false })),
+          Config.use.removeMcpLocal("gone"),
+          Config.use.updateMcpLocal("docs", { type: "local", command: ["docs"] }),
+        ],
+        { concurrency: "unbounded" },
+      )
+      expect(yield* FSUtil.use.readJson(store)).toMatchObject({
+        mcp: {
+          ...Object.fromEntries(names.map((name) => [name, { enabled: false }])),
+          docs: { type: "local", command: ["docs"] },
+        },
+      })
+      expect(yield* FSUtil.use.readFileString(store)).not.toContain("gone")
+    }),
+)
+
 it.live("a save that fails does not block or undo the others", () =>
   inGlobalFolder("vector.json", "{}", (file) =>
     Effect.gen(function* () {

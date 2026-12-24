@@ -87,6 +87,20 @@ test.describe("while a review is posted", () => {
     await expect(post(page, "Comment")).toHaveCount(0)
   })
 
+  test("the keyboard that went on right after a dismissal is not called back to Undo", async ({ page }) => {
+    await openReview(page)
+    await crash(page).getByRole("button", { name: "Dismiss" }).click()
+    await page.getByRole("menuitem", { name: "Not a bug" }).evaluate((item: HTMLElement) => {
+      // The menu's own way to choose with the keyboard, and the next step before the page has drawn once.
+      item.focus()
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+      document.querySelector<HTMLElement>('[data-vxs-part="vr-comment"]')!.focus()
+    })
+    await expect(active(page)).toHaveCount(3)
+    await page.waitForTimeout(300)
+    await expect(post(page, "Comment")).toBeFocused()
+  })
+
   test("GitHub can refuse it: on the page, and when something else is open", async ({ page }) => {
     await openReview(page)
     // The keyboard stays with the kind of review that was chosen: Enter again must not post another kind.
@@ -146,7 +160,6 @@ test("a rule that is still being saved is taken out again by Undo after another 
   // After a restart nothing here can take the rule out of the file, so the line says where it is.
   await answer(page, "repoRules.save", {})
   await dismiss(page, tone(page), "Don't flag this again")
-  await release(page)
   await expect(gone).toContainText("Won't be flagged again")
   await reopen(page)
   await expect(gone).toContainText("To see it again, take its rule out of that file.")

@@ -13,7 +13,7 @@ import { useSidePanelState } from "@/signature/header/panels-button"
 import { Action, usePlanLimits } from "./plan-action"
 import { usePlanActions } from "./plan-actions"
 import { plural, showPlan, useOpenPlan } from "./plan-shown"
-import { usePlanTidy } from "./use-plan-drafts"
+import { planUnsaved, usePlanTidy } from "./use-plan-drafts"
 import { usePlan } from "./use-plan"
 
 // Under this window width the pane does not open by itself; the dock offers it.
@@ -67,9 +67,17 @@ export function PlanDock(props: {
   // says it, not a running plan: the engine saves it before the session counts as busy.
   createEffect(
     on(
-      () => ({ session: props.sessionID, ready: view().state === "ready", approved: !!view().approved }),
+      () => ({
+        session: props.sessionID,
+        ready: view().state === "ready",
+        approved: !!view().approved,
+        versions: view().versions.length,
+      }),
       (now, before) => {
-        if (now.session === before?.session && before?.ready && now.approved) planMode.setEnabled(false)
+        if (!before || now.session !== before.session) return
+        if (before.ready && now.approved) planMode.setEnabled(false)
+        // An undo took the approval back and wrote no version: the plan waits again, so the person is planning again.
+        if (before.approved && now.ready && now.versions <= before.versions) planMode.setEnabled(true)
       },
     ),
   )
@@ -120,7 +128,11 @@ export function PlanDock(props: {
             kind="primary"
             action="approve"
             size={24}
-            off={limits.offline() ?? limits.noModel()}
+            off={
+              limits.offline() ??
+              limits.noModel() ??
+              (planUnsaved(props.sessionID) ? language.t("vxs.plan.footer.unsaved") : undefined)
+            }
             busy={actions.pending()}
             tip={actions.mode() === "full" ? language.t("vxs.plan.footer.fullTip") : undefined}
             onPress={() => void approve()}

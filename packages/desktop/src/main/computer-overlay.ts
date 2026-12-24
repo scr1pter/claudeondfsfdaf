@@ -364,6 +364,8 @@ export function createComputerOverlay(options: {
       if (options.platform === "win32" && record.kind === "glow")
         record.window.setShape([{ x: 0, y: 0, width: bounds.width, height: bounds.height }])
       record.bounds = { ...bounds }
+      // What moved under the pointer has to be read again before Allow counts.
+      if (record.kind === "banner" && state.armed) state.armed.at = time.now()
     }
   }
 
@@ -522,12 +524,14 @@ export function createComputerOverlay(options: {
     state.current = structuredClone(current)
     if (state.armed?.requestID !== current.ask?.requestID) state.armed = undefined
     state.target = target ? { ...target } : undefined
+    if (state.aside.aside) step()
     return enqueue()
   }
 
   function step(point?: ComputerOverlayLayout.Point) {
     const home = bannerBounds("top")
-    if (!home) return
+    // While its buttons take the pointer the banner holds still; the next working state brings it home.
+    if (!home || (!point && ["asking", "handoff", "paused"].includes(state.current!.phase))) return
     state.aside = ComputerOverlayLayout.stepAside(state.aside, home, point, time.now())
     buttonsLow()
     const bounds = bannerBounds()
@@ -618,7 +622,11 @@ export function createComputerOverlay(options: {
       if (state.pointerTimer !== undefined) time.clearTimeout(state.pointerTimer)
       if (!active) {
         state.pointerUntil = time.now() + 300
-        state.pointerTimer = time.setTimeout(pointerRule, 300)
+        // A timer may fire a fraction of a millisecond early, and nothing would ask the rule again.
+        state.pointerTimer = time.setTimeout(() => {
+          state.pointerUntil = 0
+          pointerRule()
+        }, 300)
       }
       pointerRule()
     },

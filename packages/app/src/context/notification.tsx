@@ -449,7 +449,7 @@ function createServerNotificationState(input: {
         const codium = ModelPlanStatus.failureAction(error)
         showToast({
           title: language.t(
-            !sessionID && isPluginFailure(description)
+            settings.shell.signature() && !sessionID && isPluginFailure(description)
               ? "vxs.dialogs.status.pluginFailed"
               : "notification.session.error.title",
           ),

@@ -13,6 +13,7 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import { githubApi, GithubDeviceSignIn } from "@/components/github-connect"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { LocalFixSlot, type LocalFixRender } from "@/features/vectorscope/local-fix-slot"
 import { agentsApi } from "@/features/github-agents/agents-model"
@@ -1600,7 +1601,7 @@ export function pullRequestViews(props: PullRequestsProps, model: PullRequestsMo
             </button>
           }
         >
-          <button type="button" class={DANGER} onClick={stopReview}>
+          <button type="button" class={DANGER} onClick={oneClick(stopReview)}>
             <Icon name="stop" />
             Stop review
           </button>
@@ -2121,13 +2122,14 @@ export function pullRequestViews(props: PullRequestsProps, model: PullRequestsMo
           type="button"
           disabled={Boolean(busy()) || reviewing()}
           class={confirmingMerge() ? `${BUTTON} bg-[color:var(--vx-red)] text-white` : DANGER}
-          onClick={() => {
+          onKeyDown={oneKey}
+          onClick={oneClick(() => {
             if (pullRequestMergeAction(confirmingMerge()) === "confirm") {
               setConfirmingMerge(true)
               return
             }
             void mergePr()
-          }}
+          })}
         >
           {confirmingMerge() ? `Confirm ${mergeStrategy()} merge` : "Merge…"}
         </button>

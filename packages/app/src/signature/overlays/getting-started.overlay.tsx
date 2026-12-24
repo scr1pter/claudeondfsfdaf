@@ -5,19 +5,17 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { makeEventListener } from "@solid-primitives/event-listener"
 import { createEffect, For, on, Show, type JSX } from "solid-js"
 import { useServer } from "@/context/server"
 import { useTabs } from "@/context/tabs"
 import type { ProgressStep } from "@/features/onboarding/onboarding"
-import { readOnboardingFlags } from "@/features/onboarding/onboarding-progress"
+import { setOnboardingFlag } from "@/features/onboarding/onboarding-progress"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { openDoor } from "../frame/doors"
 import { useFrameContext } from "../frame/frame-context"
 import { panels } from "../registry/load.glob"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { BoardDialog } from "../screens/dialogs/board-dialog"
-import { isFirstStart, markFirstStartSeen } from "../screens/getting-started/first-start"
 import { useOwnKeys } from "../screens/getting-started/own-keys"
 import { SPOTS, spotPlace, spotThere, spotTitle } from "../screens/getting-started/where"
 import { useAccountRow } from "../sidebar/footer/account"
@@ -35,15 +33,22 @@ function GettingStarted(props: OverlayProps) {
     const row = account.row()
     return row.kind === "account" && row.subscribed ? row.plan : undefined
   }
+  // What opens by itself waits until this is closed. A dialog one of its buttons opens takes its place.
+  dialog.hold(props.close)
+  // Seen once, today's checklist does not open by itself either when the redesign is turned off.
+  const seen = () => setOnboardingFlag("tour")
   /** Leaves by the person's own hand, and does what they chose. */
   const leave = (next?: () => void) => {
-    markFirstStartSeen()
+    seen()
     props.close()
     next?.()
   }
-  /** The model step's own buttons close the dialog themselves, or keep it while the person signs in in the browser. */
+  /**
+   * The model step's own buttons close the dialog themselves, or keep it while the person signs in in the browser. What
+   * takes this dialog's place closes it as well: closed first, it would let a waiting question in between.
+   */
   const connect = (go: () => void) => {
-    markFirstStartSeen()
+    seen()
     go()
   }
 
@@ -90,12 +95,6 @@ function GettingStarted(props: OverlayProps) {
     ),
   )
 
-  // Closed in one window during the first run, it has been seen in all.
-  const first = isFirstStart(readOnboardingFlags())
-  makeEventListener(window, "storage", () => {
-    if (first && !isFirstStart(readOnboardingFlags())) props.close()
-  })
-
   const actions = (step: ProgressStep): JSX.Element => {
     if (step.id === "provider")
       return (
@@ -134,7 +133,7 @@ function GettingStarted(props: OverlayProps) {
   }
 
   return (
-    // It may open by itself, so the focus starts on the dialog and no control lights up before a key is pressed.
+    // The focus starts on the dialog, so no control lights up before a key is pressed.
     <BoardDialog name="getting-started" width={560} focus={(panel) => panel} onClose={leave}>
       <VxsDialogHeader
         title={ctx.t("vxs.gettingStarted.title")}
@@ -193,7 +192,7 @@ function GettingStarted(props: OverlayProps) {
                         </span>
                         <VxsButton
                           data-action="onboarding-models-you-host"
-                          onClick={() => leave(() => void hostModels())}
+                          onClick={() => connect(() => void hostModels())}
                         >
                           {ctx.t("vxs.gettingStarted.host.setUp")}
                         </VxsButton>
@@ -208,7 +207,7 @@ function GettingStarted(props: OverlayProps) {
         <div data-part="actions">
           <VxsButton
             title={ctx.t("vxs.gettingStarted.tourTip")}
-            onClick={() => leave(() => openDoor("walkthrough", { source: "started" }))}
+            onClick={() => connect(() => openDoor("walkthrough", { source: "started" }))}
           >
             {ctx.t("vxs.gettingStarted.tour")}
           </VxsButton>

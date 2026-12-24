@@ -109,6 +109,13 @@ const feedback = (page: Page) => page.locator('[data-vxs-dialog="feedback"]')
 const notes = (page: Page) => page.locator('[data-vxs-dialog="release-notes"]')
 const update = (page: Page) => page.locator('[data-vxs-dialog="update"]')
 const tour = (page: Page) => page.locator('[data-vxs-tour="welcome"]')
+const withoutModels = (page: Page) =>
+  page.route(/\/provider(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: { all: [], connected: [], default: {} },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  )
 const prompt = (page: Page) => page.locator('[data-vxs-prompt] [data-component="prompt-input"]')
 const press = (page: Page, key: string, times = 1) =>
   Array.from({ length: times }).reduce<Promise<void>>(
@@ -147,7 +154,7 @@ async function reload(page: Page) {
   await expect(page.locator('[data-vxs-part="sidebar-footer"]')).toBeVisible()
 }
 
-/** Long enough for something that should not come: a first start waits 600 ms, the notes 500. */
+/** Long enough for something that should not come: today's checklist waits 600 ms, the notes 500. */
 const wait = (page: Page) => page.waitForTimeout(1_500)
 
 test.describe("Getting started", () => {
@@ -412,15 +419,7 @@ test.describe("Getting started", () => {
   })
 
   test("without a model the first step leads to the providers, and to models you host", async ({ page }) => {
-    const none = async (target: Page) => {
-      await target.route(/\/provider(?:\?|$)/, (route) =>
-        route.fulfill({
-          json: { all: [], connected: [], default: {} },
-          headers: { "access-control-allow-origin": "*" },
-        }),
-      )
-    }
-    await open(page, { flags: { tour: true }, before: none })
+    await open(page, { flags: { tour: true }, before: withoutModels })
     await openStarting(page)
     const steps = starting(page).getByRole("list", { name: "First steps" }).getByRole("listitem")
     await expect(steps.nth(0)).toContainText("To do: Connect a model")
@@ -435,65 +434,175 @@ test.describe("Getting started", () => {
     await expect(starting(page)).toHaveCount(0)
     await expect(page.getByText("Providers", { exact: true }).first()).toBeVisible()
   })
+
+  test("on a page without a message box, the focus is back on More after the tour and after Set up", async ({
+    page,
+  }) => {
+    await open(page, { flags: { tour: true }, before: withoutModels })
+    await page.goto("/place/connections")
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    // For its first 600 ms Connections takes the focus a menu gives back.
+    await wait(page)
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Take the tour" }).click()
+    await expect(tour(page)).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(tour(page)).toHaveCount(0)
+    await expect(moreButton(page)).toBeFocused()
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Set up" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    await expect(page.getByRole("dialog")).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(moreButton(page)).toBeFocused()
+  })
 })
 
+// New session's "Get set up" card is what a first start sees (U14): Getting started never opens by itself beside it.
 test.describe("a first start", () => {
-  test("shows the new session's own card with nothing over it; Getting started is in More", async ({ page }) => {
+  test("has the Get set up card alone, and Getting started waits in More", async ({ page }) => {
     await open(page, { route: "home", first: true, flags: {} })
     await expect(page).toHaveURL(/\/new-session\?draftId=/)
-    await expect(page.getByRole("region", { name: "Get set up" })).toContainText("0 of 3")
+    await expect(page.locator('[data-vxs-part="setup"]')).toContainText("0 of 3")
     await wait(page)
-    await expect(starting(page)).toHaveCount(0)
-    await expect(prompt(page)).toBeFocused()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await flags(page)).toEqual({})
     await openStarting(page)
     await expect(starting(page)).toContainText("0 of 3 first steps")
-  })
-
-  for (const flag of ["tour", "dismissed", "taskCompleted"])
-    test(`stays closed for someone who is past it (${flag})`, async ({ page }) => {
-      await open(page, { route: "home", flags: { [flag]: true } })
-      await wait(page)
-      await expect(starting(page)).toHaveCount(0)
-    })
-
-  test("closed in one window, it closes in the other", async ({ page }) => {
-    const other = await page.context().newPage()
-    await open(page, { route: "home", flags: {} })
-    await openStarting(page)
-    await open(other, { route: "home", flags: {} })
-    await openStarting(other)
-    await starting(other).getByRole("button", { name: "Close Getting started" }).click()
-    await expect(starting(other)).toHaveCount(0)
+    await page.keyboard.press("Escape")
     await expect(starting(page)).toHaveCount(0)
+    await expect(page.locator('[data-vxs-part="setup"]')).toBeVisible()
   })
 
-  test("leaves someone who is writing alone", async ({ page }) => {
-    await open(page, { route: "home", flags: {} })
-    await prompt(page).click()
-    await page.keyboard.type("Fix the login test")
-    await wait(page)
-    await expect(starting(page)).toHaveCount(0)
-    await expect(prompt(page)).toHaveText("Fix the login test")
-    expect(await flags(page)).toEqual({})
-  })
-
-  test("stays closed over a session", async ({ page }) => {
-    await open(page, { flags: {} })
-    await wait(page)
-    await expect(starting(page)).toHaveCount(0)
-  })
-
-  test("does not come after the tour either", async ({ page }) => {
+  test("the tour taken by hand is followed by nothing", async ({ page }) => {
     await open(page, { route: "home", flags: { providerVerified: true } })
     await fromHelp(page, "Take the tour")
     await expect(tour(page)).toBeVisible()
     await wait(page)
-    await expect(tour(page)).toBeVisible()
-    await expect(starting(page)).toHaveCount(0)
+    await expect(page.getByRole("dialog")).toHaveCount(1)
     await tour(page).getByRole("button", { name: "Skip" }).click()
-    await expect(tour(page)).toHaveCount(0)
     await wait(page)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  })
+})
+
+// The repository's trust question stands for all that open by themselves: they ask whether a dialog is open.
+test.describe("a question that comes by itself", () => {
+  const trust = (page: Page) => page.getByRole("dialog", { name: "Trust this repository?" })
+  const late = async (page: Page, input: Input = {}) => {
+    const gate = Promise.withResolvers<void>()
+    await open(page, {
+      ...input,
+      before: async (page) => {
+        await page.route(
+          (url) => url.pathname === "/config/trust",
+          async (route) => {
+            await gate.promise
+            const workspace = new URL(route.request().url()).searchParams.get("directory") ?? "/Users/you/code/vector"
+            await route.fulfill({
+              json: { workspace, trusted: false, ignored: true, settings: true, approvable: true },
+              headers: { "access-control-allow-origin": "*" },
+            })
+          },
+        )
+        await input.before?.(page)
+      },
+    })
+    return async () => {
+      const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/config/trust")
+      gate.resolve()
+      await answered
+      await wait(page)
+    }
+  }
+  const alone = async (page: Page, dialog: Locator) => {
+    await expect(dialog).toBeVisible()
+    await expect(trust(page)).toHaveCount(0)
+    expect(await inside(dialog)).toBe(true)
+  }
+  const asked = async (page: Page) => {
+    await expect(trust(page)).toBeVisible()
+    await expect.poll(() => inside(trust(page))).toBe(true)
+  }
+
+  test("waits until Getting started is closed", async ({ page }) => {
+    const answer = await late(page)
+    await openStarting(page)
+    await answer()
+    await alone(page, starting(page))
+    await page.keyboard.press("Escape")
     await expect(starting(page)).toHaveCount(0)
+    await asked(page)
+  })
+
+  test("waits until the tour that Getting started began is over", async ({ page }) => {
+    const answer = await late(page)
+    await openStarting(page)
+    await answer()
+    await starting(page).getByRole("button", { name: "Take the tour" }).click()
+    await expect(tour(page)).toBeVisible()
+    await wait(page)
+    await alone(page, tour(page))
+    await tour(page).getByRole("button", { name: "Start" }).click()
+    const stop = page.getByRole("dialog", { name: "Tour, step 1 of 4" })
+    await expect(stop).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(stop).toHaveCount(0)
+    await asked(page)
+  })
+
+  // Shown for a moment, a question counts as asked, and the dialog that replaced it would be its end.
+  test("does not come up for a moment before the dialog that Set up opens", async ({ page }) => {
+    const answer = await late(page, { flags: { tour: true }, before: withoutModels })
+    await openStarting(page)
+    await answer()
+    await page.evaluate(() => {
+      const shown = { names: [] as string[] }
+      Object.assign(window, { shown })
+      new MutationObserver(() => {
+        const names = Array.from(document.querySelectorAll('[role="dialog"]')).map((item) => item.textContent ?? "")
+        shown.names.push(...names.filter((text) => text.includes("Trust this repository?")))
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+    await starting(page).getByRole("button", { name: "Set up" }).click()
+    await expect(starting(page)).toHaveCount(0)
+    const next = page.getByRole("dialog")
+    await expect(next).toBeVisible()
+    await wait(page)
+    await expect(next).toBeVisible()
+    expect(await page.evaluate(() => (window as unknown as { shown: { names: string[] } }).shown.names)).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect(next).toHaveCount(0)
+    await asked(page)
+  })
+
+  test("waits until the bug report is closed, whose text goes on and stays", async ({ page }) => {
+    const answer = await late(page)
+    await fromHelp(page, "Send feedback")
+    await page.keyboard.type("The panel ")
+    await answer()
+    await alone(page, feedback(page))
+    await page.keyboard.type("jumps")
+    await expect(feedback(page).getByRole("textbox")).toHaveValue("The panel jumps")
+    await page.keyboard.press("Escape")
+    await expect(feedback(page)).toHaveCount(0)
+    await asked(page)
+    await trust(page).getByRole("button", { name: "Not now" }).click()
+    await expect(trust(page)).toHaveCount(0)
+    await fromHelp(page, "Send feedback")
+    await expect(feedback(page).getByRole("textbox")).toHaveValue("The panel jumps")
+  })
+
+  test("waits until the restart question is answered", async ({ page }) => {
+    const answer = await late(page, { agents: 3 })
+    await page.locator("[data-vector-update]").click()
+    await expect(update(page)).toBeVisible()
+    await answer()
+    await alone(page, update(page))
+    await update(page).getByRole("button", { name: "Later" }).click()
+    await expect(update(page)).toHaveCount(0)
+    await asked(page)
   })
 })
 

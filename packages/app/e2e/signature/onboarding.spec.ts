@@ -41,7 +41,7 @@ const card = (page: Page) => page.getByRole("region", { name: "Get set up" })
 const button = (page: Page, name: string) => card(page).getByRole("button", { name })
 const dialog = (page: Page, name: string | RegExp) => page.getByRole("dialog", { name })
 const tree = (page: Page) => page.locator("[data-vxs-sidebar]")
-const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"]')
+const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
 
 /** Answers every request to one path, the reads as `read` says when they differ. */
 async function engine(page: Page, path: RegExp, status: number, body: unknown, read?: unknown) {
@@ -79,9 +79,9 @@ const readable = (page: Page) =>
     [
       document.documentElement.outerHTML,
       ...[...document.querySelectorAll<HTMLInputElement>("input, textarea")].map((field) => field.value),
-      ...[...document.querySelectorAll('[data-component="toast"], [data-component="toast-v2"]')].map(
-        (item) => item.textContent,
-      ),
+      ...[
+        ...document.querySelectorAll('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]'),
+      ].map((item) => item.textContent),
       JSON.stringify({ ...localStorage }),
       JSON.stringify({ ...sessionStorage }),
     ].join("\n"),
@@ -125,6 +125,39 @@ test.describe("sidebar", () => {
     await expect(tree(page).getByRole("button", { name: "Open a folder…" })).toHaveCount(0)
     await expect(tree(page).getByText("vector", { exact: true })).toBeVisible()
     await expect(tree(page).getByRole("button", { name: "Sign in to Vector" })).toHaveCount(0)
+  })
+
+  test("a repository that is open on a Windows computer is not listed twice when its folder is chosen", async ({
+    page,
+  }) => {
+    await open(page, { codium: true, repository: true, windows: true })
+    const saved = () =>
+      page.evaluate(() =>
+        (
+          JSON.parse(localStorage.getItem("vector.global.dat:server")!) as {
+            projects: { local: { worktree: string }[] }
+          }
+        ).projects.local.map((project) => project.worktree),
+      )
+    expect(await saved()).toEqual(["C:\\Users\\you\\code\\vector"])
+    await expect(tree(page).getByText("vector", { exact: true })).toHaveCount(1)
+    const choose = async (path: string) => {
+      await tree(page)
+        .getByRole("button", { name: /^New session on / })
+        .first()
+        .click()
+      await page.getByRole("menuitem", { name: "Open a folder…" }).click()
+      const picker = dialog(page, "Open a folder")
+      await picker.getByLabel("Folder", { exact: true }).fill(path)
+      await picker.getByRole("button", { name: "Open", exact: true }).click()
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+    }
+    await choose("~\\code\\vector")
+    await expect(tree(page).getByText("vector", { exact: true })).toHaveCount(1)
+    expect(await saved()).toEqual(["C:\\Users\\you\\code\\vector"])
+    // One that is not open yet is kept the way Windows writes it.
+    await choose("C:/Users/you/code/notes")
+    await expect.poll(saved).toContain("C:\\Users\\you\\code\\notes")
   })
 
   test("signing in: the account row, the card and Cancel are one sign-in", async ({ page }) => {
@@ -768,6 +801,63 @@ test.describe("clone from GitHub", () => {
     await expect(box.getByRole("button", { name: "Back" })).toBeFocused()
     await start.evaluate((held) => held.go?.())
     await expect(box.getByRole("button", { name: "Open GitHub" })).toBeFocused()
+  })
+
+  /** GitHub answers `start` when the test lets it, and `complete` is counted. */
+  const slowStart = (page: Page) =>
+    page.evaluateHandle(() => {
+      const auth = (
+        globalThis as unknown as {
+          api: { github: { auth: { start: () => Promise<unknown>; complete: () => Promise<unknown> } } }
+        }
+      ).api.github.auth
+      const real = { start: auth.start, complete: auth.complete }
+      const held = { go: () => {}, waits: 0 }
+      auth.start = () => new Promise((resolve) => (held.go = () => resolve(real.start())))
+      auth.complete = () => {
+        held.waits++
+        return real.complete()
+      }
+      return held
+    })
+
+  test("an expired code is gone as soon as Try again asks for another", async ({ page }) => {
+    await open(page, { desktop: { github: "out" } })
+    const box = await clone(page)
+    const github = await slowStart(page)
+    await box.getByRole("button", { name: "Connect GitHub" }).click()
+    await github.evaluate((held) => held.go())
+    await expect(box).toContainText("WDJB-MJHT")
+    await page.evaluate(() =>
+      (globalThis as unknown as { __clone: (event: unknown) => void }).__clone({
+        result: { ok: false, error: "The sign-in code expired. Start again." },
+      }),
+    )
+    await expect(box.getByRole("alert")).toContainText("expired")
+    await box.getByRole("button", { name: "Try again" }).click()
+    await expect(box.getByRole("status")).toHaveText("Contacting GitHub…")
+    await expect(box).not.toContainText("WDJB-MJHT")
+    await expect(box.getByRole("button", { name: "Open GitHub" })).toHaveCount(0)
+    await github.evaluate((held) => held.go())
+    await expect(box).toContainText("WDJB-MJHT")
+    await expect(box.getByRole("status")).toHaveText("Waiting for you to authorize…")
+  })
+
+  test("left before the code is there, nothing waits for GitHub, and a new sign-in is left alone", async ({ page }) => {
+    await open(page, { desktop: { github: "out" } })
+    const box = await clone(page)
+    const github = await slowStart(page)
+    const waits = () => github.evaluate((held) => held.waits)
+    await box.getByRole("button", { name: "Connect GitHub" }).click()
+    const first = await github.evaluateHandle((held) => held.go)
+    await box.getByRole("button", { name: "Back" }).click()
+    await box.getByRole("button", { name: "Connect GitHub" }).click()
+    await first.evaluate((go) => go())
+    await expect(box.getByRole("status")).toHaveText("Contacting GitHub…")
+    await github.evaluate((held) => held.go())
+    await expect(box).toContainText("WDJB-MJHT")
+    await expect.poll(waits).toBe(1)
+    expect((await bridgeCalls(page)).map(([name]) => name)).toEqual(["github-start", "github-start"])
   })
 
   test("connecting GitHub: the code, Back stops the wait, and the account shows once it is there", async ({ page }) => {
