@@ -422,8 +422,12 @@ describe("merging a workspace Vector closed part-way through", () => {
     expect(finished.finalSummary).toContain(created.isolatedPath)
     expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
     // Remove cannot look through it either, so it only leaves the list.
-    await expect(removeParallelWorkspaceRecord(created.id)).rejects.toThrow("nothing was deleted")
-    await removeParallelWorkspaceRecord(created.id)
+    const question = await removeParallelWorkspaceRecord(created.id).then(
+      () => "",
+      (error: Error) => error.message,
+    )
+    expect(question).toContain("nothing was deleted")
+    await removeParallelWorkspaceRecord(created.id, { question })
     expect(await Bun.file(join(created.isolatedPath, "conf.local")).text()).toBe("by hand\n")
   })
 })

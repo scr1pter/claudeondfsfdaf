@@ -198,7 +198,9 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
           <div data-vxs-part="tree-label">
             <div data-slot="row">
               <span data-slot="name">{props.group.name}</span>
-              <span data-slot="count">{counts().active}</span>
+              <Show when={counts().active}>
+                <span data-slot="count">{counts().active}</span>
+              </Show>
             </div>
           </div>
         </Match>
@@ -234,7 +236,8 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
                     <DiamondGlyph size={10} />
                   </span>
                 </Show>
-                <span>{counts().needs || counts().active}</span>
+                {/* A lone 0 would read as "no sessions" above a list of finished ones. */}
+                <Show when={counts().needs || counts().active}>{(count) => <span>{count()}</span>}</Show>
               </span>
             </button>
             <Show when={armed() && props.group.project}>

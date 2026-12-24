@@ -652,6 +652,19 @@ test("Live draws four items and three helpers; the rest is +N more", async ({ pa
   await expect(page).toHaveURL(/ses_recheck/)
 })
 
+test("a repository whose sessions are all finished shows no 0", async ({ page }) => {
+  await openTree(page, "expanded", (setup) => {
+    // Without a changed file a finished session is Done, not Ready to review. The sample's list reads these objects.
+    setup.mock.sessions
+      .filter((item) => item.id.startsWith("ses_hands_"))
+      .forEach((item) => Object.assign(item, { summary: undefined }))
+    return setup
+  })
+  const heads = page.locator('[data-vxs-part="tree-host"] [data-component="vxs-tree-project"]')
+  await expect(heads.nth(0)).toHaveText("vector4")
+  await expect(heads.nth(2)).toHaveText("vector-hands" + "hands")
+})
+
 test("a host's row folds its repositories away and shows what is still going on", async ({ page }) => {
   await openTree(page)
   const mac = page.locator('[data-vxs-part="sidebar-scroller"]').getByRole("group", { name: "This Mac" })

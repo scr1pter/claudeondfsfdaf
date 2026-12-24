@@ -30,6 +30,27 @@ function track(slots: ModelSlots.Interface, request: ModelSlots.Request, name: s
 }
 
 describe("ModelSlots lines", () => {
+  test("tells a request that it waits and that its wait is over, and one that is served at once nothing", async () => {
+    const slots = ModelSlots.make()
+    const heard: string[] = []
+    const request = (name: string): ModelSlots.Request => ({
+      origin: OLLAMA,
+      priority: "user",
+      waits: (waiting) => heard.push(`${name} ${waiting}`),
+    })
+    const first = await slots.acquire(request("first"))
+    const second = slots.acquire(request("second"))
+    expect(heard).toEqual(["second true"])
+    first()
+    await second
+    expect(heard).toEqual(["second true", "second false"])
+    const gone = new AbortController()
+    const third = slots.acquire({ ...request("third"), signal: gone.signal }).catch(() => "left")
+    gone.abort()
+    expect(await third).toBe("left")
+    expect(heard).toEqual(["second true", "second false", "third true"])
+  })
+
   test("holds a server to its permits and lets the next request in when one ends", async () => {
     const slots = ModelSlots.make()
     const log: string[] = []

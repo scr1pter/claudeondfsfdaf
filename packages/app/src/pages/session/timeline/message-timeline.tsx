@@ -63,6 +63,7 @@ import { useSessionKey } from "@/pages/session/session-layout"
 import { useSettings } from "@/context/settings"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useSDK } from "@/context/sdk"
+import { modelWait } from "@/pages/session/model-wait"
 import { useSync } from "@/context/sync"
 import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
@@ -153,7 +154,7 @@ const markBoundaryGesture = (input: {
   }
 }
 
-function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean }) {
+function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean; waiting?: string }) {
   const language = useLanguage()
   const vxs = useSignatureAppearance()
 
@@ -162,8 +163,8 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
       when={vxs()}
       fallback={
         <div data-slot="session-turn-thinking">
-          <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
-          <Show when={!props.showReasoningSummaries}>
+          <TextShimmer text={props.waiting ?? language.t("ui.sessionTurn.status.thinking")} />
+          <Show when={!props.showReasoningSummaries && !props.waiting}>
             <TextReveal
               text={props.reasoningHeading}
               class="session-turn-thinking-heading"
@@ -179,8 +180,8 @@ function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSu
         <span data-slot="vxs-tool-glyph" data-pending="">
           <Orbit />
         </span>
-        <span data-slot="vxs-thinking-verb">{language.t("ui.sessionTurn.status.thinking")}</span>
-        <Show when={!props.showReasoningSummaries && props.reasoningHeading}>
+        <span data-slot="vxs-thinking-verb">{props.waiting ?? language.t("ui.sessionTurn.status.thinking")}</span>
+        <Show when={!props.showReasoningSummaries && !props.waiting && props.reasoningHeading}>
           <span data-slot="vxs-thinking-topic">{props.reasoningHeading}</span>
         </Show>
       </div>
@@ -1107,6 +1108,7 @@ export function MessageTimeline(props: {
                 <TimelineThinkingRow
                   reasoningHeading={thinkingRow().reasoningHeading}
                   showReasoningSummaries={settings.general.showReasoningSummaries()}
+                  waiting={modelWait(sync().data.session_status[sessionID() ?? ""], language.t)}
                 />
               </Show>
             </div>

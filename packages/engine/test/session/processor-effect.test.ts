@@ -2040,6 +2040,7 @@ const admissionTurn = Effect.fn("test.admissionTurn")(function* (
   const handle = yield* processors.create({ assistantMessage: msg, sessionID, model })
   return {
     handle,
+    model,
     run: handle.process({
       user: {
         id: parent.id,
@@ -2236,6 +2237,42 @@ it.live("unsettled accounting: cancellation while queued before transport create
             }),
           (release) => Effect.sync(release),
         )
+      }),
+    { trusted: true, config: accountingCfg },
+  ),
+)
+
+it.live("a turn that waits for a model server says so, and no longer once it is served", () =>
+  provideTmpdirServer(
+    ({ dir, llm }) =>
+      Effect.gen(function* () {
+        const { session } = yield* boot()
+        const slots = yield* ModelSlots.Service
+        const status = yield* SessionStatus.Service
+        const origin = new URL(llm.url).origin
+        const chat = yield* session.create({})
+        const turn = yield* admissionTurn(dir, chat.id)
+        yield* llm.text("served")
+        const release = yield* Effect.promise(() => slots.acquire({ origin, permits: 1, priority: "user" }))
+        const fiber = yield* turn.run.pipe(Effect.forkChild)
+        yield* waitFor(
+          Effect.sync(() => (slots.queue(origin).waiting === 1 ? true : undefined)),
+          "request never entered the local model queue",
+        )
+        // A wait that ends at once is never told.
+        expect(yield* status.get(chat.id)).toEqual({ type: "busy" })
+        const waiting = yield* waitFor(
+          status.get(chat.id).pipe(Effect.map((item) => (item.type === "busy" ? item.waiting : undefined))),
+          "the wait was never told",
+        )
+        expect(waiting).toEqual({ model: turn.model.name })
+        release()
+        yield* waitFor(
+          status.get(chat.id).pipe(Effect.map((item) => (item.type === "busy" && item.waiting ? undefined : true))),
+          "the wait never ended",
+        )
+        yield* Fiber.join(fiber)
+        expect(yield* llm.calls).toBe(1)
       }),
     { trusted: true, config: accountingCfg },
   ),
