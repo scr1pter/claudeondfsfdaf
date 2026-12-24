@@ -485,7 +485,7 @@ const endings = [
     margin-top: 16px;
   }
 
-  @media (min-width: 1000px) {
+  @media (min-width: 1200px) {
     .scene {
       display: grid;
       grid-template-columns: minmax(0, 40fr) minmax(0, 76fr);
@@ -501,16 +501,24 @@ const endings = [
       order: 1;
     }
 
+  }
+
+  /* Side by side the window would be too small to read, so the words go over it. */
+  @media (max-width: 1199.98px) {
+    .scene {
+      width: min(780px, 100% - 2 * var(--edge));
+    }
+
+    .words {
+      margin-bottom: 28px;
+    }
+  }
+
+  @media (min-width: 800px) {
     .compare .words {
       width: min(720px, 100%);
       margin: 0 auto 40px;
       text-align: center;
-    }
-  }
-
-  @media (max-width: 999.98px) {
-    .words {
-      margin-bottom: 28px;
     }
   }
 

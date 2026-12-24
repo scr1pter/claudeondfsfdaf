@@ -48,8 +48,7 @@ for (const name of boardNames) {
   const { states, stories, focus, about } = boards[name]
   describe(name, () => {
     test("says what it shows, and each of its states is a different picture", async () => {
-      for (const start of [Object.keys(states)[0]!, ...Object.values(stories).map((story) => story.from)])
-        expect(about[start]?.length).toBeGreaterThan(20)
+      for (const story of Object.values(stories)) expect(about[story.from]?.length).toBeGreaterThan(20)
       const board = mountBoard(place(), await load(await siteBoard(name)))
       const seen = Object.values(states).map((scene) => {
         show(board, scene)

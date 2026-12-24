@@ -73,7 +73,7 @@
       for (int index = 0; index < ${QUIET}; index++) {
         vec4 words = quiet[index];
         float away = length(max(max(words.xy - at, at - words.zw), 0.0));
-        strength *= mix(0.07, 1.0, smoothstep(0.0, 84.0, away));
+        strength *= mix(0.07, 1.0, smoothstep(0.0, mix(30.0, 84.0, smoothstep(400.0, 1100.0, size.x)), away));
       }
 
       vec3 colour = mix(vec3(0.57, 0.49, 0.83), vec3(0.89, 0.87, 0.97), head);

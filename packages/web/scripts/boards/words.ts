@@ -165,7 +165,7 @@ const only: Record<string, Swap[]> = {
   Brain: [
     // Said as the app of today works: a lesson is used from the next request on, and a document stays with its owner.
     ["Anything new waits for your review.", "Undo anything it learned in one click."],
-    ["Vector will learn as it works. New entries wait for your review before it uses them.", "Vector learns as it works."],
+    ["Vector will learn as it works. New entries wait for your review before it uses them.", "Most lessons are used from the next request on."],
     [
       "Documents are read on this computer and stay private.",
       "Documents are read on this computer and kept from guests and from models that may train on prompts.",
