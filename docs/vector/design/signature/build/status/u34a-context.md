@@ -12,7 +12,7 @@ Built by a helper of builder A in a cloud session, 2026-12-23. Pull request 220,
 
 ## Gate
 
-1520 x 900, sidebar 383, on the branch with U34C and `redesign-batch-two` 4f3dcbc4 merged in.
+1520 x 900, sidebar 383, on the branch with U34C and `redesign-batch-two` d0e4087a merged in.
 
 | State | Region | Pixels that differ | Words |
 |---|---|---|---|
