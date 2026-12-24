@@ -1448,6 +1448,35 @@ export default function NewLayout(props: ParentProps) {
   const parallelWorkspacesRoute = () =>
     location.pathname === "/parallel-workspaces" || location.pathname.startsWith("/parallel-workspaces/")
   const cloudRoute = () => location.pathname === "/cloud"
+  // Held prompt files are one server's, so the chat or draft on screen says which one is asked, and about which folder.
+  // Another server than the selected one is asked only about the task's own: it does not have this one's folders. An
+  // agent's page is this computer's, whichever is selected.
+  const heldFilesPlace = createMemo(
+    () => {
+      const agent = parallelWorkspaceIDFromRoute() ?? coveredWorkspace()?.id
+      const target = agent ? agentEngine() : taskServer()
+      if (!target) return
+      const folder = () => {
+        if (target.sdk === serverSDK()) return activeProjectPath()
+        if (agent) return workspacePlaces()[agent]?.isolatedPath
+        const task = activeTaskSessionID() || coveredSessionID()
+        return (task && target.sync.session.get(task)?.directory) || activeDraftDirectory()
+      }
+      const directory = folder()
+      return directory ? { sdk: target.sdk, directory } : undefined
+    },
+    undefined,
+    { equals: (last, next) => last?.sdk === next?.sdk && last?.directory === next?.directory },
+  )
+  const heldFilesTarget = createMemo(() => {
+    const place = heldFilesPlace()
+    return (
+      place && {
+        client: place.sdk.createClient({ directory: place.directory }),
+        listen: (fn: Parameters<typeof place.sdk.event.listen>[0]) => place.sdk.event.listen(fn),
+      }
+    )
+  })
   // An agent opened by its address alone names no task: its record does. In the new design that answer is kept while the
   // agent is open, because changing the task empties the records, and without them the task would change back.
   const routedWorkspaceScope = createMemo<{ id: string; sourcePath: string; parentSessionId?: string } | undefined>(
@@ -5223,10 +5252,7 @@ export default function NewLayout(props: ParentProps) {
       {/* Kept under the flag too: it renders a 0 px header, the title strip (0 tall for Signature) and the back,
           forward and tab commands. */}
       <Titlebar />
-      <PromptTrustBanner
-        client={() => (activeProjectPath() ? serverSDK().createClient({ directory: activeProjectPath() }) : undefined)}
-        listen={(fn) => serverSDK().event.listen(fn)}
-      />
+      <PromptTrustBanner target={heldFilesTarget} />
       <main
         data-vector-main-stage
         data-vxs-stage={signature() ? "" : undefined}

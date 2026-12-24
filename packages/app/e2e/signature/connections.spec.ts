@@ -889,9 +889,8 @@ test("over a draft for another server no tool of this computer passes for one of
   const here: string[] = []
   page.on("request", (request) => {
     const folder = new URL(request.url()).searchParams.get("directory") ?? request.headers()["x-vector-directory"] ?? ""
-    // Today's banner for held prompt files asks the server in use in both designs.
-    if (request.url().startsWith("http://127.0.0.1:4096") && !request.url().includes("/config/prompt-trust"))
-      if (decodeURIComponent(folder) === "/srv/packaging") here.push(request.url())
+    if (request.url().startsWith("http://127.0.0.1:4096") && decodeURIComponent(folder) === "/srv/packaging")
+      here.push(request.url())
   })
   await fromMore(page, /^Connected tools/)
   await expect(screen(page).getByText(/^Open a repository to see/)).toBeVisible()
