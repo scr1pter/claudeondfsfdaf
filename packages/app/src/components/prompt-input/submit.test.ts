@@ -4248,6 +4248,18 @@ describe("the abort scope", () => {
       expect(toasts).toEqual([])
     })
 
+  test("a waiting plan does not hold the computer's stop back", async () => {
+    params = { id: "session-1" }
+    const computer = createFakeComputer()
+    platformComputer = computer
+    const closing = Promise.withResolvers<boolean>()
+    const stopping = stopper({ scope: "turn", plan: { waiting: () => true, close: () => closing.promise } }).abort()
+    expect(computer.calls).toEqual([{ method: "command", command: "stop", arg: { sessionID: "session-1" } }])
+    closing.resolve(true)
+    await stopping
+    expect(stops).toEqual([])
+  })
+
   test("a desktop that cannot stop the computer does not keep the turn from being aborted", async () => {
     params = { id: "session-1" }
     platformComputer = { ...createFakeComputer(), command: () => Promise.reject(new Error("The helper is gone.")) }

@@ -703,6 +703,22 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       })
     })
 
+  test("an engine that exits before it answered a Stop leaves no turn to warn about", async () => {
+    const shown: string[] = []
+    const prefs = { consentedAt: 1, enabled: false, notify: true }
+    await holding({ prefs, notification: (message) => void shown.push(message.body) }, async (f) => {
+      const answer = Promise.withResolvers<Response>()
+      engineAborts(() => answer.promise)
+      f.runtime.trayCommand("stop")
+      f.runtime.engineExit()
+      answer.reject(new Error("The connection closed."))
+      await flush()
+      await flush()
+      expect(shown).not.toContain(ComputerMainCopy.notificationTurnRunning())
+      expect(f.runtime.service.state().problem).toBeUndefined()
+    })
+  })
+
   test("Stop in Vector's window leaves the words to the window, and stops only the conversation it names", async () => {
     await holding({}, async (f) => {
       const aborts: string[] = []

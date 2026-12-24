@@ -30,11 +30,15 @@ export function createComputerNotify(input: {
   const now = input.now ?? Date.now
   const started = new Map<string, number>()
   const asked = new Set<string>()
-  const state: { holder?: Holder; stopped?: Holder; failure?: Failure; closed: boolean } = { closed: false }
+  const state: { holder?: Holder; failure?: Failure; closed: boolean } = { closed: false }
   const key = (target: ComputerNotifyTarget) => JSON.stringify([target.directory, target.sessionID])
 
   function send(message: ComputerNotification, target: ComputerNotifyTarget, setup?: Computer.SetupRequest) {
-    if (state.closed || !input.enabled()) return
+    if (input.enabled()) show(message, target, setup)
+  }
+
+  function show(message: ComputerNotification, target: ComputerNotifyTarget, setup?: Computer.SetupRequest) {
+    if (state.closed) return
     const destination = { sessionID: target.sessionID, directory: target.directory }
     try {
       input.show(message, () => (setup ? input.setup(setup) : input.open(destination)))
@@ -90,7 +94,6 @@ export function createComputerNotify(input: {
         }
         // Every controller state is published, so an end is always seen before the next holder; nothing is guessed.
         state.holder = holder
-        state.stopped = undefined
         if (!previous || key(previous) !== key(holder) || previous.startedAt !== holder.startedAt) start(holder)
         const ask = next.ask
         // Check-ins keep the renderer's ordinary question notification (D9); main owns only Hands asks and handoffs.
@@ -110,17 +113,18 @@ export function createComputerNotify(input: {
         }
         return
       }
-      if (next.problem === "turn_running" && state.stopped) {
-        send({ title: Hands.NAME, body: ComputerMainCopy.notificationTurnRunning() }, state.stopped)
-        state.stopped = undefined
-        return
-      }
       if (!previous) return
       state.holder = undefined
-      state.stopped = previous
       asked.clear()
       // A run that ended without its Done or Stopped flash lost its engine (D18 disconnect).
       ended(previous, next.phase === "done" || next.phase === "stopped" ? next.phase : "off", next.problem)
+    },
+    /**
+     * The engine did not take a Stop. Shown also with the notices of start and finish off: the banner may be another
+     * run's by now, and what the person stopped may still be working.
+     */
+    unheard(target: ComputerNotifyTarget) {
+      show({ title: Hands.NAME, body: ComputerMainCopy.notificationTurnRunning() }, target)
     },
     /** The next end of this conversation's run reads "couldn't finish", with a fixed reason. */
     fail(target: ComputerNotifyTarget, reason: Failure["reason"]) {
@@ -129,7 +133,6 @@ export function createComputerNotify(input: {
     close() {
       state.closed = true
       state.holder = undefined
-      state.stopped = undefined
       state.failure = undefined
       started.clear()
       asked.clear()

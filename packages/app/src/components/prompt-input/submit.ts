@@ -52,6 +52,7 @@ import { BrainSchema } from "@vectordevai/core/brain/schema"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSendGate } from "@/features/computer/send-gate"
+import { stopComputer } from "@/features/computer/stop-computer"
 import type { FollowupPreference } from "@/context/settings"
 import { withoutShots, withShots } from "@/features/preview-inspect/preview-inspect-model"
 import { NO_CAPABILITIES, type EngineCapabilities } from "@/features/background-tasks/engine-capabilities"
@@ -1053,6 +1054,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
     const todos = serverSync().session
+    stopComputer(platform, sessionID)
     // What waits in the queue is held first. After a plan closes the turn goes on to its end by itself.
     input.onAbort?.()
     // A second Stop while the plan is closing goes straight to the abort.
@@ -1076,11 +1078,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       pending.delete(key)
       return Promise.resolve()
     }
-    // This computer's mouse and keyboard stop first, and stay stopped when the engine does not hear the abort.
-    if (platform.computer?.supported)
-      void platform.computer
-        .command("stop", { sessionID })
-        .catch((error) => console.error("[computer] the desktop could not stop this conversation's input", error))
     if (scope === "all") return stopAll(target)
     const stopped = await target.client.session
       .abort({

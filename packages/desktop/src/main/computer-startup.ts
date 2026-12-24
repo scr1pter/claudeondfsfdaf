@@ -769,6 +769,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     overlay,
     settings,
     grants,
+    unheard: (scope) => notify.unheard({ sessionID: scope.rootSessionID, directory: scope.directory }),
     async approved(scope) {
       const current = grants.grants(scope)
       return (await backend.apps())
@@ -1462,6 +1463,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       connection.abort?.abort()
       connection.drain?.close()
       lost()
+      // No turn is left that a failed abort could warn about.
+      controller.engineExit()
     },
     stop() {
       if (connection.closing) return connection.closing

@@ -474,6 +474,21 @@ for (const on of [true, false]) {
     ])
   })
 
+  test(`${look}Stop including helpers in the command palette stops the computer too`, async ({ page }) => {
+    await open(page, { status: "busy", run: "screen" }, { on })
+    await editor(page).click()
+    await page.keyboard.press("Meta+Shift+p")
+    await page
+      .getByRole("dialog")
+      .getByRole("combobox")
+      .or(page.getByRole("dialog").getByRole("textbox"))
+      .fill("including helpers")
+    await page.getByRole("dialog").getByText("Stop including helpers").first().click()
+    await expect
+      .poll(async () => (await calls(page)).filter((call) => call.method === "command"))
+      .toEqual([{ method: "command", command: "stop", arg: { sessionID: expect.stringMatching(/^ses_/) } }])
+  })
+
   test(`${look}a Stop outside Vector that the engine did not hear is said until it is read`, async ({ page }) => {
     await open(page, { status: "busy", run: "screen" }, { on })
     await pushState(page, computerState("stopped"))
