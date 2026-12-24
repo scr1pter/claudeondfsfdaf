@@ -67,4 +67,52 @@ describe("createRefCountMap", () => {
     second()
     expect(ended).toEqual(["/project"])
   })
+
+  test("a lookup outside any owner does not keep an item from being removed", () => {
+    const ended: string[] = []
+    const map = createRefCountMap((key) => {
+      onCleanup(() => ended.push(key))
+      return key
+    })
+    const page = createRoot((dispose) => {
+      map("/project")
+      return dispose
+    })
+    map("/project")
+
+    page()
+    expect(ended).toEqual(["/project"])
+
+    map("/other")
+    createRoot((dispose) => {
+      map("/other")
+      return dispose
+    })()
+    expect(ended).toEqual(["/project", "/other"])
+  })
+
+  test("an owner whose item could not be made is not counted", () => {
+    const removed: string[] = []
+    const tries: string[] = []
+    const map = createRefCountMap(
+      (key) => {
+        if (tries.push(key) === 1) throw new Error("not yet")
+        return key
+      },
+      (key) => removed.push(key),
+    )
+    const failed = createRoot((dispose) => {
+      expect(() => map("/project")).toThrow("not yet")
+      return dispose
+    })
+    const working = createRoot((dispose) => {
+      map("/project")
+      return dispose
+    })
+
+    failed()
+    expect(removed).toEqual([])
+    working()
+    expect(removed).toEqual(["/project"])
+  })
 })

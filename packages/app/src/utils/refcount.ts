@@ -1,4 +1,4 @@
-import { createRoot, onCleanup } from "solid-js"
+import { createRoot, getOwner, onCleanup } from "solid-js"
 
 export function createRefCountMap<T>(
   create: (key: string) => T,
@@ -11,24 +11,19 @@ export function createRefCountMap<T>(
 
   return (key: string) => {
     const id = identity(key)
+    const item = items.get(id) ?? createRoot((dispose) => ({ value: create(key), dispose }))
+    items.set(id, item)
+    // A lookup from an event or a promise has no owner whose end could be noticed, so it holds nothing.
+    if (!getOwner()) return item.value
+    refCounts.set(id, (refCounts.get(id) ?? 0) + 1)
     onCleanup(() => {
       refCounts.set(id, (refCounts.get(id) ?? 0) - 1)
-      if (refCounts.get(id) === 0) {
-        remove?.(id)
-        items.get(id)?.dispose()
-        items.delete(id)
-        refCounts.delete(id)
-      }
+      if (refCounts.get(id) !== 0) return
+      remove?.(id)
+      item.dispose()
+      items.delete(id)
+      refCounts.delete(id)
     })
-
-    const cached = items.get(id)
-    if (cached) {
-      refCounts.set(id, (refCounts.get(id) ?? 0) + 1)
-      return cached.value
-    }
-    const item = createRoot((dispose) => ({ value: create(key), dispose }))
-    items.set(id, item)
-    refCounts.set(id, 1)
     return item.value
   }
 }
