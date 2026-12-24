@@ -2153,10 +2153,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const stop = stopSignal(session.id)
-    // An undo that came from elsewhere, as another window: a message sent after it would make it final.
-    const rolled = () => (isNewSession ? undefined : input.info()?.revert?.messageID)
-    const before = rolled()
-    const undone = () => !!rolled() && rolled() !== before
     // The words never left their box. Those of a first message go on to the session that was made for it.
     own.back = () => {
       restorePastes(target, "", marks)
@@ -2197,10 +2193,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // Stopped meanwhile: that was said, and another message can be on its way from this box by now.
     if (!newest(own)) return
     if (!free || astray()) return void own.back()
-    if (undone()) {
-      own.back()
-      return void dropped(own)
-    }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
     // Sent while the agent works: it steers the running turn, unless it queues below. Read now: a plan's button pressed

@@ -17,6 +17,7 @@ import { ComputerScreenshotHistory } from "@/features/computer/screenshot-histor
 import { diffs as cleanDiffs, message as cleanMessage } from "@/utils/diffs"
 import { sessionNotFoundError } from "@/utils/server-errors"
 import { rootSession } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { dropSessionCaches, pickSessionCacheEvictions, SESSION_CACHE_LIMIT } from "./global-sync/session-cache"
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
@@ -225,6 +226,9 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
   // Sessions this app made itself: there is nothing in them that was not written here.
   const made = new Set<string>()
   const remember = (session: Session) => {
+    const before = data.info[session.id]
+    // Undone, here or in another window: a message that still waits would make that final if it went out.
+    if (before && session.revert && session.revert.messageID !== before.revert?.messageID) stopWaits(session.id)
     infoRevisions.set(session.id, {})
     setData("info", session.id, reconcile(session))
     infoSeen.delete(session.id)

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { retry } from "@vectordevai/core/util/retry"
 import type { Message, VectorClient, Part, Session } from "@vectordevai/sdk/v2/client"
+import { stopSignal } from "@/utils/stop-signal"
 import { createServerSession } from "./server-session"
 
 const session = (id: string, parentID?: string): Session => ({
@@ -293,6 +294,28 @@ describe("server session", () => {
     expect(answers).toHaveLength(1)
     expect(store.get("root")?.title).toBe("Refactor the request module")
     expect(store.get("root")?.time.updated).toBe(2)
+  })
+
+  test("an undo in another window ends what waits to go to the conversation, and nothing else does", () => {
+    const store = createServerSession({ session: {} } as unknown as VectorClient)
+    const say = (messageID?: string) =>
+      store.apply({
+        type: "session.updated",
+        properties: { info: { ...session("root"), ...(messageID ? { revert: { messageID } } : {}) } },
+      })
+    say()
+    const first = stopSignal("root")
+    say()
+    expect(first.aborted).toBe(false)
+    say("message-2")
+    expect(first.aborted).toBe(true)
+    // What is sent from here on was written knowing it, until more is taken back.
+    const next = stopSignal("root")
+    say("message-2")
+    say()
+    expect(next.aborted).toBe(false)
+    say("message-2")
+    expect(next.aborted).toBe(true)
   })
 
   test("loads session content through the server client", async () => {
