@@ -1,53 +1,18 @@
 // One finding of a review: what it is, how good the evidence behind it is, the code it is about, and what to do with
 // it. Applying, asking, handing it to a workspace and dismissing are today's functions (features/pull-requests).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import {
-  VxsMenu,
-  VxsMenuContent,
-  VxsMenuGroup,
-  VxsMenuHeading,
-  VxsMenuItem,
-  VxsMenuSeparator,
-  VxsMenuTrigger,
-} from "@vectordevai/ui/signature/recipes/menu"
 import { For, Match, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/ai-review"
-import { DISMISS_REASONS, REMEMBER, REMEMBERED, rulesApi } from "@/features/pull-requests/pull-requests"
+import { REMEMBER, REMEMBERED, rulesApi } from "@/features/pull-requests/finding-actions"
 import type { VxsKey } from "../../../i18n"
-import {
-  Check,
-  CheckMark,
-  CheckRing,
-  ChevronRight,
-  Comment,
-  Diamond,
-  Lens,
-  Orbit,
-  Rules,
-  Wand,
-  Workspace,
-} from "../icons"
+import { CheckMark, CheckRing, ChevronRight, Diamond, Lens, Rules } from "../icons"
 import type { VectorscopeState } from "../state"
 import { codeRead, type Evidence } from "./compare"
+import { FindingActionRow, followFinding, Suggestion, Ticked } from "./finding-parts"
 
 /** The seven characters a commit is named by. */
 export const short = (head: string | undefined) => head?.slice(0, 7) ?? ""
-
-/** Text a reviewer wrote, with its `code` set apart. */
-export function Ticked(props: { text: string }) {
-  return (
-    <For each={props.text.split("`")}>
-      {(part, index) =>
-        index() % 2 ? (
-          <code data-vxs-part="vr-code">{part}</code>
-        ) : (
-          <Show when={part}>{(text) => <span>{text()}</span>}</Show>
-        )
-      }
-    </For>
-  )
-}
 
 export function EvidenceMark(props: { evidence: Evidence }) {
   return (
@@ -97,20 +62,13 @@ export function FindingCard(props: {
       title: finding().title.replaceAll("`", ""),
     })
   let card: HTMLElement | undefined
-  // The card changes its shape, so the button that was pressed is gone: the keyboard goes on from the one in its place.
-  // Under an evidence filter the whole card goes, and that filter is what is left of it. A person who has gone on to
-  // something else by then stays there.
+  // Under an evidence filter the whole card goes, and that filter is what is left of it.
   const follow = (part: string) =>
-    requestAnimationFrame(() => {
-      const at = document.activeElement
-      if (at && at !== document.body && !card?.contains(at) && !at.closest('[role="menu"]')) return
-      const next = card?.isConnected
-        ? card.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`)
-        : document.querySelector<HTMLElement>(
-            '[data-vxs-vectorscope] [data-vxs-part="vr-evidence"] [aria-pressed="true"]',
-          )
-      next?.focus({ preventScroll: true })
-    })
+    followFinding(
+      () => card,
+      part,
+      () => document.querySelector('[data-vxs-vectorscope] [data-vxs-part="vr-evidence"] [aria-pressed="true"]'),
+    )
 
   const evidence = () => compared()?.evidence(finding()) ?? (finding().verified ? "checked" : "missing")
   const evidenceTip = () => {
@@ -291,122 +249,19 @@ export function FindingCard(props: {
           </p>
         </Show>
 
-        <Show when={finding().fix}>
-          {(fix) => (
-            <div data-vxs-part="vr-suggestion">
-              <div>{language.t("vxs.vectorscope.finding.suggestion")}</div>
-              <div role="region" aria-label={language.t("vxs.vectorscope.finding.suggestion")} tabindex="0">
-                <For each={fix().removed}>{(line) => <div data-del="">−{line}</div>}</For>
-                <For each={fix().added}>{(line) => <div data-add="">+{line}</div>}</For>
-              </div>
-            </div>
-          )}
-        </Show>
+        <Show when={finding().fix}>{(fix) => <Suggestion fix={fix()} />}</Show>
 
         <Show when={!readOnly()}>
-          <Show when={apply() === "changed" || apply() === "failed"}>
-            <p data-vxs-part="vr-apply-note" role="status">
-              {language.t(
-                apply() === "changed" ? "vxs.vectorscope.finding.moved" : "vxs.vectorscope.finding.applyFailed",
-              )}
-            </p>
-          </Show>
-          <div data-vxs-part="vr-actions">
-            <Show when={apply()}>
-              {(status) => (
-                <>
-                  <VxsButton
-                    kind={status() === "applied" ? "secondary" : "primary"}
-                    data-vxs-part="vr-apply"
-                    data-status={status()}
-                    aria-disabled={status() === "applying" || status() === "applied" ? "true" : undefined}
-                    title={language.t("vxs.vectorscope.finding.apply.tip")}
-                    onClick={() => void props.state.applyFix(finding())}
-                  >
-                    <Switch fallback={<Wand />}>
-                      <Match when={status() === "applying"}>
-                        <Orbit />
-                      </Match>
-                      <Match when={status() === "applied"}>
-                        <Check size={12} stroke={2.25} />
-                      </Match>
-                    </Switch>
-                    {language.t(
-                      status() === "applying"
-                        ? "vxs.vectorscope.finding.applying"
-                        : status() === "applied"
-                          ? "vxs.vectorscope.finding.applied"
-                          : "vxs.vectorscope.finding.apply",
-                    )}
-                  </VxsButton>
-                  <Show when={status() === "applied"}>
-                    <span data-vxs-part="vs-note" role="status">
-                      {language.t("vxs.vectorscope.finding.applied.note")}
-                    </span>
-                  </Show>
-                </>
-              )}
-            </Show>
-            <Show when={askable()}>
-              {(can) => (
-                <VxsButton
-                  data-vxs-part="vr-ask"
-                  aria-disabled={can() === "off" ? "true" : undefined}
-                  title={language.t(
-                    can() === "off" ? "vxs.vectorscope.finding.ask.off" : "vxs.vectorscope.finding.ask.tip",
-                  )}
-                  onClick={() => {
-                    if (can() === "on") model().askAgent(finding())
-                  }}
-                >
-                  <Comment />
-                  {language.t("vxs.vectorscope.finding.ask")}
-                </VxsButton>
-              )}
-            </Show>
-            <Show when={model().canFix()}>
-              <VxsButton
-                data-vxs-part="vr-workspace"
-                title={language.t("vxs.vectorscope.finding.workspace.tip")}
-                onClick={() => model().fixWithAgent(finding())}
-              >
-                <Workspace />
-                {language.t("vxs.vectorscope.finding.workspace")}
-              </VxsButton>
-            </Show>
-            <span data-vxs-part="vs-gap" />
-            <VxsMenu placement="top-end" modal={false}>
-              <VxsMenuTrigger as={VxsButton} kind="ghost" data-vxs-part="vr-dismiss">
-                {language.t("vxs.vectorscope.finding.dismiss")}
-              </VxsMenuTrigger>
-              <VxsMenuContent
-                width={240}
-                label={language.t("vxs.vectorscope.finding.dismiss.menu")}
-                data-vxs-vectorscope-surface
-                data-vxs-part="vr-dismiss-menu"
-              >
-                <VxsMenuGroup>
-                  <VxsMenuHeading>
-                    {language.t(
-                      changes()
-                        ? "vxs.vectorscope.finding.dismiss.note.changes"
-                        : "vxs.vectorscope.finding.dismiss.note",
-                    )}
-                  </VxsMenuHeading>
-                  <For each={[...DISMISS_REASONS, changes() ? "Won't fix now" : "Won't fix in this pull request"]}>
-                    {(why) => <VxsMenuItem onSelect={() => dismiss(why)}>{why}</VxsMenuItem>}
-                  </For>
-                </VxsMenuGroup>
-                <Show when={rulesApi() && props.state.repository()}>
-                  <VxsMenuSeparator />
-                  <VxsMenuItem data-lines="" icon={<Rules size={14} />} onSelect={() => dismiss(REMEMBER)}>
-                    <span>{REMEMBER}</span>
-                    <span>{REMEMBER_COPY.hint}</span>
-                  </VxsMenuItem>
-                </Show>
-              </VxsMenuContent>
-            </VxsMenu>
-          </div>
+          <FindingActionRow
+            changes={changes()}
+            apply={apply()}
+            onApply={() => void props.state.applyFix(finding())}
+            ask={askable()}
+            onAsk={() => model().askAgent(finding())}
+            onWorkspace={model().canFix() ? () => model().fixWithAgent(finding()) : undefined}
+            remember={Boolean(rulesApi() && props.state.repository())}
+            onDismiss={dismiss}
+          />
         </Show>
       </Show>
     </article>

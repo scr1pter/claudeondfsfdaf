@@ -10,19 +10,32 @@ import type { RouteRefusal } from "../review/privacy"
 // every top-level key. Anything else, an SDK upgrade's new field included, is "unchecked-request", so a request no one
 // has looked at is refused rather than sent. Then every tool must be a function Vector runs itself ("server-tool"
 // otherwise), and nothing may point at a file the provider stores or fetches ("server-tool"). xAI keeps Responses
-// unless told not to, so check() sends them with `store: false`.
+// unless told not to, so check() sends them with `store: false`; privacy.ts's directOpenAiRetention does so for OpenAI's.
+//
+// OpenAI's own SDK, Azure's and Amazon Bedrock's OpenAI-style (Mantle) one send Responses or Chat Completions, so their
+// format follows the path (formatOf). fieldRefusal is the same allowlist, of the endpoint and the top-level keys, for the
+// Anthropic and Google requests whose tools, files and caches privacy.ts checks.
 //
 // accountRefusal pins a Google Vertex or Azure agreement to the project it names, on the wire; pluginRefusal refuses
 // models and SDKs that search the web by design; anthropicWebRefusal refuses Anthropic's web search and web fetch
 // while the owner has not let the agent use the web. privacy.ts's zdrFeatureRefusal and zdrPathRefusal call this
 // module for these formats only, so the routes they already check decide as before.
 
-export const FORMATS = ["openai-compatible", "bedrock-converse", "mistral", "cohere", "groq", "xai-responses"] as const
+export const FORMATS = [
+  "openai-compatible",
+  "openai-responses",
+  "openai-chat",
+  "bedrock-converse",
+  "mistral",
+  "cohere",
+  "groq",
+  "xai-responses",
+] as const
 export type Format = (typeof FORMATS)[number]
 
 // The SDKs whose requests each format describes: Cerebras, Together and DeepInfra send OpenAI-compatible Chat
-// Completions; Amazon Bedrock's own SDK sends Converse (its /anthropic and /mantle SDKs send other formats); xAI's is
-// sent through its Responses API (provider.ts's xai loader).
+// Completions; Amazon Bedrock's own SDK sends Converse (its /anthropic SDK sends Messages requests, its /mantle one
+// OpenAI's formats); xAI's is sent through its Responses API (provider.ts's xai loader).
 const SDK_FORMATS: Readonly<Record<string, Format>> = {
   "@ai-sdk/openai-compatible": "openai-compatible",
   "@ai-sdk/cerebras": "openai-compatible",
@@ -34,14 +47,23 @@ const SDK_FORMATS: Readonly<Record<string, Format>> = {
   "@ai-sdk/groq": "groq",
   "@ai-sdk/xai": "xai-responses",
 }
+// The SDKs that send OpenAI's own formats: Responses, or Chat Completions where provider.ts picks it (Azure's
+// `useCompletionUrls`, and Bedrock's safeguard models).
+const OPENAI_SDKS = ["@ai-sdk/openai", "@ai-sdk/azure", "@ai-sdk/amazon-bedrock/mantle"]
 
 export function isFormat(value: unknown): value is Format {
   return (FORMATS as readonly unknown[]).includes(value)
 }
 
-/** The format an SDK's requests are checked as, or undefined for an SDK with none here. */
-export function formatOf(npm: string | undefined): Format | undefined {
-  return npm !== undefined && Object.hasOwn(SDK_FORMATS, npm) ? SDK_FORMATS[npm] : undefined
+/**
+ * The format an SDK's request to `path` (its URL or path) is checked as, or undefined for an SDK with none here. An
+ * OpenAI SDK's is Chat Completions at that endpoint and Responses at any other, whose own endpoint pathRefusal needs.
+ */
+export function formatOf(npm: string | undefined, path?: string): Format | undefined {
+  if (npm === undefined) return undefined
+  if (OPENAI_SDKS.includes(npm))
+    return path?.split(/[?#]/)[0].endsWith("/chat/completions") ? "openai-chat" : "openai-responses"
+  return Object.hasOwn(SDK_FORMATS, npm) ? SDK_FORMATS[npm] : undefined
 }
 
 /**
@@ -65,13 +87,14 @@ export function check(request: {
 /**
  * Why a request in this format may not go to this path: "unchecked-request" unless it ends with the format's endpoint
  * after any base path, and "unreadable-body" for a path that is not text. `path` is the request's URL or path. Every
- * segment must be plain (letters, digits, `.`, `_`, `~`, `-`, `:`, and the `%3A` Bedrock writes for a colon in a model
- * ID), so another percent-encoding (`%2F` included), a backslash, an empty, `.` or `..` segment, and a query or fragment
- * are refused, and the endpoint is matched in its own case. Batch and stored-file paths are zdrPathRefusal's.
+ * segment must be plain (letters, digits, `.`, `_`, `~`, `-`, `:`, the `@` before a Claude model's version on Vertex, and
+ * the `%3A` Bedrock writes for a colon in a model ID), so another percent-encoding (`%2F` included), a backslash, an
+ * empty, `.` or `..` segment, and a query or fragment are refused, and the endpoint is matched in its own case. The one
+ * query allowed is Azure's `api-version`, on OpenAI's formats. Batch and stored-file paths are zdrPathRefusal's.
  */
 export function pathRefusal(format: Format, path: unknown): RouteRefusal | undefined {
   if (typeof path !== "string") return "unreadable-body"
-  const segments = segmentsOf(path, false)
+  const segments = segmentsOf(OPENAI_FORMATS.includes(format) ? path.replace(API_VERSION, "") : path, false)
   return segments && RULES[format].endpoint(segments) ? undefined : "unchecked-request"
 }
 
@@ -83,9 +106,11 @@ export function pathRefusal(format: Format, path: unknown): RouteRefusal | undef
  *   "plugins", as is a model that searches the web by design (pluginRefusal);
  * - `previous_response_id` and `conversation`, which refer to what the provider stored, are "provider-options";
  * - any other top-level key the format's SDK does not send for Vector's calls is "unchecked-request", and so is a
- *   Bedrock `additionalModelRequestFields` key or an xAI `include` value outside the reviewed ones;
+ *   Bedrock `additionalModelRequestFields` key or a Responses `include` value outside the reviewed ones, or an option
+ *   an SDK copies into the body in another shape than Vector's (COPIED);
  * - a `model` other than `modelID`, when the caller names the one it decided on, is "fallback-models";
- * - a tool other than a function, or a tool choice that names anything but a function, is "server-tool";
+ * - a tool other than a function, or a tool choice that names anything but a function, is "server-tool" (OpenAI
+ *   Responses' custom tool is a function that takes text, which Vector runs itself);
  * - a reference to a file the provider stores or fetches (`file_id`, `file_url`, Bedrock's `s3Location`) or to an item
  *   it stored (`item_reference`) anywhere in the conversation is "server-tool".
  */
@@ -107,6 +132,20 @@ export function bodyRefusal(format: Format, body: unknown, modelID?: string): Ro
   const found = rules.content.map((key) => stored(fields[key], rules.skip ?? [], 0))
   if (found.some((value) => value === undefined)) return "unreadable-body"
   return found.some((value) => value === true) ? "server-tool" : undefined
+}
+
+/**
+ * Why an Anthropic Messages or a Google request may not be sent to a provider the owner has an agreement with:
+ * "unchecked-request" for a top-level key outside the ones Vector sends or has reviewed, and for a Google path that asks
+ * for anything but one answer (`:generateContent` or `:streamGenerateContent`); "unreadable-body" for a body that is not
+ * an object or a path that is not text. privacy.ts's zdrFeatureRefusal, which comes first, names the features it knows
+ * (the MCP connector, containers, stored caches, files) and checks an Anthropic request's path.
+ */
+export function fieldRefusal(format: "anthropic" | "google", path: unknown, body: unknown): RouteRefusal | undefined {
+  const fields = record(body)
+  if (!fields || typeof path !== "string") return "unreadable-body"
+  if (format === "google" && !GOOGLE_ANSWER.test(path.split(/[?#]/)[0])) return "unchecked-request"
+  return Object.keys(fields).every((key) => OWN_KEYS[format].includes(key)) ? undefined : "unchecked-request"
 }
 
 /**
@@ -213,6 +252,35 @@ type Rules = {
   readonly nested?: (fields: Record<string, unknown>) => RouteRefusal | undefined
 }
 
+// Options Vector sets (transform.ts) that an SDK does not know and copies into the body under the option's own name, with
+// the one shape Vector gives each. None asks the provider to keep anything: a cache key, an effort, a length or a
+// service level, as text; `store`, only to turn it off; and the `thinking` switch of MiniMax's and Z.ai's models.
+const text = (value: unknown) => typeof value === "string"
+const COPIED = {
+  promptCacheKey: text,
+  reasoningEffort: text,
+  textVerbosity: text,
+  serviceTier: text,
+  store: (value: unknown) => value === false,
+  thinking: (value: unknown) => {
+    const fields = record(value)
+    return (
+      fields !== undefined &&
+      ["enabled", "disabled", "adaptive"].includes(String(fields.type)) &&
+      Object.keys(fields).every((key) => key === "type" || key === "clear_thinking") &&
+      (fields.clear_thinking === undefined || typeof fields.clear_thinking === "boolean")
+    )
+  },
+}
+const COMPATIBLE_COPIED = ["promptCacheKey", "serviceTier", "store", "thinking"] as const
+const BEDROCK_COPIED = ["promptCacheKey", "reasoningEffort", "textVerbosity"] as const
+
+function copiedRefusal(fields: Record<string, unknown>, keys: readonly (keyof typeof COPIED)[]) {
+  return keys.some((key) => fields[key] !== undefined && !COPIED[key](fields[key])) ? "unchecked-request" : undefined
+}
+
+// The prompt cache settings of OpenAI's own formats, which directOpenAiRetention (privacy.ts) decides on.
+const CACHE_KEYS = ["prompt_cache_key", "prompt_cache_retention", "prompt_cache_options"]
 // OpenAI-style Chat Completions keys every SDK below shares.
 const CHAT_KEYS = ["model", "messages", "max_tokens", "temperature", "top_p", "response_format", "tools", "tool_choice"]
 const CHAT = {
@@ -225,9 +293,25 @@ const CHAT = {
   content: ["messages"],
 }
 
+// A Responses request's tools, conversation and `include`, which OpenAI and xAI share.
+const RESPONSES = {
+  endpoint: endsWith("responses"),
+  tools: (fields: Record<string, unknown>) => list(fields.tools),
+  tool: (tool: Record<string, unknown>) =>
+    tool.type === "function" && Object.keys(tool).every((key) => RESPONSES_FUNCTION_KEYS.includes(key)),
+  choice: (fields: Record<string, unknown>) => plainChoice(fields.tool_choice),
+  content: ["input"],
+  nested: (fields: Record<string, unknown>): RouteRefusal | undefined => {
+    if (fields.include === undefined) return undefined
+    if (!Array.isArray(fields.include)) return "unreadable-body"
+    return fields.include.every((item) => RESPONSES_INCLUDE.includes(item)) ? undefined : "unchecked-request"
+  },
+}
+
 const RULES: Readonly<Record<Format, Rules>> = {
   // @ai-sdk/openai-compatible 2.0.41's chat model, which Cerebras, Together and DeepInfra share, and which sends
-  // `stream_options` when provider.ts sets includeUsage. Its endpoint follows any base path (`/v1`, `/v1/openai`).
+  // `stream_options` when provider.ts sets includeUsage. Its endpoint follows any base path (`/v1`, `/v1/openai`). It
+  // copies an option it does not know into the body (COPIED).
   "openai-compatible": {
     ...CHAT,
     endpoint: endsWith("chat", "completions"),
@@ -240,6 +324,59 @@ const RULES: Readonly<Record<Format, Rules>> = {
       "seed",
       "reasoning_effort",
       "verbosity",
+      "stream",
+      "stream_options",
+      ...COMPATIBLE_COPIED,
+    ],
+    nested: (fields) => copiedRefusal(fields, COMPATIBLE_COPIED),
+  },
+  // @ai-sdk/openai 3.0.53's Responses model, which @ai-sdk/azure and @ai-sdk/amazon-bedrock/mantle share. `store` and
+  // the prompt cache keys are allowed because privacy.ts's directOpenAiRetention, which sees every allowed request
+  // next, sends it unstored and with the shortest cache the model has. `truncation` is a private review's ("disabled").
+  "openai-responses": {
+    ...RESPONSES,
+    keys: [
+      "model",
+      "input",
+      "temperature",
+      "top_p",
+      "max_output_tokens",
+      "text",
+      "reasoning",
+      "include",
+      "truncation",
+      "user",
+      "service_tier",
+      "parallel_tool_calls",
+      ...CACHE_KEYS,
+      "store",
+      "tools",
+      "tool_choice",
+      "stream",
+    ],
+    // A custom tool takes text where a function takes JSON; both run here (session/llm/native-patch.ts's apply_patch).
+    tool: (tool) =>
+      RESPONSES.tool(tool) ||
+      (tool.type === "custom" && Object.keys(tool).every((key) => RESPONSES_CUSTOM_KEYS.includes(key))),
+  },
+  // The same SDKs' chat model.
+  "openai-chat": {
+    ...CHAT,
+    endpoint: endsWith("chat", "completions"),
+    keys: [
+      ...CHAT_KEYS,
+      "max_completion_tokens",
+      "user",
+      "frequency_penalty",
+      "presence_penalty",
+      "stop",
+      "seed",
+      "reasoning_effort",
+      "verbosity",
+      "service_tier",
+      "parallel_tool_calls",
+      ...CACHE_KEYS,
+      "store",
       "stream",
       "stream_options",
     ],
@@ -258,6 +395,7 @@ const RULES: Readonly<Record<Format, Rules>> = {
       "toolConfig",
       "additionalModelRequestFields",
       "additionalModelResponseFieldPaths",
+      ...BEDROCK_COPIED,
     ],
     tools: (fields) => {
       if (fields.toolConfig === undefined) return []
@@ -279,6 +417,8 @@ const RULES: Readonly<Record<Format, Rules>> = {
     content: ["system", "messages"],
     skip: ["input", "json"],
     nested: (fields) => {
+      const copied = copiedRefusal(fields, BEDROCK_COPIED)
+      if (copied) return copied
       const config = fields.toolConfig === undefined ? {} : record(fields.toolConfig)
       if (!config) return "unreadable-body"
       if (Object.keys(config).some((key) => key !== "tools" && key !== "toolChoice")) return "unchecked-request"
@@ -348,6 +488,7 @@ const RULES: Readonly<Record<Format, Rules>> = {
   // @ai-sdk/xai 3.0.82's Responses model, at xAI's `/v1/responses`. `store` is allowed only because check() sends
   // every allowed request with it false.
   "xai-responses": {
+    ...RESPONSES,
     endpoint: endsWith("v1", "responses"),
     keys: [
       "model",
@@ -366,17 +507,49 @@ const RULES: Readonly<Record<Format, Rules>> = {
       "tool_choice",
       "stream",
     ],
-    tools: (fields) => list(fields.tools),
-    tool: (tool) => tool.type === "function" && Object.keys(tool).every((key) => RESPONSES_FUNCTION_KEYS.includes(key)),
-    choice: (fields) => plainChoice(fields.tool_choice),
-    content: ["input"],
-    nested: (fields) => {
-      if (fields.include === undefined) return undefined
-      if (!Array.isArray(fields.include)) return "unreadable-body"
-      return fields.include.every((item) => XAI_INCLUDE.includes(item)) ? undefined : "unchecked-request"
-    },
   },
 }
+
+// The top-level keys of the two formats privacy.ts checks the features of, from the pinned SDKs' requests for Vector's
+// calls, with the sampling, service and region settings an owner may set:
+// - @ai-sdk/anthropic 3.0.82's Messages. `context_management` clears old computer screenshots (computer/generic.ts),
+//   `speed` is a Fast model's, and Vertex and Bedrock put the API's version, and Bedrock its betas, in the body.
+//   `fallbacks`, which answers from another model, is not here.
+// - @ai-sdk/google 3.0.73's generateContent, which Vertex shares. `labels` split a bill.
+const OWN_KEYS: Readonly<Record<"anthropic" | "google", readonly string[]>> = {
+  anthropic: [
+    "model",
+    "system",
+    "messages",
+    "max_tokens",
+    "temperature",
+    "top_k",
+    "top_p",
+    "stop_sequences",
+    "thinking",
+    "output_config",
+    "speed",
+    "inference_geo",
+    "cache_control",
+    "context_management",
+    "tools",
+    "tool_choice",
+    "stream",
+    "anthropic_version",
+    "anthropic_beta",
+  ],
+  google: [
+    "contents",
+    "systemInstruction",
+    "generationConfig",
+    "safetySettings",
+    "tools",
+    "toolConfig",
+    "labels",
+    "serviceTier",
+  ],
+}
+const GOOGLE_ANSWER = /\/[^/:]+:(?:generateContent|streamGenerateContent)$/
 
 // Keys that send the query to a search service, and keys that refer to what the provider stored.
 const PLUGIN_KEYS = ["plugins", "web_search_options", "search_parameters"]
@@ -390,12 +563,15 @@ const BEDROCK_MODEL_FIELDS = ["thinking", "output_config", "reasoning_effort", "
 // A Bedrock model ID or inference profile ID; an ARN, whose slashes the SDK encodes, is not one.
 const BEDROCK_MODEL = /^[A-Za-z0-9._:-]+$/
 const RESPONSES_FUNCTION_KEYS = ["type", "name", "description", "parameters", "strict"]
-const XAI_INCLUDE: readonly unknown[] = ["reasoning.encrypted_content"]
+const RESPONSES_CUSTOM_KEYS = ["type", "name", "description", "format"]
+const RESPONSES_INCLUDE: readonly unknown[] = ["reasoning.encrypted_content"]
+const OPENAI_FORMATS: readonly Format[] = ["openai-responses", "openai-chat"]
+const API_VERSION = /\?api-version=[A-Za-z0-9._-]+$/
 // Tool choices that pick no particular tool, in each SDK's spelling (Mistral's `any`, Cohere's capitals).
 const PLAIN_CHOICES: readonly unknown[] = ["auto", "none", "required", "any", "NONE", "REQUIRED"]
 const WEB_TOOL = /^web_(?:search|fetch)_\d{8}$/
 const SEARCH_MODELS = [/(?:^|\/)compound(?:[-_.:]|$)/, /(?:^|\/)sonar(?:[-_.:]|$)/, /(?:^|\/)perplexity\//]
-const SEGMENT = /^(?:[A-Za-z0-9._~:-]|%3A)+$/
+const SEGMENT = /^(?:[A-Za-z0-9._~:@-]|%3A)+$/
 const VERTEX_HOST = /(?:^|[.-])aiplatform\.(?:[a-z0-9-]+\.)*googleapis\.com$/
 const AZURE_HOST = /^([a-z0-9-]+)\.(?:openai|cognitiveservices|services\.ai|[a-z0-9-]+\.models\.ai)\.azure\.com$/
 const ACCOUNT_SDKS: Readonly<Record<string, "vertex" | "azure">> = {

@@ -14,22 +14,29 @@ export type SampleReview = {
   id: string
   startedAt: number
   status?: "unknown" | "running" | "completed" | "failed" | "cancelled" | "interrupted"
-  /** The titles of what it found. */
-  findings?: string[]
+  /** What it found: a title, or more of a finding. */
+  findings?: (string | SampleFinding)[]
 }
 
-const finding = (title: string, index: number): ReviewOutcome["selection"]["elsewhere"][number] => ({
+type Finding = ReviewOutcome["selection"]["elsewhere"][number]
+export type SampleFinding = Partial<Finding> & {
+  title: string
+  /** On code this change touches in a file, but on a line outside it; without it, elsewhere in the repository. */
+  outside?: boolean
+}
+
+const finding = ({ outside: _, ...found }: SampleFinding, index: number): Finding => ({
   id: `F${index + 1}`,
   path: AI_REVIEW,
   line: 147,
   side: "RIGHT",
   severity: "concern",
   category: "bug",
-  title,
   body: "When the evidence timestamp is older than the head commit on this branch, the row still says ‘Evidence checked’.",
   confidence: 0.9,
   source: "review",
   verified: true,
+  ...found,
 })
 
 /** One run as `GET /experimental/session/:id/review/:runID` answers it. */
@@ -44,13 +51,16 @@ export function reviewRun(sessionID: string, review: SampleReview) {
     canStop: status === "running",
   }
   if (status !== "completed") return run
-  const findings = (review.findings ?? []).map(finding)
+  const samples = (review.findings ?? []).map((item) => (typeof item === "string" ? { title: item } : item))
+  const findings = samples.map(finding)
   const outcome: ReviewOutcome = {
     report: { summary: "The evidence check", risk: "low", files: [{ path: AI_REVIEW, note: "Read whole" }], findings },
     selection: {
       inline: [],
-      outsideDiff: [],
-      elsewhere: findings,
+      outsideDiff: findings
+        .filter((_, index) => samples[index]!.outside)
+        .map((item) => ({ ...item, reason: "line-outside-diff" as const })),
+      elsewhere: findings.filter((_, index) => !samples[index]!.outside),
       nits: [],
       overflow: [],
       stillOpen: [],

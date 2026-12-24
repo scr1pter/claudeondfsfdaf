@@ -124,6 +124,8 @@ export function rules(kind: Kind, input: PermissionV1.Ruleset): PermissionV1.Rul
   const starts = helpers.some((helper) => Permission.evaluate("task", helper, [base], narrowed).action !== "deny")
   return [
     base,
+    // The answer to a call for a tool that is not offered. It does nothing itself.
+    { permission: "invalid", pattern: "*", action: "allow" },
     // A tool left with no way to run ends on the denial above, which also takes it out of the request.
     ...narrowed.filter((rule) => (rule.permission === "bash" ? runs : rule.permission === "task" ? starts : true)),
     ...(runs ? Permission.fromConfig({ bash: Agent.READONLY_BASH_DENIES }) : []),

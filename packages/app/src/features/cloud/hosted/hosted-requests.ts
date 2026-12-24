@@ -5,6 +5,10 @@
 //
 // The estimate (`/api/model-plans/estimate`, the pre-start ceiling) takes an account token, so only the desktop sends
 // it; the phone's website session is not an estimate caller.
+//
+// `start` and `queue` carry the person's words, so they also name the conversation they come from (`session`): the
+// desktop's main process asks the engine whether zero data retention holds it (packages/desktop/src/main/zdr-hold.ts).
+// The ID stops there: hostedRoute never puts it in what goes to vectordev.ai.
 
 export const SIZES = ["standard", "large"] as const
 export type HostedSize = (typeof SIZES)[number]
@@ -13,7 +17,7 @@ export type HostedRequest =
   | { kind: "status" }
   | { kind: "sessions" }
   | { kind: "computers" }
-  | { kind: "start"; size: HostedSize; jobMinutes: number; prompt: string; title?: string }
+  | { kind: "start"; size: HostedSize; jobMinutes: number; prompt: string; title?: string; session?: string }
   | { kind: "stop"; id: string }
   | { kind: "takeover"; id: string }
   | { kind: "release"; id: string }
@@ -31,9 +35,13 @@ export type HostedRequest =
       size: HostedSize
       jobMinutes: number
       title?: string
+      session?: string
     }
   | { kind: "cancel-job"; id: string }
   | { kind: "approve-job"; id: string }
+
+/** The two that carry the person's words. */
+export type HostedWords = Extract<HostedRequest, { kind: "start" | "queue" }>
 
 export type HostedRoute = { path: string; method: "GET" | "POST"; body?: Record<string, unknown> }
 

@@ -1,7 +1,8 @@
 import { FreeModelsCard } from "@/components/free-models-card"
 import { createSignal, For, Show } from "solid-js"
-import { useZdrStatus } from "@/features/zdr/use-zdr"
-import { askAssistant, ZDR_REFUSAL, ZDR_UNREAD, type HelpTurn } from "./help-assistant"
+import { useEngines } from "@/features/zdr/on-screen"
+import { holdAll } from "@/features/zdr/zdr-hold"
+import { askAssistant, type HelpTurn } from "./help-assistant"
 import { helpContextFor, helpDocs } from "./help-retrieval"
 
 const SUGGESTIONS = [
@@ -17,29 +18,26 @@ export function HelpPanel(props: { open: boolean; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [openDoc, setOpenDoc] = createSignal<string>()
-  const zdr = useZdrStatus()
+  const engines = useEngines()
 
   const ask = async (question: string) => {
     const trimmed = question.trim()
     if (!trimmed || busy()) return
     setBusy(true)
     setError(undefined)
-    // Read again for every question. While the engine does not say, zero data retention counts as on. A question that
-    // was not sent stays out of the conversation, or the next one would take it along.
-    zdr.refresh()
-    const known = await zdr.ensure(10_000)
-    if (!known || zdr.status()?.enabled) {
-      setBusy(false)
-      if (!draft().trim()) setDraft(trimmed)
-      return setError(known ? ZDR_REFUSAL : ZDR_UNREAD)
-    }
+    // A suggestion leaves the box alone: a question that was held may stand there.
     if (draft().trim() === trimmed) setDraft("")
     const next = [...turns(), { role: "user" as const, content: trimmed }]
     setTurns(next)
     // Ground every question in the same documentation the Docs tab renders,
     // so the assistant cannot describe a control the user cannot look up.
-    const result = await askAssistant(next, helpContextFor(trimmed), zdr.status())
+    const result = await askAssistant(next, helpContextFor(trimmed), () => holdAll(engines))
     setBusy(false)
+    // A held question goes back to the box: left among the turns, the next question would send it along.
+    if (result.held) {
+      setTurns((items) => items.slice(0, -1))
+      setDraft((value) => value || trimmed)
+    }
     if (!result.reply) {
       setError(result.error ?? "The help assistant returned nothing.")
       return
