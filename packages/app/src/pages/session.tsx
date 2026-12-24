@@ -43,6 +43,7 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureHeader } from "@/signature/header"
+import { PlanChanges } from "@/signature/screens/plan/plan-rows"
 import { panels } from "@/signature/registry/load.glob"
 import { PANEL_WIDTH } from "@/signature/registry/panels"
 import { useOpeningWidth } from "@/signature/session/panel-width"
@@ -1460,7 +1461,11 @@ export default function Page() {
       if (signature()) return <GitOffer pending={gitMutation.isPending} onCreate={initGit} />
       return <SessionReviewEmptyNoGitV2 pending={gitMutation.isPending} onInitGit={initGit} />
     }
-    return <SessionReviewEmptyChangesV2 />
+    return (
+      <PlanChanges sessionID={params.id}>
+        <SessionReviewEmptyChangesV2 />
+      </PlanChanges>
+    )
   }
 
   const reviewContent = (input: {
