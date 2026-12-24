@@ -98,12 +98,8 @@ import { USAGE_STORE } from "./store-keys"
 import { createUsageCheckin, usageCheckinEndpoint } from "./usage-checkin"
 import { Hands } from "@vectordevai/schema/hands"
 import { UsageReport } from "@vectordevai/schema/usage-report"
+import { APP_NAMES } from "../shared/app-names"
 
-const APP_NAMES: Record<string, string> = {
-  dev: "Vector Dev",
-  beta: "Vector Beta",
-  prod: "Vector",
-}
 const APP_IDS: Record<string, string> = {
   dev: "ai.vector.app.dev",
   beta: "ai.vector.app.beta",

@@ -1036,6 +1036,8 @@ export type ElectronAPI = {
   ci: CiAPI
   spendLimits: SpendLimitsAPI
   failureMemory: FailureMemoryAPI
+  /** What this build calls itself: the start screen names its keychain item with it. */
+  appName?: string
   consumeInitialDeepLinks: () => Promise<string[]>
   /** The page handled these deep links, so a relaunch no longer passes the launch's copies on. */
   deepLinksHandled: (urls: string[]) => void
