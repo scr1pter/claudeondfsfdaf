@@ -851,6 +851,39 @@ for (const [name, ask] of [
       .toEqual([{ path: `/session/${WARN_ID}/permissions/per_free`, body: { response: "reject" } }])
   })
 
+for (const [name, keys] of [
+  ["the search palette, with a Tab in it", ["Meta+k", "Tab", "Escape"]],
+  ["a Ctrl+Tab", ["Control+Tab"]],
+] as const)
+  test(`Space on a Deny that took the focus by itself answers nothing after ${name}`, async ({ page }) => {
+    const app = await open(page, { ...busy })
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    app.ask("per_live", commandAsk)
+    await armed(page, commandAsk.patterns[0]!)
+    const deny = page.getByRole("button", { name: "Deny" })
+    await expect(deny).toBeFocused()
+    for (const key of keys) {
+      await page.keyboard.press(key)
+      if (key === "Meta+k") await expect(page.getByRole("dialog")).toBeVisible()
+      await page.waitForTimeout(300)
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(deny).toBeFocused()
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    await expect(page.locator("[data-vxs-ask]")).toHaveCount(1)
+  })
+
+test("Space answers on a button that got the focus some other way, as from a screen reader", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: fetchAsk })
+  await armed(page, "https://example.com/docs")
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.getByRole("button", { name: "Allow once" }).focus()
+  await page.keyboard.press("Space")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "once" }])
+})
+
 test("Tab into an ask from nowhere, then Space, answers it", async ({ page }) => {
   const app = await open(page, { ...busy, ask: fetchAsk })
   await armed(page, "https://example.com/docs")

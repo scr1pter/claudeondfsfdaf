@@ -64,19 +64,9 @@ async function open(
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   const group = page.locator('[data-component="context-tool-group-trigger"]')
-  const counts = group.locator('[data-slot="tool-count-summary-item"][data-active="true"]')
   return {
     group,
-    counts,
-    // The digits of a count roll, so its number is read from its name.
-    said: () =>
-      counts.evaluateAll((items) =>
-        items.map((item) => {
-          const word = item.querySelector('[data-slot="tool-count-label-word"]')!
-          return `${item.querySelector('[data-component="animated-number"]')!.getAttribute("aria-label")}${word.textContent}`
-        }),
-      ),
-    rows: page.locator('[data-slot="context-tool-group-item"]'),
+    counts: group.locator('[data-slot="context-tool-group-summary"]'),
     failed: page.locator('[data-kind="tool-error-card"]'),
     ending: page.getByRole("note").filter({ hasText: "Vector stopped this turn" }),
   }
@@ -84,14 +74,9 @@ async function open(
 
 test("a denied read says so, is not counted, and the turn says that it stopped there", async ({ page }) => {
   const app = await open(page, [["read", read, denied]])
-  await expect(app.group).toContainText("Not read: you denied it")
-  await expect(app.group).toContainText("main.py")
-  await expect(app.group).not.toContainText("Explored")
-  await expect(app.counts).toHaveCount(0)
-  await app.group.click()
-  await expect(app.rows).toHaveCount(1)
-  await expect(app.rows).toContainText("Not read: you denied it")
-  await expect(app.rows).toContainText("main.py")
+  await expect(app.failed).toContainText("Not read: you denied it")
+  await expect(app.failed).toContainText("main.py")
+  await expect(app.group).toHaveCount(0)
   await expect(app.ending).toHaveText("You denied a step · Vector stopped this turn")
 })
 
@@ -106,24 +91,13 @@ test("beside steps that went through, only those are counted and the denied one 
       new PermissionV1.DeniedError({ ruleset: [], permission: "list", pattern: "/etc" }).message,
     ],
   ])
+  await expect(app.group).toHaveCount(1)
   await expect(app.group).toContainText("Explored")
-  await expect.poll(app.said).toEqual(["1 read", "1 search", "2 denied"])
-  await app.group.click()
-  await expect(app.rows).toHaveCount(4)
-  await expect(app.rows.nth(0)).toContainText("a.ts")
-  await expect(app.rows.nth(2)).toContainText("Not read: you denied it")
-  await expect(app.rows.nth(3)).toContainText("Not listed: a permission rule denies it")
-})
-
-test("several denied steps and nothing else: nothing was explored", async ({ page }) => {
-  const app = await open(page, [
-    ["read", read, denied],
-    ["glob", { pattern: "**/*.py" }, denied],
-  ])
-  await expect(app.group).toContainText("Not explored")
-  await expect.poll(app.said).toEqual(["2 denied"])
-  await app.group.click()
-  await expect(app.rows.nth(1)).toContainText("Not searched: you denied it")
+  await expect(app.counts).toHaveText("1 search, 1 read")
+  await expect(app.failed).toHaveCount(2)
+  await expect(app.failed.nth(0)).toContainText("Not read: you denied it")
+  await expect(app.failed.nth(1)).toContainText("Not listed: a permission rule denies it")
+  await expect(app.failed.nth(1)).toContainText("etc")
 })
 
 test("a denied command says so with the command, and the turn names it", async ({ page }) => {
@@ -150,7 +124,7 @@ test("a step nobody answered in time, a rule's refusal and a plain failure are n
 test("a turn that went on after the denial, or still works, does not say that it stopped", async ({ page }) => {
   const app = await open(page, [["read", read, denied]], { reply: "I can answer that without the file." })
   await expect(page.getByText("I can answer that without the file.")).toBeVisible()
-  await expect(app.group).toContainText("Not read: you denied it")
+  await expect(app.failed).toContainText("Not read: you denied it")
   await expect(app.ending).toHaveCount(0)
 })
 
@@ -165,9 +139,9 @@ test("while the turn works on after a rule's refusal, the row does not say that 
   page,
 }) => {
   const app = await open(page, [["read", read, 'A permission rule denies read "x". Do not retry it.']], { busy: true })
-  await expect(app.group).toContainText("Not read: a permission rule denies it")
-  await expect(app.group).not.toContainText("Exploring")
-  await expect(app.group.locator("[data-pending]")).toHaveCount(0)
+  await expect(app.failed).toContainText("Not read: a permission rule denies it")
+  await expect(app.failed.locator("[data-pending]")).toHaveCount(0)
+  await expect(app.group).toHaveCount(0)
 })
 
 test("a denied question whether to go on repeating itself ends the turn with the same line, not an error", async ({
@@ -214,8 +188,8 @@ test("beside a subagent that did start, the chip stays and stands for both", asy
 
 test("a denied search names what it was for before it is unfolded", async ({ page }) => {
   const app = await open(page, [["glob", { pattern: "**/*.py" }, denied]])
-  await expect(app.group).toContainText("Not searched: you denied it")
-  await expect(app.group).toContainText("pattern=**/*.py")
+  await expect(app.failed).toContainText("Not searched: you denied it")
+  await expect(app.failed).toContainText("**/*.py")
 })
 
 test("while the turn still works, nothing says that it stopped", async ({ page }) => {
@@ -234,7 +208,11 @@ test("today's app keeps its words and its count", async ({ page }) => {
     { on: false },
   )
   await expect(app.group).toContainText("Explored")
-  await expect.poll(app.said).toEqual(["1 read"])
+  // The digits of a count roll here, so its number is read from its name.
+  const count = app.counts.locator('[data-slot="tool-count-summary-item"][data-active="true"]')
+  await expect(count).toHaveCount(1)
+  await expect(count.locator('[data-component="animated-number"]')).toHaveAttribute("aria-label", "1")
+  await expect(count.locator('[data-slot="tool-count-label-word"]')).toHaveText("read")
   await expect(app.failed).toContainText("Shell")
   await expect(page.locator("body")).not.toContainText("you denied it")
   await expect(app.ending).toHaveCount(0)

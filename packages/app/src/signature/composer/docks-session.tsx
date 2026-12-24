@@ -67,8 +67,8 @@ export function SignatureAsk(props: {
   // The press under way began before the ask could be answered.
   let early = false
   let held = false
-  // The person went to the ask, and not the ask to them (focusFree).
-  let entered = false
+  // A Tab is on its way: the focus that comes with it was moved by the person.
+  let tab = false
   // What the answer under way came from.
   let answer: HTMLElement | undefined
   let place: number[] | undefined
@@ -109,8 +109,8 @@ export function SignatureAsk(props: {
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
-    // Space turns the page for someone who reads. On a button that took the focus by itself it was meant for that.
-    if (press && answers(event)) early = !keys() || (event.key === " " && !entered)
+    // Space turns the page for someone who reads. On a button that got the focus by itself it was meant for that.
+    if (press && answers(event)) early = !keys() || (event.key === " " && event.target === given)
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
       return
@@ -143,7 +143,13 @@ export function SignatureAsk(props: {
   wait()
   createEffect(on(() => props.page, wait, { defer: true }))
   makeEventListener(window, "focus", () => (back = performance.now()))
-  makeEventListener(window, "keydown", (event) => event.key === "Tab" && (entered = true), { capture: true })
+  makeEventListener(
+    window,
+    "keydown",
+    (event) => (tab = event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey),
+    { capture: true },
+  )
+  makeEventListener(window, "keyup", () => (tab = false), { capture: true })
   makeEventListener(
     window,
     "pointerdown",
@@ -161,9 +167,9 @@ export function SignatureAsk(props: {
     root.addEventListener("keydown", onKey, true)
     root.addEventListener("pointerdown", onPress, true)
     root.addEventListener("click", onClick, true)
-    root.addEventListener("focusin", (event) => {
+    root.addEventListener("focusin", () => {
       held = true
-      if (event.relatedTarget) entered = true
+      if (tab) given = undefined
     })
     root.addEventListener("focusout", (event) => {
       // While an answer is sent, the button or the field it came from is disabled and drops the focus: that is not
@@ -227,6 +233,16 @@ export function focusFree(button: Element | null | undefined) {
   )
 }
 
+/** The button an ask put the focus on by itself, until the person has gone to the ask with Tab. */
+let given: Element | undefined
+
+/** Puts the focus on an ask's first button when nobody has it (FRAME 7.1.2). */
+export function giveFocus(button: HTMLElement | null | undefined) {
+  if (!focusFree(button)) return
+  button?.focus({ preventScroll: true })
+  given = button ?? undefined
+}
+
 /** The round or square mark in front of an answer. */
 function Mark(props: { multi: boolean; picked: boolean; onClick?: (event: MouseEvent) => void }) {
   return (
@@ -261,7 +277,7 @@ export function SignatureSaid(props: { children: JSX.Element }) {
   let root!: HTMLSpanElement
   let timer: ReturnType<typeof setTimeout> | undefined
   const say = () => {
-    if (!root.closest('[aria-hidden="true"]')) return setHeard(true)
+    if (!root.closest('[aria-hidden="true"], [inert]')) return setHeard(true)
     timer = setTimeout(say, 250)
   }
   onMount(say)
@@ -460,11 +476,9 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
   const language = useLanguage()
   const computer = PermissionPolicy.handsAsk(props.request.permission)
   let root!: HTMLElement
-  // The first button takes the focus when nobody has it (FRAME 7.1.2 and `focusFree`). An ask to use the computer never does: it may come up while Vector
-  // is typing into another app.
+  // An ask to use the computer never takes the focus: it may come up while Vector is typing into another app.
   onMount(() => {
-    const first = root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button')
-    if (!computer && focusFree(first)) first?.focus({ preventScroll: true })
+    if (!computer) giveFocus(root.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button'))
   })
   return (
     <SignatureAsk kind={computer ? "computer" : "permission"}>

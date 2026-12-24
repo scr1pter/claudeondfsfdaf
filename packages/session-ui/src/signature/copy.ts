@@ -14,8 +14,6 @@ export const vxsCopy = {
   handsStopped: "Stopped",
   handsChooseModel: "Choose a model that can see",
   handsStep: (step: number, label: string) => `Step ${step} · ${label}`,
-  denied: "{{count}} denied",
-  notExplored: "Not explored",
 }
 
 /** What did not happen when a tool step was refused, by tool. */

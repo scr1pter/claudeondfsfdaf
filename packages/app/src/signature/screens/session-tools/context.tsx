@@ -38,7 +38,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { same } from "@/utils/same"
 import { formatSessionCost, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { getRelativeTime } from "@/utils/time"
-import { contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
+import { compactsAt, contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
 
 const none: Message[] = []
 // The length of the ring's circle (radius 27).
@@ -201,23 +201,11 @@ export function ContextPane() {
     if (sync().data.config.compaction?.auto === false) return language.t("vxs.context.autoOff")
     return language.t(early() ? "vxs.context.autoEarly" : "vxs.context.auto")
   }
-  // Whether the engine compacts well before the model's limit (engine/src/session/overflow.ts): for a reserve or a size
-  // the configuration names (0 is the whole window), and otherwise where the long-context price starts or, for a very
-  // large model, at 200,000 tokens.
+  // Many models are compacted long before the ring is full, so "nears the limit" is only said when that is so.
   const early = () => {
-    const limit = context()?.limit ?? 0
-    const config = sync().data.config.compaction
-    if ((config?.reserved ?? 0) > limit / 5) return true
-    if (config?.max_context !== undefined) return config.max_context > 0 && config.max_context < limit
-    if (config?.reserved !== undefined) return false
     const reply = context()?.message
-    const cost = reply && reading.providers().get(reply.providerID)?.models[reply.modelID]?.cost
-    return (
-      limit >= 500_000 ||
-      (cost?.tiers?.length
-        ? cost.tiers.some((item) => item.tier.size >= 200_000 && item.tier.size < limit)
-        : !!cost?.experimentalOver200K && limit > 200_000)
-    )
+    const model = reply && reading.providers().get(reply.providerID)?.models[reply.modelID]
+    return !!model && compactsAt(model, sync().data.config.compaction) < model.limit.context * 0.8
   }
 
   const ask = () => asked()[reading.info()?.id ?? ""]

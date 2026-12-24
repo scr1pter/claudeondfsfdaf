@@ -837,15 +837,6 @@ type ContextTrigger = {
   place?: string
 }
 
-/** A step's words in Signature: a search says where it looked, and a refused step that it did not happen. */
-function signatureToolTrigger(part: ToolPart, i18n: ReturnType<typeof useI18n>, directory: string): ContextTrigger {
-  const by = refusal(part.state)
-  const trigger = contextToolTrigger(part, i18n)
-  if (by) return { ...trigger, title: refusedTitle(part.tool, by) }
-  if ((part.tool !== "grep" && part.tool !== "glob") || !part.state.input?.pattern) return trigger
-  return searchedTrigger(part, relativizeProjectPath(String(part.state.input.path ?? ""), directory))
-}
-
 function searchedTrigger(part: ToolPart, folder: string): ContextTrigger {
   const include = part.state.input.include
   return {
@@ -1086,24 +1077,16 @@ export function ContextToolGroup(props: {
     () =>
       !!props.busy || props.parts.some((part) => part.state.status === "pending" || part.state.status === "running"),
   )
-  // Signature: a step that was refused was not explored, so it is counted apart.
-  const refused = createMemo(() => (vxs() ? props.parts.filter((part) => refusal(part.state)) : []))
-  const nothing = () => refused().length > 0 && refused().length === props.parts.length
-  const only = createMemo(() =>
-    nothing() && refused().length === 1 ? signatureToolTrigger(refused()[0]!, i18n, data.directory) : undefined,
-  )
   const counts = createMemo(() => {
-    const summary = contextToolSummary(props.parts.filter((part) => !refused().includes(part)))
+    const summary = contextToolSummary(props.parts)
     const item = (key: "read" | "search" | "list") => ({
       key,
       count: summary[key],
       one: i18n.t(`ui.messagePart.context.${key}.one`),
       other: i18n.t(`ui.messagePart.context.${key}.other`),
     })
-    if (!vxs()) return [item("read"), item("search"), item("list")]
-    const denied = { key: "denied", count: only() ? 0 : refused().length, one: vxsCopy.denied, other: vxsCopy.denied }
     // The boards count searches first: "1 search, 2 reads".
-    return [item("search"), item("read"), item("list"), denied]
+    return vxs() ? [item("search"), item("read"), item("list")] : [item("read"), item("search"), item("list")]
   })
   const handleOpenChange = (value: boolean) => {
     if (props.open === undefined) setLocalOpen(value)
@@ -1122,8 +1105,8 @@ export function ContextToolGroup(props: {
       <Collapsible.Trigger>
         <div data-component="context-tool-group-trigger">
           <Show when={vxs()}>
-            <span data-slot="vxs-tool-glyph" data-pending={pending() && !nothing() ? "" : undefined}>
-              <Show when={pending() && !nothing()} fallback={<ToolGlyph name="search" />}>
+            <span data-slot="vxs-tool-glyph" data-pending={pending() ? "" : undefined}>
+              <Show when={pending()} fallback={<ToolGlyph name="search" />}>
                 <Orbit />
               </Show>
             </span>
@@ -1134,11 +1117,9 @@ export function ContextToolGroup(props: {
           >
             <span data-slot="context-tool-group-label" class="shrink-0">
               <ToolStatusTitle
-                active={pending() && !nothing()}
+                active={pending()}
                 activeText={i18n.t("ui.sessionTurn.status.gatheringContext")}
-                doneText={
-                  only()?.title ?? (nothing() ? vxsCopy.notExplored : i18n.t("ui.sessionTurn.status.gatheredContext"))
-                }
+                doneText={i18n.t("ui.sessionTurn.status.gatheredContext")}
                 split={false}
               />
             </span>
@@ -1151,7 +1132,7 @@ export function ContextToolGroup(props: {
                 {counts()
                   .filter((item) => item.count > 0)
                   .map((item) => (item.count === 1 ? item.one : item.other).replace("{{count}}", String(item.count)))
-                  .join(", ") || [only()?.subtitle, ...(only()?.args ?? [])].filter(Boolean).join(" ")}
+                  .join(", ")}
               </Show>
             </span>
           </span>
@@ -1162,11 +1143,15 @@ export function ContextToolGroup(props: {
         <div data-component="context-tool-group-list">
           <Index each={props.parts}>
             {(partAccessor) => {
-              const trigger = createMemo(() =>
-                vxs()
-                  ? signatureToolTrigger(partAccessor(), i18n, data.directory)
-                  : contextToolTrigger(partAccessor(), i18n),
-              )
+              const trigger = createMemo(() => {
+                const part = partAccessor()
+                if (vxs() && (part.tool === "grep" || part.tool === "glob") && part.state.input?.pattern)
+                  return searchedTrigger(
+                    part,
+                    relativizeProjectPath(String(part.state.input.path ?? ""), data.directory),
+                  )
+                return contextToolTrigger(part, i18n)
+              })
               const results = createMemo(() => searchResults(partAccessor()))
               const running = createMemo(
                 () => partAccessor().state.status === "pending" || partAccessor().state.status === "running",

@@ -11,7 +11,7 @@ import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
-import { focusFree } from "./docks-session"
+import { giveFocus } from "./docks-session"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
 const NAME = "\u0001"
@@ -46,12 +46,8 @@ export function SignatureCommandDock(props: {
   const language = useLanguage()
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
   let root: HTMLElement | undefined
-  // The dock's first button takes the focus when nobody has it (FRAME 7.1.2 and `focusFree`).
   // SignatureAsk, around it, gives the focus back to the message box.
-  onMount(() => {
-    const first = root?.querySelector("button")
-    if (focusFree(first)) first?.focus({ preventScroll: true })
-  })
+  onMount(() => giveFocus(root?.querySelector("button")))
   return (
     <section
       ref={root}
