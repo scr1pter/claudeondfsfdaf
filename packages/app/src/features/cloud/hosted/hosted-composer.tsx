@@ -532,6 +532,8 @@ export function useHostedStart(
     shut?: (again: () => void) => Promise<boolean>
     /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
     onStarted?: (cut: boolean) => void
+    /** The form was closed before the answer: the job was refused (`problem` says why), or it was never sent. */
+    onLate?: () => void
     close: () => void
   },
 ) {
@@ -604,15 +606,17 @@ export function useHostedStart(
     return true
   }
 
-  // Done by Morning's form says so when it was closed before its job went; closing today's dialog is a plain Cancel.
-  const dropped = () => {
-    if (signature() && mode() === "morning")
-      showToast({ title: language.t("vxs.codium.morning.refused"), variant: "error" })
-  }
+  // The service has the job, or may have it: nobody is told later that it was not queued.
+  let sent = false
 
   const start = async () => {
     if (busy()) return
-    if (closed) return dropped()
+    const outcome = closed ? undefined : await send()
+    if (closed && outcome !== "shut" && (problem() || !sent)) input.onLate?.()
+  }
+
+  /** "shut" when zero data retention kept the job here, which `shut` has said. */
+  const send = async () => {
     setProblem(undefined)
     setUnsure(false)
     const text = prompt().trim()
@@ -620,9 +624,9 @@ export function useHostedStart(
     setBusy(true)
     const chat = computer.sessionID()
     try {
-      if (await shut()) return
+      if (await shut()) return "shut"
       // Closed while it was asked: nothing starts.
-      if (closed) return dropped()
+      if (closed) return
       if (mode() === "now") {
         const answer = await computer.request({
           kind: "start",
@@ -645,7 +649,9 @@ export function useHostedStart(
         try { returnReport = await computer.prepareReturn() }
         catch { return setProblem("Open a conversation on a current Vector engine before queueing this job so its report can return here.") }
         // It may have been shut while the engine answered.
-        if (await shut()) return
+        if (await shut()) return "shut"
+        if (closed && signature()) return
+        sent = true
         const answer = await computer.request({
           kind: "queue",
           prompt: text.slice(0, LIMITS.jobPrompt),
@@ -656,7 +662,8 @@ export function useHostedStart(
           ...(title() ? { title: title() } : {}),
         })
         if (!answer.ok) {
-          setUnsure(answer.status === undefined ? !answer.code : answer.status >= 500)
+          sent = answer.status === undefined ? !answer.code : answer.status >= 500
+          setUnsure(sent)
           return setProblem(hostedErrorText(answer))
         }
         const job = decodeJobAnswer(answer.body)?.job

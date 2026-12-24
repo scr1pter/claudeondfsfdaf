@@ -187,6 +187,16 @@ describe("the sidebar's cloud computer", () => {
     expect([host.state(), host.running()]).toEqual(["ready", 1])
   })
 
+  test("a job that waits for the person is no running job", async () => {
+    const fake = desktop({ sessions: [run("running", { handoff: { reason: "captcha", since: 1_790_000_000_000 } })] })
+    const host = await open()
+    expect([host.state(), host.running(), host.needs()]).toEqual(["ready", 0, 1])
+    fake.answer = status([run("running")])
+    jest.advanceTimersByTime(15_000)
+    await answers()
+    expect([host.state(), host.running(), host.needs()]).toEqual(["ready", 1, 0])
+  })
+
   test("Vector Local is off and names no job", async () => {
     const fake = desktop({ sessions: [run("running")] })
     const host = await open()
@@ -197,7 +207,7 @@ describe("the sidebar's cloud computer", () => {
     expect([host.setUp(), host.state(), host.running()]).toEqual([true, "off", 0])
   })
 
-  test("one read that failed leaves what was known; with nothing known it is off", async () => {
+  test("one read that failed leaves what was known; with nothing known it was not reached", async () => {
     const fake = desktop({ sessions: [run("running")] })
     const failed = { ok: false, status: 502, message: "Try again shortly." } as const
     const host = await open()
@@ -207,7 +217,7 @@ describe("the sidebar's cloud computer", () => {
     expect([fake.asked.length, host.state(), host.running()]).toEqual([2, "ready", 1])
     roots.splice(0).forEach((dispose) => dispose())
     const next = await open()
-    expect([next.state(), next.running()]).toEqual(["off", 0])
+    expect([next.state(), next.running()]).toEqual(["unreached", 0])
   })
 
   test("signing out takes it away at once and asks nothing more", async () => {
@@ -321,12 +331,12 @@ describe("its state", () => {
     ["renewing, with a job still running", read([run("running")], { access: "continue" }), "ready", 1],
     ["renewing, idle", read([], { access: "continue" }), "off", 0],
   ] as const)("%s", (_, value, state, jobs) => {
-    expect(model.state!(value, false)).toBe(state)
+    expect(model.state!(value)).toBe(state)
     expect(model.jobs!(value)).toBe(jobs)
   })
 
-  test("a failed read says off only when nothing was known", () => {
-    expect(model.state!(read([run("running")]), true)).toBe("ready")
-    expect(model.state!(undefined, true)).toBe("off")
+  test("a failed read counts only when nothing was known", () => {
+    expect(model.state!(read([run("running")]), "unreached")).toBe("ready")
+    expect(model.state!(undefined, "unreached")).toBe("unreached")
   })
 })

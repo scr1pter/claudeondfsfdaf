@@ -388,13 +388,11 @@ test("zero data retention switched on while the form is open keeps the job here"
   await expect(toast(page)).toContainText("nothing goes to your cloud computer")
   await expect(form(page).getByLabel("What should Vector do?")).toHaveValue("Fix the site")
   expect(await calls(page, "queue")).toHaveLength(0)
-  // Its button leads to the setting, which takes the form's place, as it does with today's dialog.
+  // Its button leads to the setting, a page in the form's place. The form goes with it.
   await toast(page).getByRole("button", { name: "Settings" }).click()
-  const settings = page.getByRole("dialog").filter({ hasText: "Let the agent use the web" })
-  await expect(settings).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/settings\/zdr$/)
+  await expect(page.locator('[data-vxs-zdr="page"]')).toBeVisible()
   await expect(form(page)).toHaveCount(0)
-  await page.keyboard.press("Tab")
-  await expect.poll(() => inside(settings)).toBe(true)
 })
 
 for (const late of [
@@ -515,6 +513,36 @@ test("the form closed while zero data retention is asked queues nothing, and say
   await expect(toast(page)).toContainText("The job was not queued")
   await expect(toast(page)).not.toContainText("Checking zero data retention…")
   expect(await calls(page, "queue")).toHaveLength(0)
+})
+
+test("Try again on an old message says nothing about a job that is queued since", async ({ page }) => {
+  const turns = codiumTurns()
+  const off = { enabled: false, web: false }
+  const engine = { fails: false }
+  await open(page, {}, { turns, retention: () => (engine.fails ? undefined : off) })
+  await openForm(page)
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("It builds")
+  const failed = page.waitForEvent("requestfailed", (request) => /\/zdr(?:\?|$)/.test(request.url()))
+  engine.fails = true
+  turns.send("server.instance.disposed", { directory: projects[0]!.directory })
+  await failed
+  await form(page).getByRole("button", { name: "Queue it" }).click()
+  const again = toast(page).getByRole("button", { name: "Try again" })
+  await expect(again).toBeVisible()
+  await again.hover()
+  engine.fails = false
+  await form(page).getByRole("button", { name: "Queue it" }).press("Enter")
+  await expect(form(page)).toHaveCount(0)
+  expect(await calls(page, "queue")).toHaveLength(1)
+  await again.click()
+  await expect(toast(page)).toContainText("Queued for the morning")
+  await page.waitForTimeout(500)
+  // Read once: a check that waits would pass as soon as the toast has gone.
+  expect(await toast(page).innerText()).not.toContain("not queued")
+  expect(await calls(page, "queue")).toHaveLength(1)
 })
 
 test("a question in the message box's place leaves the form able to queue its job", async ({ page }) => {

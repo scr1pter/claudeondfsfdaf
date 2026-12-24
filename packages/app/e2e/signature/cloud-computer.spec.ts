@@ -299,6 +299,8 @@ test("the view hides under every dialog, drawer and full screen of the app's own
           window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail }))
         }),
       close: "Close agent launcher",
+      // A dialog of the new design, in the middle of the window: the screen's middle lies under its shade.
+      dialog: true,
     },
     { says: "Vectorscope", open: () => verb.click(), close: "Close Vectorscope" },
   ]
@@ -306,12 +308,14 @@ test("the view hides under every dialog, drawer and full screen of the app's own
   const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 }
   for (const surface of surfaces) {
     await surface.open()
+    if (surface.dialog) await expect(page.getByRole("dialog", { name: surface.says })).toBeVisible()
     // What a press in the middle of the screen would reach is the surface's.
-    await expect
-      .poll(() =>
-        page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
-      )
-      .toContain(surface.says)
+    if (!surface.dialog)
+      await expect
+        .poll(() =>
+          page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest(".fixed")?.textContent ?? "", middle),
+        )
+        .toContain(surface.says)
     await expect(view(page), surface.says).toHaveCount(0)
     await page.getByRole("button", { name: surface.close, exact: true }).click()
     await expect(view(page), `${surface.says}, closed`).toHaveCount(1)

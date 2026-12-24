@@ -22,7 +22,7 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
   const tip = () =>
     [
       props.host.name,
-      ctx.t(props.host.online ? "vxs.tree.host.ready" : "vxs.tree.host.offline"),
+      props.host.note ?? ctx.t(props.host.online ? "vxs.tree.host.ready" : "vxs.tree.host.offline"),
       ...(props.tree.switcher() ? [ctx.t("vxs.tree.host.switch")] : []),
     ].join(" · ")
   const body = () => (
@@ -80,9 +80,9 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
             {body()}
           </HostsMenu>
         </Show>
-        <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
-        {/* New session, Open a folder and Clone work on servers, not on a cloud computer the app only knows a count of. */}
+        {/* What both menus do is for sessions and repositories, and the app only knows a count of a cloud computer's jobs. */}
         <Show when={!props.host.note}>
+          <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
           <HostAddMenu host={props.host.name} anchor={head} />
         </Show>
       </div>

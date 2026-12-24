@@ -64,6 +64,10 @@ export default function MorningForm(props: {
           }),
     shut: props.shut,
     onStarted: (cut) => props.onStarted?.(cut),
+    onLate: () => {
+      const title = language.t(job.unsure() ? "vxs.codium.morning.unsure" : "vxs.codium.morning.refused")
+      showToast({ variant: "error", title, description: problem() })
+    },
     close: () => life.shown && props.close(),
   })
   const status = () => props.computer.status()
@@ -201,13 +205,7 @@ export default function MorningForm(props: {
             disabled={!ready() && !job.busy()}
             aria-disabled={job.busy() || undefined}
             onKeyDown={onePress}
-            onClick={() =>
-              void job.start().then(() => {
-                if (life.shown || !problem()) return
-                const title = language.t(job.unsure() ? "vxs.codium.morning.unsure" : "vxs.codium.morning.refused")
-                showToast({ variant: "error", title, description: problem() })
-              })
-            }
+            onClick={() => void job.start()}
           >
             {language.t("vxs.codium.morning.queue")}
           </VxsButton>

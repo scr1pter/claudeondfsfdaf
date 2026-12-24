@@ -22,7 +22,7 @@ import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref, sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
-import { useCloudHost } from "../../data/cloud-host"
+import type { CloudHost } from "../../data/cloud-host"
 import { useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
@@ -99,8 +99,11 @@ const errorMessage = (error: unknown) => {
   return typeof data.message === "string" ? data.message : undefined
 }
 
-/** `archived: false`: the caller lists no rows (the rail), so "Show archived" reads nothing for it. */
-export function useTree(options: { archived?: boolean } = {}) {
+/**
+ * `archived: false`: the caller lists no rows (the rail), so "Show archived" reads nothing for it. `cloud`: the person's
+ * cloud computer, for the caller that draws the hosts.
+ */
+export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {}) {
   const location = useLocation()
   const layout = useLayout()
   const serverSync = useServerSync()
@@ -141,13 +144,42 @@ export function useTree(options: { archived?: boolean } = {}) {
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
 
-  // The person's cloud computer, once its first status is here. The app knows how many jobs run there, not which.
-  const cloud = useCloudHost()
-  const cloudShown = () => cloud.setUp() && cloud.state() !== undefined
+  // The person's cloud computer is a host once its first status is here.
+  const cloudShown = () => !!options.cloud?.setUp() && options.cloud.state() !== undefined
   // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
   const open = (key: string) =>
     global.servers.list().length + (cloudShown() ? 1 : 0) + (signatureSample().tree?.hosts ?? []).length >= 3 ||
     !collapsed().includes(key)
+  // The app knows how many jobs run on the person's cloud computer, not which.
+  const cloud = createMemo((): TreeHost[] => {
+    const host = options.cloud
+    const state = host?.state()
+    if (!host || !state || !cloudShown()) return []
+    const jobs = language.t("vxs.tree.host.jobs", { count: host.running() })
+    const notes = {
+      ready: host.needs()
+        ? [language.t("vxs.tree.project.needs", { count: host.needs() }), ...(host.running() ? [jobs] : [])].join(" · ")
+        : jobs,
+      starting: language.t("vxs.tree.host.jobsStarting"),
+      off: language.t("vxs.tree.host.jobsOff"),
+      unreached: language.t("vxs.tree.host.jobsUnreached"),
+    }
+    return [
+      {
+        key: "cloud",
+        kind: "cloud",
+        name: host.name(),
+        online: state !== "unreached",
+        current: false,
+        open: open("cloud"),
+        groups: [],
+        running: host.running(),
+        needs: host.needs(),
+        counts: { needs: host.needs(), active: host.running() },
+        note: notes[state],
+      },
+    ]
+  })
   const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key), sort: () => view().sort })
 
   const entry = (session: Session, directory: string): TreeSession => {
@@ -428,26 +460,7 @@ export function useTree(options: { archived?: boolean } = {}) {
         counts: counts(groups),
       },
       ...servers.hosts(),
-      ...(cloudShown()
-        ? [
-            {
-              key: "cloud",
-              kind: "cloud" as const,
-              name: cloud.name(),
-              online: cloud.state() !== "off",
-              current: false,
-              open: open("cloud"),
-              groups: [],
-              running: cloud.running(),
-              needs: 0,
-              counts: { needs: 0, active: cloud.running() },
-              note:
-                cloud.state() === "ready"
-                  ? language.t("vxs.tree.host.jobs", { count: cloud.running() })
-                  : language.t(cloud.state() === "off" ? "vxs.tree.host.jobsOff" : "vxs.tree.host.jobsStarting"),
-            },
-          ]
-        : []),
+      ...cloud(),
       ...samples,
     ]
   })

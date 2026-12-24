@@ -12,7 +12,7 @@ import { codiumStatus, newestRead, onCodiumChange, SUBSCRIBED_FOR_MS } from "@/v
 /** A plan that keeps failing is asked for ever less often, up to this wait. */
 const LONGEST_WAIT_MS = 600_000
 
-export type CloudHostState = "ready" | "starting" | "off"
+export type CloudHostState = "ready" | "starting" | "off" | "unreached"
 
 /** The jobs at work. A computer that starts, saves its disk or only packs files for download does no job. */
 export const cloudJobs = (status: HostedStatus | undefined) =>
@@ -20,16 +20,26 @@ export const cloudJobs = (status: HostedStatus | undefined) =>
     (session) => session.mode !== "download" && ["running", "takeover", "wrapping"].includes(session.state),
   ).length
 
+/** The jobs among them that wait for the person: a password, a card field, a check that they are human. */
+export const cloudNeeds = (status: HostedStatus | undefined) =>
+  (status?.sessions ?? []).filter((session) => session.handoff).length
+
 /**
- * `ready`: it works, or takes a job now. `starting`: its first job is on the way. `off`: it takes none (the plan or the
- * service says no), or it never answered. Undefined until the first answer.
+ * `ready`: it works, or takes a job now. `starting`: a job is on the way and none runs. `off`: it takes none, because
+ * the plan, the service or Vector Local says no. `unreached`: it never answered. Undefined until the first answer.
+ * `failure` is what a read that failed makes of it.
  */
-export function cloudHostState(status: HostedStatus | undefined, failed: boolean): CloudHostState | undefined {
-  if (!status) return failed ? "off" : undefined
+export function cloudHostState(
+  status: HostedStatus | undefined,
+  failure?: "off" | "unreached",
+): CloudHostState | undefined {
+  if (!status) return failure
   if (cloudJobs(status) > 0) return "ready"
   if (status.sessions.some((session) => session.mode !== "download" && session.state === "starting")) return "starting"
   return canStart(status) ? "ready" : "off"
 }
+
+export type CloudHost = ReturnType<typeof useCloudHost>
 
 /**
  * Asks nothing of the cloud computer's service while the person is signed out or has no cloud computer in their plan.
@@ -83,12 +93,19 @@ export function useCloudHost() {
   // One read that failed leaves what the last one said, as in the bar. Signed out, or with Vector Local on, nothing is
   // known any more.
   const status = () => (settled(reading.failure()) ? undefined : reading.status())
+  const failure = () => {
+    const now = reading.failure()
+    if (!now) return
+    return settled(now) ? "off" : "unreached"
+  }
   return {
     signedIn: createMemo(() => known().signedIn),
     /** The plan has a cloud computer: the row shows. */
     setUp,
     name: () => language.t("vxs.tree.host.cloud"),
-    state: createMemo(() => cloudHostState(status(), reading.failure() !== undefined)),
-    running: createMemo(() => cloudJobs(status())),
+    state: createMemo(() => cloudHostState(status(), failure())),
+    /** The jobs at work, without those that wait for the person. */
+    running: createMemo(() => cloudJobs(status()) - cloudNeeds(status())),
+    needs: createMemo(() => cloudNeeds(status())),
   }
 }
