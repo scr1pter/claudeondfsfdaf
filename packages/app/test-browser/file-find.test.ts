@@ -88,3 +88,15 @@ test("closing Find leaves the focus where the person has put it since", () => {
   file.close()
   expect(document.activeElement).toBe(other)
 })
+
+test("the keys of an input method are its own in Find", () => {
+  const { file } = finding()
+  const press = (key: string) => {
+    const event = new KeyboardEvent("keydown", { key, isComposing: true, cancelable: true })
+    file.onInputKeyDown(event)
+    return event.defaultPrevented
+  }
+  expect(press("Enter")).toBe(false)
+  expect(press("Escape")).toBe(false)
+  expect(file.open()).toBe(true)
+})

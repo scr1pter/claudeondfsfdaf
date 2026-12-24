@@ -489,6 +489,7 @@ export function createFileFind(opts: CreateFileFindOptions) {
       target = host
     },
     onInputKeyDown: (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === "Escape") {
         event.preventDefault()
         close()
