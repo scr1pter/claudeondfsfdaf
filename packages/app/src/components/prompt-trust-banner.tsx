@@ -1,7 +1,7 @@
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
-import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { showToast } from "@/utils/toast"
 import { approval, outcome, refreshes, type HeldFile } from "./prompt-trust-model"
@@ -30,17 +30,21 @@ export function PromptTrustBanner(props: { target: () => Target | undefined }) {
   const language = useLanguage()
   const [open, setOpen] = createSignal(false)
   const [pending, setPending] = createSignal<Target>()
-  const [answer, { refetch }] = createResource(
-    props.target,
-    (target) =>
-      target.client.config.promptTrust
-        .get()
-        .then((result): Status => ({ held: result.data?.held ?? [], files: result.data?.files ?? [], target }))
-        .catch(() => NONE),
-    { initialValue: NONE },
-  )
-  // `latest` does not suspend: a server that takes its time would hold up the whole app.
-  const status = () => (answer.latest.target === props.target() ? answer.latest : NONE)
+  const [answer, setAnswer] = createSignal(NONE)
+  const status = () => (answer().target === props.target() ? answer() : NONE)
+  // Only the newest read counts. While a move to another page is loading, the window can still ask the old target. Not a
+  // resource: that would take such an answer for the new target's, and a server that takes its time would suspend the app.
+  const reads = { last: 0 }
+  const read = async () => {
+    const target = props.target()
+    const turn = ++reads.last
+    if (!target) return
+    const next = await target.client.config.promptTrust
+      .get()
+      .then((result): Status => ({ held: result.data?.held ?? [], files: result.data?.files ?? [], target }))
+      .catch(() => NONE)
+    if (turn === reads.last) setAnswer(next)
+  }
 
   const approving = () => pending() !== undefined && pending() === props.target()
 
@@ -50,7 +54,7 @@ export function PromptTrustBanner(props: { target: () => Target | undefined }) {
     if (timer.id !== undefined) return
     timer.id = setTimeout(() => {
       timer.id = undefined
-      if (props.target()) void refetch()
+      void read()
     }, 300)
   }
   onMount(() => {
@@ -59,15 +63,17 @@ export function PromptTrustBanner(props: { target: () => Target | undefined }) {
       if (document.visibilityState === "visible") refresh()
     })
   })
-  createEffect(() => {
-    const target = props.target()
-    if (!target) return
-    onCleanup(
-      target.listen((event) => {
-        if (refreshes(event.details?.type)) refresh()
-      }),
-    )
-  })
+  createEffect(
+    on(props.target, (target) => {
+      void read()
+      if (!target) return
+      onCleanup(
+        target.listen((event) => {
+          if (refreshes(event.details?.type)) refresh()
+        }),
+      )
+    }),
+  )
   onCleanup(() => clearTimeout(timer.id))
 
   const approve = async () => {
@@ -81,7 +87,7 @@ export function PromptTrustBanner(props: { target: () => Target | undefined }) {
     setPending((target) => (target === shown.target ? undefined : target))
     if (result === "changed") showToast({ title: language.t("promptTrust.banner.changed") })
     if (result === "failed") showToast({ title: language.t("promptTrust.banner.failed") })
-    await refetch()
+    await read()
   }
 
   return (

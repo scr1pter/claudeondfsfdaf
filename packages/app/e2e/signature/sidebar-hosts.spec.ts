@@ -515,3 +515,23 @@ test("Mark all read in a server's View menu reads that server's sessions and no 
   await expect(page.getByRole("button", { name: "Sign the nightly build, Done", exact: true })).toBeVisible()
   await expect(here).toHaveCount(1)
 })
+
+test("a host picked by keyboard leaves the focus on the Hosts button that is then drawn", async ({
+  page,
+  box,
+  second,
+}) => {
+  await open(page, [box, second])
+  await hostsMenu(page).press("Enter")
+  const item = page.getByRole("menuitemradio", { name: new RegExp(`^${box.name}`) })
+  await expect(item).toBeVisible()
+  await item.press("Enter")
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(hostsMenu(page)).toContainText(box.name)
+  await expect(hostsMenu(page)).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitemradio", { name: "All hosts" }).press("Enter")
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(page.locator('[data-vxs-part="tree-host"]')).toHaveCount(3)
+  await expect(page.locator('[data-component="vxs-tree-host"]:focus')).toHaveCount(1)
+})

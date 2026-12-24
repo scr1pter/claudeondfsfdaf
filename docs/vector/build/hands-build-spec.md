@@ -186,7 +186,7 @@ The tool, the @Hands row and Settings follow one availability check. Each unavai
 | Situation | What the user sees |
 |---|---|
 | Desktop app on macOS 14+ or Windows 10 2004+ / 11, turned on, grants present | Available. |
-| Turned off, never set up | @Hands row reads "Off — set it up". Choosing it opens onboarding. |
+| Turned off, never set up | @Hands row reads "Off — set it up". Choosing it opens onboarding, unless the conversation's engine can never run Hands (company policy, another computer, Vector Local without web access): then its sentence shows instead. |
 | Web build | No Hands surfaces at all (`platform.computer` undefined). |
 | Linux desktop | Settings shows the pill "Not available on Linux yet". There is no @Hands row (`supported: false`). |
 | CLI and TUI | Not offered. If the user mentions it: "Vector Hands works in the Vector desktop app on macOS and Windows, where it can see and use your apps. Open this conversation there to continue." |
@@ -326,7 +326,7 @@ All asks appear in the session's permission dock. When the user is not looking a
   - a violet [Stop];
   - a "+1 waiting" chip when another conversation is queued.
 - **Clicks.** During a foreground working step, the banner is always click-through, so Vector's own clicks pass under it. Any physical mouse movement pauses Hands first (see G), and then the banner becomes clickable. In practice, reaching for Stop pauses the run, and Stop is always clickable. In background mode the banner is clickable except during, and for 300 ms after, a step that uses the real pointer.
-- **Stepping aside.** When a pointer step falls within the banner plus 24 px, the banner moves to the bottom of that display. It returns after three steps clear of the banner plus 48 px, or after 5 s. This is cosmetic, because the banner is click-through anyway.
+- **Stepping aside.** When a pointer step falls within the banner plus 24 px, the banner moves to the bottom of that display. It returns after three steps clear of the banner plus 48 px, or after 5 s. While Hands asks, waits for the person or is paused it holds still, so a question never moves under the pointer. This is cosmetic, because the banner is click-through anyway.
 
 **Agent cursor.**
 

@@ -487,16 +487,19 @@ export type StartFrom = {
 
 /** The rows both the branch chip's menu and the project picker show: the branches, then the folder to work in. */
 function startRows(props: { branch: string; start?: StartFrom }) {
-  const branches = () => {
-    const list = props.start?.branches ?? []
-    return list.some((item) => item.name === props.branch) ? list : [{ name: props.branch }, ...list]
-  }
+  // By name and with the current one first, so its row is the same one in the same place, and keeps the focus, when the
+  // list arrives after the menu has opened.
+  const branches = () => [
+    props.branch,
+    ...(props.start?.branches ?? []).map((item) => item.name).filter((name) => name !== props.branch),
+  ]
+  const disabled = (name: string) => props.start?.branches?.find((item) => item.name === name)?.disabled
   const places = () => props.start?.worktrees ?? []
   const place = () => {
     const value = props.start?.value ?? "main"
     return value === "create" || places().includes(value) ? value : "main"
   }
-  return { branches, places, place }
+  return { branches, disabled, places, place }
 }
 
 /** A new session's branch. The chip shows only while the whole row fits with it (FRAME 8.4). */
@@ -533,14 +536,9 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
             onChange={(name) => name !== props.branch && props.start?.onBranch?.(name)}
           >
             <VxsMenuHeading>{language.t("vxs.composer.branch.heading")}</VxsMenuHeading>
-            {/* Keyed by the name: the branches come after the menu opened, and rows drawn anew would drop the focus. */}
-            <For each={rows.branches().map((item) => item.name)}>
+            <For each={rows.branches()}>
               {(name) => (
-                <ChipMenuRadioItem
-                  value={name}
-                  disabled={rows.branches().some((item) => item.name === name && item.disabled)}
-                  data-row="mono"
-                >
+                <ChipMenuRadioItem value={name} disabled={rows.disabled(name)} data-row="mono">
                   {name}
                 </ChipMenuRadioItem>
               )}
@@ -619,14 +617,14 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
           {language.t("vxs.composer.branch.heading")}
         </div>
         <For each={rows.branches()}>
-          {(item) => (
+          {(name) => (
             <Row
-              key={`branch:${item.name}`}
+              key={`branch:${name}`}
               mono
-              checked={item.name === props.branch}
-              disabled={item.disabled}
-              label={item.name}
-              pick={() => item.name !== props.branch && props.start.onBranch?.(item.name)}
+              checked={name === props.branch}
+              disabled={rows.disabled(name)}
+              label={name}
+              pick={() => name !== props.branch && props.start.onBranch?.(name)}
             />
           )}
         </For>

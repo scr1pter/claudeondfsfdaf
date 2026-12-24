@@ -749,6 +749,11 @@ html[data-shell="signature"] [data-vxs-rail-tile][aria-current="page"]:hover {
   box-shadow: var(--vxs-row-selected-shadow);
 }
 
+/* An update that waits: the colour of the open sidebar's Update. */
+html[data-shell="signature"] [data-vxs-rail-button][data-rail="update"] {
+  color: var(--vxs-accent-text);
+}
+
 html[data-shell="signature"] [data-vxs-rail-button][data-rail="settings"] {
   margin: 2px 0 8px;
 }
@@ -844,11 +849,27 @@ html[data-shell="signature"] [data-vxs-part="rail-fill"] {
 html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
   position: fixed;
   top: 8px;
-  left: 78px;
+  left: calc(78px / var(--vxs-lights-zoom, 1));
   z-index: 50;
   display: flex;
   align-items: center;
   app-region: no-drag;
+}
+
+/* An update waits behind Show sidebar. */
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] [data-update] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-part="hidden-chrome"] [data-update]::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-accent-text);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -254,10 +254,16 @@ async function connectJobs(page: Page, options: CodiumOptions) {
   })
 }
 
-const FIXED = [
-  "Fixed: evidence older than the head commit now reads “Evidence may be stale”. Ready for your review: 6 files, +318 −32.",
-  "Vectorscope re-checked · no open findings",
-]
+/** Exactly as tall as what the board draws here. The heading of a table is the one part with an odd height. */
+const ANSWER = [
+  "Findings now carry an evidence state: checked, missing or stale.",
+  [
+    "- Evidence older than the head commit now reads “Evidence may be stale”.",
+    "- Vectorscope re-checked · no open findings",
+  ].join("\n"),
+  ["| Files | Lines |", "| - | - |"].join("\n"),
+].join("\n\n")
+const LEFT_OUT = ["prt_a_read", "prt_a_shell", "prt_a_text2"]
 
 /** The Warn session, and with `refused` one more prompt whose turn Codium did not run. */
 function chat(options: CodiumOptions): Scenario {
@@ -274,12 +280,12 @@ function chat(options: CodiumOptions): Scenario {
         const last = page.items.at(-1)
         if (id !== WARN_ID || !last) return page
         const asked = page.items[0]!
-        // The answer before it, as long as the board's, so that the refused turn stands where the board draws it.
+        // The answer before it, so that the refused turn stands where the board draws it.
         const answered = {
           ...last,
           parts: last.parts
-            .filter((part) => part.id !== "prt_a_shell" && part.id !== "prt_a_text2")
-            .map((part) => (part.id === "prt_a_text3" ? { ...part, text: [part.text, ...FIXED].join("\n\n") } : part)),
+            .filter((part) => !LEFT_OUT.includes(String(part.id)))
+            .map((part) => (part.id === "prt_a_text3" ? { ...part, text: ANSWER } : part)),
         }
         return {
           ...page,

@@ -195,6 +195,7 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
           }}
           onKeyDown={(event) => {
             event.stopPropagation()
+            if (event.isComposing) return
             if (event.key === "Enter") rename(event.currentTarget.value)
             if (event.key === "Escape") setRenaming(false)
             if (event.key === "Enter" || event.key === "Escape") tab?.focus()

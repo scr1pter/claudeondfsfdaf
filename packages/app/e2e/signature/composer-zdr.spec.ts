@@ -3,7 +3,7 @@
 // the box says why, and the model chip's tooltip says zero data retention holds here. The engine's answer is faked.
 // Run: bunx playwright test e2e/signature/composer-zdr.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
+import type { EgressEvent, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { CHIP, STICKY } from "../../src/components/settings-v2/zdr-model"
 import scenario from "../tools/signature-scenarios/header"
 import { installScenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
@@ -177,8 +177,6 @@ test("the card says why, offers three Ready models at most, and the one chosen i
     "Use A model on this computer with a name too long for a narrow card",
     "Settings",
   ])
-  // No new control: the old look's chip is not in the new one.
-  await expect(page.locator('[data-action="prompt-zdr-chip"]')).toHaveCount(0)
 
   const row = await page.locator('[data-component="vxs-chip-row"]').boundingBox()
   const box = await card.boundingBox()
@@ -320,6 +318,22 @@ for (const item of [
     await expect(tooltip.locator('[data-slot="zdr"]')).toHaveText(item.line ? [item.line] : [])
   })
 
+test("flag off: the network log gives the keyboard back to the badge", async ({ page }) => {
+  await open(page, { signature: false, status: held })
+  await page.route(/\/local\/egress(?:\?|$)/, (route) =>
+    route.fulfill({ headers: { "access-control-allow-origin": "*" }, json: [] }),
+  )
+  const badge = page.locator('[data-action="prompt-zdr-chip"]')
+  await badge.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "What Vector sent" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log.getByText("Nothing yet.")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(log).toHaveCount(0)
+  await expect(badge).toBeFocused()
+})
+
 test("flag off: the old chip and refusal text stay, and nothing of the new card shows", async ({ page }) => {
   await open(page, { signature: false, status: many })
   const banner = page.locator('[data-component="zdr-banner"]')
@@ -329,4 +343,124 @@ test("flag off: the old chip and refusal text stay, and nothing of the new card 
   await expect(banner.locator('[data-component="button-v2"]')).toHaveCount(4)
   await expect(page.locator('[data-vxs-composer="zdr"]')).toHaveCount(0)
   await expect(page.locator('[data-action="prompt-zdr-chip"]')).toHaveAccessibleName(CHIP.title)
+})
+
+const request = (id: string, host: string, decision: EgressEvent["decision"]): EgressEvent => ({
+  id,
+  time: Date.parse("2026-11-20T14:12:08Z"),
+  source: "local-inference",
+  purpose: "inference",
+  class: "listed",
+  origin: `https://${host}`,
+  method: "POST",
+  decision,
+  rule: "listed",
+  reason: decision === "allow" ? "It has an agreement." : "It has no agreement.",
+  settings: ["zdr"],
+  carried: { personal: 0, documents: 0, repository: 0 },
+})
+
+// What the engine keeps: three requests of this session, and one more of another.
+async function requests(page: Page, sessionID: string) {
+  const asked: { session: string | null; kept: string | null; setting: string | null }[] = []
+  const own = [
+    request("req_1", "one.example.com", "allow"),
+    request("req_2", "two.example.com", "allow"),
+    request("req_3", "refused.example.com", "block"),
+  ].map((item) => ({ ...item, session_id: sessionID }))
+  await page.route(/\/local\/egress(?:\?|$)/, (route) => {
+    const query = new URL(route.request().url()).searchParams
+    asked.push({ session: query.get("session"), kept: query.get("kept"), setting: query.get("setting") })
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify(
+        query.get("session") === sessionID ? own : [...own, request("req_4", "elsewhere.example.com", "allow")],
+      ),
+    })
+  })
+  return asked
+}
+
+for (const start of ["on now", "since this session started"] as const)
+  test(`the chip says what this session sent and opens the network log with it (${start})`, async ({ page }) => {
+    const sessionID = scenario().sessionID
+    await open(page, {
+      signature: true,
+      status: { ...held, enabled: start === "on now" },
+      sticky: start !== "on now",
+    })
+    const asked = await requests(page, sessionID)
+    const chip = page.locator('[data-action="prompt-zdr-chip"]')
+    await expect(chip).toHaveAccessibleName((start === "on now" ? CHIP : STICKY).title)
+    expect(asked).toEqual([])
+    await chip.click()
+    const menu = page.getByRole("menu", { name: "Zero data retention" })
+    await expect(menu).toContainText(
+      "Network log for this session, its subagents and helpers: 2 requests sent, 1 not sent.",
+    )
+    expect(asked[0]).toEqual({ session: sessionID, kept: "true", setting: "zdr" })
+    await expect(menu.getByRole("menuitem")).toHaveText(["What Vector sent", "Settings"])
+    await menu.getByRole("menuitem", { name: "What Vector sent" }).click()
+    const log = page.getByRole("dialog", { name: "What Vector sent" })
+    await expect(log.getByRole("button", { name: "This session" })).toHaveAttribute("aria-pressed", "true")
+    await expect(log).toContainText("refused.example.com")
+    await expect(log).not.toContainText("elsewhere.example.com")
+    await log.getByRole("button", { name: "All sessions" }).click()
+    await expect(log).toContainText("elsewhere.example.com")
+    // Every button keeps to the one row; the choice has 2 px of its own around it, a second row is over 30 px lower.
+    const top = async (name: string) => (await log.getByRole("button", { name, exact: true }).boundingBox())!.y
+    expect(Math.abs((await top("Clear")) - (await top("This session")))).toBeLessThan(10)
+    await page.keyboard.press("Escape")
+    await expect(log).toHaveCount(0)
+    await expect(chip).toBeFocused()
+    await chip.click()
+    await menu.getByRole("menuitem", { name: "Settings" }).click()
+    await expect(zdrPage(page)).toBeVisible()
+  })
+
+test("no chip while zero data retention holds nothing here", async ({ page }) => {
+  const read = page.waitForResponse(/\/zdr(?:\?|$)/)
+  await open(page, { signature: true, status: { ...held, enabled: false } })
+  await (await read).finished()
+  await expect(page.locator('[data-action="prompt-model"]')).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(page.locator('[data-action="prompt-zdr-chip"]')).toHaveCount(0)
+})
+
+test("an engine that keeps no network log for it offers Settings alone", async ({ page }) => {
+  await open(page, { signature: true, status: { ...held, log: undefined } as unknown as ZdrStatus })
+  const asked = await requests(page, scenario().sessionID)
+  await page.locator('[data-action="prompt-zdr-chip"]').click()
+  const menu = page.getByRole("menu", { name: "Zero data retention" })
+  await expect(menu.getByRole("menuitem")).toHaveText(["Settings"])
+  await expect(menu).not.toContainText("Network log")
+  expect(asked).toEqual([])
+})
+
+test("the log and the counts are never those of the session before", async ({ page }) => {
+  const setup = scenario()
+  const own = setup.mock.sessions.find((row) => row.id === setup.sessionID)!
+  const other = setup.mock.sessions.find(
+    (row) => row.directory === own.directory && row.id !== own.id && !row.parentID,
+  )!
+  await open(page, { signature: true, status: held })
+  const asked = await requests(page, setup.sessionID)
+  const chip = page.locator('[data-action="prompt-zdr-chip"]')
+  await page.getByText("Show 11 more").click()
+  await page.getByText(String(other.title), { exact: true }).first().click()
+  await expect(page).toHaveURL(new RegExp(`/session/${other.id}$`))
+  await chip.click()
+  const menu = page.getByRole("menu", { name: "Zero data retention" })
+  await expect(menu).toContainText("3 requests sent, 1 not sent")
+  await menu.getByRole("menuitem", { name: "What Vector sent" }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log).toContainText("Clear")
+  await page.evaluate(() => history.back())
+  await expect(page).toHaveURL(new RegExp(`/session/${own.id}$`))
+  await expect(log).toHaveCount(0)
+  await chip.click()
+  await expect(menu).toContainText("2 requests sent, 1 not sent")
+  expect(asked.at(-1)?.session).toBe(own.id)
 })

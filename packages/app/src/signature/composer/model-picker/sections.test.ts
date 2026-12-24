@@ -316,6 +316,13 @@ describe("the keyboard", () => {
     expect(press("Enter", "vector-plan:plain-one")).toEqual({ select: "vector-plan:plain-one" })
     expect(press("ArrowDown", "section:codium")).toEqual({ move: "vector-plan:vector/codium-auto" })
   })
+
+  test("the keys of a word an input method is still writing are not the list's", () => {
+    const navigation = entryNavigation(entriesOf(), [])
+    const press = (key: string) =>
+      pickerKeyAction(new KeyboardEvent("keydown", { key, isComposing: true }), navigation, "section:codium")
+    expect(["ArrowDown", "ArrowUp", "Enter"].map(press)).toEqual([undefined, undefined, undefined])
+  })
 })
 
 test("a context size is written with a small k", () => {

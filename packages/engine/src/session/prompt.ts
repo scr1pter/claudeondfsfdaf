@@ -3630,10 +3630,7 @@ const layer = Layer.effect(
               first: !msgs.some((message) => message.info.role === "assistant" && message.info.agent !== "quick"),
             })
         if (outwardRoot)
-          msgs = msgs.map((message) => ({
-            ...message,
-            parts: message.parts.filter((part) => !SessionMemory.recall(part)),
-          }))
+          msgs = msgs.map(SessionMemory.withoutRecall)
         msgs = yield* withheldRecall(sessionID, msgs, { personal, audience, holdback })
         // The screened notes carry no recall mark (they are never saved), so the network log counts them here.
         const screened: string[] = []
@@ -4709,13 +4706,14 @@ const layer = Layer.effect(
         messageID: first.info.id,
         sessionID: input.session.id,
         type: "text",
-        text: result?.shared ?? "",
+        text: "",
         synthetic: true,
         metadata: {
           [SessionMemory.RECALL]: {
             ids: [...habits.ids, ...(result?.ids ?? [])],
             tokens: habits.tokens + (result?.tokens ?? 0),
             personal: [...(habits.personal ?? []), ...(result?.personal ?? [])],
+            ...SessionMemory.kinds(result?.shared),
             ...(result?.newest ? { newest: true } : {}),
             ...(result?.cards.length ? { cards: [...result.cards], why: result.why } : {}),
             brief: true,
@@ -4871,19 +4869,21 @@ const layer = Layer.effect(
         input.screenedRequest.recall = { id: PartID.ascending(), ids: result.ids, newest: result.newest }
         return input.msgs
       }
-      // Only the repository's lines are saved with the message; personal ones are filled in for each request below.
+      // Only ids and kinds are saved with the message, so that what is forgotten does not stay in the session; each
+      // request fills in what the entries say below.
       const part = yield* sessions.updatePart({
         id: PartID.ascending(),
         messageID: message.info.id,
         sessionID: input.sessionID,
         type: "text",
-        text: result.shared ?? "",
+        text: "",
         synthetic: true,
         metadata: {
           [SessionMemory.RECALL]: {
             ids: [...result.ids],
             tokens: result.tokens,
             personal: [...(result.personal ?? [])],
+            ...SessionMemory.kinds(result.shared),
             ...(result.newest ? { newest: true } : {}),
             // Card text is never saved: each request renders the cards from their ids.
             ...(result.cards.length ? { cards: [...result.cards], why: result.why } : {}),
@@ -4908,13 +4908,13 @@ const layer = Layer.effect(
         .map((entry) => entry.id)
     })
 
-    // Personal memory and document knowledge are never saved in the transcript, whether recalled or returned by the
-    // memory tool, so a session that is shared, exported or opened by an invited guest later does not carry them, and
+    // Recalled memory is never saved in the transcript, nor is personal memory or document knowledge the memory tool
+    // returned, so a session that is shared, exported or opened by an invited guest later does not carry them, and
     // forgetting an entry or a document takes it out of later requests too, old sessions included. Each request fills
     // them in from the brain where allowed: personal memory and private documents only while personal memory is allowed
-    // for the request, the repository's own docs always. What a recall part has saved is never sent as it was: its lines
-    // are read again by id, so an edited entry says what it says now. Lines are the same from step to step (cards keep
-    // the bytes the session was first shown), so the provider's cache still holds.
+    // for the request, the repository's own memory and docs always. What an old session's recall part has saved is not
+    // sent: its lines are read again by id, so an edited entry says what it says now. Lines are the same from step to
+    // step (cards keep the bytes the session was first shown), so the provider's cache still holds.
     const withheldRecall = Effect.fn("SessionPrompt.withheldRecall")(function* (
       sessionID: SessionID,
       msgs: SessionV1.WithParts[],

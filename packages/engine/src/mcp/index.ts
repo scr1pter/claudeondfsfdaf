@@ -1280,9 +1280,9 @@ const layer = Layer.effect(
             reads: set === s && s.mine.has(name) && item.annotations?.readOnlyHint === true,
           })),
         )
-      // Tools of two servers can come to one key. tools() offers the last of them, so only that one counts here.
-      const offered = new Map(listed.map((item) => [item.key, item.reads]))
-      return new Set(listed.flatMap((item) => (offered.get(item.key) ? [item.key] : [])))
+      // Two servers' tools can share a name (`my` + `db_read`, `my_db` + `read`), and the call reaches only one of them.
+      const others = new Set(listed.flatMap((item) => (item.reads ? [] : [item.key])))
+      return new Set(listed.flatMap((item) => (others.has(item.key) ? [] : [item.key])))
     })
 
     function collectFromConnected<T extends { name: string }>(

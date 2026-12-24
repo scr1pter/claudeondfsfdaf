@@ -2244,6 +2244,8 @@ async function runExternalWorkspacePass(input: {
     const output = pendingOutput.splice(0)
     const chat = pendingChat
     pendingChat = undefined
+    // The last words of an agent that was stopped and discarded do not set its record to work again.
+    if (getParallelWorkspace(input.id)?.mergeState !== "none") return
     const updated = updateRecord(input.id, (current) => ({
       ...current,
       status: "running commands",
@@ -3032,6 +3034,8 @@ async function admitParallelWorkspace(
   dependencies?: { runExternalCodingAgent?: (input: RunExternalAgentInput) => Promise<ExternalAgentRunResult> },
 ) {
   const existingRun = activeRuns.get(id)
+  if (existingRun?.controller.signal.aborted && !queuedRuns.has(id))
+    throw new Error("This agent is still stopping, so it was not started again. Try again in a moment.")
   if (existingRun || queuedRuns.has(id)) return readRecords().find((record) => record.id === id)
   const current = readRecords().find((record) => record.id === id)
   if (!current) throw new Error("Parallel workspace was not found.")
@@ -3222,6 +3226,9 @@ export async function stopParallelWorkspace(id: string, reason?: string) {
     if (current.mergeState !== "none" || !(await interruptWorkingSessions(current))) return current
     return refreshParallelWorkspace(id)
   }
+  // Merged or discarded while the engine was asked to stop: that is what its record goes on saying.
+  const settled = readRecords().find((record) => record.id === id)
+  if (settled && settled.mergeState !== "none") return settled
   const stoppedAt = now()
   const updated = updateRecord(id, (record) => ({
     ...record,
@@ -3374,17 +3381,25 @@ async function cleanupIsolation(record: ParallelWorkspaceRecord) {
   // own repository. Neither is ever safe to remove on one agent finishing.
   // The last open member takes the folder along.
   if (inRepositoryItself(record) || sharing(record).length) return
-  if (record.isolation === "git-worktree") {
+  const inGit = record.isolation === "git-worktree"
+  if (inGit)
     await runGit(["worktree", "remove", "--force", record.isolatedPath], record.sourcePath, {
       allowFailure: true,
     }).catch(() => undefined)
-    if (record.gitBranch) {
-      await runGit(["branch", "-D", record.gitBranch], record.sourcePath, { allowFailure: true }).catch(() => undefined)
-      for (const ref of [publishedRef(record.gitBranch), publishedBaseRef(record.gitBranch)])
-        await runGit(["update-ref", "-d", ref], record.sourcePath, { allowFailure: true }).catch(() => undefined)
-    }
-  }
-  await rm(dirname(record.isolatedPath), { recursive: true, force: true }).catch(() => undefined)
+  // Windows does not delete a file that a program is only just letting go of.
+  await rm(dirname(record.isolatedPath), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
+    () => undefined,
+  )
+  if (await lstat(record.isolatedPath).catch(() => undefined))
+    logTo(record.id)(
+      `Vector could not delete all of this workspace's folder. What is left is in ${record.isolatedPath}.`,
+    )
+  if (!inGit || !record.gitBranch) return
+  // Git keeps a branch as long as it knows a worktree of it, also one whose folder is gone.
+  await runGit(["worktree", "prune"], record.sourcePath, { allowFailure: true }).catch(() => undefined)
+  await runGit(["branch", "-D", record.gitBranch], record.sourcePath, { allowFailure: true }).catch(() => undefined)
+  for (const ref of [publishedRef(record.gitBranch), publishedBaseRef(record.gitBranch)])
+    await runGit(["update-ref", "-d", ref], record.sourcePath, { allowFailure: true }).catch(() => undefined)
 }
 
 // Merges into the same folder run one at a time. Each checks the folder for conflicts before it writes, so two merges
@@ -3392,11 +3407,18 @@ async function cleanupIsolation(record: ParallelWorkspaceRecord) {
 // silently replace the earlier one's change to a file they share.
 const mergeQueues = new Map<string, Promise<void>>()
 
-function serializeMerge(sourcePath: string, merge: () => Promise<void>) {
-  const queued = (mergeQueues.get(sourcePath) ?? Promise.resolve()).catch(() => undefined).then(merge)
-  mergeQueues.set(sourcePath, queued)
+async function serializeMerge(sourcePath: string, merge: () => Promise<void>) {
+  // One folder has one queue, whatever link or spelling leads to it, and a folder inside it waits for it too.
+  const real = await realpath(sourcePath).catch(() => resolve(sourcePath))
+  const folder = process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real
+  const inside = (outer: string, inner: string) => inner.startsWith(outer.endsWith(sep) ? outer : outer + sep)
+  const before = [...mergeQueues]
+    .filter(([other]) => other === folder || inside(other, folder) || inside(folder, other))
+    .map(([, queue]) => queue)
+  const queued = Promise.allSettled(before).then(merge)
+  mergeQueues.set(folder, queued)
   return queued.finally(() => {
-    if (mergeQueues.get(sourcePath) === queued) mergeQueues.delete(sourcePath)
+    if (mergeQueues.get(folder) === queued) mergeQueues.delete(folder)
   })
 }
 
@@ -3993,12 +4015,9 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     return { note: "", cleared: true }
   // With what each file is now, also once the record says merged.
   const look = () => leftBehind({ ...record, mergeState: "none" }).catch(() => undefined)
+  const unread = `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`
   const found = await look()
-  if (!found)
-    return {
-      note: `Vector could not look for files that git ignores, so the agent's folder was not deleted: ${record.isolatedPath}.`,
-      cleared: false,
-    }
+  if (!found) return { note: unread, cleared: false }
   const kept: string[] = []
   const lost = [...found.folders]
   const room = { left: LEFT_BEHIND_BYTES }
@@ -4012,8 +4031,11 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     if (copied) room.left -= size
     ;(copied ? kept : lost).push(file)
   }
-  // Copying can take seconds. What was made or edited there meanwhile is in no copy, so the folder stays.
-  const late = !lost.length && (await look())?.seen !== found.seen
+  // Copying can take seconds. What was made or edited there meanwhile is in no copy, so the folder stays. A file that
+  // went away needs none.
+  const before = new Set(found.seen.split("\n"))
+  const again = lost.length ? found : await look()
+  const late = again?.seen.split("\n").some((line) => line && !before.has(line))
   const removal =
     record.swarmRole === "coordinator"
       ? "Delete that folder yourself when you no longer need them"
@@ -4025,13 +4047,14 @@ async function keepLeftBehind(record: ParallelWorkspaceRecord, checkpointPath: s
     lost.length
       ? `Not merged and too large to copy: ${names(lost)}. They are still in the agent's folder, ${record.isolatedPath}. ${removal}.`
       : "",
+    again ? "" : unread,
     late
-      ? `Files were made or edited in the agent's folder during the merge, so it was not deleted: ${record.isolatedPath}. ${removal}.`
+      ? `Something changed during the merge, so the agent's folder was not deleted: ${record.isolatedPath}. ${removal}.`
       : "",
   ]
     .filter(Boolean)
     .join(" ")
-  return { note, cleared: !lost.length && !late }
+  return { note, cleared: !lost.length && Boolean(again) && !late }
 }
 
 async function builtFiles(root: string, folder = root): Promise<string[]> {
@@ -4563,8 +4586,14 @@ async function mergeSelectedCopyChanges(
     await copyEntry(from, to)
     nextBaseline[file] = await entryHash(from)
   }
+  // In one write: a merge that still counts as unfinished would be undone by the next step, while these files already
+  // count as merged and would never be offered again.
   for (const member of [record, ...sharing(record)])
-    updateRecord(member.id, (current) => ({ ...current, baselineHashes: nextBaseline }))
+    updateRecord(member.id, (current) => ({
+      ...current,
+      baselineHashes: nextBaseline,
+      ...(member.id === record.id ? { mergeStartedAt: undefined, mergeCheckpointPath: undefined } : {}),
+    }))
 }
 
 export function mergeParallelWorkspaceSelection(...args: Parameters<typeof mergeWorkSelection>) {
@@ -4756,6 +4785,9 @@ async function removeRecord(id: string, shown?: { question: string }) {
   if (activeRuns.has(id) || queuedRuns.has(id)) {
     throw new Error("Stop this workspace before removing it from the list.")
   }
+  // It can be at work in its own chat, which only the engine knows. With its folder gone nothing works there.
+  if (record.mergeState === "none" && (await lstat(record.isolatedPath).catch(() => undefined)))
+    await requireIdle(record)
   const question = await askBeforeRemoving(record)
   const asked = askedRemovals.get(id)
   askedRemovals.delete(id)

@@ -6,7 +6,6 @@ import { Location } from "@vectordevai/core/location"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { AgentPlugin } from "@vectordevai/core/plugin/agent"
 import { heldReason } from "@vectordevai/core/review/holdback"
-import { CREDENTIAL_FILES, ENV_FILES, SECRET_FILES } from "@vectordevai/core/review/permission"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
@@ -142,14 +141,39 @@ describe("AgentV2", () => {
           Location.Service.of(location({ directory: AbsolutePath.make("/project") })),
         ),
       )
-      const held = [...ENV_FILES, ...SECRET_FILES, ...CREDENTIAL_FILES]
-        .map((pattern) => pattern.replaceAll("*", "a"))
-        .flatMap((file) => [file, file.toUpperCase()])
-        .concat(".env", "config/server.pem", "deploy/tls.key", "/home/you/.ssh/config", "/home/you/.aws/credentials")
+      const held = [
+        ".env",
+        "config/prod.env.local",
+        "config/server.pem",
+        "deploy/tls.key",
+        "signing.p12",
+        "certs/app.pfx",
+        "putty.ppk",
+        "android/release.jks",
+        "debug.keystore",
+        "deploy/.netrc",
+        ".pypirc",
+        ".pgpass",
+        "web/.htpasswd",
+        "credentials",
+        "gcloud/credentials",
+        "keys/id_rsa",
+        "id_dsa",
+        "id_ecdsa",
+        "id_ecdsa_sk",
+        "keys/id_ed25519",
+        "id_ed25519_sk",
+        "/home/you/.ssh/config",
+        "/home/you/.aws/credentials",
+        "/home/you/.docker/config.json",
+        "deploy/.kube/config",
+      ].flatMap((file) => [file, file.toUpperCase()])
       expect(held.filter((file) => !heldReason(file))).toEqual([])
-      // The first engine asks for these too, which hold a registry's and a cluster's logins.
-      held.push(".docker/config.json", "/srv/you/.docker/config.json", ".kube/config", "/srv/you/.kube/config")
       const plain = ["src/key.ts", "docs/env.md", ".env.example", "keys/README.md", "src/credentials.ts", ".gitignore"]
+      // A repository's own settings: a review leaves them out, and an agent reads them without a question.
+      const settings = [".npmrc", "packages/app/.npmrc", ".envrc", "deploy/.envrc", ".git/config", "vendor/x/.git/HEAD"]
+      expect(settings.filter((file) => !heldReason(file))).toEqual([])
+      const open = [...plain, ...settings, "keys/id_ed25519.pub"]
       const effects = (id: string, files: string[]) =>
         agent
           .get(AgentV2.ID.make(id))
@@ -160,7 +184,7 @@ describe("AgentV2", () => {
           )
       for (const id of ["build", "plan", "general", "explore", "research"]) {
         expect(yield* effects(id, held)).toEqual(held.map((file) => `${id} ${file} ask`))
-        expect(yield* effects(id, plain)).toEqual(plain.map((file) => `${id} ${file} allow`))
+        expect(yield* effects(id, open)).toEqual(open.map((file) => `${id} ${file} allow`))
       }
 
       // The user's own rule answers for these files as it does for `.env`.

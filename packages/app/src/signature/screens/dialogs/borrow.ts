@@ -3,8 +3,12 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { createEffect, onCleanup } from "solid-js"
 import { useCommand } from "@/context/command"
+import { openSignatureOverlays } from "../../frame/overlays"
 
 const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
+
+/** The open overlays, without release notes: those wait, undrawn, until nothing else is open. */
+export const drawnOverlays = () => openSignatureOverlays().filter((item) => item.id !== "release-notes")
 
 /**
  * The focus goes back to what had it. A menu that opened the surface closes while the surface is already up, and its

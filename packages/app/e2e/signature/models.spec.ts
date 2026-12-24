@@ -688,6 +688,16 @@ test("flag on: Escape closes the picker first, and the shortcut opens it", async
   await expect(searchOf(picker)).toBeFocused()
 })
 
+test("flag on: an Escape that drops a word an input method is still writing leaves the picker open", async ({
+  page,
+}) => {
+  await open(page)
+  const picker = await openPicker(page)
+  await searchOf(picker).dispatchEvent("keydown", { key: "Escape", isComposing: true })
+  await page.keyboard.type("codium")
+  await expect(searchOf(picker)).toHaveValue("codium")
+})
+
 test("flag on: in Settings, Escape closes the picker and leaves Settings open", async ({ page }) => {
   const app = await setup(page, {
     capabilities: { vectorscopeSettings: true, subagentLimits: true, workDelegation: true },
@@ -903,8 +913,13 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
     steps.add(drawn.step)
     expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: [] })
   }
-  // The sweep went all the way from whole chips to the glyph alone.
-  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 5])
+  // From whole chips to Speed's dot: in a smaller window the sidebar gives way, and the row keeps its 356 px.
+  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 4])
+  // The glyph alone comes with a pane beside the chat.
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(row).toHaveAttribute("data-step", "5")
+  await expect(label).toHaveCount(0)
 })
 
 // Opening the picker reads the providers again, and that builds the agents' list anew. The agent in use must not count

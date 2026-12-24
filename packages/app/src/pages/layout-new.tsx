@@ -123,9 +123,7 @@ import {
   serverName,
 } from "@/context/server"
 import { decode64 } from "@/utils/base64"
-import { useTabs } from "@/context/tabs"
-import { carryPrompt } from "@/context/prompt"
-import { promoteDraftChoice } from "@/context/local"
+import { useTabs, type DraftTab } from "@/context/tabs"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
 import { SpotlightTour } from "@/features/onboarding/spotlight-tour"
@@ -1122,10 +1120,9 @@ export default function NewLayout(props: ParentProps) {
 
   // An agent's copy and its session are on this computer, whichever server is open.
   const agentEngine = createMemo(() => {
-    const local = signature()
-      ? (server.list.find(ServerConnection.builtin) ??
-        (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item))))
-      : undefined
+    const local =
+      server.list.find(ServerConnection.builtin) ??
+      (ServerConnection.local(server.current) ? undefined : server.list.find((item) => ServerConnection.local(item)))
     if (!local) return { sync: serverSync(), sdk: serverSDK(), key: server.key, connection: server.current }
     const context = global.ensureServerCtx(local)
     return { sync: context.sync, sdk: context.sdk, key: ServerConnection.key(local), connection: local }
@@ -1430,35 +1427,49 @@ export default function NewLayout(props: ParentProps) {
 
   /** The address is about to change because a launch made its draft a session: the launcher stays, to say if it fails. */
   let launchedDraft = false
+  // The drafts a session was made of: Editor pressed again, or a launch, gets the same one, also until its page is drawn.
+  const materializing = new Map<string, Promise<{ sourcePath: string; parentSessionId?: string }>>()
   const ensureTaskWorkspaceParent = (scope: { sourcePath: string; parentSessionId?: string }) => {
     const target = taskServer()
-    const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === activeDraftID())
-    return materializeParallelWorkspaceParent({
+    const draftID = activeDraftID()
+    const draft = tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
+    const under = draft && materializing.get(draft.draftID)
+    if (under) return under
+    const made = materializeParallelWorkspaceParent({
       scope,
-      draftID: activeDraftID(),
+      draftID: draft?.draftID,
       createSession: async (sourcePath) => {
-        const session = await target?.sdk
-          .createClient({ directory: sourcePath, throwOnError: true })
-          .session.create()
-          .then((result) => result.data ?? undefined)
-        if (!target || !session) throw new Error("Vector could not create the parent task for this agent workspace.")
-        // The draft was not sent. Its copy is deleted once it is this session.
-        if (draft?.type === "draft") {
-          const { movePastes } = await import("@/components/prompt-input/submit")
-          const carried = await carryPrompt(tabs, draft, session, target.sdk.scope)
-          movePastes(carried.from, carried.to)
-          promoteDraftChoice(draft.draftID, session.directory, session.id)
-        }
+        const { draftSession } = await import("@/components/prompt-input/carry-draft")
+        const session =
+          target &&
+          draft &&
+          (await draftSession({
+            tabs,
+            draft,
+            scope: target.sdk.scope,
+            create: () =>
+              target.sdk
+                .createClient({ directory: sourcePath, throwOnError: true })
+                .session.create()
+                .then((result) => result.data ?? undefined),
+          }))
+        if (!session) throw new Error("Vector could not create the parent task for this agent workspace.")
         return session
       },
       rememberSession: (session) => target?.sync.session.remember(session),
       promoteDraft: (draftID, sessionID) => {
-        const draft = tabs.draft(draftID)
+        if (!draft) return
         tabs.promoteDraft(draftID, { server: draft.server, sessionId: sessionID })
         // Over a place nothing navigates: the place now covers the session that the draft became.
         if (onPlace()) setFullscreenReturnPath(sessionHref(draft.server, sessionID))
         else launchedDraft = signature()
       },
+    })
+    if (!draft) return made
+    materializing.set(draft.draftID, made)
+    return made.catch((error: unknown) => {
+      materializing.delete(draft.draftID)
+      throw error
     })
   }
 
@@ -1479,7 +1490,8 @@ export default function NewLayout(props: ParentProps) {
   const heldFilesPlace = createMemo(
     () => {
       const agent = parallelWorkspaceIDFromRoute() ?? coveredWorkspace()?.id
-      const target = agent ? agentEngine() : taskServer()
+      const selected = { sdk: serverSDK(), sync: serverSync() }
+      const target = agent ? agentEngine() : taskOpen() ? taskServer() : selected
       if (!target) return
       const folder = () => {
         if (target.sdk === serverSDK()) return activeProjectPath()
@@ -1593,7 +1605,7 @@ export default function NewLayout(props: ParentProps) {
     if (!surfaces.vectorscope.open()) setReviewEvidenceAsked(false)
   })
   const [reviewModelEvidence] = createResource(
-    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? reviewFolder() : undefined),
+    () => (surfaces.vectorscope.open() && reviewEvidenceAsked() ? reviewFolder() || undefined : undefined),
     async (directory) => {
       const file = await Promise.resolve()
         .then(() =>
@@ -3126,9 +3138,9 @@ export default function NewLayout(props: ParentProps) {
     showToast({ variant: "error", title: "The agent did not start as asked", description: parallelError() })
     setParallelError("")
   }
-  /** Never for another server's session. */
+  /** Never for another server's session. Without the desktop app the launch itself says that it needs one. */
   const submitParallelLaunch = async () => {
-    const elsewhere = launchElsewhere()
+    const elsewhere = (parallelApi() ?? swarmApi()) && launchElsewhere()
     if (elsewhere) {
       setParallelError(elsewhere)
       return
@@ -3484,16 +3496,32 @@ export default function NewLayout(props: ParentProps) {
       for (const type of types) window.removeEventListener(type, hear, true)
     })
   })
-  const confirmTwice = (key: string, action: () => void) => {
+  let armedOn: string | undefined
+  /** What a press on this agent's work is about. One that still works changes it all the time, and is only stopped. */
+  const workShown = (record: ParallelWorkspaceRecord) =>
+    `${record.id}\n${isParallelWorkspaceRunning(record) ? "" : (record.diff ?? "")}`
+  // Today's page has no line that keeps such a sentence: its next reload empties the one it has.
+  const newChanges = (text: string) => void showToast({ title: "These changes are new", description: text })
+  const confirmTwice = (
+    key: string,
+    action: () => void,
+    shown?: string,
+    refuse: (text: string) => void = newChanges,
+  ) => {
     if (keyHeld) return
     if (armedAction() === key) {
       if (!armedActionReady) return
       if (armedActionTimer) clearTimeout(armedActionTimer)
       setArmedAction("")
+      if (armedOn !== shown)
+        return refuse(
+          "This agent's work changed after you pressed, so nothing was done. Look at it again, then confirm.",
+        )
       action()
       return
     }
     setArmedAction(key)
+    armedOn = shown
     armedActionReady = false
     clearTimeout(armedActionWait)
     armedActionWait = setTimeout(() => (armedActionReady = true), 400)
@@ -4942,7 +4970,13 @@ export default function NewLayout(props: ParentProps) {
                   type="button"
                   class="h-9 rounded-[9px] border border-[color:var(--vx-line)] px-3 text-[11.5px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                   disabled={!record().changedFilesCount || finishBusy(record().id)}
-                  onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                  onClick={() =>
+                    confirmTwice(
+                      `pr-${record().id}`,
+                      () => void openWorkspacePullRequest(record()),
+                      workShown(record()),
+                    )
+                  }
                 >
                   {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                 </button>
@@ -4951,7 +4985,13 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] px-3 text-[11.5px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                 disabled={stepping(record().id)}
-                onClick={() => confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(
+                    `discard-${record().id}`,
+                    () => void discardParallelWorkspace(record()),
+                    workShown(record()),
+                  )
+                }
               >
                 {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
               </button>
@@ -4960,7 +5000,9 @@ export default function NewLayout(props: ParentProps) {
                 type="button"
                 class="h-9 rounded-[9px] bg-emerald-300 px-4 text-[11.5px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                 disabled={!record().changedFilesCount || finishBusy(record().id)}
-                onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                onClick={() =>
+                  confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()), workShown(record()))
+                }
               >
                 {agentSteps()[record().id] === "merge"
                   ? "Merging…"
@@ -5055,7 +5097,8 @@ export default function NewLayout(props: ParentProps) {
         }),
       merging: (id) => agentSteps()[id] === "merge",
     },
-    confirm: confirmTwice,
+    confirm: (key, run, record) =>
+      record ? confirmTwice(key, run, workShown(record), agentFailed(record.id)) : confirmTwice(key, run),
     armed: (key) => armedAction() === key,
   })
   // What the Pull Requests panel is given, and what Vectorscope reads from the bridge.
@@ -5152,8 +5195,7 @@ export default function NewLayout(props: ParentProps) {
       if (!reviewEvidenceAsked()) queueMicrotask(() => setReviewEvidenceAsked(true))
       return workflowModel(reviewModels(), byokProviders.connected(), { evidence: reviewModelEvidence() })
     },
-    onApplyFix: (fix) => {
-      const directory = reviewFolder()
+    onApplyFix: (fix, directory) => {
       if (!directory) return Promise.reject(new Error("Open a repository before applying a fix."))
       return applyReviewFix(serverSDK().createClient({ directory, throwOnError: true }), directory, fix)
     },
@@ -6672,7 +6714,13 @@ export default function NewLayout(props: ParentProps) {
                         type="button"
                         class="h-9 rounded-[10px] border border-[color:var(--vx-line)] px-3 text-[12px] text-white/58 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-40"
                         disabled={!record().changedFilesCount || finishBusy(record().id)}
-                        onClick={() => confirmTwice(`pr-${record().id}`, () => void openWorkspacePullRequest(record()))}
+                        onClick={() =>
+                          confirmTwice(
+                            `pr-${record().id}`,
+                            () => void openWorkspacePullRequest(record()),
+                            workShown(record()),
+                          )
+                        }
                       >
                         {armedAction() === `pr-${record().id}` ? "Confirm GitHub PR" : "Open PR"}
                       </button>
@@ -6682,7 +6730,11 @@ export default function NewLayout(props: ParentProps) {
                       class="h-9 rounded-[10px] px-3 text-[12px] text-white/48 transition hover:bg-white/[0.05] hover:text-rose-200 disabled:opacity-40"
                       disabled={stepping(record().id)}
                       onClick={() =>
-                        confirmTwice(`discard-${record().id}`, () => void discardParallelWorkspace(record()))
+                        confirmTwice(
+                          `discard-${record().id}`,
+                          () => void discardParallelWorkspace(record()),
+                          workShown(record()),
+                        )
                       }
                     >
                       {armedAction() === `discard-${record().id}` ? "Confirm discard" : "Discard"}
@@ -6692,7 +6744,13 @@ export default function NewLayout(props: ParentProps) {
                       type="button"
                       class="h-9 rounded-[10px] bg-emerald-300 px-4 text-[12px] font-semibold text-[#08110c] transition hover:bg-emerald-200 disabled:opacity-40"
                       disabled={!record().changedFilesCount || finishBusy(record().id)}
-                      onClick={() => confirmTwice(`merge-${record().id}`, () => void mergeParallelWorkspace(record()))}
+                      onClick={() =>
+                        confirmTwice(
+                          `merge-${record().id}`,
+                          () => void mergeParallelWorkspace(record()),
+                          workShown(record()),
+                        )
+                      }
                     >
                       {agentSteps()[record().id] === "merge"
                         ? "Merging…"
@@ -8004,6 +8062,7 @@ export default function NewLayout(props: ParentProps) {
                                         void mergeParallelWorkspace(record(), true, {
                                           message: effectiveCommitMessage().trim(),
                                         }),
+                                      workShown(record()),
                                     )
                                   }
                                 >
@@ -8205,7 +8264,13 @@ export default function NewLayout(props: ParentProps) {
                               class="rounded-[10px] border border-rose-400/30 px-4 py-2 text-sm text-rose-200/85 transition-colors duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:bg-rose-400/[0.1] disabled:opacity-40"
                               classList={{ "bg-rose-400/[0.14]": armedAction() === "discard" }}
                               disabled={stepping(record().id)}
-                              onClick={() => confirmTwice("discard", () => void discardParallelWorkspace(record()))}
+                              onClick={() =>
+                                confirmTwice(
+                                  "discard",
+                                  () => void discardParallelWorkspace(record()),
+                                  workShown(record()),
+                                )
+                              }
                             >
                               {armedAction() === "discard" ? "Discard — sure?" : "Discard"}
                             </button>
@@ -8216,7 +8281,13 @@ export default function NewLayout(props: ParentProps) {
                                 class="vx-pill bg-[color:var(--vx-purple)] px-4 py-2 text-sm font-semibold text-white transition-transform duration-200 ease-[cubic-bezier(0.22,0.7,0.28,1)] hover:brightness-110 active:scale-[0.985]"
                                 classList={{ "!bg-[color:var(--vx-purple-bright)]": armedAction() === "merge" }}
                                 disabled={finishBusy(record().id)}
-                                onClick={() => confirmTwice("merge", () => void mergeParallelWorkspace(record()))}
+                                onClick={() =>
+                                  confirmTwice(
+                                    "merge",
+                                    () => void mergeParallelWorkspace(record()),
+                                    workShown(record()),
+                                  )
+                                }
                               >
                                 {agentSteps()[record().id] === "merge"
                                   ? "Merging…"

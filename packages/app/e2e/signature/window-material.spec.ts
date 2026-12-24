@@ -4,6 +4,7 @@
 // Run: bunx playwright test e2e/signature/window-material.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario, { installScenario } from "../tools/signature-scenarios/base"
+import sidebarScenario from "../tools/signature-scenarios/sidebar"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
@@ -266,6 +267,72 @@ test.describe("where translucency would hurt, the sidebar is solid under a mater
     expect(drawn).toEqual({ edge: "1px", row: "solid" })
   })
 })
+
+// The brightest a dark system's material gets, and a light system's own (specs/1-concept.md 5.1).
+for (const [scheme, wall] of [
+  ["dark", "#6A6670"],
+  ["light", "#F3F3F3"],
+] as const)
+  test(`over the brightest material of a ${scheme} system every word in the sidebar can be read`, async ({ page }) => {
+    const setup = sidebarScenario()
+    await page.setViewportSize({ width: 1360, height: 1000 })
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await seedSignature(page, { storage: setup.storage })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page.locator('[data-vxs-part="live"] [data-slot="count"]')).toBeVisible()
+    await expect(page.locator('[data-vxs-sidebar] [aria-current="page"] [data-slot="del"]')).toBeVisible()
+    await page.addStyleTag({
+      content: `html::before { content: ""; position: fixed; inset: 0; z-index: -1; background: ${wall}; }`,
+    })
+    for (const material of ["vibrancy", "mica"] as const) {
+      await wear(page, material)
+      const words = await page.evaluate(() => {
+        // The colours fade over when the material comes.
+        document.getAnimations().forEach((item) => item.effect?.getTiming().iterations !== Infinity && item.finish())
+        const walker = document.createTreeWalker(document.querySelector("[data-vxs-sidebar]")!, NodeFilter.SHOW_TEXT)
+        const nodes = Array.from({ length: 2_000 }, () => walker.nextNode()).filter(
+          (node) => !!node?.textContent?.trim(),
+        )
+        return nodes.flatMap((node) => {
+          const element = node!.parentElement!
+          const range = document.createRange()
+          range.selectNodeContents(node!)
+          const box = range.getBoundingClientRect()
+          const at = [Math.round(box.left - 2), Math.round(box.top + box.height / 2)] as [number, number]
+          // Only what shows: its own colour stands right there, and just left of it the ground it stands on.
+          if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || box.width < 1) return []
+          if (!element.contains(document.elementFromPoint(box.left + 1, at[1]))) return []
+          return [{ text: node!.textContent!.trim(), colour: getComputedStyle(element).color, at }]
+        })
+      })
+      expect(words.length).toBeGreaterThan(20)
+      const ground = (
+        await seen(
+          page,
+          words.map((word) => word.at),
+        )
+      ).points
+      const poor = words.flatMap((word, index) => {
+        const ratio = contrast(word.colour.match(/[\d.]+/g)!.map(Number), ground[index])
+        return ratio < 4.5 ? [`${word.text} ${ratio.toFixed(2)}`] : []
+      })
+      expect({ material, poor }).toEqual({ material, poor: [] })
+    }
+  })
+
+/** WCAG 2.2: the text's colour, over the ground where it is see-through, against that ground. */
+function contrast(text: number[], ground: number[]) {
+  const luminance = (colour: number[]) =>
+    colour
+      .slice(0, 3)
+      .map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0)
+  const over = [0, 1, 2].map((index) => text[index] * (text[3] ?? 1) + ground[index] * (1 - (text[3] ?? 1)))
+  const [dark, light] = [luminance(over), luminance(ground)].sort((a, b) => a - b)
+  return (light + 0.05) / (dark + 0.05)
+}
 
 // The system's material is light there, and the page stays dark (window-material.css).
 test("on a light system the tint is stronger", async ({ page }) => {

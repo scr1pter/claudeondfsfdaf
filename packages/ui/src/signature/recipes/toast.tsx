@@ -20,9 +20,10 @@ import { Portal } from "solid-js/web"
  * a prop, so the caller translates. Region z-index 60 (SIG 6).
  *
  * One toast shows at a time, as the boards draw it. One that goes by itself comes before one that stays, which steps
- * back for it and returns, but never from under the pointer or the keyboard. A line that only says something is done
- * makes way for the next toast at once, and any other without a button after ten seconds: what waits can be a question,
- * and how long a tool's words stand is the tool's choice.
+ * back for it and returns, but never from under the pointer or the keyboard. One that stays without a button says what
+ * is being done now: it comes before what was there, and steps back only for what comes later. A line that only says
+ * something is done makes way for the next toast at once, and any other without a button that goes by itself after ten
+ * seconds: what waits can be a question, and how long a tool's words stand is the tool's choice.
  */
 
 export type VxsToastAction = {
@@ -47,8 +48,11 @@ export type VxsToastOptions = {
 }
 
 const WITH_BUTTON = 10_000
+/** Time to have read a toast without a button. After it, one that came later does not wait for the rest of its time. */
+const READ = 4_000
 
-type Waiting = { id: number; stays: boolean; brief: boolean; says: boolean }
+/** `doing` stays and has no button: it says what Vector does right now ("Checking…"), so it is on show at once. */
+type Waiting = { id: number; stays: boolean; brief: boolean; doing: boolean; button: boolean }
 
 const RegionContext = createContext<{
   front: () => number | undefined
@@ -68,8 +72,9 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
     region?.add({
       id: props.toastId,
       stays: !!props.persistent,
+      doing: !!props.persistent && !buttons(),
+      button: buttons() > 0,
       brief: variant() !== "card" && !props.persistent && !buttons(),
-      says: !props.persistent && !buttons(),
     }),
   )
   onCleanup(() => region?.remove(props.toastId))
@@ -95,7 +100,16 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
       <Show when={props.icon ?? variant() === "line"}>
         <span data-part="icon" aria-hidden="true">
           {props.icon ?? (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
               <path d="M5.5 12.5l4.2 4.2 8.8-9.4" />
             </svg>
           )}
@@ -128,7 +142,17 @@ function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
       <Show when={close()}>
         {(label) => (
           <Toast.CloseButton data-vxs="toast-close" aria-label={label()}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
               <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
             </svg>
           </Toast.CloseButton>
@@ -165,6 +189,14 @@ export function showVxsToast(options: VxsToastOptions) {
   return id
 }
 
+/** Where the keyboard was before it came to a toast; it goes back there when that toast is taken away. */
+let from: HTMLElement | undefined
+
+/** For a button that hands the keyboard to what it opens. */
+export const forgetToastFocus = () => {
+  from = undefined
+}
+
 export const dismissVxsToast = (id: number) => toaster.dismiss(id)
 
 /** Mount once. Sits at the bottom of the stage; the frame sets --vxs-toast-left to the sidebar width. */
@@ -179,26 +211,55 @@ export function VxsToastRegion(props: {
   onShown?: (shown: boolean) => void
 }) {
   let list: HTMLElement | undefined
-  let from: HTMLElement | undefined
-  // The toast that has the keyboard.
-  let focused: number | undefined
   const waiting: Waiting[] = []
   // The toasts that were there when the one on show came: a done line makes way only for one that came later.
   let known = new Set<number>()
   let settling = false
   let closed = false
+  let since = 0
+  let later: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(later))
   const [front, setFront] = createSignal<number>()
   const [others, setOthers] = createSignal(0)
 
-  const held = () => !!list && (list.matches(":hover") || list.contains(document.activeElement))
+  // A toast that comes up under a pointer that rests there is not held by it: only one the person moves onto is.
+  const pointer = { x: NaN, y: NaN, over: false }
+  const onMove = (event: PointerEvent) => {
+    const on = event.target instanceof Node && !!list?.contains(event.target)
+    // The browser reports a move too when the page changes under a pointer that rests.
+    if (event.clientX === pointer.x && event.clientY === pointer.y)
+      return void (on && !pointer.over && event.stopPropagation())
+    Object.assign(pointer, { x: event.clientX, y: event.clientY, over: on })
+  }
+  window.addEventListener("pointermove", onMove, true)
+  onCleanup(() => window.removeEventListener("pointermove", onMove, true))
+  const held = () => !!list && ((pointer.over && list.matches(":hover")) || list.contains(document.activeElement))
   const pick = () => {
     const now = waiting.find((item) => item.id === untrack(front))
-    const yields = now?.brief ? waiting.some((item) => !known.has(item.id)) : now?.stays && waiting.some((item) => !item.stays)
+    const late = (item: Waiting) => !known.has(item.id)
+    const doing = now && !now.stays && waiting.find((item) => item.doing && late(item))
+    const read = !!now && !now.stays && !now.button && performance.now() - since >= READ
+    const yields =
+      now?.brief || read
+        ? waiting.some(late)
+        : now?.stays
+          ? waiting.some((item) => !item.stays && (!now.doing || late(item)))
+          : !!doing
     const keep = now && (held() || !yields)
-    const next = keep ? now : (waiting.find((item) => !item.stays && item !== now) ?? waiting.find((item) => item.stays))
-    // A done line that has made way is not shown again.
-    if (now?.brief && next && next !== now) toaster.dismiss(now.id)
-    if (next !== now) known = new Set(waiting.map((item) => item.id))
+    const next = keep
+      ? now
+      : doing || (waiting.find((item) => !item.stays && item !== now) ?? waiting.find((item) => item.stays))
+    // What has been read, or only said that something is done, is not shown again.
+    if (now && (now.brief || read) && next && next !== now) toaster.dismiss(now.id)
+    clearTimeout(later)
+    // While it is held, the pointer or the keyboard that leaves it looks again.
+    if (next && !next.stays && !next.button && !read)
+      later = setTimeout(pick, READ - (next === now ? performance.now() - since : 0))
+    if (next !== now) {
+      known = new Set(waiting.map((item) => item.id))
+      since = performance.now()
+      pointer.over = false
+    }
     setOthers(waiting.length - (next ? 1 : 0))
     setFront(next?.id)
     props.onShown?.(!!next)
@@ -206,7 +267,7 @@ export function VxsToastRegion(props: {
   const crowded = createMemo(() => others() > 0)
   createEffect(() => {
     const id = front()
-    if (!crowded() || !waiting.some((item) => item.id === id && item.says)) return
+    if (!crowded() || !waiting.some((item) => item.id === id && !item.stays && !item.button)) return
     const timer = setInterval(() => !held() && document.hasFocus() && toaster.dismiss(id!), WITH_BUTTON)
     onCleanup(() => clearInterval(timer))
   })
@@ -253,16 +314,17 @@ export function VxsToastRegion(props: {
             onFocusIn={(event: FocusEvent) => {
               const before = event.relatedTarget
               if (before instanceof HTMLElement && !list?.contains(before)) from = before
-              focused = front()
             }}
             onFocusOut={(event) => {
+              const left = event.target
               const to = event.relatedTarget
               // From one button to the next: the focus has not left.
               if (to instanceof Node && list?.contains(to)) return
-              // Left before the toast went, by the person or by a button that hands the keyboard on: nothing to give
-              // back later. One that goes is off the list before its buttons let go of the focus.
-              if (waiting.some((item) => item.id === focused)) from = undefined
-              queueMicrotask(pick)
+              queueMicrotask(() => {
+                // Left by the person, not because the toast went: nothing to give back later.
+                if (left.isConnected) from = undefined
+                pick()
+              })
             }}
             onClick={(event: MouseEvent) => {
               if (event.target instanceof Element && event.target.closest('[data-vxs="toast-close"]')) closed = true

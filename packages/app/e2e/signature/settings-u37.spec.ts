@@ -140,6 +140,8 @@ const select = (page: Page, name: string) => page.getByRole("button", { name })
 async function keyboardPick(page: Page, name: string, option: string | RegExp, shown = option) {
   await select(page, name).focus()
   await page.keyboard.press("Enter")
+  // The menu takes the focus a moment after it is drawn.
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="menu"]'))).toBe(true)
   await page.getByRole("menuitemradio", { name: option, exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(select(page, name)).toContainText(shown)
@@ -525,6 +527,8 @@ test("another organization cannot be chosen while a switch is on its way", async
 })
 
 test("a browser, which has no Account page, chooses the organization under the providers", async ({ page }) => {
+  // The pages a browser really has, not the board's.
+  await page.addInitScript(() => localStorage.setItem("vector.signature.sample.v1", "{}"))
   const { switched } = await open(page, "providers", TWO_ORGS())
   await expect(page.getByRole("heading", { level: 1, name: "Providers" })).toBeVisible()
   const choice = page.getByRole("button", { name: /^Settings from/ })
@@ -533,11 +537,18 @@ test("a browser, which has no Account page, chooses the organization under the p
   await page.getByRole("menuitemradio", { name: "Personal" }).click()
   await expect(choice).toContainText("Personal")
   expect(switched.map((body) => body.orgID)).toEqual([null])
+  await page.getByRole("searchbox", { name: "Search settings" }).fill("organization")
+  await expect(page.getByRole("button", { name: "Providers & keys" })).toBeVisible()
 })
 
 test("with an Account page the organization stands only there", async ({ page }) => {
   await account(page, TWO_ORGS())
   await expect(page.getByRole("button", { name: /^Settings from/ })).toBeVisible()
+  const search = page.getByRole("searchbox", { name: "Search settings" })
+  await search.fill("organization")
+  await expect(page.getByRole("button", { name: "Account", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Providers & keys" })).toHaveCount(0)
+  await search.fill("")
   await page.getByRole("button", { name: "Providers & keys" }).click()
   await expect(page.getByRole("heading", { level: 1, name: "Providers" })).toBeVisible()
   await expect(page.getByRole("heading", { name: "Popular providers" })).toBeVisible()

@@ -564,6 +564,11 @@ export type TrustStatus = WorkspaceTrust.Status & {
    * read of this status over HTTP schedule for when no work runs there. Absent means not.
    */
   revoked?: boolean
+  /**
+   * The workspace has an approval, of other files than these: its settings changed since. A withdrawn one is gone.
+   * Absent means not.
+   */
+  changed?: boolean
 }
 
 /** What a refused approval of a Vector everywhere job's checkout says. */
@@ -2735,7 +2740,9 @@ const layer = Layer.effect(
         yield* announceHeldPrompts(yield* PromptTrust.held(prompts))
 
         return {
-          config: result,
+          // A copy of its own: a plugin's config hook changes this one in place, and the merges above share objects with
+          // the user's settings, which every other folder reads and Manual trusts as the person's own rules.
+          config: structuredClone(result),
           repositoryLocal,
           directories,
           loaded,
@@ -2825,8 +2832,10 @@ const layer = Layer.effect(
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.promise(async () => {
           const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
+          const approval = await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)
           return {
             ...status,
+            changed: !status.trusted && approval,
             // An approval applies once the folder reloads, which waits for the work running there: until then the
             // settings it loaded without trust stay ignored, though they are now trusted.
             ignored:
@@ -2836,7 +2845,7 @@ const layer = Layer.effect(
             settings: WorkspaceTrust.hasInputs(s.trust),
             // Not when the workspace's approval is of other files, as when another folder of it approved what it
             // read later: nobody withdrew anything there, and the folder keeps what it loaded.
-            revoked: s.trusted && !(await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
+            revoked: s.trusted && !approval,
           }
         }),
       )

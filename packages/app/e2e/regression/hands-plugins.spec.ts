@@ -15,6 +15,7 @@ const name = "Computer Control (community MCP)"
 const handsBlurb = `Third-party desktop control without ${Hands.NAME}' per-app asks, glow or stop key. Prefer @${Hands.MENTION}.`
 const neutralBlurb = "Third-party desktop control: see the screen, move the mouse, type, and read any window."
 const notice = `${Hands.NAME} now does this with per-app asks and a stop key. This plugin can give Vector itself screen access; consider removing it.`
+const noticeLine = '[data-computer-notice], [data-part="notice"]'
 const installed = { "computer-use": { status: "connected" } }
 
 test("the community entry has its new name and Community badge, and points to Hands where the desktop serves it", async ({
@@ -25,8 +26,8 @@ test("the community entry has its new name and Community badge, and points to Ha
   await expect(row).toContainText(name)
   await expect(row).toContainText("Community")
   await expect(row).toContainText(handsBlurb)
-  await expect(row.locator("[data-computer-notice]")).toHaveCount(0)
-  await expect(row.getByRole("button", { name: "Connect", exact: true })).toBeVisible()
+  await expect(row.locator(noticeLine)).toHaveCount(0)
+  await expect(row.getByRole("button", { name: /^Connect( |$)/ })).toBeVisible()
 })
 
 test("an installed copy shows the notice until Dismiss, and it stays dismissed after reopening and reloading", async ({
@@ -34,26 +35,27 @@ test("an installed copy shows the notice until Dismiss, and it stays dismissed a
 }) => {
   const dialog = await openPlugins(page, { computer: {}, mcpStatus: installed })
   const row = dialog.locator('[data-plugin="computer-use"]')
-  const message = row.locator("[data-computer-notice]")
+  const message = row.locator(noticeLine)
   await expect(message).toContainText(notice)
   // Other installed or available rows never get it.
-  await expect(dialog.locator("[data-computer-notice]")).toHaveCount(1)
+  await expect(dialog.locator(noticeLine)).toHaveCount(1)
   await message.getByRole("button", { name: "Dismiss", exact: true }).click()
   await expect(message).toHaveCount(0)
   await expect(row).toContainText(handsBlurb)
 
-  await dialog.getByRole("button", { name: "Close", exact: true }).click()
+  await dialog.getByRole("button", { name: /^Close( Plugins)?$/ }).click()
   await expect(dialog).toHaveCount(0)
   const reopened = await showPlugins(page)
   await expect(remove(reopened, "computer-use")).toBeVisible()
-  await expect(reopened.locator("[data-computer-notice]")).toHaveCount(0)
+  await expect(reopened.locator(noticeLine)).toHaveCount(0)
 
-  await page.reload()
+  // Loaded again at the session's address: the new design has gone to Connected tools behind the dialog.
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, title)
   const reloaded = await showPlugins(page)
   // The reloaded page fetches MCP status again: until it answers, no row is installed and no notice can show.
   await expect(remove(reloaded, "computer-use")).toBeVisible()
-  await expect(reloaded.locator("[data-computer-notice]")).toHaveCount(0)
+  await expect(reloaded.locator(noticeLine)).toHaveCount(0)
 })
 
 test("a company that turns Hands off hides the entry, its notice and its count, and keeps the rest", async ({
@@ -65,7 +67,7 @@ test("a company that turns Hands off hides the entry, its notice and its count, 
     mcpStatus: { ...installed, "chrome-devtools": { status: "connected" } },
   })
   await expect(dialog.locator('[data-plugin="computer-use"]')).toHaveCount(0)
-  await expect(dialog.locator("[data-computer-notice]")).toHaveCount(0)
+  await expect(dialog.locator(noticeLine)).toHaveCount(0)
   await expect(remove(dialog, "chrome-devtools")).toBeVisible()
   await expect(dialog.locator('[data-plugin="playwright"]').first()).toBeVisible()
   // Both servers are connected; the hidden copy is left out, so a count of the whole catalog would read 2.
@@ -96,7 +98,7 @@ test("without Hands an installed entry keeps its neutral blurb and shows no noti
   await expect(row).toContainText(neutralBlurb)
   await expect(row).not.toContainText(Hands.NAME)
   await expect(row).not.toContainText(`@${Hands.MENTION}`)
-  await expect(dialog.locator("[data-computer-notice]")).toHaveCount(0)
+  await expect(dialog.locator(noticeLine)).toHaveCount(0)
 })
 
 async function openPlugins(
@@ -146,7 +148,7 @@ async function showPlugins(page: Page) {
 }
 
 // A row's Remove button renders only for an installed server, so it also shows that the page's MCP status has
-// arrived; an absence checked after it is not just that status still loading.
+// arrived; an absence checked after it is not just that status still loading. The new design's button names its plugin.
 function remove(dialog: Locator, id: string) {
-  return dialog.locator(`[data-plugin="${id}"]`).getByRole("button", { name: "Remove", exact: true })
+  return dialog.locator(`[data-plugin="${id}"]`).getByRole("button", { name: /^Remove( |$)/ })
 }

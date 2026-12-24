@@ -272,6 +272,32 @@ describe("computer apps never-list", () => {
     expect(ComputerApps.builtinRule(mac("com.example.receipts", { verified: false }))).toBeUndefined()
   })
 
+  test("every terminal and password manager added since is never, on each system it runs on", () => {
+    const expectNever = (app: Computer.AppIdentity, reason: ComputerApps.BlockReason, signals?: ComputerApps.Signals) =>
+      expect(ComputerApps.builtinRule(app, signals), JSON.stringify(app)).toMatchObject({ reason, removable: false })
+    for (const id of ["com.nordsec.nordpass", "com.SiberSystems.RoboForm", "com.sibersystems.RoboFormMac"])
+      expectNever(mac(id), "passwords")
+    for (const id of [
+      "com.vandyke.SecureCRT",
+      "com.emtec.zoc8",
+      "com.emtec.zoc9",
+      "com.panic.prompt.3",
+      "KingToolbox.WindTerm",
+    ])
+      expectNever(mac(id), "terminal")
+    for (const binary of [
+      "SecureCRT.exe",
+      "zoc.exe",
+      "kitty.exe",
+      "kitty_portable.exe",
+      "Xshell.exe",
+      "XshellCore.exe",
+      "WindTerm.exe",
+    ])
+      expectNever(exe(binary), "terminal")
+    expectNever(exe("renamed.exe"), "terminal", { windowClass: "KiTTY" })
+  })
+
   test("the section 2.3 terminals, password managers and security hosts are never", () => {
     const expectNever = (app: Computer.AppIdentity, reason: ComputerApps.BlockReason, signals?: ComputerApps.Signals) =>
       expect(ComputerApps.builtinRule(app, signals)).toMatchObject({ reason, removable: false })
@@ -371,6 +397,36 @@ describe("computer apps never-list", () => {
     // A name on disk earns no exception: a shell inside still makes it a terminal, a system file stays closed.
     expect(ComputerApps.category(nameless("C:\\a\\Code.exe"), { childShell: true })).toBe("terminal")
     expect(ComputerApps.category(nameless("C:\\Windows\\notepad.exe", { system: true }))).toBe("security")
+  })
+
+  test("every program on the never list is stopped by either of its names alone, whatever the other one says", () => {
+    const signed = { publisher: "Example Ltd", verified: true }
+    const unread = `unverified-${"a".repeat(64)}`
+    const programs = neverEntries.flatMap((entry) =>
+      (entry.windows?.binary ?? []).map((id) => ({ key: entry.key, file: concrete(id) })),
+    )
+    expect(programs.length).toBeGreaterThan(50)
+    const missed = programs.flatMap((program) => {
+      const bare = program.file.replace(/\.exe$/i, "")
+      const file = /\.[a-z]+$/i.test(program.file) ? program.file : `${program.file}.exe`
+      const onDisk = `D:\\Tools\\${file}`
+      return Object.entries({
+        "signed name, another file": exe(program.file, { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "signed name without .exe": exe(bare, { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "signed name with .mui": exe(`${file}.mui`, { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "signed name in capitals": exe(program.file.toUpperCase(), { ...signed, exe: "D:\\Tools\\notes.exe" }),
+        "file name, another signed name": exe("Setup.exe", { ...signed, exe: onDisk }),
+        "file name in capitals": exe("Setup.exe", { ...signed, exe: onDisk.toUpperCase() }),
+        "file name, unread signed name": exe(unread, { product: "", exe: onDisk }),
+        "file name in a store app": aumid("Someone.Tool_abc!App", { exe: onDisk }),
+      }).flatMap(([how, app]) =>
+        ComputerApps.builtinVerdict(app, { unblocked: ComputerApps.TABLE.map((entry) => entry.key) })?.verdict ===
+        "never"
+          ? []
+          : [`${program.key} ${program.file}: ${how}`],
+      )
+    })
+    expect(missed).toEqual([])
   })
 
   test("a Windows app with no name to read at all is refused, and the reason says so", () => {

@@ -980,6 +980,100 @@ test("an ask nobody can see, as with the editor's agent column closed, leaves th
   expect(app.answers()).toEqual([])
 })
 
+/** The Help drawer, which lies over the right of the chat and is no dialog, so Tab goes on to what is under it. */
+async function openHelp(page: Page) {
+  await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Docs", exact: true }).click()
+  const help = page.getByRole("complementary", { name: "Help", exact: true })
+  await expect(help.getByRole("textbox", { name: "Ask about Vector" })).toBeFocused()
+  return help
+}
+
+for (const [name, key, ask, width] of [
+  ["a command", "Enter", commandAsk, 1520],
+  ["a command", "Space", commandAsk, 1520],
+  ["a tool", "Enter", fetchAsk, 1520],
+  ["a tool", "Space", fetchAsk, 1520],
+  // Here Help covers the end of the button and not its middle.
+  ["a command half", "Enter", commandAsk, 1600],
+] as const)
+  test(`${key} on an answer to ${name} that Help covers shows the button and answers nothing`, async ({ page }) => {
+    const app = await open(page, { ...busy, ask }, { width })
+    await armed(page, ask.patterns[0]!)
+    const help = await openHelp(page)
+    const allow = page.getByRole("button", { name: "Allow always" })
+    await page.getByRole("button", { name: "Deny" }).focus()
+    await page.keyboard.press("Tab")
+    await expect(allow).toBeFocused()
+    await page.keyboard.press(key)
+    await expect(help).toHaveCount(0)
+    await expect(allow).toBeFocused()
+    // A second press right after it was for the same thing.
+    await page.keyboard.press(key)
+    await page.waitForTimeout(300)
+    expect(app.answers()).toEqual([])
+    await armed(page, ask.patterns[0]!)
+    await page.keyboard.press(key)
+    await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "always" }])
+  })
+
+test("Space held on an answer that Help covers answers nothing when it is let go", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: commandAsk })
+  await armed(page, commandAsk.patterns[0]!)
+  const help = await openHelp(page)
+  await page.getByRole("button", { name: "Allow always" }).focus()
+  await page.keyboard.down("Space")
+  await expect(help).toHaveCount(0)
+  await armed(page, commandAsk.patterns[0]!)
+  await page.keyboard.up("Space")
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
+test("what stays over the edge of an answer takes no press from it", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: commandAsk })
+  await armed(page, commandAsk.patterns[0]!)
+  const once = page.getByRole("button", { name: "Allow once" })
+  // Nothing of the app does this at these sizes. Whatever may one day, Enter must not be lost over and over.
+  await once.evaluate((button) => {
+    const rect = button.getBoundingClientRect()
+    const over = document.createElement("div")
+    over.style.cssText = `position:fixed;z-index:2147483647;left:${rect.x - 20}px;top:${rect.y - 5}px;width:35px;height:${rect.height + 10}px;background:#000`
+    document.body.append(over)
+  })
+  await once.focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "once" }])
+})
+
+test("the shortcut on a Submit that Help covers sends no answer", async ({ page }) => {
+  const app = await open(page, busy, {
+    questions: [{ header: "Order", question: "Which first?", options: [{ label: "One", description: "" }] }],
+  })
+  await armed(page, "Which first?")
+  const help = await openHelp(page)
+  await page.getByRole("button", { name: "Submit" }).focus()
+  await page.keyboard.press("ControlOrMeta+Enter")
+  await expect(help).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+})
+
+test("Deny on an ask to use the computer that Help covers is shown first too", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: handsAsk }, { width: 1013, height: 600 })
+  await armed(page, "Notes")
+  const help = await openHelp(page)
+  const deny = page.locator("[data-vxs-ask]").getByRole("button", { name: "Deny" })
+  await deny.focus()
+  await page.keyboard.press("Enter")
+  await expect(help).toHaveCount(0)
+  await page.waitForTimeout(300)
+  expect(app.answers()).toEqual([])
+  await armed(page, "Notes")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ reply: "reject" }])
+})
+
 for (const off of [
   { name: "mouse button let go beside it", type: "pointerup" },
   { name: "finger that slid away", type: "pointercancel" },
@@ -1209,7 +1303,7 @@ test("an ask to use the computer: Enter does what the focused button says", asyn
     ask: handsAsk,
   })
   const dock = page.getByRole("region", { name: "Permission required" })
-  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Notes?` })).toBeVisible()
+  await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use “Notes”?` })).toBeVisible()
   // It may come up while Vector is typing into another app, so it never takes the focus itself.
   const deny = dock.getByRole("button", { name: "Deny", exact: true })
   await expect(deny).not.toBeFocused()
@@ -1309,6 +1403,78 @@ test("the stopped subagents: resume them all, or put the notice away", async ({ 
   await expect.poll(() => app.posts.filter((item) => item.path.endsWith("/resume")).length).toBe(1)
   await dock.getByRole("button", { name: "Dismiss" }).click()
   await expect(dock).toHaveCount(0)
+})
+
+for (const item of [
+  { button: "Resume all", options: { header: true, interrupted: true } },
+  { button: "Dismiss", options: { header: true, interrupted: true } },
+  { button: /^Restore message: Rename/, options: { header: true, revert: true } },
+  { button: /^Restore message: Then/, options: { header: true, revert: true } },
+  { button: "Steer", options: { ...busy, queue: "waiting" as const } },
+  { button: "Remove from queue", options: { ...busy, queue: "waiting" as const } },
+  { button: "Resume", options: { header: true, queue: "paused" as const } },
+  { button: "Not now", options: { header: true }, words: SPLIT },
+  { button: "Not now", options: { header: true, tried: true }, words: "Fix the crash on start" },
+  { button: "Use", options: { header: true, tried: true }, words: "Fix the crash on start" },
+])
+  test(`${item.button} pressed ${item.words ? `over "${item.words}" ` : ""}with a key leaves the keyboard in the message box`, async ({
+    page,
+  }) => {
+    const app = await open(page, item.options)
+    if (item.words) {
+      await app.editor.click()
+      await page.keyboard.type(item.words)
+    }
+    const button = page
+      .locator('[data-component="session-composer-region"]')
+      .getByRole("button", { name: item.button, exact: true })
+      .first()
+    await button.focus()
+    await expect(button).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(app.editor).toBeFocused()
+  })
+
+for (const item of [
+  { button: "Not now", options: { header: true, tried: true }, words: "Fix the crash on start" },
+  { button: "Remove from queue", options: { ...busy, queue: "waiting" as const }, words: "Half a sentence" },
+  { button: "Allow once", options: { ...busy, ask: commandAsk }, words: "Half a sentence" },
+  { button: /^Restore message: Rename/, options: { header: true, revert: true } },
+])
+  test(`a second Enter right after ${item.button} sends nothing, and one after another key does`, async ({ page }) => {
+    const app = await open(page, item.options)
+    const sent = () => app.posts.filter((post) => post.path.endsWith("/prompt_async"))
+    if (item.words) {
+      await app.editor.click()
+      await page.keyboard.type(item.words)
+    }
+    if ("ask" in item.options) await armed(page, commandAsk.patterns[0]!)
+    await page
+      .locator('[data-component="session-composer-region"]')
+      .getByRole("button", { name: item.button })
+      .first()
+      .focus()
+    await page.keyboard.press("Enter")
+    if ("ask" in item.options) app.answered("per_tool")
+    await expect(app.editor).toBeFocused()
+    await expect(app.editor).toHaveText(/\S/)
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Space")
+    await page.waitForTimeout(300)
+    expect(sent()).toEqual([])
+    if (item.words) await expect(app.editor).toHaveText(item.words)
+    await page.keyboard.type("!")
+    await page.keyboard.press("Enter")
+    await expect(app.editor).toHaveText("")
+  })
+
+test("a click on a dock's button leaves the message box alone, so a phone's keyboard stays away", async ({ page }) => {
+  const app = await open(page, { header: true, interrupted: true })
+  const dock = page.getByRole("region", { name: "Stopped subagents" })
+  await dock.getByRole("button", { name: "Dismiss" }).click()
+  await expect(dock).toHaveCount(0)
+  await page.waitForTimeout(200)
+  await expect(app.editor).not.toBeFocused()
 })
 
 test("the suggestion to delegate hands over the tasks, and Not now puts it away until the text changes", async ({

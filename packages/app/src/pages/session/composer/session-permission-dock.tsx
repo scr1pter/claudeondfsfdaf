@@ -14,7 +14,11 @@ import { computerAsk } from "@/features/computer/ask-model"
 import "./session-permission-dock.css"
 import { readWorkflowAsk, reasonLine } from "@/features/background-tasks/workflow-model"
 import { WorkflowPlanView } from "@/features/background-tasks/workflow-plan-view"
-import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
+import {
+  commandPermissionScope,
+  terminalPermissionScope,
+  unsandboxedPermissionScope,
+} from "./terminal-permission-scope"
 
 type PermissionDockProps = {
   request: PermissionRequest
@@ -49,6 +53,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
   const statements = () => permissionStatements(props.request)
   const terminalScope = () => terminalPermissionScope(props.request)
   const unsandboxed = () => unsandboxedPermissionScope(props.request)
+  const command = () => commandPermissionScope(props.request)
   const terminalAction = (scope: NonNullable<ReturnType<typeof terminalPermissionScope>>) => {
     if (scope.action === "signal" && scope.signal)
       return language.t(`session.permission.terminal.signal.${scope.signal}`)
@@ -304,7 +309,23 @@ function GenericPermissionDock(props: PermissionDockProps) {
         )}
       </For>
 
-      <Show when={!cloudScope() && !workflow() && !unsandboxed() && props.request.patterns.length > 0}>
+      <Show when={command()}>
+        {(scope) => (
+          <div data-slot="permission-row">
+            <span data-slot="permission-spacer" aria-hidden="true" />
+            <div data-slot="permission-statement">
+              <Show when={scope().workdir}>
+                {(workdir) => <div class="text-12-medium text-text-base break-all">{workdir()}</div>}
+              </Show>
+              <pre class="text-12-regular text-text-base max-h-48 overflow-auto whitespace-pre-wrap break-words">
+                {scope().command}
+              </pre>
+            </div>
+          </div>
+        )}
+      </Show>
+
+      <Show when={!cloudScope() && !workflow() && !unsandboxed() && !command() && props.request.patterns.length > 0}>
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">

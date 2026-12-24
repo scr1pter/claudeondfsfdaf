@@ -76,12 +76,13 @@ const shows = (element: Element) => {
 }
 
 /**
- * The message box of a chat, or that of an installed agent's page, unless a place or a dialog covers it. Not where the
- * chat is a card over the browser's page: page and card end above a toast themselves, and would go up with it for ever.
+ * The message box of a chat, or that of an installed agent's page, unless a place or a dialog covers it. The chat card
+ * over the browser's page has none for this: it moves up for a toast, so a toast that stood on its message box would
+ * push it up without end.
  */
 function dockBox(region: HTMLElement) {
   return [...document.querySelectorAll('[data-component="session-prompt-dock"], [data-vxs-agent="composer"]')]
-    .filter((dock) => shows(dock) && !dock.closest('[data-vxs-run="page"]'))
+    .filter((dock) => shows(dock) && !dock.closest("[data-vxs-run]"))
     .filter((dock) => {
       const box = dock.getBoundingClientRect()
       const top = document
