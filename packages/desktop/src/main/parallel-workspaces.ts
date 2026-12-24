@@ -597,6 +597,22 @@ async function workingSessions(record: ParallelWorkspaceRecord) {
   return sessions.flat()
 }
 
+// What is being done with an agent's work right now. One thing at a time: a Discard during a merge takes away the files
+// the merge reads, and a merge would take the missing ones for deleted.
+const settling = new Map<string, string>()
+
+async function settle<T>(id: string, what: string, work: () => Promise<T>) {
+  requireUnsettled(id)
+  settling.set(id, what)
+  return work().finally(() => settling.delete(id))
+}
+
+/** Throws while the agent's work is being merged, published, discarded or removed. */
+export function requireUnsettled(id: string) {
+  const now = settling.get(id)
+  if (now) throw new Error(`This agent's work is being ${now} right now. Wait until that is done, then try again.`)
+}
+
 // Merging or publishing takes the work as it is, and a merge then deletes the folder, so neither happens under an
 // agent that still works, nor when nobody can say whether it does.
 async function requireIdle(record: ParallelWorkspaceRecord) {
@@ -2945,6 +2961,7 @@ async function admitParallelWorkspace(
   const current = readRecords().find((record) => record.id === id)
   if (!current) throw new Error("Parallel workspace was not found.")
   if (current.mergeState !== "none") throw new Error("Merged or discarded workspaces cannot be run again.")
+  requireUnsettled(id)
   if (current.runtime === "vector" && current.excludedFromLearning)
     throw new Error(
       "This workspace used a coding agent that is no longer available. Start a new workspace with an installed agent.",
@@ -3009,6 +3026,7 @@ async function admitExternalFollowUp(
   if (!current) throw new Error("Parallel workspace was not found.")
   if (current.runtime === "vector") throw new Error("Vector agents continue in their own chat session.")
   if (current.mergeState !== "none") throw new Error("Merged or discarded workspaces cannot be continued.")
+  requireUnsettled(id)
   // runParallelWorkspace returns silently when a run is in flight; a typed
   // message must never be dropped without the user being told.
   if (activeRuns.has(id) || queuedRuns.has(id)) {
@@ -3951,7 +3969,11 @@ function closeGroup(members: ParallelWorkspaceRecord[], name: string, checkpoint
   }
 }
 
-export async function mergeParallelWorkspace(
+export function mergeParallelWorkspace(...args: Parameters<typeof mergeWork>) {
+  return settle(args[0], "merged", () => mergeWork(...args))
+}
+
+async function mergeWork(
   id: string,
   force = false,
   commit?: { message: string },
@@ -4131,7 +4153,11 @@ async function finishInterruptedMerge(record: ParallelWorkspaceRecord) {
   finishingMerges.delete(record.id)
 }
 
-export async function openParallelWorkspacePullRequest(id: string, expected?: ExpectedMerge) {
+export function openParallelWorkspacePullRequest(...args: Parameters<typeof publishWork>) {
+  return settle(args[0], "put into a pull request", () => publishWork(...args))
+}
+
+async function publishWork(id: string, expected?: ExpectedMerge) {
   const refreshed = await refreshParallelWorkspace(id)
   if (refreshed.mergeState !== "none") throw new Error("This workspace is already closed.")
   if (refreshed.isolation !== "git-worktree" || !refreshed.gitBranch) {
@@ -4373,7 +4399,11 @@ async function mergeSelectedCopyChanges(
     updateRecord(member.id, (current) => ({ ...current, baselineHashes: nextBaseline }))
 }
 
-export async function mergeParallelWorkspaceSelection(
+export function mergeParallelWorkspaceSelection(...args: Parameters<typeof mergeWorkSelection>) {
+  return settle(args[0], "merged", () => mergeWorkSelection(...args))
+}
+
+async function mergeWorkSelection(
   id: string,
   selection: UnifiedDiffSelection,
   force = false,
@@ -4420,7 +4450,12 @@ export async function mergeParallelWorkspaceSelection(
       ? (await changedPaths(record.isolatedPath, record.baseCommit ?? "HEAD")).tracked
       : Object.keys(record.baselineHashes ?? {}),
   )
-  const complete = !remaining.changedFiles.some((file) => reviewed.has(file) || known.has(file))
+  // The folder goes next, and an agent that was sent on in its own chat since the merge still works in it.
+  const idle = await requireIdle(remaining).then(
+    () => true,
+    () => false,
+  )
+  const complete = idle && !remaining.changedFiles.some((file) => reviewed.has(file) || known.has(file))
   const kept = complete ? await keepLeftBehind({ ...remaining, changedFiles: [] }, checkpointPath) : ""
   const leftBehind = kept ?? notLookedThrough(record)
   if (complete) closeGroup(sharing(record), record.name, checkpointPath)
@@ -4449,9 +4484,14 @@ export async function mergeParallelWorkspaceSelection(
   return updated
 }
 
-export async function discardParallelWorkspace(id: string) {
+export function discardParallelWorkspace(...args: Parameters<typeof discardWork>) {
+  return settle(args[0], "discarded", () => discardWork(...args))
+}
+
+async function discardWork(id: string) {
   const record = readRecords().find((item) => item.id === id)
   if (!record) throw new Error("Parallel workspace was not found.")
+  if (record.mergeState === "merged") throw new Error("This work was merged already, so there is nothing to discard.")
   requireOwnFolder(record)
   // Deleting a live agent's directory out from under it keeps the engine
   // session running (and spending tokens) against a removed path — stop the
@@ -4521,7 +4561,11 @@ async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
 // Merged, discarded, failed, and stopped workspaces keep their record as
 // history, but the list fills the launch cap over time. Removal deletes the
 // record (never a live run) so the workspace list stays usable.
-export async function removeParallelWorkspaceRecord(id: string) {
+export function removeParallelWorkspaceRecord(...args: Parameters<typeof removeRecord>) {
+  return settle(args[0], "removed", () => removeRecord(...args))
+}
+
+async function removeRecord(id: string) {
   const record = readRecords().find((item) => item.id === id)
   if (!record) return readRecords()
   if (activeRuns.has(id) || queuedRuns.has(id)) {

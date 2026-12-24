@@ -17,6 +17,7 @@ import {
   mergeParallelWorkspaceSelection,
   parallelWorkspaceRuns,
   refreshParallelWorkspace,
+  requireUnsettled,
   rollBackUnfinishedMerge,
   runParallelWorkspace,
   stopParallelWorkspace,
@@ -589,7 +590,9 @@ export async function mergeSwarmRunSelection(
 
 export function discardSwarmRun(id: string) {
   return inTurn(id, async () => {
-    if (!getSwarmRun(id)) throw new Error("Swarm run was not found.")
+    const found = getSwarmRun(id)
+    if (!found) throw new Error("Swarm run was not found.")
+    if (found.coordinatorWorkspaceId) requireUnsettled(found.coordinatorWorkspaceId)
     const stopping = stoppingRuns.get(id)
     if (stopping && !(await waitForCleanup(stopping)))
       throw new Error("The stopped swarm is still cleaning up. Wait for its workspaces to settle before discarding.")

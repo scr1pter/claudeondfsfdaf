@@ -899,6 +899,20 @@ describe("swarm lifecycle", () => {
     }
   })
 
+  test("a run whose combined work is being merged cannot be discarded, nor told to be", async () => {
+    const run = await seed("needs review")
+    const staging = join(directory, "staging", "repo")
+    await writeFile(join(staging, "f.txt"), "one\n")
+    const aggregate = await stagingWorker("aggregate")
+    await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+    patchRun({ coordinatorWorkspaceId: aggregate.id })
+    const merging = mergeParallelWorkspace(aggregate.id)
+    await expect(discardSwarmRun(run.id)).rejects.toThrow("being merged right now")
+    expect((await merging).status).toBe("merged")
+    expect(getSwarmRun(run.id)?.status).toBe("needs review")
+    expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+  })
+
   test("Discard clicked while Resume is still checking the run leaves the run discarded", async () => {
     const run = await seed("canceled", [{ ...inspectTask, status: "canceled" }])
     workers()

@@ -338,6 +338,26 @@ describe("an agent that works again in its own chat (191)", () => {
     })
   })
 
+  test("one that is sent on while everything reviewed is merged as a part keeps its folder", async () => {
+    const record = await finished()
+    // It starts the moment its work is in the repository.
+    await using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const landed = (await text(join(sourcePath, "ok.ts"))) !== "export {}\n"
+        return new URL(request.url).pathname === "/api/session/active"
+          ? Response.json({ data: landed ? { ses_agent: { type: "running" } } : {} })
+          : Response.json({ data: { id: "ses_agent", location: { directory: record.isolatedPath } } })
+      },
+    })
+    useWorkspaceEngine(async () => ({ url: server.url.href, username: null, password: null }))
+    const merged = await mergeParallelWorkspaceSelection(record.id, { files: ["ok.ts"] })
+    expect(await text(join(sourcePath, "ok.ts"))).toBe("export const half = 1\n")
+    expect(merged.mergeState).toBe("none")
+    expect(await exists(record.isolatedPath)).toBe(true)
+  })
+
   test("nothing is merged when the engine cannot say", async () => {
     const record = await finished()
     useWorkspaceEngine(() => Promise.reject(new Error("not started")))
@@ -1497,6 +1517,42 @@ describe("work nobody has looked at yet", () => {
     const merged = await mergeParallelWorkspace(record.id, true)
     expect(merged.finalSummary).toContain("local.env")
     expect(await text(join(merged.checkpointPath!, "..", "left-behind", "local.env"))).toBe("filled in\n")
+  })
+
+  test("Discard, Remove and a second merge wait for a merge that is still queued or copying", async () => {
+    // A managed copy: there a file that is gone reads as one the agent deleted.
+    await mkdir(sourcePath, { recursive: true })
+    const names = Array.from({ length: 40 }, (_, index) => `f${index}.txt`)
+    await Promise.all(names.map((file) => writeFile(join(sourcePath, file), "before\n")))
+    const [first, second] = [await agent(), await agent()]
+    await Promise.all(names.slice(0, 20).map((file) => writeFile(join(first.isolatedPath, file), "first\n")))
+    await Promise.all(names.slice(20).map((file) => writeFile(join(second.isolatedPath, file), "second\n")))
+    const merges = [mergeParallelWorkspace(first.id), mergeParallelWorkspace(second.id)]
+    const pressed = await Promise.allSettled([
+      discardParallelWorkspace(second.id),
+      removeParallelWorkspaceRecord(first.id),
+      mergeParallelWorkspace(first.id),
+    ])
+    expect(pressed.map((result) => result.status === "rejected" && String(result.reason))).toEqual(
+      Array(3).fill("Error: This agent's work is being merged right now. Wait until that is done, then try again."),
+    )
+    expect((await Promise.all(merges)).map((record) => record.status)).toEqual(["merged", "merged"])
+    expect(await Promise.all(names.map((file) => text(join(sourcePath, file))))).toEqual(
+      names.map((_, index) => (index < 20 ? "first\n" : "second\n")),
+    )
+    await expect(discardParallelWorkspace(first.id)).rejects.toThrow("merged already")
+    expect(getParallelWorkspace(first.id)?.mergeState).toBe("merged")
+  })
+
+  test("work that is being discarded is not merged", async () => {
+    await repository({ "a.txt": "before\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
+    const discarded = discardParallelWorkspace(record.id)
+    await expect(mergeParallelWorkspace(record.id)).rejects.toThrow("being discarded right now")
+    expect((await discarded).mergeState).toBe("discarded")
+    expect(getParallelWorkspace(record.id)?.mergeState).toBe("discarded")
+    expect(await text(join(sourcePath, "a.txt"))).toBe("before\n")
   })
 
   test("the last member of a group cannot leave the list with the group's work", async () => {
