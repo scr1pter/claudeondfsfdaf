@@ -84,6 +84,19 @@ test("the editor opens on the file Vector edits, marks its changes and follows i
   await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0)
 })
 
+for (const on of [true, false])
+  test(`the offer to watch goes once the agent is done (redesign ${on ? "on" : "off"})`, async ({ page }) => {
+    const events: unknown[] = []
+    await open(page, { on, events })
+    await expect(page.getByText("is editing ai-review.ts")).toBeVisible()
+    events.push({
+      directory: "/Users/you/vector",
+      payload: { type: "session.status", properties: { sessionID: WARN_ID, status: { type: "idle" } } },
+    })
+    // By itself it stays for ten seconds.
+    await expect(page.getByText("is editing ai-review.ts")).toHaveCount(0, { timeout: 4_000 })
+  })
+
 test("the header's switches: Vector Tab, follow, Explorer, agent column, and the way back", async ({ page }) => {
   await openEditor(page)
   const tab = header(page).getByRole("switch", { name: "Vector Tab" })

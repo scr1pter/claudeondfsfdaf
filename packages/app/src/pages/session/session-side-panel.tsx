@@ -4600,13 +4600,15 @@ export function SessionSidePanel(props: {
     toaster.dismiss(followToast)
     followToast = undefined
   })
-  // A toast whose turn was not known stands until the session goes idle.
+  // Nothing is left to watch once the session goes idle, which is also when a toast whose turn was not known ends.
   createEffect(() => {
     const page = params.id
     if (!page) return
     const root = sessionLineage(page, sessionParent).at(-1)!
     if ((sync().data.session_status[root]?.type ?? "idle") !== "idle") return
     if (followToasts.has(root) && followToasts.get(root) === undefined) followToasts.delete(root)
+    if (followToast !== undefined) toaster.dismiss(followToast)
+    followToast = undefined
   })
   createEffect(
     on(
