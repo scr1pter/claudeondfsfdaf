@@ -267,7 +267,7 @@ for (const answer of [
     // In the open form first: beside the words, and no toast.
     await queue.click()
     await expect(form(page).getByRole("alert")).toContainText(answer.says[1]!)
-    await expect(toast(page)).not.toContainText("queued")
+    expect((await toast(page).allInnerTexts()).join()).not.toContain("queued")
     await queue.click()
     await page.keyboard.press("Escape")
     await expect(form(page)).toHaveCount(0)
