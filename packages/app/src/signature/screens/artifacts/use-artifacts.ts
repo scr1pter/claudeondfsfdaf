@@ -9,7 +9,7 @@ import { pathKey } from "@/utils/path-key"
 import { Persist, persisted } from "@/utils/persist"
 import type { PanelContext } from "../../registry/context"
 import { useFolderData } from "./folder-data"
-import { mergeSession, partRows, sortItems, undone, type Scope, type TypeFilter } from "./artifacts-model"
+import { mergeSession, partRows, sortItems, undone, undoneSince, type Scope, type TypeFilter } from "./artifacts-model"
 
 /** What the engine can tell this window: everything, this session only (a guest), or nothing (an older engine). */
 export type Access = "owner" | "guest" | "missing"
@@ -206,11 +206,20 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
   const live = createMemo(() => {
     const id = sessionID()
     if (!id) return []
+    const known = new Map(data.sessions().map((session) => [session.id, session]))
+    const family = {
+      root: id,
+      session: (session: string) => known.get(session),
+      messages: (session: string) => data.message(session) ?? [],
+      parts: (messageID: string) => data.part(messageID) ?? [],
+    }
     const rows = [id, ...Object.keys(helpers())].flatMap((session) => {
-      // An undo hides its messages at once and deletes them at the next prompt; what they made goes with them.
-      const revert = data.sessions().find((item) => item.id === session)?.revert
-      return partRows(data.message(session) ?? [], (messageID) => data.part(messageID) ?? []).filter(
-        (row) => !undone(row, revert),
+      // An undo hides its messages at once and deletes them at the next prompt; what they made goes with them, what
+      // the helpers they started made included.
+      const revert = known.get(session)?.revert
+      const since = undoneSince(session, family)
+      return partRows(family.messages(session), family.parts).filter(
+        (row) => !undone(row, revert) && (since === undefined || row.messageID < since),
       )
     })
     return SessionArtifacts.collect(
@@ -232,7 +241,9 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
     const id = sessionID()
     if (!id) return []
     // An undone message counts as loaded: what it made is gone from the live rows on purpose.
-    const loaded = new Set((data.message(id) ?? []).map((message) => message.id))
+    const loaded = new Set(
+      [id, ...Object.keys(helpers())].flatMap((session) => (data.message(session) ?? []).map((message) => message.id)),
+    )
     return mergeSession(
       live(),
       listed().filter((item) => item.sessionID === id),
