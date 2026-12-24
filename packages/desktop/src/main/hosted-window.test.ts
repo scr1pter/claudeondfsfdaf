@@ -86,6 +86,7 @@ class FakeWindow extends EventEmitter {
   readonly webContents: FakeContents
   sent: unknown[][] = []
   destroyed = false
+  held = false
   constructor(options: { webPreferences?: WebPreferences } = {}) {
     super()
     this.webContents = Object.assign(new FakeContents(sessionOf(options.webPreferences)), {
@@ -116,7 +117,12 @@ class FakeWindow extends EventEmitter {
     return false
   }
   focus() {}
+  /** A page can hold this up, with a `beforeunload` of its own. */
   close() {
+    if (this.held) return
+    this.destroy()
+  }
+  destroy() {
     this.destroyed = true
     this.emit("closed")
   }
@@ -141,7 +147,7 @@ mock.module("electron", () => ({
 }))
 const logged: unknown[][] = []
 mock.module("./logging", () => ({ write: (...line: unknown[]) => void logged.push(line) }))
-const { hardenLiveView, hostedPanes, openLiveViewWindow } = await import("./hosted-window")
+const { endLiveViewControl, hardenLiveView, hostedPanes, openLiveViewWindow } = await import("./hosted-window")
 
 afterAll(() => mock.restore())
 afterEach(() => {
@@ -248,6 +254,24 @@ test("asking for the window again loads the new link in the one that is open", (
   expect(pages[0]!.contents.loads).toEqual([TARGET.url, `${ORIGIN}/#vt=vvt1.c.d`])
   openLiveViewWindow({ ...TARGET, url: "https://elsewhere.example/" })
   expect(pages[0]!.contents.loads).toHaveLength(2)
+})
+
+test("ending control closes the run's window only while it can type", () => {
+  expect(endLiveViewControl(RUN)).toBe(false)
+  openLiveViewWindow(TARGET)
+  expect(endLiveViewControl(RUN)).toBe(false)
+  openLiveViewWindow({ ...TARGET, mode: "control" })
+  for (const other of [`hs_${"b".repeat(26)}`, undefined, { id: RUN }]) expect(endLiveViewControl(other)).toBe(false)
+  expect(windows[0]!.destroyed).toBe(false)
+  // Whatever the page in it wants.
+  windows[0]!.held = true
+  expect(endLiveViewControl(RUN)).toBe(true)
+  expect(windows[0]!.destroyed).toBe(true)
+  expect(endLiveViewControl(RUN)).toBe(false)
+  // Back to watching, the same window stays.
+  openLiveViewWindow({ ...TARGET, mode: "control" })
+  openLiveViewWindow(TARGET)
+  expect(endLiveViewControl(RUN)).toBe(false)
 })
 
 test("a session used again has one download rule and only the newest page's origin", () => {

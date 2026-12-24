@@ -3623,9 +3623,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         )}
       </Show>
-      <Show when={unsized()}>
-        {(model) => <ContextSizeNote model={model().name} onSet={() => askSize(model())} />}
-      </Show>
+      <Show when={unsized()}>{(model) => <ContextSizeNote model={model().name} onSet={() => askSize(model())} />}</Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (
           <div data-component="free-model-training-notice" class="px-3 pt-2 text-12-regular" role="note">

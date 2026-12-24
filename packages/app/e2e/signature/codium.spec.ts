@@ -16,6 +16,7 @@ import scenario, {
 import { SIM_ID } from "../tools/signature-scenarios/simulator"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
+import { answerRetention, BOX, BOX_CHAT, openBox, type Retention } from "./retention"
 
 test.use({ timezoneId: "UTC", locale: "en-US" })
 
@@ -26,18 +27,21 @@ type Seed = {
   sidebar?: number
   settings?: Record<string, unknown>
   turns?: ReturnType<typeof codiumTurns>
-  /** What the engine answers about zero data retention, each time it is asked. Undefined: the read fails. */
-  retention?: () => Partial<ZdrStatus> | undefined | Promise<Partial<ZdrStatus>>
+  retention?: Retention
 }
 
 /** Codium turns in another chat, which the page hears of on its connection to the server as each one ends. */
 function codiumTurns() {
   const sent: object[] = []
+  let count = 0
   const questions: object[] = []
   const send = (type: string, properties: object) =>
     sent.push({ directory: projects[0]!.directory, payload: { type, properties } })
   return {
-    sent,
+    /** What the engine has to say, each once, however often the page connects again. */
+    news: () => sent.splice(0),
+    /** The page has been told all of it. */
+    told: () => expect.poll(() => sent.length).toBe(0),
     send,
     questions,
     /** The agent asks in this chat, so its question takes the message box's place. */
@@ -51,9 +55,14 @@ function codiumTurns() {
       questions.push(asked)
       send("question.asked", asked)
     },
+    /** Its question is answered, so the message box is back. */
+    answer: () => {
+      questions.length = 0
+      send("question.replied", { sessionID: SIM_ID, requestID: "que_1", answers: [["Docs"]] })
+    },
     end: () => {
-      const id = `msg_turn_${sent.length}`
-      const created = NOW + sent.length
+      const id = `msg_turn_${count}`
+      const created = NOW + count++
       send("message.updated", {
         info: { id, sessionID: "ses_other", role: "assistant", providerID: "vector-plan", time: { created } },
       })
@@ -64,7 +73,7 @@ function codiumTurns() {
 
 async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
   const inner = scenario(options)
-  const events = () => [...(inner.mock.events?.() ?? []), ...(seed.turns?.sent ?? [])]
+  const events = () => [...(inner.mock.events?.() ?? []), ...(seed.turns?.news() ?? [])]
   const live = seed.turns ? { events, eventRetry: 200, questions: () => seed.turns?.questions ?? [] } : {}
   const retention = seed.retention
   const capabilities = retention ? { capabilities: { zeroDataRetention: true } } : {}
@@ -81,26 +90,7 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
       ...(seed.sidebar ? { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: seed.sidebar }) } : {}),
     },
   })
-  if (retention)
-    await page.route(/\/zdr(?:\?|$)/, async (route) => {
-      const answer = await retention()
-      if (!answer) return route.abort()
-      return route.fulfill({
-        headers: { "access-control-allow-origin": "*" },
-        json: {
-          attested: [],
-          forced: false,
-          locked: false,
-          held: [],
-          problems: [],
-          unreadable: [],
-          legacy: [],
-          models: [],
-          review: { privacy: "standard", attested: [] },
-          ...answer,
-        },
-      })
-    })
+  if (retention) await answerRetention(page, retention)
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -465,30 +455,71 @@ for (const gone of [false, true])
     expect(await calls(page, "queue")).toHaveLength(1)
   })
 
-test("zero data retention switched on with a question in the message box's place keeps a job for now here", async ({
-  page,
-}) => {
-  const turns = codiumTurns()
-  const retention = { enabled: false, web: false }
-  await open(page, {}, { turns, retention: () => retention })
-  await page.locator('[data-action="prompt-host"]').click()
-  await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
-  await page.getByRole("dialog").getByRole("textbox").first().fill("Fix the site")
-  turns.ask()
-  await expect(composer(page)).toHaveCount(0)
-  const start = page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
-  await expect(start).toBeEnabled()
-  const asked = page.waitForResponse(
-    async (response) => /\/zdr(\?|$)/.test(response.url()) && (await response.json()).enabled,
-  )
-  retention.enabled = true
-  turns.send("server.instance.disposed", { directory: projects[0]!.directory })
-  await asked
-  await start.click()
-  await expect(toast(page)).toContainText("nothing goes to your cloud computer")
-  await expect(start).toBeEnabled()
-  expect(await calls(page, "start")).toHaveLength(0)
-})
+for (const on of [true, false])
+  test(`zero data retention switched on ${on ? "with" : "after"} a question in the message box's place keeps a job for now here${on ? "" : ", with the redesign off"}`, async ({
+    page,
+  }) => {
+    const turns = codiumTurns()
+    const retention = { enabled: false, web: false }
+    await open(page, {}, { on, turns, retention: () => retention })
+    if (on) {
+      await page.locator('[data-action="prompt-host"]').click()
+      await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
+    }
+    if (!on) await page.locator('[data-action="prompt-hosted"]').first().click()
+    await page.getByRole("dialog").getByRole("textbox").first().fill("Fix the site")
+    turns.ask()
+    await expect(composer(page)).toHaveCount(0)
+    // Today's box can start nothing while the question stands: it reads the plan with the message box.
+    if (!on) turns.answer()
+    if (!on) await expect(composer(page)).toBeVisible()
+    const start = page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
+    await expect(start).toBeEnabled()
+    const asked = page.waitForResponse(
+      async (response) => /\/zdr(\?|$)/.test(response.url()) && (await response.json()).enabled,
+    )
+    retention.enabled = true
+    turns.send("server.instance.disposed", { directory: projects[0]!.directory })
+    await asked
+    await start.click()
+    await expect(page.getByText("nothing goes to your cloud computer")).toBeVisible()
+    await expect(start).toBeEnabled()
+    expect(await calls(page, "start")).toHaveLength(0)
+  })
+
+for (const on of [true, false])
+  for (const kept of ["its own server", "the selected server"])
+    test(`a job goes by its chat's own server: zero data retention on ${kept}${on ? "" : ", with the redesign off"}`, async ({
+      page,
+    }) => {
+      const own = kept === "its own server"
+      const retention = { enabled: false, web: false }
+      const events: object[] = []
+      await openBox(page, scenario({}), {
+        on,
+        events,
+        box: () => retention,
+        here: () => ({ enabled: !own, web: false }),
+      })
+      if (on) {
+        await page.locator('[data-action="prompt-host"]').click()
+        await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
+      }
+      if (!on) await page.locator('[data-action="prompt-hosted"]').first().click()
+      await page.getByRole("dialog").getByRole("textbox").first().fill("Fix the site")
+      if (own) {
+        const asked = page.waitForResponse(
+          async (response) => response.url().startsWith(`${BOX}/zdr`) && (await response.json()).enabled,
+        )
+        retention.enabled = true
+        events.push({ directory: BOX_CHAT.directory, payload: { type: "server.instance.disposed", properties: {} } })
+        await asked
+      }
+      await page.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click()
+      if (!own) return expect.poll(() => calls(page, "start")).toHaveLength(1)
+      await expect(page.getByText("nothing goes to your cloud computer")).toBeVisible()
+      expect(await calls(page, "start")).toHaveLength(0)
+    })
 
 test("the form closed while zero data retention is asked queues nothing, and says so", async ({ page }) => {
   const turns = codiumTurns()
@@ -791,6 +822,9 @@ test("the 80% alert comes after a Codium turn, with Settings closed", async ({ p
   await page.clock.install()
   await open(page, { chat: true, plan: { left: 0.1 } }, { settings: { codium: { alert80: true } }, turns })
   turns.end()
+  // A clock that jumps while the page connects would cost it the news.
+  await turns.told()
+  await page.waitForTimeout(500)
   // The app waits 15 seconds for the meter; the page hears of the turn some time before.
   await expect(async () => {
     await page.clock.fastForward(16_000)
@@ -924,6 +958,8 @@ test("with the redesign off nothing here changes", async ({ page }) => {
   await open(page, { plan: { left: 0.2 } }, { on: false, settings: { codium: { alert80: true } }, turns })
   // The alert is the computer's notification alone.
   turns.end()
+  await turns.told()
+  await page.waitForTimeout(500)
   await expect(async () => {
     await page.clock.fastForward(16_000)
     expect((await codium(page)).notices).toHaveLength(1)

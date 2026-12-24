@@ -1,8 +1,23 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { Dialog } from "@vectordevai/ui/dialog"
+import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import { toaster } from "@vectordevai/ui/toast"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
-import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js"
+import {
+  createEffect,
+  createMemo,
+  createResource,
+  createRoot,
+  createSignal,
+  For,
+  getOwner,
+  mapArray,
+  on,
+  onCleanup,
+  Show,
+  Suspense,
+} from "solid-js"
+import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
@@ -13,6 +28,7 @@ import { useSignature } from "@/signature/flag"
 import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { onCodiumChange } from "@/vector-account"
 import { held } from "@/utils/resource"
+import { isPassingError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import {
   accessLine,
@@ -59,7 +75,7 @@ import {
   type HostedJob,
   type HostedSession,
 } from "./hosted-model"
-import { linkHostedRun, loadHostedLinks, runFor } from "./hosted-link"
+import { chatOf, linkHostedRun, loadHostedLinks, runFor } from "./hosted-link"
 import { settled } from "./hosted-pane-model"
 import {
   putSession,
@@ -175,6 +191,9 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     refresh: reading.refresh,
     request,
     sessionID,
+    /** The chat that started a run, or `here`: without a run, and when this computer does not know. */
+    chat: (run?: string, here: Chat = { server: server(), session: sessionID() }): Chat =>
+      (run === undefined ? undefined : chatOf(run)) ?? here,
     linked,
     prepareReturn,
     returnHere,
@@ -183,9 +202,194 @@ export function useHostedComputer(sessionID: () => string | undefined) {
 
 export type HostedComputer = ReturnType<typeof useHostedComputer>
 
+/** A chat, and its server's key. */
+type Chat = { server: string; session: string | undefined }
+
+/** How long a person waits for zero data retention to be read, and how long the last answer stands without a new one. */
+const RETENTION_WAIT_MS = 5_000
+const RETENTION_AGAIN_MS = 3_000
+/** Control goes back to Vector by then, whatever the person does. */
+const CONTROL_MS = 30 * 60_000
+
+/**
+ * Zero data retention for a chat, asked of its own server, for whatever would send something new to the cloud computer:
+ * a job, and what a person types or pastes in control. "unknown" counts as on.
+ */
+function useRetention(chat: () => Chat) {
+  const global = useGlobal()
+  // None once that server has been taken out of the app.
+  const connection = () => global.servers.list().find((item) => ServerConnection.key(item) === chat().server)
+  const zdr = useZdrStatus({ server: connection })
+  const [missing, setMissing] = createSignal<string>()
+  // The chat began under it, which it keeps. Undefined until the chat is read.
+  const retained = () => {
+    const server = connection()
+    const session = chat().session
+    if (!server) return undefined
+    if (!session) return false
+    const info = global.ensureServerCtx(server).sync.session.get(session)
+    return info && info.metadata?.[ZDR_STICKY_METADATA] !== undefined
+  }
+  const readChat = async () => {
+    const server = connection()
+    const session = chat().session
+    if (!server || !session || retained() !== undefined) return
+    await global
+      .ensureServerCtx(server)
+      .sync.session.resolve(session)
+      .catch((error: unknown) => void setMissing(isPassingError(error) ? undefined : session))
+  }
+  createEffect(() => void readChat())
+  const verdict = () => {
+    const began = retained()
+    if (began === undefined || zdr.known() !== "read") return "unknown" as const
+    const status = zdr.status()
+    return (status?.enabled || began) && !status?.web ? ("on" as const) : ("off" as const)
+  }
+  return {
+    verdict,
+    /** Nothing new would come of asking again: the server is gone, or the chat on it, or a guest may not read it. */
+    final: () => !connection() || (retained() === undefined && missing() === chat().session) || zdr.guest(),
+    /** The answer to act on: read again first what is not known. */
+    ask: async () => {
+      const late = new Promise<void>((resolve) => setTimeout(resolve, RETENTION_WAIT_MS))
+      await Promise.all([zdr.ensure(RETENTION_WAIT_MS), Promise.race([readChat(), late])])
+      return verdict()
+    },
+  }
+}
+
+/** Whether the person may drive one run: what is typed and pasted in control goes to it, and watching sends nothing. */
+function useHostedControl(chat: () => Chat) {
+  const language = useLanguage()
+  const retention = useRetention(chat)
+  type Verdict = ReturnType<typeof retention.verdict>
+  // While there is no new answer the last one stands for a moment, so a read that fails once ends nobody's control. It
+  // is asked again until there is one.
+  const [verdict, setVerdict] = createSignal<Verdict>()
+  // Only a change counts: every read on the way would start the wait for the next one anew.
+  const current = createMemo(retention.verdict)
+  const final = createMemo(retention.final)
+  const [asked, setAsked] = createSignal(0)
+  let lost: number | undefined
+  let busy = false
+  const askAgain = () => {
+    if (busy) return
+    busy = true
+    void retention.ask().finally(() => {
+      busy = false
+      setAsked((count) => count + 1)
+    })
+  }
+  createEffect(() => {
+    asked()
+    const now = current()
+    if (now !== "unknown") {
+      lost = undefined
+      return void setVerdict(now)
+    }
+    lost ??= performance.now()
+    const late = setTimeout(() => setVerdict("unknown"), RETENTION_WAIT_MS - (performance.now() - lost))
+    const again = final() ? undefined : setTimeout(askAgain, RETENTION_AGAIN_MS)
+    onCleanup(() => {
+      clearTimeout(late)
+      clearTimeout(again)
+    })
+  })
+  const why = (now: Verdict | undefined) => {
+    if (!now || now === "off") return undefined
+    return language.t(now === "on" ? "vxs.cloud.zdr" : "vxs.cloud.zdr.unread")
+  }
+  return {
+    held: () => why(verdict()),
+    asking: () => verdict() === undefined,
+    ask: async () => why(await retention.ask()),
+  }
+}
+
+/** What ends the watch over a window that can type, by run. */
+const drivers = new Map<string, () => void>()
+
+/**
+ * Who may drive which run, for every place that offers it. Each run is judged by the chat that started it, or by the one
+ * on screen when this computer does not know.
+ */
+export function useHostedControls(
+  computer: HostedComputer,
+  runs: () => string[] = () => computer.live().map((session) => session.id),
+) {
+  const language = useLanguage()
+  // The bar's contexts without the bar: what still hangs from a component misses the updates of the page change that
+  // takes that component away.
+  const detached = { owned: null, cleanups: null, owner: null, context: getOwner()?.context ?? null }
+  /** Closes the run's window, if it can type, once the person may only watch. */
+  const closeOn = (run: string, held: () => string | undefined) =>
+    createEffect(() => {
+      const sentence = held()
+      if (!sentence) return
+      const ended = computer.platform.hosted?.endControl?.(run).catch(() => false)
+      void ended?.then((closed) => closed && showToast({ title: sentence }))
+    })
+  const all = createMemo(
+    mapArray(runs, (run) => {
+      const control = useHostedControl(() => computer.chat(run))
+      // A reload of the page ends `watchOver` and not the window, so whoever offers the run sees to it too. Only of a
+      // run without a known chat can `watchOver` know better: see `from`.
+      closeOn(run, () => (drivers.has(run) && !chatOf(run) ? undefined : control.held()))
+      return { run, control }
+    }),
+  )
+  const of = (run: string) => all().find((item) => item.run === run)?.control
+  const ask = async (run: string) => {
+    const control = of(run)
+    return control ? control.ask() : language.t("vxs.cloud.zdr.unread")
+  }
+  // The window outlives the bar that opened it, and so does this. `from` is the chat it was opened from, which judges a
+  // run this computer has no chat for: the one on screen may be another by then.
+  const watchOver = (run: string, from: Chat) => {
+    drivers.get(run)?.()
+    createRoot((dispose) => {
+      const end = () => {
+        clearTimeout(timer)
+        if (drivers.get(run) === end) drivers.delete(run)
+        dispose()
+      }
+      const timer = setTimeout(end, CONTROL_MS)
+      drivers.set(run, end)
+      const Watch = () => {
+        const control = useHostedControl(() => computer.chat(run, from))
+        closeOn(run, control.held)
+        createEffect(() => control.held() && queueMicrotask(end))
+        return null
+      }
+      // Its own boundary: in the page's, every effect would wait for whatever the page waits for, and go with it.
+      return (
+        <Suspense>
+          <Watch />
+        </Suspense>
+      )
+    }, detached)
+  }
+  return {
+    /** Why the person can only watch: zero data retention is on, or cannot be read. */
+    held: (run: string) => of(run)?.held(),
+    /** Whether they can is not known yet. */
+    asking: (run: string) => of(run)?.asking() ?? true,
+    /** `held` to act on: read again first when it is not known. */
+    ask,
+    /** Opens the run's own window: to watch, when control is wanted and may not be had. */
+    open: async (session: HostedSession, wanted: "view" | "control") => {
+      const from = computer.chat()
+      const mode = wanted === "control" && (await ask(session.id)) ? "view" : wanted
+      const answer = await computer.platform.hosted!.liveView({ id: session.id, mode })
+      if (answer.ok && mode === "control") watchOver(session.id, from)
+      return answer
+    },
+  }
+}
+
 // ── The bar above the composer ─────────────────────────────────────────────────────────────────────────────────────
 
-type Shown = (session: HostedSession, mode: "view" | "control") => Promise<Result>
 export type HostedNotice = {
   id: string
   about: "watch" | "takeover" | "release" | "stop" | "files" | "download"
@@ -196,14 +400,20 @@ export type HostedNotice = {
 
 /**
  * What the person can do with a run, and what came of it, for today's bar, the Signature bar and the pane beside the
- * chat. `show` is where the screen opens: the live view's own window unless the caller has a place for it.
+ * chat. The screen opens in the live view's own window unless `show` has a place for it. `runs`: see `useHostedControls`.
  */
-export function useHostedActions(computer: HostedComputer, show?: Shown) {
+export function useHostedActions(
+  computer: HostedComputer,
+  show?: (session: HostedSession) => boolean,
+  runs?: () => string[],
+) {
   const [busy, setBusy] = createSignal<string>()
   const [confirming, setConfirming] = createSignal<string>()
   const [notice, setNotice] = createSignal<HostedNotice>()
+  const controls = useHostedControls(computer, runs)
   const hosted = () => computer.platform.hosted
-  const open: Shown = (session, mode) => (show ? show(session, mode) : hosted()!.liveView({ id: session.id, mode }))
+  const open = async (session: HostedSession, mode: "view" | "control"): Promise<Result> =>
+    show?.(session) ? { ok: true } : controls.open(session, mode)
 
   const act = async (about: HostedNotice["about"], key: string, label: string, run: () => Promise<Result>) => {
     if (busy()) return
@@ -225,10 +435,14 @@ export function useHostedActions(computer: HostedComputer, show?: Shown) {
     confirming,
     setConfirming,
     notice,
+    held: controls.held,
+    asking: controls.asking,
     watch: (session: HostedSession, mode: "view" | "control") =>
       act("watch", session.id, "", () => open(session, mode)),
     takeover: (session: HostedSession) =>
       act("takeover", session.id, "You have control. Vector waits until you give it back.", async () => {
+        const held = await controls.ask(session.id)
+        if (held) return { ok: false, message: held }
         const answer = await computer.request({ kind: "takeover", id: session.id })
         if (!answer.ok) return answer
         // The pane shows what the status allows, and a link works once: it must not ask for a watching one first.
@@ -298,7 +512,7 @@ export function HostedBar(props: { computer: HostedComputer }) {
 
 function ClassicHostedBar(props: { computer: HostedComputer }) {
   const dialog = useDialog()
-  const { busy, confirming, setConfirming, notice, watch, takeover, release, stop, files, startDownload } =
+  const { busy, confirming, setConfirming, notice, held, watch, takeover, release, stop, files, startDownload } =
     useHostedActions(props.computer)
   const kept = () => keptOffer(props.computer)
 
@@ -322,6 +536,9 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                   </span>
                   <Show when={handoffLine(session.handoff)}>{(line) => <span class="hosted-bar-alert">{line()}</span>}</Show>
                   <Show when={takeoverLine(session)}>{(line) => <span class="hosted-bar-meta">{line()}</span>}</Show>
+                  <Show when={actions().control ? held(session.id) : undefined}>
+                    {(line) => <span class="hosted-bar-meta">{line()}</span>}
+                  </Show>
                   <Show when={notice()?.id === session.id ? notice() : undefined}>
                     {(shown) => (
                       <span classList={{ "hosted-bar-meta": !shown().error, "hosted-bar-error": Boolean(shown().error) }}>
@@ -343,7 +560,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
                   </Show>
                   <Show when={actions().control}>
                     <ButtonV2 variant="ghost" disabled={busy() === session.id} onClick={() => void watch(session, "control")}>
-                      Open control
+                      {held(session.id) ? "Watch" : "Open control"}
                     </ButtonV2>
                   </Show>
                   <Show when={actions().release}>
@@ -543,9 +760,9 @@ export function useHostedStart(
   const toast = input.toast ?? showToast
   const time = input.time ?? when
   // A question in the chat takes the message box's place while this is open, and what the box reads ends with it. So the
-  // Signature shell reads both here too: the computer's status, and zero data retention.
+  // Signature shell reads the computer's status here too. Zero data retention is read here in both designs.
   useHostedReading(() => (signature() && computer.shown() ? "computer" : undefined))
-  const zdr = signature() ? useZdrStatus() : undefined
+  const retention = useRetention(() => computer.chat())
   const status = () => computer.status()
   const plan = () => status()?.plan
   const [mode, setMode] = createSignal<Mode>(input.mode)
@@ -587,23 +804,22 @@ export function useHostedStart(
   const shut = async () => {
     const again = () => void start()
     if (await input.shut?.(again)) return true
+    // Closed while the box was asked: the Signature shell sends nothing then, so there is nothing to ask for.
+    if (closed && signature()) return false
     const checking =
-      zdr && zdr.known() !== "read"
-        ? showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
-        : undefined
-    const read = (await zdr?.ensure(5_000)) ?? true
+      retention.verdict() !== "unknown"
+        ? undefined
+        : showToast({ title: language.t("vxs.commands.cloud.checking"), persistent: true })
+    const verdict = await retention.ask()
     if (checking !== undefined) toaster.dismiss(checking)
-    if (!read) {
+    if (verdict === "off") return false
+    if (verdict === "on") showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
+    if (verdict === "unknown")
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
         actions: [{ label: language.t("vxs.commands.cloud.again"), onClick: again }],
       })
-      return true
-    }
-    const retention = zdr?.status()
-    if (!retention?.enabled || retention.web) return false
-    showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
     return true
   }
 
