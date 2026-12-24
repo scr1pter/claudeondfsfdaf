@@ -4,11 +4,12 @@
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
-import { createMemo, Match, Show, Switch } from "solid-js"
+import { createMemo, Match, Show, Suspense, Switch } from "solid-js"
 import { createGithubClone } from "@/components/dialog-clone-github"
 import { createGithubDeviceSignIn, type GithubRepo } from "@/components/github-connect"
 import { filterGithubRepos } from "@/components/github-connect-domain"
 import { useLanguage } from "@/context/language"
+import { OffInLocal } from "@/features/local/off-in-local"
 import { homePath } from "../../composer/home-path"
 import { Choices, Field, focusSoon, Panel, Waiting } from "./dialog-parts"
 
@@ -44,6 +45,11 @@ export function DialogCloneRepository(props: { home?: string; onOpened: (directo
         closeLabel={language.t("vxs.onboarding.close", { title: language.t("vxs.onboarding.clone.title") })}
         closeTitle={language.t("common.close")}
       />
+      <div data-slot="off-in-local">
+        <Suspense>
+          <OffInLocal source={["github", "git-remote"]} named />
+        </Suspense>
+      </div>
       <Switch>
         <Match when={github.store.mode === "checking"}>
           <VxsDialogBody>
