@@ -3,7 +3,8 @@
 import type { ToolPart } from "@vectordevai/sdk/v2"
 import { Collapsible } from "@vectordevai/ui/collapsible"
 import { Orbit, ToolGlyph } from "@vectordevai/session-ui/signature/tool-glyph"
-import { createMemo, For, Show, untrack, type JSX } from "solid-js"
+import { createComputed, createEffect, createMemo, For, on, Show, untrack, type JSX } from "solid-js"
+import { unwrap } from "solid-js/store"
 import { useLocation } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -12,11 +13,13 @@ import { useFrameContext } from "../../frame/frame-context"
 import { inOwnWindow } from "./browser-stage"
 import { askCopies, browserControl, surface } from "./control-store"
 import { browserWindowApi } from "./desktop-window"
+import { PausedGlyph } from "./glyphs"
 import { addShot } from "./shot-queue"
-import { browserCall, currentTurn, isBrowserTool } from "./steps"
+import { currentTurn, isBrowserTool, rowCall } from "./steps"
 
 /** The pictures the row shows before it only counts them. */
 const SHOWN = 3
+const OPENED: string[] = ["vxs.browser.step.open", "vxs.browser.step.openTab"]
 
 export function BrowserGroup(props: {
   parts: ToolPart[]
@@ -40,46 +43,51 @@ export function BrowserGroup(props: {
   const session = () => props.parts[0]?.sessionID ?? ""
 
   const asked = createMemo(() => new Set((sync().data.permission[session()] ?? []).map((item) => item.tool?.callID)))
-  const steps = createMemo(() => {
-    // Read again when one of these calls moves on, and not with every other part of the session.
-    const parts = props.parts.map((part) => ({ part, status: part.state.status }))
-    const before = untrack(() =>
-      (sync().data.message[session()] ?? [])
-        .flatMap((message) => sync().data.part[message.id] ?? [])
-        .filter((part): part is ToolPart => part.type === "tool" && isBrowserTool(part)),
-    )
-    return parts
+  const steps = createMemo(() =>
+    // Read again when one of these calls moves on, and not with every other part of the session (transcript-row.tsx).
+    props.parts
+      .map((part) => ({ part, status: part.state.status, input: unwrap(part.state.input) }))
       .filter((item) => !asked().has(item.part.callID))
       .map((item) => ({
         id: item.part.id,
-        ...untrack(() =>
-          browserCall(
-            item.part,
-            before.slice(
-              0,
-              before.findIndex((part) => part.id === item.part.id),
-            ),
-          ),
-        ),
-      }))
-  })
+        status: item.status,
+        ...untrack(() => {
+          const parts = unwrap(sync().data.part)
+          return rowCall(unwrap(sync().data.message[session()] ?? []), (message) => parts[message] ?? [], item.input)
+        }),
+      })),
+  )
   const label = (step: ReturnType<typeof steps>[number]) =>
     step.verb ? [t(step.verb), step.target].filter(Boolean).join(" ") : t("vxs.browser.row.undone")
   const last = () => steps().findLast((step) => step.verb) ?? steps().at(-1)
   const running = () =>
     props.busy && props.parts.some((part) => part.state.status === "running" && !asked().has(part.callID))
-  // Only the last of the turn's rows is where the run stands still.
-  const paused = createMemo(() => {
-    if (browserControl(layout.sessionKey()).takenOver !== props.userMessageID) return false
-    const tail = sync().data.message[session()]?.findLast((message) => message.role === "assistant")
+  // The turn's last row of them is where the run is, or stands still.
+  const latest = createMemo(() => {
+    const tail = sync().data.message[session()]?.findLast(
+      (message) =>
+        message.role === "assistant" &&
+        message.parentID === props.userMessageID &&
+        sync().data.part[message.id]?.some((part) => part.type === "tool" && isBrowserTool(part)),
+    )
     const end = tail && sync().data.part[tail.id]?.findLast((part) => part.type === "tool" && isBrowserTool(part))
     return end?.id === props.parts.at(-1)?.id
   })
+  const paused = () => latest() && browserControl(layout.sessionKey()).takenOver === props.userMessageID
+  /** Vector went on elsewhere since: the row is named after the page it opened, and the size it had. */
+  const visit = () => {
+    const opened = latest() ? undefined : steps().find((step) => OPENED.includes(step.verb ?? "") && step.target)
+    if (!opened) return
+    const size = steps().find((step) => step.verb === "vxs.browser.step.resize")?.target
+    const width = Number.parseInt(size ?? "")
+    const device = width < 600 ? "phone" : width < 1024 ? "tablet" : "desktop"
+    return [label(opened), size && t(`vxs.browser.row.${device}`, { size })].filter(Boolean).join(" · ")
+  }
   const detail = () => {
     const step = last()
-    if (!step) return ""
+    if (!step || step.status === "pending") return ""
     if (paused()) return [t("vxs.browser.row.paused"), step.where || step.target].filter(Boolean).join(" · ")
-    return [label(step), step.where].filter(Boolean).join(" · ")
+    return visit() ?? [label(step), step.where].filter(Boolean).join(" · ")
   }
   const shots = createMemo(() =>
     steps().flatMap((step, index) => (step.shot ? [{ ...step, n: index + 1, shot: step.shot }] : [])),
@@ -112,71 +120,90 @@ export function BrowserGroup(props: {
     addShot(layout.sessionKey(), id)
   }
 
+  // The second call turns the first one's row into this one: the keyboard goes along.
+  const place: { root?: HTMLDivElement; held?: boolean } = {}
+  const grouped = createMemo(() => props.parts.length > 1)
+  createComputed(on(grouped, () => (place.held = !!place.root?.contains(document.activeElement)), { defer: true }))
+  createEffect(
+    on(
+      grouped,
+      () => {
+        if (place.held) place.root?.querySelector<HTMLElement>('button[data-slot="collapsible-trigger"]')?.focus()
+      },
+      { defer: true },
+    ),
+  )
+
   return (
-    <Show when={props.parts.length > 1} fallback={<Show when={props.parts[0]}>{(part) => props.call(part())}</Show>}>
-      <div data-vxs-part="browser-group" data-timeline-part-ids={props.parts.map((part) => part.id).join(",")}>
-        <Collapsible open={props.open} onOpenChange={toggle} variant="ghost" class="tool-collapsible">
-          <Collapsible.Trigger>
-            <div data-component="context-tool-group-trigger">
-              <span data-slot="vxs-tool-glyph" data-pending={running() ? "" : undefined}>
-                <Show when={running()} fallback={<ToolGlyph name="globe" />}>
-                  <Orbit />
-                </Show>
-              </span>
-              <span data-slot="context-tool-group-title" class="min-w-0 flex items-center">
-                <span data-slot="context-tool-group-label">{t("vxs.browser.label")}</span>
-                <span
-                  data-slot="context-tool-group-summary"
-                  class="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap"
-                >
-                  {detail()}
+    <div ref={(root) => (place.root = root)}>
+      <Show when={grouped()} fallback={<Show when={props.parts[0]}>{(part) => props.call(part())}</Show>}>
+        <div data-vxs-part="browser-group" data-timeline-part-ids={props.parts.map((part) => part.id).join(",")}>
+          <Collapsible open={props.open} onOpenChange={toggle} variant="ghost" class="tool-collapsible">
+            <Collapsible.Trigger>
+              <div data-component="context-tool-group-trigger">
+                <span data-slot="vxs-tool-glyph" data-pending={running() ? "" : undefined}>
+                  <Show when={!paused()} fallback={<PausedGlyph />}>
+                    <Show when={running()} fallback={<ToolGlyph name="globe" />}>
+                      <Orbit />
+                    </Show>
+                  </Show>
                 </span>
-                <Show when={!running() && !paused()}>
-                  <span data-slot="count">
-                    {t(steps().length === 1 ? "vxs.browser.row.steps.one" : "vxs.browser.row.steps", {
-                      count: steps().length,
-                    })}
+                <span data-slot="context-tool-group-title" class="min-w-0 flex items-center">
+                  <span data-slot="context-tool-group-label">{t("vxs.browser.label")}</span>
+                  <span
+                    data-slot="context-tool-group-summary"
+                    class="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap"
+                  >
+                    {detail()}
                   </span>
-                </Show>
-              </span>
-              <Collapsible.Arrow />
+                  <Show when={!running() && !paused()}>
+                    <span data-slot="count">
+                      {t(steps().length === 1 ? "vxs.browser.row.steps.one" : "vxs.browser.row.steps", {
+                        count: steps().length,
+                      })}
+                    </span>
+                  </Show>
+                </span>
+                <Collapsible.Arrow />
+              </div>
+            </Collapsible.Trigger>
+            <Collapsible.Content>
+              <div data-component="context-tool-group-list">
+                <For each={props.parts}>{(part) => props.call(part)}</For>
+              </div>
+            </Collapsible.Content>
+          </Collapsible>
+          <Show when={shots().length > 0 && !props.open}>
+            <div data-slot="shots">
+              <For each={shots().slice(0, SHOWN)}>
+                {(step) => (
+                  <button
+                    type="button"
+                    aria-label={t("vxs.browser.row.open", { n: step.n, label: label(step) })}
+                    title={t("vxs.browser.row.open.title", { n: step.n, label: label(step) })}
+                    onClick={() => show(step.id)}
+                  >
+                    <img src={step.shot} alt="" draggable={false} />
+                  </button>
+                )}
+              </For>
+              <Show when={shots()[SHOWN]}>
+                {(step) => (
+                  <button
+                    type="button"
+                    aria-label={t(shots().length === SHOWN + 1 ? "vxs.browser.row.more.one" : "vxs.browser.row.more", {
+                      count: shots().length - SHOWN,
+                    })}
+                    onClick={() => show(step().id)}
+                  >
+                    +{shots().length - SHOWN}
+                  </button>
+                )}
+              </Show>
             </div>
-          </Collapsible.Trigger>
-          <Collapsible.Content>
-            <div data-component="context-tool-group-list">
-              <For each={props.parts}>{(part) => props.call(part)}</For>
-            </div>
-          </Collapsible.Content>
-        </Collapsible>
-        <Show when={shots().length > 0 && !props.open}>
-          <div data-slot="shots">
-            <For each={shots().slice(0, SHOWN)}>
-              {(step) => (
-                <button
-                  type="button"
-                  aria-label={t("vxs.browser.row.open", { n: step.n, label: label(step) })}
-                  onClick={() => show(step.id)}
-                >
-                  <img src={step.shot} alt="" draggable={false} />
-                </button>
-              )}
-            </For>
-            <Show when={shots()[SHOWN]}>
-              {(step) => (
-                <button
-                  type="button"
-                  aria-label={t(shots().length === SHOWN + 1 ? "vxs.browser.row.more.one" : "vxs.browser.row.more", {
-                    count: shots().length - SHOWN,
-                  })}
-                  onClick={() => show(step().id)}
-                >
-                  +{shots().length - SHOWN}
-                </button>
-              )}
-            </Show>
-          </div>
-        </Show>
-      </div>
-    </Show>
+          </Show>
+        </div>
+      </Show>
+    </div>
   )
 }

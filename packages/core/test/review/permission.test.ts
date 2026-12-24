@@ -4,6 +4,7 @@ import {
   CHECK_COMMANDS,
   COVERAGE_COMMANDS,
   ASKED_FILES,
+  ASKED_WORDS,
   CREDENTIAL_FILES,
   ENV_FILES,
   HELD_FILES,
@@ -369,6 +370,7 @@ describe("holdback's read rules (VS-34, SF-14)", () => {
   test("reviews hold back what an agent asks about, and beside it only a repository's own settings", () => {
     const patterns = (list: readonly { patterns: readonly string[] }[]) => list.flatMap((held) => held.patterns)
     const asked = patterns(ASKED_FILES)
+    expect(ASKED_WORDS.filter((word) => !asked.includes(word))).toEqual([])
     const held = patterns(HELD_FILES)
     expect(asked.filter((pattern) => !held.includes(pattern))).toEqual([])
     expect(held.filter((pattern) => !asked.includes(pattern))).toEqual([

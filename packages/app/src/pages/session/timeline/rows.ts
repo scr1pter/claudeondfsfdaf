@@ -65,11 +65,12 @@ export namespace Timeline {
     const previousUserMessage = index > 0
     const userParts = getMessageParts(userMessage.id)
     const comments = userParts.flatMap((p) => MessageComment.fromPart(p) ?? [])
-    const compaction = userParts.some((p) => p.type === "compaction")
     const interruptedMessageIndex = assistantMessages.findIndex((m) => m.error?.name === "MessageAbortedError")
     const interrupted = interruptedMessageIndex !== -1
     const failed = assistantMessages.find((m) => m.error && m.error.name !== "MessageAbortedError")
     const error = failed?.error
+    // A compaction that failed or was stopped replaced nothing: the model still gets the whole conversation.
+    const compacted = !failed && !interrupted && userParts.some((p) => p.type === "compaction")
 
     const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) =>
       getMessageParts(message.id)
@@ -82,28 +83,27 @@ export namespace Timeline {
       isActive && status !== "idle",
       assistantMessages.map((message) => getMessageParts(message.id)),
     )
-    const assistantItems =
-      interrupted && !compaction
-        ? [
-            ...groupParts(
-              assistantPartRefs.filter((ref) => ref.messageIndex <= interruptedMessageIndex),
-              false,
-              !!signature,
-            ).map((group) => ({
-              type: "part" as const,
-              group,
-            })),
-            { type: "interrupted" as const },
-            ...groupParts(
-              assistantPartRefs.filter((ref) => ref.messageIndex > interruptedMessageIndex),
-              working,
-              !!signature,
-            ).map((group) => ({
-              type: "part" as const,
-              group,
-            })),
-          ]
-        : groupParts(assistantPartRefs, working, !!signature).map((group) => ({ type: "part" as const, group }))
+    const assistantItems = interrupted
+      ? [
+          ...groupParts(
+            assistantPartRefs.filter((ref) => ref.messageIndex <= interruptedMessageIndex),
+            false,
+            !!signature,
+          ).map((group) => ({
+            type: "part" as const,
+            group,
+          })),
+          { type: "interrupted" as const },
+          ...groupParts(
+            assistantPartRefs.filter((ref) => ref.messageIndex > interruptedMessageIndex),
+            working,
+            !!signature,
+          ).map((group) => ({
+            type: "part" as const,
+            group,
+          })),
+        ]
+      : groupParts(assistantPartRefs, working, !!signature).map((group) => ({ type: "part" as const, group }))
     if (previousUserMessage) rows.push(new TimelineRow.TurnGap({ userMessageID: userMessage.id }))
 
     if (comments.length > 0)
@@ -120,7 +120,7 @@ export namespace Timeline {
       }),
     )
 
-    if (compaction) {
+    if (compacted) {
       rows.push(
         new TimelineRow.TurnDivider({
           userMessageID: userMessage.id,
