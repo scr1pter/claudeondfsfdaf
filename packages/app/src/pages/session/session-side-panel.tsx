@@ -141,6 +141,7 @@ import {
   type EngineeringTimelineEvent,
 } from "@/utils/engineering-timeline"
 import { showToast } from "@/utils/toast"
+import { dismissVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
@@ -2414,14 +2415,18 @@ export function CodespaceWorkbench(props: {
       setDraftBases(path, state.base)
     },
     outdated: (path) => void file.load(path, { force: true }),
-    conflicted: (path, useDisk) =>
-      showToast({
+    conflicted: (path, useDisk) => {
+      const notice = showToast({
         title: "Workspace file changed",
-        // The way back to the other text, also after the next save: long enough to read and decide.
+        // The way back to the other text, also after the next save: long enough to read and decide. Signature shows one
+        // notice at a time, and only one that stays steps back, or a save that failed would be told that much later.
         duration: 30_000,
+        persistent: signature(),
         actions: [{ label: "Use the other version", onClick: useDisk }],
         description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
-      }),
+      })
+      if (signature()) setTimeout(() => dismissVxsToast(notice), 60_000)
+    },
     failed: (path, error) =>
       showToast({
         variant: "error",

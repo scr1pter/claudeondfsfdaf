@@ -440,6 +440,45 @@ for (const computer of ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64"])
       await expect.poll(saved).toBe("a  !\r\nnew\r\nb\t\r\n\r\ncrlf\r\n")
       await type("a\nb\r\nc\nmixed\r\n\r\n", "mixed")
       await expect.poll(saved).toBe("a!\nnew\r\nb\r\nc\nmixed\r\n\r\n")
+      await outside("a!\nnew\nb\r\nc\nmixed\r\n\r\n")
+      await expect(lines.filter({ hasText: "mixed" })).toBeVisible()
+      await page.keyboard.press("ControlOrMeta+Home")
+      await page.keyboard.press("ArrowDown")
+      await page.keyboard.press("End")
+      // The same words with other line ends, as git writes them: the next save has the new ones.
+      await outside("a!\nnew\nb\nc\nmixed\n\n")
+      await page.waitForTimeout(1500)
+      await page.keyboard.type("er")
+      await expect.poll(saved).toBe("a!\nnewer\nb\nc\nmixed\n\n")
+      // Everything deleted and taken back: the file as it was.
+      await outside("one\r\ntwo\r\nback")
+      await expect(lines.filter({ hasText: "back" })).toBeVisible()
+      await page.keyboard.press("ControlOrMeta+a")
+      await page.keyboard.press("Delete")
+      await expect.poll(saved).toBe("")
+      await page.keyboard.press("ControlOrMeta+z")
+      await expect.poll(saved).toBe("one\r\ntwo\r\nback")
+    })
+
+    test("lines cut, moved, indented and taken back keep their own ends", async ({ page }) => {
+      const events: unknown[] = []
+      await openEditor(page, { busy: false, events })
+      const outside = async (content: string) => {
+        await page.evaluate(
+          (body) => fetch("http://127.0.0.1:4096/file/write", { method: "POST", body: JSON.stringify(body) }),
+          { path: "README.md", content },
+        )
+        events.push({
+          directory: "/Users/you/vector",
+          payload: { type: "file.watcher.updated", properties: { file: "README.md", event: "change" } },
+        })
+      }
+      const lines = editor(page).locator(".monaco-editor .view-line")
+      const sent = writes(page)
+      const saved = () => sent.at(-1)?.content
+      await row(page, "README.md").click()
+      await lines.first().click()
+      await expect.poll(() => codeFocused(page)).toBe(true)
       // Two lines cut and taken back, and two carets at once: every line keeps its own end.
       await outside("a\nb\r\nc\r\nd\nundo\n")
       await expect(lines.filter({ hasText: "undo" })).toBeVisible()
@@ -470,25 +509,6 @@ for (const computer of ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64"])
       await page.keyboard.press("ControlOrMeta+a")
       await page.keyboard.press("Tab")
       await expect.poll(saved).toBe(many.map((line) => `  ${line}`).join(""))
-      await page.keyboard.press("ControlOrMeta+Home")
-      await outside("a!\nnew\nb\r\nc\nmixed\r\n\r\n")
-      await expect(lines.filter({ hasText: "mixed" })).toBeVisible()
-      await page.keyboard.press("ControlOrMeta+Home")
-      await page.keyboard.press("ArrowDown")
-      await page.keyboard.press("End")
-      // The same words with other line ends, as git writes them: the next save has the new ones.
-      await outside("a!\nnew\nb\nc\nmixed\n\n")
-      await page.waitForTimeout(1500)
-      await page.keyboard.type("er")
-      await expect.poll(saved).toBe("a!\nnewer\nb\nc\nmixed\n\n")
-      // Everything deleted and taken back: the file as it was.
-      await outside("one\r\ntwo\r\nback")
-      await expect(lines.filter({ hasText: "back" })).toBeVisible()
-      await page.keyboard.press("ControlOrMeta+a")
-      await page.keyboard.press("Delete")
-      await expect.poll(saved).toBe("")
-      await page.keyboard.press("ControlOrMeta+z")
-      await expect.poll(saved).toBe("one\r\ntwo\r\nback")
     })
   })
 
