@@ -1,6 +1,7 @@
 // The first message of a new session (U53): the session opens whatever else the page reads meanwhile, and the stage is
 // never empty on the way. The page once stayed on the new session screen for good: a read that started after Enter
-// emptied the page while the session's own page was already on its way (signature/frame/route-stage.tsx).
+// emptied the page while the session's own page was already on its way. That these reads no longer empty it is proved
+// here; that a move ends on its page even when one does, in src/signature/frame/route-stage.test.tsx.
 // Run: bunx playwright test e2e/signature/first-message.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
@@ -28,6 +29,9 @@ const policy = {
   review: { privacy: "standard", attested: [] },
   models: [],
 }
+
+/** The page's own reads name the folder; the sidebar's, which stands outside the page, names none. */
+const ofPage = (url: string) => new URL(url).searchParams.has("directory")
 
 /**
  * A new session whose engine reloads its settings while the first message makes the session, so the page reads zero data
@@ -58,8 +62,7 @@ async function open(page: Page, input: { late: boolean }) {
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
   await page.route(/\/zdr(?:\?|$)/, async (route) => {
-    // The model button's own read names no folder.
-    if (!new URL(route.request().url()).searchParams.has("directory")) {
+    if (ofPage(route.request().url())) {
       read.started.resolve()
       await read.answer.promise
     }
@@ -124,9 +127,10 @@ async function expectSession(page: Page) {
 }
 
 test("the session opens although the page starts to read something after Enter", async ({ page }) => {
-  const { read, messages } = await open(page, { late: true })
+  const { messages } = await open(page, { late: true })
+  const late = page.waitForResponse((response) => /\/zdr\?/.test(response.url()) && ofPage(response.url()))
   await send(page)
-  await read.answer.promise
+  await (await late).finished()
   // The late answer is drawn before the messages come: the order that left the new session screen standing.
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   messages.resolve()
