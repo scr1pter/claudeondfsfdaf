@@ -159,15 +159,23 @@ test("only the owner changes, approves, continues or discards a plan, over every
     // The words of a request are the sender's to change.
     expect((await patch(owner, { ...text, text: "Go on" })).status).toBe(200)
 
-    // Commands stay closed to a guest. One asks for a plan only when it says so and runs on the plan agent.
-    const offered = async (input: Record<string, unknown>) => {
+    // Commands stay closed to a guest. One asks for a plan only when it says so and runs on the plan agent, or when it
+    // is sent to the plan agent while a plan is asked for.
+    const other = ((await (await send("POST", "/session", owner, {})).json()) as { id: string }).id
+    const offered = async (input: Record<string, unknown>, session = id) => {
       seen.length = 0
-      const result = await send("POST", `${at}/command`, owner, { command: "look", arguments: "it", ...input })
+      const result = await send("POST", `/session/${session}/command`, owner, {
+        command: "look",
+        arguments: "it",
+        ...input,
+      })
       expect(result.status).toBe(200)
       return seen.some((request) => request.tools?.some((tool) => tool.function.name === "plan_write"))
     }
     expect(await offered({ agent: "plan", plan: true })).toBe(true)
-    expect(await offered({ agent: "plan" })).toBe(false)
+    expect(await offered({ agent: "plan" })).toBe(true)
+    expect(await offered({ agent: "plan" }, other)).toBe(false)
+    expect(await offered({}, other)).toBe(false)
     // In Plan mode no command leaves it, whichever agent its sender names.
     const elsewhere = await send("POST", `${at}/command`, owner, {
       command: "look",
