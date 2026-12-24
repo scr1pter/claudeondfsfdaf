@@ -12,6 +12,7 @@ mock.module("solid-js/store", () => store)
 const nothing = () => undefined
 mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "/server/c2VydmVy/session/ses_a" }) }))
 mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
+mock.module("@/context/command", () => ({ useCommand: () => ({ trigger: nothing }) }))
 mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
 const stops: unknown[] = []
 const computer = { supported: true, command: async (...command: unknown[]) => void stops.push(command) }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { ToolPart } from "@vectordevai/sdk/v2/client"
+import type { Part, ToolPart } from "@vectordevai/sdk/v2/client"
 import type { Research } from "@vectordevai/schema/research"
 import {
   elapsed,
@@ -206,6 +206,42 @@ describe("the runs of a session", () => {
     expect([before?.ending, before?.tasks.map((task) => task.halted)]).toEqual(["stopped", [true, true]])
     const [after] = runGroups([...stopped, { parts: [researcher("c", {})], turn: "u2" }], planOf)
     expect([after?.ending, after?.tasks.map((task) => task.halted)]).toEqual([undefined, [true, true, false]])
+  })
+
+  const says = (id: string, over: Record<string, unknown> = {}) =>
+    ({ id, messageID: "msg", sessionID: "ses", type: "text", text: "Words", ...over }) as unknown as Part
+  const user = (turn: string, ...parts: Part[]) => ({ parts, turn, sent: true })
+  const step = (turn: string, ...parts: Part[]) => ({ parts, turn })
+  const lead = [user("u1", says("q")), step("u1", plan("p", "run_1"), researcher("a", { sessionId: "ses_a" }))]
+  const current = (...after: Parameters<typeof runGroups>[0][number][]) =>
+    runGroups([...lead, ...after], planOf)[0]?.current
+
+  test("a run is at work in its own turn, not while another question is answered", () => {
+    expect(current()).toBe(true)
+    expect(current(step("u1", says("done")))).toBe(true)
+    expect(current(step("u1", says("done")), user("u2", says("2+2")))).toBe(false)
+    expect(current(step("u1", says("done")), user("u2", says("2+2")), step("u2", says("4")))).toBe(false)
+    expect(current({ ...step("u1", researcher("b", {})), ending: "stopped" }, user("u2", says("2+2")))).toBe(false)
+    // Going on with it makes the new turn its own.
+    expect(current(step("u1", says("done")), user("u2", says("go on")), step("u2", researcher("b", {})))).toBe(true)
+  })
+
+  test("a run goes on in the turn its researchers' return starts, and in one that only carries on", () => {
+    const over = step("u1", says("I wait"))
+    const back = user("u3", says("note", { synthetic: true, metadata: { taskNotification: { taskID: "ses_a" } } }))
+    const other = user("u3", says("note", { synthetic: true, metadata: { shellNotification: { shellID: "sh_1" } } }))
+    expect(current(over, back, step("u3", says("so")))).toBe(true)
+    // Another question was asked while they worked.
+    expect(current(over, user("u2", says("2+2")), step("u2", says("4")), back)).toBe(true)
+    expect(current(over, user("u2", says("2+2")), step("u2", says("4")), other)).toBe(false)
+    // Written while the lead was still at work, or by the engine itself after it had made room.
+    expect(current(user("u2", says("look at refunds too")), step("u2", says("yes")))).toBe(true)
+    const room = user("u2", { ...says("c"), type: "compaction", auto: true } as Part)
+    const on = user("u3", says("continue", { synthetic: true, metadata: { compaction_continue: true } }))
+    expect(current(over, room, step("u2", says("summary")), on, step("u3", says("so")))).toBe(true)
+    // A note that waited for the next question leaves that question its own.
+    const stopped = { ...step("u1", researcher("b", {})), ending: "stopped" as const }
+    expect(current(stopped, back, user("u4", says("2+2")))).toBe(false)
   })
 
   test("a plan that was not approved starts no run", () => {

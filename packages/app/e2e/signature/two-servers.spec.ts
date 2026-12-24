@@ -74,6 +74,8 @@ async function open(
     desktop?: boolean
     /** A new session in a repository of the build box instead of the chat. */
     draft?: boolean
+    /** What the box answers besides, by path. */
+    more?: Record<string, unknown>
   },
   on = true,
 ) {
@@ -117,10 +119,21 @@ async function open(
       "/mcp": {},
       "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
       "/local/egress/summary": counters,
+      "/local/recommend": {
+        hardware: { summary: "64 GB of memory", kind: "cpu", total: 64, usable: 48 },
+        tier: "cpu",
+        summary: "",
+        label: "",
+        date: "",
+        roles: {},
+        alternatives: [],
+      },
       "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
-      // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time.
-      "/provider": setup.mock.provider,
+      // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time. The
+      // setup card of a new session offers ways to get models only where there are none.
+      "/provider": said.draft ? { all: [], connected: [], default: {} } : setup.mock.provider,
+      ...said.more,
     }
     return route.fulfill({ json: answers[path] ?? (path.startsWith("/zdr") ? said.zdr : undefined) ?? [], headers })
   })
@@ -240,11 +253,12 @@ const desktop = async (page: Page) => {
   )
   await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
-    const body = (await response.text()).replace(
-      "void bootstrap()",
-      "Object.assign(platform, __desktop);\nvoid bootstrap()",
-    )
-    if (!body.includes("__desktop")) throw new Error("entry.tsx no longer starts with bootstrap()")
+    // The engine is the app's own there, not an address on this computer, which can be a tunnel.
+    const body = (await response.text())
+      .replace("void bootstrap()", "Object.assign(platform, __desktop);\nvoid bootstrap()")
+      .replace("servers: [server]", 'servers: [{ ...server, type: "sidecar", variant: "base" }]')
+    if (!body.includes("__desktop") || !body.includes('"sidecar"'))
+      throw new Error("entry.tsx no longer starts with bootstrap() and one server")
     return route.fulfill({ response, body })
   })
 }
@@ -259,7 +273,7 @@ const words = "run the slow tests"
 test("only a chat on this computer offers to push or open its folder with this computer's programs", async ({
   page,
 }) => {
-  await open(page, { here: "off", box: "off", desktop: true })
+  const paths = await open(page, { here: "off", box: "off", desktop: true })
   const offered = async () => {
     await page.locator('[data-vxs-part="session-menu-trigger"]').click()
     await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible()
@@ -278,7 +292,7 @@ test("only a chat on this computer offers to push or open its folder with this c
     return { push, finder, commands }
   }
   expect(await offered()).toEqual({ push: 0, finder: 0, commands: 0 })
-  await page.goto(scenario({ cloud: {} }).paths.session)
+  await page.goto(`/server/${base64Encode("sidecar")}/session/${paths.session.split("/").pop()}`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   expect(await offered()).toEqual({ push: 1, finder: 1, commands: 2 })
 })
@@ -300,7 +314,8 @@ for (const on of [true, false]) {
     page,
   }) => {
     await open(page, { here: "off", box: "on" }, on)
-    await expect(pill(page)).toHaveText("Local on build-box.test")
+    if (on) await expect(pill(page)).toHaveAccessibleName(/^build-box\.test, Vector Local\b/)
+    if (!on) await expect(pill(page)).toHaveText("Local on build-box.test")
     await ask(page)
     await expect(page.getByText(/^(Off in Vector Local|Vector Local is on for build-box.test)/).first()).toBeVisible()
     await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -424,6 +439,76 @@ for (const on of [true, false]) {
     await dialog.getByRole("button", { name: "Queue it" }).click()
     await expect.poll(() => sent(page)).toEqual([words])
   })
+
+  for (const left of [false, true])
+    test(`${design}, a fork ${left ? "leaves someone who went to another chat where they are" : "opens on its chat's server"}`, async ({
+      page,
+    }) => {
+      const named = (id: string, title: string) => ({ id, slug: id, projectID: "proj_box", directory, title, time })
+      const time = { created: Date.now(), updated: Date.now() }
+      const text = "Sign it with the new key"
+      const model = { providerID: "anthropic", modelID: "claude-sonnet-5-5" }
+      const info = { id: "msg_0001", sessionID: "ses_box", role: "user", time, agent: "build", model }
+      const fork = named("ses_fork", "Sign the nightly build (fork #1)")
+      const parts = [{ id: "prt_0001", sessionID: "ses_box", messageID: info.id, type: "text", text }]
+      await open(
+        page,
+        {
+          here: "off",
+          box: "off",
+          more: {
+            "/session/ses_box/message": [{ info, parts }],
+            "/session/ses_fork": fork,
+            "/session/ses_other": named("ses_other", "Clean the build cache"),
+            "/session/ses_other/message": [
+              { info: { ...info, sessionID: "ses_other" }, parts: [{ ...parts[0], sessionID: "ses_other" }] },
+            ],
+          },
+        },
+        on,
+      )
+      const held = Promise.withResolvers<void>()
+      if (!left) held.resolve()
+      await page.route(`${box}/session/ses_box/fork*`, async (route) => {
+        await held.promise
+        return route.fulfill({ json: fork, headers: { "access-control-allow-origin": "*" } })
+      })
+      await editor(page).click()
+      await page.keyboard.type("/fork")
+      await expect(page.locator('[data-slash-id="session.fork"], [data-command="session.fork"]').first()).toBeVisible()
+      await page.keyboard.press("Enter")
+      const dialog = page.getByRole("dialog")
+      const asked = page.waitForRequest(`${box}/session/ses_box/fork*`)
+      const answered = page.waitForResponse(`${box}/session/ses_box/fork*`)
+      // Today's dialog forks at the press on the message.
+      await (on ? dialog.getByRole("button", { name: "Fork", exact: true }) : dialog.getByText(text)).click()
+      await asked
+      if (!left) {
+        await expect(page).toHaveURL(`/server/${base64Encode(box)}/session/ses_fork`)
+        await expect(editor(page)).toHaveText(text)
+        return
+      }
+
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveCount(0)
+      const other = `/server/${base64Encode(box)}/session/ses_other`
+      await page.evaluate((next) => {
+        history.pushState({}, "", next)
+        dispatchEvent(new PopStateEvent("popstate"))
+      }, other)
+      await expect(page.getByText("Clean the build cache").first()).toBeVisible()
+      // A dialog opened there is not the fork's to close.
+      await editor(page).click()
+      await page.keyboard.type("/fork")
+      await expect(page.locator('[data-slash-id="session.fork"], [data-command="session.fork"]').first()).toBeVisible()
+      await page.keyboard.press("Enter")
+      await expect(dialog).toBeVisible()
+      held.resolve()
+      await (await answered).finished()
+      await page.keyboard.type("cache")
+      await expect(dialog.locator("input")).toHaveValue("cache")
+      await expect(page).toHaveURL(other)
+    })
 
   test(`${design}, agreeing in the model picker is said to the chat's server`, async ({ page }) => {
     const agreed: unknown[] = []

@@ -62,6 +62,7 @@ export const gettingHelp = {
   "vxs.where.host.at": "Settings › Vector Local",
   "vxs.where.settings.at": "The gear at the foot of the sidebar",
   "vxs.where.message.at": "The message box of any session",
+  "vxs.where.mode.at": "The mode button in the message box, Manual in a new session",
   "vxs.where.mic.at": "The microphone in the message box",
 
   "vxs.help.title": "Help",

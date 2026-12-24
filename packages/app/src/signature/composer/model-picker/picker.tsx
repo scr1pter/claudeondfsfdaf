@@ -6,7 +6,7 @@ import { Dialog } from "@kobalte/core/dialog"
 import { Popover } from "@kobalte/core/popover"
 import { VxsPopover, VxsPopoverContent } from "@vectordevai/ui/signature/recipes/popover"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createMemo, createSignal, onCleanup, type ComponentProps } from "solid-js"
+import { createMemo, createRenderEffect, createSignal, onCleanup, untrack, type ComponentProps } from "solid-js"
 import type { ModelSelectorModelState, ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { useNotZdr } from "@/components/model-picker-parts"
 import { registerModelPickerOpener } from "@/components/model-picker-state"
@@ -16,6 +16,10 @@ import { useLocal } from "@/context/local"
 import { ModelPickerBody, usePickerDirectory } from "./body"
 
 const WIDTH = 360
+/** As on the board; model-picker.css has the same. */
+const HEIGHT = 520
+/** What stays free between the picker and the box, and between it and the window's edge. */
+const GAP = 8
 /** The z-index a popover has by itself. */
 const LAYER = 40
 /** Under this many pixels above the composer the picker looks for room below it. */
@@ -50,6 +54,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const [nudge, setNudge] = createSignal(0)
   // Above the box, as on the board, unless that leaves few rows and there is more room under the chip.
   const [below, setBelow] = createSignal(false)
+  const [room, setRoom] = createSignal(HEIGHT)
   const open = () => props.open ?? own()
   const layer = createMemo(() => (open() ? layerOf(trigger()) : 0))
   // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
@@ -67,6 +72,21 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   }
   // The composer's chip is the one that "Choose model" opens: its host holds the open state.
   const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
+  const measure = (anchor: HTMLElement) => {
+    const from = anchor.getBoundingClientRect()
+    const box = chip() ? composerBox(anchor)?.getBoundingClientRect() : undefined
+    const top = Math.min(from.top, box?.top ?? from.top)
+    const under = window.innerHeight - from.bottom
+    setNudge(chip() ? from.left - Math.round(from.left) : 0)
+    setBelow(top < ROOM && under > top)
+    setRoom((below() ? under : top) - 2 * GAP)
+    return { x: from.left, y: top, width: from.width, height: from.bottom - top }
+  }
+  // Kobalte places the picker by the height it has before its anchor is asked for: the height is there first.
+  createRenderEffect(() => {
+    const anchor = trigger()
+    if (open() && anchor) untrack(() => measure(anchor))
+  })
   onCleanup(
     registerModelPickerOpener(
       () => change(true),
@@ -78,18 +98,10 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
       open={open()}
       onOpenChange={change}
       placement={chip() ? (below() ? "bottom-start" : "top-start") : (props.placement ?? "top-start")}
-      gutter={chip() ? 8 : 6}
+      gutter={chip() ? GAP : 6}
       flip={!chip()}
-      overflowPadding={8}
-      getAnchorRect={(anchor) => {
-        const from = anchor?.getBoundingClientRect()
-        if (!from) return undefined
-        const box = chip() ? composerBox(anchor)?.getBoundingClientRect() : undefined
-        const top = Math.min(from.top, box?.top ?? from.top)
-        setNudge(chip() ? from.left - Math.round(from.left) : 0)
-        setBelow(top < ROOM && window.innerHeight - from.bottom > top)
-        return { x: from.left, y: top, width: from.width, height: from.bottom - top }
-      }}
+      overflowPadding={GAP}
+      getAnchorRect={(anchor) => anchor && measure(anchor)}
     >
       <Popover.Trigger
         as={props.triggerAs ?? "div"}
@@ -114,6 +126,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
           aria-label={language.t("vxs.models.title")}
           style={{
             "margin-left": `${nudge()}px`,
+            "max-height": chip() ? `${Math.min(HEIGHT, room())}px` : undefined,
             "z-index": props.overlayZIndex ?? (layer() > LAYER ? layer() + 1 : undefined),
           }}
           onCloseAutoFocus={() => {

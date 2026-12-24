@@ -127,6 +127,7 @@ import {
 import { SignatureDocuments } from "@/signature/screens/brain/in-session"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
 import { same } from "@/components/prompt-input/submission-state"
@@ -771,6 +772,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const modelRecommendation = createMemo(() =>
     recommendModel(economicsOutcomes() ?? [], taskCategory(), 3, recommendationModels()),
   )
+  const recommendedModel = () => {
+    const rec = modelRecommendation()
+    return props.controls.model.selection
+      .list()
+      .find((model) => model.provider.id === rec?.provider && model.id === rec?.model)
+  }
+  const recommendedTraining = () => {
+    const model = recommendedModel()
+    return model && freeModelTrainingLabel(model)
+  }
   const [recommendationDismissedFor, setRecommendationDismissedFor] = createSignal("")
   const recommendationDiffersFromCurrent = createMemo(() => {
     const rec = modelRecommendation()
@@ -1132,11 +1143,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  /** Takes a tile or a chip out of the box, with the button that was pressed: by keyboard, the words have it next. */
+  /**
+   * Takes a tile or a chip out of the box, with the button that was pressed: by keyboard, the words have it next. A
+   * second Enter was meant for the button, so it does not send them.
+   */
   const removing = (run: () => void) => {
     const keyboard = document.activeElement?.matches(":focus-visible")
     run()
-    if (keyboard) restoreFocus()
+    if (!keyboard) return
+    restoreFocus()
+    requestAnimationFrame(() => giveToBox(editorRef))
   }
   const removeItem = (item: ReturnType<typeof contextItems>[number]) =>
     removing(() => {
@@ -1584,18 +1600,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return true
   }
 
-  const [cloudAsked, setCloudAsked] = createSignal(false)
+  // By draft: this box stays while the conversation changes, and one that asks holds up no other.
+  const [cloudAsked, setCloudAsked] = createSignal<readonly ReturnType<typeof prompt.capture>[]>([])
   /** Runs `open` once zero data retention allows the cloud computer, if this is still the conversation it was asked in. */
   const whenCloudOpen = async (open: () => void) => {
-    if (cloudAsked()) return
-    setCloudAsked(true)
     const target = prompt.capture()
+    if (cloudAsked().includes(target)) return
+    setCloudAsked((asked) => [...asked, target])
     const here = () => !computerDisposed && prompt.capture() === target
     const again = () => {
       if (here()) void whenCloudOpen(open)
     }
     const shut = (await cloudShut(again)) || (await cloudInLocal(serverSDK(), again))
-    setCloudAsked(false)
+    setCloudAsked((asked) => asked.filter((item) => item !== target))
     if (!shut && here()) open()
   }
 
@@ -1697,7 +1714,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const sessionID = props.controls.session.id
     if (!sessionID || !cloudSession(sessionID) || !planRead() || !prompt.ready()) return
     // Another conversation's check, or a /cloud, is still running in this composer: this one comes after it.
-    if (cloudOpening() || cloudAsked()) return
+    if (cloudOpening() || cloudAsked().length > 0) return
     untrack(async () => {
       setCloudOpening(true)
       const target = prompt.capture()
@@ -2215,7 +2232,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const result = await sdk()
       .client.memory.documents.text({ name: current.name, text: current.text, ...(sessionID ? { sessionID } : {}) })
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
-    setPasted(undefined)
+    // A newer paste has an offer of its own by now.
+    setPasted((now) => (now?.busy ? undefined : now))
     if (result.data) {
       showToast({ title: pasteKept(current.name) })
       return
@@ -2440,6 +2458,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setScope: setResearchScope,
     cloud: cloudPlace.chosen,
   }
+  // Noted while the composer stands. Read as it goes, a value that is not up to date is computed again in the middle of
+  // the page being taken down, and the whole app ends with it.
+  const left: { settings?: KeptSettings } = {}
+  createEffect(() => {
+    left.settings = props.onSettingsLeft && !props.keptSettings ? keepSettings(chips) : undefined
+  })
   const composerGone = { value: false }
   onCleanup(() => {
     composerGone.value = true
@@ -2447,7 +2471,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // A session that was deleted took its message box along.
     if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
       showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
-    if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
+    if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
@@ -2515,7 +2539,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const own = waiting()
     if (!own) return
     const now = keepSettings(chips)
-    if (prompt.current() === own.words && sameChoice(own.shown, now)) {
+    // The engine's count of a PDF's pages writes the prompt again with the same words and files.
+    if (same(prompt.current(), own.words) && sameChoice(own.shown, now)) {
       // The first model shown counts when none was known at Enter.
       if (!own.shown.model && now.model) own.shown = now
       return
@@ -2870,11 +2895,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         {(rec) => (
           <SignatureModelPill
             category={taskCategory()}
-            model={
-              props.controls.model.selection
-                .list()
-                .find((model) => model.provider.id === rec().provider && model.id === rec().model)?.name ?? rec().model
-            }
+            model={recommendedModel()?.name ?? rec().model}
+            training={recommendedTraining()}
             variant={rec().variant}
             evidence={`${rec().evidence[0]} · ${rec().pricedSamples}/${rec().sampleSize} priced`}
             onUse={useRecommendedModel}
@@ -2917,6 +2939,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             effort — {modelRecommendation()?.evidence[0]} · {modelRecommendation()?.pricedSamples}/
             {modelRecommendation()?.sampleSize} priced
           </span>
+          <Show when={recommendedTraining()}>
+            {(label) => <span class="shrink-0 text-[color:var(--vx-amber)]">{label()}</span>}
+          </Show>
           <button
             type="button"
             class="shrink-0 rounded-full bg-[#9374ec] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110"
@@ -3060,7 +3085,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <ComposerAgentControl state={agentControlState()} />
                 </Show>
                 {props.toolbar}
-                <Show when={store.mode !== "shell"}>
+                {/* Otherwise the place chip under the box says it. */}
+                <Show when={props.compact && store.mode !== "shell"}>
                   <LocalStatusPill
                     reader={localMode}
                     sessionID={props.controls.session.id}
@@ -3120,6 +3146,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             speed={speed}
             terminal={store.mode === "shell"}
             compact={props.compact}
+            local={{ reader: localMode, sessionID: props.controls.session.id, sessionTitle }}
             where={
               typeof props.where === "function"
                 ? props.where(cloudPlace)

@@ -134,6 +134,7 @@ async function setup(
         time: { created: 1, updated: 1 },
       },
     ],
+    ...(input.limited ? { capabilities: { permissionMode: true } } : {}),
     pageMessages: messages,
     events: () =>
       input.resumed?.()
@@ -566,10 +567,10 @@ async function recoverFromQuota(page: Page, testInfo: TestInfo, named: Locator) 
     return route.fulfill({ json: true })
   })
   page.on("request", (request) => {
-    if (
-      request.method() === "POST" &&
-      /\/session\/[^/]+\/(message|prompt_async)$/.test(new URL(request.url()).pathname)
-    )
+    if (request.method() !== "POST") return
+    const path = new URL(request.url()).pathname
+    if (path.endsWith("/mode")) posts.push({ path, data: { mode: request.postDataJSON().mode } })
+    if (/\/session\/[^/]+\/(message|prompt_async)$/.test(path))
       posts.push({ path: "unexpected-prompt", data: request.postDataJSON() })
   })
   const card = page.locator("[data-free-models-limit]")
@@ -588,7 +589,9 @@ async function recoverFromQuota(page: Page, testInfo: TestInfo, named: Locator) 
   await page.screenshot({ path: testInfo.outputPath("free-model-quota.png") })
   await card.getByRole("button", { name: "Continue with connected OpenRouter" }).click()
   await expect(card).toContainText("Continuing this conversation with your OpenRouter account.")
+  // The turn goes on in the mode the message box shows, which this conversation had not been told.
   expect(posts).toEqual([
+    { path: `/session/${sessionID}/mode`, data: { mode: "manual" } },
     { path: `/session/${sessionID}/free-models/resume`, data: { messageID: assistantID, modelID } },
   ])
   await expect(page.getByText("Please continue this exact task", { exact: true })).toHaveCount(1)

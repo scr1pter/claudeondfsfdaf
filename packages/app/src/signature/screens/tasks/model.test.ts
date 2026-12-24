@@ -2,7 +2,17 @@ import { describe, expect, test } from "bun:test"
 import type { Computer } from "@vectordevai/schema/computer"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import type { TaskAgent, TaskCard } from "@/features/background-tasks/subagent-model"
-import { countsOf, duration, handsCard, inlineQuestion, kindOf, segments, size, withSample } from "./model"
+import {
+  countsOf,
+  duration,
+  handsCard,
+  handsOutcome,
+  inlineQuestion,
+  kindOf,
+  segments,
+  size,
+  withSample,
+} from "./model"
 
 const agent = (input: Partial<TaskAgent> = {}): TaskAgent => ({
   key: "a",
@@ -116,6 +126,31 @@ describe("handsCard", () => {
   test("nothing holds the computer", () => {
     expect(handsCard(undefined, "ses_mine")).toBeUndefined()
     expect(handsCard({ ...state("ready"), holder: undefined }, "ses_mine")).toBeUndefined()
+  })
+
+  // The desktop forgets the holder as it says how the run ended.
+  const gone = (phase: Computer.ComputerPhase) => ({ ...state(phase), holder: undefined })
+  const press = (app?: string) => {
+    const shown = handsCard(state("working"), "ses_mine")
+    if (shown?.card.kind !== "holder") throw new Error("no holder")
+    return { card: shown.card, at: 5, app }
+  }
+  const acted = (actions: number) => ({ ...state("working"), holder: { ...state("working").holder!, actions } })
+  test("a run is over by the person's Stop only if it did not finish by itself first", () => {
+    expect(handsOutcome(acted(3), press())).toBe("running")
+    expect(handsOutcome(gone("stopped"), press())).toBe("over")
+    expect(handsOutcome(gone("off"), press())).toBe("over")
+    expect(handsOutcome(gone("done"), press())).toBe("none")
+  })
+  test("a run that goes on after Deny did not stop because of it", () => {
+    expect(handsOutcome(state("working"), press("Notes"))).toBe("running")
+    expect(handsOutcome(gone("done"), press("Notes"))).toBe("over")
+    expect(handsOutcome(acted(3), press("Notes"))).toBe("none")
+  })
+  test("another run is not the one that was stopped", () => {
+    const next = { ...state("working"), holder: { ...state("working").holder!, startedAt: 9 } }
+    expect(handsOutcome(next, press())).toBe("none")
+    expect(handsOutcome(next, press("Notes"))).toBe("none")
   })
 })
 

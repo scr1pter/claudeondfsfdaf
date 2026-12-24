@@ -933,8 +933,13 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
     steps.add(drawn.step)
     expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: [] })
   }
-  // The sweep went all the way from whole chips to the glyph alone.
-  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 5])
+  // From whole chips to Speed's dot: in a smaller window the sidebar gives way, and the row keeps its 356 px.
+  expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 4])
+  // The glyph alone comes with a pane beside the chat.
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(row).toHaveAttribute("data-step", "5")
+  await expect(label).toHaveCount(0)
 })
 
 // Opening the picker reads the providers again, and that builds the agents' list anew. The agent in use must not count
@@ -1058,3 +1063,33 @@ test("flag off: the model button opens today's picker", async ({ page }) => {
   await expect(page.locator(".vector-select-model-dialog")).toBeVisible()
   await expect(page.locator("[data-vxs-picker]")).toHaveCount(0)
 })
+
+for (const height of [900, 560, 480])
+  test(`flag on: in a window ${height} px high the picker stands in its place from its first frame`, async ({
+    page,
+  }) => {
+    await open(page, {}, { height })
+    await chipOf(page).waitFor()
+    const seen = await page.evaluateHandle(() => {
+      const places = new Set<string>()
+      // Right after each frame is drawn: where it stood before that nobody saw.
+      const drawn = new MessageChannel()
+      const next = () => requestAnimationFrame(() => drawn.port2.postMessage(0))
+      drawn.port1.onmessage = () => {
+        const el = document.querySelector<HTMLElement>('[data-vxs-picker="popover"]')
+        if (el) places.add(`${Math.round(el.getBoundingClientRect().bottom)}, ${el.offsetHeight} high`)
+        next()
+      }
+      next()
+      return places
+    })
+    await chipOf(page).click()
+    const picker = pickerOf(page)
+    await expect(picker).toBeVisible()
+    await settled(picker)
+    expect(await seen.evaluate((places) => [...places])).toHaveLength(1)
+    const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+    const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().top)
+    expect(at.top).toBeGreaterThanOrEqual(8)
+    expect(Math.round(box - at.bottom)).toBe(8)
+  })

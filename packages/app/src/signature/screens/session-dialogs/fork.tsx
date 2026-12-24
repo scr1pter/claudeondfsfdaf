@@ -32,10 +32,8 @@ export function ForkDialog() {
   const fork = async () => {
     if (busy() || !chosen()) return
     setBusy(true)
-    await session.fork(
-      chosen(),
-      () => showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.dialogs.fork.done") }),
-      dialog.close,
+    await session.fork(chosen(), dialog.close, () =>
+      showToast({ variant: "success", icon: "circle-check", title: language.t("vxs.dialogs.fork.done") }),
     )
     setBusy(false)
   }

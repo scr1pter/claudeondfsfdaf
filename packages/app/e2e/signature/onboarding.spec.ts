@@ -912,6 +912,22 @@ test.describe("trust", () => {
     expect(approvals(writes)).toBe(0)
   })
 
+  test("an answer that is refused leaves the keyboard on the button", async ({ page }) => {
+    await open(page, { codium: true, repository: "ask" })
+    const wait = Promise.withResolvers<void>()
+    await page.route(/\/config\/trust(?:\?|$)/, async (route) => {
+      if (route.request().method() === "GET") return route.fallback()
+      await wait.promise
+      return route.fulfill({ status: 500, json: {}, headers: { "access-control-allow-origin": "*" } })
+    })
+    const trust = dialog(page, "Trust this repository?").getByRole("button", { name: "Trust this repository" })
+    await trust.press("Enter")
+    await expect(trust).toBeDisabled()
+    wait.resolve()
+    await expect(trust).toBeEnabled()
+    await expect(trust).toBeFocused()
+  })
+
   test("Trust this repository approves once, and the setup is ready for a first task", async ({ page }) => {
     const { writes } = await open(page, { codium: true, repository: "ask" })
     const question = dialog(page, "Trust this repository?")

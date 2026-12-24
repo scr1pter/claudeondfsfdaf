@@ -15,7 +15,13 @@ import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } fr
 // Continuing is a new prompt under a fresh cap, not a resume of the stopped run.
 // `openParent` is set on a subagent's session, which continues only from its
 // main session, so the card points there instead of offering Continue.
-export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; openParent?: () => void }) {
+// `followed`: a later message went on from this stop, so there is nothing left to continue.
+export function BudgetStop(props: {
+  sessionID: string
+  stop: BudgetStopNotice
+  followed: boolean
+  openParent?: () => void
+}) {
   const sdk = useSDK()
   const sync = useSync()
   const settle = useSettleMode()
@@ -78,7 +84,7 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
           <p role="alert">{state.error}</p>
         </Show>
         <div class="flex flex-wrap gap-2">
-          <Show when={!state.continued && copy().continueLabel}>
+          <Show when={!state.continued && !props.followed && copy().continueLabel}>
             {(label) => (
               <Button disabled={state.busy} onClick={() => void resume()}>
                 {label()}
@@ -96,7 +102,7 @@ export function BudgetStop(props: { sessionID: string; stop: BudgetStopNotice; o
             </Button>
           </Show>
         </div>
-        <Show when={copy().continueLabel || props.openParent}>
+        <Show when={(!props.followed && copy().continueLabel) || props.openParent}>
           <p>{copy().footnote}</p>
         </Show>
       </div>

@@ -180,6 +180,25 @@ test("a job's model is saved under the config key Vector Local's Roles uses, and
   ])
 })
 
+test("a free model that may train on prompts says so wherever the page offers it", async ({ page }) => {
+  await open(page, { free: true })
+  const label = "May train on your prompts"
+  await chip(page, "Titles and summaries").click()
+  const row = menu(page).getByRole("button", { name: /^Free model 1/ })
+  await expect(row).toContainText(label)
+  await expect(menu(page).getByRole("button", { name: /^Free model 2/ })).not.toContainText(label)
+  await row.hover()
+  await expect(menu(page).locator('[data-part="foot"]')).toHaveText("Sends this job's requests to Vector")
+  await page.keyboard.press("Escape")
+  await expect(menu(page)).toHaveCount(0)
+
+  await page.getByRole("textbox", { name: "Search models" }).fill("Free model")
+  const listed = (name: string) => view(page).locator('[data-part="model"]').filter({ hasText: name })
+  await expect(listed("Free model 1")).toContainText(label)
+  await expect(listed("Free model 2")).toBeVisible()
+  await expect(listed("Free model 2")).not.toContainText(label)
+})
+
 test("the keys of a word an input method is still writing do nothing else on the page", async ({ page }) => {
   await open(page)
   const press = (field: Locator, key: string) => field.dispatchEvent("keydown", { key, isComposing: true })

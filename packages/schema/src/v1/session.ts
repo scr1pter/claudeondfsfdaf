@@ -599,7 +599,13 @@ const SessionShare = Schema.Union([
 const SessionRevert = Schema.Struct({
   messageID: MessageID,
   partID: optional(PartID),
+  // The folder before the undo, and right after it: what differs between the two is what the undo changed.
   snapshot: optional(Schema.String),
+  after: optional(Schema.String),
+  // Files this undo left alone, as they had changed since the undo before it.
+  kept: optional(Schema.Array(Schema.String)),
+  // The undo changed files no snapshot holds: ignored ones, or ones too large for it.
+  uncovered: optional(Schema.Boolean),
   diff: optional(Schema.String),
 })
 
