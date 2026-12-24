@@ -157,7 +157,9 @@ export function browserCall(part: ToolPart, before: readonly ToolPart[]) {
   const target = targetOf(part, before)
   const where = whereOf(part)
   return {
-    verb: undone(part) ? undefined : PAST[actionOf(part)],
+    verb: undone(part)
+      ? undefined
+      : ((part.state.status === "running" ? PRESENT[actionOf(part)] : undefined) ?? PAST[actionOf(part)]),
     target,
     where: where === target ? "" : where,
     shot: shotOf(part),

@@ -22,6 +22,8 @@ app.on("before-quit", (event) => {
   quit.leaving = true
   if (quit.finished) return
   event.preventDefault()
+  // The agent goes on while the local server stops.
+  void runBrowserAgent(undefined, { contextId: "ses_late", command: "openTab", url: input.url }).catch(() => undefined)
   setTimeout(() => {
     quit.finished = true
     app.quit()

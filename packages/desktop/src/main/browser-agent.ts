@@ -649,6 +649,8 @@ const leaving = { now: () => false }
 export function setLeaving(now: () => boolean) {
   leaving.now = now
 }
+/** For the other browsers whose pages wait in a hidden window (research-browser.ts). */
+export const isLeaving = () => leaving.now()
 
 // The windows the agent browser's activity is announced to: the main windows (windows.ts), set at startup.
 let activityTargets: () => readonly BrowserWindow[] = () => []
