@@ -42,8 +42,7 @@ export type PickerGroup<T extends PickerModel = PickerModel> = {
 const LEAD: Partial<Record<string, number>> = { free: 4, key: 5 }
 const RECENT_LIMIT = 3
 
-export const isFreeRouter = (model: PickerModel) =>
-  model.id === FREE_ROUTER_ID && model.freeModel?.source === "shared"
+export const isFreeRouter = (model: PickerModel) => model.id === FREE_ROUTER_ID && model.freeModel?.source === "shared"
 
 const isAuto = (model: PickerModel) => Billing.isCodium(model.provider.id) && ModelPlanStatus.isAuto(model)
 export const isLocked = (model: PickerModel) => Billing.isCodium(model.provider.id) && ModelPlanStatus.isLocked(model)
@@ -118,8 +117,7 @@ function split<T extends PickerModel>(id: GroupID, items: T[], whole: T[]): Pick
     }
   }
   // Auto (free) leads the free models, as Codium Auto leads the Codium ones.
-  const ordered =
-    id === "free" ? items.toSorted((a, b) => Number(isFreeRouter(b)) - Number(isFreeRouter(a))) : items
+  const ordered = id === "free" ? items.toSorted((a, b) => Number(isFreeRouter(b)) - Number(isFreeRouter(a))) : items
   const lead = LEAD[id.startsWith("provider:") ? "key" : id] ?? ordered.length
   return { id, provider, items: ordered, whole, lead: ordered.slice(0, lead), more: ordered.slice(lead), tail: [] }
 }
@@ -216,7 +214,13 @@ export type CaptionID = "current" | "recent" | { label: string } | { group: Pick
 export type PickerEntry =
   | { kind: "caption"; key: string; of: CaptionID }
   | { kind: "head"; key: string; id: string; open: boolean; group?: PickerGroup; count: number }
-  | { kind: "model"; key: string; item: PickerModel; place: "current" | "recent" | "group" | "search"; group?: PickerGroup }
+  | {
+      kind: "model"
+      key: string
+      item: PickerModel
+      place: "current" | "recent" | "group" | "search"
+      group?: PickerGroup
+    }
   | { kind: "more"; key: string; id: string; open: boolean; count: number }
   | { kind: "note"; key: string }
   | { kind: "limit"; key: string }
@@ -243,13 +247,15 @@ export function pickerEntries(input: {
   off: readonly OffRow[]
   zdr: readonly { key: string; agreement: boolean }[]
 }): PickerEntry[] {
-  const row = (place: "group" | "search", group: PickerGroup) => (item: PickerModel): PickerEntry => ({
-    kind: "model",
-    key: pickerModelKey(item),
-    item,
-    place,
-    group,
-  })
+  const row =
+    (place: "group" | "search", group: PickerGroup) =>
+    (item: PickerModel): PickerEntry => ({
+      kind: "model",
+      key: pickerModelKey(item),
+      item,
+      place,
+      group,
+    })
   if (input.searching) {
     if (input.groups.length === 0) return [{ kind: "empty", key: "empty", none: false }]
     return input.groups.flatMap((group): PickerEntry[] => [
@@ -308,7 +314,9 @@ export function pickerEntries(input: {
         ]
       : []),
     ...codium,
-    ...(input.offPlan && codium.length === 0 ? [{ kind: "plan" as const, key: PLANS_KEY, action: "plans" as const }] : []),
+    ...(input.offPlan && codium.length === 0
+      ? [{ kind: "plan" as const, key: PLANS_KEY, action: "plans" as const }]
+      : []),
     ...of((id) => id === "free" || id === "key"),
     ...(input.signIn ? [{ kind: "plan" as const, key: SIGN_IN_KEY, action: "sign-in" as const }] : []),
     ...of((id) => id.startsWith("provider:")),
@@ -361,12 +369,14 @@ export function fixedEntries(input: {
   })
   if (sections.length === 0) return [{ kind: "empty", key: "empty", none: !input.term.trim() }]
   const rows = (items: readonly PickerModel[], place: "current" | "recent" | "group") =>
-    items.map((item): PickerEntry => ({
-      kind: "model",
-      key: place === "group" ? pickerModelKey(item) : `${place}:${pickerModelKey(item)}`,
-      item,
-      place,
-    }))
+    items.map(
+      (item): PickerEntry => ({
+        kind: "model",
+        key: place === "group" ? pickerModelKey(item) : `${place}:${pickerModelKey(item)}`,
+        item,
+        place,
+      }),
+    )
   return sections.flatMap((section): PickerEntry[] => {
     if (section.kind !== "recent")
       return [

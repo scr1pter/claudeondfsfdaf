@@ -35,6 +35,8 @@ export type ProjectMeta = {
 
 export type State = {
   status: "loading" | "partial" | "complete"
+  /** The folder's own config was read, or could not be. */
+  config_read?: boolean
   agent: Agent[]
   command: Command[]
   reference: ReferenceInfo[]

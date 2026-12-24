@@ -511,6 +511,52 @@ test.describe("opening and closing", () => {
     await expect(page).toHaveURL(/\/session\/ses_warn/)
   })
 
+  test("opened by its address or after a reload it lists the agents of every task, and they can be acted on", async ({
+    page,
+  }) => {
+    await open(page)
+    const all = (await shown(page)).sort()
+    expect(all.length).toBeGreaterThan(3)
+    for (const way of ["reload", "address"]) {
+      if (way === "reload") await page.reload()
+      if (way === "address") await page.goto("/place/agent-dashboard")
+      await expect(dashboard(page)).toBeVisible({ timeout: 30_000 })
+      await expect.poll(async () => (await shown(page)).sort()).toEqual(all)
+    }
+    // The lists are read again every few seconds: the agents stay.
+    await page.waitForTimeout(4000)
+    expect((await shown(page)).sort()).toEqual(all)
+    await card(page, "pw_installer").click()
+    await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer$/)
+    await expect(page.locator('[data-vxs-agent="session"]')).toBeVisible()
+    await page.goBack()
+    await expect.poll(async () => (await shown(page)).sort()).toEqual(all)
+  })
+
+  test("a merged agent's card opens it to be read", async ({ page }) => {
+    await open(page)
+    await page.evaluate(() => {
+      const fake = (window as unknown as { agentDashboard: { records: Record<string, unknown>[] } }).agentDashboard
+      fake.records = fake.records.map((item) =>
+        item.id === "pw_installer"
+          ? {
+              ...item,
+              mergeState: "merged",
+              status: "merged",
+              lastAction: "Merged into the repository",
+              revision: Number(item.revision) + 1,
+            }
+          : item,
+      )
+    })
+    // The dashboard has read it: one that merges on its own page leads back to the dashboard instead.
+    await expect(card(page, "pw_installer")).toContainText("Merged")
+    await card(page, "pw_installer").click()
+    await expect(page.locator('[data-vxs-agent="session"]')).toBeVisible()
+    await page.waitForTimeout(1000)
+    await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer$/)
+  })
+
   test("Escape closes the Coordinated runs drawer first, then the dashboard", async ({ page }) => {
     // The menu names the drawer once a run exists.
     const run = {

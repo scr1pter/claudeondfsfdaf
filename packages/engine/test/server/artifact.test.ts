@@ -436,7 +436,9 @@ it.instance(
 )
 
 // The credentials are read when the server's layers are built, so the guest's directory is named before the test.
-const guestDirectory = path.join(realpathSync(tmpdir()), `vector-test-artifact-${crypto.randomUUID()}`)
+const guestDirectory = path.join(realpathSync.native(tmpdir()), `vector-test-artifact-${crypto.randomUUID()}`)
+// As an invite may name it: on Windows the letter case and the slashes of a folder say nothing.
+const guestClaim = process.platform === "win32" ? guestDirectory.toLowerCase().replaceAll("\\", "/") : guestDirectory
 const guests = testEffect(
   Layer.mergeAll(services, httpApiLayer).pipe(
     Layer.provide(
@@ -447,7 +449,7 @@ const guests = testEffect(
           VECTOR_SERVER_GUEST_USERNAME: "guest",
           VECTOR_SERVER_GUEST_PASSWORD: "guest-secret",
           VECTOR_SERVER_GUEST_WORKSPACES: "wrk_allowed",
-          VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: guestDirectory }),
+          VECTOR_SERVER_GUEST_WORKSPACE_DIRECTORIES: JSON.stringify({ wrk_allowed: guestClaim }),
         }),
       ),
     ),

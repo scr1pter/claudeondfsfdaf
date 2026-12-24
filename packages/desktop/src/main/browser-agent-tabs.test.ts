@@ -143,6 +143,11 @@ class FakeContents extends Emitter {
   isLoading() {
     return this.loading
   }
+  /** Undefined: the page itself is what loads. */
+  frameOnly?: boolean
+  isLoadingMainFrame() {
+    return this.loading && !this.frameOnly
+  }
   stops = 0
   stop() {
     this.stops++
@@ -673,12 +678,13 @@ describe("tabs", () => {
   })
 
   // Every page script answers as a field that took the focus and kept it.
+  // The field is looked at, then focused; from then on each script asks whether the focus moved, and it did not.
   const typable = (page: FakeContents, at: (inputs: number) => unknown = () => {}) => {
     const asked = { count: 0 }
     page.executeJavaScriptInIsolatedWorld = (async () => {
       asked.count++
       await at(page.inputs.length)
-      return asked.count === 1 ? { ok: true } : false
+      return asked.count <= 2 ? { ok: true } : false
     }) as never
     return asked
   }
@@ -878,6 +884,15 @@ describe("tabs", () => {
     expect(login.stops).toBe(2)
     held.land()
     await second
+    // A click of Vector's that became a download brings no page: a frame that loads later is the user's page.
+    login.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+    login.loading = true
+    login.frameOnly = true
+    await run({ contextId, command: "setShared", shared: false }, event)
+    expect(login.stops).toBe(2)
+    await run({ contextId, command: "setShared", shared: true }, event)
+    login.loading = false
+    login.frameOnly = undefined
     // Its page is there already and only a picture still loads: that is the user's page now, and stays whole.
     const third = run({ contextId, command: "openUrl", url: "http://localhost:3000/shown" })
     await Bun.sleep(5)
@@ -993,8 +1008,8 @@ describe("tabs", () => {
     const calls = { count: 0 }
     form.executeJavaScriptInIsolatedWorld = (async () => {
       calls.count++
-      // The selector is found, its field takes the focus, and the focus stays.
-      return calls.count === 1 ? true : calls.count === 2 ? { ok: true } : false
+      // The selector is found, its field is looked at and takes the focus, and the focus stays.
+      return calls.count === 1 ? true : calls.count <= 3 ? { ok: true } : false
     }) as never
     const send = form.sendInputEvent.bind(form)
     form.sendInputEvent = (input) => {
@@ -1041,6 +1056,34 @@ describe("tabs", () => {
     window.focused = false
     await cover()
     expect(focused.count).toBe(1)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a password field Vector may not type in leaves the user's own click as it was", async () => {
+    const { event } = panel()
+    const contextId = "ses_password"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/login" }, event)
+    const login = latest().webContents
+    const refuse = { ok: false, reason: "That is a credential field.", credential: true }
+    const asked: BrowserAgentInput[] = [
+      { command: "typeRef", ref: "ref_1", text: "secret" },
+      { command: "type", selector: "input", text: "secret" },
+      { command: "press", key: "a" },
+    ]
+    for (const [index, command] of asked.entries()) {
+      login.emit("input-event", {}, { type: "mouseDown" })
+      login.executeJavaScriptInIsolatedWorld = (async (_world: number, scripts: { code: string }[]) =>
+        command.command === "press" || scripts[0]!.code.includes("querySelector(selector)") ? true : refuse) as never
+      const report = await run({ ...command, contextId })
+      expect(report.ok).toBe(false)
+      expect(report.error).toContain("credential")
+      const target = `https://signin${index}.test/`
+      const leaving = { prevented: false, preventDefault: () => (leaving.prevented = true), url: target }
+      login.emit("will-navigate", leaving, target)
+      expect(leaving.prevented).toBe(false)
+      await Bun.sleep(5)
+    }
     await run({ contextId, command: "closeBrowser" }, event)
   })
 

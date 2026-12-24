@@ -1,4 +1,4 @@
-import { createRoot, createSignal, getOwner, onCleanup, runWithOwner, type Owner } from "solid-js"
+import { createRoot, createSignal, getOwner, onCleanup, runWithOwner, untrack, type Owner } from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
 import { Persist, persisted } from "@/utils/persist"
 import type { VcsInfo } from "@vectordevai/sdk/v2/client"
@@ -45,6 +45,7 @@ export function createChildStoreManager(input: {
   const disposers = new Map<string, () => void>()
   const mcpDirectories = new Set<string>()
   const mcpToggles = new Map<string, (enabled: boolean) => void>()
+  const shown = { providers: new Set<string>(), references: new Set<string>() }
 
   const markKey = (key: DirectoryKey) => {
     if (!key) return
@@ -118,6 +119,8 @@ export function createChildStoreManager(input: {
     lifecycle.delete(key)
     mcpDirectories.delete(key)
     mcpToggles.delete(key)
+    shown.providers.delete(key)
+    shown.references.delete(key)
     const dispose = disposers.get(key)
     if (dispose) {
       dispose()
@@ -186,22 +189,45 @@ export function createChildStoreManager(input: {
           const pathQuery = useQuery(() => input.queryOptions.path(key))
           const mcpQuery = useQuery(() => ({ ...input.queryOptions.mcp(key), enabled: mcpEnabled() }))
           const mcpResourceQuery = useQuery(() => ({ ...input.queryOptions.mcpResources(key), enabled: mcpEnabled() }))
-          const lspQuery = useQuery(() => input.queryOptions.lsp(key))
-          const providerQuery = useQuery(() => input.queryOptions.providers(key))
-          const referenceQuery = useQuery(() => input.queryOptions.references(key))
+          // Each of these makes the engine start the project or send it the whole model catalog, so a project that is
+          // only a row in the sidebar never asks: reading the store's fields is what turns the query on.
+          const [lspRead, setLspRead] = createSignal(false)
+          const [providersRead, setProvidersRead] = createSignal(false)
+          const [referencesRead, setReferencesRead] = createSignal(false)
+          const lspQuery = useQuery(() => ({ ...input.queryOptions.lsp(key), enabled: lspRead() }))
+          const providerQuery = useQuery(() => ({ ...input.queryOptions.providers(key), enabled: providersRead() }))
+          const showProviders = () => {
+            if (shown.providers.has(key)) return
+            shown.providers.add(key)
+            setProvidersRead(true)
+          }
+          const showReferences = () => {
+            if (shown.references.has(key)) return
+            shown.references.add(key)
+            setReferencesRead(true)
+          }
+          const referenceQuery = useQuery(() => ({
+            ...input.queryOptions.references(key),
+            enabled: referencesRead(),
+          }))
 
           const child = createStore<State>({
             project: "",
             projectMeta: initialMeta,
             icon: initialIcon,
             get provider_ready() {
-              return !providerQuery.isLoading
+              showProviders()
+              if (!providersRead()) return false
+              // Pending but not yet fetching: just turned on. Paused: offline, where waiting would never end.
+              return !providerQuery.isLoading && !(providerQuery.isPending && providerQuery.fetchStatus === "idle")
             },
             get provider_loaded() {
+              showProviders()
               return providerQuery.isSuccess
             },
             get provider() {
               const EMPTY = { all: new Map(), connected: [], default: {} }
+              showProviders()
               if (providerQuery.isLoading) return EMPTY
               if (providerQuery.data?.all.size === 0 && input.global.provider.all.size > 0) return input.global.provider
               return providerQuery.data ?? EMPTY
@@ -216,6 +242,7 @@ export function createChildStoreManager(input: {
             agent: [],
             command: [],
             get reference() {
+              showReferences()
               return referenceQuery.isLoading ? [] : (referenceQuery.data ?? [])
             },
             session: [],
@@ -241,9 +268,11 @@ export function createChildStoreManager(input: {
               return mcpResourceQuery.isLoading ? {} : (mcpResourceQuery.data ?? {})
             },
             get lsp_ready() {
-              return !lspQuery.isLoading
+              if (!untrack(lspRead)) setLspRead(true)
+              return !lspQuery.isLoading && !(lspQuery.isPending && lspQuery.fetchStatus === "idle")
             },
             get lsp() {
+              if (!untrack(lspRead)) setLspRead(true)
               return lspQuery.isLoading ? [] : (lspQuery.data ?? [])
             },
             vcs: vcsStore.value,
@@ -365,6 +394,8 @@ export function createChildStoreManager(input: {
     unpin,
     pinned,
     mcp: (directory: string) => mcpDirectories.has(directoryKey(directory)),
+    providersShown: (directory: string) => shown.providers.has(directoryKey(directory)),
+    referencesShown: (directory: string) => shown.references.has(directoryKey(directory)),
     disableMcp,
     disposeDirectory,
     runEviction,

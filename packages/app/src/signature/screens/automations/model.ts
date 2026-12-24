@@ -113,6 +113,12 @@ export function standing(record: AutomationRecord, now: Date) {
   return automationState(over ? { ...record, paused: false } : record, now)
 }
 
+/** Its only run was due while it was paused. The scheduler starts it as soon as it is resumed. */
+export function overdue(record: AutomationRecord, now: Date) {
+  const once = !record.recurrence || record.recurrence.kind === "once"
+  return once && standing(record, now).kind === "paused" && Date.parse(record.runAt) <= now.getTime()
+}
+
 /** "next in 9h", "next tomorrow at 8:00 AM", "paused": the middle of a card's line under its title. */
 export function nextWords(record: AutomationRecord, now: Date, t: Translate) {
   const state = standing(record, now)
