@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import browser from "../tools/signature-scenarios/browser"
 import composer from "../tools/signature-scenarios/composer"
+import models from "../tools/signature-scenarios/models"
 import panels from "../tools/signature-scenarios/panels"
 import settings from "../tools/signature-scenarios/settings-general"
 import tree from "../tools/signature-scenarios/sidebar"
@@ -349,4 +350,37 @@ test("Archive in the header's menu leads the keyboard to the message box of the 
   // And it stays there once the page has settled.
   await page.waitForTimeout(1_500)
   await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+})
+
+test("the custom provider's rows and its search keep the keyboard's place, and closing it goes back to Connect", async ({
+  page,
+}) => {
+  await open(page, models({ settings: "providers" }))
+  const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+  await page.route("**/local/detect*", (route) => route.fulfill({ json: [], headers }))
+  await page.keyboard.press("F9")
+  const connect = page.locator('[data-component="custom-provider-section"]').getByRole("button", { name: "Connect" })
+  await connect.press("Enter")
+  const dialog = page.getByRole("dialog")
+  const search = dialog.getByRole("button", { name: /^Find servers/ })
+  await search.press("Enter")
+  await expect(dialog.getByText(/^No model server answered/)).toBeVisible()
+  await expect(search).toBeFocused()
+  for (const kind of ["model", "header"]) {
+    const add = dialog.getByRole("button", { name: `Add ${kind}` })
+    const remove = dialog.getByRole("button", { name: `Remove ${kind}` })
+    await add.press("Enter")
+    await add.press("Enter")
+    await expect(remove).toHaveCount(3)
+    await remove.nth(1).press("Enter")
+    await expect(remove).toHaveCount(2)
+    await expect(remove.nth(1)).toBeFocused()
+    // The last row cannot be removed: its first field takes the keyboard.
+    await page.keyboard.press("Enter")
+    await expect(remove).toHaveCount(1)
+    await expect(remove.locator("xpath=ancestor::*[@data-row][1]").getByRole("textbox").first()).toBeFocused()
+  }
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(connect).toBeFocused()
 })
