@@ -8,7 +8,7 @@ const root = join(import.meta.dir, "../..")
 const read = (path: string) => readFileSync(join(root, path), "utf8")
 const css = read("src/styles/signature.css").replace(/\/\*[\s\S]*?\*\//g, "")
 
-/** Top-level selectors, looking through @layer and @media. */
+/** Top-level selectors, looking through @layer, @media, @supports and @container. */
 function selectors(text: string): string[] {
   const out: string[] = []
   let depth = 0
@@ -24,7 +24,7 @@ function selectors(text: string): string[] {
       if (depth === 0) {
         const prelude = text.slice(start, open).trim()
         const body = text.slice(open + 1, i)
-        if (/^@(layer|media|supports)/.test(prelude)) out.push(...selectors(body))
+        if (/^@(layer|media|supports|container)/.test(prelude)) out.push(...selectors(body))
         else if (prelude.startsWith("@keyframes")) out.push(prelude)
         else for (const s of prelude.split(/,(?![^(]*\))/)) out.push(s.trim())
         start = i + 1

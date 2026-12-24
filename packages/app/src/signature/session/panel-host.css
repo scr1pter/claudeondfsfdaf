@@ -189,13 +189,13 @@ html[data-shell="signature"]
   color: var(--vxs-text-2);
 }
 
-/* The row's own light and the pill's add up. */
+/* On the lighter ground of the row under the pointer the grey no longer reads (4.1 to 1). */
 html[data-shell="signature"]
   [data-vxs-panels-menu]
   [data-vxs="menu-item"][data-highlighted]
   [data-vxs-part="pane-badge"]
   [data-slot="count"] {
-  color: var(--vxs-text-row);
+  color: var(--vxs-text);
 }
 
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {

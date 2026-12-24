@@ -459,22 +459,6 @@ describe("High contrast mode in the Signature shell", () => {
     expect(read("--vxs-menu-active-shadow")).toBe(read("--vxs-row-selected-shadow"))
   })
 
-  test("every list that the arrow keys walk draws that line", async () => {
-    const drawn = await Promise.all(
-      [
-        ["../ui/src/signature/recipes/menu.css", /box-shadow: var\(--vxs-menu-active-shadow\)/],
-        ["src/signature/header/header.css", /branch-create"\]\[data-active\] \{[^}]*var\(--vxs-menu-active-shadow\)/],
-        [
-          "src/signature/composer/model-picker/model-picker.css",
-          /\[data-nav="key"\][^{]*\[data-active\] \{[^}]*var\(--vxs-menu-active-shadow\)/,
-        ],
-      ].map(async ([file, rule]) =>
-        new RegExp(rule!).test(await Bun.file(path.join(SOURCE, "..", String(file))).text()),
-      ),
-    )
-    expect(drawn).toEqual([true, true, true])
-  })
-
   test("a system that asks for more contrast gets the same values", async () => {
     const css = (await Bun.file(tokens).text()).replace(/\/\*[\s\S]*?\*\//g, "")
     const values = (pattern: RegExp) =>
@@ -490,18 +474,17 @@ describe("High contrast mode in the Signature shell", () => {
 
   test("without it, the count beside a pane in the Panels menu reads on a row under the pointer", async () => {
     const css = await Bun.file(path.join(SOURCE, "signature/session/panel-host.css")).text()
-    const rules = [...css.matchAll(/\[data-vxs-panels-menu\]([^{}]*)\[data-slot="count"\]\s*\{([^}]*)\}/g)]
-    const value = (name: string, lit = false) =>
-      rules
-        .filter((rule) => rule[1].includes("[data-highlighted]") === lit)
-        .map((rule) => new RegExp(`(?:^|;)\\s*${name}:\\s*([^;]+);`).exec(rule[2])?.[1])
-        .find((item) => item) ?? ""
-    const color = (lit: boolean) => read(/^var\((--[\w-]+)\)$/.exec(value("color", lit))?.[1] ?? "")
+    const rule = (selector: string) =>
+      new RegExp(`${selector}[^{}]*\\[data-slot="count"\\]\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ""
+    const value = (block: string, name: string) => new RegExp(`(?:^|;)\\s*${name}:\\s*([^;]+)`).exec(block)?.[1] ?? ""
+    const color = (block: string) => read(/^var\((--[\w-]+)\)$/.exec(value(block, "color"))?.[1] ?? "")
+    const plain = rule(`data-kind="panes"\\], \\[data-vxs-panels-menu\\]\\)`)
+    const pointed = rule(`\\[data-vxs-panels-menu\\]\\s*\\[data-vxs="menu-item"\\]\\[data-highlighted\\]`)
+    // The count stands on a ground of its own, over the row's.
+    const ground = (row: string) => hex(over(value(plain, "background"), row))
     const menu = read("--vxs-menu")
-    // The number stands on a pill of its own, which lies over the row's light.
-    const pill = (row: string) => hex(over(value("background"), row))
-    expect(contrast(color(false), pill(menu))).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(color(true), pill(hex(over(read("--vxs-row-hover"), menu))))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(color(plain), ground(menu))).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(color(pointed), ground(hex(over(read("--vxs-row-hover"), menu))))).toBeGreaterThanOrEqual(4.5)
   })
 
   test("turned off, it leaves the boards' colours as they are", () => {

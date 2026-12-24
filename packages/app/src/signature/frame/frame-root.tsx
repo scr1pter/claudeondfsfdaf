@@ -4,18 +4,19 @@
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsToastRegion } from "@vectordevai/ui/signature/recipes/toast"
-import { createEffect, createMemo, on, onCleanup } from "solid-js"
+import { createEffect, createMemo, on, onCleanup, Show } from "solid-js"
 import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
 import { SignatureSidebar } from "../sidebar/sidebar"
+import { HiddenNavOrder } from "../sidebar/tree/nav"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
-import { keyStays, overrideKeymap, recordedKeys } from "./override-keys"
+import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
 
@@ -43,7 +44,7 @@ export function useSignatureCommands() {
   // Capture phase on window runs before CommandProvider's document listener, so a legacy command bound to the same keys
   // (⌘⇧E prompt mode, ⌘⇧L add selection, ⌘B home) does not also fire while the shell is on.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (command.suspended() || dialog.active) return
+    if (command.suspended() || dialog.active || recordsKeys(event)) return
     const target = keydownCommand(event, { palette: new Set(), keymap: overrides() })
     if (!target || target === "palette") return
     if (keyStays(event) && recordedKeys(target, settings.current.keybinds) === undefined) return
@@ -136,6 +137,9 @@ export function SignatureFrame() {
     <>
       <SignatureSidebar />
       {surface() ? null : <HiddenSidebarChrome />}
+      <Show when={!surface() && sidebar.mode() !== "expanded"}>
+        <HiddenNavOrder />
+      </Show>
       <SignatureOverlays />
       <SignatureFeeds />
       {surface() ? null : <SessionTabs />}
