@@ -1009,17 +1009,17 @@ test("Space held on an answer that Help covers answers nothing when it is let go
   expect(app.answers()).toEqual([])
 })
 
-test("in a narrow window, the sidebar over the edge of an answer takes no press from it", async ({ page }) => {
-  const app = await open(page, { ...busy, ask: commandAsk }, { width: 507, height: 700 })
+test("what stays over the edge of an answer takes no press from it", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: commandAsk })
   await armed(page, commandAsk.patterns[0]!)
   const once = page.getByRole("button", { name: "Allow once" })
-  const rect = (await once.boundingBox())!
-  expect(
-    await once.evaluate(
-      (button, rect) => button.contains(document.elementFromPoint(rect.x + 4, rect.y + rect.height / 2)),
-      rect,
-    ),
-  ).toBe(false)
+  // Nothing of the app does this at these sizes. Whatever may one day, Enter must not be lost over and over.
+  await once.evaluate((button) => {
+    const rect = button.getBoundingClientRect()
+    const over = document.createElement("div")
+    over.style.cssText = `position:fixed;z-index:2147483647;left:${rect.x - 20}px;top:${rect.y - 5}px;width:35px;height:${rect.height + 10}px;background:#000`
+    document.body.append(over)
+  })
   await once.focus()
   await page.keyboard.press("Enter")
   await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response: "once" }])

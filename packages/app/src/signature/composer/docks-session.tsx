@@ -223,8 +223,8 @@ export function SignatureAsk(props: {
 
 /**
  * Whether a button is in sight: its middle, and beside Help, which a press puts away, all of it. Whatever else lies over
- * an edge stays, as the sidebar does in a narrow window, so asking for all of it would lose every press. While the app
- * starts, its splash screen lies over everything.
+ * an edge stays there, so asking for all of it would lose every press. While the app starts, its splash screen lies over
+ * everything.
  */
 function seen(button: Element) {
   const rect = button.getBoundingClientRect()
