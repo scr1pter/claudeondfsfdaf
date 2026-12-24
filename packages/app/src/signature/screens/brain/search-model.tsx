@@ -74,7 +74,7 @@ export function SearchModel() {
             label={t("vxs.brain.search.embedded")}
             value={embedded() ?? 0}
             width={240}
-            tone={status.value?.paused ? "needs" : "accent"}
+            tone={status.value?.paused ? "rest" : "accent"}
           />
         </Show>
         <For

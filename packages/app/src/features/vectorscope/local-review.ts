@@ -2,6 +2,8 @@ import { Option, Schema } from "effect"
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { ReviewRun } from "@vectordevai/schema/review-run"
 import { decodeLocalRun, type DecodedRun } from "@vectordevai/core/review/local-result"
+import { ZDR_UNKNOWN } from "@/features/zdr/ask"
+import { readPolicy, type PolicyClient } from "@/features/zdr/zdr-hold"
 import { pathKey } from "@/utils/path-key"
 
 export interface LocalReviewAPI {
@@ -46,7 +48,7 @@ const valid = <S extends Schema.Decoder<unknown>>(schema: S, input: unknown): S[
 }
 
 export function localReviewTransport(
-  client: Pick<VectorClient, "session" | "review">,
+  client: Pick<VectorClient, "session" | "review"> & PolicyClient,
   source: Pick<LocalReviewScope, "parentID" | "directory" | "projectID">,
 ): LocalReviewAPI {
   const params = { sessionID: source.parentID, directory: source.directory }
@@ -83,6 +85,7 @@ export function localReviewTransport(
     },
     start: async (request, signal) => {
       await placement(signal)
+      if ((await readPolicy(client, source.directory)) === "unknown") throw new LocalReviewRefusal(ZDR_UNKNOWN)
       return answer(await client.review.start({ ...params, reviewRunStart: request }, { signal, throwOnError: false }))
     },
     get: async (runID, signal) => {

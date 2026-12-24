@@ -128,7 +128,7 @@ async function open(
         roles: {},
         alternatives: [],
       },
-      "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
+      "/experimental/capabilities": { backgroundSubagents: false, zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
       // With no models here the app says that the saved one is gone, and in the new design one toast shows at a time. The
       // setup card of a new session offers ways to get models only where there are none.

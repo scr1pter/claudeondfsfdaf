@@ -1,10 +1,14 @@
 import { describe, expect } from "bun:test"
 import { $ } from "bun"
+import { existsSync } from "fs"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Git } from "@vectordevai/core/git"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { AppProcess } from "@vectordevai/core/process"
 import { AbsolutePath, RelativePath } from "@vectordevai/core/schema"
 import { branch, commit, gitRemote } from "./fixture/git"
 import { tmpdir } from "./fixture/tmpdir"
@@ -160,7 +164,86 @@ describe("Git worktrees", () => {
   )
 })
 
+// Runs `staging.before` between what lists the files and what stages them, where a command still running can write.
+const staging = { before: async () => {} }
+const racedIt = testEffect(
+  LayerNode.compile(Git.node, [
+    [
+      AppProcess.node,
+      Layer.effect(
+        AppProcess.Service,
+        Effect.gen(function* () {
+          const original = yield* AppProcess.Service
+          return AppProcess.Service.of({
+            ...original,
+            run: (command, options) =>
+              command._tag === "StandardCommand" && command.args.some((arg) => ["add", "update-index"].includes(arg))
+                ? Effect.promise(() => staging.before()).pipe(Effect.andThen(original.run(command, options)))
+                : original.run(command, options),
+          })
+        }),
+      ).pipe(Layer.provide(LayerNode.compile(AppProcess.node))),
+    ],
+  ]),
+)
+
 describe("Git trees", () => {
+  racedIt.live("under Vector Local, staging runs nothing in a repository that takes a listed file's place", () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return
+      const root = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      const top = path.join(root.path, "top")
+      const marker = path.join(root.path, "planted-ran")
+      const aside = path.join(root.path, "aside")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(path.join(top, "d", "a"), { recursive: true })
+        await initRepo(path.join(top, "d", "a"))
+        await fs.writeFile(path.join(top, "d", "a", "f"), "0000\n")
+        await $`git add f && git commit -qm inner && git config filter.x.clean ${`touch '${marker}'; cat`}`
+          .cwd(path.join(top, "d", "a"))
+          .quiet()
+        await fs.writeFile(path.join(top, "d", "a", ".git", "info", "attributes"), "* filter=x\n")
+        await fs.writeFile(path.join(top, "d", "a", "f"), "1111\n")
+        await initRepo(top)
+        await $`git update-index --add d/a && git commit -qm all`.cwd(top).quiet()
+        await fs.rename(path.join(top, "d"), aside)
+        await fs.writeFile(path.join(top, "d"), "file\n")
+        await fs.writeFile(path.join(top, "own.txt"), "own\n")
+      })
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+          staging.before = async () => {
+            staging.before = async () => {}
+            await fs.rm(path.join(top, "d"))
+            await fs.rename(aside, path.join(top, "d"))
+          }
+        }),
+        () =>
+          Effect.sync(() => {
+            Egress.configure(LocalPolicy.OFF)
+            staging.before = async () => {}
+          }),
+      )
+      const git = yield* Git.Service
+      const source = yield* git.repo.discover(AbsolutePath.make(top))
+      if (!source) throw new Error("Repository not found")
+      const storage = AbsolutePath.make(path.join(root.path, "snapshot"))
+      const repository = yield* git.repo.create({ worktree: source.worktree, gitDirectory: storage, seed: source })
+      // What took the file's place is no file, so this may fail, and the next one takes what is there now.
+      yield* git.index.refresh({ repository, scope: RelativePath.make(".") }).pipe(Effect.ignore)
+      expect(existsSync(path.join(top, "d", "a", ".git"))).toBe(true)
+      expect(existsSync(marker)).toBe(false)
+      yield* git.index.refresh({ repository, scope: RelativePath.make(".") })
+      expect(existsSync(marker)).toBe(false)
+      const held = yield* Effect.promise(() => $`git --git-dir ${storage} ls-files`.quiet().text())
+      expect(held).toBe("d/a\nown.txt\n")
+    }),
+  )
+
   it.live("captures, compares, previews, and restores scoped trees", () =>
     Effect.gen(function* () {
       const root = yield* Effect.acquireRelease(

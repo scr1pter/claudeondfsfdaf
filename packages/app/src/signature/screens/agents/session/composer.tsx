@@ -23,6 +23,7 @@ import { useSDK } from "@/context/sdk"
 import { useServerSync } from "@/context/server-sync"
 import { externalRuntimeModelName, externalRuntimeModelState } from "@/features/agents/external-runtime-models"
 import type { ExternalRuntime } from "@/features/agents/external-runtimes"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { showToast } from "@/utils/toast"
 import { homePath } from "../../../composer/home-path"
@@ -220,6 +221,8 @@ async function sameContent(file: File, copy: { type: "text" | "binary"; content:
 /** One dictation at a time; the button stops the one that is on. */
 function Mic(props: { onText: (text: string) => void }) {
   const language = useLanguage()
+  // Asked of the engine only when the mic is pressed.
+  const zdr = useZdrStatus({ when: () => false })
   const [on, setOn] = createSignal(false)
   let handle: DictationHandle | undefined
   let starting = false
@@ -233,6 +236,7 @@ function Mic(props: { onText: (text: string) => void }) {
     if (starting) return
     starting = true
     const next = await startDictation({
+      hold: zdr.holdNow,
       onState: (state) => !gone && setOn(state !== "idle"),
       onFinal: (text) => {
         handle = undefined

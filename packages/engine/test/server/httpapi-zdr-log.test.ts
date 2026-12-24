@@ -153,16 +153,18 @@ describe("the network log while zero data retention is on", () => {
           })),
         )
 
-        // Let through: the model server on this computer.
+        // Let through: the model server on this computer, and the reads that asked it whether it passes the model on.
         yield* llm.text("ok", { usage: { input: 1, output: 1 } })
         const allowed = yield* send(at(`/session/${id}/message`), {
           model: { providerID: "lmstudio", modelID: "test-model" },
           parts,
         })
         expect(allowed.status).toBe(200)
-        expect(mine(yield* log("?blocked=false"))).toMatchObject([
+        const passed = mine(yield* log("?blocked=false"))
+        expect(passed.filter((event) => event.source === "local-server-check").length).toBeGreaterThan(0)
+        expect(new Set(passed.map((event) => event.origin))).toEqual(new Set([new URL(llm.url).origin]))
+        expect(passed.filter((event) => event.source !== "local-server-check")).toMatchObject([
           {
-            origin: new URL(llm.url).origin,
             decision: "allow",
             agent: "build",
             zdr: { decision: "allow", rule: "this-computer" },
