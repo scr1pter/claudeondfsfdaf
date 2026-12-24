@@ -326,7 +326,7 @@ describe("About you", () => {
       "Nothing new to import. 4 were already in memory.",
     )
     expect(importNotice({ entries: [1], known: 0, refused: 0, over: 7 })).toContain(
-      "7 past the 500 one import brings in were left out.",
+      "7 past the 500 one import brings in were left out. Approve these, then import the file again for the rest.",
     )
     expect(exportName("personal", "markdown")).toBe("vector-memory-about-you.md")
     expect(exportName("all", "json")).toBe("vector-memory-all.json")

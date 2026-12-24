@@ -335,7 +335,8 @@ export type VectorLocalAPI = {
 
 export type LocalMemoryAPI = {
   read: () => Promise<LocalMemoryState>
-  write: (content: string) => Promise<LocalMemoryState>
+  /** `expected` is the text the editor opened; a file that changed since is left alone (`conflict`). */
+  write: (content: string, expected?: string) => Promise<LocalMemoryState>
   clear: () => Promise<LocalMemoryState>
 }
 
