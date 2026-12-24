@@ -102,6 +102,18 @@ export const layerFor = (file: string) =>
   )
 
 /**
+ * Empties the write-ahead log, after something the user erased or forgot. `secure_delete` overwrites the words in
+ * brain.db, but the log keeps every page as it was written, the erased words with them, for as long as Vector runs and
+ * after one that was killed. Another process reading at that moment can keep the log for later; the erase itself stands.
+ */
+export const scrub = Effect.fn("BrainDatabase.scrub")(function* (db: Database) {
+  const result = yield* db
+    .get<{ busy: number }>("PRAGMA wal_checkpoint(TRUNCATE)")
+    .pipe(Effect.orElseSucceed(() => ({ busy: 1 })))
+  if (result?.busy) yield* Effect.logWarning("brain write-ahead log is in use and was not emptied after an erase")
+})
+
+/**
  * brain.db beside vector.db: latest, beta and prod share one; a development channel gets its own, so a dev build never
  * touches real memory. A session database in memory (tests, the onboarding check) means a brain in memory too.
  */
