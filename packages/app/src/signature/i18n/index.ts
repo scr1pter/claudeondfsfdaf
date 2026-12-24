@@ -10,6 +10,7 @@ import { header } from "./header"
 import { newSession } from "./new-session"
 import { onboarding } from "./onboarding"
 import { panels } from "./panels"
+import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
@@ -28,6 +29,7 @@ import { settingsGithub } from "./settings-github"
 import { settingsHands } from "./settings-hands"
 import { settingsLocal } from "./settings-local"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { workflows } from "./workflows"
 import { settingsUsage } from "./settings-usage"
 import { settingsSubagents } from "./settings-subagents"
 import { settingsEverywhere } from "./settings-everywhere"
@@ -55,6 +57,7 @@ export const signature = {
   ...composer,
   ...panels,
   ...tree,
+  ...sessionDialogs,
   ...plan,
   ...research,
   ...agentSession,
@@ -74,6 +77,7 @@ export const signature = {
   ...settingsGithub,
   ...settingsPlaybooks,
   ...codium,
+  ...workflows,
   ...settingsUsage,
   ...settingsSubagents,
   ...settingsEverywhere,

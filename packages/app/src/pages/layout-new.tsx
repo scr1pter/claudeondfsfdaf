@@ -140,6 +140,7 @@ import {
 import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/workspace-navigation"
 import { readSignatureMirror, useSignature } from "@/signature/flag"
+import { FindBar } from "@/signature/screens/session-dialogs/find-bar"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "@/signature/frame/doors"
 import { SignatureFrame } from "@/signature/frame/frame-root"
 import { provideInstalledAgentHost } from "@/signature/screens/agents/session/host"
@@ -8173,7 +8174,10 @@ export default function NewLayout(props: ParentProps) {
         </div>
       </aside>
 
-      <Show when={chatSearchOpen()}>
+      <Show when={chatSearchOpen() && signature()}>
+        <FindBar onClose={() => setChatSearchOpen(false)} />
+      </Show>
+      <Show when={chatSearchOpen() && !signature()}>
         <form
           class="fixed right-4 z-[70] flex w-[min(360px,calc(100vw-88px))] items-center gap-1 rounded-2xl border border-[#303036] bg-[#242428]/96 p-1.5 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
           style={{ top: `${chatSearchTop()}px` }}

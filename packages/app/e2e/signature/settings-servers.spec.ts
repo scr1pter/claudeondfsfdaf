@@ -113,12 +113,13 @@ function watchSecrets(page: Page) {
 }
 
 test.describe("Manage servers in the status chip", () => {
-  const chip = (page: Page) => page.getByRole("button", { name: "Status", exact: true })
+  const chip = (page: Page) => page.getByRole("button", { name: /^Status: / })
   const manage = (page: Page) => page.getByRole("button", { name: "Manage servers", exact: true })
 
   test("opens the page and closes the popover", async ({ page }) => {
     await start(page)
     await chip(page).click()
+    await page.getByRole("tab", { name: "Servers", exact: true }).click()
     await manage(page).click()
     await expect(page).toHaveURL(/\/place\/settings\/servers$/)
     await expect(root(page).getByRole("heading", { level: 1, name: "Servers", exact: true })).toBeVisible()
@@ -130,6 +131,8 @@ test.describe("Manage servers in the status chip", () => {
     await installDoorFixtures(page, { settings: ["servers"] })
     await start(page)
     await chip(page).press("Enter")
+    await page.getByRole("tab", { name: "MCP", exact: true }).press("ArrowLeft")
+    await expect(page.getByRole("tab", { name: "Servers", exact: true })).toBeFocused()
     await manage(page).press("Enter")
     await expect(page.locator('[data-door="page:servers"]')).toBeVisible()
     await expect(manage(page)).toHaveCount(0)
@@ -139,7 +142,7 @@ test.describe("Manage servers in the status chip", () => {
   test("with the switch off the popover is today's", async ({ page }) => {
     await installDoorFixtures(page, { settings: ["servers"] })
     await start(page, { on: false })
-    await chip(page).click()
+    await page.getByRole("button", { name: "Status", exact: true }).click()
     await expect(page.getByRole("tab", { name: /MCP$/ })).toBeVisible()
     await expect(page.getByRole("tab")).toHaveCount(3)
     await expect(manage(page)).toHaveCount(0)
