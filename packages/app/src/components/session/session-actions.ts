@@ -250,6 +250,9 @@ export function useSessionActions(
 
   const pinServer = () => serverKey() ?? "local"
 
+  // The desktop app pushes with this computer's Git. The same path on the chat's own computer is another folder.
+  const canPush = () => ServerConnection.local(serverSDK().server)
+
   return {
     share,
     title,
@@ -287,11 +290,14 @@ export function useSessionActions(
       const { DialogFork } = await import("@/components/dialog-fork")
       dialog.show(() => createComponent(DialogFork, {}))
     },
+    canPush,
     pushToGitHub: async () => {
+      if (!canPush()) return
       const { DialogGithubPush } = await import("@/components/session-github-push")
       dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
     },
     pushToGitLab: async () => {
+      if (!canPush()) return
       const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
       dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
     },

@@ -14,7 +14,8 @@ import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { usePlatform } from "@/context/platform"
-import { useServer } from "@/context/server"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -137,7 +138,7 @@ const showRequestError = (language: ReturnType<typeof useLanguage>, err: unknown
 export function useOpenIn(projectDirectory: () => string) {
   const platform = usePlatform()
   const language = useLanguage()
-  const server = useServer()
+  const serverSDK = useServerSDK()
   const os = createMemo(() => detectOS(platform))
 
   const [exists, setExists] = createStore<Partial<Record<OpenApp, boolean>>>({
@@ -190,7 +191,9 @@ export function useOpenIn(projectDirectory: () => string) {
     app: undefined as OpenApp | undefined,
   })
 
-  const canOpen = createMemo(() => platform.platform === "desktop" && !!platform.openPath && server.isLocal())
+  const canOpen = createMemo(
+    () => platform.platform === "desktop" && !!platform.openPath && ServerConnection.local(serverSDK().server),
+  )
   const current = createMemo(
     () =>
       options().find((o) => o.id === prefs.app) ??

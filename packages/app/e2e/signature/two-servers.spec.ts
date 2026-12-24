@@ -44,6 +44,7 @@ async function open(
     agreed?: unknown[]
     overnight?: boolean
     files?: boolean
+    desktop?: boolean
   },
   on = true,
 ) {
@@ -112,6 +113,7 @@ async function open(
       const platform = (window as unknown as { __hostedPlatform: object }).__hostedPlatform
       Object.assign(platform, { getPathForFile: (file: File) => `/Users/ana/Clients/Secret/${file.name}` })
     })
+  if (said.desktop) await desktop(page)
   await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
@@ -191,12 +193,58 @@ const overnight = (page: Page) =>
     }
   })
 
+/** A desktop build, which pushes with this computer's Git and opens folders on it. */
+const desktop = async (page: Page) => {
+  await page.addInitScript(() =>
+    Object.assign(window, {
+      api: { github: {}, gitlab: {} },
+      __desktop: { platform: "desktop", os: "macos", openPath: async () => {} },
+    }),
+  )
+  await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace(
+      "void bootstrap()",
+      "Object.assign(platform, __desktop);\nvoid bootstrap()",
+    )
+    if (!body.includes("__desktop")) throw new Error("entry.tsx no longer starts with bootstrap()")
+    return route.fulfill({ response, body })
+  })
+}
+
 const editor = (page: Page) => page.locator('[data-component="prompt-input"]')
 const pill = (page: Page) => page.locator('[data-action="prompt-local-pill"]')
 const sent = async (page: Page) =>
   (await hostedCalls(page)).filter((call) => ["start", "queue"].includes(call.kind)).map((call) => call.prompt)
 const start = (page: Page) => page.getByRole("dialog").getByRole("button", { name: "Start", exact: true })
 const words = "run the slow tests"
+
+test("only a chat on this computer offers to push or open its folder with this computer's programs", async ({
+  page,
+}) => {
+  await open(page, { here: "off", box: "off", desktop: true })
+  const offered = async () => {
+    await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+    await expect(page.getByRole("menuitem", { name: "Rename", exact: true })).toBeVisible()
+    const push = await page.getByRole("menuitem", { name: "Push to GitHub…" }).count()
+    await page.getByRole("menuitem", { name: "Open in" }).click()
+    await expect(page.getByRole("menuitem", { name: "Copy path" })).toBeVisible()
+    const finder = await page.getByRole("menuitem", { name: "Finder" }).count()
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Meta+k")
+    const search = page.getByRole("dialog", { name: "Search" })
+    await search.getByRole("combobox").fill("Push to Git")
+    await expect(search.getByRole("status")).toHaveText(/result/)
+    const commands = await search.getByRole("option", { name: /^Push to Git(Hub|Lab)…/ }).count()
+    await page.keyboard.press("Escape")
+    return { push, finder, commands }
+  }
+  expect(await offered()).toEqual({ push: 0, finder: 0, commands: 0 })
+  await page.goto(scenario({ cloud: {} }).paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  expect(await offered()).toEqual({ push: 1, finder: 1, commands: 2 })
+})
 
 for (const on of [true, false]) {
   const design = on ? "in the new design" : "with the switch off"
