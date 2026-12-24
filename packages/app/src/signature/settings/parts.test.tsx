@@ -101,7 +101,7 @@ test("a list keeps the focus on its row when its options are read again while it
   expect(chosen).toEqual(["bash"])
 })
 
-test("a key pressed the moment a list opens is not undone", async () => {
+test("a key pressed the moment a list opens goes on from the checked row, and is not undone", async () => {
   const host = document.createElement("div")
   document.body.append(host)
   cleanups.push(
@@ -109,7 +109,7 @@ test("a key pressed the moment a list opens is not undone", async () => {
       () =>
         solid.createComponent(Select, {
           "aria-label": "New sites",
-          value: "block",
+          value: "ask",
           options: ["allow", "ask", "block"].map((value) => ({ value, label: value })),
           onChange: () => {},
         }),
@@ -122,5 +122,5 @@ test("a key pressed the moment a list opens is not undone", async () => {
   while (!document.activeElement?.closest('[role="menu"]')) await settled(0)
   key("ArrowDown")
   await settled()
-  expect(document.activeElement?.textContent).toBe("ask")
+  expect(document.activeElement?.textContent).toBe("block")
 })

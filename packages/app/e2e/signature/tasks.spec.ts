@@ -528,6 +528,29 @@ test("flag on: Details shows what a subagent did, in a phase and on an interrupt
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
+test("flag on: a phase and a helper on its own say how many tokens each helper on an own key used", async ({
+  page,
+}) => {
+  const pane = await open(page, { tokens: { ses_scope_88: 24_300, ses_scope_97: 910, ses_sub: 1_250_000 } })
+  const used = (name: string) =>
+    pane
+      .getByRole("row")
+      .filter({ has: page.getByRole("button", { name }) })
+      .getByRole("cell")
+      .nth(2)
+  await expect(pane.getByRole("table")).toHaveCount(0)
+  await pane.getByRole("button", { name: /^Double-check 1\/2/ }).click()
+  const phase = pane.getByRole("table", { name: "Agents in Double-check" })
+  await expect(phase.getByRole("columnheader").nth(2)).toHaveText("Tokens")
+  await expect(used("Open Verify review.render.ts:88")).toHaveText("24.3k")
+  await expect(used("Open Verify review.render.ts:97")).toHaveText("910")
+  await pane.getByRole("button", { name: "Show details of List every place that renders evidence" }).click()
+  await expect(used("Open List every place that renders evidence")).toHaveText("1.25M")
+  // Codium is counted in percent only, so a helper on it shows no tokens.
+  await pane.getByRole("button", { name: "Show details of Swarm worker 3" }).click()
+  await expect(used("Open Swarm worker 3")).toHaveText("Codium")
+})
+
 test("flag on: the Morning line opens its jobs", async ({ page }) => {
   const pane = await open(page, { cloud: "working" })
   await pane.getByRole("button", { name: /^Done by Morning/ }).click()
