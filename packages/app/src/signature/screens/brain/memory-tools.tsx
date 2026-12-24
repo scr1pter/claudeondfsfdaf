@@ -214,7 +214,7 @@ function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor>;
         >
           {t("vxs.brain.save")}
         </Action>
-        <Action kind="ghost" onClick={props.editor.cancelEdit}>
+        <Action kind="ghost" disabled={props.editor.busy()} onClick={props.editor.cancelEdit}>
           {t("vxs.brain.cancel")}
         </Action>
       </div>

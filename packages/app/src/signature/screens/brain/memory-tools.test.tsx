@@ -113,6 +113,7 @@ const type = (text: string) => {
   area()!.value = text
   area()!.dispatchEvent(new Event("input", { bubbles: true }))
 }
+const press = (key: string) => area()!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
 /** Lets the bridge, the engine and the page answer each other. */
 const settle = () => Bun.sleep(20)
 
@@ -150,7 +151,7 @@ test("words typed in the memory file and not saved are there when the page is op
   const leave = open(loaded.tools!.MemoryFile)
   await settle()
   button("Edit local memory").click()
-  expect(document.activeElement).toBe(area())
+  expect(document.activeElement === area()).toBe(true)
   type("- Use Bun\n- And tabs")
   leave()
 
@@ -160,11 +161,31 @@ test("words typed in the memory file and not saved are there when the page is op
   await settle()
   expect(area()?.value).toBe("- Use Bun\n- And tabs")
   // Nobody asked for the box this time, so it leaves the focus where the person is.
-  expect(document.activeElement).toBe(elsewhere)
+  expect(document.activeElement === elsewhere).toBe(true)
 
   button("Cancel").click()
   again()
   open(loaded.tools!.MemoryFile)
   await settle()
+  expect(area()).toBeNull()
+})
+
+test("Cancel and Escape wait for a save under way, so a refused one still has its words", async () => {
+  const file = disk("- Use Bun")
+  open(loaded.tools!.MemoryFile)
+  await settle()
+  button("Edit local memory").click()
+  type("- Use pnpm")
+  const held = Promise.withResolvers<void>()
+  file.held = held.promise
+  button("Save").click()
+  expect(button("Cancel").disabled).toBe(true)
+  press("Escape")
+  file.content = "- Written by another window"
+  held.resolve()
+  await settle()
+  expect(alert()).toContain("nothing was saved")
+  expect(area()?.value).toBe("- Use pnpm")
+  button("Cancel").click()
   expect(area()).toBeNull()
 })

@@ -82,8 +82,12 @@ export function createLocalMemoryEditor(api: () => LocalMemoryApi | undefined) {
     setEditing(false)
   }
 
-  /** Lets the text go, and what went wrong with it, and reads the file again. */
+  /**
+   * Lets the text go, and what went wrong with it, and reads the file again. Not while a save has the text: a refused one
+   * asks for it.
+   */
   const cancelEdit = () => {
+    if (busy()) return
     close()
     setError("")
     void refresh()

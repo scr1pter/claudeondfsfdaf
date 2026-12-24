@@ -250,6 +250,23 @@ describe("createLocalMemoryEditor", () => {
     })
   })
 
+  test("cancel during a save waits for its answer, so a refused one still has its words", async () => {
+    const memory = slow("- Use Bun")
+    await withEditor(memory.api, async (editor) => {
+      await editor.refresh()
+      editor.edit()
+      editor.setDraft("- Use pnpm")
+      const saved = editor.save()
+      editor.cancelEdit()
+      memory.disk.content = "- Written by another window"
+      memory.finish()
+      await saved
+      expect(editor.conflict()).toBe(true)
+      expect(editor.editing()).toBe(true)
+      expect(editor.draft()).toBe("- Use pnpm")
+    })
+  })
+
   test("cancel takes the failed save's reason with it", () =>
     withEditor(
       {
