@@ -75,7 +75,7 @@ html[data-shell="signature"] [data-vxs-codium="morning"] :where(label, [data-slo
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-codium="morning"] textarea + label {
+html[data-shell="signature"] [data-vxs-codium="morning"] :is(textarea, [data-component="vxs-segmented"]) + label {
   margin-top: 14px;
 }
 

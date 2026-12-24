@@ -4,6 +4,7 @@
 import { useLocation } from "@solidjs/router"
 import { createEffect, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { showToast } from "@/utils/toast"
 import { findRanges, sameRange } from "./find-model"
 
@@ -29,6 +30,7 @@ export function FindBar(props: { onClose: () => void }) {
   let row = -1
   let pace: ReturnType<typeof setTimeout> | undefined
   let looked = false
+  let clicked = false
 
   const column = () => document.querySelector<HTMLElement>(COLUMN)
   const measure = () => {
@@ -163,7 +165,11 @@ export function FindBar(props: { onClose: () => void }) {
     // A reader who went on in the message box stays there.
     const active = document.activeElement
     if (active && active !== document.body && !bar?.contains(active)) return
-    if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
+    if (before instanceof HTMLElement && before !== document.body && before.isConnected)
+      return before.focus({ preventScroll: true })
+    // Nothing had the focus, or what had it is gone: the next Tab would start at the top of the window. Not after a
+    // click: a tap on a phone must not bring up its keyboard.
+    if (!clicked) giveToBox(column()?.querySelector<HTMLElement>('[data-component="prompt-input"]'))
   })
 
   return (
@@ -219,7 +225,10 @@ export function FindBar(props: { onClose: () => void }) {
         data-component="vxs-find-button"
         aria-label={language.t("vxs.dialogs.find.close")}
         title={language.t("vxs.dialogs.find.closeTip")}
-        onClick={() => props.onClose()}
+        onClick={(event) => {
+          clicked = event.detail > 0
+          props.onClose()
+        }}
       >
         <Glyph d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
       </button>

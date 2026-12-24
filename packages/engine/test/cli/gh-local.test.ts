@@ -32,7 +32,7 @@ cliIt.live(
       const result = yield* vector.spawn(["pr", "7"], { cwd: gh.cwd, env: gh.env })
       expect(yield* gh.calls).toBe("")
       vector.expectExit(result, 1)
-      expect(result.stderr).toContain("Vector Local blocked the GitHub CLI.")
+      expect(result.stderr).toContain("While Vector Local is on, it does not start the GitHub CLI")
     }),
   60_000,
 )

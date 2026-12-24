@@ -22,6 +22,10 @@ export function TurnErrorCard(props: { text: string; label?: string }) {
  */
 export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => void; chooseModel: JSX.Element }) {
   const language = useLanguage()
+  const text = () => {
+    if (props.month.next) return "vxs.codium.limit.switches"
+    return props.month.ends ? "vxs.codium.limit.ends" : "vxs.codium.limit.renews"
+  }
   return (
     <section aria-label={language.t("vxs.codium.limit.label")} data-vxs-codium="limit">
       <div data-slot="title">
@@ -31,14 +35,11 @@ export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => voi
         <span>{language.t("vxs.codium.limit.title")}</span>
       </div>
       <div data-slot="text">
-        {language.t(
-          props.month.next
-            ? "vxs.codium.limit.switches"
-            : props.month.ends
-              ? "vxs.codium.limit.ends"
-              : "vxs.codium.limit.renews",
-          { plan: props.month.plan, date: props.month.date, next: props.month.next ?? "" },
-        )}
+        {language.t(props.chooseModel ? text() : `${text()}.plan`, {
+          plan: props.month.plan,
+          date: props.month.date,
+          next: props.month.next ?? "",
+        })}
       </div>
       <div data-slot="actions">
         <VxsButton
