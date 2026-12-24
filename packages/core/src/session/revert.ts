@@ -57,6 +57,22 @@ const plan = Effect.fn("SessionRevert.plan")(function* (input: BoundaryInput) {
   return files
 })
 
+/**
+ * Takes a staged revert's file changes back. The files that changed since it stay as they are, and are the answer. A
+ * revert staged without the folder after it cannot tell, so all its files stay.
+ */
+const takeBack = Effect.fn("SessionRevert.takeBack")(function* (revert: SessionSchema.Info["revert"]) {
+  const paths = (revert?.files ?? []).map((file) => file.path)
+  if (!revert?.snapshot || !paths.length) return []
+  const snapshot = yield* Snapshot.Service
+  const original = Snapshot.ID.make(revert.snapshot)
+  const changed = revert.after ? yield* snapshot.changed({ from: Snapshot.ID.make(revert.after), paths }) : paths
+  const kept = yield* snapshot.changed({ from: original, paths: changed })
+  const back = paths.filter((file) => !kept.includes(file))
+  if (back.length) yield* snapshot.restore({ files: new Map(back.map((file) => [file, original])) })
+  return kept
+})
+
 export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
   readonly session: SessionSchema.Info
   readonly messageID: SessionMessage.ID
@@ -64,23 +80,22 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
 }) {
   const snapshot = yield* Snapshot.Service
   const events = yield* EventV2.Service
-  const original = input.session.revert?.snapshot
-    ? Snapshot.ID.make(input.session.revert.snapshot)
-    : yield* snapshot.capture()
-  const next = yield* plan({ sessionID: input.session.id, messageID: input.messageID })
-  const restore = new Map<RelativePath, Snapshot.ID>()
-  if (original) {
-    for (const file of input.session.revert?.files ?? []) restore.set(file.path, original)
-  }
-  if (input.files !== false) for (const [file, tree] of next) restore.set(file, tree)
-  if (restore.size) yield* snapshot.restore({ files: restore })
-  const paths = input.files === false ? [] : Array.from(next.keys())
+  const pending = input.session.revert
+  const planned = yield* plan({ sessionID: input.session.id, messageID: input.messageID })
+  const kept = new Set<string>([...(pending?.kept ?? []), ...(yield* takeBack(pending))])
+  // Taken anew after that, so clearing this revert also brings back what changed since the one before it.
+  const original = (yield* snapshot.capture()) ?? (pending?.snapshot ? Snapshot.ID.make(pending.snapshot) : undefined)
+  const next = new Map([...planned].filter(([file]) => input.files !== false && !kept.has(file)))
+  if (next.size) yield* snapshot.restore({ files: next })
+  const after = yield* snapshot.capture()
   const files = original
-    ? yield* snapshot.diff({ from: original, to: (yield* snapshot.capture()) ?? original, paths })
+    ? yield* snapshot.diff({ from: original, to: after ?? original, paths: Array.from(next.keys()) })
     : []
   const revert = {
     messageID: input.messageID,
     snapshot: original,
+    after,
+    ...(kept.size ? { kept: [...kept] } : {}),
     diff: files
       .map((file) => file.patch)
       .join("")
@@ -97,12 +112,7 @@ export const stage = Effect.fn("SessionRevert.stage")(function* (input: {
 
 export const clear = Effect.fn("SessionRevert.clear")(function* (session: SessionSchema.Info) {
   if (!session.revert) return
-  const snapshot = yield* Snapshot.Service
-  const original = session.revert.snapshot ? Snapshot.ID.make(session.revert.snapshot) : undefined
-  if (original)
-    yield* snapshot.restore({
-      files: new Map((session.revert.files ?? []).map((file) => [file.path, original])),
-    })
+  yield* takeBack(session.revert)
   const events = yield* EventV2.Service
   yield* events.publish(SessionEvent.RevertEvent.Cleared, {
     sessionID: session.id,

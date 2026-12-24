@@ -346,6 +346,13 @@ export namespace ServerConnection {
   export const builtin = (conn: Any) => conn.type === "sidecar" && conn.variant === "base"
   export const local = (conn?: Any) =>
     !!conn && (builtin(conn) || (conn.type === "http" && isLocalHost(conn.http.url) === "local"))
+  /**
+   * Whether a folder of this server is a folder of this computer, which is where the desktop app pushes and publishes
+   * from. On another server the same path is another folder: files its chats have never seen. A localhost address can be
+   * a tunnel, so on the desktop only its own engine counts.
+   */
+  export const here = (platform: "web" | "desktop", conn?: Any) =>
+    platform === "desktop" ? !!conn && builtin(conn) : local(conn)
 }
 
 export function nextServerAfterRemoval(

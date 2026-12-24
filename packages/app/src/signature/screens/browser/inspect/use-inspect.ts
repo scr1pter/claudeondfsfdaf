@@ -284,14 +284,16 @@ export function createInspect(browser: BrowserController) {
       if (gone.some((id) => !wasChipRemoved(id))) leave()
     }),
   )
-  // The page is laid out anew at another size, so nothing drawn on it holds.
+  // The page is laid out anew at another size, so nothing drawn on it holds. A memo: the drawer's tab and whether it is
+  // open are in the same store, and the page's picture only grows or shrinks with them.
+  const layout = createMemo(() => {
+    if (browserRuns(key)) return "run"
+    const own = active() && settings().device !== "fit"
+    return own ? `${settings().device} ${settings().rotated}` : `${active()} ${room.width} ${room.height}`
+  })
   createEffect(
     on(
-      () => {
-        if (browserRuns(key)) return "run"
-        const own = active() && settings().device !== "fit"
-        return own ? `${settings().device} ${settings().rotated}` : `${active()} ${room.width} ${room.height}`
-      },
+      layout,
       (now) => {
         if (!pick.on) return
         if (now === "run") return leave()

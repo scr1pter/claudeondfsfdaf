@@ -41,7 +41,11 @@ beforeAll(async () => {
     VxsToastRegion: part("toasts"),
     forgetToastFocus: () => {},
   }))
-  mock.module("../registry/load.glob", () => ({ commands: { options: () => [], overrides: () => [] } }))
+  mock.module("../registry/load.glob", () => ({
+    commands: { options: () => [], overrides: () => [] },
+    places: { match: () => undefined },
+  }))
+  mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "/" }) }))
   mock.module("../sidebar/footer/update", () => ({
     SidebarUpdate: (props: { children: unknown }) => props.children,
   }))

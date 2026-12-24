@@ -2,7 +2,7 @@ import { type Accessor, createContext, createMemo, createResource, type ParentPr
 import { createStore } from "solid-js/store"
 import { uniqueBy } from "remeda"
 import { createSimpleContext } from "@vectordevai/ui/context"
-import { useProviders } from "@/hooks/use-providers"
+import { type connectedProviders, useProviders } from "@/hooks/use-providers"
 import { Persist, persisted } from "@/utils/persist"
 
 export type ModelKey = { providerID: string; modelID: string }
@@ -34,6 +34,18 @@ function createModelsStore() {
   )
 }
 
+/** The models of these providers, as the pickers list them. */
+export function listedModels(providers: ReturnType<typeof connectedProviders>) {
+  return providers.flatMap((provider) =>
+    Object.values(provider.models).map((model) => ({
+      ...model,
+      provider,
+      name: model.name.replace("(latest)", "").trim(),
+      latest: model.name.includes("(latest)"),
+    })),
+  )
+}
+
 const models = createSimpleContext({
   name: "Models",
   gate: false,
@@ -41,28 +53,13 @@ const models = createSimpleContext({
     const providers = useProviders(props.directory)
     const [store, setStore, _, ready] = useContext(StoreContext)!
 
-    const available = createMemo(() =>
-      providers.connected().flatMap((p) =>
-        Object.values(p.models).map((m) => ({
-          ...m,
-          provider: p,
-        })),
-      ),
-    )
-
     const visibility = createMemo(() => {
       const map = new Map<string, Visibility>()
       for (const item of store.user) map.set(`${item.providerID}:${item.modelID}`, item.visibility)
       return map
     })
 
-    const list = createMemo(() =>
-      available().map((m) => ({
-        ...m,
-        name: m.name.replace("(latest)", "").trim(),
-        latest: m.name.includes("(latest)"),
-      })),
-    )
+    const list = createMemo(() => listedModels(providers.connected()))
 
     const find = (key: ModelKey) => list().find((m) => m.id === key.modelID && m.provider.id === key.providerID)
 

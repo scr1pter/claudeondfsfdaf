@@ -372,6 +372,56 @@ test("Review in the full view gives the keyboard to the chat card", async ({ pag
   await expect.poll(async () => (await sent(page, "card")).filter((item) => item.focus && item.bounds)).toHaveLength(1)
 })
 
+test("Review in the sidebar gives the keyboard to the chat card too", async ({ page }) => {
+  await open(page, { browser: "waiting", tabs: false, stage: true, chatCard: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect.poll(async () => (await sent(page, "card")).length).toBeGreaterThan(0)
+  await page.locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]').click()
+  await expect.poll(async () => (await sent(page, "card")).filter((item) => item.focus && item.bounds)).toHaveLength(1)
+})
+
+test("asked from the window it floats in, the chat card's ask takes no answer from a second press", async ({
+  page,
+}) => {
+  const setup = scenario({ browser: "waiting", tabs: false, chatCard: true })
+  await page.addInitScript(() => {
+    new MutationObserver(() => {
+      if (document.documentElement) document.documentElement.dataset.vxsSurface = "chat"
+    }).observe(document, { childList: true })
+    new BroadcastChannel("vector.browser").onmessage = (event) => {
+      if (event.data.type === "act") Object.assign(window, { __key: event.data.key })
+    }
+  })
+  const answers: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/permissions?\//.test(request.url())) answers.push(request.url())
+  })
+  await page.setViewportSize({ width: 380, height: 540 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: true, storage: { ...setup.storage } })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const ask = page.locator("[data-vxs-ask]")
+  await expect(ask).toHaveAttribute("data-armed", "")
+  await page.waitForTimeout(1000)
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  // The main window says it by the key both copies share. The card tells it when it asks for its sources.
+  await page.evaluate(
+    (name) => window.dispatchEvent(new CustomEvent(name, { detail: {} })),
+    "vector:open-research-sources",
+  )
+  const key = () => page.evaluate(() => (window as unknown as { __key?: string }).__key)
+  await expect.poll(key).toBeTruthy()
+  await page.evaluate(
+    (key) => new BroadcastChannel("vector.browser").postMessage({ type: "act", key, act: { do: "review" } }),
+    await key(),
+  )
+  await expect(ask.locator("button:focus")).toHaveCount(1)
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(1000)
+  expect(answers).toEqual([])
+})
+
 test("many tab changes at once ask the desktop for its list once, and once more after", async ({ page }) => {
   await open(page, { browser: "idle" })
   await page.waitForTimeout(300)
@@ -451,7 +501,7 @@ test("a browser call in the chat says what was done, and opens to its picture", 
   await open(page, { browser: "driving" })
   const row = page
     .locator('[data-vector-session-conversation] [data-slot="collapsible-trigger"]')
-    .filter({ hasText: "Clicked “Max” · localhost:4321/codium" })
+    .filter({ hasText: "Clicked Max · localhost:4321/codium" })
     .last()
   await rows(page).first().locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(row).toHaveAttribute("aria-expanded", "false")
@@ -965,6 +1015,16 @@ test("a question brings the shrunk chat back to be answered in", async ({ page }
       ),
     )
     .toBe(true)
+})
+
+test("Review in the sidebar brings the shrunk chat back too", async ({ page }) => {
+  await open(page, { browser: "waiting", tabs: false, stage: true })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await header(page).getByRole("button", { name: "Minimize chat" }).click()
+  await expect(header(page)).toHaveCount(0)
+  await page.locator('[data-vxs-part="tree-row"]:has([aria-current="page"]) [data-component="vxs-live-review"]').click()
+  await expect(header(page)).toBeVisible()
+  await expect(card(page).locator('[data-component="dock-prompt"][data-kind="permission"] button:focus')).toHaveCount(1)
 })
 
 test("the browser goes to a window of its own, and its tabs come back", async ({ page }) => {
@@ -1896,7 +1956,7 @@ test("browser calls in a row are one row with its first pictures, which open at 
   await expect(rows(page)).toHaveCount(2)
   const first = rows(page).first()
   await expect(first).toContainText("BrowserOpened localhost:4321/codium · Tablet 768 × 10245 steps")
-  await expect(rows(page).last()).toContainText("Typed into “Search docs” · vectordev.ai/docs/browser2 steps")
+  await expect(rows(page).last()).toContainText("Typed into Search docs · vectordev.ai/docs/browser2 steps")
   await expect(first.locator('[data-slot="shots"] button')).toHaveCount(4)
   await first.getByRole("button", { name: "Step 2: Resized to 768 × 1024. Open the screenshot" }).click()
   const film = page.getByRole("dialog", { name: "Screenshots" })
@@ -1923,7 +1983,7 @@ test("a picture in the chat opens the browser when its panel is closed", async (
 test("the row says that Vector works, waits or stands still", async ({ page }) => {
   await open(page, { browser: "driving" })
   const last = rows(page).last()
-  await expect(last).toContainText("Typing into “Search docs”")
+  await expect(last).toContainText("Typing into Search docs")
   await expect(last).not.toContainText("steps")
   await expect(last.locator("[data-pending]")).toHaveCount(1)
   await browser(page).getByRole("button", { name: "Take over" }).click()
@@ -2008,9 +2068,28 @@ test("a step that runs says what it does and is no button until it has something
   const list = last.locator('[data-component="context-tool-group-list"]')
   const calls = list.locator('[data-slot="collapsible-trigger"]')
   await expect(calls).toHaveCount(2)
-  await expect(calls.last()).toContainText("Typing into “Search docs”")
+  await expect(calls.last()).toContainText("Typing into Search docs")
   await expect(last).not.toContainText("Not done")
   // The one before it, with its picture, is one.
   await expect(list.locator("button")).toHaveCount(1)
   expect(await calls.last().evaluate((node) => node.tagName)).toBe("DIV")
+})
+
+test("the chat says what the browser waits for, and that the person has the page", async ({ page }) => {
+  await open(page, { browser: "waiting" })
+  const ask = page.locator('[data-vxs-composer="ask"]')
+  await expect(ask).toContainText("Open vectordev.ai in Vector’s browser")
+  await expect(ask).toContainText("Allow always remembers this site. Local servers never ask.")
+  // The step has not happened, and nothing goes on until it is answered.
+  await expect(page.locator("[data-vector-session-conversation]")).not.toContainText("Opening vectordev.ai")
+  await expect(page.locator('[data-vxs-composer="work"]')).toHaveCount(0)
+
+  await open(page, { browser: "driving" })
+  const work = page.locator('[data-vxs-composer="work"]')
+  await expect(work).toContainText("Codium · Typing into Search docs")
+  await expect(rows(page).last()).toContainText("Typing into Search docs · vectordev.ai/docs/browser")
+  await page.getByRole("button", { name: "Take over" }).first().click()
+  await expect(work).toHaveText("Paused · Codium · You have control of the browser")
+  await expect(rows(page).last()).toContainText("Paused · you have control · vectordev.ai/docs/browser")
+  await expect(page.locator('[data-vxs-row="thinking"]')).toHaveCount(0)
 })

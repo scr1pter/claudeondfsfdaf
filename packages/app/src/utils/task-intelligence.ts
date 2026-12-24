@@ -138,12 +138,21 @@ function qualityScore(model: RoutableModel) {
     /(?:opus|gpt[- ]?5[.-]?[5-9]|o[3-9](?:\b|-)|gemini.*pro|sonnet.*4|kimi.*k[23]|qwen.*coder.*(?:max|plus)|codestral)/.test(
       label,
     )
-  const lightweight = /(?:nano|mini|flash|haiku|lite|small|free|\b[1-9]b\b)/.test(label)
+  // On Codium's list "gemini" is not a "mini". Other providers keep the plain rule: their lists hold previews and image
+  // models that a changed one would route work to.
+  const lightweight =
+    model.codium?.role === "floor" ||
+    (model.codium
+      ? /(?:nano|(?<!ge)mini|flash|haiku|lite|small|free|\b[1-9]b\b)/
+      : /(?:nano|mini|flash|haiku|lite|small|free|\b[1-9]b\b)/
+    ).test(label)
   return (
     (model.capabilities?.reasoning ? 26 : 0) +
     (model.capabilities?.toolcall ? 18 : -40) +
     Math.min(30, Math.log2(context) * 1.35) +
-    (frontier ? 34 : 0) -
+    // The strongest model by Codium's own list ("ceiling") counts for more than a name, so complex work goes there and
+    // not to the plan's Opus. The lead stays below what a move needs (routeModelForTask), so work on Opus stays on it.
+    (model.codium?.role === "ceiling" ? 40 : frontier ? 34 : 0) -
     (lightweight ? 28 : 0) +
     (model.status === "active" ? 4 : 0) -
     (model.status === "deprecated" ? 80 : 0)

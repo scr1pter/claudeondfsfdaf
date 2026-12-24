@@ -7,6 +7,7 @@ import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipe
 import { createEffect, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
 import { Portal } from "solid-js/web"
 import { useSessionActions } from "@/components/session/session-actions"
+import { provideChat } from "../../composer/ask-on-screen"
 import { SessionMenu } from "../../header/session-menu"
 import { SessionUsage } from "../../header/usage"
 import { handFocus } from "../../frame/hand-focus"
@@ -39,12 +40,14 @@ export function RunCardParts(props: {
     column.dataset.vxsCard = card.minimized ? "minimized" : card.tab
   })
   // Vector asks its question in the chat, so the chat is there to be answered in.
+  const chat = () => setRunCard(key, { minimized: false, tab: "chat" })
   createEffect(
     on(
       () => props.browser.phase() === "waiting",
-      (waiting) => (waiting ? setRunCard(key, { minimized: false, tab: "chat" }) : undefined),
+      (waiting) => (waiting ? chat() : undefined),
     ),
   )
+  provideChat(chat)
   return (
     <Portal mount={mount}>
       <Show when={runCard(key).minimized} fallback={<Full {...props} />}>

@@ -21,6 +21,7 @@ import { openDoor } from "../../frame/doors"
 import { AFTER_CLOSE, handFocus } from "../../frame/hand-focus"
 import { openSignatureOverlays } from "../../frame/overlays"
 import type { PanelContext } from "../../registry/context"
+import { useBrowserCheck } from "../../settings/pages/browser-check"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
 import { createBrowserController, type BrowserController } from "./controller"
@@ -49,6 +50,7 @@ import {
   SpinGlyph,
   WindowGlyph,
 } from "./glyphs"
+import { ChevronGlyph } from "./inspect/glyphs"
 import { ImportSigninsLink } from "./import-signins"
 import {
   createInspect,
@@ -67,8 +69,8 @@ import { SiteData } from "./site-data"
 import { StepsDrawer } from "./steps-drawer"
 import { toChat } from "./to-chat"
 
-/** What says that Vector has the page, with the button to take it over: over the page, or Inspect's own. */
-const RUN_BAR = '[data-vxs-part="browser-run"], [data-vxs-part="inspect-status"]'
+/** Who is using the page, with its buttons: in row 1, in row 2, or in Inspect's own bar. */
+const RUN = ':is([data-vxs-part="browser-run"], [data-vxs-part="inspect-status"])'
 
 /** The pane shows one session's browser for its whole life, so a new session gets a new pane. */
 export function BrowserPane(props: { ctx: PanelContext }) {
@@ -159,7 +161,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   })
   // Taking over, giving back, stopping and closing a tab remove the button that was pressed: the focus goes to what
   // took its place, or to the front tab.
-  let pressed: HTMLButtonElement | null = null
+  let pressed: Element | null = null
   let inRun = false
   // In the capture phase: by the time the click has bubbled up, the button may be out of the page.
   onMount(() =>
@@ -167,7 +169,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       "click",
       (event) => {
         pressed = event.target instanceof Element ? event.target.closest("button") : null
-        inRun = !!pressed?.closest(RUN_BAR)
+        inRun = !!pressed?.closest(RUN)
       },
       { capture: true },
     ),
@@ -175,13 +177,15 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   createEffect(
     on(
       [browser.phase, browser.blank, () => browser.tabs().length, browser.giving],
-      (now, before) => {
-        // Give back is off while it goes, and stays where it was when no run started.
-        const back = inRun && !!before?.[3] && !now[3]
+      () => {
         const frame = requestAnimationFrame(() => {
           if (!pressed || document.activeElement !== document.body) return
-          if (pressed.isConnected) return back ? pressed.focus() : undefined
-          const next = inRun ? section?.querySelector(RUN_BAR)?.querySelector("button") : undefined
+          // Off while the page changes hands, which drops the focus: it stays with the button if that comes back.
+          if (pressed instanceof HTMLButtonElement && pressed.isConnected) {
+            if (inRun && !pressed.disabled) pressed.focus({ preventScroll: true })
+            return
+          }
+          const next = inRun ? section?.querySelector<HTMLButtonElement>(`${RUN} button`) : undefined
           // It takes the focus once it can be pressed: this runs again then.
           if (next?.disabled) return
           const target = next ?? section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
@@ -385,6 +389,12 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
   const [menu, setMenu] = createSignal(false)
   const [data, setData] = createSignal(false)
   const [more, setMore] = createSignal<HTMLElement>()
+  // Its question is a dialog: what it was asked from closes first, and the focus comes back to the menu's button.
+  const check = useBrowserCheck(() => {
+    more()?.focus({ preventScroll: true })
+    setServers(false)
+    setMenu(false)
+  })
   const location = useLocation()
   const runs = () => browserRuns(props.browser.sessionKey)
   const away = browserWindowApi()
@@ -437,7 +447,13 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
       <div ref={list} role="tablist" aria-label={t("vxs.browser.pages")} onKeyDown={rove}>
         <For each={props.browser.tabs()}>
           {(tab) => (
-            <PageTab browser={props.browser} tab={tab} selected={props.browser.front() === tab} several={several()} />
+            <PageTab
+              browser={props.browser}
+              tab={tab}
+              selected={props.browser.front() === tab}
+              // Board Browser C draws no close button on the tab Vector is using.
+              several={several() && !(props.inspect.active() && props.browser.using(tab))}
+            />
           )}
         </For>
         <Show when={props.browser.showBlank()}>
@@ -497,6 +513,9 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
             <Show when={props.browser.servers.rows().length > 0 && props.browser.servers.elsewhere()}>
               {(server) => <div data-slot="none">{t("vxs.browser.servers.elsewhere", { server: server() })}</div>}
             </Show>
+            <Show when={props.inspect.active()}>
+              <ServersMore browser={props.browser} check={check} />
+            </Show>
           </VxsPopoverContent>
         </VxsPopover>
         <VxsMenu open={menu()} onOpenChange={setMenu} placement="bottom-end">
@@ -509,14 +528,23 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
           >
             <MoreGlyph />
           </VxsMenuTrigger>
-          <MoreMenu
-            browser={props.browser}
-            inspect={props.inspect}
-            ctx={props.ctx}
-            onData={() => setData(true)}
-            onServers={() => setServers(true)}
-          />
+          <Show
+            when={props.inspect.active()}
+            fallback={
+              <MoreMenu browser={props.browser} inspect={props.inspect} ctx={props.ctx} onData={() => setData(true)} />
+            }
+          >
+            <InspectMenu
+              browser={props.browser}
+              inspect={props.inspect}
+              ctx={props.ctx}
+              check={check}
+              onData={() => setData(true)}
+              onServers={() => setServers(true)}
+            />
+          </Show>
         </VxsMenu>
+        {check.dialog()}
         <SiteData browser={props.browser} anchor={more} open={data()} onOpenChange={setData} />
         <Show
           when={!surface()}
@@ -607,71 +635,65 @@ function PageTab(props: { browser: BrowserController; tab: BrowserAgentTab; sele
   )
 }
 
-function MoreMenu(props: {
-  browser: BrowserController
-  inspect: Inspect
-  ctx: PanelContext
-  onData(): void
-  onServers(): void
-}) {
+/** Opens the page in front in the user's own browser. */
+function openExternal(browser: BrowserController) {
+  const url = browser.front()?.url ?? ""
+  const link = globalThis.window?.api
+  if (link && "openLink" in link && typeof link.openLink === "function") return void link.openLink(url)
+  const opened = globalThis.window?.open(url, "_blank")
+  if (opened) {
+    opened.opener = null
+    return
+  }
+  showToast({ title: browser.t("vxs.browser.popupBlocked"), description: browser.t("vxs.browser.popupBlocked.detail") })
+}
+
+/**
+ * The menu hands the focus back to its button as it goes. A popover open by then would take that for a click outside,
+ * and close: it opens after that.
+ */
+function createAfterMenu() {
+  let next: (() => void) | undefined
+  return {
+    open: (popover: () => void) => (next = popover),
+    closed: () => {
+      if (next) setTimeout(next)
+      next = undefined
+    },
+  }
+}
+
+/** A picture of the page in front. A capture takes the page's turn from Vector while it drives. */
+function ShotItem(props: { browser: BrowserController; name?: string; children: JSX.Element }) {
+  return (
+    // The title is around the row: a disabled row takes no pointer.
+    <div role="none" data-vxs-menu-wraps title={toChat(props.browser, "screenshot").title}>
+      <VxsMenuItem
+        {...toChat(props.browser, "screenshot", {
+          disabled: !props.browser.front()?.url || !props.browser.desktop || props.browser.phase() === "driving",
+        })}
+        title=""
+        onSelect={() => props.browser.screenshot(props.name)}
+      >
+        {props.children}
+      </VxsMenuItem>
+    </div>
+  )
+}
+
+function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: PanelContext; onData(): void }) {
   const t = props.browser.t
   const url = () => props.browser.front()?.url ?? ""
-  const external = () => {
-    const link = globalThis.window?.api
-    if (link && "openLink" in link && typeof link.openLink === "function") return void link.openLink(url())
-    const opened = globalThis.window?.open(url(), "_blank")
-    if (opened) {
-      opened.opener = null
-      return
-    }
-    showToast({ title: t("vxs.browser.popupBlocked"), description: t("vxs.browser.popupBlocked.detail") })
-  }
-  // The picture is as large as the page is drawn, so its name does not give the device's size.
-  const deviceShot = () => t("vxs.inspect.shot.name", { device: t(`vxs.inspect.name.${props.inspect.device()}`) })
-  const running = () => props.browser.servers.rows().filter((server) => server.status() === "running").length
-  // The menu hands the focus back to its button as it goes. A popover open by then would take that for a click
-  // outside, and close.
-  let next: (() => void) | undefined
+  const after = createAfterMenu()
   return (
-    <VxsMenuContent
-      width={props.inspect.active() ? 272 : 248}
-      label={t("vxs.browser.options")}
-      onCloseAutoFocus={() => {
-        if (next) setTimeout(next)
-        next = undefined
-      }}
-    >
-      {/* A capture takes the page's turn from Vector while it drives. */}
-      {/* The title is around the row: a disabled row takes no pointer. */}
-      <div role="none" title={toChat(props.browser, "screenshot").title}>
-        <VxsMenuItem
-          {...toChat(props.browser, "screenshot", {
-            disabled: !url() || !props.browser.desktop || props.browser.phase() === "driving",
-          })}
-          title=""
-          onSelect={() => props.browser.screenshot(props.inspect.framed() ? deviceShot() : undefined)}
-        >
-          {t(props.inspect.framed() ? "vxs.inspect.shot" : "vxs.browser.menu.shot")}
-        </VxsMenuItem>
-      </div>
+    <VxsMenuContent width={248} label={t("vxs.browser.options")} onCloseAutoFocus={after.closed}>
+      <ShotItem browser={props.browser}>{t("vxs.browser.menu.shot")}</ShotItem>
       {/* The plain page's row 2 has no place for Inspect's button (board Browser A), so it is turned on here. */}
-      <Show when={props.inspect.available && !props.inspect.active() && !browserRuns(props.browser.sessionKey)}>
+      <Show when={props.inspect.available && !browserRuns(props.browser.sessionKey)}>
         <VxsMenuItem onSelect={props.inspect.toggle}>{t("vxs.inspect.menu")}</VxsMenuItem>
       </Show>
       <VxsMenuSeparator />
-      {/* Board Browser C's own rows: board Browser A's menu has neither this nor the last line. */}
-      <Show when={props.inspect.active()}>
-        <VxsMenuItem onSelect={() => (next = props.onServers)}>
-          <span data-vxs-menu-servers>
-            <span>{t("vxs.browser.servers")}</span>
-            <span>
-              {running() ? t("vxs.inspect.menu.running", { count: running() }) : t("vxs.inspect.menu.running.none")}
-            </span>
-          </span>
-        </VxsMenuItem>
-        <VxsMenuSeparator />
-      </Show>
-      <VxsMenuItem disabled={!url()} onSelect={external}>
+      <VxsMenuItem disabled={!url()} onSelect={() => openExternal(props.browser)}>
         {t("vxs.browser.menu.external")}
       </VxsMenuItem>
       <VxsMenuItem
@@ -685,16 +707,130 @@ function MoreMenu(props: {
         {t("vxs.browser.menu.copy")}
       </VxsMenuItem>
       <VxsMenuSeparator />
-      <VxsMenuItem disabled={!browserDataApi()} onSelect={() => (next = props.onData)}>
+      <VxsMenuItem disabled={!browserDataApi()} onSelect={() => after.open(props.onData)}>
         {t("vxs.browser.menu.data")}
       </VxsMenuItem>
       <VxsMenuItem onSelect={() => openDoor("settings", { rest: "browser" }, props.ctx.bridge.open.settings)}>
         {t("vxs.browser.menu.settings")}
       </VxsMenuItem>
-      <Show when={props.inspect.active()}>
-        <div data-vxs-menu-off>{t("vxs.inspect.menu.off")}</div>
-      </Show>
     </VxsMenuContent>
+  )
+}
+
+type Check = ReturnType<typeof useBrowserCheck>
+
+/** Board Browser C's own menu, while Inspect is on. */
+function InspectMenu(props: {
+  browser: BrowserController
+  inspect: Inspect
+  ctx: PanelContext
+  check: Check
+  onData(): void
+  onServers(): void
+}) {
+  const t = props.browser.t
+  const after = createAfterMenu()
+  // The picture is as large as the page is drawn, so its name does not give the device's size.
+  const name = () =>
+    props.inspect.framed()
+      ? t("vxs.inspect.shot.name", { device: t(`vxs.inspect.name.${props.inspect.device()}`) })
+      : undefined
+  const running = () => props.browser.servers.rows().filter((server) => server.status() === "running").length
+  return (
+    <VxsMenuContent width={272} label={t("vxs.browser.options")} onCloseAutoFocus={after.closed}>
+      <ShotItem browser={props.browser} name={name()}>
+        {t(props.inspect.framed() ? "vxs.inspect.shot" : "vxs.browser.menu.shot")}
+      </ShotItem>
+      <VxsMenuSeparator />
+      <VxsMenuItem onSelect={() => after.open(props.onServers)}>
+        <span data-vxs-menu-servers>
+          <span>{t("vxs.browser.servers")}</span>
+          <span>
+            {running() ? t("vxs.inspect.menu.running", { count: running() }) : t("vxs.inspect.menu.running.none")}
+          </span>
+          <ChevronGlyph />
+        </span>
+      </VxsMenuItem>
+      <Show when={props.browser.desktop}>
+        <div role="none" data-vxs-menu-wraps>
+          <VxsMenuItem
+            role="menuitemcheckbox"
+            aria-checked={props.check.on()}
+            closeOnSelect={false}
+            disabled={!props.check.usable()}
+            onSelect={() => props.check.set(!props.check.on())}
+          >
+            <span data-vxs-menu-check>
+              <span>{props.ctx.t("vxs.settings.browser.check")}</span>
+              <SwitchTrack on={props.check.on()} />
+            </span>
+          </VxsMenuItem>
+        </div>
+      </Show>
+      <VxsMenuSeparator />
+      <VxsMenuItem disabled={!browserDataApi()} onSelect={() => after.open(props.onData)}>
+        {t("vxs.inspect.menu.data")}
+      </VxsMenuItem>
+      <VxsMenuItem
+        onSelect={() =>
+          openDoor("settings", { rest: "browser/vxs.settings.browser.access" }, props.ctx.bridge.open.settings)
+        }
+      >
+        {t("vxs.inspect.menu.permissions")}
+      </VxsMenuItem>
+      <VxsMenuSeparator />
+      <VxsMenuItem disabled={!props.browser.front()?.url} onSelect={() => openExternal(props.browser)}>
+        {t("vxs.inspect.menu.external")}
+      </VxsMenuItem>
+      <div data-vxs-menu-off>{t("vxs.inspect.menu.off")}</div>
+    </VxsMenuContent>
+  )
+}
+
+/** A switch as a row draws it: the row itself is what is pressed and named. */
+const SwitchTrack = (props: { on: boolean }) => (
+  <span aria-hidden="true" data-vxs-track={props.on ? "on" : "off"}>
+    <span />
+  </span>
+)
+
+/** Under the dev servers in Inspect (board Browser C): restarting them, and what Vector does with their pages. */
+function ServersMore(props: { browser: BrowserController; check: Check }) {
+  const t = props.browser.t
+  return (
+    <div data-slot="more">
+      <div role="separator" />
+      <For each={props.browser.servers.rows()}>
+        {(server) => {
+          const off = () => !server.ours() || server.status() !== "running"
+          return (
+            <button
+              type="button"
+              data-slot="line"
+              aria-disabled={off() ? true : undefined}
+              title={server.ours() ? undefined : t("vxs.browser.servers.restart.off")}
+              onClick={() => (off() ? undefined : server.restart())}
+            >
+              {t("vxs.browser.servers.restart", { name: server.name })}
+            </button>
+          )
+        }}
+      </For>
+      <Show when={props.browser.desktop}>
+        <button
+          type="button"
+          role="switch"
+          data-slot="line"
+          aria-checked={props.check.on()}
+          disabled={!props.check.usable()}
+          onClick={() => props.check.set(!props.check.on())}
+        >
+          <span>{t("vxs.settings.browser.check")}</span>
+          <SwitchTrack on={props.check.on()} />
+        </button>
+      </Show>
+      <div data-slot="never">{t("vxs.browser.servers.never")}</div>
+    </div>
   )
 }
 
@@ -1143,7 +1279,8 @@ function ServerAction(props: { browser: BrowserController; server: Server; card?
     <button
       type="button"
       data-slot="play"
-      disabled={act().glyph === "spin"}
+      // Still in reach while it starts: turned off it would drop the focus of whoever pressed Start.
+      aria-disabled={act().glyph === "spin" ? true : undefined}
       aria-label={act().label}
       title={act().title ?? act().label}
       onClick={() => act().run()}

@@ -47,6 +47,8 @@ export interface BasicToolProps {
   result?: string
   /** Signature only: there is nothing to open yet, so the row is no button. It becomes one when there is. */
   still?: boolean
+  /** Signature only: the row opens while the call still runs. */
+  live?: boolean
   /** Signature only: the user stopped this call, so the stop square takes the glyph's place. */
   stopped?: boolean
 }
@@ -99,6 +101,8 @@ export function BasicTool(props: BasicToolProps) {
   const open = () => props.open ?? state.open
   const ready = () => state.ready
   const pending = () => props.status === "pending" || props.status === "running"
+  // A running call has nothing to open yet, but for one that shows what it wrote so far.
+  const closed = () => pending() && !(vxs() && props.live)
   const hasChildren = () => (props.defer ? "children" in props : props.children)
   const dynamicTrigger = typeof props.trigger === "function" ? props.trigger(open) : undefined
 
@@ -185,7 +189,7 @@ export function BasicTool(props: BasicToolProps) {
   })
 
   const handleOpenChange = (value: boolean) => {
-    if (pending()) return
+    if (closed()) return
     if (props.locked && !value) return
     setOpen(value)
   }
@@ -274,7 +278,7 @@ export function BasicTool(props: BasicToolProps) {
       <Show when={vxs() && props.result}>
         <span data-slot="vxs-tool-result">{props.result}</span>
       </Show>
-      <Show when={hasChildren() && !props.hideDetails && !props.locked && !pending()}>
+      <Show when={hasChildren() && !props.hideDetails && !props.locked && !closed() && !(vxs() && props.still)}>
         <Collapsible.Arrow />
       </Show>
     </div>

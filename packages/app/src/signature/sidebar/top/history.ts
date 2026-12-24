@@ -1,8 +1,8 @@
 // Back and Forward for the sidebar's chrome row (FRAME 3.1) and, with the sidebar hidden, the frame's own pair
 // (frame/hidden-chrome.tsx). The titlebar still owns the real history and its commands (common.goBack,
 // common.goForward); this follows it with the same pure steps (components/titlebar-history.ts), so the buttons know
-// when there is somewhere to go. Go through historyBack() and historyForward(): a step taken behind this module's back
-// reads as a fresh page.
+// when there is somewhere to go. The commands also run from the desktop's menu and a shortcut, so the titlebar tells
+// this module of every step it takes (stepped): one it did not hear of would read as a fresh page.
 import { createStore } from "solid-js/store"
 import { backPath, followPath, forwardPath, type TitlebarHistory } from "@/components/titlebar-history"
 
@@ -28,16 +28,26 @@ export const lastPathWhere = (match: (path: string) => boolean) => history.stack
 
 type Trigger = (commandId: string) => void
 
-export function historyBack(trigger: Trigger) {
-  const next = backPath(history)
+/** A step from here is on its way through the titlebar's command. */
+let own = false
+
+const take = (next: { state: TitlebarHistory } | undefined, trigger: Trigger, command: string) => {
   if (!next) return
   setHistory(next.state)
-  trigger("common.goBack")
+  own = true
+  try {
+    trigger(command)
+  } finally {
+    own = false
+  }
 }
 
-export function historyForward(trigger: Trigger) {
-  const next = forwardPath(history)
-  if (!next) return
-  setHistory(next.state)
-  trigger("common.goForward")
+export const historyBack = (trigger: Trigger) => take(backPath(history), trigger, "common.goBack")
+
+export const historyForward = (trigger: Trigger) => take(forwardPath(history), trigger, "common.goForward")
+
+/** The titlebar takes a step back or forward. */
+export function stepped(way: "back" | "forward") {
+  const next = way === "back" ? backPath(history) : forwardPath(history)
+  if (next && !own) setHistory(next.state)
 }

@@ -12,8 +12,10 @@ known to be open stands in u22a.md and u22b.md and is not said again here.
 | `{"msg":"token refreshed","ms":12}` lost a word, because the next field had a digit                   | The word stays; `password hunter2` is still hidden                                                                                                                                             |
 | The app's own log and the page's log had each a list of keys to hide                                  | One list in core, `maskShapes`, read by both, and one test that runs the same made-up values through both                                                                                      |
 | Each masking rule searched every place of a long line                                                 | A rule reads a line only when the sign it needs is in it. 200 lines of 3,800 characters take 0.3 s in Bun, before 0.85 s; in the engine the app's window has they took 0.15 s before           |
-| In Inspect's bar, Take over and Give back by the keyboard left the focus on nothing or on the tab     | It goes to the button that took the place of the pressed one, and back to Give back when no run started                                                                                        |
 | The server log of a server started with npm began with npm's turning signs                            | A line shows what was drawn on it last                                                                                                                                                         |
+
+U22's own session repaired the keyboard's place after Take over and Give back in Inspect's bar at the same time; a test
+here holds it.
 
 ## Tried in the real desktop app
 

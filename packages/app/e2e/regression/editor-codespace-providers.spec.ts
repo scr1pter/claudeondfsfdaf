@@ -95,8 +95,13 @@ async function openReadme(editor: Locator, row: Locator) {
   await expect(editor.locator(".monaco-editor")).toBeVisible()
 }
 
-/** Asks for an inline edit of the open file, which the helper answers with `answer`. */
-async function askInline(page: Page, editor: Locator, answer: { info?: unknown; parts: unknown[] }) {
+/** Asks for an inline edit of the open file, which the helper answers with `answer`, once `ready` when it is given. */
+async function askInline(
+  page: Page,
+  editor: Locator,
+  answer: { info?: unknown; parts: unknown[] },
+  ready?: Promise<void>,
+) {
   // Inline edits use a hidden text helper. It must not be able to edit files with apply_patch/bash or strand a
   // permission/question request in a conversation the user cannot open.
   const helper: { created?: Record<string, unknown>; prompted?: Record<string, unknown> } = {}
@@ -108,7 +113,9 @@ async function askInline(page: Page, editor: Locator, answer: { info?: unknown; 
   await page.route(/\/session\/ses_inline_helper\/message(?:\?|$)/, async (route) => {
     if (route.request().method() !== "POST") return route.fallback()
     helper.prompted = route.request().postDataJSON()
-    await route.fulfill({ json: answer })
+    await ready
+    // Nobody waits for an answer to a stopped edit.
+    await route.fulfill({ json: answer }).catch(() => undefined)
   })
   await editor.locator(".monaco-editor").click()
   // Monaco chooses its modifier from the browser user agent (the Desktop Chrome fixture emulates Windows).
@@ -121,6 +128,34 @@ async function askInline(page: Page, editor: Locator, answer: { info?: unknown; 
   await expect.poll(() => helper.prompted).toBeDefined()
   expect(helper.created).toMatchObject({ internal: "codespace.edit", parentID: sessionID })
   expect(helper.prompted?.tools).toEqual({ "*": false })
+}
+
+/** Escape while an inline edit runs: the edit stops, and the field keeps its words and the keyboard. */
+async function stopInline(page: Page, editor: Locator, files: Map<string, string>) {
+  const stopped: string[] = []
+  await page.route(/\/session\/ses_inline_helper\/abort(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    stopped.push(route.request().url())
+    await route.fulfill({ json: true })
+  })
+  const answer = Promise.withResolvers<void>()
+  await askInline(page, editor, { parts: [{ type: "text", text: "# Too late\n" }] }, answer.promise)
+  const field = editor.getByPlaceholder(/Describe how to change/)
+  await expect(editor.getByRole("button", { name: "Editing…" })).toBeDisabled()
+  await expect(field).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(editor.getByRole("button", { name: /^Edit( ↵)?$/ })).toBeEnabled()
+  expect(stopped).toHaveLength(1)
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue("Update the heading")
+  answer.resolve()
+  await page.keyboard.type(" again")
+  await expect(field).toHaveValue("Update the heading again")
+  // With no edit running, Escape closes the box and leaves the editor open.
+  await page.keyboard.press("Escape")
+  await expect(field).toHaveCount(0)
+  await expect(editor.locator(".monaco-editor .view-lines")).toContainText("Vector Editor")
+  expect(files.get("README.md")).toBe("# Vector Editor\n")
 }
 
 /** Asks for an inline edit of the open file, and waits until it is saved. */
@@ -149,6 +184,13 @@ test.describe("the old design", () => {
     for (const control of await inheritedControls.all()) await expect(control).toBeHidden()
     await editInline(page, editor, files)
     expect(errors).toEqual([])
+  })
+
+  test("Escape stops a running inline edit and keeps its words", async ({ page }) => {
+    const { files } = await openEditor(page)
+    const editor = page.locator("[data-vector-codespace]")
+    await openReadme(editor, editor.getByRole("button", { name: /README\.md/ }).first())
+    await stopInline(page, editor, files)
   })
 })
 
@@ -183,6 +225,13 @@ test.describe("the new design", () => {
     await editInline(page, editor, files)
     expect(errors).toEqual([])
   })
+  test("Escape stops a running inline edit and keeps its words", async ({ page }) => {
+    const { files } = await openEditor(page)
+    const editor = page.locator("[data-vxs-code-editor]")
+    await openReadme(editor, editor.getByRole("treeitem", { name: /README\.md/ }))
+    await stopInline(page, editor, files)
+  })
+
   test("an inline edit writes the model's answer, not its thinking", async ({ page }) => {
     const { files } = await openEditor(page)
     const editor = page.locator("[data-vxs-code-editor]")
