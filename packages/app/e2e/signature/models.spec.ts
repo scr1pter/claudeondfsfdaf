@@ -49,6 +49,9 @@ const lines = (picker: Locator) =>
     .locator('[data-slot="list"] :is([data-slot="caption"], [data-slot="head"], [data-slot="row"], [data-slot="more"])')
     .evaluateAll((all) => all.map((row) => (row.querySelector('[data-slot="name"]') ?? row).textContent!.trim()))
 /** The highlighted row, read the way a screen reader does: through the search's aria-activedescendant. */
+/** Waits until the picker has finished opening: its rows stand somewhere else while it grows. */
+const settled = (picker: Locator) =>
+  picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
 const active = (picker: Locator) =>
   searchOf(picker).evaluate((input) =>
     document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.getAttribute("data-option-key"),
@@ -253,7 +256,7 @@ test("flag on: a double click on a section never chooses the model that comes un
   const chip = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
   const name = (await chip.textContent()) ?? ""
   await headOf(picker, "codium").click()
-  await picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
+  await settled(picker)
   const head = await headOf(picker, "key").boundingBox()
   if (!head) throw new Error("the section is not on screen")
   const point = { x: Math.round(head.x + 80), y: Math.round(head.y + head.height / 2) }
@@ -527,6 +530,7 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
   await open(page)
   const picker = await openPicker(page)
   const row = picker.locator('[data-option-key="vector-plan:gpt-6-luna"]')
+  await settled(picker)
   const at = (await row.boundingBox())!
   await page.mouse.move(at.x + 40, at.y + 10)
   await page.mouse.move(at.x + 44, at.y + 12)
@@ -541,6 +545,7 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
   await openPicker(page)
   await searchOf(picker).fill("sonnet")
   await expect(picker.locator('[data-slot="row"]')).toHaveCount(2)
+  await settled(picker)
   await picker.locator('[data-slot="row"]').nth(1).hover()
   const second = (await picker.locator('[data-slot="row"]').nth(1).boundingBox())!
   await page.mouse.move(second.x + 44, second.y + 12)
