@@ -1950,4 +1950,24 @@ describe("tool.terminal lifecycle", () => {
       }),
     ),
   )
+
+  ptyTest("a terminal that ends after a settings reload keeps its exit code and last output", () =>
+    project(() =>
+      Effect.gen(function* () {
+        const before = yield* init()
+        const code = `process.stdin.on("data", () => { console.log("last words"); process.exit(3) }); console.log("up")`
+        const opened = yield* before.execute({ action: "open", ...bun(code), pattern: "up" }, context())
+        const id = String(opened.metadata.id)
+        yield* disposeAllInstancesAndEmitGlobalDisposed()
+        const tool = yield* init()
+        yield* tool.execute({ action: "type", id, text: "go", enter: true }, context())
+        yield* tool.execute({ action: "wait", id, exit: true }, context())
+        const read = yield* tool.execute({ action: "read", id }, context())
+        expect(read.output).toContain("last words")
+        expect(read.output).toContain("3")
+        expect((yield* tool.execute({ action: "close", id }, context())).output).toContain("Closed")
+        expect((yield* tool.execute({ action: "list" }, context())).output).not.toContain(id)
+      }),
+    ),
+  )
 })

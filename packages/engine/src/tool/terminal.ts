@@ -253,6 +253,21 @@ const outside = new Set<PtyID>()
 // run at once, and each must scan the line the other left, not the one before it.
 const locks = new Map<PtyID, Semaphore.Semaphore>()
 
+const forget = (id: PtyID) => {
+  pending.delete(id)
+  tainted.delete(id)
+  outside.delete(id)
+  locks.delete(id)
+}
+// The watch with that forgetting added: an ended terminal takes no more input, however it ended.
+const remembered = (id: PtyID, watch: PtyHold.Watch): PtyHold.Watch => ({
+  onData: watch.onData,
+  onEnd: (event) => {
+    forget(id)
+    watch.onEnd?.(event)
+  },
+})
+
 export const TerminalTool = Tool.define<
   typeof Parameters,
   Metadata,
@@ -281,12 +296,6 @@ export const TerminalTool = Tool.define<
       const lock = locks.get(id) ?? Semaphore.makeUnsafe(1)
       locks.set(id, lock)
       return lock.withPermits(1)
-    }
-    const forget = (id: PtyID) => {
-      pending.delete(id)
-      tainted.delete(id)
-      outside.delete(id)
-      locks.delete(id)
     }
 
     // In a session an invited guest has acted in, the terminals the agent did not open (the user's, such as the one a
@@ -431,7 +440,7 @@ export const TerminalTool = Tool.define<
         locations,
         Location.Ref.make({ directory: AbsolutePath.make(directory) }),
         created.id,
-        send ? watcher(created, params.notify_pattern, send) : {},
+        remembered(created.id, send ? watcher(created, params.notify_pattern, send) : {}),
       )
       // A program that ended before the watch began is told of at once.
       if (!watching && send && created.status === "exited") send("exited")

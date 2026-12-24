@@ -710,10 +710,20 @@ export const closeTerminalsIn = Effect.fn("TaskIsolation.closeTerminalsIn")(func
     Effect.gen(function* () {
       const ref = Location.Ref.make({ directory: AbsolutePath.make(directory) })
       // Getting a location nothing has used would start its services in that folder.
-      // Terminals that outlived a reload keep running whether or not the folder has been used again.
-      if (!(yield* RcMap.has(locations.rcMap, ref)) && PtyHold.carried(locations, ref).length === 0) return []
-      return yield* Effect.gen(function* () {
-        const pty = PtyHold.over(locations, ref, yield* Pty.Service)
+      // Terminals that outlived a reload are closed through the services that run them: nothing is started for that,
+      // and they are closed even where the folder's services would no longer start.
+      const kept = (yield* Effect.forEach(PtyHold.carried(locations, ref), (entry) =>
+        entry.pty.get(entry.id).pipe(
+          Effect.filterOrFail(chosen),
+          Effect.tap(() => entry.pty.remove(entry.id)),
+          Effect.tap(() => Effect.sync(entry.release)),
+          Effect.option,
+        ),
+      )).flatMap((found) => (Option.isSome(found) && found.value.status === "running" ? [found.value] : []))
+      // Getting a location nothing has used would start its services in that folder.
+      if (!(yield* RcMap.has(locations.rcMap, ref))) return kept
+      const listed = yield* Effect.gen(function* () {
+        const pty = yield* Pty.Service
         const terminals = (yield* pty.list()).filter(chosen)
         yield* Effect.forEach(
           terminals,
@@ -731,6 +741,7 @@ export const closeTerminalsIn = Effect.fn("TaskIsolation.closeTerminalsIn")(func
           }).pipe(Effect.as([] as Pty.Info[])),
         ),
       )
+      return [...kept, ...listed]
     }),
   )
   const running = closed.flat()
