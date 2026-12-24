@@ -1688,24 +1688,25 @@ test("Delegate adds the tasks after what is already written for an agent, each o
   const app = await open(page, { header: true })
   const launcher = page.getByRole("dialog", { name: "New isolated agent" })
   const words = launcher.getByRole("textbox", { name: "Agent instructions" })
-  await app.editor.click()
-  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const delegate = page.locator('[data-vxs-composer="suggestion"]').getByRole("button", { name: "Delegate" })
+  const add = async (text: string) => {
+    await app.editor.click()
+    await page.keyboard.press("End")
+    await page.keyboard.type(text)
+    await delegate.click()
+  }
+  const tasks = ["Run typecheck in parallel", "run the app tests", "run the packaging dry-run"]
+  await add(SPLIT)
+  await expect(words).toHaveValue(tasks.join("\n---\n"))
   await words.fill("Fix the footer links")
   await page.keyboard.press("Escape")
   await expect(launcher).toHaveCount(0)
-  await app.editor.click()
-  await page.keyboard.type(SPLIT)
-  const tasks = ["Run typecheck in parallel", "run the app tests", "run the packaging dry-run"]
-  const delegate = page.locator('[data-vxs-composer="suggestion"]').getByRole("button", { name: "Delegate" })
-  await delegate.click()
-  await expect(words).toHaveValue(["Fix the footer links", ...tasks].join("\n---\n"))
+  await add("; check the docs")
+  await expect(words).toHaveValue(["Fix the footer links", ...tasks, "check the docs"].join("\n---\n"))
   await page.keyboard.press("Escape")
   await expect(launcher).toHaveCount(0)
-  await app.editor.click()
-  await page.keyboard.press("End")
-  await page.keyboard.type("; check the docs")
-  await delegate.click()
-  await expect(words).toHaveValue(["Fix the footer links", ...tasks, "check the docs"].join("\n---\n"))
+  await add("; read the log")
+  await expect(words).toHaveValue(["Fix the footer links", ...tasks, "check the docs", "read the log"].join("\n---\n"))
 })
 
 test("the suggested model is taken with Use, and says what it rests on", async ({ page }) => {
