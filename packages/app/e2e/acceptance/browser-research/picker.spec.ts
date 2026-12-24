@@ -602,6 +602,99 @@ test("a picture has nothing of what a component keeps in a closed shadow root", 
   expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
 })
 
+test("a picture has nothing typed that is selected, drawn by a background, pasted or behind a shadow root", async ({
+  page,
+}) => {
+  for (const [what, body, setup] of [
+    ["selected", `<input id="field" value="MMMM">`, () => document.querySelector<HTMLInputElement>("#field")!.select()],
+    [
+      "highlighted",
+      `<div id="field" contenteditable="true">MMMM</div>`,
+      () => {
+        const range = document.createRange()
+        range.selectNodeContents(document.querySelector("#field")!)
+        CSS.highlights.set("found", new Highlight(range))
+      },
+    ],
+    ["gradient", `<div class="gradient" contenteditable="true">MMMM</div>`, () => undefined],
+    ["gradient field", `<input class="gradient" value="MMMM">`, () => undefined],
+    [
+      "pasted",
+      `<div contenteditable="true"><canvas id="field" width="60" height="40"></canvas></div>`,
+      () => {
+        const context = document.querySelector<HTMLCanvasElement>("#field")!.getContext("2d")!
+        context.fillStyle = "#00f"
+        context.fillRect(0, 0, 60, 40)
+      },
+    ],
+    [
+      "shadow of an editor",
+      `<div id="field" contenteditable="true"></div>`,
+      () => document.querySelector("#field")!.attachShadow({ mode: "open" }).append("MMMM"),
+    ],
+  ] as const) {
+    const picker = await open(page, `<section id="box">${body}<b id="seen">Seen</b></section>`, {
+      head: `#box{display:block}#box>:first-child{font:900 40px sans-serif;height:50px;color:#00f}::selection{color:#00f;background:#fff}::highlight(found){color:#00f}#box>.gradient{background:linear-gradient(#00f,#00f);-webkit-background-clip:text;-webkit-text-fill-color:transparent}`,
+    })
+    await page.evaluate(setup)
+    const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+    await picker.at(...(await centre(page, "#seen")))
+    expect((await picker.move("parent"))?.label).toBe("section#box")
+    const clip = (await picker.run<Clip>(coverFields))!
+    const shot = await page.screenshot({ clip, caret: "initial" })
+    await picker.run(stopPicker)
+    expect.soft((await painted(page, shot, [0, 0, 255])).count, what).toBe(0)
+    expect((await painted(page, shot, [0, 0, 0])).count, what).toBeGreaterThan(0)
+    const after = await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])
+    expect(after.count, what).toBeGreaterThan(0)
+    expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
+    expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0)
+    await page.unrouteAll()
+    await page.goto("about:blank")
+  }
+})
+
+test("a sealed component's own drawing is left out of a picture, and what the page put into it is kept", async ({
+  page,
+}) => {
+  const picker = await open(
+    page,
+    `<section id="box"><sealed-chip></sealed-chip><sealed-field><i id="name">Name</i></sealed-field><b id="seen">Seen</b></section>`,
+    { head: "sealed-chip,sealed-field{display:block}#name{color:#0f0;font:900 40px sans-serif}" },
+  )
+  await page.evaluate(() => {
+    const field =
+      (tag: "input" | "textarea", style = "") =>
+      () => {
+        const made = document.createElement(tag)
+        made.value = "MMMM"
+        made.style.cssText = `color:#00f;font:900 40px sans-serif;${style}`
+        return made
+      }
+    const seal = (name: string, ...parts: (() => HTMLElement)[]) =>
+      customElements.define(
+        name,
+        class extends HTMLElement {
+          connectedCallback() {
+            this.attachShadow({ mode: "closed" }).append(...parts.map((part) => part()))
+          }
+        },
+      )
+    seal("sealed-chip", field("textarea", "-webkit-text-fill-color:#00f"))
+    seal("sealed-field", () => document.createElement("slot"), field("input"), field("textarea"))
+  })
+  const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 255, 0])).count).toBeGreaterThan(0)
+  expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
+  expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
+})
+
 test("no picture is taken of a page that has not drawn its fields empty", async ({ page }) => {
   const picker = await open(page, `<section id="box"><input value="typed"><b id="seen">Seen</b></section>`)
   await picker.at(...(await centre(page, "#seen")))

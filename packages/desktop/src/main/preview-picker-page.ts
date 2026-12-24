@@ -917,15 +917,66 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         if (tag === "input")
           return !BUTTONS.has((attribute(node, "type") ?? "text").toLowerCase()) && get<string>(node, "value") !== ""
         if (tag === "textarea") return get<string>(node, "value") !== ""
-        // A component that is rendered, has nothing in it and shows no shadow root keeps one closed: whether a field is in
-        // there cannot be seen, so none of its text is in the picture.
-        if (tag.includes("-") && call<boolean>(node, "matches", ":defined:empty")) return !get(node, "shadowRoot")
+        // What is in an editor hidden already takes this from it, unless it has a colour of its own.
+        const plain = styleOf(node).getPropertyValue("-webkit-text-fill-color") !== "rgba(0, 0, 0, 0)"
         return (
           tag === "select" ||
           (editable(node) &&
-            (get<string | null>(node, "textContent") ?? "") !== "" &&
-            // What is in an editor hidden already takes this from it, unless it has a colour of its own.
-            styleOf(node).getPropertyValue("-webkit-text-fill-color") !== "rgba(0, 0, 0, 0)")
+            (plain || drawnByBackground(node)) &&
+            ((get<string | null>(node, "textContent") ?? "") !== "" || get(node, "shadowRoot") !== null))
+        )
+      }
+      const drawnByBackground = (node: Element) =>
+        styleOf(node).getPropertyValue("-webkit-background-clip").includes("text")
+      const PASTED = new Set(["img", "video", "canvas", "object", "embed"])
+      // A component that shows no shadow root can keep one closed, and whether a field is in there cannot be seen.
+      const sealed = (node: Element) =>
+        tagOf(node).includes("-") && call<boolean>(node, "matches", ":defined") && !get(node, "shadowRoot")
+      const cleared = new Set<Element>()
+      const clear = (node: Element, within: Document | ShadowRoot) => {
+        hide(node, {
+          transition: "none",
+          color: "transparent",
+          "-webkit-text-fill-color": "transparent",
+          "-webkit-text-stroke-color": "transparent",
+          "text-shadow": "none",
+          "caret-color": "transparent",
+        })
+        // A background cut to the text draws it whatever its colour, also from an element around it.
+        for (let above: Element | undefined = node; above; above = parentOf(above)) {
+          if (cleared.has(above)) break
+          cleared.add(above)
+          if (drawnByBackground(above))
+            hide(above, { transition: "none", "background-image": "none", "background-color": "transparent" })
+        }
+        recolour(within, node)
+      }
+      // A page gives selected and highlighted text a colour of its own, which no style of the element takes from it.
+      const recoloured = new Set<Document | ShadowRoot>()
+      const recolour = (within: Document | ShadowRoot, node: Element) => {
+        const view = viewOf(node)
+        if (!view || recoloured.has(within)) return
+        recoloured.add(within)
+        const sheet = new view.CSSStyleSheet()
+        const names = Array.from(view.CSS.highlights?.keys() ?? []).map(
+          (name) => `::highlight(${view.CSS.escape(name)})`,
+        )
+        sheet.replaceSync(
+          ["::selection", ...names]
+            .map(
+              (name) =>
+                `:not(#v#v#v)${name}{color:transparent!important;-webkit-text-fill-color:transparent!important;-webkit-text-stroke-color:transparent!important;text-shadow:none!important}`,
+            )
+            .join(""),
+        )
+        const put = inherited(Object.getPrototypeOf(within), "adoptedStyleSheets").set!
+        const sheets = () => Array.from(get<CSSStyleSheet[]>(within, "adoptedStyleSheets"))
+        put.call(within, [...sheets(), sheet])
+        state.undo.push(() =>
+          put.call(
+            within,
+            sheets().filter((item) => item !== sheet),
+          ),
         )
       }
       const touches = (node: Element) => {
@@ -948,15 +999,24 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
             else if (touches(node)) hide(node, { transition: "none", visibility: "hidden" })
             continue
           }
-          if (typed(node) && touches(node))
+          if (!touches(node)) continue
+          if (typed(node)) clear(node, within)
+          else if (PASTED.has(tag) && editable(node)) hide(node, { transition: "none", opacity: "0" })
+          else if (sealed(node)) {
+            // Empty, all that is seen of it is its own. Otherwise what the page put into it keeps its colour.
+            const inner = childrenOf(node).map((child) => {
+              const style = styleOf(child)
+              const fill = style.getPropertyValue("-webkit-text-fill-color")
+              return { child, fill: fill === style.color ? "currentcolor" : fill }
+            })
             hide(node, {
               transition: "none",
-              color: "transparent",
-              "-webkit-text-fill-color": "transparent",
-              "-webkit-text-stroke-color": "transparent",
-              "text-shadow": "none",
-              "caret-color": "transparent",
+              ...(call<boolean>(node, "matches", ":empty")
+                ? { opacity: "0" }
+                : { "-webkit-text-fill-color": "transparent", "text-shadow": "none" }),
             })
+            inner.forEach((item) => hide(item.child, { transition: "none", "-webkit-text-fill-color": item.fill }))
+          }
         }
       }
       walk(top)
