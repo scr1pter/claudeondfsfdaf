@@ -10,6 +10,7 @@ import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { surface } from "../screens/browser/control-store"
+import { giveFocusBack } from "../settings/pages/give-focus-back"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { HiddenNavOrder } from "../sidebar/tree/nav"
 import { SignatureFeeds } from "./feeds"
@@ -59,8 +60,11 @@ export function useSignatureCommands() {
 /** The message box, or the page of Settings, which has none. */
 const FALLBACK = '[data-component="prompt-input"], [data-vxs-settings="content"]'
 
-/** Today's dialogs, and those of the new design; a question is an alertdialog. */
-const DIALOG = '[role="dialog"], [role="alertdialog"], [data-dialog-layer]'
+/**
+ * Nowhere the keyboard goes back to: today's dialogs, those of the new design, where a question is an alertdialog, and
+ * a menu, whose rows are gone with it. A dialog opened from a menu gives it back to the menu's button.
+ */
+const PASSING = '[role="dialog"], [role="alertdialog"], [data-dialog-layer], [role="menu"]'
 
 /**
  * A closed dialog gives the keyboard back to what opened it, or to the message box when that is gone or hidden. Dialogs
@@ -73,16 +77,20 @@ function useDialogFocus() {
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
   }
   makeEventListener(document, "focusin", (event) => {
-    if (!(event.target instanceof HTMLElement) || event.target.closest(DIALOG)) return
+    if (!(event.target instanceof HTMLElement) || event.target.closest(PASSING)) return
     focus.last = event.target
   })
   const free = () => document.activeElement === document.body
   // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
   const restore = (looks: number, wait: number) => {
     focus.timer = setTimeout(() => {
-      if (free() && focus.last?.isConnected) focus.last.focus({ preventScroll: true })
-      if (free()) document.querySelector<HTMLElement>(FALLBACK)?.focus({ preventScroll: true })
-      if (looks > 1) restore(looks - 1, 50)
+      const last = focus.last?.isConnected ? focus.last : undefined
+      if (free()) last?.focus({ preventScroll: true })
+      // What was said yes to can still be saved, which disables the control that asked: the keyboard waits for it.
+      const saving = last?.matches(":disabled")
+      if (free() && !saving) document.querySelector<HTMLElement>(FALLBACK)?.focus({ preventScroll: true })
+      if (looks > 1) return restore(looks - 1, 50)
+      if (last && saving) giveFocusBack(last)
     }, wait)
   }
   createEffect(
