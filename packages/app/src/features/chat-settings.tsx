@@ -16,15 +16,17 @@ export function useChatSettings() {
   const server = useServer()
   const sdk = useOptionalServerSDK()
   const hostName = useHostName()
-  const name = (conn: ServerConnection.Any) => (ServerConnection.local(conn) ? hostName(conn).label : serverName(conn))
+  // Two engines of this computer are not told apart by "This computer".
+  const name = (conn: ServerConnection.Any, other?: ServerConnection.Any) =>
+    ServerConnection.local(conn) && !(other && ServerConnection.local(other)) ? hostName(conn).label : serverName(conn)
   /** `rest`: the part of the page. `today`: how today's design opens it, when not by its section alone. */
-  return (page: "zdr" | "local" | "memory", part?: { rest: string; today: () => void }) => {
+  return (page: "zdr" | "local" | "memory", part?: { rest: string; today?: () => void }) => {
     const chat = sdk?.().server
     if (chat && ServerConnection.key(chat) !== server.key)
       return void showToast({
-        title: language.t("vxs.composer.settings.elsewhere", { server: name(chat) }),
+        title: language.t("vxs.composer.settings.elsewhere", { server: name(chat, server.current) }),
         description: language.t("vxs.composer.settings.elsewhere.about", {
-          selected: server.current ? name(server.current) : server.name,
+          selected: server.current ? name(server.current, chat) : server.name,
         }),
       })
     openDoor(

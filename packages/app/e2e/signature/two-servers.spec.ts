@@ -345,6 +345,7 @@ for (const on of [true, false]) {
     await page.keyboard.press("Escape")
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await page.evaluate(() => (window as unknown as { __answer(): void }).__answer())
+    // Today's design says nothing of an answer it cannot read, as before.
     if (on) await expect(page.getByText("Vector could not tell whether the job started")).toBeVisible()
     if (!on) await page.waitForTimeout(500)
     await expect(page.getByText("The job was not started")).toHaveCount(0)
@@ -420,6 +421,38 @@ for (const on of [true, false]) {
     expect(page.url()).toContain("/session/ses_box")
   })
 
+  test(`${design}, only this computer's own engine is asked how many pages a PDF here has`, async ({ page }) => {
+    const own = await open(page, { here: "off", box: "off", files: true }, on)
+    // The desktop app's own engine is not an address of the list; the web build's entry is told it has one.
+    await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text())
+        .replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
+        .replace(/(const server = \{\s*)type: "http",/, '$1type: "sidecar", variant: "base",')
+      if (!body.includes('variant: "base"')) throw new Error("entry.tsx no longer declares its server object")
+      return route.fulfill({ response, body })
+    })
+    await page.reload()
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const asked: string[] = []
+    page.on("request", (request) => {
+      if (request.url().includes("/documents/probe")) asked.push(new URL(request.url()).origin)
+    })
+    const file = { name: "offer.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 offer") }
+    const attach = async () => {
+      await expect(editor(page)).toBeVisible()
+      await page.locator('input[type="file"]').first().setInputFiles(file)
+      await expect(page.getByText("offer.pdf").first()).toBeVisible()
+    }
+    await attach()
+    await page.waitForTimeout(500)
+    expect(asked).toEqual([])
+    await page.goto(`/server/${base64Encode("sidecar")}/session/${own.session.split("/").pop()}`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await attach()
+    await expect.poll(() => asked).toEqual([here])
+  })
+
   test(`${design}, a file goes to another server by its name, without this computer's path`, async ({ page }) => {
     const own = await open(page, { here: "off", box: "off", files: true }, on)
     const file = { name: "offer.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 offer") }
@@ -435,12 +468,7 @@ for (const on of [true, false]) {
       await page.keyboard.press("Enter")
       return (await sending).postData() ?? ""
     }
-    const counted: string[] = []
-    page.on("request", (request) => {
-      if (request.url().startsWith(box) && request.url().includes("/documents/probe")) counted.push(request.url())
-    })
     const away = await send(box)
-    expect(counted).toEqual([])
     expect(away).toContain('"filename":"offer.pdf"')
     expect(away).not.toContain("ana")
     // This computer's own engine is still told where the file lies.
