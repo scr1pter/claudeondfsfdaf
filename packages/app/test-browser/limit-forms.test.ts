@@ -1,14 +1,14 @@
 // The limit forms' state (use-workflow-form.ts, use-subagent-limits.ts, use-spend-limits.ts), run as both designs' pages
 // run it, without a page.
-// Run: bun test --conditions=browser --preload ./happydom.ts src/components/settings-v2/limit-forms.test.ts
+// Run: bun test --conditions=browser --preload ./happydom.ts test-browser/limit-forms.test.ts
 import { afterEach, expect, test } from "bun:test"
 import type { Config } from "@vectordevai/sdk/v2/client"
 import { createRoot, createSignal } from "solid-js"
 import type { SpendLimitsApi, SpendPolicy, SpendSummary } from "@/features/economics/spend-limits-api"
-import { STRAY_COMMA } from "./spend-limits-model"
-import { useSpendLimits } from "./use-spend-limits"
-import { useSubagentLimits } from "./use-subagent-limits"
-import { useWorkflowForm } from "./use-workflow-form"
+import { STRAY_COMMA } from "@/components/settings-v2/spend-limits-model"
+import { useSpendLimits } from "@/components/settings-v2/use-spend-limits"
+import { useSubagentLimits } from "@/components/settings-v2/use-subagent-limits"
+import { useWorkflowForm } from "@/components/settings-v2/use-workflow-form"
 
 const cleanups: (() => void)[] = []
 afterEach(() => cleanups.splice(0).forEach((dispose) => dispose()))
