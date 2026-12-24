@@ -963,6 +963,11 @@ test("with the UI at 125 % the chat card stays under the pointer that drags it",
 })
 
 test("Tasks opens beside the page of the full view, not over it, and floats again after", async ({ page }) => {
+  await page.addInitScript(() => {
+    const key = "vector.backgroundTasks.pane.v2"
+    if (localStorage.getItem(key)) return
+    localStorage.setItem(key, JSON.stringify({ open: false, floating: true, expanded: false }))
+  })
   await open(page, { browser: "idle", tabs: false, stage: true })
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   await expect(header(page)).toBeVisible()

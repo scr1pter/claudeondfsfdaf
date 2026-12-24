@@ -1122,7 +1122,9 @@ export function MessageTimeline(props: {
                   <MessageDivider
                     label={language.t(
                       turnDividerRow().label === "interrupted"
-                        ? "ui.message.interrupted"
+                        ? vxs()
+                          ? "vxs.chat.stopped"
+                          : "ui.message.interrupted"
                         : vxs()
                           ? "vxs.chat.compacted"
                           : "ui.messagePart.compaction",

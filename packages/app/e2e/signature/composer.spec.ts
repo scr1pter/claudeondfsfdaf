@@ -442,6 +442,24 @@ test("flag on: a message sent from the code editor while an ask is open waits in
   await expect(queue).toHaveCount(0)
 })
 
+test("flag on: Send pressed by keyboard gives the focus to the message box, and a second Enter does nothing", async ({
+  page,
+}) => {
+  await open(page)
+  const posts: string[] = []
+  page.on("request", (request) => request.method() === "POST" && posts.push(new URL(request.url()).pathname))
+  const editor = page.locator('[data-component="prompt-input"]').first()
+  await editor.fill("Check the labels too")
+  await page.locator('[data-action="prompt-submit"]').first().press("Enter")
+  await expect(editor).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => posts.filter((path) => path.endsWith("/prompt_async")).length).toBe(1)
+  await expect(editor).toHaveText("")
+  await expect(editor).toBeFocused()
+  expect(posts.filter((path) => path.endsWith("/abort"))).toEqual([])
+  expect(posts.filter((path) => path.endsWith("/prompt_async"))).toHaveLength(1)
+})
+
 test("flag on: Stop beside the code editor says above the box that the queue is paused", async ({ page }) => {
   await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
   await openEditor(page)

@@ -353,3 +353,15 @@ test("a half-written message outlives turning the design off, and on again at th
   await page.keyboard.press("Enter")
   await expectSession(page)
 })
+
+test("the new design: Send pressed by keyboard leaves the focus in the box of the session it opens", async ({
+  page,
+}) => {
+  await open(page, { on: true })
+  await page.keyboard.type(TEXT)
+  await page.locator('[data-action="prompt-submit"]').press("Enter")
+  await page.keyboard.press("Enter")
+  await expectSession(page)
+  await expect(box(page)).toHaveText("")
+  await expect(box(page)).toBeFocused()
+})

@@ -20,6 +20,7 @@ export const conversation = {
   "vxs.work.searching.any": "Searching",
   "vxs.work.running.any": "Running a command",
   "vxs.work.using.any": "Using a tool",
+  "vxs.chat.stopped": "This turn was stopped",
   "vxs.chat.compacted": "Conversation compacted",
   "vxs.chatReview.title": "Vectorscope review",
   "vxs.chatReview.finding": "1 finding",

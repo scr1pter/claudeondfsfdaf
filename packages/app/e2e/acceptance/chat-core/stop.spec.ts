@@ -22,7 +22,7 @@ import { busySessions, engine, messageText, modelState, openSessionID, sessionMe
 // conversation started (the Stop menu, the toast after a main-only Stop, and the Settings choice for Stop).
 
 const interrupted = (page: Page) =>
-  transcript(page).locator('[data-slot="session-turn-compaction"]', { hasText: "Interrupted" })
+  transcript(page).locator('[data-slot="session-turn-compaction"]', { hasText: /Interrupted|This turn was stopped/ })
 
 async function expectStopped(page: Page, id: string) {
   await waitForIdle(page)
