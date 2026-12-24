@@ -350,6 +350,21 @@ export function useServerHosts(input: {
 
   return {
     hosts,
+    /** Reads the marks of every session this server shows here. */
+    markRead: (host: string) =>
+      keys()
+        .filter((key) => key === host)
+        .forEach((key) => {
+          const conn = connection(key)
+          if (!conn) return
+          const marks = notification.ensureServerState(key).session
+          global
+            .ensureServerCtx(conn)
+            .projects.list()
+            .flatMap(checkouts)
+            .flatMap((directory) => lists[onServer(key, pathKey(directory))]?.sessions ?? [])
+            .forEach((session) => marks.markViewed(session.id))
+        }),
     /**
      * "Show N more" of another server's repository: reads its older sessions, all at once as the current server's are.
      * Undefined when the group is not one of these; false when the read failed.

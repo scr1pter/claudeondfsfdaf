@@ -153,7 +153,10 @@ export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {})
   const selected = createMemo(() => {
     const id = sessionInPath(location.pathname)
     const routed = decode64(/^\/server\/([^/]+)/.exec(location.pathname)?.[1])
-    const other = global.servers.list().map(ServerConnection.key).find((key) => key === routed && key !== home())
+    const other = global.servers
+      .list()
+      .map(ServerConnection.key)
+      .find((key) => key === routed && key !== home())
     return id && other ? onServer(other, id) : id
   })
   // Opening a session reads it.
@@ -781,7 +784,9 @@ export function useTree(options: { archived?: boolean; cloud?: CloudHost } = {})
       if (marks().unseenCount(id) > 0) marks().markViewed(id)
       setState("unread", (list) => list.filter((item) => item !== id))
     },
-    markAllRead: () => {
+    /** The sessions of the server whose menu it was picked in. */
+    markAllRead: (host: string) => {
+      if (host !== home()) return servers.markRead(host)
       everySession()
         .filter((item) => marks().unseenCount(item.id) > 0)
         .forEach((item) => marks().markViewed(item.id))

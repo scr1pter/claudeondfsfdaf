@@ -9,12 +9,13 @@ import {
   VxsPopoverContent,
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import type { LiveItem } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { DiamondGlyph } from "./glyphs"
 import { CloseGlyph, LiveGlyph, RunningMark } from "./tree/glyphs"
 import type { Tree } from "./tree/use-tree"
+import { Keyed } from "./tree/keyed"
 
 export function RailLive(props: { tree: Tree; onReview: () => void }) {
   const ctx = useFrameContext()
@@ -84,7 +85,7 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
           </VxsPopoverCloseButton>
         </div>
         <ul data-vxs-part="live-list">
-          <For each={props.tree.live.items()}>
+          <Keyed each={props.tree.live.items()} by={(item) => item.key}>
             {(item) => (
               <li>
                 <button
@@ -92,27 +93,29 @@ export function RailLive(props: { tree: Tree; onReview: () => void }) {
                   data-component="vxs-header-control"
                   data-focus-ring="inset"
                   data-vxs-part="live-row"
-                  data-state={item.state}
+                  data-state={item().state}
                   title={[
-                    ctx.t(item.state === "needs" ? "vxs.sidebar.live.status.needs" : "vxs.sidebar.live.status.running"),
-                    item.title,
-                    ...(item.time ? [item.time] : []),
+                    ctx.t(
+                      item().state === "needs" ? "vxs.sidebar.live.status.needs" : "vxs.sidebar.live.status.running",
+                    ),
+                    item().title,
+                    ...(item().time ? [item().time] : []),
                   ].join(" · ")}
-                  onClick={() => pick(item)}
+                  onClick={() => pick(item())}
                 >
                   <span data-vxs-part="live-row-glyph">
-                    <Show when={item.state === "needs"} fallback={<RunningMark size={12} />}>
+                    <Show when={item().state === "needs"} fallback={<RunningMark size={12} />}>
                       <DiamondGlyph />
                     </Show>
                   </span>
-                  <span data-vxs-part="live-row-title">{item.title}</span>
-                  <Show when={item.review} fallback={<span data-vxs-part="live-row-time">{item.time}</span>}>
+                  <span data-vxs-part="live-row-title">{item().title}</span>
+                  <Show when={item().review} fallback={<span data-vxs-part="live-row-time">{item().time}</span>}>
                     <span data-vxs-part="live-row-review">{ctx.t("vxs.sidebar.live.review")}</span>
                   </Show>
                 </button>
               </li>
             )}
-          </For>
+          </Keyed>
         </ul>
       </VxsPopoverContent>
     </VxsPopover>

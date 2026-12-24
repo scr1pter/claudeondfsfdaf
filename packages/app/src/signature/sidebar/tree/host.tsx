@@ -88,7 +88,7 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         </Show>
         {/* What both menus do is for sessions and repositories, and the app only knows a count of a cloud computer's jobs. */}
         <Show when={!props.host.note}>
-          <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
+          <ViewMenu tree={props.tree} host={props.host.key} remote={props.host.kind === "server"} anchor={head} />
           <HostAddMenu host={props.host.name} anchor={head} />
         </Show>
       </div>

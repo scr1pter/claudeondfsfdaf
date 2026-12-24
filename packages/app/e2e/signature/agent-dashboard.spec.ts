@@ -1023,3 +1023,16 @@ for (const [sidebar, width] of [
     await expect(dashboard(page).getByRole("listitem").first()).toBeVisible()
     expect(await over()).toBe(0)
   })
+
+test("the sidebar's More menu keeps the row with the focus while the agents are read again", async ({ page }) => {
+  await open(page)
+  await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').press("Enter")
+  const menu = page.getByRole("menu", { name: "More" })
+  await expect(menu.getByRole("menuitem", { name: "Agent Dashboard" })).toBeFocused()
+  await page.keyboard.press("End")
+  const plugins = menu.getByRole("menuitem", { name: "Plugins" })
+  await expect(plugins).toBeFocused()
+  // The list is read every few seconds.
+  await page.waitForTimeout(8_000)
+  await expect(plugins).toBeFocused()
+})
