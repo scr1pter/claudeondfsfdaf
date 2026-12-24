@@ -229,6 +229,8 @@ const requestCount = { value: 0 }
 
 const PAGE_CHANGED =
   "Another page came in front while Vector was pressing keys, so it stopped. List the tabs before going on."
+export const PAGE_GONE =
+  "The page was closed, or closed itself, before this command was done. List the tabs to see what is open."
 export const KEYBOARD_BUSY =
   "The user is on a page in another task's browser, a private one or one they took over, and may be typing in it, so Vector does not take the keyboard. Go on with what needs no typing, or ask the user to give that page back, share it or close it."
 
@@ -1044,9 +1046,12 @@ async function drainInjectedIssues(tab = activeTab(currentContext())) {
   const contents = tab?.contents
   if (!tab || !contents || contents.isDestroyed()) return
   try {
-    const drained = (await contents.executeJavaScript(
-      `(() => { const issues = window.__vectorAgentIssues || []; const dialogs = window.__vectorAgentDialogs || []; window.__vectorAgentIssues = []; window.__vectorAgentDialogs = []; return { issues, dialogs }; })()`,
-      true,
+    const drained = (await answered(
+      contents,
+      contents.executeJavaScript(
+        `(() => { const issues = window.__vectorAgentIssues || []; const dialogs = window.__vectorAgentDialogs || []; window.__vectorAgentIssues = []; window.__vectorAgentDialogs = []; return { issues, dialogs }; })()`,
+        true,
+      ),
     )) as { issues?: unknown; dialogs?: unknown } | undefined
     // Nor does it count for a page that took its place meanwhile.
     if ((hidden && !tab.private) || tab.landings !== landings) return
@@ -1624,7 +1629,16 @@ function samePage(contents: Electron.WebContents) {
 
 async function runScript<T>(script: string): Promise<T> {
   const contents = ensureView()
-  return (await contents.executeJavaScript(script, true)) as T
+  return (await answered(contents, contents.executeJavaScript(script, true))) as T
+}
+
+// What a page was asked, up to the page's end: Electron never answers for one that closed meanwhile.
+function answered<T>(contents: WebContents, answer: Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const gone = () => reject(new Error(PAGE_GONE))
+    contents.once("destroyed", gone)
+    answer.then(resolve, reject).finally(() => contents.removeListener("destroyed", gone))
+  })
 }
 
 export async function openUrl(url: string, allowExternal = false, focus = false) {
@@ -1670,6 +1684,7 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   if (contextStorage.getStore()?.over) throw new Error(TURN_OVER)
   tab.title = contents.getTitle()
   pushAction(`Opened ${target}`)
+  return tab
 }
 
 function refuseFullBrowser() {
@@ -1686,7 +1701,7 @@ export async function openTab(url: string, allowExternal = false, focus = false)
   refuseFullBrowser()
   if (context.tabs.length === 0) ensureBrowserView(context)
   else activate(context, createTab(context))
-  await openUrl(url, allowExternal, focus)
+  return openUrl(url, allowExternal, focus)
 }
 
 function findTab(tabId: string | undefined) {
@@ -1967,12 +1982,16 @@ export async function wait(milliseconds: number) {
 
 async function runIsolatedScript<T>(script: string): Promise<T> {
   const contents = ensureView()
-  return (await contents.executeJavaScriptInIsolatedWorld(WAIT_WORLD, [{ code: script }], true)) as T
+  return (await answered(
+    contents,
+    contents.executeJavaScriptInIsolatedWorld(WAIT_WORLD, [{ code: script }], true),
+  )) as T
 }
 
 // Runs one of browser-page.ts's functions in the page's own world for Vector, with the window and these arguments.
 function runPageScript<T>(fn: (win: Window, ...rest: never[]) => unknown, ...args: unknown[]) {
-  return runInWorld<T>(ensureView(), PAGE_WORLD, fn, ...args)
+  const contents = ensureView()
+  return answered(contents, runInWorld<T>(contents, PAGE_WORLD, fn, ...args))
 }
 
 /**
@@ -2645,6 +2664,7 @@ async function runBrowserAgentInContext(
   let pageHtmlTotal: number | undefined
   let page: PageRead | undefined
   let observed: Observed | undefined
+  let opened: BrowserTab | undefined
   let target: BrowserAutomationRun["target"]
   let checked: Pick<BrowserAutomationRun, "forgotten" | "approved"> = {}
   let network: BrowserAgentRequest[] | undefined
@@ -2713,11 +2733,11 @@ async function runBrowserAgentInContext(
         break
       case "openUrl":
         if (!input.url) throw new Error("The controlled browser needs a URL to open.")
-        await openUrl(input.url, input.allowExternal, input.focus)
+        opened = await openUrl(input.url, input.allowExternal, input.focus)
         break
       case "openTab":
         if (!input.url) throw new Error("The controlled browser needs a URL to open in a new tab.")
-        await openTab(input.url, input.allowExternal, input.focus)
+        opened = await openTab(input.url, input.allowExternal, input.focus)
         break
       case "listTabs":
         break
@@ -2844,22 +2864,29 @@ async function runBrowserAgentInContext(
     }
     context.blockedNavigationError = undefined
   }
-  const tab = activeTab(context)
-  const contents = tab?.contents
-  const alive = Boolean(contents && !contents.isDestroyed())
+  const front = activeTab(context)
   // A private page is not even looked at for the agent's report.
-  const sealed = tab?.private === true && contextStorage.getStore()?.agent === true
+  const sealed = front?.private === true && contextStorage.getStore()?.agent === true
   const look = async () => {
-    if (!alive || !contents!.getURL() || sealed) return undefined
-    await drainInjectedIssues(tab)
+    if (!front || front.contents.isDestroyed() || !front.contents.getURL() || sealed) return undefined
+    await drainInjectedIssues(front)
     // Only of the page the report names: another may have come in front of it, or taken its place, while it answered.
-    if (activeTab(context) !== tab) return undefined
-    const landings = tab?.landings
+    if (activeTab(context) !== front) return undefined
+    const landings = front.landings
     // Mid-navigation inspection can fail; the next command retries.
     const seen = await inspectDom().catch(() => undefined)
-    return tab?.landings === landings ? seen : undefined
+    return front.landings === landings ? seen : undefined
   }
-  const dom: BrowserAgentDom = (await look()) ?? {
+  const seen = await look()
+  // One that closed meanwhile has no address left to judge the rest by, so nothing of it is told.
+  const tab = front?.contents.isDestroyed() ? undefined : front
+  // Nor was an address opened whose page is gone again. A load the page ended as it closed has no tab to tell of.
+  const opening = command === "openUrl" || command === "openTab" ? (opened ?? front) : undefined
+  if (opening?.contents.isDestroyed()) {
+    commandOk = false
+    commandError = PAGE_GONE
+  }
+  const dom: BrowserAgentDom = (tab && seen) ?? {
     title: tab?.title ?? "",
     description: "",
     textSample: "",
@@ -2878,7 +2905,7 @@ async function runBrowserAgentInContext(
   const networkErrors = tab?.networkErrors ?? []
 
   // Of the tab the rest is about: the user can bring another in front while the page answers.
-  const url = (alive && !contents!.isDestroyed() ? contents!.getURL() : "") || input.url || ""
+  const url = tab?.contents.getURL() || input.url || ""
   return {
     url,
     finalUrl: url,
@@ -2916,12 +2943,12 @@ async function runBrowserAgentInContext(
     actions: context.actionTimeline.slice(0, 40),
     interactives: dom.interactives,
     inputs: dom.inputs,
-    browserStatus: alive ? "running" : "stopped",
+    browserStatus: activeTab(context) ? "running" : "stopped",
     currentPage: dom.title || url || "No page open",
     tabs: tabList(context),
-    ...(alive && context.active ? { activeTab: context.active } : {}),
+    ...(activeTab(context) ? { activeTab: context.active } : {}),
     ...(dialogs.length > 0 ? { dialogs } : {}),
-    ...(network ? { network } : {}),
+    ...(network && tab ? { network } : {}),
     ...(settled ? { settled } : {}),
   }
 }
