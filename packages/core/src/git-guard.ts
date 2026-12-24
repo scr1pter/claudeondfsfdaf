@@ -1,6 +1,5 @@
 export * as GitGuard from "./git-guard"
 
-import { readFileSync } from "node:fs"
 import path from "node:path"
 import { GitConfig } from "./git-config"
 import { GitPrograms } from "./git-programs"
@@ -329,7 +328,7 @@ export function remember(
 function sharedOnce(place: string) {
   const shared = OpenFolders.sharedBy(place)
   if (shared === undefined) return undefined
-  return /\bworktreeconfig\b/i.test(read(path.join(shared, "config")) ?? "") ? undefined : shared
+  return /\bworktreeconfig\b/i.test(WorkTree.read(path.join(shared, "config")) ?? "") ? undefined : shared
 }
 
 /** The arguments the engine's git gets: `args`, kept out of the repositories inside the one it runs in. */
@@ -501,19 +500,11 @@ function settingsOf(folder: string) {
 function pins(place: { folder: string; top: string | undefined; below: boolean }, settings: string) {
   if (settings !== place.folder) return process.platform !== "win32"
   // Of a folder named to it, git does not read whether the repository is bare or keeps its work tree elsewhere.
-  const config = read(path.join(place.folder, "config")) ?? ""
+  const config = WorkTree.read(path.join(place.folder, "config")) ?? ""
   const work = config.match(/^\s*worktree\s*=\s*"?(.+?)"?\s*$/im)?.[1]
   return (
     (process.platform === "linux" || (process.platform === "darwin" && place.below)) &&
     !/^\s*bare\s*=\s*true\b/im.test(config) &&
     (work === undefined || WorkTree.real(path.resolve(place.folder, work)) === place.top)
   )
-}
-
-function read(file: string) {
-  try {
-    return readFileSync(file, "utf8")
-  } catch {
-    return undefined
-  }
 }

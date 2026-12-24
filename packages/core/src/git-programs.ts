@@ -1,7 +1,7 @@
 export * as GitPrograms from "./git-programs"
 
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { GitConfig } from "./git-config"
@@ -207,6 +207,12 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
       path.join(place.folder, "HEAD"),
       path.join(place.folder, "commondir"),
     ]
+    const waiting = files.find(waits)
+    if (waiting)
+      return {
+        files,
+        value: { kept: keep([], env), failed: `${waiting} is no file, so git could wait on it for good.` },
+      }
     const list = ["--git-dir", place.folder, "config", "--list", "--includes", "-z"]
     const found = git(place, env, [...list, "--show-scope", "--show-origin"])
     if (!found) return { files, value: { kept: keep([], env) } }
@@ -236,6 +242,13 @@ export function kept(place: Place, env: NodeJS.ProcessEnv) {
       .map((text) => ({ ...split(text), own: !theirs.has(text) }))
     return { files, value: { kept: keep(entries, env) } }
   })
+}
+
+// A pipe or a device that a repository includes as its settings may never answer, and git would hold up all of Vector.
+function waits(file: string) {
+  if (process.platform === "win32") return false
+  const found = WorkTree.stat(file)
+  return !!found && (found.isFIFO() || (found.isCharacterDevice() && WorkTree.real(file) !== os.devNull))
 }
 
 // `section.name.key`, a line break and the value. git writes the section and the key in lower case.
@@ -280,7 +293,7 @@ export function inside(place: Place, env: NodeJS.ProcessEnv): readonly string[] 
   if (top === undefined) return []
   const index = env.GIT_INDEX_FILE ? path.resolve(top, env.GIT_INDEX_FILE) : path.join(place.folder, "index")
   const folders = indexed(JSON.stringify([index, top]), () => {
-    const held = existsSync(index) ? readFileSync(index) : Buffer.alloc(0)
+    const held = WorkTree.bytes(index) ?? Buffer.alloc(0)
     if (!held.includes(INSIDE) && !held.includes(PARTED)) return { files: [index], value: [] }
     const quiet = ["--git-dir", place.folder, "--work-tree", top, "-c", "core.fsmonitor=false"]
     const listed = git({ cwd: top }, env, [...quiet, "ls-files", "--stage", "-z"])
@@ -335,19 +348,11 @@ export function trusted(place: Omit<Place, "cwd">) {
   if (folders.has(same(place.top ?? place.folder))) return true
   const holder = path.basename(place.settings) === ".git" ? path.dirname(place.settings) : place.settings
   // A linked checkout is one that its repository names too.
-  const back = place.settings === place.folder ? undefined : text(path.join(place.folder, "gitdir"))
+  const back = place.settings === place.folder ? undefined : WorkTree.read(path.join(place.folder, "gitdir"))?.trim()
   if (back && place.top && WorkTree.real(back) === WorkTree.real(path.join(place.top, ".git")))
     return folders.has(same(holder))
   return Array.from(folders).some((folder) => {
     const kept = path.relative(path.join(folder, ".git"), same(place.folder)).split(path.sep)
     return kept[0] === "modules" || (kept[0] === "worktrees" && kept[2] === "modules")
   })
-}
-
-function text(file: string) {
-  try {
-    return readFileSync(file, "utf8").trim()
-  } catch {
-    return undefined
-  }
 }

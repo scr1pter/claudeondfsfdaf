@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises"
+import { execFileSync } from "node:child_process"
+import { appendFile, chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { Effect } from "effect"
 import { ChildProcess } from "effect/unstable/process"
@@ -63,6 +64,35 @@ describe.skipIf(process.platform === "win32")("the engine's git in a repository 
       expect(ran()).toContain("ran")
     })
   }
+})
+
+describe.skipIf(process.platform === "win32")("settings that never answer", () => {
+  for (const [what, included] of [
+    ["a repository's settings are a pipe", false],
+    ["a repository's settings include a pipe", true],
+  ] as const)
+    test(`Vector says so at once where ${what}`, async () => {
+      await using tmp = await place()
+      const root = await repository(path.join(tmp.folder, "repository"))
+      const config = path.join(root, ".git", "config")
+      const pipe = included ? path.join(root, ".git", "pipe") : config
+      await rm(pipe, { force: true })
+      execFileSync("mkfifo", [pipe])
+      if (included) await appendFile(config, `[include]\n\tpath = ${pipe}\n`)
+      const started = performance.now()
+      const answer = await ask(root, tmp.env, ["status", "--porcelain"])
+      expect(performance.now() - started).toBeLessThan(5_000)
+      expect(answer).toEqual({ text: "", error: expect.stringContaining(`${pipe} is no file`) })
+    })
+
+  test("the empty device stands for a file with nothing in it", async () => {
+    await using tmp = await place()
+    const root = await repository(path.join(tmp.folder, "repository"))
+    await appendFile(path.join(root, ".git", "config"), "[include]\n\tpath = /dev/null\n")
+    await writeFile(path.join(root, "new"), "")
+    const answer = await ask(root, { ...tmp.env, GIT_CONFIG_GLOBAL: "/dev/null" }, ["status", "--porcelain"])
+    expect(answer).toEqual({ text: "?? new\n", error: "" })
+  })
 })
 
 describe.skipIf(process.platform === "win32")("the engine's git runs what the person's own settings name", () => {

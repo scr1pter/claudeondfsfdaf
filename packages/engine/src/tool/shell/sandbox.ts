@@ -1458,11 +1458,7 @@ function foldersIn(parent: string) {
 }
 
 function readText(file: string) {
-  try {
-    return fs.readFileSync(file, "utf8")
-  } catch {
-    return ""
-  }
+  return WorkTree.read(file) ?? ""
 }
 
 // What Vector may not make, a command run as the same user may not either.
