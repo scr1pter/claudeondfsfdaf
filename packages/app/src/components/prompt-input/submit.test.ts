@@ -2857,6 +2857,42 @@ describe("the first send of a draft", () => {
     expect(statusSets).toEqual([])
   })
 
+  test("a plan's button and a typed message go out in that order when the engine is slower to answer the first", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    const asked: Array<(known: boolean) => void> = []
+    const submit = composer({
+      prompt: written("a typed message"),
+      info: () => ({ id: "session-1" }),
+      signature: () => true,
+      zdrGate: {
+        open: () => true,
+        wait: () => Promise.resolve(true),
+        done: () => undefined,
+        now: () => new Promise((resolve) => asked.push(resolve)),
+      },
+    })
+    const approved = planComposer("session-1")!.send({
+      sessionID: "session-1",
+      text: "a plan's button",
+      op: { op: "continue", step: "s3" },
+      context: [],
+    })
+    await until(() => asked.length === 1)
+    const sending = submit.handleSubmit(enter)
+    await until(() => settled.length === 2)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    asked[1]?.(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    asked[0]!(true)
+    expect(await approved).toBe(true)
+    await until(() => asked.length === 2)
+    asked[1]!(true)
+    await sending
+    await until(() => sentPrompts.length === 2)
+    expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(["a plan's button", "a typed message"])
+  })
+
   test("what is written while a command is on its way stays in the box", async () => {
     params = { id: "session-1" }
     const gate = Promise.withResolvers<void>()

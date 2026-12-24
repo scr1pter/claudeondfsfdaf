@@ -908,6 +908,9 @@ const [sessionSends, setSessionSends] = createSignal<ReadonlySet<string>>(new Se
 const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: string, prepared = false) =>
   ScopedKey.from(scope, `${prepared ? "plan" : "session"}:${sessionID}`)
 
+// The last question before the words leave, by session, until it has its answer.
+const lastAsked = new Map<string, Promise<boolean>>()
+
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
 /** Whether what this box holds, or what is typed into it now, goes to the terminal. */
@@ -2085,8 +2088,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         return
       }
     }
+    // Asked only once the message before it has its answer, or the one the engine answers sooner would go out first.
+    const answer = (lastAsked.get(session.id) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(allowed)
+      .finally(() => {
+        if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
+      })
+    lastAsked.set(session.id, answer)
     // The words are still in their box, and those of a first message go on to the session that was made for it.
-    if (!(await allowed()) || astray()) {
+    if (!(await answer) || astray()) {
       restorePastes(target, "", marks)
       follow(mode === "shell")
       return
