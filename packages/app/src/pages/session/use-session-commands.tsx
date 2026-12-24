@@ -1,4 +1,3 @@
-import { createMediaQuery } from "@solid-primitives/media"
 import { createEffect } from "solid-js"
 import { useNavigate, useParams } from "@solidjs/router"
 import { onCleanup } from "solid-js"
@@ -265,11 +264,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
 
   // Each session remembers whether its Editor is open. In the redesign the sidebar's Agent and Editor switch says what
   // the session on screen shows, also when it was reached by Back or a reload.
-  const wide = createMediaQuery("(min-width: 768px)")
   createEffect(() => {
     if (!settings.shell.signature()) return
     sessionKey()
-    announceWorkspaceMode(wide() && view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
+    announceWorkspaceMode(view().reviewPanel.opened() && tabs().active() === "codespace" ? "editor" : "agent")
   })
 
   const closeCodespace = () => {

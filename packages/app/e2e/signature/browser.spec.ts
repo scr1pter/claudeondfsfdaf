@@ -1151,12 +1151,17 @@ test("a link opens the browser when another pane is up, and keeps the pages that
   expect(await sent(page, "openUrl")).toEqual([])
 })
 
-test("a link opens in the default browser where the window has no side panel", async ({ page }) => {
+test("a link opens in the default browser where the window has no room for the browser beside the chat", async ({
+  page,
+}) => {
   const { link } = await withLink(page, { browser: "idle" })
   await page.setViewportSize({ width: 740, height: 900 })
+  // The browser lies over the chat there, and its links with it.
+  await browser(page).getByRole("button", { name: "Close browser", exact: true }).click()
   await expect(browser(page)).toHaveCount(0)
-  await link.evaluate((node: HTMLElement) => node.click())
+  await link.click()
   await expect.poll(() => elsewhere(page)).toEqual([LINK])
+  await expect(browser(page)).toHaveCount(0)
   expect(await sent(page, "openTab")).toEqual([])
 })
 

@@ -89,6 +89,21 @@ test("the editor opens on the file Vector edits, marks its changes and follows i
   await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0)
 })
 
+test("in a narrow window the editor opens too, with the conversation in its own column", async ({ page }) => {
+  await open(page)
+  await page.setViewportSize({ width: 740, height: 800 })
+  const chrome = page.locator('[data-vxs-part="sidebar-chrome"]')
+  await chrome.getByRole("button", { name: "Editor" }).click()
+  await expect(files(page).getByRole("tab", { name: "ai-review.ts" })).toBeVisible()
+  await messageBox(page).click()
+  await page.keyboard.type("Look here")
+  await expect(messageBox(page)).toHaveText("Look here")
+  await chrome.getByRole("button", { name: "Agent" }).click()
+  await expect(editor(page)).toHaveCount(0)
+  await messageBox(page).click()
+  await expect(messageBox(page)).toHaveText("Look here")
+})
+
 for (const on of [true, false])
   test(`the offer to watch goes once the agent is done (redesign ${on ? "on" : "off"})`, async ({ page }) => {
     const events: unknown[] = []

@@ -11,8 +11,9 @@ export interface FrameContext {
   /** Opens a stage place (`/place/<id>/<rest>`). */
   openPlace(id: string, rest?: string): void
   /**
-   * Opens a side-panel pane from anywhere in the session view. False when it cannot open: no session, a window under
-   * 768 px, or the pane's `canOpen` says no.
+   * Opens a side-panel pane from anywhere in the session view. False when it cannot open: no session, the pane's
+   * `canOpen` says no, or a window under 768 px for the Browser and the cloud computer, which have a place of their
+   * own there.
    */
   openPanel(id: string): boolean
   /** Runs an app command by id (the same as the desktop menu). */

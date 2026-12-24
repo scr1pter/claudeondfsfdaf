@@ -275,6 +275,19 @@ test("flag on: Open diff opens Changes on the file from a closed panel and from 
   await expect(chip(page, "ai-review.ts")).toBeVisible()
 })
 
+test("flag on: Open diff shows the file in a window too narrow for the chat and the panel", async ({ page }) => {
+  await open(page, { on: true })
+  await page.setViewportSize({ width: 740, height: 800 })
+  await openDiff(page).click()
+  await expect(reader(page)).toBeInViewport()
+  await expect(back(page)).toBeFocused()
+  await back(page).click()
+  await expect(row(page, "ai-review.ts")).toHaveAttribute("aria-expanded", "true")
+  await page.locator("#review-panel").getByRole("button", { name: "Close panel" }).click()
+  await openDiff(page).click()
+  await expect(reader(page)).toBeInViewport()
+})
+
 test("flag on: Open diff on a file that is committed shows it in the last turn's changes", async ({ page }) => {
   await open(page, { on: true, committed: AI_REVIEW })
   await page.locator('[data-vxs-tool="changes"]').click()
