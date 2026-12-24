@@ -48,6 +48,20 @@ const json = (route: Route, body: unknown, status = 200) =>
   })
 
 /**
+ * What waits and what runs in the sample, without its sessions of this repository. Its list is served without them, and
+ * an engine has every session that asks in the list too: "Show N more" would count one that is not there.
+ */
+function withoutOwn(setup: Scenario, directory: string) {
+  const own = new Set(setup.mock.sessions.flatMap((row) => (row.directory === directory ? [row.id] : [])))
+  return {
+    permissions: (setup.mock.permissions as { sessionID: string }[]).filter((ask) => !own.has(ask.sessionID)),
+    sessionStatus: Object.fromEntries(
+      Object.entries(setup.mock.sessionStatus as Record<string, unknown>).filter(([id]) => !own.has(id)),
+    ),
+  }
+}
+
+/**
  * One repository's sessions as an engine keeps them. It lists a folder's own ones, the last changed first, at most
  * `limit` of them (100 when the app names no limit), and tells the page once about each change.
  */
@@ -98,7 +112,11 @@ function serve(
     change: (setup: Scenario): Scenario => ({
       ...setup,
       storage: { ...setup.storage, ...options.storage },
-      mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...events.splice(0)] },
+      mock: {
+        ...setup.mock,
+        ...withoutOwn(setup, project.directory),
+        events: () => [...(setup.mock.events?.() ?? []), ...events.splice(0)],
+      },
       setup: async (page, baseURL) => {
         await setup.setup?.(page, baseURL)
         await page.route(/\/session(?:\?|$)/, (route) => {
