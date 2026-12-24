@@ -4,6 +4,7 @@ import path from "node:path"
 import {
   answerPermission,
   expect,
+  failedTool,
   newProject,
   newSession,
   openProject,
@@ -39,7 +40,8 @@ test.describe("a shell command that asks permission", () => {
     await newSession(page)
     await sendPrompt(page, "Write denied.txt")
     await answerPermission(page, "deny")
-    await expect(transcript(page).getByRole("button", { name: "Shell Failed" })).toBeVisible()
+    const refused = "The user rejected permission to use this specific tool call."
+    await expect(await failedTool(transcript(page), "Shell", refused)).toBeVisible()
     await waitForIdle(page)
     expect(existsSync(path.join(project, "denied.txt"))).toBe(false)
     // A denial ends the turn: the model is not asked again, so its follow-up reply stays queued.

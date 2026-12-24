@@ -1,5 +1,9 @@
 import { expect, test, type Page, type TestInfo } from "../utils/test"
 
+// Only the old design has Home. In the new one Update is in the sidebar's footer, on every screen:
+// navigation-update.spec.ts proves the same behaviours there.
+test.use({ design: "old" })
+
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { homeUpdateFixture: { calls: string[] } }).homeUpdateFixture.calls)
 const fixture = (page: Page) =>

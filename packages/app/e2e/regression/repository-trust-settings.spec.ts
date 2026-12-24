@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "../utils/test"
+import { openSettings } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -82,9 +83,7 @@ test("Repository trust checks the folder an agent workspace session runs in, the
     [repository]: { trusted: true, ignored: false, settings: true },
     [workspace]: { trusted: false, ignored: true, settings: false },
   })
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Repository trust", exact: true }).click()
+  const settings = await openSettings(page, "Repository trust")
 
   const cards = settings.locator('[data-component="settings-project-trust"]')
   await expect(cards).toHaveCount(2)

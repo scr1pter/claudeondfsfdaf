@@ -3,6 +3,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { FakeComputerScript } from "../../src/features/computer/fake-platform"
+import { openSettings } from "../utils/app"
 import { calls, installFakeComputer, pushInputSetup, type ComputerTestWindow } from "../utils/fake-computer"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -84,14 +85,8 @@ test("update resets and grants held by Vector show manual guidance without an un
   await expect(dialog).toContainText("macOS turned this off after Vector updated")
   await expect(dialog).toContainText("Vector (the main app) also has Screen Recording or Accessibility")
   await expect(dialog.getByRole("button", { name: "Reset and ask again", exact: true })).toHaveCount(0)
-  await dialog
-    .locator('[data-permission="screen"]')
-    .getByRole("button", { name: "Open System Settings", exact: true })
-    .click()
-  await dialog
-    .locator('[data-permission="accessibility"]')
-    .getByRole("button", { name: "Open System Settings", exact: true })
-    .click()
+  await openPane(dialog, "screen", "Screen Recording").click()
+  await openPane(dialog, "accessibility", "Accessibility").click()
   expect((await calls(page)).filter((call) => call.method === "openPane")).toEqual([
     { method: "openPane", id: "screen" },
     { method: "openPane", id: "accessibility" },
@@ -128,7 +123,7 @@ test("Windows requires both calibration deliveries and listener health before ex
   await consent(page, dialog)
   const setup = await startWindowsCalibration(page, dialog)
   await expect(dialog.locator("[data-permission]")).toHaveCount(0)
-  await expect(dialog.getByRole("button", { name: "Open System Settings", exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole("button", { name: /^Open System Settings/ })).toHaveCount(0)
   await pushInputSetup(page, { state: "calibrating", mouse: true, keyboard: false })
   await page.clock.runFor(1000)
   await expect(setup.locator('[data-input-setup="mouse"]')).toHaveText("Mouse delivery: Verified")
@@ -212,6 +207,14 @@ function macPermissions(
   }
 }
 
+/** The button that opens a permission's page in System Settings. The new design's name for it says which page. */
+function openPane(dialog: Locator, id: "screen" | "accessibility", pane: string) {
+  const row = dialog.locator(`[data-permission="${id}"]`)
+  return row
+    .getByRole("button", { name: "Open System Settings", exact: true })
+    .or(row.getByRole("button", { name: `Open System Settings at ${pane}`, exact: true }))
+}
+
 async function openOnboarding(page: Page, script: FakeComputerScript) {
   await page.clock.install()
   const project = { id: "project-computer-onboarding", worktree: directory, vcs: "git", name: "Computer onboarding" }
@@ -236,10 +239,7 @@ async function openOnboarding(page: Page, script: FakeComputerScript) {
   }, directory)
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, title)
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await expect(settings).toBeVisible()
-  await settings.getByRole("tab", { name: Hands.NAME, exact: true }).click()
+  const settings = await openSettings(page, Hands.NAME)
   const use = settings.getByRole("switch", { name: `Use ${Hands.NAME}` })
   await expect(use).toBeEnabled()
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
