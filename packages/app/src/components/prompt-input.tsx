@@ -15,6 +15,7 @@ import {
   Switch,
   Match,
   untrack,
+  type Accessor,
   type JSX,
 } from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
@@ -130,7 +131,7 @@ import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
-import { useSearchParams } from "@solidjs/router"
+import { useLocation, useNavigate, useSearchParams } from "@solidjs/router"
 import { same } from "@/components/prompt-input/submission-state"
 import { typedMention } from "@/components/prompt-input/build-request-parts"
 import {
@@ -334,10 +335,11 @@ export interface PromptInputProps {
   /** A message that waited for `before` stays, because it or its model, agent or access is another one now. */
   onChanged?: () => void
   /**
-   * The conversation while it is read for the first time; false when it cannot be read, and nothing is sent. The
-   * session's model and agent come with it, so a message waits for it and then goes out as if it had been here.
+   * The conversation while it is read for the first time. The session's model, agent and speed come with it, so no chip
+   * guesses one while it is `coming`, and a message waits for its `arrival` and then goes out as if it had been here;
+   * false when it cannot be read, and nothing is sent.
    */
-  chat?: () => Promise<boolean> | undefined
+  chat?: { coming: Accessor<boolean>; arrival: () => Promise<boolean> | undefined }
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -355,6 +357,8 @@ async function settled(next: () => Promise<boolean> | undefined, running = next(
   if (!running) return true
   return (await running) ? settled(next) : false
 }
+
+const unpictured = (words: Prompt) => words.filter((part) => part.type !== "image")
 
 /** What the "@" list matches the typed letters against. */
 const AT_KEYS = ["display", "search"]
@@ -1692,6 +1696,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const [search] = useSearchParams<{ draftId?: string }>()
+  const route = useLocation()
+  const navigate = useNavigate()
   const openTabs = useTabs()
   /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
   const cloudPlace: CloudPlace = {
@@ -2222,7 +2228,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   // Long pasted prose the composer offers to keep as a document, until the user keeps it, dismisses it or sends.
   const [pasted, setPasted] = createSignal<{ text: string; name: string; busy: boolean; kept?: boolean }>()
-  const { addAttachment, addAttachments, removeAttachment, updateAttachment, handlePaste } = createPromptAttachments({
+  const attachments = createPromptAttachments({
     prompt,
     editor: () => editorRef,
     isDialogActive: () => !!dialog.active,
@@ -2236,6 +2242,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     getPathForFile: platform.getPathForFile,
     onProse: (text) => setPasted({ text, name: pasteName(text), busy: false }),
   })
+  const { addAttachment, addAttachments, removeAttachment, updateAttachment, handlePaste } = attachments
   createEffect(() => {
     if (send.blank()) setPasted(undefined)
   })
@@ -2516,8 +2523,26 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waiting, setWaiting] = createSignal<{ words: Prompt; shown: KeptSettings }>()
   const waitingFirst = () => !!waiting()
-  // What waits for `props.chat`: the words, and whether they were a command and what they were allowed to do.
-  const [early, setEarly] = createSignal<{ words: Prompt; shell: boolean; access: ComposerMode; sessionID?: string }>()
+  // What waits for `props.chat` or for a file of its own: the words, and whether they were a command and what they were
+  // allowed to do.
+  const [early, setEarly] = createSignal<{
+    words: Prompt
+    shell: boolean
+    access: ComposerMode
+    research: boolean
+    sessionID?: string
+    page: string
+    /** Its box, while a file is on its way there. */
+    files?: ReturnType<typeof prompt.capture>
+  }>()
+  const unsent = (description: string, back?: () => void) =>
+    void showToast({
+      title: language.t("vxs.chatPlace.unsent"),
+      description,
+      ...(back ? { actions: [{ label: language.t("followup.toast.openSession"), onClick: back }] } : {}),
+    })
+  const leftBehind = (own: { files?: object }, back?: () => void) =>
+    unsent(language.t(own.files ? "vxs.unsent.files.left" : "vxs.chatPlace.unsent.left"), back)
   const sending = () =>
     !!early() ||
     waitingFirst() ||
@@ -2553,7 +2578,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const own = early()
     // A session that was deleted took its message box along.
     if (own && !(own.sessionID && serverSync().session.deleted(own.sessionID)))
-      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
+      leftBehind(own, own.sessionID ? () => navigate(own.page) : undefined)
     if (left.settings) props.onSettingsLeft?.(left.settings)
   })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
@@ -2565,21 +2590,29 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       event.preventDefault()
       return sendToCloud()
     }
-    const chat = needs || early() || send.blank() ? undefined : props.chat?.()
     if (early()) return event.preventDefault()
-    if (chat) {
+    const files = needs || store.mode === "shell" ? undefined : attachments.preparing()
+    const chat = needs || (send.blank() && !files) ? undefined : props.chat?.arrival()
+    if (chat || files) {
       event.preventDefault()
       const own = {
         words: prompt.current(),
         shell: chips.shell(),
         access: chips.access(),
+        research: speed.researching(),
         sessionID: props.controls.session.id,
+        page: route.pathname,
+        files: files && prompt.capture(),
       }
       setEarly(own)
-      return chat.then((came) => {
+      return Promise.all([chat ?? true, files ?? true]).then(([came, added]) => {
         if (composerGone.value || early() !== own) return
         setEarly(undefined)
-        if (came) return handleSubmit(event, options)
+        if (!came) return
+        if (!added) return unsent(language.t("vxs.unsent.files.failed"))
+        // Nothing said so when it was sent, and one runs long and costs more than an answer.
+        if (speed.researching() && !own.research) return unsent(language.t("vxs.chatPlace.unsent.research"))
+        return handleSubmit(event, options)
       })
     }
     const before = needs || send.blank() ? undefined : props.before?.()
@@ -2607,8 +2640,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!sessionID) return
     const stop = stopSignal(sessionID)
     const stopped = () => {
+      const own = early()
       setEarly(undefined)
-      showToast({ title: language.t("vxs.chatPlace.unsent"), description: language.t("vxs.chatPlace.unsent.left") })
+      if (own) leftBehind(own)
     }
     stop.addEventListener("abort", stopped)
     onCleanup(() => stop.removeEventListener("abort", stopped))
@@ -2620,12 +2654,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // Not the agent and the model: those are what the chat brings. It can bring Plan mode too, with a plan that waits
     // for its answer, so only a mode that allows more than the one at Send counts.
     const allows = ["plan", "manual", "full"].indexOf(chips.access()) - ["plan", "manual", "full"].indexOf(own.access)
-    if (prompt.current() === own.words && chips.shell() === own.shell && allows <= 0) return
+    const kept = own.files
+      ? prompt.capture() === own.files && same(unpictured(prompt.current()), unpictured(own.words))
+      : prompt.current() === own.words
+    if (kept && chips.shell() === own.shell && allows <= 0) return
     setEarly(undefined)
-    showToast({
-      title: language.t("vxs.chatPlace.unsent"),
-      description: language.t("vxs.chatPlace.unsent.changed"),
-    })
+    unsent(language.t(own.files ? "vxs.unsent.files.changed" : "vxs.chatPlace.unsent.changed"))
   })
 
   // The message goes out as it was, to what the chips showed when Send was pressed. Any change ends the wait and frees
@@ -2858,6 +2892,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const agentsLoading = () => props.controls.agents.loading
   const agentsShouldFadeIn = createMemo<boolean>((prev) => prev ?? agentsLoading())
   const providersLoading = () => props.controls.model.loading
+  const coming = () => props.chat?.coming() === true
   const providersShouldFadeIn = createMemo<boolean>((prev) => prev ?? providersLoading())
 
   const [promptReady] = createResource(
@@ -3225,9 +3260,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               note: zdrNote(zdr.status()?.enabled === true, zdrSticky()),
               keys: command.keybind("model.choose"),
               selection: props.controls.model.selection,
-              loading: providersLoading(),
+              loading: providersLoading() || (coming() && !props.controls.model.selection.picked()),
               onClose: restoreFocus,
             }}
+            coming={coming()}
             retention={
               zdr.status()?.enabled || zdrSticky()
                 ? {

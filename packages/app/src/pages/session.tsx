@@ -2533,7 +2533,7 @@ export default function Page() {
             ref={(el) => {
               inputRef = el
             }}
-            chat={timeline.arriving}
+            chat={timeline.chat}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
             onNewSessionWorktreeMade={(directory, from) => {
@@ -2773,7 +2773,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
-            chat={timeline.arriving}
+            chat={timeline.chat}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

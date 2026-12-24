@@ -63,9 +63,34 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     return { prompt, cursor: prompt.cursor() ?? getCursorPosition(editor) }
   }
 
+  // The files on their way into each box, and how many could not be added so far.
+  const reading = new Map<Promise<unknown>, PromptTarget | undefined>()
+  const refused = { count: 0 }
+  const hold = <T>(work: Promise<T>, target: AttachmentTarget | undefined) => {
+    reading.set(work, target?.prompt)
+    const done = () => void reading.delete(work)
+    work.then(done, done)
+    return work
+  }
+
+  /** What a message waits for: every file still on its way into the open box. False when one could not be added. */
+  const preparing = () => {
+    const box = input.capture()
+    const own = [...reading].flatMap(([work, prompt]) => (prompt === box ? [work] : []))
+    if (!own.length) return undefined
+    const before = refused.count
+    return Promise.allSettled(own).then(() => refused.count === before)
+  }
+
   // `seen` holds the prepared data URLs already attached by the same paste.
   const add = async (file: File, toast = true, target = capture(), seen?: Set<string>) => {
     if (!target) return false
+    const added = await attach(file, toast, target, seen)
+    if (!added) refused.count++
+    return added
+  }
+
+  const attach = async (file: File, toast: boolean, target: AttachmentTarget, seen?: Set<string>) => {
     const mime = await attachmentMime(file)
     if (!mime) {
       if (toast) input.warn?.()
@@ -100,9 +125,15 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     return true
   }
 
-  const addAttachment = (file: File) => add(file)
+  const addAttachment = (file: File) => {
+    const target = capture()
+    return hold(add(file, true, target), target)
+  }
 
-  const addAttachments = async (files: File[], toast = true, target = capture(), seen?: Set<string>) => {
+  const addAttachments = (files: File[], toast = true, target = capture(), seen?: Set<string>) =>
+    hold(addAll(files, toast, target, seen), target)
+
+  const addAll = async (files: File[], toast: boolean, target: AttachmentTarget | undefined, seen?: Set<string>) => {
     let found = false
 
     for (const file of files) {
@@ -114,11 +145,11 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     return found
   }
 
-  const addClipboardAttachment = async (pending: Promise<File | null>, target = capture()) => {
-    const file = await pending
-    if (!file) return false
-    return add(file, true, target)
-  }
+  const addClipboardAttachment = (pending: Promise<File | null>, target = capture()) =>
+    hold(
+      pending.then((file) => (file ? add(file, true, target) : false)),
+      target,
+    )
 
   const removeAttachment = (id: string) => {
     const target = input.capture()
@@ -196,6 +227,7 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
     addAttachment,
     addAttachments,
     addClipboardAttachment,
+    preparing,
     removeAttachment,
     updateAttachment,
     handlePaste,

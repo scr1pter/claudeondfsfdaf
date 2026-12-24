@@ -211,6 +211,25 @@ describe("speed", () => {
     open("ses_first").set("normal")
     expect(open("ses_first").value()).toBe("normal")
   })
+
+  test("the speed of a session is known before its messages are read when it was started or changed here", () => {
+    const open = (sessionID?: string) =>
+      createSpeed({
+        sessionID: () => sessionID,
+        directory: () => "/repo-known",
+        hosted: () => false,
+        research: () => true,
+        messages: () => [],
+        shell: () => false,
+        storage: () => undefined,
+      })
+    open().begin("ses_made")
+    expect(open("ses_made").known()).toBe(true)
+    const other = open("ses_not_made")
+    expect(other.known()).toBe(false)
+    other.set("quick")
+    expect(other.known()).toBe(true)
+  })
 })
 
 describe("send, queue, stop", () => {
