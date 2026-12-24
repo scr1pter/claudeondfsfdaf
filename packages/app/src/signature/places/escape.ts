@@ -33,7 +33,12 @@ const words = (field: HTMLElement) =>
   field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.value : (field.textContent ?? "")
 const remember = (event: FocusEvent) => {
   const field = fieldOf(event.target)
-  if (field && !(found.has(field) && field.matches(WRITING))) found.set(field, words(field))
+  if (field && !found.has(field)) found.set(field, words(field))
+}
+/** The focus also leaves, and comes back, with the window. The field is the active one all the while. */
+const forget = (event: FocusEvent) => {
+  const field = fieldOf(event.target)
+  if (field && !field.matches(WRITING) && document.activeElement !== field) found.delete(field)
 }
 
 /** A field the person changed the words of, and did not change back. A search has the key as long as it has words. */
@@ -68,9 +73,11 @@ export function onLeftoverEscape(place: () => HTMLElement | undefined, close: ()
     window.addEventListener("keydown", last, { once: true })
   }
   window.addEventListener("focusin", remember)
+  window.addEventListener("focusout", forget)
   window.addEventListener("keydown", first, { capture: true })
   return () => {
     window.removeEventListener("focusin", remember)
+    window.removeEventListener("focusout", forget)
     window.removeEventListener("keydown", first, { capture: true })
     window.removeEventListener("keydown", last)
   }

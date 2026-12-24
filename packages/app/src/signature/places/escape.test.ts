@@ -143,6 +143,11 @@ test("a line holds the key for what was typed since the focus came to it; longer
   type(line, "12")
   press(line)
   expect(closed.times).toBe(0)
+  // To another window and back: the field stays the active one.
+  line.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))
+  line.dispatchEvent(new FocusEvent("focusin", { bubbles: true }))
+  press(line)
+  expect(closed.times).toBe(0)
   // Saved, and the focus comes back to it.
   find("button").focus()
   line.focus()

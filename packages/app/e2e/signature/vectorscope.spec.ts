@@ -328,7 +328,7 @@ test("Change opens the default models, and the page stays usable in a narrow win
   expect(wide).toEqual([0, 0])
   await page.getByRole("button", { name: "Change the review model" }).click()
   await expect(page).toHaveURL(/\/place\/settings\/models/)
-  await expect(page.getByRole("heading", { name: "Default models" }).first()).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Models", level: 1 })).toBeVisible()
 })
 
 test("with no task open, the repository it names is the one a review reads", async ({ page }) => {
