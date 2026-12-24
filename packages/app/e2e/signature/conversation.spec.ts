@@ -192,6 +192,44 @@ test("a command stands on the work line as it was typed", async ({ page }) => {
   await expect(page.locator('[data-vxs-composer="work"]')).toContainText(`Running ${command}`)
 })
 
+for (const on of [true, false])
+  test(`a running command's row${on ? " opens what it wrote so far, and is no button before that" : ": as it was in the old design"}`, async ({
+    page,
+  }) => {
+    const running = (part: Record<string, unknown>, command: string, output?: string) => ({
+      ...part,
+      id: `${part.id}_${command}`,
+      callID: `${part.callID}_${command}`,
+      state: { status: "running", input: { command }, metadata: output ? { output } : {}, time: { start: 1 } },
+    })
+    await open(
+      page,
+      withParts(conversation({ header: true, status: "busy" }), (parts) =>
+        parts.flatMap((part) =>
+          part.tool === "bash" ? [running(part, "quiet"), running(part, "loud", "12 files checked")] : [part],
+        ),
+      ),
+      on,
+    )
+    const rows = page.locator('[data-component="tool-trigger"]').filter({ hasText: on ? "loud" : "Shell" })
+    await expect(rows.last()).toBeVisible()
+    const written = page.getByText("12 files checked")
+    if (!on) {
+      await rows.last().click()
+      await expect(written).toHaveCount(0)
+      return
+    }
+    await expect(tool(page, "quiet").first()).toBeVisible()
+    await expect(transcript(page).getByRole("button", { name: /quiet/ })).toHaveCount(0)
+    const row = transcript(page)
+      .getByRole("button", { name: /Shell\s*loud/ })
+      .first()
+    await row.click()
+    await expect(written.first()).toBeVisible()
+    await row.press("Enter")
+    await expect(written).toHaveCount(0)
+  })
+
 test("a command's row says how it ended, and nothing when that is not known", async ({ page }) => {
   const ends: [string, Record<string, unknown>, RegExp][] = [
     ["one", { exit: 0 }, /passed · 41s$/],
