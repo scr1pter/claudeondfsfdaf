@@ -1615,15 +1615,15 @@ describe("workspace validation", () => {
 })
 
 describe("missing model", () => {
-  const submitWith = (connectProvider: () => void, id?: string) =>
+  const submitWith = (connectProvider: () => void, id?: string | (() => string), work?: { comments: () => number }) =>
     createPromptSubmit({
       prompt,
-      info: () => (id ? { id } : undefined),
+      info: () => (id ? { id: typeof id === "string" ? id : id() } : undefined),
       imageAttachments: () => [],
-      commentCount: () => 0,
+      commentCount: () => work?.comments() ?? 0,
       autoAccept: () => false,
       mode: () => "normal",
-      working: () => false,
+      working: () => !!work,
       editor: () => undefined,
       queueScroll: () => undefined,
       promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
@@ -1716,6 +1716,89 @@ describe("missing model", () => {
     await Promise.all([first, second])
     expect(toasts).toEqual([])
     expect(promptResetCount).toBe(1)
+    params = {}
+  })
+
+  const waitsForModels = (id: string) => {
+    currentModel = undefined
+    availableModels = []
+    providerReady = false
+    providerLoaded = false
+    params = { id }
+    const loaded = Promise.withResolvers<void>()
+    providersSettled = () => loaded.promise
+    const before = sentPrompts.length
+    return {
+      sent: () => sentPrompts.length - before,
+      finish: () => {
+        providerReady = true
+        providerLoaded = true
+        currentModel = { id: "own", provider: { id: "allowed" } }
+        availableModels = [currentModel]
+        loaded.resolve()
+      },
+    }
+  }
+  const enter = () => ({ preventDefault: () => undefined }) as unknown as Event
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+  test("sends a waiting message once after another session waited too", async () => {
+    const wait = waitsForModels("session-a")
+    let open = "session-a"
+    const submit = submitWith(
+      () => undefined,
+      () => open,
+    )
+    const sends = [submit.handleSubmit(enter())]
+    await settle()
+    open = "session-b"
+    params.id = open
+    sends.push(submit.handleSubmit(enter()))
+    await settle()
+    open = "session-a"
+    params.id = open
+    expect(submit.sending()).toBe(true)
+    sends.push(submit.handleSubmit(enter()))
+    await settle()
+    wait.finish()
+    await Promise.all(sends)
+    await settle()
+    expect(wait.sent()).toBe(1)
+    params = {}
+  })
+
+  test("a comment taken back during the wait does not stop the run", async () => {
+    const wait = waitsForModels("session-comment")
+    promptValue = [{ type: "text", content: "", start: 0, end: 0 }]
+    let comments = 1
+    const before = stops.length
+    const sent = submitWith(() => undefined, "session-comment", { comments: () => comments }).handleSubmit(enter())
+    await settle()
+    comments = 0
+    wait.finish()
+    await sent
+    await settle()
+    expect(stops.length - before).toBe(0)
+    expect(wait.sent()).toBe(0)
+    params = {}
+  })
+
+  test("sends the corrected words when Enter is pressed again during the wait", async () => {
+    const wait = waitsForModels("session-fix")
+    const submit = submitWith(() => undefined, "session-fix")
+    const first = submit.handleSubmit(enter())
+    await settle()
+    const words = promptValue
+    promptValue = [{ type: "text", content: "corrected", start: 0, end: 9 }]
+    expect(submit.sending()).toBe(false)
+    const second = submit.handleSubmit(enter())
+    await settle()
+    wait.finish()
+    await Promise.all([first, second])
+    await settle()
+    expect(wait.sent()).toBe(1)
+    expect(JSON.stringify(sentPrompts.at(-1))).toContain("corrected")
+    promptValue = words
     params = {}
   })
 
@@ -3467,7 +3550,8 @@ describe("the plan", () => {
     })
   const event = { preventDefault: () => undefined } as unknown as Event
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-  const first = () => (sentPrompts.at(-1)?.input as unknown as { parts: { text: string; metadata?: object }[] }).parts[0]
+  const first = () =>
+    (sentPrompts.at(-1)?.input as unknown as { parts: { text: string; metadata?: object }[] }).parts[0]
 
   test("a message sent in Plan mode asks for a plan, only in the Signature shell", async () => {
     params = { id: "session-1" }

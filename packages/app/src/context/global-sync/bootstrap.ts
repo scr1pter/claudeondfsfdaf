@@ -224,12 +224,14 @@ export const loadProvidersQuery = (scope: ServerScope, directory: string | null,
 export const loadAgentsQuery = (scope: ServerScope, directory: string | null, sdk: VectorClient) =>
   queryOptions({
     queryKey: [scope, directory, "agents"],
+    networkMode: "always",
     queryFn: () => retry(() => sdk.app.agents().then((x) => normalizeAgentList(x.data))),
   })
 
 export const loadPathQuery = (scope: ServerScope, directory: string | null, sdk: VectorClient) =>
   queryOptions<Path>({
     queryKey: [scope, directory, "path"],
+    networkMode: "always",
     queryFn: () => retry(() => sdk.path.get().then((x) => x.data!)),
   })
 

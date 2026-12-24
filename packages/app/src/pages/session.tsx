@@ -2382,7 +2382,7 @@ export default function Page() {
               {(_id) => (
                 <MessageTimeline
                   actions={actions}
-                  onReviewChanges={openReviewPanel}
+                  onReviewChanges={(file) => (file ? focusReviewDiff(file) : openReviewPanel())}
                   scroll={ui.scroll}
                   onResumeScroll={resumeScroll}
                   setScrollRef={setScrollRef}

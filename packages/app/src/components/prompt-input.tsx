@@ -2357,6 +2357,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     current: props.controls.agents.current,
     style: control(),
     onSelect: (value) => {
+      // The menu reports its current agent again each time it is given a fresh list. Nobody picked anything then, and
+      // taking the focus would close whatever is open, such as the model list.
+      if (value === props.controls.agents.current) return
       props.controls.agents.select(value)
       restoreFocus()
     },

@@ -31,6 +31,7 @@ import { decode64 } from "@/utils/base64"
 import type { OffModel } from "@/features/local/local-model"
 import { pickerGroupLabel, type PickerRow } from "@/components/settings-v2/zdr-model"
 import { useCodiumPurchase } from "@/components/codium-purchase"
+import { usePickerDirectory } from "@/signature/composer/model-picker/body"
 import { SignatureModelDialog, SignatureModelPicker } from "@/signature/composer/model-picker/picker"
 import { useSignature } from "@/signature/flag"
 import { createPointerGuard, useNotZdr, useOffInLocal } from "./model-picker-parts"
@@ -419,6 +420,12 @@ export function ModelSelectorPopoverV2(props: ModelSelectorPopoverProps) {
 function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
   const model = props.model ?? useLocal().model
   const serverSync = useServerSync()
+  const directory = usePickerDirectory()
+  // A fixed list is not the project's, and a settings page has no project: neither waits for one.
+  const project = () => {
+    const dir = props.fixedCatalog ? undefined : directory()
+    return dir ? serverSync().child(dir)[0] : undefined
+  }
   const language = useLanguage()
   const dialog = useDialog()
   const codiumPlans = useCodiumPurchase()
@@ -599,7 +606,16 @@ function ModelSelectorPopover(props: ModelSelectorPopoverProps) {
             class={props.fixedCatalog ? "max-h-[360px] min-h-0" : "h-[360px] min-h-0"}
           >
             <div data-slot="model-picker-list">
-              <Show when={sections().length > 0} fallback={<PickerEmpty term={store.search} />}>
+              <Show
+                when={sections().length > 0}
+                fallback={
+                  <PickerEmpty
+                    term={store.search}
+                    loading={project()?.provider_ready === false}
+                    failed={project()?.provider_loaded === false}
+                  />
+                }
+              >
                 <For each={picker.views()}>
                   {(view) => {
                     const section = view.section
