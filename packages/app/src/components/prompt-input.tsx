@@ -1016,11 +1016,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const handleFocus = () => {
     if (!restoreEndOnFocus) return
     restoreEndOnFocus = false
-    requestAnimationFrame(() => {
+    const restore = () => {
       if (document.activeElement !== editorRef) return
       setCursorPosition(editorRef, prompt.cursor() ?? promptLength(prompt.current()))
       queueScroll()
-    })
+    }
+    // Now, for a key pressed on the page: it moves the focus here and is written before the next frame. And in that
+    // frame, for a press with the pointer, which puts the caret where it landed after this.
+    restore()
+    requestAnimationFrame(restore)
   }
 
   const renderEditorWithCursor = (parts: Prompt) => {

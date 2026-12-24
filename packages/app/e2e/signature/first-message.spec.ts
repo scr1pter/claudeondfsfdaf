@@ -34,14 +34,16 @@ const policy = {
 const ofPage = (url: string) => new URL(url).searchParams.has("directory")
 
 /**
- * A new session whose engine reloads its settings while the first message makes the session, so the page reads zero data
- * retention for the first time then. That read is answered after the session was made, the messages after the read.
+ * A new session. With `late` its engine reloads its settings while the first message makes the session, so the page
+ * reads zero data retention for the first time then: that read is answered after the session was made. With `late` or
+ * `hold` the session's messages wait for the test; with `hold` the session itself does too.
  */
-async function open(page: Page, input: { late: boolean }) {
+async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boolean }) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
   const read = { started: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
   const messages = Promise.withResolvers<void>()
+  const made = Promise.withResolvers<void>()
   await page.setViewportSize({ width: 1360, height: 860 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(
@@ -74,6 +76,7 @@ async function open(page: Page, input: { late: boolean }) {
       engine.reloaded = true
       await read.started.promise
     }
+    if (input.hold) await made.promise
     await route.fulfill(
       json({
         id: "ses_new",
@@ -89,18 +92,21 @@ async function open(page: Page, input: { late: boolean }) {
   await page.route(/\/session\/ses_new\/message(?:\?|$)/, async (route) => {
     // The session's page is being made: only now may the late read end, and the messages come after it.
     read.answer.resolve()
-    if (input.late) await messages.promise
+    if (input.late || input.hold) await messages.promise
     await route.fallback().catch(() => undefined)
   })
   await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) =>
     route.fulfill({ status: 204, headers: cors, body: "" }),
   )
-  await seedSignature(page, { storage: setup.storage })
+  await seedSignature(page, { on: input.on, storage: setup.storage })
   await page.goto(setup.paths["new-session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page.locator('[data-vxs-part="new-dock"] [data-component="prompt-input"]')).toBeFocused()
-  return { read, messages }
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(input.on ? 1 : 0)
+  await expect(box(page)).toBeFocused()
+  return { read, messages, made }
 }
+
+const box = (page: Page) => page.locator('[data-component="prompt-input"]')
 
 /** Notes every moment the stage shows nothing at all, from now on. */
 const watch = (page: Page) =>
@@ -126,28 +132,50 @@ async function expectSession(page: Page) {
   await expect(page.locator('[data-component="user-message"]')).toContainText(TEXT)
 }
 
-test("the session opens although the page starts to read something after Enter", async ({ page }) => {
-  const { messages } = await open(page, { late: true })
-  const late = page.waitForResponse((response) => /\/zdr\?/.test(response.url()) && ofPage(response.url()))
-  await send(page)
-  await (await late).finished()
-  // The late answer is drawn before the messages come: the order that left the new session screen standing.
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  messages.resolve()
-  await expectSession(page)
-  expect(await empty(page)).toEqual([])
-})
+for (const on of [true, false]) {
+  const design = on ? "the new design" : "today's design"
 
-test("the stage is never empty between the first message and its session", async ({ page }) => {
-  await open(page, { late: false })
-  await send(page)
-  await expectSession(page)
-  expect(await empty(page)).toEqual([])
-})
+  test(`${design}: the session opens although the page starts to read something after Enter`, async ({ page }) => {
+    const { messages } = await open(page, { on, late: true })
+    const late = page.waitForResponse((response) => /\/zdr\?/.test(response.url()) && ofPage(response.url()))
+    await send(page)
+    await (await late).finished()
+    // The late answer is drawn before the messages come: the order that left the new session screen standing.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    messages.resolve()
+    await expectSession(page)
+    expect(await empty(page)).toEqual([])
+  })
+
+  test(`${design}: the stage is never empty between the first message and its session`, async ({ page }) => {
+    await open(page, { on })
+    await send(page)
+    await expectSession(page)
+    expect(await empty(page)).toEqual([])
+  })
+
+  // Three moments the box changes hands in: the session is being made, its page is being read, its page is drawn.
+  test(`${design}: a next message typed without a pause while the first one opens its session is kept`, async ({
+    page,
+  }) => {
+    const { messages, made } = await open(page, { on, hold: true })
+    await send(page)
+    await page.keyboard.type("Then name the file ", { delay: 30 })
+    made.resolve()
+    await page.keyboard.type("after the day it was made, ", { delay: 30 })
+    await expect(box(page)).toHaveText("Then name the file after the day it was made,")
+    messages.resolve()
+    await page.keyboard.type("and tell me what you did with the rest of it", { delay: 30 })
+    await expectSession(page)
+    await expect(box(page)).toHaveText(
+      "Then name the file after the day it was made, and tell me what you did with the rest of it",
+    )
+    await expect(box(page)).toBeFocused()
+  })
+}
 
 test("a half-written message outlives turning the design off, and on again at the next start", async ({ page }) => {
-  await open(page, { late: false })
-  const box = page.locator('[data-component="prompt-input"]')
+  await open(page, { on: true })
   const design = page.locator('html[data-shell="signature"]')
   await page.keyboard.type(TEXT)
   await page.getByRole("button", { name: "Search", exact: true }).click()
@@ -156,13 +184,13 @@ test("a half-written message outlives turning the design off, and on again at th
   await page.keyboard.type("Signature: toggle")
   await search.getByText("Signature: toggle (dev)", { exact: true }).click()
   await expect(design).toHaveCount(0)
-  await expect(box).toHaveText(TEXT)
+  await expect(box(page)).toHaveText(TEXT)
 
   // seedSignature turns it on whenever the page loads.
   await page.reload()
   await expect(design).toHaveCount(1)
-  await expect(box).toHaveText(TEXT)
-  await box.click()
+  await expect(box(page)).toHaveText(TEXT)
+  await box(page).click()
   await page.keyboard.press("Enter")
   await expectSession(page)
 })

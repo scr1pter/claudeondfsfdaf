@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, createSignal, type Accessor } from "solid-js"
+import { batch, createSignal, onCleanup, type Accessor } from "solid-js"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
@@ -911,6 +911,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
   // or send.
   let gate: { prompt: Prompt; settled: boolean } | undefined
+  // The send that turned this box's draft into a session.
+  let started: ReturnType<typeof createPromptSubmissionState> | undefined
+  onCleanup(() => {
+    if (!started?.carry()) return
+    // The keyboard goes along: with no box focused, a Space typed next would scroll the page and be missing.
+    queueMicrotask(() => {
+      if (document.activeElement !== document.body) return
+      document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus()
+    })
+  })
 
   const errorMessage = (err: unknown) => {
     if (err && typeof err === "object" && "data" in err) {
@@ -1458,6 +1468,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })
         else navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
+        started = submission
       }
     }
     if (!session) {
@@ -1511,8 +1522,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const clearInput = () => {
-      submission.clear()
+      const typed = submission.clear()
       if (prepared) return
+      const editor = input.editor()
+      // The box was drawn again, shorter: the person goes on behind what is left.
+      if (typed && editor && document.activeElement === editor) setCursorPosition(editor, input.promptLength(typed))
       input.setMode("normal")
       input.setPopover(null)
     }
