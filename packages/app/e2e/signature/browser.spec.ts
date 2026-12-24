@@ -1482,6 +1482,8 @@ for (const kind of ["chat", "browser", undefined] as const)
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
     await expect(kind === "browser" ? browser(page) : page.locator("[data-vector-session-conversation]")).toBeVisible()
     await expect(page.locator('[data-vxs-part="hidden-chrome"]')).toHaveCount(kind ? 0 : 1)
+    // Not even an empty one: it reads every repository and gives the keys for the next session their order.
+    await expect(page.locator('[data-vxs-part="sidebar-slot"]')).toHaveCount(kind ? 0 : 1)
     await expect(page.locator("[data-vxs-session-tabs]")).toHaveCount(kind ? 0 : 1)
   })
 

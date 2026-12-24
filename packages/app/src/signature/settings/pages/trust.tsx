@@ -13,7 +13,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { useShellBridge } from "../../frame/shell-bridge"
 import type { VxsKey } from "../../i18n"
 import { SettingsCard, SettingsPage, SettingsStatus } from "../parts"
-import { useSettingsRepository } from "../page-data"
+import { useSettingsRepository, useTaskDirectory } from "../page-data"
 import "./trust.css"
 
 /** Today's sentences are written with straight apostrophes. */
@@ -27,12 +27,13 @@ export default function TrustPage() {
   const ctx = useFrameContext()
   const bridge = useShellBridge()
   const repository = useSettingsRepository()
+  const directory = useTaskDirectory()
   const { folders, entries, current } = useTrustFolders({
     get repositoryPath() {
       return repository()
     },
     get sessionDirectory() {
-      return bridge.sessionDirectory()
+      return directory()
     },
   })
   let root: HTMLDivElement | undefined

@@ -109,6 +109,17 @@ test("flag on: Escape closes the pane and gives focus back to its button", async
   await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
 })
 
+test("flag on: Escape in the pane closes it and leaves Changes open beside it", async ({ page }) => {
+  const pane = await open(page, { on: true })
+  const panel = page.locator("#review-panel")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+  await pane.getByRole("button", { name: "Close background tasks" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(pane).toHaveCount(0)
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+})
+
 // Who has the focus when a question arrives, and whether the question takes it.
 const arrivals: { from: string; takes: boolean; focus: (page: Page) => Promise<Locator> }[] = [
   {

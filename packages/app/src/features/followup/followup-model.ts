@@ -90,12 +90,15 @@ export function lastRunEnded(messages: readonly MessageLike[] | undefined): Last
   return { ended: "ok" }
 }
 
-/** The bytes a draft's attachments take as they are stored: pasted images and any file carried as a data URL. */
+/**
+ * The bytes a draft's attachments take as they are stored: pasted images, the picture of an element picked in Preview,
+ * and any file carried as a data URL.
+ */
 export function attachmentBytes(items: readonly Pick<FollowupItem, "prompt">[]) {
   let total = 0
   for (const item of items)
     for (const part of item.prompt) {
-      if (part.type === "image") total += part.dataUrl.length
+      if (part.type === "image") total += part.dataUrl.length + (part.shot?.dataUrl.length ?? 0)
       if (part.type === "file" && part.url?.startsWith("data:")) total += part.url.length
     }
   return total

@@ -250,6 +250,66 @@ describe("downloading the search model", () => {
     expect(Number(/^bytes=(\d+)-$/.exec(asked[1]!.range ?? "")?.[1])).toBeGreaterThan(0)
   }, 60_000)
 
+  test("a disk that takes no more says so on the page, and the next download goes through", async () => {
+    await using tmp = await tmpdir()
+    const server = await serve()
+    const dir = path.join(tmp.path, "models")
+    const part = path.join(dir, `arctic-embed-xs-q8@${Fixture.manifest().revision}`, "tokenizer.json.part")
+    try {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const embed = yield* BrainEmbed.Service
+          yield* Effect.promise(() => fs.mkdir(path.dirname(part), { recursive: true }))
+          // Every write to /dev/full fails as a write to a full disk does.
+          yield* Effect.promise(() => fs.symlink("/dev/full", part))
+          const outcome = yield* embed.download().pipe(
+            Effect.map(() => undefined),
+            Effect.catch((error) => Effect.succeed(error)),
+          )
+          const status = yield* embed.status()
+          yield* Effect.promise(() => fs.rm(part, { force: true }))
+          return { outcome, status, again: yield* embed.download() }
+        }).pipe(Effect.provide(layerFor(dir, { sources: sources(server.base) }))),
+      )
+      expect(result.outcome?.reason).toBe("disk")
+      expect(result.status).toMatchObject({ state: "absent" })
+      expect(result.status.error).toContain("could not save the search model here")
+      expect(result.status.error).toContain("no space left on device")
+      expect(result.again).toMatchObject({ state: "ready" })
+    } finally {
+      await server.close()
+    }
+  }, 60_000)
+
+  test("a server that stops sending is given up on and asked again from there, not waited on for ever", async () => {
+    const graph = FILES["onnx/model_quantized.onnx"]
+    const hung = { done: false }
+    const result = await download({
+      extra: { stall: 300 },
+      handler: (request, response, file, name) => {
+        if (name === "onnx/model_quantized.onnx" && !hung.done) {
+          hung.done = true
+          request.on("close", () => response.destroy())
+          response.writeHead(200, { "content-length": graph.byteLength })
+          response.write(graph.subarray(0, 2_000))
+          return
+        }
+        send(request, response, file)
+      },
+    })
+    expect(result.outcome).toMatchObject({ ok: true, status: { state: "ready" } })
+    const asked = result.requests.filter((request) => request.url.endsWith("model_quantized.onnx"))
+    expect(asked.length).toBeGreaterThanOrEqual(2)
+    expect(Number(/^bytes=(\d+)-$/.exec(asked[1]!.range ?? "")?.[1])).toBeGreaterThan(0)
+  }, 60_000)
+
+  test("a server that never answers is given up on, and the page says it stopped", async () => {
+    const result = await download({ extra: { stall: 200, attempts: 1 }, handler: () => undefined })
+    expect(!result.outcome.ok && result.outcome.error.reason).toBe("network")
+    expect(result.status).toMatchObject({ state: "absent" })
+    expect(result.status.error).toContain("stopped answering")
+  }, 60_000)
+
   test("refuses a redirect to a host the source does not use", async () => {
     const result = await download({
       handler: (request, response, file) => {

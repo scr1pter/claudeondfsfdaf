@@ -901,6 +901,39 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
 })
 
+test("⌥↑ and ⌥↓ are text keys in a message with text, and go to another session from an empty one", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
+  // The keys as they come in, before the page hears them: one it takes goes no further. Read afterwards, each says
+  // whether the page kept it from the text field it was pressed in.
+  await page.addInitScript(() => {
+    const arrows: KeyboardEvent[] = []
+    window.addEventListener("keydown", (event) => event.key.startsWith("Arrow") && arrows.push(event), true)
+    Object.assign(window, { arrows })
+  })
+  await open(page)
+  const session = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+  const start = await session()
+  const taken = () =>
+    page.evaluate(() =>
+      (window as unknown as { arrows: KeyboardEvent[] }).arrows.splice(0).map((event) => event.defaultPrevented),
+    )
+  await type(page, "First paragraph")
+  await page.keyboard.press("Shift+Enter")
+  await page.keyboard.type("Second paragraph")
+  for (const key of ["Alt+ArrowUp", "Alt+ArrowDown", "Alt+Shift+ArrowUp", "Alt+Shift+ArrowDown"])
+    await page.keyboard.press(key)
+  expect(await taken()).toEqual([false, false, false, false])
+  expect(await session()).toBe(start)
+  await expect(editor(page)).toContainText("First paragraph")
+
+  await editor(page).press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await expect(editor(page)).toHaveText("")
+  await page.keyboard.press("Alt+ArrowDown")
+  await expect.poll(session).not.toBe(start)
+  expect(await taken()).toEqual([true])
+})
+
 test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a free one works at once", async ({
   page,
 }) => {
