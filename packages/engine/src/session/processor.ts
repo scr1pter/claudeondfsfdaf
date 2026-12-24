@@ -888,6 +888,9 @@ const layer = Layer.effect(
               attachments: attachments.length ? attachments : undefined,
             }
             yield* completeToolCall(value.id, output)
+            // A Stop is not a denial, so continue_loop_on_deny has no say. The code alone does not end the turn: a
+            // conversation that only waited for the computer gets it too, and keeps its turn (INV-R1).
+            if (computer && output.metadata.ended === true) ctx.blocked = true
             if (computer && toolCall) yield* checkComputerLoop(toolCall.part, output.metadata)
             return
           }

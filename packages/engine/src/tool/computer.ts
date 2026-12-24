@@ -229,6 +229,8 @@ export const ComputerTool = Tool.define(
         reading?: string
         refs?: (string | null)[]
         native?: ComputerNativeContext.Outcome
+        /** The person stopped this run at one of its own questions, so the processor ends the turn as well. */
+        ended?: true
       } = {
         truncated: false,
         action: input.action,
@@ -482,6 +484,7 @@ export const ComputerTool = Tool.define(
             state.nextActions ??= allowance.actions
             state.nextActiveMs ??= allowance.milliseconds
             const stop = Effect.fn("ComputerTool.stop")(function* () {
+              metadata.ended = true
               yield* computer.stop(state)
               return yield* new Refusal({ code: "stopped", message: `The user stopped ${Hands.NAME}.` })
             })
