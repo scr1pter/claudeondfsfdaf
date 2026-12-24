@@ -193,7 +193,7 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
     editing,
     problem: () => edit()?.problem,
     saving: actions.pending,
-    newer: () => !!edit()?.newer,
+    newer: () => !!edit()?.newer && plan.view().plan?.version !== edit()?.base.version,
     start() {
       const held = plan.view().plan
       if (!held) return
@@ -245,10 +245,12 @@ export function usePlanDrafts(session: string, plan: UsePlan, actions: PlanActio
         close()
         return true
       }
-      if (plan.view().state !== "ready" || plan.view().plan?.version !== held.base.version) {
+      if (plan.view().plan?.version !== held.base.version) {
         setEdits(session, "newer", true)
         return false
       }
+      // Vector is answering, and may still write another version.
+      if (plan.view().state !== "ready") return false
       const result = finishEdit(held.base, held.steps)
       if ("problem" in result) {
         setEdits(session, "problem", {

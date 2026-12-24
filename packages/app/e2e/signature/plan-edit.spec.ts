@@ -79,6 +79,7 @@ async function open(page: Page, options: PlanOptions & { older?: () => number } 
   }
   return {
     sent,
+    works: (type: "busy" | "idle") => push("session.status", { status: { type } }),
     /** A message of the person's with a plan marker, from this window or another. */
     user: (id: string, op: unknown) =>
       message(
@@ -520,4 +521,23 @@ test("while an edit has changes the dock cannot run the version before it, with 
   await footer(page).getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(dockApprove(page)).not.toHaveAttribute("aria-disabled", "true")
   expect(app.sent).toHaveLength(0)
+})
+
+test("an edit waits while Vector answers in words, and is saved afterwards", async ({ page }) => {
+  const app = await open(page, { comments: {} })
+  await footer(page).getByRole("button", { name: "Edit", exact: true }).click()
+  await title(page, 1).fill("Mine")
+  app.works("busy")
+  app.user("msg_2000_user", { op: "request" })
+  await expect(pane(page)).toHaveAttribute("data-state", "drafting")
+  await button(page, "Save plan").click({ force: true })
+  await expect(button(page, "Save plan")).toHaveAttribute("aria-disabled", "true")
+  await expect(footer(page).getByRole("alert")).toHaveCount(0)
+  app.works("idle")
+  await expect(pane(page)).toHaveAttribute("data-state", "ready")
+  await expect(title(page, 1)).toHaveValue("Mine")
+  await button(page, "Save plan").click()
+  const op = await only(app.sent)
+  expect(op.base).toBe("plan_1")
+  expect(op.plan.steps[0]?.title).toBe("Mine")
 })
