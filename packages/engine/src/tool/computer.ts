@@ -613,7 +613,10 @@ export const ComputerTool = Tool.define(
                 return yield* new Refusal({ code: "denied", blocked: "denied", message: deniedMessage(identity.name) })
               }
               if (identity.platform === "remote")
-                return yield* new Refusal({ code: "unavailable", message: "Remote computer use is not available." })
+                return yield* new Refusal({
+                  code: "unavailable",
+                  message: `${Hands.NAME} is not available on another computer.`,
+                })
               if (!fresh && app.verdict === "granted" && (app.level === "interact" || required === "observe")) {
                 state.grants.set(key, app.level)
                 return app
