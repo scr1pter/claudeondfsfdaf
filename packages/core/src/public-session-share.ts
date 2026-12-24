@@ -35,6 +35,8 @@ export interface Interface extends SessionArchive.Interface {
   readonly read: (url: string) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
 }
 export class Service extends Context.Service<Service, Interface>()("@vector/PublicSessionShare") {}
+// The app counts 30 days by its own computer's clock: a little over the limit is the limit.
+const CLOCK_DIFFERENCE_MS = 5 * 60_000
 const unavailable = (error: unknown) =>
   error instanceof PublicSession.Error
     ? error
@@ -388,10 +390,11 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
                 code: "INVALID",
                 message: "A share that ends at a chosen message cannot include future updates.",
               })
+            const latest = Date.now() + PublicSession.MAX_AGE_MS
             if (
               !Number.isSafeInteger(input.expiresAt) ||
               input.expiresAt <= Date.now() ||
-              input.expiresAt > Date.now() + PublicSession.MAX_AGE_MS
+              input.expiresAt > latest + CLOCK_DIFFERENCE_MS
             )
               return yield* new PublicSession.Error({
                 code: "INVALID",
@@ -450,7 +453,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
                         secret: randomBytes(32).toString("hex"),
                         owner: auth.owner,
                         engine: snapshot.engine,
-                        expires_at: input.expiresAt,
+                        expires_at: Math.min(input.expiresAt, latest),
                         updated_at: Date.now(),
                         revision: 0,
                         content_hash: "",

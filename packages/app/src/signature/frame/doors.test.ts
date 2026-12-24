@@ -1,6 +1,8 @@
 // The doors: a registered place or overlay wins, else today's surface; with the switch off, always today's surface.
 import { afterEach, expect, test } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
+import { isSettingsTab, settingsGroups } from "@/components/settings-v2/settings-registry"
+import { settingsCatalogue } from "../settings/search-index"
 import { createDoorSurface, doorOpen, hasDoor, openDoor, provideDoors, settingsTab } from "./doors"
 
 const roots: (() => void)[] = []
@@ -87,6 +89,25 @@ test("a Settings page nobody has added opens today's dialog at the tab it has th
     "memory",
     "general",
   ])
+})
+
+test("today's name for a Settings page opens the new page that took it over", () => {
+  const { calls, today } = doors({ places: ["settings"], pages: ["hands", "review"] })
+  openDoor("settings", { rest: "computer" }, today("computer"))
+  openDoor("settings", { rest: "vectorscope" }, today("vectorscope"))
+  expect(calls).toEqual(["place settings computer", "place settings vectorscope"])
+  expect([hasDoor("settings", "computer"), hasDoor("settings", "usage")]).toEqual([true, false])
+})
+
+test("every tab of today's Settings leads to a new page", () => {
+  const tabs = settingsGroups.flatMap((group) => group.items.map((item) => item.value))
+  const built = doors({ places: ["settings"], pages: settingsCatalogue.map((page) => page.id) })
+  for (const tab of tabs) openDoor("settings", { rest: tab }, built.today(tab))
+  expect(built.calls.filter((call) => call.startsWith("today"))).toEqual([])
+  expect(tabs.map((tab) => settingsTab(tab))).toEqual(tabs)
+  // And a new page's name opens a tab today's dialog has.
+  for (const page of settingsCatalogue.filter((page) => page.id !== "playbooks"))
+    expect(isSettingsTab(settingsTab(page.id))).toBe(true)
 })
 
 test("a surface is open under either design, and hiding it closes the one that shows", () => {

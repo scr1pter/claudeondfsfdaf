@@ -1,4 +1,5 @@
 import { Connect } from "@vectordevai/schema/connect"
+import { Hands } from "@vectordevai/schema/hands"
 import { destinationLabel, metadataRunID, verdictLabel } from "@/features/connect/connect-model"
 import { connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -464,6 +465,8 @@ const TITLES: Record<string, string> = {
   connect: "Hand work to a connected tool",
   connect_model: "Send code to a review model",
   connect_write: "Change files with a connected tool's fix",
+  computer_app: `${Hands.NAME} wants to use an app`,
+  computer_sensitive: `${Hands.NAME} asks before a step`,
 }
 
 /** How much of a command, of typed text or of a list of files the card of a permission request shows. */
@@ -487,9 +490,11 @@ export function permissionView(value: unknown, directory: string): PermissionVie
   const edit = [patterns.join("\n"), change?.replaceAll("\r\n", "\n") ?? command].filter(Boolean).join("\n\n")
   const what = PermissionPolicy.readable(typed ?? (permission === "edit" ? edit : (command ?? patterns.join("\n"))))
   const room = change === undefined ? MAX_DETAIL : Connect.MAX_PHONE_APPROVAL_DIFF
+  // The computer sends these without the app and the step, so only their pattern would be left to show.
+  const hands = PermissionPolicy.handsAsk(permission)
   // Nobody can allow what they were not shown: that is answered on the computer, or denied here.
   const missing =
-    consent !== undefined
+    hands || consent !== undefined
       ? undefined
       : permission === PermissionPolicy.TERMINAL_INPUT && typed === undefined
         ? "This does not show what would be typed. Allow it on your computer."
@@ -499,8 +504,11 @@ export function permissionView(value: unknown, directory: string): PermissionVie
   // An edit whose question carries no change names only its files, on the computer too: the change is in the chat there.
   const names = permission === "edit" && change === undefined && command === undefined
   const note = missing ?? (names ? "Open it on your computer to see the change." : undefined)
-  const detail = consent ?? head(what, room)
+  const detail = hands
+    ? "Open Vector on your computer to review this request. Here you can only deny it."
+    : (consent ?? head(what, room))
   const denyOnly =
+    hands ||
     missing !== undefined ||
     (PermissionPolicy.requiresConnectConfirmation(permission) &&
       (permission !== "connect_write" || !Connect.writeApprovalDetails(metadata, Connect.MAX_PHONE_APPROVAL_DIFF)))

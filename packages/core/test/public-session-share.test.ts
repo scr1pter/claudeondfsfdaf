@@ -1906,6 +1906,24 @@ it.effect("importing a copy that ends at a message leaves its closing notice out
   }),
 )
 
+it.effect(
+  "30 days by a clock a few minutes ahead of this one is a share for 30 days, and a longer one is refused",
+  () =>
+    Effect.gen(function* () {
+      const shares = yield* PublicSessionShare.Service
+      const remote = yield* Remote
+      const session = yield* ownerSetup()
+      const limit = () => Date.now() + PublicSession.MAX_AGE_MS
+      const longer = { ...publish(session.sessionID), expiresAt: limit() + 3_600_000 }
+      expect((yield* shares.publish(longer).pipe(Effect.flip)).code).toBe("INVALID")
+      expect(remote.requests).toEqual([])
+      const info = yield* shares.publish({ ...publish(session.sessionID), expiresAt: limit() + 120_000 })
+      // The service refuses one over the limit too.
+      expect(info.expiresAt).toBeLessThanOrEqual(limit())
+      expect(info.expiresAt).toBeGreaterThan(limit() - 60_000)
+    }),
+)
+
 it.effect("preview changes reject publication before storage or network writes", () =>
   Effect.gen(function* () {
     const session = yield* setup

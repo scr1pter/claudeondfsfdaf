@@ -4,6 +4,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { For, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { oneClick } from "@/utils/one-press"
 import {
   COMMENTS_SHOWN,
   FILES_SHOWN,
@@ -298,7 +299,7 @@ function Ended(props: { state: VectorscopeState; pr: PullRequestDetail }) {
   )
 }
 
-function MergeCard(props: { state: VectorscopeState }) {
+export function MergeCard(props: { state: VectorscopeState }) {
   const language = useLanguage()
   const model = () => props.state.model
   const off = () => Boolean(model().busy()) || model().reviewing()
@@ -352,7 +353,12 @@ function MergeCard(props: { state: VectorscopeState }) {
           <VxsButton kind="ghost" data-vxs-part="vr-merge-cancel" onClick={() => ask(false)}>
             {language.t("vxs.vectorscope.cancel")}
           </VxsButton>
-          <VxsButton kind="danger" data-vxs-part="vr-merge-confirm" disabled={off()} onClick={() => void merge()}>
+          <VxsButton
+            kind="danger"
+            data-vxs-part="vr-merge-confirm"
+            disabled={off()}
+            onClick={oneClick(() => void merge())}
+          >
             {language.t(`vxs.vectorscope.merge.confirm.${model().mergeStrategy()}`)}
           </VxsButton>
         </Show>

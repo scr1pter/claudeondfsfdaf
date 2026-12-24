@@ -68,7 +68,7 @@ export function createSessionReviews(input: {
           batch(() => {
             if (answer.facts) {
               setStore("facts", reconcile(answer.facts, { key: "runID" }))
-              setStore("unread", answer.unread)
+              setStore("unread", reconcile(answer.unread))
             }
             // Nobody can say any more whether a review still runs, so none is shown running.
             if (!answer.facts && !answer.again)

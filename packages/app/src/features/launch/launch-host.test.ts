@@ -148,8 +148,20 @@ describe("launch host", () => {
     clock.advance(2)
     expect(api.phase()).toBe("slow")
     expect(overlay()!.getAttribute("data-state")).toBe("slow")
-    expect(document.querySelector("[data-vector-launch-hint]")!.textContent).toBe(LAUNCH_TEXT.keychainHint)
+    expect(document.querySelector("[data-vector-launch-hint]")!.textContent).toBe(
+      "Still starting. If macOS asks about “Vector Safe Storage”, choose Always Allow.",
+    )
     expect(document.querySelector("[data-vector-launch-status]")!.textContent).toBe(LAUNCH_TEXT.slowStatus)
+  })
+
+  test("a build with a name of its own names its own Keychain item", () => {
+    win.api = { appName: "Vector Beta" }
+    Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true })
+    start()
+    clock.advance(LAUNCH_TIMINGS.SLOW_MS + 1)
+    expect(document.querySelector("[data-vector-launch-hint]")!.textContent).toBe(
+      "Still starting. If macOS asks about “Vector Beta Safe Storage”, choose Always Allow.",
+    )
   })
 
   test("the web slow hint keeps the neutral wording", () => {

@@ -55,8 +55,8 @@ export function workInProgress(input: BackgroundWorkState) {
   const agents = input.agents ?? 0
   const waiting = input.agentsWaiting ?? 0
   if (agents > input.inFlightRuns) {
-    if (waiting >= agents) return `${plural(agents, "agent")} waiting for you`
-    return `${plural(agents, "agent")} working${waiting > 0 ? `, ${waiting} waiting for you` : ""}`
+    if (waiting >= agents) return `${plural(agents, "agent")} waiting for an answer`
+    return `${plural(agents, "agent")} working${waiting > 0 ? `, ${waiting} waiting for an answer` : ""}`
   }
   if (input.inFlightRuns > 0) return `${plural(input.inFlightRuns, "background run")} in progress`
 }
@@ -66,14 +66,27 @@ export function workInProgress(input: BackgroundWorkState) {
  * after it stopped (the next queued message, the next step of a goal), so the end counts only after a pause.
  */
 export function createWorkWatch(input: { windows: () => number; settle: () => void; pauseMs?: number }) {
-  const state: { timer?: ReturnType<typeof setTimeout> } = {}
-  return () => {
+  const state: { timer?: ReturnType<typeof setTimeout>; at: number } = { at: -Infinity }
+  const pause = input.pauseMs ?? 5_000
+  const wait = () => {
     clearTimeout(state.timer)
     state.timer = undefined
     if (input.windows() > 0) return
     state.timer = setTimeout(() => {
       if (input.windows() === 0) input.settle()
-    }, input.pauseMs ?? 5_000)
+    }, pause)
+  }
+  return {
+    /** Work began or ended. */
+    changed() {
+      state.at = Date.now()
+      wait()
+    },
+    /** The last window closed: decides at once, unless work ended just now and may go on with a next turn. */
+    closed() {
+      if (Date.now() - state.at < pause) return wait()
+      input.settle()
+    },
   }
 }
 

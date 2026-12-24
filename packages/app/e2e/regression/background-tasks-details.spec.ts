@@ -222,11 +222,20 @@ test("the limits line shows the engine's limits, and nothing without them", asyn
     "1 of 8 running · 3 of 32 started this request · $3.10 of $25.00 subagent spend",
   )
 
+  const again = () =>
+    app.send("session.updated", {
+      info: session(rootID, rootTitle, { time: { created: CREATED, updated: Date.now() } }),
+    })
+  // The engine sends no spend while only Codium works: no dollars.
+  limits = { running: 1, queued: 0, maxRunning: 8, launched: 3, maxPerRequest: 32 }
+  await again()
+  await expect(panel.locator('[data-component="task-limits"]')).toHaveText(
+    "1 of 8 running · 3 of 32 started this request",
+  )
+
   // A guest's board (or an older engine's) carries no limits: no line, never invented numbers.
   limits = undefined
-  await app.send("session.updated", {
-    info: session(rootID, rootTitle, { time: { created: CREATED, updated: Date.now() } }),
-  })
+  await again()
   await expect(panel.locator('[data-component="task-limits"]')).toHaveCount(0)
   await expect(card(panel, "Port the lexer")).toBeVisible()
 })

@@ -73,6 +73,8 @@ export const plan = {
   "vxs.plan.footer.editing": "Drag to reorder. Vector reads your edits before it starts.",
   "vxs.plan.footer.cancel": "Cancel",
   "vxs.plan.footer.save": "Save plan",
+  "vxs.plan.footer.saveLater": "Vector is still answering. Save when it is done.",
+  "vxs.plan.footer.unsaved": "Save or cancel your edit of the plan first.",
   "vxs.plan.footer.running": "Step {{step}} of {{total}} · {{time}}",
   "vxs.plan.footer.show": "Show in chat",
   "vxs.plan.footer.done.one": "Done · {{done}} of {{total}} steps · {{count}} file changed",

@@ -3,7 +3,7 @@
 // closes and hands focus back. With the flag off, today's pane shows untouched.
 // Run: bunx playwright test e2e/signature/tasks.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, { tasksSample, type TasksOptions } from "../tools/signature-scenarios/tasks"
 import cloudScenario, { type CloudWindow } from "../tools/signature-scenarios/cloud"
 import { calls } from "../utils/fake-computer"
@@ -107,6 +107,17 @@ test("flag on: Escape closes the pane and gives focus back to its button", async
   await page.keyboard.press("Escape")
   await expect(pane).toHaveCount(0)
   await expect(page.locator('[data-vxs-tool="tasks"]')).toBeFocused()
+})
+
+test("flag on: Escape in the pane closes it and leaves Changes open beside it", async ({ page }) => {
+  const pane = await open(page, { on: true })
+  const panel = page.locator("#review-panel")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
+  await pane.getByRole("button", { name: "Close background tasks" }).focus()
+  await page.keyboard.press("Escape")
+  await expect(pane).toHaveCount(0)
+  await expect(panel).toHaveAttribute("aria-hidden", "false")
 })
 
 // Who has the focus when a question arrives, and whether the question takes it.
@@ -295,6 +306,19 @@ test("flag on: Allow once waits, then answers this app ask once", async ({ page 
   await expect.poll(() => sent).toEqual([{ reply: "once" }])
 })
 
+for (const name of ["Allow once", "Deny"])
+  test(`flag on: ${name} reaches a run in another folder, where its agent waits`, async ({ page }) => {
+    const folder = projects[1]!.directory
+    const sent: unknown[] = []
+    const pane = await open(page, { hands: "needs", handsFolder: folder })
+    await page.route(/\/permission\/per_hands\/reply/, (route) => {
+      const request = route.request()
+      sent.push({ folder: new URL(request.url()).searchParams.get("directory"), ...request.postDataJSON() })
+      return route.fulfill({ status: 200, contentType: "application/json", body: "true" })
+    })
+    await pane.locator("[data-computer-ask]").getByRole("button", { name, exact: true }).click()
+    await expect.poll(() => sent).toEqual([{ folder, reply: name === "Deny" ? "reject" : "once" }])
+  })
 for (const how of ["mouse", "keyboard"] as const)
   test(`flag on: Stop ends the run while Hands waits for an answer, by ${how}`, async ({ page }) => {
     const pane = await open(page, { hands: "needs" })

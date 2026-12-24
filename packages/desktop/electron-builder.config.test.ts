@@ -68,6 +68,42 @@ for (const channel of channels) {
   })
 }
 
+test("installs every channel in a folder of its own, and the published app where it already is", async () => {
+  const require = createRequire(import.meta.url)
+  const builderRequire = createRequire(require.resolve("electron-builder/package.json"))
+  const { AppInfo } = await import(builderRequire.resolve("app-builder-lib/out/appInfo.js"))
+  const { getWindowsInstallationDirName } = await import(
+    builderRequire.resolve("app-builder-lib/out/targets/targetUtil.js")
+  )
+  const metadata = await Bun.file(path.join(import.meta.dirname, "package.json")).json()
+  const previous = process.env.VECTOR_CHANNEL
+
+  const names: Record<string, Record<string, string>> = {}
+  for (const item of channels) {
+    process.env.VECTOR_CHANNEL = item.channel
+    const config = (await import(`./electron-builder.config.ts?install=${item.channel}`)).default as Configuration
+    const info = new AppInfo({ metadata: { ...metadata, ...config.extraMetadata }, config }, "1.0.0")
+    names[item.channel] = {
+      // What NsisTarget.js gives a one-click installer for one person: %LOCALAPPDATA%\Programs\<folder>.
+      folder: getWindowsInstallationDirName(info, !config.nsis?.oneClick || config.nsis.perMachine),
+      updater: info.updaterCacheDirName,
+      deb: config.deb?.packageName ?? info.linuxPackageName,
+      rpm: config.rpm?.packageName ?? info.linuxPackageName,
+    }
+  }
+  if (previous === undefined) delete process.env.VECTOR_CHANNEL
+  else process.env.VECTOR_CHANNEL = previous
+
+  expect(names.prod).toEqual({
+    folder: "vector-desktop",
+    updater: "vector-desktop-updater",
+    deb: "vector-desktop",
+    rpm: "vector",
+  })
+  for (const kind of ["folder", "updater", "deb", "rpm"])
+    expect(new Set(channels.map((item) => names[item.channel]![kind]))).toHaveProperty("size", channels.length)
+})
+
 test("ships the branded Vector Linux launcher", async () => {
   const previous = process.env.VECTOR_CHANNEL
   process.env.VECTOR_CHANNEL = "prod"

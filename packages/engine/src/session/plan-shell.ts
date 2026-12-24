@@ -25,8 +25,11 @@ const HINTS: Record<Kind, string> = {
   cmd: " cmd.exe has no ls or pwd, joins commands only with &&, and knows only double quotes: put a word that holds more than letters, digits and -_./:=+~@ in them.",
 }
 
-const READ_ONLY_SHELL =
-  "Planning runs only commands that read: git diff, git status, git show, git log, gh pr view, gh pr diff, ls and pwd, each written plainly. Join them with && or ; and leave out pipes, redirects, variables, substitutions and backslashes. The command was not run."
+const readOnly = (joins: string) =>
+  `Planning runs only commands that read: git diff, git status, git show, git log, gh pr view, gh pr diff, ls and pwd, each written plainly. Join them with ${joins} and leave out pipes, redirects, variables, substitutions and backslashes. The command was not run.`
+
+/** Windows PowerShell 5.1 does not know && and runs nothing of a command that holds one. PowerShell 7 does. */
+const chains = (shell: string) => Shell.name(shell) !== "powershell"
 
 const UNKNOWN_SHELL =
   "Planning runs commands only in a shell whose way of reading them Vector knows: bash, zsh, sh, dash, ksh, PowerShell or cmd.exe. Read with the other tools instead. The command was not run."
@@ -40,7 +43,7 @@ export function refusal(args: Record<string, unknown>, instance: Folders, shell:
   const statements = typeof args.command === "string" ? read(args.command, shell) : undefined
   if (!statements) {
     const reader = kind(shell)
-    return reader ? READ_ONLY_SHELL + HINTS[reader] : UNKNOWN_SHELL
+    return reader ? readOnly(chains(shell) ? "&& or ;" : ";") + HINTS[reader] : UNKNOWN_SHELL
   }
   const cwd =
     typeof args.workdir === "string"
@@ -169,7 +172,7 @@ export function split(command: string, shell: string) {
       }
       if (char === " ") return close(scan, index)
       if (char === ";") return next(scan, index)
-      if (char === "&" && all[index + 1] === "&") return { ...next(scan, index), joined: true }
+      if (char === "&" && all[index + 1] === "&" && chains(shell)) return { ...next(scan, index), joined: true }
       if (/[$`\\<>(){}|&#!]/.test(char)) return { ...scan, failed: true }
       if (windows && !PLAIN.test(char)) return { ...scan, failed: true }
       // A variable's items spread out as words, and the home folder.
