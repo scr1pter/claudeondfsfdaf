@@ -47,6 +47,8 @@ export type BoardStates = {
   viewport: Viewport
   /** Every tweak's default value, as the board's data-props gives it (strings). */
   defaults: Record<string, string>
+  /** Tweak values the board is drawn with in every state, where the app is built like another value than its default. */
+  always?: Record<string, string>
   /** Applied to every state first. */
   base: StatePatch
   /** tweak -> value -> patch, for the values the gate checks. A value missing here is not part of the gate. */

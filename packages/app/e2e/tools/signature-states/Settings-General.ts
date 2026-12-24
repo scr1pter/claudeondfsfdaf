@@ -2,7 +2,7 @@
 // U37A adds page=providers and gates page=general whole, U37B appearance and browser, U42A usage and agents.
 // `shell` is always `takeover`: Settings takes the whole window. `route` is the board's older proposal.
 
-import { openSettings, settingsPage, settingsSample } from "../signature-scenarios/settings"
+import { SETTINGS_NAV_MASKS, openSettings, settingsPage, settingsSample } from "../signature-scenarios/settings"
 import { SIDEBAR_KEY, type BoardStates } from "./types"
 
 const open = openSettings("general")
@@ -38,10 +38,12 @@ const states: BoardStates = {
     glass: "50",
     accent: "#9274EC",
     page: "general",
-    shell: "takeover",
+    shell: "route",
     branches: "false",
   },
+  always: { shell: "takeover" },
   base: {
+    masks: SETTINGS_NAV_MASKS,
     ...open,
     scenario: "settings-general",
     scenarioOptions: { ...open.scenarioOptions, ...sample.scenarioOptions },
@@ -62,7 +64,10 @@ const states: BoardStates = {
       // Profile and Links are about the desktop's own browser, and the board has links opening in Vector's.
       browser: { ...settingsPage("browser"), storage: withDesktopBrowser(sample) },
     },
-    branches: { false: {}, true: { ...settingsSample("branches"), storage: withUsageSharing(settingsSample("branches")) } },
+    branches: {
+      false: {},
+      true: { ...settingsSample("branches"), storage: withUsageSharing(settingsSample("branches")) },
+    },
   },
 }
 
