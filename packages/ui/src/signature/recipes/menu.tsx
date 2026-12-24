@@ -14,6 +14,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import { noteMenuButton } from "./menu-button"
+import { overDialog } from "./over-dialog"
 
 /**
  * Signature menu recipe (BLEND 2.5 Menu, FRAME 3.10). Kobalte DropdownMenu underneath; every look
@@ -138,6 +139,7 @@ type SurfaceEvent<E> = E & { currentTarget: HTMLDivElement; target: Element }
 function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
   return {
     "data-vxs": "menu",
+    "data-over-dialog": overDialog(),
     get "data-nav"() {
       return nav.nav()
     },

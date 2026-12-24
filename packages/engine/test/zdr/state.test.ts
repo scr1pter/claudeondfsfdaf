@@ -36,6 +36,8 @@ const share = (value: unknown) => {
 
 const saved = new Map<string, string | undefined>()
 beforeEach(() => {
+  // Vector writes to the first of its config files that is there, and a test of another file may have left one.
+  for (const name of ["vector.jsonc", "config.json"]) fs.rmSync(path.join(Global.Path.config, name), { force: true })
   ENVIRONMENT.forEach((key) => {
     saved.set(key, process.env[key])
     delete process.env[key]

@@ -8,7 +8,7 @@ import { useFrameContext } from "../../frame/frame-context"
 import { AccountSignIn, useAsksToSignIn, useFirstRun } from "../../screens/onboarding/first-run"
 import { parsePlacePath } from "../../registry/places"
 import { SettingsGlyph, SpinnerGlyph, UpdateGlyph } from "../glyphs"
-import { shortcut } from "../keys"
+import { useShortcuts } from "../keys"
 import { accountWords, useAccountRow } from "./account"
 import { AccountPopover } from "./account-popover"
 import { SidebarHelpMenu } from "./help-menu"
@@ -16,6 +16,7 @@ import { useSidebarUpdate } from "./update"
 
 export function SidebarFooter() {
   const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const reading = useAccountRow()
   const account = reading.row
   const first = useFirstRun()
@@ -134,7 +135,7 @@ export function SidebarFooter() {
         size={28}
         tone="quiet"
         label={ctx.t("vxs.sidebar.settings")}
-        title={`${ctx.t("vxs.sidebar.settings")}  ${shortcut(ctx, "⌘,", "Ctrl+,")}`}
+        title={shortcuts.tip(ctx.t("vxs.sidebar.settings"), "settings")}
         aria-current={parsePlacePath(ctx.pathname())?.id === "settings" ? "page" : undefined}
         data-vector-settings
         onClick={() => ctx.bridge.open.settings()}

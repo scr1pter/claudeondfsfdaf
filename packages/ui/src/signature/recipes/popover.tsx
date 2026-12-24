@@ -1,5 +1,6 @@
 import { Popover, usePopoverContext } from "@kobalte/core/popover"
 import { createEffect, mergeProps, onCleanup, Show, splitProps, type ComponentProps, type ParentProps } from "solid-js"
+import { overDialog } from "./over-dialog"
 
 /**
  * Signature popover recipe (BLEND 2.5: menus and popovers share one surface). Kobalte Popover
@@ -72,6 +73,7 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
     <Popover.Content
       {...rest}
       data-vxs="popover"
+      data-over-dialog={overDialog()}
       data-flush={local.flush ? "" : undefined}
       style={{ ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }}
       onOpenAutoFocus={(event: Event) => {

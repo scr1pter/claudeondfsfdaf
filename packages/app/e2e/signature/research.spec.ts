@@ -639,6 +639,18 @@ test.describe("the report", () => {
     )
   })
 
+  test("the judge of a run without researchers keeps its row, also once the report is written again", async ({
+    page,
+  }) => {
+    const judge = page.locator('[data-vxs-research="row"]').filter({ hasText: "Judge" })
+    await open(page, { phase: "report", alone: true, judge: false, after: "judged" })
+    await expect(judge).toContainText("Checked the notes")
+    await page.unrouteAll({ behavior: "ignoreErrors" })
+    // The report after the judge is a second one.
+    await open(page, { phase: "report", alone: true })
+    await expect(judge).toContainText("Checked the notes")
+  })
+
   test("the report is counted on the tab and in the Panels menu, and Forget in the chat takes the count away", async ({
     page,
   }) => {

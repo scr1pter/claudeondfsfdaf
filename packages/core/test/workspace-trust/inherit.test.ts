@@ -221,7 +221,8 @@ describe("workspace trust inheritance", () => {
     )
     // An approval of its own is stored the same way as main's inherit stored a copy.
     for (const current of snapshots) await WorkspaceTrust.approve(state, current)
-    const from: Record<string, string> = { [copy]: source, [second]: copy }
+    // Asked for by the path the approval is stored under, which is all lower case on Windows.
+    const from: Record<string, string> = { [snapshots[1].workspace]: source, [snapshots[2].workspace]: copy }
     expect(await WorkspaceTrust.forget(state, source, async (checkout) => from[checkout])).toBe(true)
     const trusted = await Promise.all(
       snapshots.map((current) => WorkspaceTrust.status(state, current).then((status) => status.trusted)),

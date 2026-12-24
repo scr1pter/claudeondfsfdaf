@@ -93,11 +93,12 @@ export function createGitlabPush(props: { projectPath: string }) {
   const [pushing, setPushing] = createSignal(false)
 
   let disposed = false
+  let waiting = false
   let copyTimer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => {
     disposed = true
     if (copyTimer) clearTimeout(copyTimer)
-    if (mode() === "device-code") void api?.auth?.cancel().catch(() => {})
+    if (waiting) void api?.auth?.cancel().catch(() => {})
   })
 
   const oauthReady = createMemo(() => {
@@ -165,11 +166,18 @@ export function createGitlabPush(props: { projectPath: string }) {
     if (!auth || starting()) return
     setStarting(true)
     setAuthError(undefined)
+    // The last one has expired or was refused.
+    setDeviceCode(undefined)
+    setMode("signed-out")
     try {
-      setDeviceCode(await auth.start())
+      const code = await auth.start()
+      // Closed meanwhile: nobody has seen the code, and only waiting for it asks GitLab again and again.
+      if (disposed) return
+      setDeviceCode(code)
       setMode("device-code")
       void waitForAuthorization()
     } catch (error) {
+      if (disposed) return
       setAuthError(messageOf(error))
       showToast({ variant: "error", title: "Could not reach GitLab", description: messageOf(error) })
     }
@@ -179,24 +187,24 @@ export function createGitlabPush(props: { projectPath: string }) {
   async function waitForAuthorization() {
     const auth = api?.auth
     if (!auth) return
-    try {
-      const outcome = await auth.complete()
-      if (disposed) return
-      if (outcome.ok) {
-        setAuthStatus({ configured: true, authenticated: true, login: outcome.login })
-        showToast({
-          variant: "success",
-          title: outcome.login ? `Connected as ${outcome.login}` : "GitLab connected",
-          description: "Pick a GitLab project to push to.",
-        })
-        setMode("picker")
-        void loadRepos()
-      } else {
-        setAuthError(outcome.error || "GitLab did not authorize this device.")
-      }
-    } catch (error) {
-      if (!disposed) setAuthError(messageOf(error))
+    waiting = true
+    const outcome = await auth
+      .complete()
+      .catch((error: unknown) => ({ ok: false, login: undefined, error: messageOf(error) }))
+    waiting = false
+    if (disposed) return
+    if (!outcome.ok) {
+      setAuthError(outcome.error || "GitLab did not authorize this device.")
+      return
     }
+    setAuthStatus({ configured: true, authenticated: true, login: outcome.login })
+    showToast({
+      variant: "success",
+      title: outcome.login ? `Connected as ${outcome.login}` : "GitLab connected",
+      description: "Pick a GitLab project to push to.",
+    })
+    setMode("picker")
+    void loadRepos()
   }
 
   async function openVerification() {

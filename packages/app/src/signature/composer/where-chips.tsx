@@ -194,7 +194,7 @@ export function HostChip(props: {
           place={{
             label: label(),
             here: host().label,
-            glyph: <HostGlyph cloud={chosen() || !host().local} />,
+            glyph: <HostGlyph cloud={cloud() || !host().local} />,
             cloud: props.cloud,
           }}
         />
