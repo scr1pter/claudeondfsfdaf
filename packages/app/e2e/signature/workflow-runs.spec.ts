@@ -3,7 +3,7 @@
 // Run: bunx playwright test e2e/signature/workflow-runs.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { installScenario, NOW, projects } from "../tools/signature-scenarios/base"
+import { installScenario, NOW, projects, WARN_ID } from "../tools/signature-scenarios/base"
 import scenario, {
   READY_AGENT,
   SIGNED_OUT_AGENT,
@@ -798,44 +798,51 @@ test("flag off: today's drawer and launcher show, and none of the new ones", asy
   await expect(page.locator(".vxs-runs, .vxs-launcher")).toHaveCount(0)
 })
 
+// https: the app's security policy allows plain http to this computer only.
+const box = "https://build-box.test"
+
+/** Another server beside this computer. What is made on it is written down. */
+async function besideBox(page: Page) {
+  const session = {
+    id: "ses_box",
+    slug: "ses_box",
+    projectID: "proj_box",
+    directory: projects[0]!.directory,
+    title: "Sign the nightly build",
+    version: "dev",
+    time: { created: NOW, updated: NOW },
+  }
+  const created: string[] = []
+  const setup = scenario()
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(`${box}/**`, (route) => {
+    const path = new URL(route.request().url()).pathname
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+    if (route.request().method() === "POST") created.push(path)
+    if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+    const answers: Record<string, unknown> = {
+      ...Object.fromEntries(
+        ["/session/status", "/global/config", "/config", "/provider/auth", "/mcp"].map((path) => [path, {}]),
+      ),
+      "/global/health": { healthy: true, version: "2.0.0" },
+      "/session": [session],
+      "/session/ses_box": session,
+      "/provider": setup.mock.provider,
+    }
+    return route.fulfill({ json: answers[path] ?? [], headers })
+  })
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
+  await seedSignature(page, {
+    on: true,
+    storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
+  })
+  return created
+}
+
 for (const kind of ["agent", "run"] as const)
   test(`from another server's session an isolated ${kind} is refused, and named`, async ({ page }) => {
-    // https: the app's security policy allows plain http to this computer only.
-    const box = "https://build-box.test"
-    const session = {
-      id: "ses_box",
-      slug: "ses_box",
-      projectID: "proj_box",
-      directory: projects[0]!.directory,
-      title: "Sign the nightly build",
-      version: "dev",
-      time: { created: NOW, updated: NOW },
-    }
-    const created: string[] = []
-    const setup = scenario()
-    await page.setViewportSize({ width: 1520, height: 900 })
-    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-    await page.route(`${box}/**`, (route) => {
-      const path = new URL(route.request().url()).pathname
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
-      if (route.request().method() === "POST") created.push(path)
-      if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
-      const answers: Record<string, unknown> = {
-        ...Object.fromEntries(
-          ["/session/status", "/global/config", "/config", "/provider/auth", "/mcp"].map((path) => [path, {}]),
-        ),
-        "/global/health": { healthy: true, version: "2.0.0" },
-        "/session": [session],
-        "/session/ses_box": session,
-        "/provider": setup.mock.provider,
-      }
-      return route.fulfill({ json: answers[path] ?? [], headers })
-    })
-    const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
-    await seedSignature(page, {
-      on: true,
-      storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
-    })
+    const created = await besideBox(page)
     await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
     await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
@@ -848,5 +855,32 @@ for (const kind of ["agent", "run"] as const)
     await expect(launcher.getByRole("alert")).toContainText("this session is on build-box.test")
     await expect(launcher.getByRole("textbox").last()).toHaveValue("Fix the tests")
     expect([...(await calls(page, "workspace.create")), ...(await calls(page, "run.create"))]).toEqual([])
+    expect(created.filter((path) => path === "/session")).toEqual([])
+  })
+
+for (const [name, address] of [
+  ["session", WARN_ID],
+  [
+    "agent's own chat",
+    `ses_installer?${new URLSearchParams({ project: projects[0]!.directory, parentSession: WARN_ID })}`,
+  ],
+] as const)
+  test(`with another server open, an agent launched from this computer's ${name} belongs to its task`, async ({
+    page,
+  }) => {
+    const created = await besideBox(page)
+    await page.addInitScript((box) => localStorage.setItem("vector.settings.dat:defaultServerUrl", box), box)
+    const here = `http://${process.env.PLAYWRIGHT_SERVER_HOST ?? "127.0.0.1"}:${process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"}`
+    await page.goto(`/server/${base64Encode(here)}/session/${address}`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page.getByRole("main").getByRole("textbox").first()).toBeVisible()
+    await page.keyboard.press("ControlOrMeta+Shift+W")
+    const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+    await expect(launcher).toBeVisible()
+    await launcher.getByRole("textbox").last().fill("Fix the tests")
+    await launcher.getByRole("button", { name: "Launch agent" }).click()
+    await expect
+      .poll(async () => JSON.stringify(await calls(page, "workspace.create")))
+      .toContain(`"parentSessionId":"${WARN_ID}"`)
     expect(created.filter((path) => path === "/session")).toEqual([])
   })

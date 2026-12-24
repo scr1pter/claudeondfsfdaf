@@ -1259,10 +1259,15 @@ html[data-shell="signature"] [data-component="vxs-find-button"]:hover:not(:disab
 html[data-shell="signature"] [data-component="vxs-find-button"]:disabled {
   color: var(--vxs-text-disabled);
 }
-html[data-shell="signature"] ::highlight(vxs-find) {
+/* Only while the bar is open (find-bar.tsx), and on the transcript alone, from which the text in it inherits: as every
+   element's own rules they make the browser style the whole page again for each row that a scroll draws. "each" is for a
+   browser that does not inherit them. */
+html[data-shell="signature"][data-vxs-finding] [data-timeline-virtual-content]::highlight(vxs-find),
+html[data-shell="signature"][data-vxs-finding="each"] [data-timeline-virtual-content] ::highlight(vxs-find) {
   background-color: rgba(214, 169, 92, 0.22);
 }
-html[data-shell="signature"] ::highlight(vxs-find-current) {
+html[data-shell="signature"][data-vxs-finding] [data-timeline-virtual-content]::highlight(vxs-find-current),
+html[data-shell="signature"][data-vxs-finding="each"] [data-timeline-virtual-content] ::highlight(vxs-find-current) {
   background-color: rgba(214, 169, 92, 0.45);
 }
 @media (prefers-reduced-motion: reduce) {

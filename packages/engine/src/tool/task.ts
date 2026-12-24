@@ -567,6 +567,7 @@ export const TaskTool = Tool.define(
                 revision: Schema.Int.check(Schema.isGreaterThan(0)),
                 callerAgent: Schema.String,
                 permissionKey: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+                codium: Schema.Boolean,
                 quiet: Schema.optional(Schema.Boolean),
               }),
             )(ctx.extra[WorkflowMarkers.RUN]).pipe(Effect.mapError(() => new Error("Invalid workflow run marker.")))
@@ -1341,6 +1342,7 @@ export const TaskTool = Tool.define(
                     ...(resumedWorkflow?.role === "run" ? resumedWorkflow.progress : {}),
                     callerAgent: workflowRun.callerAgent,
                     permissionKey: workflowRun.permissionKey,
+                    codium: workflowRun.codium,
                   },
                 },
               }

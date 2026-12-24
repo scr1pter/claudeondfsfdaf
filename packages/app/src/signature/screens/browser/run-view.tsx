@@ -4,7 +4,7 @@ import { useLocation } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import type { BrowserController } from "./controller"
-import { onCopyAsks, runCard, setRunCard } from "./control-store"
+import { cardKeys, onCopyAsks, runCard, setRunCard } from "./control-store"
 import { browserWindowApi } from "./desktop-window"
 import { NeedsGlyph, OrbitGlyph, PausedGlyph } from "./glyphs"
 import { RunCardParts } from "./run-card"
@@ -18,9 +18,6 @@ const box = (element: Element): Box => {
 
 /** A paused page is the user's to click, so over the desktop's own page the pill that says so leaves again. */
 const PAUSED_FOR = 4_000
-
-/** Gives the chat card the keyboard, while there is one over the page. */
-export const cardKeys: { take?: () => void } = {}
 
 export function BrowserRunView(props: { browser: BrowserController }) {
   const location = useLocation()

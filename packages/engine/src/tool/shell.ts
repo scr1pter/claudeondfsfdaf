@@ -2245,6 +2245,9 @@ export const ShellTool = Tool.define(
         metadata: {
           output: last || preview(output),
           exit: code,
+          // Why there is no exit code; the words in the output are for the model.
+          ...(expired ? { timedOut: true } : {}),
+          ...(aborted ? { stopped: true } : {}),
           truncated: cut,
           ...(cut && file ? { outputPath: file } : {}),
           ...(notice ? { sandbox: notice } : {}),

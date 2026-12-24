@@ -192,6 +192,38 @@ function Pane(props: { tasks: BackgroundTasks }) {
     ),
   )
 
+  // Stop, Resume and Resume all go away, or go off, under the finger that pressed them. The keyboard then stays with the
+  // task, or with the pane once the task has left it, and not at the top of the window.
+  let held: { element: HTMLElement; around: HTMLElement[] } | undefined
+  const usable = (element: HTMLElement) => element.isConnected && !element.matches(":disabled")
+  createEffect(() => {
+    if (!aside) return
+    const element = aside
+    const observer = new MutationObserver(() => {
+      const current = document.activeElement
+      if (!held || usable(held.element) || (current && current !== document.body && current !== held.element)) return
+      const next =
+        held.around.find((row) => row.isConnected && row.checkVisibility()) ??
+        document.getElementById("vector-bg-tasks-title")
+      next?.focus({ preventScroll: true })
+    })
+    observer.observe(element, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] })
+    onCleanup(() => observer.disconnect())
+  })
+  const onFocusIn = (event: FocusEvent) => {
+    const element = event.target
+    if (!(element instanceof HTMLElement)) return
+    const rows = [...(aside?.querySelectorAll<HTMLElement>('[tabindex="-1"]') ?? [])]
+    held = { element, around: rows.filter((row) => row !== element && row.contains(element)).toReversed() }
+  }
+  // Left by the person: nothing to bring back. A control that goes away also says it lost the focus, just before it goes.
+  const onFocusOut = () => {
+    const left = held
+    setTimeout(() => {
+      if (left && held === left && usable(left.element) && document.activeElement !== left.element) held = undefined
+    })
+  }
+
   // Popped out, the pane hangs under the session header and stands clear of an open side panel while the chat leaves
   // room for it. The edges are measured, and measured again when they move without the window resizing. The right edge
   // glides only once placed (`settled`), so the pane never slides in from the window's edge.
@@ -350,6 +382,8 @@ function Pane(props: { tasks: BackgroundTasks }) {
       }}
       aria-labelledby="vector-bg-tasks-title"
       onKeyDown={onKeyDown}
+      onFocusIn={onFocusIn}
+      onFocusOut={onFocusOut}
     >
       <header class="vxs-tasks-header">
         <h2 id="vector-bg-tasks-title" tabIndex={-1}>

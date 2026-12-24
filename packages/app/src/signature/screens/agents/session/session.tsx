@@ -6,7 +6,7 @@ import { createAutoScroll } from "@vectordevai/ui/hooks"
 import { getFilename } from "@vectordevai/core/util/path"
 import { createEffect, createMemo, createSignal, lazy, Match, on, Show, Suspense, Switch, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import { formatKeybind, useCommand } from "@/context/command"
+import { useCommand } from "@/context/command"
 import { FileProvider } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { PromptProvider } from "@/context/prompt"
@@ -29,6 +29,7 @@ import { LiveOrbit, LivePill } from "../../../header/live-popover"
 import { PANELS_TOGGLE_KEYBIND, PanelsMenuContent, type PanelsMenuRow } from "../../../header/panels-button"
 import { TasksButton } from "../../../header/tasks-button"
 import { panels } from "../../../registry/load.glob"
+import { panelCommand, panelKeyCommand } from "../../../registry/panels"
 import { AgentComposer } from "./composer"
 import type { AgentRecord, InstalledAgentHost } from "./host"
 import { agentStatus, hasContext } from "./model"
@@ -168,14 +169,17 @@ function Stage(props: {
       title: language.t("vxs.header.panels.toggle"),
       category: language.t("vxs.frame.group.navigation"),
       keybind: PANELS_TOGGLE_KEYBIND,
+      shell: true,
       onSelect: toggleSide,
     },
     {
-      id: "agentSession.browser",
-      title: language.t("vxs.panels.browser"),
-      category: language.t("command.category.view"),
-      keybind: "mod+alt+2",
-      onSelect: () => show("browser"),
+      // The same command as in a chat, so its key and the one the person recorded are the same here.
+      id: panelCommand("preview"),
+      title: language.t("vxs.panels.toggle", { pane: language.t("vxs.panels.browser") }),
+      category: language.t("vxs.frame.group.navigation"),
+      keybind: panels.get("preview")?.shortcut,
+      shell: true,
+      onSelect: (source) => (source === "keybind" || source === "palette" ? toggle("browser") : show("browser")),
     },
     ...(props.record.parentSessionId
       ? [
@@ -407,7 +411,7 @@ function Header(props: {
         id,
         label: ctx.t(panel.label),
         glyph: panel.glyph,
-        shortcut: panel.shortcut ? formatKeybind(panel.shortcut, language.t) : undefined,
+        shortcut: command.keybind(panelKeyCommand(id)),
         checked,
       },
     ]
@@ -420,7 +424,7 @@ function Header(props: {
     {
       type: "toggle",
       label: ctx.t(pane() ? "vxs.header.panels.hide" : "vxs.header.panels.show"),
-      shortcut: formatKeybind(PANELS_TOGGLE_KEYBIND, language.t),
+      shortcut: command.keybind("panels.toggle"),
     },
   ]
   const pick = (id: string) => {

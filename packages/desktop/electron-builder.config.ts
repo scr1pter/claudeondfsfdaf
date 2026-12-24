@@ -88,7 +88,9 @@ const getBase = (appId: string, executableName: string): Configuration => ({
   // https://developer.gnome.org/documentation/guidelines/maintainer/integrating.html
   // https://www.electron.build/docs/linux/
   extraMetadata: {
-    name: "vector-desktop",
+    // Names the Windows install folder, the updater's cache and the .deb package, so each channel needs its own:
+    // with one name, a beta installs over the published app, and removing it removes both.
+    name: executableName,
     desktopName: `${appId}.desktop`,
   },
   files: ["out/**/*", "resources/**/*"],

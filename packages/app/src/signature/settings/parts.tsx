@@ -39,6 +39,7 @@ import {
 } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
+import { SettingsServerNote } from "./server-note"
 
 type IconName = ComponentProps<typeof VxsIcon>["name"]
 
@@ -57,6 +58,7 @@ export function SettingsPage(
         <Show when={props.eyebrow}>{(eyebrow) => <div data-part="eyebrow">{eyebrow()}</div>}</Show>
         <h1 data-part="title">{props.title}</h1>
         <Show when={props.subtitle}>{(subtitle) => <p data-part="subtitle">{subtitle()}</p>}</Show>
+        <SettingsServerNote />
         <div data-part="sections">{props.children}</div>
       </div>
     </div>
@@ -148,7 +150,9 @@ function useRow(props: RowContent) {
   }
   const control = createMemo(() => {
     const content = props.children
-    return typeof content === "function" ? content(label) : content
+    // Read in a part of its own, not here: a menu's own markup is a function too, and it changes as the menu opens. Read
+    // here, that change would build the control again, and the open menu would go with the old one.
+    return typeof content === "function" ? <>{content(label)}</> : content
   })
   const text = () => (
     <div data-part="text">

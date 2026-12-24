@@ -399,6 +399,8 @@ const GLOW_STYLE = [
   `[data-reduce-motion] .breathe { animation: none; opacity: 0.9; }`,
   `[data-variant="dim"] .glow { opacity: 0.38; }`,
   `[data-variant="dim"] .breathe { animation: none; opacity: 1; }`,
+  // A Windows contrast theme drops every shadow, and the glow is one: nothing would show that Hands is at work.
+  `@media (forced-colors: active) { .layer { forced-color-adjust: none; } }`,
   ``,
 ].join("\n")
 
@@ -520,6 +522,8 @@ const SIGNATURE_BANNER_STYLE = [
   `@media (prefers-reduced-motion: reduce) { .dot { animation: none; } button[data-arming]::after { display: none; } }`,
   `[data-reduce-motion] .dot { animation: none; }`,
   `[data-reduce-motion] button[data-arming]::after { display: none; }`,
+  // A contrast theme paints every background alike. An outline takes no room, so the widths stay as measured.
+  `@media (forced-colors: active) { .dot { forced-color-adjust: none; } button:is([data-tone="primary"], [data-tone="stop"]) { outline: 1px solid ButtonBorder; outline-offset: -1px; } }`,
 ].join("\n")
 
 // The board's ring grows from 8 to 32 px as it fades. Only opacity may animate in an overlay, so three still rings run

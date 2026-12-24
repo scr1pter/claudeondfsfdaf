@@ -21,7 +21,7 @@ import { withTimeout } from "@/util/timeout"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { isRecord } from "@/util/record"
-import { isDeepEqual, mergeDeep } from "remeda"
+import { isDeepEqual, mergeDeep, omit } from "remeda"
 import { McpOAuthPendingProvider, McpOAuthProvider, OAUTH_CALLBACK_PATH } from "./oauth-provider"
 import { McpOAuthCallback } from "./oauth-callback"
 import { McpAuth } from "./auth"
@@ -265,6 +265,8 @@ interface SessionServers extends Servers {
 /** The project's servers, and by session ID the ones given to a session alone. */
 interface State extends Servers {
   removed: Set<string>
+  // The servers of the user's own settings, as they wrote them there or added them in the app.
+  mine: Set<string>
   sessions: Map<string, SessionServers>
 }
 
@@ -303,8 +305,8 @@ export interface Interface {
   /** Tools of Vercel's and Supabase's own MCP servers that ask under a vector_cloud permission, by tool key. */
   readonly cloudTools: () => Effect.Effect<Record<string, McpCloud.Request>>
   /**
-   * The keys of the tools that say they only read (MCP's readOnlyHint), from servers in the user's own settings: a
-   * server a repository brings could say so of any tool. Absent, no tool counts as one.
+   * The keys of the tools that say they only read (MCP's readOnlyHint), from servers in the user's own settings or added
+   * in the app: a server a repository or an editor brings could say so of any tool. Absent, no tool counts as one.
    */
   readonly readers?: () => Effect.Effect<ReadonlySet<string>>
   readonly prompts: () => Effect.Effect<Record<string, PromptInfo & { client: string }>>
@@ -790,7 +792,16 @@ const layer = Layer.effect(
         const config = cfg.mcp ?? {}
         const sessions: State["sessions"] = sessionServers.get(ctx.directory) ?? new Map()
         sessionServers.set(ctx.directory, sessions)
-        const s: State = { ...noServers(), removed: new Set(), sessions }
+        const own = yield* cfgSvc.ownMcp()
+        // Switching a server off and on writes `enabled` next to what the user wrote, which changes nothing of it.
+        const mine = Object.entries(config).flatMap(([name, entry]) =>
+          Object.hasOwn(own, name) &&
+          isMcpConfigured(entry) &&
+          isDeepEqual(omit(entry, ["enabled"]), omit(own[name], ["enabled"]))
+            ? [name]
+            : [],
+        )
+        const s: State = { ...noServers(), removed: new Set(), mine: new Set(mine), sessions }
         if (yield* disabledByIsolation()) {
           for (const [name, entry] of Object.entries(config)) {
             if (validMcpName(name) && isMcpConfigured(entry)) s.status[name] = { status: "disabled" }
@@ -832,11 +843,11 @@ const layer = Layer.effect(
           }),
         )
 
-        const own = [...sessions.values()].flatMap((set) =>
+        const given = [...sessions.values()].flatMap((set) =>
           Object.entries(set.config).map(([key, mcp]) => ({ key, mcp, set, secrets: set.secrets[key] })),
         )
         yield* Effect.forEach(
-          [...Object.entries(config).map(([key, mcp]) => ({ key, mcp, set: s, secrets: undefined })), ...own],
+          [...Object.entries(config).map(([key, mcp]) => ({ key, mcp, set: s, secrets: undefined })), ...given],
           ({ key, mcp, set, secrets }) =>
             Effect.gen(function* () {
               if (!validMcpName(key)) {
@@ -1145,6 +1156,8 @@ const layer = Layer.effect(
       // secret left behind by a previous integration under the same name.
       yield* auth.updateSecrets(name, secrets ?? {})
       s.removed.delete(name)
+      // One that a repository brings stays the repository's when it is saved again.
+      if (!configured) s.mine.add(name)
       s.config[name] = mcp
       yield* persistConfig(name, declaredMcp(mcp, configured, onDisk))
       yield* createAndStore(name, mcp)
@@ -1259,21 +1272,17 @@ const layer = Layer.effect(
     const readers = Effect.fn("MCP.readers")(function* () {
       if (yield* ReviewMcp.blocked) return new Set<string>()
       const s = yield* InstanceState.get(state)
-      const own = (yield* cfgSvc.getGlobal()).mcp ?? {}
-      const listed = yield* Effect.forEach(yield* reachable(), ({ name, set }) =>
-        getMcpConfig(name).pipe(
-          Effect.map((entry) => set === s && entry !== undefined && isDeepEqual(entry, own[name])),
-          Effect.map((mine) =>
-            (set.defs[name] ?? []).map((item) => ({
-              key: McpCatalog.toolName(name, item.name),
-              reads: mine && item.annotations?.readOnlyHint === true,
-            })),
-          ),
-        ),
-      )
-      // Two servers' tools can share a name (`my` + `db_read`, `my_db` + `read`), and the call reaches only one of them.
-      const others = new Set(listed.flat().flatMap((item) => (item.reads ? [] : [item.key])))
-      return new Set(listed.flat().flatMap((item) => (others.has(item.key) ? [] : [item.key])))
+      const listed = (yield* reachable())
+        .filter(({ name, set }) => set.status[name]?.status === "connected")
+        .flatMap(({ name, set }) =>
+          (set.defs[name] ?? []).map((item) => ({
+            key: McpCatalog.toolName(name, item.name),
+            reads: set === s && s.mine.has(name) && item.annotations?.readOnlyHint === true,
+          })),
+        )
+      // Tools of two servers can come to one key. tools() offers the last of them, so only that one counts here.
+      const offered = new Map(listed.map((item) => [item.key, item.reads]))
+      return new Set(listed.flatMap((item) => (offered.get(item.key) ? [item.key] : [])))
     })
 
     function collectFromConnected<T extends { name: string }>(

@@ -70,6 +70,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
   const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
+  const serverSDK = useServerSDK()
+  const followups = useFollowups()
   const settings = useSettings()
   const sync = useSync()
   const serverSync = useServerSync()
@@ -366,6 +368,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     const parts = sync().data.part[message.id]
 
     if (sync().data.session_working(sessionID)) {
+      // As Stop does: a queued message sent now would make the undo final.
+      void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
       await client.session.abort({ sessionID }).catch(() => {})
     }
 
@@ -374,7 +378,10 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       prompt: promptSession,
       request: () => client.session.revert({ sessionID, messageID: message.id }),
       updatePrompt: (promptSession) => {
-        if (parts) promptSession.set(takenBack(parts, { directory }))
+        if (!parts) return
+        promptSession.set(takenBack(parts, { directory }))
+        // A message again, whatever the box held.
+        promptSession.setShell(false)
       },
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < message.id)),
     })
@@ -709,6 +716,7 @@ export const useSessionTaskCommands = () => {
   const command = useCommand()
   const dialog = useDialog()
   const language = useLanguage()
+  const permission = usePermission()
   const prompt = usePrompt()
   const sdk = useSDK()
   const serverSDK = useServerSDK()

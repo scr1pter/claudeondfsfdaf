@@ -16,6 +16,7 @@ import { createMemoryHistory, MemoryRouter, type BaseRouterProps } from "@solidj
 import { createSignal, Show } from "solid-js"
 import { render } from "solid-js/web"
 import { AppBaseProviders, AppInterface } from "../../src/app"
+import { useCommand } from "../../src/context/command"
 import type { LaunchWindow } from "../../src/features/launch/launch-host"
 import { scrubDiagnosticEvent } from "../../src/features/privacy/telemetry"
 import { PlatformProvider, type Platform } from "../../src/context/platform"
@@ -24,7 +25,7 @@ import type { UpdaterState } from "../../src/updater"
 
 declare global {
   interface Window {
-    __startup?: { calls: string[]; release: () => void }
+    __startup?: { calls: string[]; release: () => void; menu?: (id: string) => void }
   }
 }
 
@@ -148,6 +149,13 @@ const router = (props: BaseRouterProps) => {
   return <MemoryRouter {...props} history={history} />
 }
 
+/** The desktop's own menu, as the renderer hands its commands to the app. */
+function Menu() {
+  const command = useCommand()
+  window.__startup!.menu = (id) => command.menu(id)
+  return null
+}
+
 render(
   () => (
     <PlatformProvider value={platform}>
@@ -161,6 +169,7 @@ render(
             disableHealthCheck={on("crash")}
           >
             <Broken />
+            <Menu />
           </AppInterface>
         </Show>
       </AppBaseProviders>

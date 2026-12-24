@@ -341,6 +341,35 @@ test("ready: approved in another window, the composer leaves Plan mode", async (
   await expect(mode(page)).not.toHaveAccessibleName("Mode: Plan")
 })
 
+test("stopped: once the approval is undone the plan waits again, and so does Plan mode", async ({ page }) => {
+  const events: unknown[] = []
+  const session = { directory: "", info: {} as Record<string, unknown> }
+  const sent = await open(page, {
+    state: "stopped",
+    tune: (mock) => {
+      session.directory = mock.directory
+      session.info = mock.sessions.find((item) => item.id === WARN_ID)!
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  await expect(mode(page)).toHaveAccessibleName("Mode: Manual")
+  events.push({
+    directory: session.directory,
+    payload: {
+      type: "session.updated",
+      properties: { sessionID: WARN_ID, info: { ...session.info, revert: { messageID: "msg_1002_user" } } },
+    },
+  })
+  await expect(readyDock(page)).toBeVisible()
+  await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+  await page.locator('[data-component="prompt-input"]').fill("Keep the old table")
+  await page.locator('[data-component="prompt-input"]').press("Enter")
+  const message = await only(sent)
+  expect(message.agent).toBe("plan")
+  expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "request" })
+})
+
 test("ready: an approval that fails in the dock keeps the focus, the comment and Plan mode", async ({ page }) => {
   await open(page, { intercept: (page) => page.route(/\/prompt_async(\?|$)/, (route) => route.abort()) })
   const approve = readyDock(page).getByRole("button", { name: "Approve and run", exact: true })
@@ -407,6 +436,42 @@ for (const where of ["dock", "pane"] as const)
       await expect(chips(page)).toHaveCount(answer === "sent" ? 0 : 1)
     })
 
+test("ready: an approval whose mode is set only after another session was opened is not sent as that one", async ({
+  page,
+}) => {
+  const gate = Promise.withResolvers<void>()
+  const told: string[] = []
+  const sent = await open(page, {
+    tune: (mock) => {
+      mock.capabilities = { permissionMode: true }
+      // A conversation that has a mode is asked to change it before anything is sent.
+      for (const session of mock.sessions.filter((item) => item.id === WARN_ID))
+        session.metadata = { ...Object(session.metadata), "vector.mode": { mode: "manual", by: "" } }
+    },
+    intercept: (page) =>
+      page.route(new RegExp(`/session/${WARN_ID}/mode(?:\\?|$)`), async (route) => {
+        told.push(route.request().postDataJSON().mode)
+        await gate.promise
+        return route.fallback()
+      }),
+  })
+  await openPane(page)
+  await footer(page).getByRole("button", { name: "Run in Manual", exact: true }).click()
+  await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+  await footer(page).getByRole("button", { name: "Approve and run", exact: true }).click()
+  await expect.poll(() => told).toEqual(["full"])
+  await page.getByText("Release 1.99.114 checklist", { exact: true }).first().click()
+  await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+  gate.resolve()
+  // The person is told, and the session it was pressed in is back in Manual, its plan still waiting.
+  await expect(page.getByText("Couldn’t send. Try again.", { exact: true })).toBeVisible()
+  await expect.poll(() => told).toEqual(["full", "manual"])
+  await page.waitForTimeout(500)
+  expect(sent).toEqual([])
+  await page.goBack()
+  await expect(readyDock(page)).toBeVisible()
+})
+
 test("drafting: Discard while Vector asks a question stops the run too, in its own session", async ({ page }) => {
   const calls: string[] = []
   page.on("request", (request) => {
@@ -434,7 +499,7 @@ test("drafting: Discard while Vector asks a question stops the run too, in its o
         return route.fallback()
       }),
   })
-  await expect(page.getByText("Which cards?")).toBeVisible()
+  await expect(page.getByText("Which cards?", { exact: true })).toBeVisible()
   await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
   await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
   await expect.poll(() => calls).toEqual([`${WARN_ID}/abort`])
@@ -730,6 +795,8 @@ test("beside the open pane in a small window, Approve and run stays inside the n
   const button = (await approve.boundingBox())!
   expect(button.x).toBeGreaterThanOrEqual(column.x)
   expect(button.x + button.width).toBeLessThanOrEqual(column.x + column.width)
+  // The panel gives way before the chat gets too narrow to read.
+  expect(column.width).toBeGreaterThanOrEqual(290)
   // Beside another pane the way to the plan stays too.
   await page.locator('[data-vxs-tool="changes"]').click()
   await expect(pane(page)).toHaveCount(0)
@@ -773,4 +840,10 @@ test("nothing can move the session page behind its closed terminal", async ({ pa
   const before = await header.boundingBox()
   await terminal.evaluate((node) => node.querySelector('[data-vxs-part="terminal"]')?.scrollIntoView({ block: "end" }))
   expect(await header.boundingBox()).toEqual(before)
+})
+
+test("the chat has one scrollbar, which takes no room, so its text does not move when it comes", async ({ page }) => {
+  await open(page)
+  const list = page.locator("[data-vector-session-conversation] .scroll-view__viewport").first()
+  await expect(list).toHaveCSS("scrollbar-width", "none")
 })

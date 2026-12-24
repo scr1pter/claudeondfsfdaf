@@ -13,6 +13,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import { decode64 } from "@/utils/base64"
 import { EventSessionError } from "@vectordevai/sdk/v2"
 import { Persist, persisted } from "@/utils/persist"
+import { isPluginFailure } from "@/signature/screens/session-dialogs/plugin-failures"
 import { playSoundById } from "@/utils/sound"
 import { useGlobal } from "./global"
 import { ServerConnection, useServer } from "./server"
@@ -447,7 +448,11 @@ function createServerNotificationState(input: {
       ) {
         const codium = ModelPlanStatus.failureAction(error)
         showToast({
-          title: language.t("notification.session.error.title"),
+          title: language.t(
+            settings.shell.signature() && !sessionID && isPluginFailure(description)
+              ? "vxs.dialogs.status.pluginFailed"
+              : "notification.session.error.title",
+          ),
           description: codium ? codiumErrorText(description, platform) : description,
           variant: "error",
           duration: ERROR_TOAST_MS,

@@ -1,7 +1,7 @@
 import { For, Show, splitProps, type ComponentProps, type JSX } from "solid-js"
 import { icons, isIconName, type IconEl, type IconName } from "./icons"
 
-export type VxsIconProps = Omit<ComponentProps<"svg">, "name" | "viewBox" | "width" | "height"> & {
+export type VxsIconProps = Omit<ComponentProps<"svg">, "name" | "viewBox" | "width" | "height" | "stroke"> & {
   name: IconName
   /** Pixel size; defaults to the size listed for the icon in BLEND 2.4. */
   size?: number

@@ -125,6 +125,7 @@ export function LineCommentEditorV2(props: LineCommentEditorV2Props) {
             onInput={(e) => local.onInput(e.currentTarget.value)}
             onKeyDown={(e) => {
               e.stopPropagation()
+              if (e.isComposing || e.keyCode === 229) return
               if (e.key === "Escape") {
                 e.preventDefault()
                 e.currentTarget.blur()

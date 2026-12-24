@@ -2,9 +2,10 @@
 # terminal can say which one failed. PowerShell reads it after the user's own profile. Nothing the user owns is changed.
 # The marks go to the terminal alone, and Vector takes them out of what it shows.
 
-if (-not $env:VECTOR_SHELL_NONCE) { return }
-$global:__VectorShell = @{ Nonce = $env:VECTOR_SHELL_NONCE; Running = $false; Error = $null }
-Remove-Item Env:VECTOR_SHELL_NONCE
+param([string] $Nonce)
+
+if (-not $Nonce) { return }
+$global:__VectorShell = @{ Nonce = $Nonce; Running = $false; Error = $null }
 
 # Without the line editor nothing says when a command starts, and a restricted session cannot write a mark.
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { return }

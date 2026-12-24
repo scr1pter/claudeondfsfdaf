@@ -30,13 +30,13 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
 - **The box says Manual only where the engine asks.** While the engine has yet to take the choice, and while something
   works in a conversation that has no mode (an automation, a phone), it says Full access.
 
-| File                                                            | What it holds                                                                     |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `packages/schema/src/permission-mode.ts`                        | The mark, and how a mode is found from a conversation and those above it          |
-| `packages/core/src/session/mode.ts`                             | Reading it from the database, and keeping other writers off it                    |
-| `packages/engine/src/session/manual.ts`                         | The rule, and setting the mode                                                    |
-| `packages/engine/src/session/tools.ts`, `prompt.ts`             | One call each, where a tool's question and a slash command's shell line are asked |
-| `packages/app/src/context/permission-mode.ts`, `permission.tsx` | The window's key, and telling the engine                                          |
+| File | What it holds |
+| --- | --- |
+| `packages/schema/src/permission-mode.ts` | The mark, and how a mode is found from a conversation and those above it |
+| `packages/core/src/session/mode.ts` | Reading it from the database, and keeping other writers off it |
+| `packages/engine/src/session/manual.ts` | The rule, and setting the mode |
+| `packages/engine/src/session/tools.ts`, `prompt.ts` | One call each, where a tool's question and a slash command's shell line are asked |
+| `packages/app/src/context/permission-mode.ts`, `permission.tsx` | The window's key, and telling the engine |
 
 ## Decisions
 
@@ -46,7 +46,7 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
    An allow from Vector's defaults, a repository or the session becomes a question; a deny or an ask stays. Agent files in
    the global folder and `VECTOR_PERMISSION` do not count as their own words.
 3. **Tools from plugins and MCP servers ask too**, because Vector cannot see what they do. Only a tool that a server in the
-   person's own settings marks as read-only does not.
+   person's own settings, or one they added in Connections, marks as read-only does not.
 4. **If the person's own settings allow every edit and command,** the box shows Full access and Manual cannot be chosen;
    its row says why.
 5. **An engine that does not know the mode** (an older server, or one where this person is a guest): the message is sent,
@@ -58,7 +58,7 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
    shows its questions yet. Swarms and automations have no mode, so nothing changes for them. One case does change: an
    automation, or a teammate's message to a parallel agent, that goes on in a conversation a person has used in Manual.
    Its edits and commands are refused there until the person chooses Full access; it does not hang. `vector run
---continue` into such a conversation declines what Manual asks unless it has `--auto`, as it does with any question.
+   --continue` into such a conversation declines what Manual asks unless it has `--auto`, as it does with any question.
 8. **The edit question shows the diff,** and a shell command that writes a file shows the command. Before, the question
    named only the file.
 9. **"Always allow" covers what the person saw, and no more.** In Manual a line that may run something the scan does not
@@ -75,6 +75,9 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     that does not reach the engine is given again three times; then the question is shown.
 14. **Today's design takes the message box away while a question waits,** as before. There the mode is changed with the
     command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
+15. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
+    a single key. A line at a shell's prompt still asks when it is submitted, and ctrl-c, which only stops a program, does
+    not ask. On Windows Vector cannot tell who reads the keys, so there everything the agent types without Enter asks.
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, agents of other makers started from Host locally, and the language server a repository's

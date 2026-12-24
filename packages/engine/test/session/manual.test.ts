@@ -19,7 +19,20 @@ import { Session } from "@/session/session"
 import { SessionStatus } from "@/session/status"
 import { TestInstance, trustWorkspace } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
-import { asked, layer, mcpReaders, mcpRuns, model, patchModel, planned, project, say, tools, tree } from "../lib/plan"
+import {
+  approve,
+  asked,
+  layer,
+  mcpReaders,
+  mcpRuns,
+  model,
+  patchModel,
+  planned,
+  project,
+  say,
+  tools,
+  tree,
+} from "../lib/plan"
 
 const it = testEffect(layer)
 
@@ -658,6 +671,55 @@ describe("helpers and plans", () => {
       { git: true },
       60_000,
     )
+
+  it.instance(
+    "a helper that read for the plan asks before its commands once the plan runs, and still only reads",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const sessions = yield* Session.Service
+        const chat = yield* conversation("manual")
+        const launch = { description: "Look", prompt: "look", subagent_type: "explore", background: false }
+        yield* llm.tool("task", launch)
+        yield* llm.tool("bash", bash("git status"))
+        yield* llm.text("report")
+        const plan = yield* asked(planned(chat.id), reject)
+        expect(asks(plan.questions)).toEqual([])
+        const child = (yield* sessions.children(chat.id))[0]
+        yield* llm.reset
+        yield* llm.tool("task", { ...launch, task_id: child.id })
+        yield* llm.tool("bash", bash("git status"))
+        yield* llm.tool("bash", bash("touch f"))
+        yield* llm.text("report")
+        yield* llm.text("done")
+        const built = yield* asked(approve(chat.id, plan.value.version), once)
+        expect(asks(built.questions)).toEqual([["bash", "git status"]])
+        expect(yield* exists(directory, "f")).toBe(false)
+      }),
+    { git: true },
+    60_000,
+  )
+
+  it.instance(
+    "a plan approved to run in Manual does not start while the conversation has Full access",
+    () =>
+      Effect.gen(function* () {
+        const { directory, llm } = yield* project()
+        const chat = yield* conversation("full")
+        const plan = yield* planned(chat.id)
+        yield* llm.reset
+        yield* llm.tool("write", { filePath: path.join(directory, "f"), content: "x" })
+        yield* llm.text("done")
+        const refused = yield* approve(chat.id, plan.version).pipe(Effect.flip)
+        expect(JSON.stringify(refused)).toContain("the conversation is in Full access")
+        expect(yield* exists(directory, "f")).toBe(false)
+        yield* set(chat.id, "manual")
+        const built = yield* asked(approve(chat.id, plan.version), once)
+        expect(asks(built.questions)).toEqual([["edit", "f"]])
+      }),
+    { git: true },
+    60_000,
+  )
 })
 
 describe("the mode of a conversation", () => {

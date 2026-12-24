@@ -437,7 +437,7 @@ for (const way of ["mouse", "keyboard"] as const) {
     await open(page, { status: "busy", run: "screen" })
     await expect(run(page)).toBeVisible()
     await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
-    const toast = page.locator('[data-component="toast-v2"]')
+    const toast = page.locator('[data-vxs="toast"]')
     await expect(toast).toContainText("Vector Hands stopped")
     await expect(toast).toContainText("Another app may be using the Stop shortcut. Choose another.")
     // Longer than any toast that goes by itself.
@@ -455,7 +455,10 @@ const fromNotice = async (page: Page, on: boolean) => {
   await open(page, { status: "busy", run: "screen" }, { on })
   await expect(run(page)).toBeVisible()
   await pushState(page, { ...computerState("stopped"), problem: "stop_shortcut" })
-  await page.locator('[data-component="toast-v2"]').getByRole("button", { name: "Change shortcut" }).click()
+  await page
+    .locator('[data-vxs="toast"], [data-component="toast-v2"]')
+    .getByRole("button", { name: "Change shortcut" })
+    .click()
 }
 
 test("every page of the new Settings opens after Change shortcut on the notice", async ({ page }) => {

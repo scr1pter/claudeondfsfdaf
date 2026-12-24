@@ -2721,6 +2721,7 @@ describe("tool.shell abort", () => {
           })
           expect(result.output).toContain("shell tool terminated command after exceeding timeout")
           expect(result.output).toContain("retry with a larger timeout value in milliseconds")
+          expect(result.metadata).toMatchObject({ exit: null, timedOut: true })
         }),
       ),
     15_000,

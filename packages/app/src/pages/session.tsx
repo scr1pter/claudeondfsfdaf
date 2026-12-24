@@ -70,7 +70,15 @@ import { useSync } from "@/context/sync"
 import { useTabs } from "@/context/tabs"
 import { TerminalProvider, useTerminal } from "@/context/terminal"
 import { PromptInput } from "@/components/prompt-input"
-import { type FollowupDraft, queueEnabled, showComputerRefusal } from "@/components/prompt-input/submit"
+import {
+  type FollowupDraft,
+  isCommand,
+  queueEnabled,
+  restorePastes,
+  showComputerRefusal,
+  terminalBox,
+} from "@/components/prompt-input/submit"
+import { cameInFront, inFront, promptWords } from "@/components/prompt-input/submission-state"
 import { ComputerSendGate } from "@/features/computer/send-gate"
 import { openComputerSetup } from "@/features/computer/open-setup"
 import { useGlobal } from "@/context/global"
@@ -132,6 +140,10 @@ type ChangeMode = "git" | "branch" | "turn"
 type VcsMode = "git" | "branch"
 
 const MIN_REVIEW_PANEL_WIDTH = 240
+// What a panel that opens at its board's width leaves the chat, while a panel this wide still fits beside it. A person
+// can drag the chat narrower.
+const MIN_OPENING_CHAT_WIDTH = 360
+const MIN_OPENING_PANEL_WIDTH = 440
 
 const sessionViewState = () => ({
   messageId: undefined as string | undefined,
@@ -145,7 +157,13 @@ function isCurrentSessionNotFoundError(error: unknown, sessionID: string | undef
 }
 
 async function runPromptRollbackMutation<T, R>(input: {
-  capturePrompt: () => { current: () => T[]; set: (value: T[]) => void; reset: () => void }
+  capturePrompt: () => {
+    current: () => T[]
+    set: (value: T[]) => void
+    reset: () => void
+    terminal: () => boolean
+    setShell: (shell: boolean) => void
+  }
   optimistic: (prompt: { set: (value: T[]) => void; reset: () => void }) => void
   request: () => Promise<R>
   complete: (result: R) => void
@@ -154,7 +172,12 @@ async function runPromptRollbackMutation<T, R>(input: {
 }) {
   const prompt = input.capturePrompt()
   const previous = prompt.current().slice()
-  batch(() => input.optimistic(prompt))
+  const terminal = prompt.terminal()
+  batch(() => {
+    input.optimistic(prompt)
+    // What comes back into the box is a message, also where a terminal command stood.
+    prompt.setShell(false)
+  })
   await input
     .request()
     .then(input.complete)
@@ -162,6 +185,7 @@ async function runPromptRollbackMutation<T, R>(input: {
       batch(() => {
         input.rollback()
         prompt.set(previous)
+        prompt.setShell(terminal)
       })
       input.fail(error)
     })
@@ -624,7 +648,7 @@ export default function Page() {
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
     // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
     if (desktopReviewOpen() && openingWidth() !== undefined)
-      return `max(280px, calc(100% - ${openingWidth()}px${less}))`
+      return `max(280px, min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less})), calc(100% - ${openingWidth()}px${less}))`
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.
@@ -1296,7 +1320,7 @@ export default function Page() {
     }
 
     if (event.key.length === 1 && event.key !== "Unidentified" && !(event.ctrlKey || event.metaKey)) {
-      if (composer.blocked() || isChildSession()) return
+      if ((composer.blocked() && !signature()) || isChildSession()) return
       inputRef?.focus()
     }
   }
@@ -1328,6 +1352,8 @@ export default function Page() {
     reviewScroll: undefined as HTMLDivElement | undefined,
     pendingDiff: undefined as string | undefined,
     activeDiff: undefined as string | undefined,
+    // The chat's Edited files card, waiting for the changes to be read: the file it named, if any.
+    asked: undefined as { file?: string; tried?: boolean } | undefined,
   })
 
   createEffect(
@@ -1338,6 +1364,7 @@ export default function Page() {
           reviewScroll: undefined,
           pendingDiff: undefined,
           activeDiff: undefined,
+          asked: undefined,
         })
       },
       { defer: true },
@@ -1656,22 +1683,35 @@ export default function Page() {
     return true
   }
 
-  /** Review and "Open diff" on a turn's Edited card: the list of changes, or the file whose button was pressed. */
+  const focusReviewDiff = (path: string) => {
+    openReviewPanel()
+    view().review.openPath(path)
+    setTree({ activeDiff: path, pendingDiff: path })
+  }
+
+  // "Review" and "Open diff" on the chat's Edited files card. Changes comes up whichever pane is on show; a file opens
+  // in the reader, with its row open in the list behind it.
   const reviewFromChat = (path?: string) => {
     if (!signature()) return openReviewPanel()
     if (surface() === "chat") return askCopies(sessionKey(), { do: "pane", pane: "review", file: path })
+    if (!isDesktop()) return path ? focusReviewDiff(path) : openReviewPanel()
+    const shown = desktopReviewOpen()
     openReviewPanel()
     tabs().setActive("review")
     if (path) {
-      if (store.changes === "turn" || reviewDiffs().some((diff) => diff.file === path)) return focusReviewDiff(path)
-      // Edited a moment ago: the list is read again before it is asked for the file.
-      const key = sessionKey()
-      return void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
-        if (sessionKey() === key && tabs().active() === "review") focusReviewDiff(path)
-      })
+      reviewV2State.setExpanded(path, true)
+      focusReviewDiff(path)
     }
-    setTree({ activeDiff: undefined, pendingDiff: undefined })
+    if (!path) setTree({ activeDiff: undefined, pendingDiff: undefined })
+    if (!path && !shown) return
+    if (!path || !vcsMode() || reviewDiffs().some((diff) => diff.file === path)) return setTree("asked", { file: path })
+    // Edited a moment ago: the list is read again before it is asked for the file.
+    const key = sessionKey()
+    void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
+      if (sessionKey() === key && tabs().active() === "review") setTree("asked", { file: path })
+    })
   }
+
   // The chat card has no side panel: the window it floats in opens the file.
   createEffect(() => {
     const key = sessionKey()
@@ -1683,11 +1723,44 @@ export default function Page() {
     )
   })
 
-  const focusReviewDiff = (path: string) => {
-    openReviewPanel()
-    view().review.openPath(path)
-    setTree({ activeDiff: path, pendingDiff: path })
-  }
+  createEffect(() => {
+    const asked = tree.asked
+    if (!asked) return
+    // The pane was closed or left before its changes were read.
+    if (!desktopReviewOpen() || activeTab() !== "review") return setTree("asked", undefined)
+    // A list read before is out of date until it has been read again.
+    if (!reviewReady() || (vcsMode() && vcsQuery.isFetching)) return
+    const file = asked.file
+    const listed = (diffs: { file?: string }[]) => diffs.some((diff) => diff.file === file)
+    if (file && !listed(reviewDiffs())) {
+      // An earlier turn's file is not in the last turn's changes, but may still be uncommitted.
+      if (!vcsMode() && !asked.tried && changesOptions().includes("git")) {
+        setTree("asked", { file, tried: true })
+        return setStore("changes", "git")
+      }
+      // A file that is committed by now is still in the last turn's changes.
+      if (asked.tried || listed(turnDiffs())) setStore("changes", "turn")
+    }
+    setTree("asked", undefined)
+    // Again: the panel lets go of a file that its list did not hold.
+    if (file && listed(reviewDiffs())) focusReviewDiff(file)
+    requestAnimationFrame(() => {
+      const panel = document.getElementById("review-panel")
+      if (file) panel?.querySelector('[data-slot="session-review-v2-diff-scroll"]')?.scrollTo({ top: 0 })
+      // Not from someone who went on, to the message box for one.
+      const active = document.activeElement
+      if (active && active !== document.body && !active.closest('#review-panel, [data-component="vxs-edited-card"]'))
+        return
+      const target = [
+        '[data-slot="session-review-v2-back"]',
+        '[data-slot="session-review-v2-file-row"][data-opened]',
+        '[data-slot="session-review-v2-file-row"]',
+        '[data-vxs-part="panel-tabs"] [role="tab"][aria-selected="true"]',
+      ].flatMap((selector) => panel?.querySelector<HTMLElement>(selector) ?? [])[0]
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: "nearest" })
+    })
+  })
 
   createEffect(() => {
     const pending = tree.pendingDiff
@@ -2068,13 +2141,24 @@ export default function Page() {
     const server = followupServer()
     // Refused from this window's copy first, so the composer keeps a message the queue cannot take.
     if (followups.refusal(server, draft)) return false
+    // The message's own session: a reply to a plan can be queued after another one was opened.
+    const box = prompt.capture({ dir: base64Encode(sdk().directory), id: draft.sessionID })
     void followups.enqueue(server, draft).then((refused) => {
-      if (!refused || params.id !== draft.sessionID || prompt.dirty()) return
-      // Another window filled the queue first, or the storage refused: the message goes back into the composer.
-      prompt.set(
-        draft.prompt,
-        draft.prompt.reduce((length, part) => length + ("content" in part ? part.content.length : 0), 0),
-      )
+      // A terminal command stays in the history: here it would come back as a message to the model.
+      if (!refused || draft.shell) return
+      // Another window filled the queue first, or the storage refused: the message goes back into its own session's box,
+      // whichever is open now, in front of anything written there since.
+      const text = promptWords(draft.prompt)
+      const used = box.dirty()
+      // A terminal's box would run it as a command; it stays in the history.
+      if (terminalBox(box)) return
+      // A slash command shares the box with nothing: joined, it would no longer be one.
+      if (used && [text, promptWords(box.current())].some((words) => isCommand(words, sync().data.command))) return
+      const next = used ? inFront(draft.prompt, box.current()) : draft.prompt
+      if (used) cameInFront(box, box.current(), next)
+      box.set(next, promptWords(next).length)
+      restorePastes(box, text)
+      draft.context.forEach(box.context.add)
     })
     if (!steer() && firstSteerNotice(ServerConnection.key(serverSDK().server)))
       showToast({
@@ -2110,12 +2194,14 @@ export default function Page() {
     void followups.remove(followupServer(), sessionID, id)
   }
 
-  const halt = (sessionID: string) =>
-    busy(sessionID)
-      ? sdk()
-          .client.session.abort({ sessionID })
-          .catch(() => {})
-      : Promise.resolve()
+  const halt = (sessionID: string) => {
+    if (!busy(sessionID)) return Promise.resolve()
+    // As Stop does: a queued message sent now would make the undo final.
+    void followups.pause(followupServer(), sessionID, "aborted")
+    return sdk()
+      .client.session.abort({ sessionID })
+      .catch(() => {})
+  }
 
   const revertMutation = useMutation(() => ({
     mutationFn: async (input: { sessionID: string; messageID: string }) => {

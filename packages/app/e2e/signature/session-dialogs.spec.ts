@@ -402,6 +402,8 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
 }) => {
   await open(page)
   await pick(page, "Rename")
+  // Until its menu has faded out, the focus passes through the button once more.
+  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
   await trigger(page).evaluate((button) =>
     button.addEventListener("focus", () => {
       const again = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
@@ -422,6 +424,8 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
 test("an Enter works at once after a dialog that Escape closed, also when Enter was used in it", async ({ page }) => {
   await open(page)
   await pick(page, "Share publicly…")
+  // Until its menu has faded out, the focus passes through the button once more.
+  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
   // What takes the focus gets an Enter in the same moment.
   await trigger(page).evaluate((button) => {
     button.setAttribute("data-next", "dropped")
@@ -699,6 +703,50 @@ test("push: both hosts are in the palette, and GitLab gets the choice made", asy
   expect((await seen(page)).pushed).toMatchObject([{ repo: { pathWithNamespace: "you/vector-hands" } }])
 })
 
+test("push: the chosen repository stays on show, above the others, while a search hides it", async ({ page }) => {
+  await open(page, { github: { state: "repos" }, gitlab: true })
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  for (const host of ["GitHub", "GitLab"]) {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await palette.getByRole("combobox").fill(`Push to ${host}…`)
+    await palette.getByRole("option", { name: `Push to ${host}…` }).click()
+    const push = dialog(page, "push")
+    const names = push.locator('[data-part="repo-name"]')
+    const chosen = push.getByRole("radio", { checked: true })
+    const search = push.getByRole("searchbox")
+    await expect(names).toHaveText(["you/vector", "you/vectordev.ai", "you/vector-hands"])
+    await names.nth(1).click()
+    await search.fill("hands")
+    await expect(names).toHaveText(["you/vectordev.ai", "you/vector-hands"])
+    await expect(chosen).toContainText("you/vectordev.ai")
+    await search.press("ArrowDown")
+    await expect(chosen).toContainText("you/vector-hands")
+    await expect(names).toHaveText(["you/vector-hands"])
+    await search.fill("")
+    await expect(names).toHaveText(["you/vector", "you/vectordev.ai", "you/vector-hands"])
+    await page.keyboard.press("Escape")
+    await expect(push).toHaveCount(0)
+  }
+})
+
+test("an arrow key that picks a word in an input method leaves the choice below the search alone", async ({ page }) => {
+  await open(page, { github: { state: "repos" } })
+  const composing = { key: "ArrowUp", isComposing: true }
+  await pick(page, "Push to GitHub…")
+  const push = dialog(page, "push")
+  await push.getByRole("radio").first().click()
+  await push.getByRole("searchbox").dispatchEvent("keydown", composing)
+  await expect(push.getByRole("radio").first()).toBeChecked()
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  await pick(page, "Fork…")
+  const fork = dialog(page, "fork")
+  await expect(fork.getByRole("radio").nth(2)).toBeChecked()
+  await fork.getByRole("searchbox").dispatchEvent("keydown", composing)
+  await expect(fork.getByRole("radio").nth(2)).toBeChecked()
+})
+
 test("push: an account without repositories makes a private one", async ({ page }) => {
   await open(page, { github: { state: "empty" } })
   await pick(page, "Push to GitHub…")
@@ -882,22 +930,48 @@ test("status: the chip says when the server does not answer, and when it does ag
   expect(await color()).toBe(ready)
 })
 
-test("status: an MCP server that failed shows on the chip", async ({ page }) => {
-  await open(page, { mcp: { docs: { status: "failed", error: "Connection refused" } } })
-  const chip = page.getByRole("button", { name: "Status: Ready. An MCP server failed. Server configurations" })
-  await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toHaveCSS("background-color", "rgb(232, 119, 125)")
+test("status: the chip says that the session waits for the person", async ({ page }) => {
+  await open(page, { permission: true })
+  const chip = page.locator('[data-vxs-part="header-status"]')
+  await expect(chip).toHaveText("Waiting for you")
+  await expect(chip.locator('[data-vxs-part="header-status-orbit"]')).toHaveCount(0)
+  await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toBeVisible()
 })
+
+for (const issue of [
+  { status: "failed", error: "Connection refused" },
+  { status: "needs_client_registration", error: "Register a client first" },
+])
+  test(`status: an MCP server that ${issue.status.replaceAll("_", " ")} shows on the chip`, async ({ page }) => {
+    await open(page, { mcp: { docs: issue } })
+    const chip = page.getByRole("button", { name: "Status: Ready. An MCP server failed. Server configurations" })
+    await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toHaveCSS(
+      "background-color",
+      "rgb(232, 119, 125)",
+    )
+  })
 
 test("status: a plugin that did not start says so, in a toast and in its tab", async ({ page }) => {
   const message = "Failed to load plugin vector-notify@1.2.0: no default export"
   await open(page, { plugins: ["vector-notify@1.2.0", "vector-format"], pluginError: message })
-  await expect(page.getByText("A plugin did not start")).toBeVisible()
+  // Said once, by the app's notifications.
+  await expect(page.getByText(message)).toHaveCount(1)
   await expect(page.getByText(message)).toBeVisible()
   await page.locator('[data-vxs-part="header-status"]').click()
   const popover = page.locator("[data-vxs-status-popover]")
   await popover.getByRole("tab", { name: "Plugins" }).click()
   await expect(popover.locator('[data-part="row"]').first()).toContainText("Failed")
   await expect(popover.locator('[data-part="row"]').last()).not.toContainText("Failed")
+})
+
+test("status: a plugin that did not start in a repository not on screen says so too", async ({ page }) => {
+  const message = "Failed to load plugin vector-notify@1.2.0: no default export"
+  const live: { fail?: (directory: string, message: string) => void } = {}
+  await open(page, { live })
+  live.fail?.("/Users/you/vector-codium", message)
+  live.fail?.("/Users/you/vector-hands", message)
+  await expect(page.getByText("A plugin did not start")).toBeVisible()
+  await expect(page.getByText(message)).toBeVisible()
 })
 
 test("find: matches light up in the chat alone, step with Enter and go when it closes", async ({ page }) => {
@@ -921,6 +995,19 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
         (range) => !(range as Range).startContainer.parentElement?.closest("[data-vector-session-conversation]"),
       ).length,
     }))
+  // The colours are there only while the bar is, and the text inherits them from the transcript: as rules of every
+  // element they make each scroll step more work.
+  const colour = () =>
+    page
+      .locator("[data-message-id]")
+      .first()
+      .evaluate((element) =>
+        ["vxs-find", "vxs-find-current"].map(
+          (name) => getComputedStyle(element, `::highlight(${name})`).backgroundColor,
+        ),
+      )
+  await expect(page.locator("html")).toHaveAttribute("data-vxs-finding", "")
+  expect(await colour()).toEqual(["rgba(214, 169, 92, 0.22)", "rgba(214, 169, 92, 0.45)"])
   const first = await lit()
   // The sidebar's "Warn on review model evidence" and the header's title are no matches.
   expect(first.outside).toBe(0)
@@ -948,6 +1035,7 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
   await expect(find).toHaveCount(0)
   await expect(box).toBeFocused()
   expect((await lit()).all).toBe(0)
+  expect(await colour()).toEqual(["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"])
 })
 
 test("find: a match inside a very long message comes on screen itself", async ({ page }) => {

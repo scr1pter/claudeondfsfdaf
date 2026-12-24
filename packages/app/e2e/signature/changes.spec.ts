@@ -2,14 +2,68 @@
 // they were with the flag off.
 // Run: bunx playwright test e2e/signature/changes.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario from "../tools/signature-scenarios/changes"
+import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, input: { on: boolean; sidebar?: number; empty?: boolean }) {
+async function open(
+  page: Page,
+  input: { on: boolean; sidebar?: number; empty?: boolean; committed?: string; later?: boolean; two?: boolean },
+) {
   const setup = scenario({ empty: input.empty })
+  const diff = setup.mock.vcsDiff
+  if (input.committed && Array.isArray(diff))
+    setup.mock.vcsDiff = diff.filter((item) => (item as { file: string }).file !== input.committed)
+  if (input.two) {
+    // The turn changed a second file: one file alone has a row and no Review.
+    const read = setup.mock.pageMessages
+    setup.mock.pageMessages = (id, limit, before) => {
+      const page = read(id, limit, before) as { items: { info: { summary?: { diffs: { file: string }[] } } }[] }
+      const items = page.items.map((item) =>
+        item.info.summary?.diffs.length
+          ? {
+              ...item,
+              info: {
+                ...item.info,
+                summary: {
+                  diffs: item.info.summary.diffs.flatMap((diff) => [
+                    diff,
+                    { ...diff, file: diff.file.replace("ai-review.ts", "pull-requests.tsx") },
+                  ]),
+                },
+              },
+            }
+          : item,
+      )
+      return { ...page, items }
+    }
+  }
+  if (input.later) {
+    // One more turn after the one that edited ai-review.ts.
+    const read = setup.mock.pageMessages
+    setup.mock.pageMessages = (id, limit, before) => {
+      const page = read(id, limit, before) as {
+        items: { info: Record<string, unknown>; parts: Record<string, unknown>[] }[]
+      }
+      const [user, answer] = page.items
+      if (!user || !answer) return page
+      const copy = (item: typeof user, messageID: string, info: Record<string, unknown>) => ({
+        info: { ...item.info, id: messageID, ...info },
+        parts: [{ id: `prt_${messageID}`, sessionID: id, messageID, type: "text", text: "And a note in the readme." }],
+      })
+      const summary = { diffs: [{ file: "README.md", additions: 1, deletions: 0, status: "modified", patch: "" }] }
+      return {
+        ...page,
+        items: [
+          ...page.items,
+          copy(user, "msg_2000_user", { summary }),
+          copy(answer, "msg_2001_assistant", { parentID: "msg_2000_user" }),
+        ],
+      }
+    }
+  }
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
@@ -118,6 +172,129 @@ for (const on of [true, false]) {
     await expect(offer).toHaveCount(0)
   })
 }
+
+const reader = (page: Page) => page.locator('[data-slot="session-review-v2-preview"]')
+const back = (page: Page) => page.locator('[data-slot="session-review-v2-back"]')
+const chip = (page: Page, name: string) => page.locator('[data-vxs-part="panel-file"]', { hasText: name })
+const openDiff = (page: Page) => page.getByRole("button", { name: `Open diff for ${AI_REVIEW}`, exact: true })
+
+for (const [width, key] of [
+  ["narrow", "End"],
+  ["wide", "Home"],
+] as const) {
+  test(`flag on: with a ${width} Changes pane open, Open diff goes to its file, also when it is on show`, async ({
+    page,
+  }) => {
+    await open(page, { on: true })
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect(row(page, "ai-review.ts")).toBeVisible()
+    const edge = page.locator('[data-vxs-part="chat-resize"]')
+    await edge.focus()
+    await edge.press(key)
+    // Another file is being read.
+    await row(page, "pull-requests.tsx").click()
+    await page.locator('[data-slot="session-review-v2-snippet"]').click()
+    await expect(chip(page, "pull-requests.tsx")).toBeVisible()
+    await openDiff(page).click()
+    await expect(chip(page, "ai-review.ts")).toBeVisible()
+    await expect(back(page)).toBeFocused()
+    // The same file again, from further down (a window this low has something to scroll).
+    await page.setViewportSize({ width: 1520, height: 480 })
+    const scroll = page.locator('[data-slot="session-review-v2-diff-scroll"]')
+    await expect.poll(() => scroll.evaluate((node) => (node.scrollTo(0, 60), node.scrollTop))).toBeGreaterThan(0)
+    await openDiff(page).focus()
+    await openDiff(page).press("Enter")
+    await expect(back(page)).toBeFocused()
+    await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBe(0)
+    await back(page).click()
+    await expect(row(page, "ai-review.ts")).toHaveAttribute("aria-expanded", "true")
+    // And from the list, where its row is open already.
+    await openDiff(page).click()
+    await expect(reader(page)).toBeVisible()
+  })
+}
+
+test("flag on: Open diff opens Changes on the file from a closed panel and from another pane", async ({ page }) => {
+  await open(page, { on: true })
+  await openDiff(page).click()
+  await expect(chip(page, "ai-review.ts")).toBeVisible()
+  await expect(back(page)).toBeFocused()
+  await back(page).click()
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator('[data-vxs-panels-menu] [role="menuitemradio"]', { hasText: "Context" }).click()
+  await expect(list(page)).toBeHidden()
+  await openDiff(page).click()
+  await expect(reader(page)).toBeVisible()
+  await expect(chip(page, "ai-review.ts")).toBeVisible()
+})
+
+test("flag on: Open diff on a file that is committed shows it in the last turn's changes", async ({ page }) => {
+  await open(page, { on: true, committed: AI_REVIEW })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(row(page, "pull-requests.tsx")).toBeVisible()
+  await expect(row(page, "ai-review.ts")).toHaveCount(0)
+  await openDiff(page).click()
+  await expect(chip(page, "ai-review.ts")).toBeVisible()
+  await back(page).click()
+  await expect(page.locator('[data-slot="session-review-v2-file-row"]')).toHaveCount(1)
+})
+
+test("flag on: Review gives an open Changes pane the focus", async ({ page }) => {
+  await open(page, { on: true, two: true })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  const first = page.locator('[data-slot="session-review-v2-file-row"]').first()
+  await expect(first).toBeVisible()
+  await page.locator('[data-slot="vxs-edited-review"]').click()
+  await expect(first).toBeFocused()
+})
+
+test("flag on: Open diff on an earlier turn's file leaves the last turn's changes for it", async ({ page }) => {
+  await open(page, { on: true, later: true })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await page.locator(".session-review-v2-mode").click()
+  await page.getByRole("option", { name: "Last turn changes" }).click()
+  await expect(row(page, "README.md")).toBeVisible()
+  await expect(row(page, "ai-review.ts")).toHaveCount(0)
+  await openDiff(page).click()
+  await expect(chip(page, "ai-review.ts")).toBeVisible()
+  await expect(back(page)).toBeFocused()
+})
+
+test("flag on: Open diff leaves the focus to someone who types before the changes are read", async ({ page }) => {
+  await open(page, { on: true })
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/vcs\/diff/, async (route) => {
+    await gate.promise
+    await route.fallback()
+  })
+  await openDiff(page).click()
+  await expect(list(page)).toBeVisible()
+  const message = page.getByRole("textbox").and(page.locator('[contenteditable="true"]'))
+  await message.click()
+  await page.keyboard.type("wait")
+  gate.resolve()
+  await expect(chip(page, "ai-review.ts")).toBeVisible()
+  await expect(message).toBeFocused()
+})
+
+test("flag on: Review on the Edited card shows Changes over another pane", async ({ page }) => {
+  await open(page, { on: true })
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator('[data-vxs-panels-menu] [role="menuitemradio"]', { hasText: "Context" }).click()
+  await expect(list(page)).toBeHidden()
+  await page.locator('[data-slot="vxs-edited-review"]').click()
+  await expect(row(page, "ai-review.ts")).toBeVisible()
+})
+
+test("flag off: Review on today's card opens Changes on its list", async ({ page }) => {
+  await open(page, { on: false })
+  await page
+    .locator('[data-component="session-turn-diffs-group"]')
+    .getByRole("button", { name: "Review", exact: true })
+    .click()
+  await expect(row(page, "ai-review.ts")).toBeVisible()
+  await expect(reader(page)).toBeHidden()
+})
 
 test("flag on: Open diff on a file of the turn opens that file", async ({ page }) => {
   await open(page, { on: true })

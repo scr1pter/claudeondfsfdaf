@@ -45,6 +45,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useNavigate, useParams } from "@solidjs/router"
 import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
 import { useComputerState } from "@/features/computer/use-computer-state"
@@ -1360,7 +1361,8 @@ function WorktreeRow(props: {
             data-action="merge"
             data-armed={confirm.armed() === key("merge") ? "" : undefined}
             disabled={state.busy !== undefined}
-            onClick={merge}
+            onKeyDown={oneKey}
+            onClick={oneClick(merge)}
           >
             {state.busy === "merge"
               ? props.t("backgroundTasks.worktree.merging")
@@ -1375,7 +1377,8 @@ function WorktreeRow(props: {
             data-action="discard"
             data-armed={confirm.armed() === key("discard") ? "" : undefined}
             disabled={state.busy !== undefined}
-            onClick={discard}
+            onKeyDown={oneKey}
+            onClick={oneClick(discard)}
           >
             {state.busy === "discard"
               ? props.t("backgroundTasks.worktree.discarding")

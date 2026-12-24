@@ -6,7 +6,7 @@ import path from "path"
 import { createHash } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "url"
 import os from "os"
-import { mergeDeep, omit } from "remeda"
+import { mergeDeep, omit, pickBy } from "remeda"
 import { Global } from "@vectordevai/core/global"
 import fsNode from "fs/promises"
 import { Flag } from "@vectordevai/core/flag/flag"
@@ -529,6 +529,7 @@ type State = {
   trustedSnapshot: WorkspaceTrust.TrustedSnapshot | undefined
   ceiling: PermissionCeiling | undefined
   research: ResearchDomains
+  ownMcp: NonNullable<Info["mcp"]>
 }
 
 /**
@@ -613,6 +614,11 @@ export interface Interface {
   readonly updateMcpLocal: (name: string, entry: ConfigMCPV1.Info | { enabled: boolean }) => Effect.Effect<void>
   readonly removeMcpLocal: (name: string) => Effect.Effect<void>
   readonly storedMcp: (name: string) => Effect.Effect<Record<string, unknown>>
+  /**
+   * The MCP servers of the user's own settings as this instance loaded them: the global files with what was added or
+   * switched in the app on top. One that get() holds differently was changed by a repository or a company.
+   */
+  readonly ownMcp: () => Effect.Effect<NonNullable<Info["mcp"]>>
   readonly invalidate: () => Effect.Effect<void>
   readonly directories: () => Effect.Effect<string[]>
   readonly loaded: () => Effect.Effect<Loaded>
@@ -680,6 +686,7 @@ function startsInWorkspace(config: Info) {
 // halfway leaves half a file. A failure gives the permit back, and an update still waiting can be interrupted.
 const globalUpdates = Semaphore.makeUnsafe(1)
 const projectUpdates = Semaphore.makeUnsafe(1)
+const integrationUpdates = Semaphore.makeUnsafe(1)
 const oneAtATime =
   (updates: Semaphore.Semaphore) =>
   <A, E, R>(update: Effect.Effect<A, E, R>) =>
@@ -2337,6 +2344,8 @@ const layer = Layer.effect(
         // config, never this one.
         let userResearch: Pick<Info, "research"> = {}
         let projectGrants = false
+        // The servers the repository's own files name, whoever else names them.
+        const repositoryMcp = new Set<string>()
         // Repository files whose budget.run or subagent spend limits were dropped, for the notice once loading ends.
         const ignoredRunBudgets: { source: string; keys: string[] }[] = []
 
@@ -2375,6 +2384,7 @@ const layer = Layer.effect(
           const spendKeys = projectSource ? ignoredSpendKeys(next) : []
           if (spendKeys.length) ignoredRunBudgets.push({ source, keys: spendKeys })
           const safe = projectSource ? projectExecutableConfig(next, trusted, result) : next
+          if (projectSource) Object.keys(safe.mcp ?? {}).forEach((name) => repositoryMcp.add(name))
           if (projectSource) projectGrants ||= grantsPermission(safe)
           // Only the keys a source sets: merging an undefined key would erase what an earlier user source declared,
           // as an empty integration store loaded after the project would.
@@ -2554,10 +2564,14 @@ const layer = Layer.effect(
             )
         }
 
-        if (!Flag.VECTOR_DISABLE_PROJECT_CONFIG) {
-          const store = integrationStore(workspace)
-          yield* merge(store, yield* loadFile(store, authEnv), "global")
-        }
+        const store = integrationStore(workspace)
+        const integrations = Flag.VECTOR_DISABLE_PROJECT_CONFIG ? {} : yield* loadFile(store, authEnv)
+        yield* merge(store, integrations, "global")
+        // Saving a repository's server again in the app does not make its program the user's.
+        const ownMcp = mergeDeep(
+          global.mcp ?? {},
+          pickBy(integrations.mcp ?? {}, (entry, name) => !("type" in entry) || !repositoryMcp.has(name)),
+        )
 
         if (Flag.VECTOR_CONFIG_CONTENT) {
           const source = "VECTOR_CONFIG_CONTENT"
@@ -2742,6 +2756,7 @@ const layer = Layer.effect(
             prefer: userResearch.research?.domains?.prefer ?? [],
             avoid: userResearch.research?.domains?.avoid ?? [],
           },
+          ownMcp,
         }
       },
       Effect.provideService(FSUtil.Service, fs),
@@ -2925,7 +2940,7 @@ const layer = Layer.effect(
       if (!FSUtil.writableInside(path.dirname(file), file))
         return yield* Effect.die(new Error(`Cannot save the integration to ${file}: it is a link or not a plain file.`))
       yield* fs.writeWithDirs(file, applyEdits(before, edits)).pipe(Effect.orDie)
-    })
+    }, oneAtATime(integrationUpdates))
 
     // The MCP entry as the config files hold it, merged in load order. get() has
     // {env:...} and {file:...} references resolved; writing that back would put the
@@ -2964,6 +2979,10 @@ const layer = Layer.effect(
       return entries.filter(isRecord).reduce<Record<string, unknown>>((merged, entry) => mergeDeep(merged, entry), {})
     })
 
+    const ownMcp = Effect.fn("Config.ownMcp")(function* () {
+      return yield* InstanceState.use(state, (s) => s.ownMcp)
+    })
+
     const removeMcpLocal = Effect.fn("Config.removeMcpLocal")(function* (name: string) {
       const ctx = yield* InstanceState.context
       const root = ctx.worktree === "/" ? ctx.directory : ctx.worktree
@@ -2985,7 +3004,7 @@ const layer = Layer.effect(
         if (!edits.length) continue
         yield* fs.writeFileString(file, applyEdits(before, edits)).pipe(Effect.orDie)
       }
-    })
+    }, oneAtATime(integrationUpdates))
 
     const saveGlobal = Effect.fnUntraced(function* (config: Info, forget: Forgotten = {}) {
       const file = globalConfigFile()
@@ -3032,6 +3051,7 @@ const layer = Layer.effect(
       updateMcpLocal,
       removeMcpLocal,
       storedMcp,
+      ownMcp,
       invalidate,
       directories,
       loaded,

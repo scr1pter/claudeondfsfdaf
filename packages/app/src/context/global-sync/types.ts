@@ -145,7 +145,9 @@ export type DisposeCheck = {
 export type RootLoadArgs = {
   directory: string
   limit: number
-  list: (query: { directory: string; roots: true; limit?: number }) => Promise<{ data?: Session[] }>
+  /** Asks the engine to leave archived sessions out. One that does not know the option sends them all the same. */
+  active?: boolean
+  list: (query: { directory: string; roots: true; archived?: false; limit?: number }) => Promise<{ data?: Session[] }>
 }
 
 export type RootLoadResult = {

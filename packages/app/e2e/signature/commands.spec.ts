@@ -901,6 +901,39 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
 })
 
+test("⌥↑ and ⌥↓ are text keys in a message with text, and go to another session from an empty one", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
+  // The keys as they come in, before the page hears them: one it takes goes no further. Read afterwards, each says
+  // whether the page kept it from the text field it was pressed in.
+  await page.addInitScript(() => {
+    const arrows: KeyboardEvent[] = []
+    window.addEventListener("keydown", (event) => event.key.startsWith("Arrow") && arrows.push(event), true)
+    Object.assign(window, { arrows })
+  })
+  await open(page)
+  const session = () => page.evaluate(() => /session\/([^/?]+)/.exec(location.pathname)?.[1])
+  const start = await session()
+  const taken = () =>
+    page.evaluate(() =>
+      (window as unknown as { arrows: KeyboardEvent[] }).arrows.splice(0).map((event) => event.defaultPrevented),
+    )
+  await type(page, "First paragraph")
+  await page.keyboard.press("Shift+Enter")
+  await page.keyboard.type("Second paragraph")
+  for (const key of ["Alt+ArrowUp", "Alt+ArrowDown", "Alt+Shift+ArrowUp", "Alt+Shift+ArrowDown"])
+    await page.keyboard.press(key)
+  expect(await taken()).toEqual([false, false, false, false])
+  expect(await session()).toBe(start)
+  await expect(editor(page)).toContainText("First paragraph")
+
+  await editor(page).press("ControlOrMeta+a")
+  await page.keyboard.press("Backspace")
+  await expect(editor(page)).toHaveText("")
+  await page.keyboard.press("Alt+ArrowDown")
+  await expect.poll(session).not.toBe(start)
+  expect(await taken()).toEqual([true])
+})
+
 test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a free one works at once", async ({
   page,
 }) => {
@@ -959,7 +992,27 @@ test("Settings › Keyboard shortcuts sees a clash by the key pressed, and a fre
   await expect(sidebar).toHaveCount(0)
 })
 
-test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page }) => {
+test("turned off again, today's Shortcuts lists none of the shell's commands", async ({ page, browser }) => {
+  const shortcuts = async (page: Page) => {
+    const settings = page.locator(".settings-v2-workspace")
+    await expect(async () => {
+      await page.keyboard.press("Meta+Comma")
+      await expect(settings).toBeVisible({ timeout: 1_000 })
+    }).toPass()
+    await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+    await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
+    return page
+      .locator("[data-keybind-id]")
+      .evaluateAll((rows) => rows.map((row) => `${row.getAttribute("data-keybind-id")}: ${row.parentElement?.textContent}`).sort())
+  }
+  // What today's app lists where the shell was never on. One of its commands is called "Toggle sidebar" too: a session
+  // link passes through the first layout, which has it.
+  const other = await browser.newContext()
+  const today = await other.newPage()
+  await open(today, {}, { on: false })
+  const never = await shortcuts(today)
+  await other.close()
+
   await open(page)
   const catalog = () =>
     page.evaluate(() => Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "")
@@ -967,14 +1020,8 @@ test("turned off again, today's Shortcuts lists none of the shell's commands", a
   await seedSignature(page, { on: false })
   await page.reload()
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  expect(await shortcuts(page)).toEqual(never)
   const settings = page.locator(".settings-v2-workspace")
-  await expect(async () => {
-    await page.keyboard.press("Meta+Comma")
-    await expect(settings).toBeVisible({ timeout: 1_000 })
-  }).toPass()
-  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
-  await expect(settings.getByText("Hide Vector sidebar", { exact: true })).toBeVisible()
-  await expect(settings.getByText("Toggle sidebar", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Agent or Editor", { exact: true })).toHaveCount(0)
   await expect(settings.getByText("Live", { exact: true })).toHaveCount(0)
   // A key that ⌘K does not show can still be changed here, as before the catalog kept `hidden`.

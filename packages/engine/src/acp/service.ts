@@ -163,12 +163,22 @@ export function make(input: {
   })
 
   // Gives a session the MCP servers its editor sent, then offers its commands, which those servers' prompts are part of.
+  // The list is the whole one, so a server it no longer holds ends. A request without a list changes none.
   const openSession = Effect.fnUntraced(function* (
     state: ACPSession.Info,
     snapshot: Directory.Snapshot,
-    servers: readonly McpServer[],
+    servers: readonly McpServer[] | undefined,
   ) {
-    yield* registerMcpServers(input.sdk, registeredMcp, state.cwd, state.id, servers)
+    if (servers) {
+      const names = [...(registeredMcp.get(state.id)?.keys() ?? [])]
+      yield* removeMcpServers(
+        input.sdk,
+        registeredMcp,
+        state,
+        names.filter((name) => !servers.some((server) => server.name === name)),
+      )
+      yield* registerMcpServers(input.sdk, registeredMcp, state.cwd, state.id, servers)
+    }
     const own = registeredMcp.get(state.id)?.size ? yield* withMcpPrompts(input.sdk, state, snapshot) : snapshot
     sessionSnapshots.set(state.id, own)
     yield* sendAvailableCommands(input.connection, state.id, own)
@@ -321,7 +331,7 @@ export function make(input: {
       variant: restored.variant ?? selectVariant(snapshot, model),
       modeId: restored.modeId ?? (snapshot.availableModes.length > 0 ? snapshot.defaultModeID : undefined),
     })
-    yield* openSession(state, snapshot, params.mcpServers ?? [])
+    yield* openSession(state, snapshot, params.mcpServers)
 
     return {
       configOptions: configOptions(snapshot, {
@@ -351,7 +361,7 @@ export function make(input: {
     if (!removed) return {}
 
     yield* abortBackingSession(removed)
-    yield* removeMcpServers(input.sdk, removed, servers)
+    yield* removeMcpServers(input.sdk, registeredMcp, removed, servers)
     return {}
   })
 
@@ -388,7 +398,7 @@ export function make(input: {
       variant: restored.variant ?? selectVariant(snapshot, model),
       modeId: restored.modeId ?? (snapshot.availableModes.length > 0 ? snapshot.defaultModeID : undefined),
     })
-    yield* openSession(state, snapshot, params.mcpServers ?? [])
+    yield* openSession(state, snapshot, params.mcpServers)
     yield* replayMessages(events, messages)
 
     return {
@@ -1079,7 +1089,13 @@ function registerMcpServers(
   )
 }
 
-function removeMcpServers(sdk: VectorClient, session: ACPSession.Info, names: readonly string[]) {
+// One that could not be removed stays registered, so the next load, resume or close tries it again.
+function removeMcpServers(
+  sdk: VectorClient,
+  registered: RegisteredMcp,
+  session: ACPSession.Info,
+  names: readonly string[],
+) {
   return Effect.forEach(
     names,
     (name) =>
@@ -1087,6 +1103,7 @@ function removeMcpServers(sdk: VectorClient, session: ACPSession.Info, names: re
         () => sdk.mcp.remove({ directory: session.cwd, name, sessionID: session.id }, { throwOnError: true }),
         "mcp",
       ).pipe(
+        Effect.tap(() => Effect.sync(() => registered.get(session.id)?.delete(name))),
         Effect.catch((error) =>
           Effect.logWarning("could not remove editor MCP server", { server: name, error: String(error) }),
         ),
