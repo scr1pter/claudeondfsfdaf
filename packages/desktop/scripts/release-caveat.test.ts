@@ -84,8 +84,19 @@ describe("unversioned Hands preview notes", () => {
     expect(() => releaseCaveatEntry(document, "v1.99.112", { entry: draft, environment: {} })).toThrow(
       "artifacts-only dispatch",
     )
-    expect(() => releaseCaveatEntry({ releases: [] }, "v1.99.112", { entry: draft, environment })).toThrow(
-      "exactly one",
-    )
+    expect(() =>
+      releaseCaveatEntry({ releases: [published, published] }, "v1.99.112", { entry: draft, environment }),
+    ).toThrow("exactly one")
+  })
+
+  test("a practice build may come before its version has notes, a release may not", () => {
+    expect(releaseCaveatEntry({ releases: [] }, "v1.99.112", { entry: draft, environment })).toBe(draft)
+    expect(() => releaseCaveatEntry({ releases: [] }, "v1.99.112")).toThrow("exactly one")
+    expect(() =>
+      releaseCaveatEntry({ releases: [] }, "v1.99.112", {
+        entry: draft,
+        environment: { ...environment, RELEASE_DRY_RUN: "false" },
+      }),
+    ).toThrow("artifacts-only dispatch")
   })
 })

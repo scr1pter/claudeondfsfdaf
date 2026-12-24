@@ -96,15 +96,20 @@ jobs:
             exit 1
           }
 
-          jq -e --arg tag "$TAG" '.releases[] | select(.tag == $tag)' packages/web/public/changelog.json >/dev/null || {
-            echo "packages/web/public/changelog.json has no entry for $TAG"
+          # The notes are public words that are approved before a release. A practice run, which publishes nothing, may
+          # come before them.
+          missing_notes() {
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "::warning::$1 This practice run goes on. A release stops here."
+              return 0
+            fi
+            echo "$1"
             exit 1
           }
-
-          grep -Fq "version: \"$version\"" packages/web/src/data/vector-releases.ts || {
-            echo "packages/web/src/data/vector-releases.ts has no entry for $version"
-            exit 1
-          }
+          jq -e --arg tag "$TAG" '.releases[] | select(.tag == $tag)' packages/web/public/changelog.json >/dev/null ||
+            missing_notes "packages/web/public/changelog.json has no entry for $TAG."
+          grep -Fq "version: \"$version\"" packages/web/src/data/vector-releases.ts ||
+            missing_notes "packages/web/src/data/vector-releases.ts has no entry for $version."
 
           if [ "$DRY_RUN" != "true" ]; then
             tag_commit=$(git ls-remote --tags origin "refs/tags/$TAG^{}" | awk 'NR == 1 { print $1 }')

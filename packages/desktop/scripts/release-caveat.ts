@@ -34,7 +34,9 @@ export function releaseCaveatEntry(
 ) {
   if (!record(document) || !Array.isArray(document.releases)) throw new Error("The release changelog is invalid.")
   const entries = document.releases.filter((entry: unknown) => record(entry) && entry.tag === tag)
-  if (entries.length !== 1) throw new Error("The release needs exactly one changelog entry.")
+  // A practice build may come before the notes of its version are written, but two entries are always a mistake.
+  if (entries.length !== 1 && !(preview && !entries.length))
+    throw new Error("The release needs exactly one changelog entry.")
   if (!preview) return entries[0]
   const environment = preview.environment
   if (
