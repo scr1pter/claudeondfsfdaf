@@ -2478,6 +2478,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       yield* db.delete(BrainSourceTable).where(eq(BrainSourceTable.path, row.source_file)).run().pipe(Effect.orDie)
     }
     yield* forgetRow(row)
+    yield* BrainDatabase.scrub(db)
     return "forgotten" as const
   })
 
@@ -2662,13 +2663,14 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     }
     if (scope === "all") yield* db.run("VACUUM").pipe(Effect.orDie)
     yield* bump(scope === "personal" ? PERSONAL : place.repository)
+    yield* BrainDatabase.scrub(db)
     return rows.length + skills
   })
 
   // What Vector learned in one session alone: its entries whose every piece of evidence came from that session. An
   // entry another session also taught, or the user wrote, stays; what goes is forgotten, so it is not learned again.
   const eraseSession = Effect.fn("Brain.eraseSession")(function* (place: Place, sessionID: string) {
-    return yield* db
+    const erased = yield* db
       .transaction((tx) =>
         Effect.gen(function* () {
           // Review memory is erased first, in its own savepoint. When inconsistent review state kills the validated
@@ -2726,6 +2728,8 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
         }),
       )
       .pipe(Effect.orDie)
+    yield* BrainDatabase.scrub(db)
+    return erased
   })
 
   // --- Tidying ----------------------------------------------------------------------------------------------------
