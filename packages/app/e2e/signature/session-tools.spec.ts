@@ -137,6 +137,9 @@ test("a call that runs is no button, and becomes one in place once there is some
   await expect(page.locator(`[id="${await row.getAttribute("aria-controls")}"]`)).toBeVisible()
   await page.keyboard.press("Enter")
   await expect(row).toHaveAttribute("aria-expanded", "false")
+  // A letter or an arrow does not send the keyboard to the message box.
+  await page.keyboard.press("k")
+  await page.keyboard.press("ArrowDown")
   await expect(row).toBeFocused()
 })
 

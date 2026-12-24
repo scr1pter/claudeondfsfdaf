@@ -360,7 +360,6 @@ html[data-shell="signature"]
   background: transparent;
 }
 html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible > [data-slot="collapsible-trigger"][data-still] {
-  cursor: default;
   user-select: text;
 }
 
@@ -378,6 +377,13 @@ html[data-shell="signature"]
   letter-spacing: 0;
   color: var(--vxs-text-3);
   cursor: pointer;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-slot="collapsible-trigger"][data-still]
+  > [data-component="tool-trigger"] {
+  cursor: default;
 }
 
 /* The computer-use row (Commands state=running): one line, then the run's last two pictures. */

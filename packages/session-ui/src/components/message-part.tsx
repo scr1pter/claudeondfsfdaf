@@ -2062,6 +2062,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={!props.output}
         icon="bullet-list"
         trigger={{ title: i18n.t("ui.tool.list"), subtitle: getDirectory(props.input.path || "/") }}
       >
@@ -2088,6 +2089,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={!props.output}
         icon="magnifying-glass-menu"
         trigger={{
           title: i18n.t("ui.tool.glob"),
@@ -2121,6 +2123,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={!props.output}
         icon="magnifying-glass-menu"
         trigger={{
           title: i18n.t("ui.tool.grep"),
@@ -2204,6 +2207,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={!props.output}
         icon="window-cursor"
         trigger={{
           title: i18n.t("ui.tool.websearch"),
@@ -2277,6 +2281,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={!plan().subquestions?.length}
         icon="checklist"
         trigger={{
           title: "Research plan",
@@ -2317,6 +2322,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={results().length === 0}
         icon="magnifying-glass"
         trigger={{
           title: `Search${RESEARCH_SEARCH[props.metadata.engine] ? ` · ${RESEARCH_SEARCH[props.metadata.engine]}` : ""}`,
@@ -2414,6 +2420,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={!props.output}
         icon="bullet-list"
         trigger={{
           title: "Research report",
@@ -3106,6 +3113,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={todos().length === 0}
         defaultOpen
         icon="checklist"
         trigger={{
@@ -3152,6 +3160,7 @@ ToolRegistry.register({
     return (
       <BasicTool
         {...props}
+        empty={!completed()}
         defaultOpen={completed()}
         icon="bubble-5"
         trigger={{

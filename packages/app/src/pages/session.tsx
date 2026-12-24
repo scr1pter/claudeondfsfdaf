@@ -1261,7 +1261,9 @@ export default function Page() {
     return (
       /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) ||
       target.isContentEditable ||
-      target.closest('[role="textbox"]') !== null
+      target.closest('[role="textbox"]') !== null ||
+      // The redesign's row of a step in the chat.
+      target.matches('[data-slot="collapsible-trigger"][role="button"]')
     )
   }
 
