@@ -111,14 +111,6 @@ function Away(props: { ctx: PanelContext; contextId: string }) {
   const t = props.ctx.t
   const location = useLocation()
   const api = browserWindowApi()
-  let actions: HTMLDivElement | undefined
-  // "Open in a window" goes with the pane it was in, which drops the focus.
-  onMount(() => {
-    const timer = setTimeout(() => {
-      if (document.activeElement === document.body) actions?.querySelector("button")?.focus({ preventScroll: true })
-    })
-    onCleanup(() => clearTimeout(timer))
-  })
   return (
     <section data-vxs-browser aria-label={t("vxs.browser.label")}>
       <div data-slot="blank" data-away="">
@@ -126,7 +118,7 @@ function Away(props: { ctx: PanelContext; contextId: string }) {
           <span>{t("vxs.browser.window.away")}</span>
           <span>{t("vxs.browser.window.away.detail")}</span>
         </div>
-        <div ref={actions} data-slot="actions">
+        <div data-slot="actions">
           <VxsButton
             kind="secondary"
             onClick={() =>

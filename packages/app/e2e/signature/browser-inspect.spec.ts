@@ -594,7 +594,8 @@ test("the keyboard keeps a place when Session usage or Open in a window takes it
   await expect(page.getByRole("tab", { name: "Context", exact: true })).toBeFocused()
   await page.getByRole("tab", { name: "Browser", exact: true }).click()
   await button(page, "Open in a window").press("Enter")
-  await expect(button(page, "Show window")).toBeFocused()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await expect(page.locator('[data-vxs-tool="panels"]')).toBeFocused()
 })
 
 test("checking changes after each edit is off until it is turned on, in the menu or with the dev servers", async ({
