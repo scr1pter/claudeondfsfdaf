@@ -1,8 +1,10 @@
 import type { GithubAgentsAPI } from "../../../app/src/features/github-agents/agents-model"
+import type { ImportSigninsAPI } from "../../../app/src/features/browser-agent/import-signins"
 import type { RemoteReviewAsk } from "../../../app/src/context/remote-review-ask"
 import type { VectorAccountPlatform } from "@vectordevai/app/vector-account"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
+import type { PreviewReport } from "@vectordevai/core/preview-report"
 import type { WslServersPlatform } from "@vectordevai/app/wsl/types"
 import type { UpdaterState } from "@vectordevai/app/updater"
 import type { PublishProgressEvent, PublishProjectInput, PublishResult, PublishTarget } from "../main/publish"
@@ -140,6 +142,8 @@ export type { HostedActionResult, HostedResult } from "../main/hosted-client"
 export type HostedAPI = {
   request: (input: unknown) => Promise<HostedResult>
   liveView: (input: { id: string; mode: "view" | "control" }) => Promise<HostedActionResult>
+  /** Closes the run's window if it can type on the computer. Whether one was closed. */
+  endControl: (id: string) => Promise<boolean>
   files: (input: { id: string }) => Promise<HostedActionResult>
   open: (input: { kind: "pull-request" | "recording"; url: string }) => Promise<HostedActionResult>
   /** The live view over the Cloud computer pane (U49): the app gives a run and a rectangle, and hears its phase. */
@@ -440,6 +444,10 @@ export type FailureMemoryAPI = {
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
+/** What a main window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+/** What a page says about itself: the new design is on, and the person's "Translucent sidebar". */
+export type WindowDesign = { signature: boolean; translucent: boolean }
 export type MicrophonePermissionState = "not-determined" | "granted" | "denied" | "restricted" | "unknown"
 export type FatalRendererError = {
   error: string
@@ -540,6 +548,10 @@ export type BrowserAutomationRun = {
   page?: PageRead
   /** For observePage: the page's text and its controls, each with a ref handle clickRef takes. */
   observed?: Observed
+  /** inspectDom: how often what was allowed here had been taken back by then, as an import of sign-ins does. */
+  forgotten?: number
+  /** inspectDom: whether the page's site is on this computer, or was opened by the user or with their approval. */
+  approved?: boolean
   diagnostics?: {
     consoleCount: number
     runtimeErrorCount: number
@@ -658,6 +670,8 @@ export type BrowserAgentInput = {
     | "readLogs"
   url?: string
   allowExternal?: boolean
+  /** The panel opens this address by itself, such as a dev server it found: nothing the user did stands behind it. */
+  auto?: boolean
   /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
   focus?: boolean
   selector?: string
@@ -686,6 +700,8 @@ export type BrowserAgentInput = {
   button?: "left" | "right"
   /** A driving command runs only while the active tab's page still has this origin: the one the engine checked and asked about. */
   expectOrigin?: string
+  /** Runs only while nothing allowed for the page was taken back since: `forgotten` of the check that was asked about. */
+  expectForgotten?: number
   /** A click runs only while its target still has this name (clickTargetLabel): the one the engine judged. */
   expectLabel?: string
   /** A click runs only while its target still has these names apart (inspectDom's `target.names`, none as []). */
@@ -752,6 +768,14 @@ export type ParallelWorkspaceRecord = {
   provider: string
   model: string
   sourcePath: string
+  /** The folder the person opened, when it is one inside the repository: sourcePath is git's top folder. */
+  openedPath?: string
+  /** The branch checked out when the workspace was made. Its pull request goes into it. */
+  sourceBranch?: string
+  /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
+  targetBranch?: string
+  /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
+  skipsCommitCheck?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -1078,6 +1102,11 @@ export type ElectronAPI = {
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
   onZoomFactorChanged: (cb: (factor: number) => void) => () => void
   setTitlebar: (theme: TitlebarTheme) => Promise<void>
+  /** The system material behind the sidebar (main/window-material.ts): the page says its design and hears what it got. */
+  windowMaterial: {
+    set: (design: WindowDesign) => Promise<void>
+    onChange: (cb: (material: WindowMaterial) => void) => () => void
+  }
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   runBrowserAgent: (input: BrowserAgentInput) => Promise<BrowserAutomationRun>
@@ -1086,6 +1115,9 @@ export type ElectronAPI = {
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void
+  /** Preview's own tools for the page it shows: picking an element, and the page's errors. */
+  previewInspect: (input: PreviewReport.Input) => Promise<PreviewReport.Result>
+  onPreviewInspect: (cb: (event: PreviewReport.Event) => void) => () => void
   /** The browser in a window of its own, and the chat card over the page in the full view. */
   browserWindow: {
     open: (input: { contextId: string; route: string }) => Promise<void>
@@ -1119,13 +1151,20 @@ export type ElectronAPI = {
     /** The external CLI's model from its next turn; undefined goes back to the CLI's default. */
     setRuntimeModel: (id: string, model?: string) => Promise<ParallelWorkspaceRecord>
     stop: (id: string) => Promise<ParallelWorkspaceRecord>
-    merge: (id: string, force?: boolean, commit?: { message: string }) => Promise<ParallelWorkspaceRecord>
+    /** `expected` is what was on screen: the desktop refuses when the work or the checked out branch is another now. */
+    merge: (
+      id: string,
+      force?: boolean,
+      commit?: { message: string },
+      expected?: { diff?: string; branch?: string },
+    ) => Promise<ParallelWorkspaceRecord>
     mainDiff: (sourcePath: string) => Promise<string>
-    pullRequest: (id: string) => Promise<ParallelWorkspaceRecord>
+    pullRequest: (id: string, expected?: { diff?: string; branch?: string }) => Promise<ParallelWorkspaceRecord>
     mergeSelection: (
       id: string,
       selection: ParallelWorkspaceMergeSelection,
       force?: boolean,
+      expected?: { diff?: string; branch?: string },
     ) => Promise<ParallelWorkspaceRecord>
     discard: (id: string) => Promise<ParallelWorkspaceRecord>
     remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
@@ -1168,8 +1207,14 @@ export type ElectronAPI = {
     create: (input: CreateSwarmRunInput) => Promise<SwarmRunRecord>
     resume: (id: string) => Promise<SwarmRunRecord>
     stop: (id: string) => Promise<SwarmRunRecord>
-    merge: (id: string, force?: boolean) => Promise<SwarmRunRecord>
-    mergeSelection: (id: string, selection: ParallelWorkspaceMergeSelection, force?: boolean) => Promise<SwarmRunRecord>
+    /** `expected.branch` is the branch that was on screen: with it, the first press goes there, and only there. */
+    merge: (id: string, force?: boolean, expected?: { branch?: string }) => Promise<SwarmRunRecord>
+    mergeSelection: (
+      id: string,
+      selection: ParallelWorkspaceMergeSelection,
+      force?: boolean,
+      expected?: { branch?: string },
+    ) => Promise<SwarmRunRecord>
     discard: (id: string) => Promise<SwarmRunRecord>
   }
   backgroundTasks: {
@@ -1299,6 +1344,8 @@ export type ElectronAPI = {
   }
   exportDebugLogs: () => Promise<string>
   recordFatalRendererError: (error: FatalRendererError) => Promise<void>
+  /** Sign-ins from Chrome for Vector's own browser, on a Mac. */
+  importSignins: ImportSigninsAPI
   /**
    * A PNG data URL of an HTML page drawn out of sight, with no network. `assets` are the files it names, by the path
    * they have from the page's own folder (no `..`). `{ ok: false }` when it cannot be drawn, without saying why.

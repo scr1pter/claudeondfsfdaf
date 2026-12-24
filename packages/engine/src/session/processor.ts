@@ -1293,12 +1293,22 @@ const layer = Layer.effect(
                 return
               }
               yield* restore(status.set(ctx.sessionID, { type: "busy" }))
-              // This body is re-entered on every retry. Refusal is a normal stop, never a retryable provider error.
-              const lease = admission?.admit({
+              const request = {
                 messageID: input.assistantMessage.id,
                 model: input.model,
                 tools: Object.keys(streamInput.tools),
-              })
+              }
+              // This body is re-entered on every retry. Refusal is a normal stop, never a retryable provider error.
+              let lease = admission?.admit(request)
+              while (Effect.isEffect(lease)) {
+                yield* restore(lease)
+                const stoppedMeanwhile = yield* guard.stopped(ctx.sessionID)
+                if (stoppedMeanwhile) {
+                  yield* stopTurn(stoppedMeanwhile)
+                  return
+                }
+                lease = admission?.admit(request)
+              }
               if (admission && !lease) {
                 denied = true
                 return
@@ -1441,7 +1451,10 @@ function explain(error: ReturnType<typeof MessageV2.fromError>, model: string, o
 
 // The part of every request an agent makes that does not change from step to step: the system prompt LLMRequestPrep
 // builds (the agent's own prompt or the model's, then the stable and per-session parts) and the tool definitions.
-const fixedTokens = (input: LLM.StreamInput) =>
+/** The tokens a request takes whatever its conversation: its system prompt and tool definitions. */
+export const fixedTokens = (
+  input: Pick<LLM.StreamInput, "tools" | "agent" | "model" | "stableSystem" | "system" | "user">,
+) =>
   Effect.promise(async () => {
     const tools = await Promise.all(
       Object.entries(input.tools).map(async ([name, item]) =>

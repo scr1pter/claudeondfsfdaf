@@ -53,7 +53,7 @@ export type MockCapture = {
   tasks: MockRequest[]
   /** Posts to the workflow routes. */
   workflow: MockRequest[]
-  /** Posts to `/session/:id/…`: abort, prompt_async, shell, command, permission replies. */
+  /** Posts to `/session/:id/…`: abort, prompt_async, shell, command, mode, permission replies. */
   session: MockRequest[]
 }
 
@@ -199,7 +199,7 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
     "/pty",
     // The multi-agent routes. Unconfigured, they fall through as before.
     "/experimental/[^?]+",
-    "/session/[^/?]+/(?:abort|prompt_async|shell|command|permissions/[^/?]+)",
+    "/session/[^/?]+/(?:abort|prompt_async|shell|command|mode|permissions/[^/?]+)",
   ]
   // A serializable matcher lets Playwright bypass the test worker for Vite's asset graph.
   // URL predicates and catchalls would dispatch hundreds of unnecessary route/fallback RPCs.
@@ -299,6 +299,15 @@ export async function mockVectorServer(page: Page, config: MockServerConfig): Pr
     if (sessionMatch) {
       const session = config.sessions.find((s) => s.id === sessionMatch[1])
       return json(route, session ?? {})
+    }
+
+    // The message box's mode stays with the conversation, as the engine keeps it.
+    const modeMatch = path.match(/^\/session\/([^/]+)\/mode$/)
+    if (modeMatch) {
+      const session = config.sessions.find((s) => s.id === modeMatch[1])
+      if (!session) return json(route, { error: "Not found" }, undefined, 404)
+      const mark = { mode: record(request().body)?.mode, by: "the window's key" }
+      return json(route, Object.assign(session, { metadata: { ...record(session.metadata), "vector.mode": mark } }))
     }
 
     const todoMatch = path.match(/^\/session\/([^/]+)\/todo$/)

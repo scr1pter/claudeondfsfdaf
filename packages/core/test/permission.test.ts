@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { AgentV2 } from "@vectordevai/core/agent"
 import { Database } from "@vectordevai/core/database/database"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -9,6 +9,7 @@ import { Location } from "@vectordevai/core/location"
 import { PermissionV2 } from "@vectordevai/core/permission"
 import { PermissionTable } from "@vectordevai/core/permission/sql"
 import { PermissionSaved } from "@vectordevai/core/permission/saved"
+import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { Project } from "@vectordevai/core/project"
 import { ProjectTable } from "@vectordevai/core/project/sql"
@@ -104,6 +105,63 @@ function waitForRequest() {
 }
 
 describe("PermissionV2", () => {
+  it.effect("a conversation in Manual, or below one, runs no edit or command nobody can be asked about", () =>
+    Effect.gen(function* () {
+      yield* setup([{ action: "*", resource: "*", effect: "allow" }])
+      const { db } = yield* Database.Service
+      const service = yield* PermissionV2.Service
+      const saved = yield* PermissionSaved.Service
+      yield* saved.add({ projectID: Project.ID.global, action: "shell", resources: ["*"] })
+      yield* db
+        .insert(SessionTable)
+        .values({
+          id: SessionV2.ID.make("ses_helper"),
+          project_id: Project.ID.global,
+          parent_id: SessionV2.ID.make("ses_test"),
+          slug: "helper",
+          directory: "/project",
+          title: "helper",
+          version: "test",
+          agent: "test",
+        })
+        .run()
+        .pipe(Effect.orDie)
+      const effects = Effect.forEach(["ses_test", "ses_helper"], (id) =>
+        Effect.forEach(["edit", "shell", "read"], (action) =>
+          service
+            .ask({ sessionID: SessionV2.ID.make(id), action, resources: ["src/index.ts"] })
+            .pipe(Effect.map((result) => result.effect)),
+        ).pipe(Effect.map((effects) => effects.join(" "))),
+      )
+      expect(yield* effects).toEqual(["allow allow allow", "allow allow allow"])
+      for (const [mode, expected] of [
+        ["manual", "deny deny allow"],
+        ["full", "allow allow allow"],
+      ] as const) {
+        yield* db
+          .update(SessionTable)
+          .set({ metadata: { [PermissionMode.KEY]: { mode, by: "window" } } })
+          .where(eq(SessionTable.id, SessionV2.ID.make("ses_test")))
+          .run()
+          .pipe(Effect.orDie)
+        expect(yield* effects).toEqual([expected, expected])
+      }
+    }),
+  )
+
+  it.effect("a waiting request can be listed when a tool left a metadata field undefined", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* PermissionV2.Service
+      // As glob asks when the agent names no folder and no limit.
+      yield* service.ask(assertion({ action: "glob", metadata: { root: ".", path: undefined, limit: undefined } }))
+      const listed = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Array(PermissionV2.Request)))(
+        yield* service.list(),
+      )
+      expect(listed).toMatchObject([{ action: "glob", metadata: { root: "." } }])
+    }),
+  )
+
   it.effect("Connect writes and cloud need explicit Allow once", () =>
     Effect.gen(function* () {
       yield* setup([{ action: "*", resource: "*", effect: "allow" }])

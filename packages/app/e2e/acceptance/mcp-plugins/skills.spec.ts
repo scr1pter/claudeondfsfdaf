@@ -264,15 +264,7 @@ test.describe("a learned skill", () => {
   })
 })
 
-// Bug: "Undo latest version" after the owner's own edit does not bring back the version the edit replaced. An edit
-// rewrites the same entry with a higher version (core/src/brain/skill.ts, the description/procedure change), while undo
-// looks for an older entry the current one superseded (`replaced`); finding none, it archives the skill and buries its
-// key so Vector will not draft it again. The notice still says "Undone. The version it replaced is back, or Vector will
-// not draft it."
-// Repro: Settings > Memory > Skills: approve a learned skill (v1), Edit its description and Save (v2), then click "Undo
-// latest version": In use says "No learned skill is in use here yet." and the skill sits under Archived and shared at v2.
 test("Undo latest version after an edit puts the version the edit replaced back in use", async ({ page }) => {
-  test.fail(true, "bug: undo after an owner's edit archives the whole skill instead of restoring the previous version")
   const name = `learned-undo-${token("x").slice(2)}`
   const project = await newProject("skills-learned-undo")
   await openProject(page, project)
@@ -291,4 +283,27 @@ test("Undo latest version after an edit puts the version the edit replaced back 
   await expect
     .poll(async () => (await engineGet("/memory/skills", project)).text)
     .toContain("When bun typecheck fails in src: steps that made it pass here before.")
+})
+
+test("Undo latest version after an earlier version is restored puts the edit it replaced back in use", async ({
+  page,
+}) => {
+  const name = `learned-restore-${token("x").slice(2)}`
+  const project = await newProject("skills-learned-restore")
+  await openProject(page, project)
+  const { settings, row } = await approveLearned(page, project, name)
+  await row.getByRole("button", { name: "Edit", exact: true }).click()
+  await row.getByLabel("Edit the skill's description").fill("When the typecheck of src fails, an edited description.")
+  await row.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(settings.getByText("Saved your edit as a new version.")).toBeVisible()
+
+  await row.getByRole("button", { name: "Versions", exact: true }).click()
+  await row.getByRole("button", { name: "Restore", exact: true }).click()
+  await expect(settings.getByText("Restored version 1 as a new version.")).toBeVisible()
+  await expect(row).toContainText("steps that made it pass here before.")
+
+  await row.getByRole("button", { name: "Undo latest version", exact: true }).click()
+  await expect(settings.getByText(/^Undone\./)).toBeVisible()
+  await expect(skillIn(settings, "In use", name)).toContainText("an edited description")
+  await expect.poll(async () => (await engineGet("/memory/skills", project)).text).toContain("an edited description")
 })

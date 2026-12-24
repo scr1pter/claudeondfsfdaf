@@ -15,13 +15,14 @@ import {
   VxsMenuSubTrigger,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useOpenIn } from "@/components/session/session-header"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
 import { useFrameContext } from "../frame/frame-context"
+import { returnFocus } from "../places/return-focus"
 import { usePushCommands } from "../screens/session-dialogs/push-commands"
 
 export function SessionMenu(props: { sessionID: string; actions: ReturnType<typeof useSessionActions> }) {
@@ -42,6 +43,16 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
       .find((record) => record.agentSessionId === props.sessionID && record.mergeState === "none")
   const view = () => props.actions.transcriptView()
   usePushCommands(() => props.actions)
+  // Archive and Delete close this session's page, and this menu's button with it: the next page's message box has the
+  // keyboard then.
+  const leaving = { by: false }
+  onCleanup(() => {
+    if (leaving.by) returnFocus(null)
+  })
+  const leave = (act: (sessionID: string) => unknown) => {
+    leaving.by = true
+    act(props.sessionID)
+  }
 
   return (
     <VxsMenu placement="bottom-end" gutter={4} open={open()} onOpenChange={setOpen}>
@@ -122,14 +133,20 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
           </VxsMenuSubContent>
         </VxsMenuSub>
         <VxsMenuSeparator />
-        <VxsMenuItem
-          onSelect={() =>
-            void (archived() ? props.actions.unarchive(props.sessionID) : props.actions.archive(props.sessionID))
+        {/* Two rows: one acts once the menu is closed, when `archived` follows the session again. */}
+        <Show
+          when={archived()}
+          fallback={
+            <VxsMenuItem onSelect={() => leave(props.actions.archive)}>
+              {language.t("vxs.header.menu.archive")}
+            </VxsMenuItem>
           }
         >
-          {language.t(archived() ? "vxs.tree.row.unarchiveItem" : "vxs.header.menu.archive")}
-        </VxsMenuItem>
-        <VxsMenuItem danger onSelect={() => props.actions.remove(props.sessionID)}>
+          <VxsMenuItem onSelect={() => void props.actions.unarchive(props.sessionID)}>
+            {language.t("vxs.tree.row.unarchiveItem")}
+          </VxsMenuItem>
+        </Show>
+        <VxsMenuItem danger onSelect={() => leave(props.actions.remove)}>
           {language.t("vxs.header.menu.delete")}
         </VxsMenuItem>
       </VxsMenuContent>

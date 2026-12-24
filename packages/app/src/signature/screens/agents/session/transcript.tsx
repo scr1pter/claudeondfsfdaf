@@ -275,7 +275,6 @@ function EditedCard(props: {
 }) {
   const language = useLanguage()
   const sdk = useSDK()
-  const [rewinding, setRewinding] = createSignal(false)
   const files = createMemo(() => editedFiles(props.record))
   const total = (key: "added" | "removed") => files().reduce((sum, file) => sum + (file[key] ?? 0), 0)
   const title = () =>
@@ -293,12 +292,10 @@ function EditedCard(props: {
   const rewind = async () => {
     const client = sdk().client
     const shown = props.record.diff
-    setRewinding(true)
     // The files as they are now. Anything that is not on the card yet has not been agreed to.
     const read = await props.host.refresh(props.record.id)
     const record = props.host.record(props.record.id)
     if (read && record && record.diff !== shown) {
-      setRewinding(false)
       return void showToast({
         title: language.t("vxs.agentSession.rewind.changed"),
         description: language.t("vxs.agentSession.rewind.changed.detail"),
@@ -319,7 +316,6 @@ function EditedCard(props: {
         (result) => result.data?.applied === true,
         () => false,
       ))
-    setRewinding(false)
     if (!applied)
       return void showToast({
         variant: "error",
@@ -344,9 +340,9 @@ function EditedCard(props: {
           <VxsButton
             kind="ghost"
             size={24}
-            disabled={!!blocked() || rewinding()}
+            disabled={!!blocked() || props.host.finish.stepping(props.record.id)}
             title={blocked() ?? language.t("vxs.agentSession.rewind.tip")}
-            onClick={() => props.host.confirm(key(), () => void rewind())}
+            onClick={() => props.host.confirm(key(), () => void props.host.finish.rewind(props.record.id, rewind))}
           >
             <svg
               width="12"

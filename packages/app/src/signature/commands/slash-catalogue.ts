@@ -54,7 +54,7 @@ export const slashKeyboardOnly: ReadonlySet<string> = new Set(["input.focus"])
 
 export const slashCatalogue: readonly SlashEntry[] = [
   {
-    trigger: "computeragent",
+    trigger: "hands",
     alias: "computer",
     source: { app: "vxs.computer" },
     group: "computer",

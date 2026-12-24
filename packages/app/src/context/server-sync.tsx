@@ -20,11 +20,12 @@ import {
   createRoot,
   createSignal,
   getOwner,
+  on,
   onCleanup,
   onMount,
   untrack,
 } from "solid-js"
-import { createStore, produce, reconcile } from "solid-js/store"
+import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { InitError } from "../pages/error"
 import { ServerSDK } from "./server-sdk"
@@ -35,6 +36,7 @@ import {
   clearProviderRev,
   fetchLatest,
   loadAgentsQuery,
+  loadCommandsQuery,
   loadGlobalConfigQuery,
   loadPathQuery,
   loadProjectsQuery,
@@ -47,7 +49,7 @@ import { applyDirectoryEvent, applyGlobalEvent } from "./global-sync/event-reduc
 import { estimateRootSessionTotal, loadRootSessionsWithFallback } from "./global-sync/session-load"
 import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
-import type { ProjectMeta } from "./global-sync/types"
+import type { ProjectMeta, State } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
 import { formatServerError, isPassingError } from "@/utils/server-errors"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
@@ -63,7 +65,8 @@ import { ServerConnection, useServer } from "./server"
 import { retry } from "@vectordevai/core/util/retry"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
-import { addMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
+import { Worktree } from "@/utils/worktree"
+import { addMcp, authenticateMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
 import {
   NO_CAPABILITIES,
@@ -115,6 +118,7 @@ function makeQueryOptionsApi(
     path: (directory: PathKey | null) =>
       loadPathQuery(scope, directory, directory === null ? serverSDK() : sdkFor(directory)),
     agents: (directory: PathKey) => loadAgentsQuery(scope, directory, sdkFor(directory)),
+    commands: (directory: PathKey) => loadCommandsQuery(scope, directory, sdkFor(directory)),
     references: (directory: PathKey) => loadReferencesQuery(scope, directory, sdkFor(directory)),
     mcp: (directory: PathKey) => loadMcpQuery(scope, directory, sdkFor(directory)),
     mcpResources: (directory: PathKey) => loadMcpResourcesQuery(scope, directory, sdkFor(directory)),
@@ -245,6 +249,19 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   const session = createServerSession(serverSDK.client)
 
+  // A read already on its way may have started before the servers changed, so it starts over.
+  function loadCommands(directory: string, setStore: SetStoreFunction<State>) {
+    void fetchLatest(queryClient, queryOptionsApi.commands(directoryKey(directory)), true)
+      .then((commands) => setStore("command", commands))
+      .catch((err) => {
+        showToast({
+          variant: "error",
+          title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
+          description: formatServerError(err, language.t),
+        })
+      })
+  }
+
   const children = createChildStoreManager({
     owner,
     scope: serverSDK.scope,
@@ -254,19 +271,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     onBootstrap: (directory) => {
       void bootstrapInstance(directory)
     },
-    onMcp: (directory, setStore) => {
-      void retry(() =>
-        sdkFor(directory)
-          .command.list()
-          .then((x) => setStore("command", x.data ?? [])),
-      ).catch((err) => {
-        showToast({
-          variant: "error",
-          title: language.t("toast.project.reloadFailed.title", { project: getFilename(directory) }),
-          description: formatServerError(err, language.t),
-        })
-      })
-    },
+    onMcp: loadCommands,
     onDispose: (directory) => {
       const key = directoryKey(directory)
       queue.clear(key)
@@ -572,6 +577,15 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       return
     }
 
+    // A prompt sent to a new workspace waits for one of these, whatever screen is open (prompt-input/submit.ts).
+    if (event.type === "worktree.ready") {
+      Worktree.ready(serverSDK.scope, directory)
+      // It can be made where a deleted one was.
+      queue.rejoin(directory)
+    }
+    if (event.type === "worktree.failed")
+      Worktree.failed(serverSDK.scope, directory, event.properties.message ?? language.t("common.requestFailed"))
+
     const existing = children.children[key]
     if (!existing) return
     children.mark(key)
@@ -597,6 +611,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       loadMcp: () => {
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcp(key).queryKey })
         void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcpResources(key).queryKey })
+      },
+      // Only a directory with MCP on has the command list; turning it on reads the list anew (onMcp).
+      loadCommands: () => {
+        if (children.mcp(key)) loadCommands(directory, setStore)
       },
       // fetchLatest: a reload after the engine changed cancels a references fetch in flight, and this would otherwise
       // join that fetch and reject with nothing to catch it.
@@ -636,6 +654,18 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   const projectApi = {
     loadSessions,
     readRoots,
+    /** Deletes a workspace of the project at `root`. The engine disposes its instance, which must not load it again. */
+    async removeWorkspace(root: string, directory: string) {
+      queue.leave(directory)
+      return serverSDK.client.worktree
+        .remove({ directory: root, worktreeRemoveInput: { directory } })
+        .then((result) => result.data)
+        .catch((error) => {
+          queue.rejoin(directory)
+          if (children.children[directoryKey(directory)]) queue.push(directory)
+          throw error
+        })
+    },
     meta(directory: string, patch: ProjectMeta) {
       children.projectMeta(directory, patch)
     },
@@ -645,7 +675,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   }
 
   const updateConfigMutation = useMutation(() => ({
-    mutationFn: (config: Config) => serverSDK.client.global.config.update({ config }),
+    // A setting goes back to its default by name: a field left out of a config is left as it is. The client drops a
+    // body with nothing in it, which the engine refuses, so the empty block it belongs to is sent along.
+    mutationFn: (input: Config | { reset: "compaction.max_context" }) =>
+      serverSDK.client.global.config.update(
+        "reset" in input ? { reset: input.reset, config: { compaction: {} } } : { config: input },
+      ),
     onSuccess: (result) => {
       // The update returns the global config as it stands after the save, every global file merged as a fetch would
       // read it, so a switch that saved it reads the new value at once instead of the old one until the reload below
@@ -669,6 +704,17 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     },
   }))
 
+  // The engine can report the folders it reloaded for a save before the save itself has answered.
+  createEffect(
+    on(
+      () => globalStore.reload,
+      (reload) => {
+        if (reload === undefined) queue.resume()
+      },
+      { defer: true },
+    ),
+  )
+
   return {
     data: globalStore,
     set,
@@ -688,9 +734,13 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     // here, and reopening Settings showed whatever it read the first time.
     globalConfig: () => configQuery.data,
     globalConfigFailed: () => configQuery.isError,
-    refreshProviders: () =>
+    /** Reads the model lists again, or one project's alone. */
+    refreshProviders: (directory?: string) =>
       queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey[0] === serverSDK.scope && query.queryKey[2] === "providers",
+        predicate: (query) =>
+          query.queryKey[0] === serverSDK.scope &&
+          query.queryKey[2] === "providers" &&
+          (!directory || query.queryKey[1] === directoryKey(directory)),
       }),
     /** Resolves once the project's store holds its own model list, or that list could not be read. */
     providersSettled: (directory: string) =>
@@ -752,7 +802,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         await queryClient.refetchQueries(queryOptionsApi.mcp(key))
         await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
       },
-      toggle: async (directory: string, name: string) => {
+      toggle: async (directory: string, name: string, showSignInLink: (url: string) => void) => {
         const key = directoryKey(directory)
         const sdk = sdkFor(key)
         const status = children.child(key, { bootstrap: false })[0].mcp[name].status
@@ -764,9 +814,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           disconnect: async () => {
             await sdk.mcp.disconnect({ name })
           },
-          authenticate: async () => {
-            await sdk.mcp.auth.authenticate({ name })
-          },
+          authenticate: () =>
+            authenticateMcp({
+              mcp: sdk.mcp,
+              name,
+              listen: (heard) =>
+                serverSDK.event.listen((e) => {
+                  if (directoryKey(e.name) === key) heard(e.details)
+                }),
+              show: showSignInLink,
+            }),
           refresh: async () => {
             await queryClient.refetchQueries(queryOptionsApi.mcp(key))
             await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))

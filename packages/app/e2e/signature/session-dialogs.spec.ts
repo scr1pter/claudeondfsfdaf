@@ -706,10 +706,13 @@ test("push: an account without repositories makes a private one", async ({ page 
   await expect(push.getByText("No repositories yet — create one below.")).toBeVisible()
   await push.getByRole("radio", { name: "Create new repository" }).click()
   await push.getByRole("textbox", { name: "Repository name" }).fill("evidence")
+  await push.getByRole("textbox", { name: "Description" }).fill("Marks findings without evidence")
   await expect(push.getByRole("switch", { name: "Private repository" })).toBeChecked()
   await push.getByRole("button", { name: "Commit & push" }).click()
   await expect(push.getByText("Repository is up to date")).toBeVisible()
-  expect((await seen(page)).pushed[0]).toMatchObject({ createNew: { name: "evidence", private: true } })
+  expect((await seen(page)).pushed[0]).toMatchObject({
+    createNew: { name: "evidence", private: true, description: "Marks findings without evidence" },
+  })
 })
 
 test("push: signing in shows the code, and approving it opens the repositories", async ({ page }) => {
@@ -824,6 +827,7 @@ test("status: the tabs take the arrow keys, and the switches do what they say", 
   await page.route(/\/mcp\/[^/]+\/(?:connect|disconnect|auth\/authenticate)(?:\?|$)/, (route) =>
     route.request().method() === "POST" ? route.fulfill({ json: true }) : route.fallback(),
   )
+  // A sign-in that is still to be done leaves the chip as the board draws it.
   const chip = page.getByRole("button", { name: "Status: Ready. Server configurations" })
   await chip.click()
   const popover = page.locator("[data-vxs-status-popover]")
@@ -856,7 +860,32 @@ test("status: the tabs take the arrow keys, and the switches do what they say", 
   await popover.getByRole("tab", { name: "Servers" }).click()
   await popover.getByRole("button", { name: "Manage servers" }).click()
   await expect(popover).toHaveCount(0)
-  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/settings\/servers$/)
+  await expect(page.getByRole("heading", { level: 1, name: "Servers", exact: true })).toBeVisible()
+})
+
+test("status: the chip says when the server does not answer, and when it does again", async ({ page }) => {
+  await open(page)
+  const chip = page.locator('[data-vxs-part="header-status"]')
+  const color = () =>
+    chip.locator('[data-vxs-part="header-status-dot"]').evaluate((dot) => getComputedStyle(dot).backgroundColor)
+  await expect(chip).toHaveText("Ready")
+  await expect(chip).toHaveAccessibleName("Status: Ready. Server configurations")
+  const ready = await color()
+  const lost = { value: true }
+  await page.route(/\/global\/(health|event)/, (route) => (lost.value ? route.abort() : route.fallback()))
+  await expect(chip).toHaveText("Offline", { timeout: 40_000 })
+  await expect(chip).toHaveAccessibleName("Status: Offline. Server configurations")
+  expect(await color()).not.toBe(ready)
+  lost.value = false
+  await expect(chip).toHaveText("Ready", { timeout: 40_000 })
+  expect(await color()).toBe(ready)
+})
+
+test("status: an MCP server that failed shows on the chip", async ({ page }) => {
+  await open(page, { mcp: { docs: { status: "failed", error: "Connection refused" } } })
+  const chip = page.getByRole("button", { name: "Status: Ready. An MCP server failed. Server configurations" })
+  await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toHaveCSS("background-color", "rgb(232, 119, 125)")
 })
 
 test("status: a plugin that did not start says so, in a toast and in its tab", async ({ page }) => {
@@ -892,6 +921,17 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
         (range) => !(range as Range).startContainer.parentElement?.closest("[data-vector-session-conversation]"),
       ).length,
     }))
+  // The colours are there only while the bar is: as rules of every element they make each scroll step more work.
+  const colour = () =>
+    page
+      .locator("[data-vxs-transcript]")
+      .first()
+      .evaluate((element) =>
+        ["vxs-find", "vxs-find-current"].map(
+          (name) => getComputedStyle(element, `::highlight(${name})`).backgroundColor,
+        ),
+      )
+  expect(await colour()).toEqual(["rgba(214, 169, 92, 0.22)", "rgba(214, 169, 92, 0.45)"])
   const first = await lit()
   // The sidebar's "Warn on review model evidence" and the header's title are no matches.
   expect(first.outside).toBe(0)
@@ -919,6 +959,7 @@ test("find: matches light up in the chat alone, step with Enter and go when it c
   await expect(find).toHaveCount(0)
   await expect(box).toBeFocused()
   expect((await lit()).all).toBe(0)
+  expect(await colour()).toEqual(["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"])
 })
 
 test("find: a match inside a very long message comes on screen itself", async ({ page }) => {

@@ -93,9 +93,10 @@ export function isAbortError(error: unknown): error is DOMException {
 }
 
 /**
- * Decides one model call over a WebSocket the way Egress decides any other, and logs it while Vector Local is on: Bun
- * serves the ws package itself, past the egress guard (under Node the guard sees its socket too). It runs for every
- * call, on a new socket or a pooled one, so a socket opened while Vector Local was off carries nothing once it is on.
+ * Decides one model call over a WebSocket the way Egress decides any other, and logs it while Vector Local or zero data
+ * retention is on: Bun serves the ws package itself, past the egress guard (under Node the guard sees its socket too).
+ * It runs for every call, on a new socket or a pooled one, so a socket opened while Vector Local was off carries nothing
+ * once it is on.
  * Returns the refusal, or the proxy the call may use: Bun does not apply HTTP(S)_PROXY to WebSockets unless the proxy
  * is supplied explicitly, and with Vector Local on a model call for this computer or your network never goes through
  * one.

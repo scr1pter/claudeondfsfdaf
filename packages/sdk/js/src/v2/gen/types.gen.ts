@@ -769,6 +769,13 @@ export type PtyOwner = {
   sessionID: string
 }
 
+export type PtyFailure = {
+  id: number
+  command: string
+  cwd: string
+  exitCode: number
+}
+
 export type Pty = {
   id: string
   title: string
@@ -779,6 +786,7 @@ export type Pty = {
   pid: number
   exitCode?: number
   owner?: PtyOwner
+  failure?: PtyFailure
 }
 
 export type Todo = {
@@ -3053,6 +3061,8 @@ export type ExperimentalCapabilities = {
   codeReviewAfterTask?: boolean
   connections?: boolean
   zeroDataRetention?: boolean
+  sessionContext?: boolean
+  permissionMode?: boolean
 }
 
 export type ToolListItem = {
@@ -3323,6 +3333,24 @@ export type FileContent = {
 export type FileWriteResult = {
   path: string
   bytes: number
+}
+
+export type FileUndoResult = {
+  id: string
+  file: string
+  change: "block" | "file-removed" | "file-restored"
+}
+
+export type FileUndoError = {
+  name: "FileUndoError"
+  data: {
+    message: string
+    reason: "busy" | "changed" | "unsupported" | "read-only" | "too-large" | "expired" | "failed"
+  }
+}
+
+export type FileUndoRestoreResult = {
+  file: string
 }
 
 export type File = {
@@ -3684,6 +3712,8 @@ export type LocalConfirmError = {
   }
 }
 
+export type EgressSetting = "local" | "zdr"
+
 export type EgressClass = "this-computer" | "your-network" | "listed" | "internet"
 
 export type EgressDecision = "allow" | "ask" | "block"
@@ -3713,11 +3743,29 @@ export type EgressRule =
   | "web-port"
   | "proxy-environment"
   | "window-rule"
+  | "zero-data-retention"
 
 export type EgressCarried = {
   personal: number
   documents: number
   repository: number
+}
+
+export type EgressZdrRule =
+  | "agreement"
+  | "this-computer"
+  | "refused"
+  | "web-allowed"
+  | "not-a-model-call"
+  | "unchecked"
+  | "unlabelled"
+
+export type EgressZdr = {
+  decision: "allow" | "block"
+  rule: EgressZdrRule
+  reason: string
+  refusal?: string
+  agreement?: string
 }
 
 export type EgressEvent = {
@@ -3739,6 +3787,10 @@ export type EgressEvent = {
   carried: EgressCarried
   frame?: string
   resource?: "page" | "subresource"
+  zdr?: EgressZdr
+  settings?: Array<EgressSetting>
+  provider?: string
+  agent?: string
 }
 
 export type EgressSummary = {
@@ -3826,6 +3878,15 @@ export type LocalCheckResult = {
   result: "pass" | "fail" | "off"
   rows: Array<LocalCheckRow>
   model?: LocalModelCheck
+}
+
+export type LocalRequirement = {
+  model: string
+  tokens: number
+  context: number
+  output: number
+  hosted: boolean
+  tools: boolean
 }
 
 export type LocalSuggestion = {
@@ -4862,6 +4923,15 @@ export type PtyNotFoundError = {
   message: string
 }
 
+export type PtyFailureOutput = {
+  id: number
+  command: string
+  cwd: string
+  exitCode: number
+  output: string
+  truncated: boolean
+}
+
 export type PtyForbiddenError = {
   _tag: "PtyForbiddenError"
   message: string
@@ -5139,6 +5209,75 @@ export type Session2 = {
   }
 }
 
+export type SessionContextItem = {
+  /**
+   * An MCP server's name, a skill's name, or a rules file's path, relative to the project when it is inside it
+   */
+  name: string
+  tokens: number
+  tools?: number
+}
+
+export type SessionContextGroup = {
+  key:
+    | "system"
+    | "rules"
+    | "memory"
+    | "skills"
+    | "tools"
+    | "mcp"
+    | "unmeasured"
+    | "summary"
+    | "prompts"
+    | "replies"
+    | "results"
+    | "files"
+    | "notes"
+    | "reply"
+  tokens: number
+  tools?: number
+  items?: Array<SessionContextItem>
+}
+
+export type SessionContext = {
+  /**
+   * empty: no model has answered yet. measured: the parts add up to the tokens the provider reported for the last request and its reply. estimated: the history was compacted since, so the total is an estimate too.
+   */
+  state: "empty" | "measured" | "estimated"
+  /**
+   * Tokens of the context in use
+   */
+  tokens: number
+  /**
+   * Tokens of the last request, cached ones included
+   */
+  input: number
+  window?: number
+  free?: number
+  compact: {
+    auto: boolean
+    at?: number
+    /**
+     * Tokens of the window that auto-compact keeps free
+     */
+    reserved: number
+    limit?: number
+    last?: number
+  }
+  groups: Array<SessionContextGroup>
+  last?: {
+    messageID: string
+    providerID: string
+    modelID: string
+    agent: string
+    time: number
+  }
+  /**
+   * Vector Codium answered it, whose usage is shown in percent only
+   */
+  codium: boolean
+}
+
 export type SessionBusyError = {
   _tag: "SessionBusyError"
   sessionID: string
@@ -5367,11 +5506,81 @@ export type Session5 = {
   }
 }
 
+export type Session6 = {
+  id: string
+  slug: string
+  projectID: string
+  workspaceID?: string
+  directory: string
+  path?: string
+  parentID?: string
+  internal?: string
+  summary?: {
+    additions: number
+    deletions: number
+    files: number
+    diffs?: Array<SnapshotFileDiff>
+  }
+  cost?: number
+  unpricedSteps?: number
+  codiumSteps?: number
+  tokensOwnOnly?: boolean
+  subagentTokensOwnOnly?: boolean
+  subagentCost?: number
+  subagentUnpricedSteps?: number
+  subagentCodiumSteps?: number
+  subagentTokens?: {
+    input: number
+    output: number
+    reasoning: number
+    cache: {
+      read: number
+      write: number
+    }
+  }
+  tokens?: {
+    input: number
+    output: number
+    reasoning: number
+    cache: {
+      read: number
+      write: number
+    }
+  }
+  share?: {
+    url: string
+  }
+  title: string
+  agent?: string
+  model?: {
+    id: string
+    providerID: string
+    variant?: string
+  }
+  version: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
+    updated: number
+    compacting?: number
+    archived?: number
+  }
+  permission?: PermissionRuleset
+  revert?: {
+    messageID: string
+    partID?: string
+    snapshot?: string
+    diff?: string
+  }
+}
+
 export type EffectHttpApiErrorInternalServerError = {
   _tag: "InternalServerError"
 }
 
-export type Session6 = {
+export type Session7 = {
   id: string
   slug: string
   projectID: string
@@ -5489,7 +5698,7 @@ export type SubtaskPartInput = {
   command?: string
 }
 
-export type Session7 = {
+export type Session8 = {
   id: string
   slug: string
   projectID: string
@@ -5559,7 +5768,7 @@ export type Session7 = {
   }
 }
 
-export type Session8 = {
+export type Session9 = {
   id: string
   slug: string
   projectID: string
@@ -5769,6 +5978,11 @@ export type ZdrStatus = {
     attested: Array<string | ZdrAttestation>
   }
   models: Array<ZdrModel>
+  log: {
+    directory: string
+    retain_days: number
+    problem?: string
+  }
 }
 
 export type ZdrError = {
@@ -8020,6 +8234,7 @@ export type WorkflowPlanAgentStage = {
   verify?: {
     agent: string
     maxRounds: number
+    model?: string
   }
 }
 
@@ -12724,7 +12939,9 @@ export type GlobalConfigGetResponse = GlobalConfigGetResponses[keyof GlobalConfi
 export type GlobalConfigUpdateData = {
   body?: Config
   path?: never
-  query?: never
+  query?: {
+    reset?: "compaction.max_context"
+  }
   url: "/global/config"
 }
 
@@ -12749,6 +12966,39 @@ export type GlobalConfigUpdateResponses = {
 }
 
 export type GlobalConfigUpdateResponse = GlobalConfigUpdateResponses[keyof GlobalConfigUpdateResponses]
+
+export type GlobalConfigForgetData = {
+  body?: {
+    permission: {
+      [key: string]: PermissionObjectConfig
+    }
+  }
+  path?: never
+  query?: never
+  url: "/global/config/forget"
+}
+
+export type GlobalConfigForgetErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ConfigLocked | ForbiddenError
+   */
+  403: ConfigLocked | ForbiddenError
+}
+
+export type GlobalConfigForgetError = GlobalConfigForgetErrors[keyof GlobalConfigForgetErrors]
+
+export type GlobalConfigForgetResponses = {
+  /**
+   * Whether the global config changed
+   */
+  200: boolean
+}
+
+export type GlobalConfigForgetResponse = GlobalConfigForgetResponses[keyof GlobalConfigForgetResponses]
 
 export type GlobalDisposeData = {
   body?: never
@@ -14992,6 +15242,89 @@ export type FileWriteResponses = {
 
 export type FileWriteResponse = FileWriteResponses[keyof FileWriteResponses]
 
+export type FileUndoData = {
+  body?: {
+    /**
+     * The path the diff names: relative to the repository's root
+     */
+    file: string
+    source: "git" | "branch" | "turn"
+    sessionID?: string
+    messageID?: string
+    block: {
+      /**
+       * First line of the block in the version the file is compared with
+       */
+      line: number
+      before: string
+      after: string
+    }
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/file/undo"
+}
+
+export type FileUndoErrors = {
+  /**
+   * FileUndoError | InvalidRequestError
+   */
+  400: FileUndoError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type FileUndoError2 = FileUndoErrors[keyof FileUndoErrors]
+
+export type FileUndoResponses = {
+  /**
+   * Block undone
+   */
+  200: FileUndoResult
+}
+
+export type FileUndoResponse = FileUndoResponses[keyof FileUndoResponses]
+
+export type FileUndoRestoreData = {
+  body?: {
+    id: string
+    file: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/file/undo/restore"
+}
+
+export type FileUndoRestoreErrors = {
+  /**
+   * FileUndoError | InvalidRequestError
+   */
+  400: FileUndoError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type FileUndoRestoreError = FileUndoRestoreErrors[keyof FileUndoRestoreErrors]
+
+export type FileUndoRestoreResponses = {
+  /**
+   * Block put back
+   */
+  200: FileUndoRestoreResult
+}
+
+export type FileUndoRestoreResponse = FileUndoRestoreResponses[keyof FileUndoRestoreResponses]
+
 export type FileStatusData = {
   body?: never
   path?: never
@@ -15361,6 +15694,7 @@ export type CommandListData = {
   query?: {
     directory?: string
     workspace?: string
+    sessionID?: string
   }
   url: "/command"
 }
@@ -15857,6 +16191,8 @@ export type LocalEgressListData = {
     since?: number
     session?: string
     blocked?: boolean | "true" | "false"
+    setting?: EgressSetting
+    kept?: boolean | "true" | "false"
   }
   url: "/local/egress"
 }
@@ -15876,7 +16212,7 @@ export type LocalEgressListError = LocalEgressListErrors[keyof LocalEgressListEr
 
 export type LocalEgressListResponses = {
   /**
-   * The network log in memory, oldest first
+   * The network log's latest requests, oldest first
    */
   200: Array<EgressEvent>
 }
@@ -15925,6 +16261,7 @@ export type LocalEgressExportData = {
     since?: number
     session?: string
     blocked?: boolean | "true" | "false"
+    setting?: EgressSetting
     format?: "jsonl" | "csv"
   }
   url: "/local/egress/export"
@@ -16202,6 +16539,40 @@ export type LocalStartupReleaseResponses = {
 
 export type LocalStartupReleaseResponse = LocalStartupReleaseResponses[keyof LocalStartupReleaseResponses]
 
+export type LocalRequirementData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    model?: string
+    role?: "agent" | "subagent" | "review" | "judge" | "research"
+  }
+  url: "/local/requirement"
+}
+
+export type LocalRequirementErrors = {
+  /**
+   * LocalError | InvalidRequestError
+   */
+  400: LocalError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type LocalRequirementError = LocalRequirementErrors[keyof LocalRequirementErrors]
+
+export type LocalRequirementResponses = {
+  /**
+   * The context the role needs
+   */
+  200: LocalRequirement
+}
+
+export type LocalRequirementResponse = LocalRequirementResponses[keyof LocalRequirementResponses]
+
 export type LocalRecommendData = {
   body?: never
   path?: never
@@ -16275,6 +16646,7 @@ export type McpAddData = {
     secrets?: {
       [key: string]: string
     }
+    sessionID?: string
   }
   path?: never
   query?: {
@@ -16551,6 +16923,7 @@ export type McpRemoveData = {
   query?: {
     directory?: string
     workspace?: string
+    sessionID?: string
   }
   url: "/mcp/{name}"
 }
@@ -19390,6 +19763,7 @@ export type PtyUpdateData = {
       rows: number
       cols: number
     }
+    dismissedFailure?: number
   }
   path: {
     ptyID: string
@@ -19426,6 +19800,44 @@ export type PtyUpdateResponses = {
 }
 
 export type PtyUpdateResponse = PtyUpdateResponses[keyof PtyUpdateResponses]
+
+export type PtyFailureData = {
+  body?: never
+  path: {
+    ptyID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/pty/{ptyID}/failure"
+}
+
+export type PtyFailureErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * PtyNotFoundError
+   */
+  404: PtyNotFoundError
+}
+
+export type PtyFailureError = PtyFailureErrors[keyof PtyFailureErrors]
+
+export type PtyFailureResponses = {
+  /**
+   * Failed command
+   */
+  200: PtyFailureOutput
+}
+
+export type PtyFailureResponse = PtyFailureResponses[keyof PtyFailureResponses]
 
 export type PtyConnectTokenData = {
   body?: never
@@ -20763,6 +21175,44 @@ export type SessionTodoResponses = {
 
 export type SessionTodoResponse = SessionTodoResponses[keyof SessionTodoResponses]
 
+export type SessionContextData = {
+  body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/context"
+}
+
+export type SessionContextErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionContextError = SessionContextErrors[keyof SessionContextErrors]
+
+export type SessionContextResponses = {
+  /**
+   * What the session's context is made of
+   */
+  200: SessionContext
+}
+
+export type SessionContextResponse = SessionContextResponses[keyof SessionContextResponses]
+
 export type SessionDiffData = {
   body?: never
   path: {
@@ -21073,6 +21523,47 @@ export type SessionForkResponses = {
 
 export type SessionForkResponse = SessionForkResponses[keyof SessionForkResponses]
 
+export type SessionModeData = {
+  body?: {
+    mode: "manual" | "full"
+    key: string
+  }
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{sessionID}/mode"
+}
+
+export type SessionModeErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionModeError = SessionModeErrors[keyof SessionModeErrors]
+
+export type SessionModeResponses = {
+  /**
+   * Session in its new mode
+   */
+  200: Session6
+}
+
+export type SessionModeResponse = SessionModeResponses[keyof SessionModeResponses]
+
 export type SessionAbortData = {
   body?: never
   path: {
@@ -21190,7 +21681,7 @@ export type SessionUnshareResponses = {
   /**
    * Session without a public share
    */
-  200: Session6
+  200: Session7
 }
 
 export type SessionUnshareResponse = SessionUnshareResponses[keyof SessionUnshareResponses]
@@ -21573,7 +22064,7 @@ export type SessionRevertResponses = {
   /**
    * Updated session
    */
-  200: Session7
+  200: Session8
 }
 
 export type SessionRevertResponse = SessionRevertResponses[keyof SessionRevertResponses]
@@ -21615,7 +22106,7 @@ export type SessionUnrevertResponses = {
   /**
    * Updated session
    */
-  200: Session8
+  200: Session9
 }
 
 export type SessionUnrevertResponse = SessionUnrevertResponses[keyof SessionUnrevertResponses]
@@ -25263,6 +25754,7 @@ export type V2PtyUpdateData = {
       rows: number
       cols: number
     }
+    dismissedFailure?: number
   }
   path: {
     ptyID: string
@@ -25308,6 +25800,53 @@ export type V2PtyUpdateResponses = {
 }
 
 export type V2PtyUpdateResponse = V2PtyUpdateResponses[keyof V2PtyUpdateResponses]
+
+export type V2PtyFailureData = {
+  body?: never
+  path: {
+    ptyID: string
+  }
+  query?: {
+    location?: {
+      directory?: string
+      workspace?: string
+    }
+  }
+  url: "/api/pty/{ptyID}/failure"
+}
+
+export type V2PtyFailureErrors = {
+  /**
+   * InvalidRequestError
+   */
+  400: InvalidRequestError
+  /**
+   * UnauthorizedError
+   */
+  401: UnauthorizedError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * PtyNotFoundError
+   */
+  404: PtyNotFoundError
+}
+
+export type V2PtyFailureError = V2PtyFailureErrors[keyof V2PtyFailureErrors]
+
+export type V2PtyFailureResponses = {
+  /**
+   * Success
+   */
+  200: {
+    location: LocationInfo
+    data: PtyFailureOutput
+  }
+}
+
+export type V2PtyFailureResponse = V2PtyFailureResponses[keyof V2PtyFailureResponses]
 
 export type V2PtyConnectTokenData = {
   body?: never

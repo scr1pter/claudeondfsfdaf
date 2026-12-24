@@ -1,11 +1,15 @@
 import { createRoot, getOwner, onCleanup } from "solid-js"
 
+/**
+ * One item per key, shared by every owner that asks for it. What the item sets up while it is made (event
+ * subscriptions, effects) ends with its last owner, not with the first one: a page can hand its item to the next page
+ * and go.
+ */
 export function createRefCountMap<T>(
   create: (key: string) => T,
   remove?: (key: string) => void,
   identity: (key: string) => string = (key) => key,
 ) {
-  // An item outlives the owner that asked for it first: it has a root of its own, disposed with its last owner.
   const items = new Map<string, { value: T; dispose: () => void }>()
   const refCounts = new Map<string, number>()
 

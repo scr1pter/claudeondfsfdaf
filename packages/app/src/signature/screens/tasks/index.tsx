@@ -21,6 +21,7 @@ import { taskCost } from "@/features/background-tasks/task-board-model"
 import { limitsLine } from "@/features/background-tasks/task-limits"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { settled } from "@/features/cloud/hosted/hosted-pane-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { ConnectTaskRows } from "@/features/connect/task-rows-section"
 import { signatureSample } from "@/signature/data/sample"
@@ -154,7 +155,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
   const lost = (card: TaskCard) => card.agents.every((agent) => tasks.interrupted().includes(agent))
   const finished = createMemo(() => tasks.finished().filter((card) => !lost(card)))
   const total = () => tasks.live().length + finished().length
-  const computers = () => !!hands() || (cloud()?.live().length ?? 0) > 0
+  const computers = () => {
+    const computer = cloud()
+    return !!hands() || (!!computer && !settled(computer.failure()) && computer.live().length > 0)
+  }
   const listed = () => total() > 0 || tasks.shells().length > 0 || tasks.interrupted().length > 0
 
   // Cards already listed when the pane opens are simply there; one that arrives later eases in, once.

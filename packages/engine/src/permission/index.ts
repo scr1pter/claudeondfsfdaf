@@ -40,6 +40,15 @@ export interface Interface {
   readonly approved: () => Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
   /** Forgets this folder's "always" answer for one permission and pattern, so it asks again. Returns whether it held. */
   readonly forget: (rule: { permission: string; pattern: string }) => Effect.Effect<boolean>
+  /**
+   * Takes over what the person's settings say about single sites, all of it in the file's order, for every folder. One
+   * that asks or refuses holds at once, also in a run that keeps its earlier rules until it ends. Those in `named` were
+   * just chosen, and take back the "always" answers given for the site.
+   */
+  readonly settle: (
+    rules: ReadonlyArray<PermissionV1.Rule>,
+    named: ReadonlyArray<PermissionV1.Rule>,
+  ) => Effect.Effect<void>
 }
 
 interface PendingEntry {
@@ -77,6 +86,16 @@ const layer = Layer.effect(
     // "Allow always" lasts until Vector quits. The rules are kept here by folder rather than in the instance state, so
     // a folder that reloads (a settings change, a trust or prompt-file approval) keeps them.
     const approvals = new Map<string, PermissionV1.Rule[]>()
+    // What the person's own config says about single sites, in its order.
+    const settled: { rules: ReadonlyArray<PermissionV1.Rule> } = { rules: [] }
+    // What the rules in force say. A settled one only tightens them: a site it allows is left to the run's own rules.
+    const current = (permission: string, pattern: string, ruleset: PermissionV1.Ruleset) => {
+      const own = evaluate(permission, pattern, ruleset)
+      const latest = settled.rules.findLast(
+        (rule) => rule.permission === permission && Wildcard.match(pattern, rule.pattern),
+      )
+      return latest && latest.action !== "allow" && own.action !== "deny" ? latest : own
+    }
     const state = yield* InstanceState.make<State>(
       Effect.fn("Permission.state")(function* (ctx) {
         const approved = approvals.get(ctx.directory) ?? []
@@ -108,8 +127,8 @@ const layer = Layer.effect(
         for (const pattern of request.patterns) {
           // Approvals are shared by every session in the instance and come last, so on their own they would override a
           // session's deny (plan mode, a review session). They may only turn an ask into an allow.
-          const own = evaluate(request.permission, pattern, ruleset)
-          const rule = own.action === "deny" ? own : evaluate(request.permission, pattern, ruleset, approved)
+          const own = current(request.permission, pattern, ruleset)
+          const rule = own.action === "deny" ? own : evaluate(request.permission, pattern, [own], approved)
           yield* Effect.logInfo("evaluated", { permission: request.permission, pattern, action: rule })
           if (rule.action === "deny") {
             return yield* new PermissionV1.DeniedError({
@@ -130,7 +149,9 @@ const layer = Layer.effect(
           sessionID: request.sessionID,
           permission: request.permission,
           patterns: request.patterns,
-          metadata: request.metadata,
+          // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer: a window
+          // that loads then would show no request of the folder, and the agent would wait for good.
+          metadata: JSON.parse(JSON.stringify(request.metadata ?? {})),
           always: request.always,
           tool: request.tool,
         }
@@ -256,11 +277,8 @@ const layer = Layer.effect(
         if (PermissionPolicy.requiresApproval(input.permission, input.always, input.patterns)) return false
         const data = yield* InstanceState.get(state)
         return input.patterns.every((pattern) => {
-          const own = evaluate(input.permission, pattern, input.ruleset)
-          return (
-            own.action !== "deny" &&
-            evaluate(input.permission, pattern, input.ruleset, data.approved).action === "allow"
-          )
+          const own = current(input.permission, pattern, input.ruleset)
+          return own.action !== "deny" && evaluate(input.permission, pattern, [own], data.approved).action === "allow"
         })
       },
       (effect, input) => TaskPlace.atHome(input.sessionID)(effect),
@@ -279,7 +297,27 @@ const layer = Layer.effect(
       return true
     })
 
-    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules, forget })
+    const settle = Effect.fn("Permission.settle")(function* (
+      rules: ReadonlyArray<PermissionV1.Rule>,
+      named: ReadonlyArray<PermissionV1.Rule>,
+    ) {
+      settled.rules = rules
+      const tighter = named.filter((rule) => rule.action !== "allow")
+      // Each array is changed in place: a loaded folder's state holds the same one.
+      for (const approved of approvals.values())
+        approved.splice(
+          0,
+          approved.length,
+          ...approved.filter(
+            (item) =>
+              !tighter.some(
+                (rule) => rule.permission === item.permission && Wildcard.match(item.pattern, rule.pattern),
+              ),
+          ),
+        )
+    })
+
+    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules, forget, settle })
   }),
 )
 

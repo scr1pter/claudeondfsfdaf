@@ -8,6 +8,7 @@ import {
   getNodeLength,
   getTextLength,
   isNormalizedEditor,
+  leavePill,
   parsePromptFromDOM,
   setCursorPosition,
   setRangeEdge,
@@ -24,6 +25,37 @@ describe("prompt-input editor dom", () => {
     expect((container.childNodes[1] as HTMLElement).tagName).toBe("BR")
     expect((container.childNodes[2] as HTMLElement).tagName).toBe("BR")
     expect(container.childNodes[3]?.textContent).toBe("bar")
+  })
+
+  test("a caret inside a pill's name goes behind the pill, or in front from its very start", () => {
+    const editor = document.createElement("div")
+    document.body.appendChild(editor)
+    const pill = createPill({ type: "file", path: "a.ts", content: "@a.ts", start: 4, end: 9 })
+    editor.append("see ", pill, " now")
+    const name = pill.firstChild!
+    const selection = window.getSelection()!
+    for (const [offset, at] of [
+      [0, 4],
+      [1, 9],
+      [5, 9],
+    ] as const) {
+      selection.collapse(name, offset)
+      leavePill(editor)
+      expect(selection.anchorNode).toBe(editor)
+      expect(getCursorPosition(editor)).toBe(at)
+    }
+    // Part of the name can be selected and copied; only typing takes the selection away from it.
+    selection.setBaseAndExtent(name, 1, name, 5)
+    leavePill(editor)
+    expect(selection.toString()).toBe("a.ts")
+    leavePill(editor, true)
+    expect(selection.isCollapsed).toBe(true)
+    expect(getCursorPosition(editor)).toBe(9)
+    // Beside a pill, nothing moves.
+    selection.collapse(editor.lastChild, 2)
+    leavePill(editor, true)
+    expect(selection.anchorNode).toBe(editor.lastChild)
+    editor.remove()
   })
 
   test("createTextFragment keeps trailing newline as terminal break", () => {
@@ -228,5 +260,41 @@ describe("prompt-input editor dom", () => {
       window.getSelection()?.removeAllRanges()
       editor.remove()
     }
+  })
+})
+
+describe("leavePill", () => {
+  const editor = () => {
+    const root = document.createElement("div")
+    const pill = createPill({ type: "file", path: "src/a.ts", content: "@src/a.ts", start: 4, end: 13 })
+    root.append("see ", pill, " now")
+    document.body.replaceChildren(root)
+    return { root, pill }
+  }
+
+  test("a caret that a click put into a pill goes behind it, where a letter can be typed", () => {
+    const { root, pill } = editor()
+    window.getSelection()!.collapse(pill.firstChild, 3)
+    leavePill(root)
+    const range = window.getSelection()!.getRangeAt(0)
+    expect(range.collapsed).toBe(true)
+    expect(range.startContainer).toBe(root)
+    expect(range.startOffset).toBe(2)
+    expect(getCursorPosition(root)).toBe("see @src/a.ts".length)
+
+    window.getSelection()!.collapse(pill.firstChild, 0)
+    leavePill(root)
+    expect(getCursorPosition(root)).toBe("see ".length)
+  })
+
+  test("a caret in the text and a selected piece of a pill stay", () => {
+    const { root, pill } = editor()
+    window.getSelection()!.collapse(root.firstChild, 2)
+    leavePill(root)
+    expect(getCursorPosition(root)).toBe(2)
+
+    window.getSelection()!.setBaseAndExtent(pill.firstChild!, 1, pill.firstChild!, 4)
+    leavePill(root)
+    expect(window.getSelection()!.toString()).toBe("src")
   })
 })

@@ -1,0 +1,27 @@
+/* What the composer's zero data retention chip opens. */
+
+.zdr-popover {
+  width: 300px;
+  max-width: calc(100vw - 24px);
+}
+
+[data-slot="zdr-popover-about"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  color: var(--v2-text-text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+[data-slot="zdr-popover-about"] strong {
+  color: var(--v2-text-text-base);
+  font-weight: 530;
+}
+
+[data-slot="zdr-popover-counts"] {
+  /* Two lines from the start: the menu would move under a resting pointer once the counts are read, and lose focus. */
+  min-height: 2lh;
+  font-variant-numeric: tabular-nums;
+}

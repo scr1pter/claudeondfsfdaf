@@ -213,6 +213,6 @@ function ModelRow(props: {
   )
 }
 
-function modelID(option: MemoryModelOption): MemoryModelPayload["model"] {
+export function modelID(option: MemoryModelOption): MemoryModelPayload["model"] {
   return option.id === "granite-small-r2-q8" ? "granite-small-r2-q8" : "arctic-embed-xs-q8"
 }

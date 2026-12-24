@@ -80,7 +80,7 @@ class FakeContents {
     removeListener: () => undefined,
   }
   async loadURL(url: string) {
-    this.emit("did-start-navigation")
+    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
     this.url = url
   }
   isLoading() {

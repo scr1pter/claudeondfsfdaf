@@ -48,13 +48,16 @@ import { Plugin } from "@/plugin"
 import { PluginPtyEnvironment } from "@/plugin/pty-environment"
 import { InstanceStore } from "@/project/instance-store"
 import { Project } from "@/project/project"
+import { FileUndo } from "@/project/file-undo"
 import { Vcs } from "@/project/vcs"
 import { ProviderAuth } from "@/provider/auth"
 import { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { SessionCodeReview } from "@/session/code-review"
 import { SessionCompaction } from "@/session/compaction"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { Instruction } from "@/session/instruction"
+import { SystemPrompt } from "@/session/system"
 import { LLM } from "@/session/llm"
 import { SessionProcessor } from "@/session/processor"
 import { SessionPrompt } from "@/session/prompt"
@@ -341,11 +344,13 @@ const app = LayerNode.group([
   SessionRunState.node,
   SessionProcessor.node,
   SessionCompaction.node,
+  SessionContextBreakdown.node,
   SessionRevert.node,
   SessionSummary.node,
   SessionPrompt.node,
   SessionDistill.node,
   Instruction.node,
+  SystemPrompt.node,
   LLM.node,
   LSP.node,
   MCP.node,
@@ -357,6 +362,7 @@ const app = LayerNode.group([
   Format.node,
   Project.node,
   Vcs.node,
+  FileUndo.node,
   Workspace.node,
   Worktree.node,
   Installation.node,

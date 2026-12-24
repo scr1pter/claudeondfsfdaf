@@ -10,11 +10,21 @@ import { AgentV2 } from "./agent"
 import { SessionV2 } from "./session"
 import { SessionStore } from "./session/store"
 import { internalSessionPermissions } from "./session/permission"
+import { SessionMode } from "./session/mode"
+import { Database } from "./database/database"
 import { Wildcard } from "./util/wildcard"
 import { PermissionSaved } from "./permission/saved"
 
 export { Effect, Rule, Ruleset } from "@vectordevai/schema/permission"
 const missingAgentPermissions: Permission.Ruleset = [{ action: "*", resource: "*", effect: "deny" }]
+
+// In Manual every edit and command asks a person, and no window shows this runner's questions, so it refuses them
+// rather than wait for an answer or run unasked.
+const manualPermissions: Permission.Ruleset = ["edit", "shell", "bash"].map((action) => ({
+  action,
+  resource: "*",
+  effect: "deny",
+}))
 
 export const ID = Permission.ID
 export type ID = typeof ID.Type
@@ -139,6 +149,7 @@ const layer = Layer.effect(
     const agents = yield* AgentV2.Service
     const sessions = yield* SessionStore.Service
     const saved = yield* PermissionSaved.Service
+    const { db } = yield* Database.Service
     const pending = new Map<ID, Pending>()
 
     yield* EffectRuntime.addFinalizer(() =>
@@ -169,7 +180,12 @@ const layer = Layer.effect(
       const session = yield* sessions.get(sessionID)
       if (!session) return yield* new SessionV2.NotFoundError({ sessionID })
       const agent = yield* agents.resolve(agentID ?? session.agent, session.internal !== undefined)
-      return [agent?.permissions ?? missingAgentPermissions, internalSessionPermissions(session.internal)]
+      const mode = yield* SessionMode.stored(db, sessionID)
+      return [
+        agent?.permissions ?? missingAgentPermissions,
+        internalSessionPermissions(session.internal),
+        ...(mode?.mode === "manual" ? [manualPermissions] : []),
+      ]
     })
 
     const deniedResources = EffectRuntime.fn("PermissionV2.deniedResources")(function* (input: AssertInput) {
@@ -206,7 +222,8 @@ const layer = Layer.effect(
         action: input.action,
         resources: input.resources,
         save: input.save,
-        metadata: input.metadata,
+        // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer.
+        metadata: input.metadata && JSON.parse(JSON.stringify(input.metadata)),
         source: input.source,
       }
     }
@@ -372,5 +389,5 @@ export const locationLayer = layer.pipe(Layer.provideMerge(AgentV2.locationLayer
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [EventV2.node, Location.node, AgentV2.node, SessionStore.node, PermissionSaved.node],
+  deps: [EventV2.node, Location.node, AgentV2.node, SessionStore.node, PermissionSaved.node, Database.node],
 })

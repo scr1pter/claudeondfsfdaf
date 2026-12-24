@@ -207,6 +207,15 @@ describe("the loader", () => {
 test("a downloaded file is only ever bytes to save", async () => {
   const it = setup(() => ({ type: "text", content: "<script>1</script>" }))
   const blob = await it.loader.file("a.html")
-  expect(blob.type).toBe("application/octet-stream")
-  expect(await blob.text()).toBe("<script>1</script>")
+  expect(blob?.type).toBe("application/octet-stream")
+  expect(await blob?.text()).toBe("<script>1</script>")
+})
+
+test("a file that is gone is no empty download, and an empty file is one", async () => {
+  // The engine answers a file that is not there with empty text.
+  const it = setup((url) =>
+    url.pathname === "/file" ? [{ name: "empty.txt", type: "file" }] : { type: "text", content: "" },
+  )
+  expect(await it.loader.file("docs/gone.md")).toBeUndefined()
+  expect((await it.loader.file("docs/empty.txt"))?.size).toBe(0)
 })

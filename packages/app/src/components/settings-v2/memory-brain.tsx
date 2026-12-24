@@ -25,6 +25,9 @@ import {
   saveBrainConsent,
 } from "./memory-brain-model"
 import { distillEstimateLabel } from "./memory-documents-model"
+import { useSignature } from "@/signature/flag"
+import { SignatureBrainConsent } from "@/signature/screens/brain/consent"
+import { typographic } from "@/signature/screens/brain/format"
 
 export function SettingsMemoryBrain(props: {
   client: () => VectorClient | undefined
@@ -505,36 +508,55 @@ function BrainConsentDialog(props: {
     props.onSaved()
     dialog.close()
   }
+  const signature = useSignature()
+  const words = (text: string) => (signature() ? typographic(text) : text)
+  const description = "Your Codium subscription is active. This is a separate, optional choice."
+  const body = () => (
+    <>
+      <p>{words(BRAIN_HELPERS.consent)}</p>
+      <p>{BRAIN_HELPERS.control}</p>
+      <p>
+        You can change this in Settings → Memory. Dismissing this question without making a choice does not enable
+        helpers.
+      </p>
+      <Show when={!props.current()}>
+        <p role="alert">The account or connection changed. Close this question and use Settings → Memory.</p>
+      </Show>
+      <Show when={state.error}>
+        <p role="alert">{state.error}</p>
+      </Show>
+    </>
+  )
   return (
-    <DialogV2 fit>
-      <DialogHeader>
-        <DialogTitleGroup
-          title={BRAIN_HELPERS.title}
-          description="Your Codium subscription is active. This is a separate, optional choice."
-        />
-      </DialogHeader>
-      <DialogBody>
-        <p>{BRAIN_HELPERS.consent}</p>
-        <p>{BRAIN_HELPERS.control}</p>
-        <p>
-          You can change this in Settings → Memory. Dismissing this question without making a choice does not enable
-          helpers.
-        </p>
-        <Show when={!props.current()}>
-          <p role="alert">The account or connection changed. Close this question and use Settings → Memory.</p>
-        </Show>
-        <Show when={state.error}>
-          <p role="alert">{state.error}</p>
-        </Show>
-      </DialogBody>
-      <DialogFooter>
-        <ButtonV2 variant="outline" disabled={state.saving || !props.current()} onClick={() => void choose("off")}>
-          Keep Codium helpers off
-        </ButtonV2>
-        <ButtonV2 disabled={state.saving || !props.current()} onClick={() => void choose("on")}>
-          {state.saving ? "Saving…" : "Use Codium for Brain helpers"}
-        </ButtonV2>
-      </DialogFooter>
-    </DialogV2>
+    <Show
+      when={signature()}
+      fallback={
+        <DialogV2 fit>
+          <DialogHeader>
+            <DialogTitleGroup title={BRAIN_HELPERS.title} description={description} />
+          </DialogHeader>
+          <DialogBody>{body()}</DialogBody>
+          <DialogFooter>
+            <ButtonV2 variant="outline" disabled={state.saving || !props.current()} onClick={() => void choose("off")}>
+              Keep Codium helpers off
+            </ButtonV2>
+            <ButtonV2 disabled={state.saving || !props.current()} onClick={() => void choose("on")}>
+              {state.saving ? "Saving…" : "Use Codium for Brain helpers"}
+            </ButtonV2>
+          </DialogFooter>
+        </DialogV2>
+      }
+    >
+      <SignatureBrainConsent
+        title={BRAIN_HELPERS.title}
+        description={description}
+        disabled={state.saving || !props.current()}
+        keep="Keep Codium helpers off"
+        use={state.saving ? "Saving…" : "Use Codium for Brain helpers"}
+        onChoose={(choice) => void choose(choice)}
+      >
+        {body()}
+      </SignatureBrainConsent>
+    </Show>
   )
 }

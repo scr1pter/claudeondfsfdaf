@@ -9,6 +9,7 @@
 @import "./recipes/menu.css";
 @import "./recipes/popover.css";
 @import "./recipes/dialog.css";
+@import "./recipes/image-preview.css";
 @import "./recipes/toast.css";
 @import "./recipes/card.css";
 @import "./recipes/route-header.css";

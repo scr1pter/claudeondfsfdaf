@@ -4,6 +4,13 @@
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/panels"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import {
+  assistantMessage,
+  partDelta,
+  partUpdated,
+  setupTimeline,
+  userMessage,
+} from "../performance/timeline-stability/fixture"
 import { seedSignature } from "./flag"
 
 function withAnswer(base: Scenario, text: string): Scenario {
@@ -56,6 +63,14 @@ const hostile = [
   {
     name: "a style behind another attribute's quotes",
     text: `START\n\n<div title='style=' color:red style="columns:1px 9999;height:1px" x=''>${"a ".repeat(20_000)}</div>`,
+  },
+  {
+    name: "code behind a link's name that goes over its fence",
+    text: `START\n\n[a\n\`\`\`\nx]: b\nq [${"``` ".repeat(24)}`,
+  },
+  {
+    name: "a short table with many columns",
+    text: `START\n\n${"|a".repeat(130)}|\n${"|-".repeat(130)}|\n${"a\n".repeat(1_480)}`,
   },
   { name: "a fence with a line separator behind it", text: `START [a\n\`\`\`\u2028${"``` ".repeat(24)}` },
   { name: "nested items on one line", text: `START\n\n${"+\t".repeat(31_500)}` },
@@ -117,6 +132,45 @@ for (const signature of [true, false]) {
     await expect(answer.locator("pre", { has: page.locator("span[style*='--syntax-']") })).toHaveCount(220)
     await expect(answer.getByRole("link", { name: "note" }).last()).toHaveAttribute("href", "https://example.test/")
     await expect(answer).not.toContainText("[n]:")
+  })
+
+  // Code of more than 2,000 characters gets its colours from a worker, some frames after the text.
+  test(`${look}: a growing answer with a long block of code never falls back to its raw text`, async ({ page }) => {
+    const goto = page.goto.bind(page)
+    // The fixture writes its own settings, so the look comes after them.
+    page.goto = async (url, options) => {
+      await seedSignature(page, { on: signature })
+      return goto(url, options)
+    }
+    const code = Array.from({ length: 50 }, (_, i) => `const row${i} = { "a b": [${i}, 2], c: "x < y" } // line ${i}`)
+    const text = `Hello \\(x^2\\).\n\n1. Run this:\n\n   \`\`\`ts\n${code.map((line) => `   ${line}\n`).join("")}   \`\`\`\n\n2. Then that\n`
+    const timeline = await setupTimeline(page, {
+      messages: [userMessage(), assistantMessage([], { completed: false })],
+      reducedMotion: true,
+    })
+    await timeline.send(partUpdated({ id: "prt_grows", type: "text", text: "" }), 100)
+    const begin = text.indexOf("const row3 ")
+    await timeline.send(partDelta("prt_grows", text.slice(0, begin)), 100)
+    const answer = page.locator('[data-timeline-part-id="prt_grows"]').first()
+    await expect(answer.locator("pre")).toBeVisible()
+    await answer.evaluate((element) => {
+      const seen = { frames: 0, without: 0 }
+      Object.assign(window, { seen })
+      const look = () => {
+        seen.frames += 1
+        if (!element.querySelector("pre")) seen.without += 1
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    for (let at = begin; at < text.length; at += 120)
+      await timeline.send(partDelta("prt_grows", text.slice(at, at + 120)), 40)
+    await expect(answer.getByText("Then that")).toBeVisible()
+    // The last lines get their colours too.
+    await expect(answer.locator("pre .line").nth(49).locator("span").nth(3)).toBeVisible()
+    const seen = await page.evaluate(() => (window as unknown as { seen: { frames: number; without: number } }).seen)
+    expect(seen.frames).toBeGreaterThan(20)
+    expect(seen.without).toBe(0)
   })
 }
 

@@ -147,9 +147,9 @@ No permission is asked. Nothing leaves the computer. The tour reads element posi
 
 U48.1 and U48.2 start now, U48.3 on a blank overlay. The first commit of U48.1 is its types.
 
-Copy (`vxs.walkthrough.*`), exactly as the board except stop 1 and the word "repositories" in stop 2 (the owner's rule). The ⌘K row and the Help row both say "Take the tour".
+Copy (`vxs.walkthrough.*`), exactly as the board except the word "repositories" in stop 2 (the owner's rule). The ⌘K row and the Help row both say "Take the tour".
 - Welcome: "A quick tour of Vector" / "Four places you’ll use most. It takes 30 seconds." / "Replay it any time from Help." / Skip / Start.
-- 1: "Ask for anything" / "Type what you want and press Enter. Choose Plan to see the steps first." The board's second sentence, "By default, Vector asks before changing files.", is not true today (section 9): mask that line.
+- 1: "Ask for anything" / "Type what you want and press Enter. By default, Vector asks before changing files." Until Manual asked, the app said "Choose Plan to see the steps first." instead ([status](../status/manual.md)).
 - 2: "Your work lives here" / "Sessions sit under their repositories. Live shows what’s running and what needs you."
 - 3: "See what Vector did" / "Changes lists edited files. The panel button opens the plan, browser and more."
 - 4: "Find anything" / "Press ⌘K to search sessions, files and settings. Type / in the chat for commands." ("Ctrl+K" on Windows and Linux.)
@@ -181,7 +181,7 @@ Do not edit `pages/layout-new.tsx` (U07, then U55). More › Getting started ope
 | Starting while someone types | Wait. Taking the keyboard mid-sentence is worse than a late tour |
 | Click on the dimmed area | Nothing. The board draws no such exit, and an accidental click would end the tour for good |
 | Where the start check lives | Session header, not the frame, because session data is not available in the frame |
-| **Owner: "By default, Vector asks before changing files"** | Not shipped. With default settings the engine allows edits and most commands, and asks only for things like web fetches and files outside the project. Default: the true sentence above. The other choice is to make Manual really ask before edits and commands, an engine change with its own unit. The mode menu's "Ask before editing files or running commands" has the same problem today |
+| **Owner: "By default, Vector asks before changing files"** | Not shipped. With default settings the engine allows edits and most commands, and asks only for things like web fetches and files outside the project. Default: the true sentence above. The other choice is to make Manual really ask before edits and commands, an engine change with its own unit. The mode menu's "Ask before editing files or running commands" has the same problem today. **Decided on 23 December: Manual asks**, see [status](../status/manual.md) |
 
 ## 10. If time runs short
 

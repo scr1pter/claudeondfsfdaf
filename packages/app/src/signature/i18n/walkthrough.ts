@@ -14,8 +14,8 @@ export const walkthrough = {
   "vxs.walkthrough.steps": "Tour steps",
   "vxs.walkthrough.goTo": "Go to step {{step}}",
   "vxs.walkthrough.ask.title": "Ask for anything",
-  // The board's second sentence says Vector asks before it changes files. With today's defaults it does not.
-  "vxs.walkthrough.ask.body": "Type what you want and press Enter. Choose Plan to see the steps first.",
+  // A new conversation starts in Manual, which asks (the engine's session/manual.ts).
+  "vxs.walkthrough.ask.body": "Type what you want and press Enter. By default, Vector asks before changing files.",
   "vxs.walkthrough.work.title": "Your work lives here",
   "vxs.walkthrough.work.body": "Sessions sit under their repositories. Live shows what’s running and what needs you.",
   "vxs.walkthrough.changes.title": "See what Vector did",
@@ -23,4 +23,5 @@ export const walkthrough = {
   "vxs.walkthrough.find.title": "Find anything",
   "vxs.walkthrough.find.body":
     "Press {{keys}} to search sessions, files and settings. Type / in the chat for commands.",
+  "vxs.walkthrough.find.noKeys": "Search looks through sessions, files and settings. Type / in the chat for commands.",
 }

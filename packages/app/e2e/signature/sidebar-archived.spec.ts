@@ -497,7 +497,32 @@ test("the open archived session's menu in the header offers Unarchive", async ({
 const dock = (page: Page, kind: "permission" | "question") =>
   kind === "permission"
     ? page.getByRole("button", { name: "Allow once" })
-    : page.locator('[data-component="dock-prompt"][data-kind="question"]')
+    : page.locator('[data-component="session-question-dock"]')
+
+for (const by of ["key", "pointer"] as const)
+  test(`Archive in the header's menu, by ${by}, puts the keyboard in the message box of what comes next`, async ({
+    page,
+  }) => {
+    const server = archiveServer()
+    await open(page, server)
+    const was = page.url()
+    const more = page.getByRole("button", { name: "More options" })
+    const item = page.getByRole("menuitem", { name: "Archive", exact: true })
+    if (by === "key") {
+      await more.focus()
+      await page.keyboard.press("Enter")
+      await item.focus()
+      await page.keyboard.press("Enter")
+    } else {
+      await more.click()
+      await item.click()
+    }
+    await expect(page).not.toHaveURL(was)
+    await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+    // And it stays there: what is typed is the next session's.
+    await page.keyboard.type("next")
+    await expect(page.locator('[data-component="prompt-input"]')).toHaveText("next")
+  })
 
 test("the open session keeps its chat, its approval and Stop while it is archived and works on", async ({ page }) => {
   const server = archiveServer()
@@ -661,6 +686,44 @@ test("a session archived again before Unarchive's answer arrives stays archived"
   await expect(row(page, RELEASE.id)).toHaveCount(1)
 })
 
+test("a session unarchived elsewhere before Archive's answer arrives stays open and listed", async ({ page }) => {
+  const server = archiveServer()
+  server.state.hold = true
+  await open(page, server, {})
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await row(page, WARN_ID).hover()
+  await button(page, WARN_ID, `Archive ${WARN}`).click()
+  await expect(row(page, WARN_ID)).toHaveCount(0)
+  server.unarchive(WARN_ID)
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  server.release()
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  // The next Archive counts like any other.
+  server.state.hold = false
+  await row(page, WARN_ID).hover()
+  await button(page, WARN_ID, `Archive ${WARN}`).click()
+  await expect(row(page, WARN_ID)).toHaveCount(0)
+  await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+})
+
+test("an agent's update from before Archive, told after it, does not keep the archived session open", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  server.state.hold = true
+  await open(page, server, {})
+  await expect(page).toHaveURL(new RegExp(WARN_ID))
+  await row(page, WARN_ID).hover()
+  await button(page, WARN_ID, `Archive ${WARN}`).click()
+  await expect(row(page, WARN_ID)).toHaveCount(0)
+  server.late(WARN_ID)
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  server.release()
+  await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+})
+
 test("an archived list that is older than an event does not undo it", async ({ page }) => {
   const server = archiveServer()
   server.state.holdList = true
@@ -713,6 +776,33 @@ const toggleSidebar = async (page: Page, shown: boolean) => {
   await page.keyboard.press("Meta+b")
   await expect(page.locator('[data-vxs-part="tree-host"]')).toHaveCount(shown ? 1 : 0)
 }
+
+test("a start reads no repository's whole history, however long; a reconnect does once", async ({ page }) => {
+  const server = archiveServer()
+  server.fill(1_000)
+  const asked: URL[] = []
+  page.on("request", (request) => asked.push(new URL(request.url())))
+  const lists = () => asked.filter((url) => url.pathname.endsWith("/session"))
+  const whole = () => asked.filter((url) => url.pathname.endsWith("/experimental/session"))
+  await open(page, server, {})
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  await page.waitForTimeout(1_500)
+  expect(whole()).toEqual([])
+  // Each repository's recent ones, once.
+  expect(
+    lists()
+      .map((url) => url.searchParams.get("directory"))
+      .sort(),
+  ).toEqual(projects.map((item) => item.directory).sort())
+  expect(lists().filter((url) => !(Number(url.searchParams.get("limit")) <= 100))).toEqual([])
+  server.reconnected()
+  await expect.poll(() => new Set(server.reads).size).toBe(projects.length)
+  await page.waitForTimeout(1_000)
+  // Page by page, and no page twice.
+  const pages = whole().map((url) => url.search)
+  expect(new Set(pages).size).toBe(pages.length)
+  await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveText("Show 1007 more")
+})
 
 test("a session archived elsewhere while the sidebar is closed and the connection down is not listed", async ({
   page,

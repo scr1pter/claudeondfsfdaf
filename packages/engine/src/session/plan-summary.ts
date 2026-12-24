@@ -50,6 +50,11 @@ export function marked(messages: readonly SessionV1.WithParts[]) {
   return messages.some((message) => message.info.role === "user" && Plan.opOf(message.parts) !== undefined)
 }
 
+/** Whether an agent of this name may carry a plan out: not the one that plans, nor one that builds nothing. */
+export function carries(agent: string) {
+  return agent !== "plan" && agent !== "quick" && agent !== "research"
+}
+
 /**
  * The plan tool one step of `agent` is offered, and whether an approved plan is running. Vector's own messages after
  * the person's do not change the answer.
@@ -59,7 +64,7 @@ export function offer(input: { agent: string; session: Stored; messages: readonl
   const latest = input.messages.findLast((message) => message.info.role === "user" && Plan.spoken(message.parts))
   const op = latest && Plan.opOf(latest.parts)
   if (input.agent === "plan") return { tool: op?.op === "request" ? "plan_write" : undefined, running: false }
-  if (input.agent !== "build" || !view.plan) return { tool: undefined, running: false }
+  if (!carries(input.agent) || !view.plan) return { tool: undefined, running: false }
   const running = view.approved !== undefined && !Plan.finished(view.plan, view.status)
   const typed = !view.approved && op?.op === "typed" && op.version === view.plan.version
   return { tool: running || typed ? "plan_step" : undefined, running }

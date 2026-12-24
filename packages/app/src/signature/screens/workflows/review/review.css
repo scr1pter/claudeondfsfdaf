@@ -661,7 +661,8 @@ html[data-shell="signature"] .vxs-rv-selective-head > [role="status"] {
   font-variant-numeric: tabular-nums;
 }
 
-html[data-shell="signature"] [data-vxs-review] .vxs-rv-merge-approved {
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-review][data-vxs-review] .vxs-rv-merge-approved {
   border-radius: 7px;
 }
 
@@ -1077,6 +1078,10 @@ html[data-shell="signature"] [data-vxs-review] .vxs-rv-note {
   color: var(--vxs-needs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-review] .vxs-rv-note [data-vxs] {
+  margin-left: 8px;
 }
 
 html[data-shell="signature"] [data-vxs-review] .vxs-rv-note[data-tone="failed"] {

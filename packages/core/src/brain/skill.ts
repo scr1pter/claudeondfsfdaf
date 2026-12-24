@@ -511,11 +511,12 @@ export interface Interface {
   readonly list: (place: Brain.Place, filter?: Brain.Filter) => Effect.Effect<readonly BrainSchema.Entry[]>
   /**
    * The skills worth listing for a session, chosen from its first request: active, current, proven enough and not
-   * fading, by relevance to `query`, at most 8. Private ones only where personal memory may go.
+   * fading, by relevance to `query`, at most 8. Private ones only where personal memory may go. Without a `query`,
+   * the ones whose lines take the most room: the most any request could list.
    */
   readonly listing: (
     place: Brain.Place,
-    input: { readonly query: string; readonly personal: boolean },
+    input: { readonly query?: string; readonly personal: boolean },
   ) => Effect.Effect<readonly Listed[]>
   /** Keeps a session's listing in brain.db, once: a session that already has one keeps it. */
   readonly store: (place: Brain.Place, sessionID: string, listed: readonly Listed[]) => Effect.Effect<void>
@@ -634,6 +635,51 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
           eq(BrainEntryTable.id, previous),
           eq(BrainEntryTable.status, "superseded"),
           eq(BrainEntryTable.superseded_by, row.entry.id),
+        ),
+      )
+      .get()
+      .pipe(Effect.orDie)
+  })
+
+  // The version the owner's change of a skill in use replaced, while its text is kept. An edit, and a restore of an
+  // earlier version, name the one they replaced. What Undo put back stands where the version it copied stood, so the
+  // next Undo goes on from there, as does what Vector put back when the text in use was erased. A draft the owner puts
+  // in use, or an archived skill they bring back, replaced nothing in use, so it starts over.
+  const before = Effect.fnUntraced(function* (place: Brain.Place, row: Row) {
+    const steps = yield* db
+      .select({ action: BrainEventTable.action, actor: BrainEventTable.actor, detail: BrainEventTable.detail })
+      .from(BrainEventTable)
+      .where(
+        and(
+          eq(BrainEventTable.entry_id, row.entry.id),
+          inArray(BrainEventTable.action, ["approved", "promoted", "restored", "edited", "rollback"]),
+        ),
+      )
+      .orderBy(asc(BrainEventTable.id))
+      .all()
+      .pipe(Effect.orDie)
+    const version = steps
+      .reduce((known, step) => {
+        if (step.action === "restored" && step.detail?.undo) return known
+        if (step.action !== "edited" && step.action !== "rollback") return new Map<number, number>()
+        const named = Number(step.detail?.version)
+        const previous = Number(step.detail?.previousVersion)
+        if (step.action === "edited") return known.set(named, previous)
+        const written = Number(step.detail?.newVersion)
+        if (step.actor === "user" && !step.detail?.undo) return known.set(written, previous)
+        const copied = known.get(named)
+        return copied === undefined ? known : known.set(written, copied)
+      }, new Map<number, number>())
+      .get(row.skill.version)
+    if (version === undefined) return undefined
+    return yield* db
+      .select()
+      .from(BrainSkillVersionTable)
+      .where(
+        and(
+          eq(BrainSkillVersionTable.repository_id, place.repository),
+          eq(BrainSkillVersionTable.skill_key, row.skill.skill_key),
+          eq(BrainSkillVersionTable.version, version),
         ),
       )
       .get()
@@ -1189,12 +1235,15 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
       )
     }
 
-    // Undo takes back the version in use: it is put away, the entry it replaced comes back, and when none does, the
-    // key is tombstoned so Vector does not draft it again.
+    // Undo takes back the version in use. The owner's own change of it goes back to the text it replaced. With none, the
+    // entry is put away, the entry it replaced comes back, and when none does, the key is tombstoned so Vector does not
+    // draft it again.
     if (change.action === "undo" && row.entry.status === "active") {
-      const previous = yield* replaced(row)
+      const source = yield* before(place, row)
+      const previous = source ? undefined : yield* replaced(row)
       yield* write((tx) =>
         Effect.gen(function* () {
+          if (source) return yield* SkillStore.restore(tx, row.skill, source, { actor: "user", at: now, undo: true })
           yield* tx.update(BrainSkillTable).set({ live: false }).where(eq(BrainSkillTable.entry_id, id)).run()
           yield* tx
             .update(BrainEntryTable)
@@ -1209,7 +1258,7 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
             .set({ status: "active", superseded_by: null, updated_at: now })
             .where(eq(BrainEntryTable.id, previous.id))
             .run()
-          yield* event(tx, previous.id, "restored")
+          yield* event(tx, previous.id, "restored", { undo: true })
         }),
       )
     }
@@ -1268,6 +1317,7 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
         }),
       )
       .pipe(Effect.orDie)
+    yield* BrainDatabase.scrub(db)
     return "forgotten" as const
   })
 
@@ -1325,10 +1375,10 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
 
   const listing = Effect.fn("BrainSkill.listing")(function* (
     place: Brain.Place,
-    input: { readonly query: string; readonly personal: boolean },
+    input: { readonly query?: string; readonly personal: boolean },
   ) {
     yield* ready
-    const words = BrainLexical.terms(input.query)
+    const words = input.query === undefined ? undefined : BrainLexical.terms(input.query)
     return (yield* rowsOf(place.repository, eq(BrainEntryTable.status, "active")))
       .filter(
         (row) =>
@@ -1339,7 +1389,9 @@ function make(db: BrainDatabase.Database, brain: Brain.Interface, ready: Effect.
       )
       .map((row) => ({
         row,
-        score: BrainLexical.similarity(words, BrainLexical.terms([row.entry.body, ...row.entry.paths].join(" "))),
+        score: words
+          ? BrainLexical.similarity(words, BrainLexical.terms([row.entry.body, ...row.entry.paths].join(" ")))
+          : listed(row).name.length + listed(row).description.length,
       }))
       .filter((item) => item.score > 0)
       .toSorted(

@@ -6,16 +6,19 @@
 // press, never starts another.
 import { createSignal } from "solid-js"
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
-import type { MergeSelection, RunActions, ShellBridge } from "@/signature/frame/shell-bridge"
+import type { Expected, MergeSelection, RunActions, ShellBridge } from "@/signature/frame/shell-bridge"
 import type { VxsKey } from "@/signature/i18n"
-import { isClosed, isWorking, sameChanges, selectionGone, selectionHolds, type Changes } from "./model"
+import { isClosed, isInPlace, isWorking, sameChanges, selectionGone, selectionHolds, type Changes } from "./model"
 
-export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard"
+export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard" | "remove"
 /** What the person is told: one of ours, or the desktop's own words. */
-export type ReviewNote = { key: VxsKey; tone: "warning" | "failed" } | { text: string; tone: "failed" }
+export type ReviewNote = ({ key: VxsKey; tone: "warning" | "failed" } | { text: string; tone: "failed" }) & {
+  /** The agent could not be read: the line offers to read it again. */
+  unread?: boolean
+}
 
 type Bridge = Pick<ShellBridge, "parallelRecords" | "workspaces">
-type Runs = Pick<ShellBridge, "swarmRuns"> & { runs: Pick<RunActions, "mergeSelection"> }
+type Runs = Pick<ShellBridge, "swarmRuns"> & { runs: Pick<RunActions, "mergeSelection" | "branch"> }
 
 const [pending, setPending] = createSignal<Record<string, ReviewStep | undefined>>({})
 const [notes, setNotes] = createSignal<Record<string, ReviewNote | undefined>>({})
@@ -62,32 +65,80 @@ async function exclusively(id: string, step: ReviewStep, run: () => Promise<Revi
   return !note
 }
 
+/** Asks for the agent's current state. What to tell the person when there is none. */
+async function read(bridge: Bridge, id: string): Promise<ReviewNote | undefined> {
+  const done = await bridge.workspaces.refresh(id).catch(() => false)
+  const error = bridge.workspaces.error()
+  if (error) return { text: error, tone: "failed", unread: true }
+  if (!done) return { key: "vxs.review.unread", tone: "warning", unread: true }
+}
+
+const [reading, setReading] = createSignal<Record<string, boolean>>({})
+const reads = new Map<string, number>()
+export const readingAgain = (id: string) => !!reading()[id]
+/**
+ * Reads the agent again, for a picked one, Refresh activity and Try again. A line that says it could not be read stays
+ * until the answer is there; any other line stays, as nobody may have read it yet. A running action reads for itself.
+ */
+export async function readAgain(bridge: Bridge, id: string) {
+  if (pending()[id]) return
+  const turn = (reads.get(id) ?? 0) + 1
+  reads.set(id, turn)
+  setReading((all) => ({ ...all, [id]: true }))
+  bridge.workspaces.clearError()
+  const note = await read(bridge, id)
+  if (reads.get(id) !== turn) return
+  setReading((all) => ({ ...all, [id]: false }))
+  if (pending()[id]) return
+  bridge.workspaces.clearError()
+  // Once its review is closed nobody asks any more, and a change of task answers "not read" though nothing is wrong.
+  if (note && !watching.get(id)) return
+  if (reviewNote(id)?.unread || (note && !reviewNote(id))) setReviewNote(id, note)
+}
+
 /** Whether the agent is still the one on screen; `holds` compares what it changed. */
 async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (changes: Changes) => boolean) {
   bridge.workspaces.clearError()
-  await bridge.workspaces.refresh(id)
-  const error = bridge.workspaces.error()
+  const unread = await read(bridge, id)
   // An agent whose folder cannot be read can still be thrown away, never merged.
-  if (error && step !== "discard") return failure(error, "vxs.review.failed")
+  if (unread && step !== "discard") return unread
   const record = bridge.parallelRecords().find((item) => item.id === id)
   if (!record) return warning("vxs.review.missing")
   if (isClosed(record)) return warning("vxs.review.alreadyClosed")
   if (isWorking(record)) return warning("vxs.review.stillWorking")
+  if (isInPlace(record)) return warning("vxs.review.inPlace")
   if (!holds(record)) return warning(step === "discard" ? "vxs.review.changedDiscard" : "vxs.review.changed")
 }
 
 const BRANCH_MS = 3_000
 /** The branch a merge goes into; none without Git, and `unread` when nobody could say. */
 export type Target = { branch?: string; unread?: boolean }
-export const readTarget = (bridge: { workspaces: Pick<ShellBridge["workspaces"], "branch"> }, id: string) =>
+export const readTarget = (branch: () => Promise<string | undefined>) =>
   Promise.race([
-    bridge.workspaces.branch(id).then(
+    branch().then(
       (branch): Target => ({ branch }),
       (): Target => ({ unread: true }),
     ),
     // An engine that does not answer must not hold the merge back: the sentence then names the repository alone.
     new Promise<Target>((resolve) => setTimeout(() => resolve({ unread: true }), BRANCH_MS)),
   ])
+
+/** Why a merge must not go on: another branch than the one named, or one that nobody can read any more. */
+export async function otherTarget(
+  branch: () => Promise<string | undefined>,
+  into?: Target,
+): Promise<VxsKey | undefined> {
+  if (!into || into.unread) return
+  const now = await readTarget(branch)
+  if (now.unread) return "vxs.review.branchUnread"
+  if (now.branch !== into.branch) return "vxs.review.branchChanged"
+}
+
+/**
+ * The branch that was named, for the desktop to hold the merge to. Without one it is left out: the engine keeps saying
+ * "not Git" after a `git init` in a terminal, and the desktop, which asks Git, would then refuse every time.
+ */
+export const expectedBranch = (into?: Target): Pick<Expected, "branch"> => (into?.branch ? { branch: into.branch } : {})
 
 type Worked = (record: ParallelWorkspaceRecord) => boolean
 
@@ -112,11 +163,8 @@ function perform(
   return exclusively(id, step, async () => {
     const stopped = await check(bridge, id, step, holds)
     if (stopped) return stopped
-    if (into && !into.unread) {
-      const now = await readTarget(bridge, id)
-      if (now.unread) return warning("vxs.review.branchUnread")
-      if (now.branch !== into.branch) return warning("vxs.review.branchChanged")
-    }
+    const other = await otherTarget(() => bridge.workspaces.branch(id), into)
+    if (other) return warning(other)
     bridge.workspaces.clearError()
     await act()
     // Taken over at once: it is shared with the other surfaces and with the list, so the agent's own record comes first.
@@ -136,7 +184,7 @@ export const mergeAll = (bridge: Bridge, id: string, shown: Changes, into?: Targ
     id,
     "merge",
     (current) => sameChanges(current, shown),
-    () => bridge.workspaces.merge(id),
+    () => bridge.workspaces.merge(id, undefined, { diff: shown.diff, ...expectedBranch(into) }),
     (record) => record.mergeState === "merged",
     into,
   )
@@ -147,7 +195,7 @@ export const openPullRequest = (bridge: Bridge, id: string, shown: Changes) =>
     id,
     "pullRequest",
     (current) => sameChanges(current, shown),
-    () => bridge.workspaces.pullRequest(id),
+    () => bridge.workspaces.pullRequest(id, { diff: shown.diff }),
     (record) => !!record.pullRequestUrl,
   )
 
@@ -168,7 +216,7 @@ export const mergeApproved = (bridge: Bridge, id: string, selection: MergeSelect
     id,
     "selection",
     (changes) => selectionHolds(changes, keys),
-    () => bridge.workspaces.mergeSelection(id, selection),
+    () => bridge.workspaces.mergeSelection(id, selection, expectedBranch(into)),
     // A blocked one comes back as a record with its reason; one that threw leaves the record, and the parts, as is.
     (record) => isClosed(record) || (!record.error && selectionGone(record, keys)),
     into,
@@ -183,19 +231,37 @@ export const mergeRunApproved = (
   id: string,
   selection: MergeSelection,
   keys: string[],
+  into?: Target,
 ) =>
   exclusively(id, "selection", async () => {
     const run = bridge.swarmRuns().find((item) => item.id === id)
     if (!run) return warning("vxs.review.missing")
     if (run.status !== "needs review") return warning("vxs.review.runClosed")
     if (!selectionHolds(run, keys)) return warning("vxs.review.changed")
+    const other = await otherTarget(() => bridge.runs.branch(id), into)
+    if (other) return warning(other)
     bridge.workspaces.clearError()
-    await bridge.runs.mergeSelection(id, selection)
+    await bridge.runs.mergeSelection(id, selection, expectedBranch(into))
     const error = bridge.workspaces.error()
     bridge.workspaces.clearError()
     const after = await listed(() => bridge.swarmRuns().find((item) => item.id === id))
     if (after && (after.status === "merged" || (!after.error && selectionGone(after, keys)))) return
     return failure(error || after?.error || "", "vxs.review.failed")
+  })
+
+/**
+ * Takes an agent off the list: one that worked in the repository itself, whose changes stay where they are, or a closed
+ * one, whose folder goes too if the desktop had to keep it. The desktop asks first when that deletes something.
+ */
+export const finish = (bridge: Bridge, id: string) =>
+  exclusively(id, "remove", async () => {
+    // One failed list empties the bridge's records: it would then remove nothing and say nothing.
+    if (!bridge.parallelRecords().some((record) => record.id === id)) return warning("vxs.review.missing")
+    bridge.workspaces.clearError()
+    await bridge.workspaces.remove(id)
+    const error = bridge.workspaces.error()
+    bridge.workspaces.clearError()
+    if (error) return failure(error, "vxs.review.failed")
   })
 
 /** Stop and Send report through the same line. */

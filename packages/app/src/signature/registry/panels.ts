@@ -41,6 +41,9 @@ export const PANEL_WIDTH = 656
 /** The command that opens a pane, registered while the session view is on screen. */
 export const panelCommand = (id: string) => `panels.open.${id}`
 
+/** The command whose key opens a pane: Changes keeps today's. Its label is `command.keybind`, the person's own first. */
+export const panelKeyCommand = (id: string) => (id === "review" ? "review.toggle" : panelCommand(id))
+
 export function definePanel(def: PanelDefinition): PanelDefinition {
   return def
 }

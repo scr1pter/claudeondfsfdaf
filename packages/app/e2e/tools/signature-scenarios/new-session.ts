@@ -19,6 +19,10 @@ export type NewSessionOptions = ScenarioOptions & {
   setup?: boolean
   /** Projects are known, but the draft is in the home folder, so none is chosen. */
   home?: boolean
+  /** A folder inside vector can be opened as well; the engine names the repository it is in. */
+  inside?: boolean
+  /** The repositories are on no branch, as after checking out a commit. */
+  detached?: boolean
   /** The engine answers nothing about its health. */
   offline?: boolean
   /** The engine has no research agent in vector-codium, so Deep research cannot run there. */
@@ -40,6 +44,8 @@ const json = (route: Route, body: unknown, status = 200) =>
   })
 const data = (route: Route) =>
   route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+/** Getting started opens over this screen on a first start; here it was closed. */
+const CLOSED = JSON.stringify({ tour: true })
 const folder = (route: Route) => new URL(route.request().url()).searchParams.get("directory")
 
 export default function scenario(options: NewSessionOptions = {}): Scenario {
@@ -51,7 +57,7 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
     ? []
     : options.long
       ? [long, ...projects.map((item) => item.directory), `${HOME}/notes`]
-      : projects.map((item) => item.directory)
+      : [...(options.inside ? [`${HOME}/vector/packages/app`] : []), ...projects.map((item) => item.directory)]
   return {
     ...inner,
     directory,
@@ -74,11 +80,11 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         projects: { local: list.map((worktree, index) => ({ worktree, expanded: index < 2 })) },
         lastProject: list[0] ? { local: list[0] } : {},
       }),
-      ...(options.setup ? { "vector.onboarding.v1": JSON.stringify({}) } : {}),
+      ...(options.setup ? { "vector.onboarding.v1": CLOSED } : {}),
       ...(options.first
         ? {
-            // A first run: no checklist answer, no model picked before, no plan.
-            "vector.onboarding.v1": JSON.stringify({}),
+            // A first run: nothing done yet, no model picked before, no plan.
+            "vector.onboarding.v1": CLOSED,
             "vector.global.dat:model": JSON.stringify({ user: [], recent: [], variant: {} }),
             "vector.global.dat:notification": JSON.stringify({ list: [] }),
             "vector.global.dat:shell.pinned": JSON.stringify({ keys: [] }),
@@ -90,7 +96,9 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
       await inner.setup?.(page, baseURL)
       const branch = (route: Route) => projects.find((item) => item.directory === folder(route))?.branch ?? "main"
       await page.route(/\/vcs(?:\?|$)/, (route) =>
-        data(route) ? json(route, { branch: branch(route), default_branch: "main" }) : route.fallback(),
+        data(route)
+          ? json(route, { ...(options.detached ? {} : { branch: branch(route) }), default_branch: "main" })
+          : route.fallback(),
       )
       await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
         data(route)
@@ -137,6 +145,19 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       }
       // The home folder is no repository: the engine keeps it in its "global" project, whose own folder is "/".
+      if (options.inside)
+        await page.route(/\/project\/current(?:\?|$)/, (route) => {
+          const top = projects.find((item) => folder(route)?.startsWith(`${item.directory}/`))
+          return data(route) && top
+            ? json(route, {
+                id: top.id,
+                worktree: top.directory,
+                vcs: "git",
+                time: { created: NOW, updated: NOW },
+                sandboxes: [],
+              })
+            : route.fallback()
+        })
       if (options.home) {
         const record = (item: { id: string; directory: string }) => ({
           id: item.id,

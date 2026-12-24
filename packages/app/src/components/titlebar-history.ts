@@ -6,6 +6,8 @@ export type TitlebarHistory = {
   stack: string[]
   index: number
   action: TitlebarAction
+  /** Where the person was when the step back or forward began, so what shows until it has landed. */
+  from?: string
 }
 
 export function applyPath(state: TitlebarHistory, current: string, max = MAX_TITLEBAR_HISTORY): TitlebarHistory {
@@ -25,8 +27,12 @@ export function applyPath(state: TitlebarHistory, current: string, max = MAX_TIT
   return pushPath(state, current, max)
 }
 
+const stepFrom = (state: TitlebarHistory) => (state.action ? state.from : state.stack[state.index])
+
 const draftOf = (path: string) =>
   path.startsWith("/new-session?") ? new URLSearchParams(path.slice(path.indexOf("?"))).get("draftId") : null
+
+const pageOf = (path: string) => draftOf(path) ?? path.replace(/[?#].*/, "")
 
 /** The old layout's addresses by folder, `/:dir/session` and `/:dir/session/:id`, which redirect (app.tsx). */
 const redirects = (path: string) => /^\/[^/]+\/session(?:[/?#]|$)/.test(path)
@@ -56,6 +62,11 @@ export function followPath(
     return path === "/" || redirects(path) || (!!draft && !!drafts && !drafts.includes(draft))
   }
   const active = state.stack[state.index]
+  // A step is on its way until its page can be drawn, and the drafts can change meanwhile.
+  if (state.action && current !== active && current === state.from) return state
+  // The person went elsewhere before it had landed: that page comes after the one they were on their way to.
+  if (state.action && active !== undefined && pageOf(current) !== pageOf(active))
+    return followPath({ ...state, action: undefined }, current, drafts, sentTo)
   const led =
     active !== undefined &&
     active !== current &&
@@ -100,7 +111,7 @@ export function backPath(state: TitlebarHistory) {
   const index = state.index - 1
   const to = state.stack[index]
   if (!to) return
-  return { state: { ...state, index, action: "back" as const }, to }
+  return { state: { ...state, index, action: "back" as const, from: stepFrom(state) }, to }
 }
 
 export function forwardPath(state: TitlebarHistory) {
@@ -108,5 +119,5 @@ export function forwardPath(state: TitlebarHistory) {
   const index = state.index + 1
   const to = state.stack[index]
   if (!to) return
-  return { state: { ...state, index, action: "forward" as const }, to }
+  return { state: { ...state, index, action: "forward" as const, from: stepFrom(state) }, to }
 }

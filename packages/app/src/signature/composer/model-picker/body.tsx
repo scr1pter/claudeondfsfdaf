@@ -82,6 +82,7 @@ import {
   type PickerEntry,
   type PickerGroup,
 } from "./sections"
+import { dropStrayClicks } from "./stray-click"
 
 export type ModelPickerBodyProps = {
   model: ModelSelectorModelState
@@ -373,6 +374,7 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     // Bound to the element itself: Solid's own handlers run at the document, after the app's shortcuts could have.
     surface.addEventListener("keydown", onKeyDown)
     root.addEventListener("mousedown", onMouseDown)
+    dropStrayClicks(root)
     onCleanup(() => {
       surface.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("mousedown", onMouseDown)

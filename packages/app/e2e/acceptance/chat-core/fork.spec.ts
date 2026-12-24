@@ -38,6 +38,8 @@ test("forking from the second prompt opens a copy of the first exchange, and the
   await dialog.getByText("Now propose names for the tests").click()
   await expect(dialog).toBeHidden()
 
+  // The dialog closes before the app has opened the fork, so the address is still the original's for a moment.
+  await expect(page).not.toHaveURL(new RegExp(`/session/${original}`))
   const fork = await openSessionID(page)
   expect(fork).not.toBe(original)
   await expect(composer(page)).toHaveText("Now propose names for the tests")

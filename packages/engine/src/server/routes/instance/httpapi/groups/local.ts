@@ -62,6 +62,14 @@ export const LocalEgressQuery = Schema.Struct({
   session: Schema.optional(Schema.String),
   /** true: only blocked requests (and asks); false: only allowed ones. */
   blocked: Schema.optional(QueryBoolean),
+  /** Only the requests decided while this setting was on: Vector Local ("local") or zero data retention ("zdr"). */
+  setting: Schema.optional(LocalMode.Setting),
+})
+
+export const LocalEgressListQuery = Schema.Struct({
+  ...LocalEgressQuery.fields,
+  /** Also the requests the log keeps on disk from before this Vector started. */
+  kept: Schema.optional(QueryBoolean),
 })
 
 export const LocalEgressExportQuery = Schema.Struct({
@@ -140,6 +148,29 @@ export const LocalCheckResult = Schema.Struct({
   model: Schema.optional(LocalModelCheck),
 }).annotate({ identifier: "LocalCheckResult" })
 
+export const LocalRequirementQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  /** The model chosen for the role, as provider/model. Without one, the model a session would use. */
+  model: Schema.optional(Schema.String),
+  /** The role whose prompt and tools are measured. Default: agent. */
+  role: Schema.optional(LocalSettings.Role),
+})
+
+export const LocalRequirement = Schema.Struct({
+  /** The model a session would use for the role, as provider/model. */
+  model: Schema.String,
+  /** The context the role needs on this model, in tokens: its fixed prompt and tools, plus room to work. */
+  tokens: Schema.Finite,
+  /** The model's context size, or 0 when none is known. */
+  context: Schema.Finite,
+  /** The model's reply limit, or 0 when none is known. */
+  output: Schema.Finite,
+  /** Whether it is on a model server someone hosts. */
+  hosted: Schema.Boolean,
+  /** Whether it calls tools. */
+  tools: Schema.Boolean,
+}).annotate({ identifier: "LocalRequirement" })
+
 export const LocalGrantPayload = Schema.Struct({
   source: Schema.String,
 })
@@ -208,14 +239,14 @@ export const LocalApi = HttpApi.make("local")
           }),
         ),
         HttpApiEndpoint.get("egress", `${root}/egress`, {
-          query: LocalEgressQuery,
-          success: described(Schema.Array(LocalMode.Event), "The network log in memory, oldest first"),
+          query: LocalEgressListQuery,
+          success: described(Schema.Array(LocalMode.Event), "The network log's latest requests, oldest first"),
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "local.egress.list",
             summary: "List what Vector sent",
             description:
-              "The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.",
+              "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.",
           }),
         ),
         HttpApiEndpoint.get("egressSummary", `${root}/egress/summary`, {
@@ -226,7 +257,7 @@ export const LocalApi = HttpApi.make("local")
             identifier: "local.egress.summary",
             summary: "Summarize what Vector sent",
             description:
-              "Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
+              "While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
           }),
         ),
         HttpApiEndpoint.get("egressExport", `${root}/egress/export`, {
@@ -261,7 +292,7 @@ export const LocalApi = HttpApi.make("local")
             identifier: "local.egress.report",
             summary: "Add events to the network log",
             description:
-              "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.",
+              "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.",
           }),
         ),
         HttpApiEndpoint.post("detect", `${root}/detect`, {
@@ -336,6 +367,18 @@ export const LocalApi = HttpApi.make("local")
             summary: "Let the startup fetches go",
             description:
               "On a desktop first run, the app starts its engine with the model catalog's refresh, the free models and Codium plans catalogs and the provider policy held until the person chooses how to run models. This lets them go: each loads now, in this Vector, with no restart. A Vector that holds nothing answers false.",
+          }),
+        ),
+        HttpApiEndpoint.get("requirement", `${root}/requirement`, {
+          query: LocalRequirementQuery,
+          success: described(LocalRequirement, "The context the role needs"),
+          error: LocalApiError,
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "local.requirement",
+            summary: "Get the context a model needs",
+            description:
+              "How large a model's context must be for Vector to send it a role's requests, as Check models measures it. Nothing is sent to the model's server.",
           }),
         ),
         HttpApiEndpoint.get("recommend", `${root}/recommend`, {

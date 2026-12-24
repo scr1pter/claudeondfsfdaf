@@ -1,7 +1,7 @@
 import { createStore } from "solid-js/store"
 import { usePlatform } from "@/context/platform"
 import type { VectorAccountStatus } from "@/vector-account"
-import { Show, createSignal, onMount, onCleanup } from "solid-js"
+import { Show, createEffect, createSignal, onMount, onCleanup } from "solid-js"
 import {
   FREE_MODEL_TRAINING_LABEL,
   FREE_MODELS_SHARED_COPY,
@@ -14,7 +14,7 @@ import { useServerSDK } from "@/context/server-sdk"
  * Free models run on Vector's shared allowance for every signed-in Vector account, so this card offers signing in to
  * Vector and never an OpenRouter account of the user's own (owner decision, 17 October 2026).
  */
-export function FreeModelsCard() {
+export function FreeModelsCard(props: { open?: boolean }) {
   const platform = usePlatform()
   const [status, setStatus] = createStore<VectorAccountStatus>({ authenticated: false, pending: false })
   onMount(() => {
@@ -33,9 +33,11 @@ export function FreeModelsCard() {
       .catch(() => setStatus("error", "Could not start sign-in. Try again in Settings → Account."))
   }
   const serverSDK = useServerSDK()
-  // The one-time acceptance for models that may train on prompts, which the person can withdraw here.
+  // The one-time acceptance for models that may train on prompts, which the person can withdraw here. The Help panel
+  // stays mounted while it is closed, so the acceptance is read each time it opens: it may have been given since.
   const [training, setTraining] = createSignal(false)
-  onMount(() => {
+  createEffect(() => {
+    if (props.open === false) return
     void serverSDK()
       .client.provider.freeModels.consent()
       .then((result) => setTraining(result.data?.training === true))

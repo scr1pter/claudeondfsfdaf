@@ -131,12 +131,14 @@ export const settingsLocal = {
   "vxs.settings.local.log.session": "Session",
   "vxs.settings.local.log.loading": "Reading the network log…",
   "vxs.settings.local.log.none": "No request matches these filters.",
-  "vxs.settings.local.log.empty": "Nothing yet. The log records requests while Vector Local is on.",
   "vxs.settings.local.log.failed": "Vector could not read the network log. {{reason}}",
   "vxs.settings.local.log.details": "Sent {{sent}} · Received {{received}} · {{reason}}",
+  "vxs.settings.local.log.decided": "Decided by {{by}}",
   "vxs.settings.local.log.erase": "Erase the network log?",
   "vxs.settings.local.log.erase.text":
     "This erases the requests in memory, the counters and the log files on this computer. It cannot be undone.",
+  "vxs.settings.local.log.erase.both":
+    "This erases the requests in memory, the counters and the log files on this computer. Vector Local and zero data retention keep one log, so it erases both. It cannot be undone.",
   "vxs.settings.local.log.erase.action": "Erase",
 
   "vxs.settings.local.setup": "Set up Vector Local",
@@ -166,6 +168,7 @@ export const settingsLocal = {
   "vxs.settings.local.setup.images": "Images",
   "vxs.settings.local.setup.yes": "Yes",
   "vxs.settings.local.setup.no": "No",
+  "vxs.settings.local.setup.size": "Context size of {{model}} (tokens)",
   "vxs.settings.local.setup.later": "Change a role later in Settings › Vector Local.",
   "vxs.settings.local.setup.check.text":
     "Check models sends each model two or three requests for every role it fills, with that role’s real tools. It runs only when you press it, and only against servers you host.",
@@ -180,4 +183,5 @@ export const settingsLocal = {
   "vxs.settings.local.setup.adding": "Adding…",
   "vxs.settings.local.setup.finish": "Finish without turning it on",
   "vxs.settings.local.setup.enable": "Turn on Vector Local",
+  "vxs.settings.local.setup.retry": "Try again",
 }

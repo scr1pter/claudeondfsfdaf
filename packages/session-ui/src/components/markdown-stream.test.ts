@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { canReusePendingBlock, project, stream } from "./markdown-stream"
+import { canReusePendingBlock, keptBlocks, project, stream } from "./markdown-stream"
 
 describe("markdown stream", () => {
   test("heals incomplete emphasis while streaming", () => {
@@ -130,6 +130,22 @@ describe("markdown stream", () => {
       canReusePendingBlock({ mode: "code", raw: "```ts\none" }, { mode: "code", raw: "```ts\none two", src: "" }),
     ).toBe(true)
     expect(canReusePendingBlock({ mode: "code", raw: "```ts\none" }, { mode: "live", raw: "one", src: "" })).toBe(false)
+  })
+
+  test("keeps what is drawn while a growing answer is read again", () => {
+    const kept = (before: string, after: string, live = true) => {
+      const drawn = project(undefined, before, true)
+      const stays = keptBlocks(drawn, project(drawn, after, live))
+      return stays.all ? "all" : stays.kept.map((block) => block?.raw)
+    }
+    expect(kept("- one", "- one two")).toEqual(["- one"])
+    expect(kept("One", "One.\n\nTwo")).toEqual(["One", undefined])
+    expect(kept("One.\n\n```ts\na", "One.\n\n```ts\nab")).toEqual(["One.\n\n", "```ts\na"])
+    // The finished text is one block: its beginning alone would hide the rest.
+    expect(kept("One.\n\nTwo.\n\nThr", "One.\n\nTwo.\n\nThree.", false)).toBe("all")
+    expect(kept("- one", "- two")).toEqual([undefined])
+    const plain = { text: "- one", blocks: [{ mode: "plain" as const, raw: "- one", src: "" }] }
+    expect(keptBlocks(plain, project(undefined, "- one two", true))).toEqual({ all: false, kept: [undefined] })
   })
 
   test("appends plain code deltas without reprojecting frozen blocks", () => {

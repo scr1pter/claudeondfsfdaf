@@ -21,7 +21,7 @@ const mark = (session: string, failed: boolean) => ({
   ...(failed ? { error: { name: "UnknownError", data: { message: "Checks failed" } } } : {}),
 })
 
-/** This computer has a failed and an unread session; `box`, a second server, answers with one session of its own. */
+/** This computer has a failed and an unread session; `box`, a second server, answers with sessions of its own. */
 async function open(page: Page, busy = false) {
   const setup = scenario()
   const session = {
@@ -33,6 +33,7 @@ async function open(page: Page, busy = false) {
     version: "dev",
     time: { created: Date.now(), updated: Date.now() },
   }
+  const second = { ...session, id: "ses_box_two", slug: "ses_box_two", title: "Upload the nightly build" }
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await page.route(`${box}/**`, (route) => {
@@ -41,8 +42,9 @@ async function open(page: Page, busy = false) {
     if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
     const answers: Record<string, unknown> = {
       "/global/health": { healthy: true, version: "2.0.0" },
-      "/session": [session],
+      "/session": [session, second],
       "/session/ses_box": session,
+      "/session/ses_box_two": second,
       "/session/status": busy ? { ses_box: { type: "busy" } } : {},
       "/global/config": {},
       "/config": {},
@@ -102,8 +104,8 @@ test("another server's session on screen leaves this computer's marks alone", as
 
 test("the header's Live list opens the other server's sessions on that server", async ({ page }) => {
   await open(page, true)
-  await go(page, box, "ses_box")
-  await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+  await go(page, box, "ses_box_two")
+  await expect(page.getByText("Upload the nightly build").first()).toBeVisible()
   // The header lists what is live while the sidebar does not.
   await page.locator('[data-vxs-part="sidebar-chrome"] button').first().click()
   await page.locator('[data-vxs-part="live-pill"]').click()
@@ -122,6 +124,27 @@ test("a repository's Clear notifications clears its own server's marks", async (
   await page.getByRole("menuitem", { name: "Clear notifications" }).click()
   await expect(page.getByRole("button", { name: /Failed: Checks failed|, unread$/ })).toHaveCount(0)
   expect(await page.evaluate((key) => localStorage.getItem(key), BOX_MARKS)).toContain('"viewed":false')
+})
+
+test("Clear notifications is off for a repository that has none", async ({ page }) => {
+  await open(page)
+  const clear = page.getByRole("menuitem", { name: "Clear notifications" })
+  const more = async (index: number) => {
+    const repository = page.locator('[data-vxs-part="tree-project"]').nth(index)
+    await repository.hover()
+    await repository.locator('[data-vxs-part="tree-actions"] button').last().click()
+    await expect(clear).toBeVisible()
+  }
+  await more(1)
+  await expect(clear).toBeDisabled()
+  await page.keyboard.press("Escape")
+  await expect(clear).toHaveCount(0)
+  await more(0)
+  await expect(clear).toBeEnabled()
+  await clear.click()
+  await expect(clear).toHaveCount(0)
+  await more(0)
+  await expect(clear).toBeDisabled()
 })
 
 test("Mark all read reads this computer's marks, not the other server's", async ({ page }) => {

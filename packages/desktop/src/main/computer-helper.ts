@@ -5,6 +5,7 @@ import { release } from "node:os"
 import path from "node:path"
 import { type Duplex } from "node:stream"
 import { Option, Schema } from "effect"
+import { Hands } from "@vectordevai/schema/hands"
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerError } from "./computer-bridge"
 import { encodeFrame, FrameDecoder } from "./computer-protocol"
@@ -229,7 +230,7 @@ type Channel = "dev" | "beta" | "prod"
 type Paths = { appPath?: string; resourcesPath?: string; devRoot?: string }
 
 export function helperPath(platform: Platform, channel: Channel, packaged: boolean, paths: Paths = {}) {
-  if (platform === "linux") throw new ComputerError("unsupported_os", "Computer use is not supported on this OS.")
+  if (platform === "linux") throw new ComputerError("unsupported_os", `${Hands.NAME} is not supported on this OS.`)
   if (!packaged)
     return platform === "darwin"
       ? path.join(paths.devRoot ?? process.cwd(), "native/out/darwin/VectorComputer.app/Contents/MacOS/VectorComputer")
@@ -316,7 +317,7 @@ export async function preflight(input: {
     (input.platform === "darwin" && (!Number.isInteger(version[0]) || version[0]! < 23)) ||
     (input.platform === "win32" && (version[0] !== 10 || !Number.isInteger(version[2]) || version[2]! < 19041))
   )
-    throw new ComputerError("unsupported_os", "Computer use is not supported on this OS version.")
+    throw new ComputerError("unsupported_os", `${Hands.NAME} is not supported on this OS version.`)
   const run = input.run ?? command
   if (input.platform === "win32") {
     const expected = input.hashes?.[input.arch]

@@ -6,8 +6,8 @@ import { paletteGlyph, slashCatalogue, slashKeyboardOnly, type IconName } from "
 import { hasWord, matchSlash, type SlashRow } from "../../commands/slash-model"
 import type { PaletteArtifact } from "../../data/artifacts"
 import type { VxsKey } from "../../i18n"
-import type { SettingsPageDefinition } from "../../registry/settings-pages"
-import { settingsCatalogue, settingsRest, type SettingsRow } from "../../settings/search-index"
+import { searchWords, type SettingsPageDefinition } from "../../registry/settings-pages"
+import { settingsCatalogue, settingsRest, settingsRow, type SettingsRow } from "../../settings/search-index"
 import type { RowState } from "../../sidebar/tree/model"
 
 /** What the empty palette offers, in the board's order. */
@@ -73,7 +73,15 @@ export function commandRows(slash: readonly SlashRow[], options: readonly Comman
     const option = byID.get(row.type === "custom" ? (entry?.twin ?? "") : row.id)
     if (row.type === "custom" && !(row.group === "plan" && option))
       return [
-        { kind: "command", id: row.id, title: `/${row.trigger}`, detail: row.description, glyph: row.glyph, trigger: row.trigger, slash: row },
+        {
+          kind: "command",
+          id: row.id,
+          title: `/${row.trigger}`,
+          detail: row.description,
+          glyph: row.glyph,
+          trigger: row.trigger,
+          slash: row,
+        },
       ]
     if (!option) return []
     return [
@@ -153,7 +161,7 @@ export function findArtifacts(items: readonly PaletteArtifact[], query: string):
     .map((item) => ({ kind: "artifact", id: `artifact:${item.id}`, title: item.title, artifact: item }))
 }
 
-/** Settings pages by name or subject, then the sections inside them, each with the way to it. */
+/** Settings pages by name or subject, then the sections and rows inside them, each with the way to it. */
 export function findSettings(
   rows: readonly SettingsRow[],
   pages: readonly SettingsPageDefinition[],
@@ -161,13 +169,15 @@ export function findSettings(
   t: (key: VxsKey) => string,
 ): SettingRow[] {
   const text = query.trim().toLowerCase()
-  if (!text) return []
+  const words = searchWords(text)
+  if (!words.length) return []
   const root = t("vxs.settings.title")
   const found = ranked(rows, (row) => {
     const label = t(row.label)
     if (starts(label, text)) return 0
     if (label.toLowerCase().includes(text)) return 1
-    return hasWord(settingsCatalogue.find((entry) => entry.id === row.id)?.keywords, text) ? 2 : undefined
+    const about = `${label} ${settingsCatalogue.find((entry) => entry.id === row.id)?.keywords ?? ""}`
+    return words.every((word) => hasWord(about, word)) ? 2 : undefined
   }).map(
     (row): SettingRow => ({
       kind: "setting",
@@ -178,24 +188,30 @@ export function findSettings(
       rest: settingsRest(row.id),
     }),
   )
-  const words = text.split(/\s+/)
   const sections = pages.flatMap((page) => {
-    const row = rows.find((item) => item.id === page.id)
-    if (!row) return []
-    return page.search
-      // A section named as its page is that page, which may be listed already.
-      .filter((entry) => t(entry.section) !== t(page.label) || !found.some((item) => item.id === `setting:${page.id}`))
-      .filter((entry) => words.every((word) => [t(entry.section), ...entry.keywords].some((item) => hasWord(item, word))))
-      .map(
-        (entry): SettingRow => ({
-          kind: "setting",
-          id: `setting:${page.id}:${entry.section}`,
-          title: t(entry.section),
-          crumb: `${root} › ${t(page.label)}`,
-          glyph: page.glyph,
-          rest: settingsRest(page.id, entry.section),
-        }),
-      )
+    // A page inside another one (Vectorscope, Playbooks) has no row of its own.
+    if (!rows.some((item) => item.id === settingsRow(page.id, rows))) return []
+    return (
+      page.search
+        // A section named as its page is that page, which may be listed already.
+        .filter(
+          (entry) =>
+            entry.row || t(entry.section) !== t(page.label) || !found.some((item) => item.id === `setting:${page.id}`),
+        )
+        .filter((entry) =>
+          words.every((word) => [t(entry.row ?? entry.section), ...entry.keywords].some((item) => hasWord(item, word))),
+        )
+        .map(
+          (entry): SettingRow => ({
+            kind: "setting",
+            id: `setting:${page.id}:${entry.row ?? entry.section}`,
+            title: t(entry.row ?? entry.section),
+            crumb: [root, t(page.label), ...(entry.row ? [t(entry.section)] : [])].join(" › "),
+            glyph: page.glyph,
+            rest: settingsRest(page.id, entry.section),
+          }),
+        )
+    )
   })
   return [...found, ...sections]
 }

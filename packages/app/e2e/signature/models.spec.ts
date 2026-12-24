@@ -48,6 +48,9 @@ const lines = (picker: Locator) =>
   picker
     .locator('[data-slot="list"] :is([data-slot="caption"], [data-slot="head"], [data-slot="row"], [data-slot="more"])')
     .evaluateAll((all) => all.map((row) => (row.querySelector('[data-slot="name"]') ?? row).textContent!.trim()))
+/** Waits until the picker has finished opening: its rows stand somewhere else while it grows. */
+const settled = (picker: Locator) =>
+  picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
 /** The highlighted row, read the way a screen reader does: through the search's aria-activedescendant. */
 const active = (picker: Locator) =>
   searchOf(picker).evaluate((input) =>
@@ -247,6 +250,37 @@ test("flag on: sections open and close by click, and stay as they were left", as
   await expect(headOf(picker, "codium")).toHaveAttribute("aria-expanded", "false")
 })
 
+test("flag on: a double click on a section never chooses the model that comes under the pointer", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const chip = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
+  const name = (await chip.textContent()) ?? ""
+  await headOf(picker, "codium").click()
+  await settled(picker)
+  const head = await headOf(picker, "key").boundingBox()
+  if (!head) throw new Error("the section is not on screen")
+  const point = { x: Math.round(head.x + 80), y: Math.round(head.y + head.height / 2) }
+  await page.mouse.click(point.x, point.y)
+  // The popover has grown and a model stands where the header was.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (at) => document.elementFromPoint(at.x, at.y)?.closest('[data-slot="row"]')?.getAttribute("data-option-key"),
+        point,
+      ),
+    )
+    .toMatch(/^anthropic:/)
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
+  await expect(picker).toBeVisible()
+  await expect(headOf(picker, "key")).toHaveAttribute("aria-expanded", "true")
+  await expect(chip).toHaveText(name)
+  // A click of its own chooses it.
+  await page.mouse.click(point.x, point.y)
+  await expect(picker).toHaveCount(0)
+  await expect(chip).not.toHaveText(name)
+})
+
 test("flag on: the search finds a model in every section, Enter takes the first, and it can be cleared", async ({
   page,
 }) => {
@@ -349,6 +383,53 @@ test("flag on: signed in without a plan, See plans stands for Codium and free mo
   await expect(page.locator('[data-component="free-model-training-notice"]')).toHaveText("May train on your prompts")
 
   await expectPlans(page, () => picker.getByRole("button", { name: "See Codium plans" }).click())
+})
+
+test("flag on: signed out, Sign in starts the sign-in by mouse and by keyboard, and says so when it can't", async ({
+  page,
+}) => {
+  // The desktop's account bridge, which a web build does not have: the first sign-in can't start, the second can.
+  await page.addInitScript(() => {
+    const bridge = { starts: 0 }
+    const signedOut = { authenticated: false, pending: false }
+    const account = {
+      status: async () => signedOut,
+      start: async () => {
+        bridge.starts++
+        if (bridge.starts === 1) throw new Error("The browser did not open.")
+        return { ...signedOut, pending: true }
+      },
+      onChange: () => () => undefined,
+    }
+    Object.assign(window, { bridge })
+    Object.defineProperty(Object.prototype, "vectorAccount", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? account : undefined
+      },
+      set(value) {
+        Object.defineProperty(this, "vectorAccount", { configurable: true, enumerable: true, writable: true, value })
+      },
+    })
+  })
+  await open(page, { account: "keys" })
+  const starts = () => page.evaluate(() => (window as unknown as { bridge: { starts: number } }).bridge.starts)
+  const picker = await openPicker(page)
+  const signIn = picker.getByRole("button", { name: "Sign in to Vector", exact: true })
+  await expect(picker).toContainText("Sign in to Vector to use free models.")
+  await signIn.click()
+  await expect(picker).toHaveCount(0)
+  await expect(page.getByText("Couldn’t start signing in", { exact: true })).toBeVisible()
+  expect(await starts()).toBe(1)
+
+  await openPicker(page)
+  await expect(async () => {
+    await page.keyboard.press("ArrowUp")
+    expect(await active(picker)).toBe("action:sign-in")
+  }).toPass({ intervals: [20] })
+  await page.keyboard.press("Enter")
+  await expect(picker).toHaveCount(0)
+  await expect.poll(starts).toBe(2)
 })
 
 test("flag on: a limit that has been reset is not shown", async ({ page }) => {
@@ -496,6 +577,7 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
   await open(page)
   const picker = await openPicker(page)
   const row = picker.locator('[data-option-key="vector-plan:gpt-6-luna"]')
+  await settled(picker)
   const at = (await row.boundingBox())!
   await page.mouse.move(at.x + 40, at.y + 10)
   await page.mouse.move(at.x + 44, at.y + 12)
@@ -510,6 +592,7 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
   await openPicker(page)
   await searchOf(picker).fill("sonnet")
   await expect(picker.locator('[data-slot="row"]')).toHaveCount(2)
+  await settled(picker)
   await picker.locator('[data-slot="row"]').nth(1).hover()
   const second = (await picker.locator('[data-slot="row"]').nth(1).boundingBox())!
   await page.mouse.move(second.x + 44, second.y + 12)
@@ -630,10 +713,13 @@ for (const width of [228, 460])
   }) => {
     await open(page, {}, { width: 900, height: 620, sidebar: width })
     const picker = await openPicker(page)
+    // It is placed once its height is known, a frame or two after it appears.
+    await expect.poll(async () => (await picker.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(0)
     const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
     expect(at.left).toBeGreaterThanOrEqual(0)
     expect(at.right).toBeLessThanOrEqual(900)
     expect(at.top).toBeGreaterThanOrEqual(0)
+    expect(at.bottom).toBeLessThanOrEqual(620)
     // Nothing lies over it: the sidebar stands higher than a menu does.
     const covered = await picker.evaluate((el, x) => !el.contains(document.elementFromPoint(x + 2, 200)), at.left)
     expect(covered).toBe(false)
@@ -792,13 +878,17 @@ test("flag on: picking the agent in use again keeps it and the person's model", 
 test("flag on: an agent added while the picker is open leaves the picker and the model as they are", async ({
   page,
 }) => {
-  const list = [...agents]
-  await open(page, {}, { agents: list })
+  await open(page, {}, { agents })
   await pickSpecialist(page)
   await openAndRead(page)
   await pickHaiku(page)
   await openAndRead(page)
-  list.push({ name: "third", mode: "primary" })
+  await page.route(/\/agent(?:\?|$)/, (route) =>
+    route.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: [...agents, { name: "third", mode: "primary", permission: [], options: {} }],
+    }),
+  )
   const directory = models().mock.directory
   const read = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/agent"))
   const event = { directory, payload: { type: "server.instance.disposed", properties: { directory } } }

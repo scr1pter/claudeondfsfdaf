@@ -27,7 +27,7 @@ const signDmg = process.env.VECTOR_SIGN_DMG === "true"
 const allowUnsignedRelease = process.env.VECTOR_ALLOW_UNSIGNED_RELEASE === "true"
 const windowsPublisherName = process.env.VECTOR_WINDOWS_PUBLISHER_NAME?.trim()
 const updateBaseUrl = "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases"
-const releaseElectronFuses = {
+export const releaseElectronFuses = {
   // The server sidecar uses utilityProcess.fork, so packaged releases do not
   // depend on Electron's Node-compatible executable mode.
   runAsNode: false,
@@ -36,6 +36,9 @@ const releaseElectronFuses = {
   enableEmbeddedAsarIntegrityValidation: true,
   onlyLoadAppFromAsar: true,
   grantFileProtocolExtraPrivileges: false,
+  // Seals cookies on disk with a key from the system's credential store, in both designs. One way: a version without
+  // it cannot read the sealed cookies and deletes them (scripts/cookie-encryption.test.ts).
+  enableCookieEncryption: true,
 } satisfies NonNullable<Configuration["electronFuses"]>
 
 async function signWindows(configuration: { path: string }) {

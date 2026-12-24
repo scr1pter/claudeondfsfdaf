@@ -11,11 +11,13 @@ import settingsScenario from "./settings"
 // `stale` is bound but its workflow file is out of date; `taken` was bound by someone else while this account has
 // other bindings. The board draws neither: they are for the spec.
 export type GithubStep = "ready" | "signin" | "bind" | "workflow" | "preview" | "stale" | "taken"
-type Options = Parameters<typeof settingsScenario>[0] & {
+export type GithubOptions = Parameters<typeof settingsScenario>[0] & {
   github?: GithubStep
   working?: boolean
   /** An engine from before workflow settings. */
   old?: boolean
+  /** What the desktop answers a binding. Default: bound. */
+  bind?: { state: "bound" | "pending" | "failed"; runUrl?: string; workflowUpdate?: string }
 }
 
 const YAML = `name: vector
@@ -185,9 +187,9 @@ const json = (route: Route, body: unknown) =>
     body: JSON.stringify(body),
   })
 
-export default function scenario(options: Options = {}): Scenario {
+export default function scenario(options: GithubOptions = {}): Scenario {
   const inner = settingsScenario(options)
-  const fake = githubFake(options.github ?? "ready")
+  const fake = { ...githubFake(options.github ?? "ready"), bind: options.bind ?? { state: "bound" } }
   return {
     ...inner,
     mock: {
@@ -229,7 +231,7 @@ export default function scenario(options: Options = {}): Scenario {
               status: answer("status", data.status),
               preview: answer("preview", data.preview),
               setup: answer("setup", { url: "https://github.com/example/vector/pull/1" }),
-              bind: answer("bind", { state: "bound" }),
+              bind: answer("bind", data.bind),
               run: answer("run", { runUrl: "https://github.com/example/vector/actions/runs/3", dispatchedAt: 0 }),
               bindings: answer("bindings", data.bindings),
               runs: answer("runs", data.runs),

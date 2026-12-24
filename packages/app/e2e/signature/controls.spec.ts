@@ -163,6 +163,29 @@ test("two menus with equal items, one of them dead", async ({ browser }) => {
   ])
 })
 
+test("behind an open dialog nothing is listed, and a search field among the rows does not hide them from the arrow keys", async ({
+  browser,
+}) => {
+  const report = await checkControls({
+    id: "dialog",
+    app: fileStage(browser, file("dialog")),
+    board: fileStage(browser, file("board")),
+    region,
+  })
+  expect(report.results.map((item) => item.control.name)).not.toContain("Behind it")
+  expect(report.problems.filter((item) => item.problem === "extra").map((item) => item.control.name)).not.toContain(
+    "Behind it",
+  )
+  expect(working(report)).toEqual([
+    "First row, keyboard",
+    "First row, mouse",
+    "Search rows, keyboard",
+    "Search rows, mouse",
+    "Second row, keyboard",
+    "Second row, mouse",
+  ])
+})
+
 test("a page without controls is an error, not a pass", async ({ browser }) => {
   await expect(
     checkControls({

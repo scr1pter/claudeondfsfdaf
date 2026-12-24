@@ -382,6 +382,7 @@ html[data-shell="signature"] [data-vxs-part="branch-create"]:active {
 html[data-shell="signature"] [data-vxs-part="branch-row"][data-active],
 html[data-shell="signature"] [data-vxs-part="branch-create"][data-active] {
   background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-menu-active-shadow);
   color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-part="branch-row"]:disabled,

@@ -26,11 +26,13 @@ import { SessionStatus } from "@/session/status"
 import { SessionRunState } from "@/session/run-state"
 import { SessionProcessor } from "@/session/processor"
 import { SessionCompaction } from "@/session/compaction"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { SessionRevert } from "@/session/revert"
 import { SessionSummary } from "@/session/summary"
 import { SessionPrompt } from "@/session/prompt"
 import { SessionDistill } from "@/session/distill"
 import { Instruction } from "@/session/instruction"
+import { SystemPrompt } from "@/session/system"
 import { LLM } from "@/session/llm"
 import { LSP } from "@/lsp/lsp"
 import { MCP } from "@/mcp"
@@ -105,6 +107,7 @@ export const AppLayer = AppNodeBuilderV1.build(
     SessionRunState.node,
     SessionProcessor.node,
     SessionCompaction.node,
+    SessionContextBreakdown.node,
     SessionRevert.node,
     SessionSummary.node,
     SessionPrompt.node,
@@ -120,6 +123,7 @@ export const AppLayer = AppNodeBuilderV1.build(
     // `vector memory erase` forgets research with the memory it erases.
     ResearchStore.node,
     Instruction.node,
+    SystemPrompt.node,
     LLM.node,
     LSP.node,
     MCP.node,

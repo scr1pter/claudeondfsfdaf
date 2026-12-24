@@ -39,6 +39,7 @@ import {
   SettingsSection,
   SettingsSwitch,
 } from "../parts"
+import { keepFocusWhile } from "./give-focus-back"
 import { keepFocus } from "./keep-focus"
 import "./remote.css"
 
@@ -91,6 +92,7 @@ export default function RemotePage() {
 function Sections(props: Shared) {
   const ctx = useFrameContext()
   const pairing = usePairing(props)
+  keepFocusWhile(props.remote.held)
   const full = () => props.status.phones.length >= props.status.limit
   const blocked = () => {
     if (!props.status.enabled) return ctx.t("vxs.settings.remote.pair.off")
@@ -128,7 +130,8 @@ function Sections(props: Shared) {
             <SettingsSwitch
               {...row}
               checked={props.status.enabled}
-              onChange={(on) => void props.remote.act(() => props.bridge.setEnabled(on))}
+              disabled={props.remote.held()}
+              onChange={(on) => void props.remote.turn(on)}
             />
           )}
         </SettingsRow>

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { modelPicker } from "../utils/app"
+import { modelPicker, modelRow, modelSearch, modelSections, signature } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 // The model picker as people see it: the composer's list over several providers and the free models (a dialog in the
@@ -146,11 +146,8 @@ async function openDialog(page: Page) {
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expect(page.locator('[data-component="session-composer"]')).toBeVisible()
   await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
-  const dialog = modelPicker(page)
-  await expect(dialog).toBeVisible()
-  await expect(dialog.locator("[data-model-section]").first()).toHaveAttribute("data-model-section", "recent")
-  await expect(dialog.locator('[data-model-section="recent"] [data-option-key]')).toHaveCount(3)
-  return dialog
+  await expect(modelPicker(page)).toBeVisible()
+  return modelPicker(page)
 }
 
 const header = (picker: Locator, label: string) =>
@@ -170,6 +167,7 @@ async function expectEvenRows(picker: Locator) {
 }
 
 const top = async (locator: Locator) => (await locator.boundingBox())?.y
+const bottom = (locator: Locator) => locator.evaluate((el) => Math.round(el.getBoundingClientRect().bottom))
 
 /** WCAG contrast of an element's text on the first opaque background behind it. */
 async function contrast(text: Locator) {
@@ -214,132 +212,221 @@ async function shot(page: Page, picker: Locator, path: string) {
   })
 }
 
-test("the composer's picker over several providers, one open, a search and the free models", async ({
-  page,
-}, testInfo) => {
-  const dialog = await openDialog(page)
-  // The box that must not move: the old design's dialog has one around it, the new design's popover is its own.
-  const container = page
-    .locator('[data-slot="dialog-container"]')
-    .filter({ has: page.locator(".vector-select-model-dialog") })
-    .or(page.locator(".vector-model-popover"))
-  const search = dialog.getByRole("searchbox")
-  // One quiet search field on top, focused, with no title bar above it.
-  await expect(search).toBeFocused()
-  expect(await top(search)).toBeLessThan((await top(dialog.locator('[data-model-section="recent"]'))) ?? 0)
-  // Recently used: a caption over the three rows, each with its provider's mark, the current one checked.
-  const recent = dialog.locator('[data-model-section="recent"]')
-  await expect(recent.locator('[data-slot="menu-v2-group-label"]')).toHaveText("Recently used")
-  await expect(recent.locator('[data-slot="model-row-icon"] svg')).toHaveCount(3)
-  // Recently used rows have keys of their own: each model is listed under its provider too.
-  const opus = recent.locator('[data-option-key="recent:anthropic:claude-opus-5"]')
-  await expect(opus).toHaveAttribute("data-checked", "")
-  await expect(opus.locator('[data-slot="model-row-context"]')).toHaveText("1M")
-  await expect(
-    recent.locator('[data-option-key="recent:vector:poolside/laguna-s-2.1:free"] [data-slot="model-row-training"]'),
-  ).toHaveText("May train on your prompts")
-  // Each provider is one closed row: its name and a muted count of all its models, the recent ones included, and
-  // nothing else.
-  const providers = dialog.locator("button[data-model-section-toggle]")
-  await expect(providers).toHaveCount(5)
-  for (const [label, count] of [
-    ["Free models inside of Vector", "3"],
-    ["Anthropic", "3"],
-    ["OpenAI", "3"],
-    ["Google", "2"],
-    ["OpenRouter", "2"],
-  ]) {
-    const row = header(dialog, label)
-    await expect(row).toHaveAttribute("aria-expanded", "false")
-    await expect(row.locator('[data-slot="model-section-name"]')).toHaveText(label)
-    await expect(row.locator('[data-slot="model-section-count"]')).toHaveText(count)
-  }
-  // No descriptions, release dates, "New", access or policy captions anywhere.
-  for (const text of ["API key", "New", "Provided by Vector", "No-training policy", "Your OpenRouter account", "2026"])
-    await expect(dialog).not.toContainText(text)
-  await expect(dialog.locator('[data-option-key="action:connect-provider"]')).toHaveText("Connect provider")
-  // Muted text (a count, a context size, a caption) still reads at 4.5:1 or more on the dialog's surface.
-  for (const muted of [
-    header(dialog, "OpenAI").locator('[data-slot="model-section-count"]'),
-    recent.locator('[data-option-key="recent:openai:gpt-6-astra"] [data-slot="model-row-context"]'),
-    recent.locator('[data-slot="menu-v2-group-label"]'),
-  ])
-    expect(await contrast(muted)).toBeGreaterThanOrEqual(4.5)
-  await expectEvenRows(dialog)
-  await shot(page, container, testInfo.outputPath("dialog-providers.png"))
+// How the old design's list looks and moves: its sections, its even rows, one row for each provider.
+test.describe("the old design", () => {
+  test.use({ design: "old" })
 
-  // Opening a provider moves nothing above it and never resizes the dialog.
-  const before = { box: await container.boundingBox(), header: await top(header(dialog, "Anthropic")) }
-  await header(dialog, "Anthropic").click()
-  await expect(header(dialog, "Anthropic")).toHaveAttribute("aria-expanded", "true")
-  await expect(dialog.locator('[data-option-key="anthropic:claude-sonnet-5"]')).toBeVisible()
-  // The count is the rows that open: Claude Opus 5 is under Anthropic as well as in Recently used, checked in both.
-  const anthropic = dialog
-    .locator('[data-model-section="provider"]')
-    .filter({ has: page.locator("button[data-model-section-toggle]").filter({ hasText: "Anthropic" }) })
-  await expect(anthropic.locator('[data-component="menu-v2-item"]')).toHaveCount(3)
-  await expect(anthropic.locator('[data-option-key="anthropic:claude-opus-5"]')).toHaveAttribute("data-checked", "")
-  expect(await container.boundingBox()).toEqual(before.box)
-  expect(await top(header(dialog, "Anthropic"))).toBe(before.header)
-  await expect(search).toBeFocused()
-  await expectEvenRows(dialog)
-  await shot(page, container, testInfo.outputPath("dialog-provider-open.png"))
+  test("the composer's picker over several providers, one open, a search and the free models", async ({
+    page,
+  }, testInfo) => {
+    const dialog = await openDialog(page)
+    await expect(dialog.locator("[data-model-section]").first()).toHaveAttribute("data-model-section", "recent")
+    await expect(dialog.locator('[data-model-section="recent"] [data-option-key]')).toHaveCount(3)
+    const container = page
+      .locator('[data-slot="dialog-container"]')
+      .filter({ has: page.locator(".vector-select-model-dialog") })
+    const search = dialog.getByRole("searchbox")
+    // One quiet search field on top, focused, with no title bar above it.
+    await expect(search).toBeFocused()
+    expect(await top(search)).toBeLessThan((await top(dialog.locator('[data-model-section="recent"]'))) ?? 0)
+    // Recently used: a caption over the three rows, each with its provider's mark, the current one checked.
+    const recent = dialog.locator('[data-model-section="recent"]')
+    await expect(recent.locator('[data-slot="menu-v2-group-label"]')).toHaveText("Recently used")
+    await expect(recent.locator('[data-slot="model-row-icon"] svg')).toHaveCount(3)
+    // Recently used rows have keys of their own: each model is listed under its provider too.
+    const opus = recent.locator('[data-option-key="recent:anthropic:claude-opus-5"]')
+    await expect(opus).toHaveAttribute("data-checked", "")
+    await expect(opus.locator('[data-slot="model-row-context"]')).toHaveText("1M")
+    await expect(
+      recent.locator('[data-option-key="recent:vector:poolside/laguna-s-2.1:free"] [data-slot="model-row-training"]'),
+    ).toHaveText("May train on your prompts")
+    // Each provider is one closed row: its name and a muted count of all its models, the recent ones included, and
+    // nothing else.
+    const providers = dialog.locator("button[data-model-section-toggle]")
+    await expect(providers).toHaveCount(5)
+    for (const [label, count] of [
+      ["Free models inside of Vector", "3"],
+      ["Anthropic", "3"],
+      ["OpenAI", "3"],
+      ["Google", "2"],
+      ["OpenRouter", "2"],
+    ]) {
+      const row = header(dialog, label)
+      await expect(row).toHaveAttribute("aria-expanded", "false")
+      await expect(row.locator('[data-slot="model-section-name"]')).toHaveText(label)
+      await expect(row.locator('[data-slot="model-section-count"]')).toHaveText(count)
+    }
+    // No descriptions, release dates, "New", access or policy captions anywhere.
+    for (const text of [
+      "API key",
+      "New",
+      "Provided by Vector",
+      "No-training policy",
+      "Your OpenRouter account",
+      "2026",
+    ])
+      await expect(dialog).not.toContainText(text)
+    await expect(dialog.locator('[data-option-key="action:connect-provider"]')).toHaveText("Connect provider")
+    // Muted text (a count, a context size, a caption) still reads at 4.5:1 or more on the dialog's surface.
+    for (const muted of [
+      header(dialog, "OpenAI").locator('[data-slot="model-section-count"]'),
+      recent.locator('[data-option-key="recent:openai:gpt-6-astra"] [data-slot="model-row-context"]'),
+      recent.locator('[data-slot="menu-v2-group-label"]'),
+    ])
+      expect(await contrast(muted)).toBeGreaterThanOrEqual(4.5)
+    await expectEvenRows(dialog)
+    await shot(page, container, testInfo.outputPath("dialog-providers.png"))
 
-  // Search opens every section with a match, under a small caption.
-  await search.fill("gpt")
-  await expect(dialog.locator('[data-option-key="openai:gpt-6-astra"]')).toBeVisible()
-  await expect(providers).toHaveCount(0)
-  await expect(dialog.locator('[data-model-section="provider"] [data-slot="menu-v2-group-label"]')).toHaveText("OpenAI")
-  await shot(page, container, testInfo.outputPath("dialog-search.png"))
+    // Opening a provider moves nothing above it and never resizes the dialog.
+    const before = { box: await container.boundingBox(), header: await top(header(dialog, "Anthropic")) }
+    await header(dialog, "Anthropic").click()
+    await expect(header(dialog, "Anthropic")).toHaveAttribute("aria-expanded", "true")
+    await expect(dialog.locator('[data-option-key="anthropic:claude-sonnet-5"]')).toBeVisible()
+    // The count is the rows that open: Claude Opus 5 is under Anthropic as well as in Recently used, checked in both.
+    const anthropic = dialog
+      .locator('[data-model-section="provider"]')
+      .filter({ has: page.locator("button[data-model-section-toggle]").filter({ hasText: "Anthropic" }) })
+    await expect(anthropic.locator('[data-component="menu-v2-item"]')).toHaveCount(3)
+    await expect(anthropic.locator('[data-option-key="anthropic:claude-opus-5"]')).toHaveAttribute("data-checked", "")
+    expect(await container.boundingBox()).toEqual(before.box)
+    expect(await top(header(dialog, "Anthropic"))).toBe(before.header)
+    await expect(search).toBeFocused()
+    await expectEvenRows(dialog)
+    await shot(page, container, testInfo.outputPath("dialog-provider-open.png"))
 
-  await search.fill("")
-  await expect(header(dialog, "Anthropic")).toHaveAttribute("aria-expanded", "true")
-  await header(dialog, "Anthropic").click()
-  await header(dialog, "Free models inside of Vector").click()
-  const free = dialog.locator('[data-option-key="vector:qwen/qwen3-coder:free"]')
-  await expect(free).toBeVisible()
-  await expect(free.locator('[data-slot="model-row-name"]')).toHaveText("Qwen3 Coder")
-  await expect(free.locator('[data-slot="model-row-context"]')).toHaveText("262K")
-  await expect(free.locator('[data-slot="model-row-training"]')).toHaveCount(0)
-  const gemma = dialog.locator('[data-option-key="vector:google/gemma-4-31b-it:free"]')
-  await expect(gemma.locator('[data-slot="model-row-region"]')).toHaveText("US only")
-  await expect(gemma).toHaveAttribute("aria-label", /US only/)
-  await expect(gemma).toHaveAttribute("title", /US only/)
-  expect(await contrast(gemma.locator('[data-slot="model-row-region"]'))).toBeGreaterThanOrEqual(4.5)
-  await expectEvenRows(dialog)
-  await shot(page, container, testInfo.outputPath("dialog-free-models.png"))
+    // Search opens every section with a match, under a small caption.
+    await search.fill("gpt")
+    await expect(dialog.locator('[data-option-key="openai:gpt-6-astra"]')).toBeVisible()
+    await expect(providers).toHaveCount(0)
+    await expect(dialog.locator('[data-model-section="provider"] [data-slot="menu-v2-group-label"]')).toHaveText(
+      "OpenAI",
+    )
+    await shot(page, container, testInfo.outputPath("dialog-search.png"))
 
-  // The free copy on the user's own OpenRouter account sits with its paid model, named "(free)" to tell them apart.
-  await header(dialog, "OpenRouter").click()
-  const own = dialog.locator('[data-option-key="openrouter:qwen/qwen3-coder:free"]')
-  await expect(own.locator('[data-slot="model-row-name"]')).toHaveText("Qwen3 Coder (free)")
-  await expect(own).toHaveAttribute("title", /Your OpenRouter account/)
-  await expect(free).toHaveAttribute("title", /Provided by Vector/)
-  await expect(
-    dialog.locator('[data-model-section="free"] [data-option-key="openrouter:qwen/qwen3-coder:free"]'),
-  ).toHaveCount(0)
+    await search.fill("")
+    await expect(header(dialog, "Anthropic")).toHaveAttribute("aria-expanded", "true")
+    await header(dialog, "Anthropic").click()
+    await header(dialog, "Free models inside of Vector").click()
+    const free = dialog.locator('[data-option-key="vector:qwen/qwen3-coder:free"]')
+    await expect(free).toBeVisible()
+    await expect(free.locator('[data-slot="model-row-name"]')).toHaveText("Qwen3 Coder")
+    await expect(free.locator('[data-slot="model-row-context"]')).toHaveText("262K")
+    await expect(free.locator('[data-slot="model-row-training"]')).toHaveCount(0)
+    const gemma = dialog.locator('[data-option-key="vector:google/gemma-4-31b-it:free"]')
+    await expect(gemma.locator('[data-slot="model-row-region"]')).toHaveText("US only")
+    await expect(gemma).toHaveAttribute("aria-label", /US only/)
+    await expect(gemma).toHaveAttribute("title", /US only/)
+    expect(await contrast(gemma.locator('[data-slot="model-row-region"]'))).toBeGreaterThanOrEqual(4.5)
+    await expectEvenRows(dialog)
+    await shot(page, container, testInfo.outputPath("dialog-free-models.png"))
 
-  // Chosen, the user's own copy keeps "(free)" on the composer's model button, so it never reads as Vector's copy.
-  await own.click()
-  await expect(dialog).toHaveCount(0)
-  const button = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
-  await expect(button).toHaveText("Qwen3 Coder (free)")
-  await button.click()
-  const reopened = modelPicker(page)
-  await expect(
-    reopened.locator('[data-option-key="recent:openrouter:qwen/qwen3-coder:free"] [data-slot="model-row-name"]'),
-  ).toHaveText("Qwen3 Coder (free)")
-  await expect(reopened.locator('[data-option-key="recent:openrouter:qwen/qwen3-coder:free"]')).toHaveAttribute(
-    "data-active",
-    "",
-  )
-  await page.keyboard.press("Escape")
-  await expect(reopened).toHaveCount(0)
-  // Vector's copy reads as the plain name. The picker remembers the free models open from before.
-  await button.click()
-  await expect(header(reopened, "Free models inside of Vector")).toHaveAttribute("aria-expanded", "true")
-  await reopened.locator('[data-option-key="vector:qwen/qwen3-coder:free"]').click()
-  await expect(button).toHaveText("Qwen3 Coder")
+    // The free copy on the user's own OpenRouter account sits with its paid model, named "(free)" to tell them apart.
+    await header(dialog, "OpenRouter").click()
+    const own = dialog.locator('[data-option-key="openrouter:qwen/qwen3-coder:free"]')
+    await expect(own.locator('[data-slot="model-row-name"]')).toHaveText("Qwen3 Coder (free)")
+    await expect(own).toHaveAttribute("title", /Your OpenRouter account/)
+    await expect(free).toHaveAttribute("title", /Provided by Vector/)
+    await expect(
+      dialog.locator('[data-model-section="free"] [data-option-key="openrouter:qwen/qwen3-coder:free"]'),
+    ).toHaveCount(0)
+
+    // Chosen, the user's own copy keeps "(free)" on the composer's model button, so it never reads as Vector's copy.
+    await own.click()
+    await expect(dialog).toHaveCount(0)
+    const button = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
+    await expect(button).toHaveText("Qwen3 Coder (free)")
+    await button.click()
+    const reopened = modelPicker(page)
+    await expect(
+      reopened.locator('[data-option-key="recent:openrouter:qwen/qwen3-coder:free"] [data-slot="model-row-name"]'),
+    ).toHaveText("Qwen3 Coder (free)")
+    await expect(reopened.locator('[data-option-key="recent:openrouter:qwen/qwen3-coder:free"]')).toHaveAttribute(
+      "data-active",
+      "",
+    )
+    await page.keyboard.press("Escape")
+    await expect(reopened).toHaveCount(0)
+    // Vector's copy reads as the plain name. The picker remembers the free models open from before.
+    await button.click()
+    await expect(header(reopened, "Free models inside of Vector")).toHaveAttribute("aria-expanded", "true")
+    await reopened.locator('[data-option-key="vector:qwen/qwen3-coder:free"]').click()
+    await expect(button).toHaveText("Qwen3 Coder")
+  })
+})
+
+// The same list in the new design: one popover over its chip, the current model first, the keys' providers in one
+// section. e2e/signature/models.spec.ts has the rest of what it does.
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("the composer's picker over several providers, a search and the free models", async ({ page }) => {
+    const picker = await openDialog(page)
+    const row = (key: string) => picker.locator(`[data-option-key="${key}"]`)
+    await expect(modelSearch(page)).toBeFocused()
+    await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Current", "Recently used"])
+    await expect(row("current:anthropic:claude-opus-5")).toHaveAttribute("aria-pressed", "true")
+    await expect(picker.locator('[data-option-key^="recent:"]')).toHaveCount(2)
+    await expect(row("recent:vector:poolside/laguna-s-2.1:free")).toContainText("May train on your prompts")
+    // Each section says how many models it has, the recent ones included.
+    await expect(modelSections(page).locator('[data-slot="name"]')).toHaveText([
+      "Free models inside of Vector",
+      "Your API key",
+    ])
+    await expect(modelSections(page).locator('[data-slot="meta"]')).toHaveText(["3", "10"])
+    for (const text of ["Provided by Vector", "No-training policy", "Your OpenRouter account", "2026"])
+      await expect(picker).not.toContainText(text)
+    // The current model stands in its section too, checked in both places.
+    await expect(row("anthropic:claude-opus-5")).toHaveAttribute("aria-pressed", "true")
+
+    // Opening a section leaves the popover standing on its chip and the focus in the search.
+    const free = modelSections(page, "Free models inside of Vector")
+    await expect(free).toHaveAttribute("aria-expanded", "false")
+    await picker.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((item) => item.finished)))
+    const before = await bottom(picker)
+    await free.click()
+    await expect(row("vector:qwen/qwen3-coder:free")).toBeVisible()
+    expect(await bottom(picker)).toBe(before)
+    await expect(modelSearch(page)).toBeFocused()
+    await expect(row("vector:qwen/qwen3-coder:free").locator('[data-slot="name"]')).toHaveText("Qwen3 Coder")
+    await expect(row("vector:qwen/qwen3-coder:free")).not.toContainText("May train on your prompts")
+    const gemma = row("vector:google/gemma-4-31b-it:free")
+    const region = gemma.getByText("US only", { exact: true })
+    await expect(region).toBeVisible()
+    await expect(gemma).toHaveAttribute("aria-label", /US only/)
+    await expect(gemma).toHaveAttribute("title", /US only/)
+    // Muted text still reads at 4.5:1 or more on the picker's surface.
+    for (const muted of [
+      region,
+      free.locator('[data-slot="meta"]'),
+      picker.locator('[data-slot="caption"]').first(),
+      row("recent:openai:gpt-6-astra").getByText("1M", { exact: true }),
+    ])
+      expect(await contrast(muted)).toBeGreaterThanOrEqual(4.5)
+
+    await modelSearch(page).fill("gpt")
+    await expect(row("openai:gpt-6-astra")).toBeVisible()
+    await expect(modelSections(page)).toHaveCount(0)
+    await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Your API key"])
+
+    // The free copy on the user's own OpenRouter account is named "(free)" to tell it from Vector's, on the chip too.
+    await modelSearch(page).fill("qwen3 coder")
+    await expect(row("vector:qwen/qwen3-coder:free")).toHaveAttribute("title", /Provided by Vector/)
+    const own = row("openrouter:qwen/qwen3-coder:free")
+    await expect(own.locator('[data-slot="name"]')).toHaveText("Qwen3 Coder (free)")
+    await expect(own).toHaveAttribute("title", /Your OpenRouter account/)
+    await own.click()
+    await expect(picker).toHaveCount(0)
+    const chip = page.locator('[data-action="prompt-model"]').filter({ visible: true }).first()
+    await expect(chip).toHaveText("Qwen3 Coder (free)")
+    await chip.click()
+    await expect(row("current:openrouter:qwen/qwen3-coder:free").locator('[data-slot="name"]')).toHaveText(
+      "Qwen3 Coder (free)",
+    )
+    // Vector's copy reads as the plain name. The picker remembers the free models open from before.
+    await expect(free).toHaveAttribute("aria-expanded", "true")
+    await row("vector:qwen/qwen3-coder:free").click()
+    await expect(chip).toHaveText("Qwen3 Coder")
+  })
 })
 
 test("an external agent's own models in the popover", async ({ page }, testInfo) => {
@@ -434,8 +521,22 @@ test("an external agent's own models in the popover", async ({ page }, testInfo)
     .getByRole("button", { name: "Claude Code model: Sonnet (latest)", exact: true })
   await expect(chip).toBeVisible()
   await chip.click()
-  const picker = page.locator(".vector-model-popover")
+  const picker = modelPicker(page)
   await expect(picker).toBeVisible()
+  if (await signature(page)) {
+    // The runtime's own list never closes, so its name is a caption, and there is no provider to connect.
+    await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Current", "Claude Code"])
+    await expect(picker.locator('[data-option-key^="current:"]')).toContainText("Sonnet (latest)")
+    await expect(modelSections(page)).toHaveCount(0)
+    await expect(picker.getByText("Connect a provider…")).toHaveCount(0)
+    expect(await contrast(picker.locator('[data-slot="caption"]').last())).toBeGreaterThanOrEqual(4.5)
+    await expect(modelSearch(page)).toBeFocused()
+    await page.keyboard.type("opus")
+    await expect(picker.locator('[data-option-key^="current:"]')).toHaveCount(0)
+    await expect(modelRow(page, "Opus (latest), Claude Code")).toHaveAttribute("data-active", "")
+    return
+  }
+  await expect(page.locator(".vector-model-popover")).toBeVisible()
   await expect(picker.locator('[data-model-section="recent"]')).toContainText("Sonnet (latest)")
   // The runtime's own list never closes, so its name is a caption, and there is no provider to connect.
   await expect(picker.locator('[data-model-section="provider"] [data-slot="menu-v2-group-label"]')).toHaveText(

@@ -104,13 +104,22 @@ function picture(kind: Shot, typed: string) {
 
 // ---- The run ----
 
-const EDITED = {
-  file: "src/plans.ts",
-  additions: 1,
-  deletions: 1,
-  status: "modified",
-  patch: "--- a/src/plans.ts\n+++ b/src/plans.ts\n@@ -1 +1 @@\n-export const wide = 720\n+export const wide = 768\n",
-}
+const EDITED = [
+  {
+    file: "src/plans.ts",
+    additions: 1,
+    deletions: 1,
+    status: "modified",
+    patch: "--- a/src/plans.ts\n+++ b/src/plans.ts\n@@ -1 +1 @@\n-export const wide = 720\n+export const wide = 768\n",
+  },
+  {
+    file: "src/plans.css",
+    additions: 1,
+    deletions: 1,
+    status: "modified",
+    patch: "--- a/src/plans.css\n+++ b/src/plans.css\n@@ -1 +1 @@\n-.plans { gap: 8px }\n+.plans { gap: 12px }\n",
+  },
+]
 
 /** The board's seven steps, with the time each one ended after the prompt. */
 const calls = (state: BrowserState) => {
@@ -195,7 +204,7 @@ function transcript(state: BrowserState, interacting = false, edited = false) {
   }
   return [
     {
-      info: { id: user, sessionID: TABLET_ID, role: "user", time: { created: START }, summary: { diffs: edited ? [EDITED] : [] }, agent: "build", model },
+      info: { id: user, sessionID: TABLET_ID, role: "user", time: { created: START }, summary: { diffs: edited ? EDITED : [] }, agent: "build", model },
       parts: [
         text(
           "prt_b_user",
@@ -526,6 +535,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       ],
       pageMessages: (id, limit, before) =>
         id === TABLET_ID ? { items: transcript(state, interacting, options.edited) } : messages(id, limit, before),
+      ...(options.edited ? { vcsDiff: EDITED } : {}),
       fileList: () => [{ name: "pnpm-lock.yaml", path: "pnpm-lock.yaml", absolute: `${SITE.directory}/pnpm-lock.yaml`, type: "file", ignored: false }],
       fileContent: (path) => ({
         type: "text",

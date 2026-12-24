@@ -147,6 +147,7 @@ export function useSessionActions(
     if (!session) return false
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
 
+    from.sync.session.markDeleted(sessionID)
     const result = await sdk()
       .client.session.delete(
         { sessionID, acknowledgePublicShares: acknowledgePublicShares ? "true" : undefined },
@@ -166,10 +167,13 @@ export function useSessionActions(
         return false
       })
 
-    if (!result) return false
-    if (result !== true) return result
+    if (result !== true) {
+      from.sync.session.markDeleted(sessionID, false)
+      return result
+    }
 
     const removed = sessionTreeIDs(from.sync.data.session, sessionID)
+    for (const id of removed) from.sync.session.markDeleted(id)
     // On another server by now: the same id there is another session.
     if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(from, removed)
@@ -180,9 +184,17 @@ export function useSessionActions(
     const from = origin()
     const session = from.sync.session.get(sessionID)
     if (!session) return false
+    // Read first: the engine's event can take the session off the list before its answer comes.
     const nextSession = sessionAfterRemoval(visibleSessions(), sessionID)
+    const at = Date.now()
+    // What the events say of the archive until the answer is here. An agent's own update can be older than it is told.
+    const told: { archived?: number; back: boolean }[] = []
+    const unlisten = serverSDK().event.listen((event) => {
+      if (event.details.type !== "session.updated" || event.details.properties.info.id !== sessionID) return
+      told.push({ archived: event.details.properties.info.time.archived, back: !!event.details.properties.unarchived })
+    })
     const done = await sdk()
-      .client.session.update({ sessionID, time: { archived: Date.now() } }, { throwOnError: false })
+      .client.session.update({ sessionID, time: { archived: at } }, { throwOnError: false })
       .then((result) => {
         if (result.error) throw result.error
         return true
@@ -191,7 +203,11 @@ export function useSessionActions(
         showToast({ title: language.t("common.requestFailed"), description: errorMessage(err) })
         return false
       })
+    unlisten()
     if (!done) return false
+    // Another window has taken it out of the archive again, and the events have put it back in the list.
+    const ours = told.findIndex((item) => item.archived === at)
+    if (ours !== -1 && told.slice(ours).findLast((item) => item.archived || item.back)?.back) return true
     const data = from.sync.data
     // On another server by now: the same id there is another session.
     if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)

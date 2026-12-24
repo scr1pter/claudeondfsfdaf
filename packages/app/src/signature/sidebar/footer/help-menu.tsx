@@ -11,6 +11,7 @@ import {
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { Show } from "solid-js"
 import { usePlatform } from "@/context/platform"
+import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import { HelpGlyph } from "../glyphs"
 
@@ -45,9 +46,14 @@ export function SidebarHelpMenu(props: { footer: () => HTMLElement | undefined }
           {ctx.t("vxs.sidebar.help.tour")}
         </VxsMenuItem>
         <VxsMenuSeparator />
-        <VxsMenuItem onSelect={() => platform.openLink(DOCS)}>{ctx.t("vxs.sidebar.help.docs")}</VxsMenuItem>
+        <VxsMenuItem onSelect={() => openDoor("help-drawer", {}, () => platform.openLink(DOCS))}>
+          {ctx.t("vxs.sidebar.help.docs")}
+        </VxsMenuItem>
         <VxsMenuItem onSelect={() => platform.openLink(DOCS)}>{ctx.t("vxs.sidebar.help.bestPractices")}</VxsMenuItem>
-        <VxsMenuItem title={ctx.t("vxs.sidebar.help.changelogTip")} onSelect={() => platform.openLink(`${DOCS}/changelog`)}>
+        <VxsMenuItem
+          title={ctx.t("vxs.sidebar.help.changelogTip")}
+          onSelect={() => platform.openLink(`${DOCS}/changelog`)}
+        >
           {ctx.t("vxs.sidebar.help.changelog")}
         </VxsMenuItem>
         <VxsMenuItem onSelect={() => ctx.bridge.open.reportBug()}>{ctx.t("vxs.sidebar.help.feedback")}</VxsMenuItem>

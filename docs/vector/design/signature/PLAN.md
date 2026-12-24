@@ -123,7 +123,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U24B** | Model dialogs | Models view=training, manage, sent | U24A | M |
 | **U23** | Search palette | Search query=empty, model; scope=all, files | U17 | M |
 | **U43A** | Commands: the grouped "/" menu and the same rows in ⌘K. Also makes the ⌥⌘ pane shortcuts fire on a Mac (match the physical key) ([details](build/features/commands.md)) | Commands state=menu, palette, cloud | now | L |
-| **U43B** | Commands: `/computeragent` (real computer use), its first-run question, the running state, and Vector beside another app ([details](build/features/commands.md)) | Commands state=firstrun, running; mode=alongside | now | L |
+| **U43B** | Commands: `/hands` (Vector Hands, real), its first-run question, the running state, and Vector beside another app ([details](build/features/commands.md)) | Commands state=firstrun, running; mode=alongside | now | L |
 | **U33** | Deep research ([details](build/features/research.md)) | Research view=plan, running, report | now | XL |
 | **U48** | Walkthrough ([details](build/features/walkthrough.md)) | Walkthrough step=welcome, 1, 2, 3, 4, replay | now | L |
 
@@ -176,7 +176,7 @@ Each has one file with its states, data, safety rules and tests. Read it before 
 
 | Feature | What a person gets | To see it on Jan 1 |
 |---|---|---|
-| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/computeragent` lets Vector take over your computer (`/computer` works too), `/cloud` runs work on the cloud computer, `/browser` opens the browser, `/plan` asks for a plan first. Once you type, "/" also finds every other command. Computer use is a command, not a button. | Nothing extra. `/computeragent` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
+| [Commands](build/features/commands.md) | Type "/" for a grouped list. `/hands` lets Vector take over your computer (`/computer` works too), `/cloud` runs work on the cloud computer, `/browser` opens the browser, `/plan` asks for a plan first. Once you type, "/" also finds every other command. Vector Hands is a command, not a button. | Nothing extra. `/hands` needs Vector Hands set up; `/cloud` needs a plan with a cloud computer |
 | [Plan](build/features/plan-pane.md) | Vector writes numbered steps and changes nothing until you approve. You can edit or comment on a step, then watch each one run. | Nothing extra |
 | [Artifacts](build/features/artifacts.md) | One pane with everything Vector made that you can look at: pages, documents, diagrams, reports, screenshots. | Nothing extra |
 | [Walkthrough](build/features/walkthrough.md) | A 30-second tour of four places after the first reply. | Nothing extra |
@@ -217,12 +217,13 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - If two boards disagree about a shared part, the Chat board wins. A unit's own board wins for its own content.
 - The New session headline is "What should we build?".
 - More has: Agent Dashboard, Coordinated runs, MCP, Plugins, Connected tools, Getting started. Ignore older lists on some boards.
-- The boards' alternate looks (`pickers=inside`, `attach=right`, `active=neutral`, `shell=takeover`) are not built. Settings opens beside the sidebar, as its boards show.
+- **Settings opens as its own full screen, without the sidebar** (the owner, December 24; this wins over every text that says otherwise). It is the look the Settings boards draw with `shell=takeover`: the Settings navigation 383 px wide with "Back", the person and "Settings", the search and the groups on the left; the page on the right; no header bar. The pages of Settings-More use the same frame.
+- The boards' other alternate looks (`pickers=inside`, `attach=right`, `active=neutral`) are not built.
 - After launch, the old design stays one release as a hidden fallback.
 - The side panel opens as wide as the board of the first pane opened in it (656 px for Plan and most panes, 537 for Changes) and keeps that width while tabs change. The chat takes the rest. Once a person drags it, their width wins.
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.
-- **Computer use is real in this release, and its command is `/computeragent`.** The boards write `/computer`, which works as the short form. Consent, permissions, per-app questions, Stop, Esc and Take over stay as strict as they are.
+- **Vector Hands is real in this release, and its command is `/hands`** (the owner, December 24). The boards write `/computer`, which still works when typed. Nothing a person reads says "computer use": the name is Vector Hands, always from `Hands.NAME`. Consent, permissions, per-app questions, Stop, Esc and Take over stay as strict as they are.
 - **"/" reaches everything.** With nothing typed the list looks like the board; once you type, matches from every other command follow below.
 - The iOS Simulator comes after the release too. Until then it has no pane, no "/simulator" row, no shortcut and no icon in the header, even where a board draws one. The Simulator board still counts for comparing the frame around it.
 - The Artifacts row opens a full screen, as On-call would have: the same list on the left and the same preview on the right. Inside a session the pane beside the chat stays as its board shows.
@@ -234,6 +235,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 
 - **Pull requests into `main`:** #190, #192 and #193 are merged, and `redesign` has them. #191 has seven commits left.
 - **Only the owner can do:** Stripe and the app signing certificates.
+- **From the lead's account:** the website, two billing jobs that must be done before Codium goes on sale, and older branches: [lead-handover.md](build/status/lead-handover.md).
 
 ## 10. Where to look things up
 

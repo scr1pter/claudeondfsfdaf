@@ -136,9 +136,13 @@ function Actions(props: Props) {
           <VxsMenuItem onSelect={() => void actions.copyLink(props.id)}>{ctx.t("vxs.tree.row.copy")}</VxsMenuItem>
           <Show when={offered() || !props.tree.isHelper(props.id)}>
             <VxsMenuSeparator />
-            <VxsMenuItem onSelect={() => (offered() ? unarchive() : archive())}>
-              {ctx.t(offered() ? "vxs.tree.row.unarchiveItem" : "vxs.tree.row.archiveItem")}
-            </VxsMenuItem>
+            {/* Two rows: one acts once the menu is closed, when `offered` follows the session again. */}
+            <Show
+              when={offered()}
+              fallback={<VxsMenuItem onSelect={archive}>{ctx.t("vxs.tree.row.archiveItem")}</VxsMenuItem>}
+            >
+              <VxsMenuItem onSelect={unarchive}>{ctx.t("vxs.tree.row.unarchiveItem")}</VxsMenuItem>
+            </Show>
           </Show>
         </VxsMenuContent>
       </VxsMenu>
