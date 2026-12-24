@@ -10,7 +10,6 @@ import accountScenario from "./account"
 import type { Scenario } from "./base"
 
 const AUTO = "vector/codium-auto"
-const SAMPLE_KEY = "vector.signature.sample.v1"
 const MODEL_KEY = "vector.global.dat:model"
 const GPU = "http://gpu-box:8000"
 const HERE = "http://localhost:8080"
@@ -44,6 +43,8 @@ export type ModelsOptions = {
   locked?: boolean
   /** Vector's shared free models are connected too. */
   free?: boolean
+  /** An engine that names a plan only for a model the account does not have. */
+  unnamed?: boolean
 }
 type Options = Parameters<typeof accountScenario>[0] & ModelsOptions
 
@@ -117,14 +118,17 @@ const servers: Record<string, { class: string; models: { id: string }[] }> = {
 }
 
 /** As the engine answers GET /provider (engine handlers/provider.ts). */
-function providers(local: boolean, drawn: boolean, free: boolean) {
+function providers(local: boolean, drawn: boolean, free: boolean, unnamed: boolean) {
   const cloud = [
     provider("vector-plan", "Vector Codium", "api", [
       { id: AUTO, name: "Codium Auto" },
       ...codium.map((model) => ({
         id: model.id,
         name: model.name,
-        ...(model.plan === "vector-200" ? { codium: { locked: { plan: model.plan, name: "Ultra" } } } : {}),
+        codium: {
+          ...(unnamed ? {} : { minPlan: model.plan }),
+          ...(model.plan === "vector-200" ? { locked: { plan: model.plan, name: "Ultra" } } : {}),
+        },
       })),
     ]),
     provider(
@@ -236,7 +240,12 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
-      provider: providers(options.local === true, options.refusedModels === true, options.free === true),
+      provider: providers(
+        options.local === true,
+        options.refusedModels === true,
+        options.free === true,
+        options.unnamed === true,
+      ),
       // With Vector Local on, the open session last ran on a model it allows, or the app would say it chose another.
       ...(options.local ? { pageMessages: localSession(inner.mock.pageMessages) } : {}),
       globalConfig: {
@@ -357,16 +366,5 @@ export default function scenario(options: Options = {}): Scenario {
         })
       }, bars())
     },
-  }
-}
-
-/** The cheapest plan of each Codium model, which only the boards' sample knows. */
-export function modelsSample(storage: Record<string, string>) {
-  return {
-    ...storage,
-    [SAMPLE_KEY]: JSON.stringify({
-      ...JSON.parse(storage[SAMPLE_KEY] ?? "{}"),
-      codiumPlans: Object.fromEntries(codium.map((model) => [model.id, model.plan])),
-    }),
   }
 }
