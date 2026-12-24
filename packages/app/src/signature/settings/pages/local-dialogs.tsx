@@ -23,6 +23,7 @@ import { held } from "@/utils/resource"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsSegmented } from "../parts"
 import "./local.css"
+import { keepFocus } from "./keep-focus"
 
 /** The board's apostrophes and separators; the words themselves are today's. */
 export const curly = (text: string) => text.replaceAll("'", "’").replaceAll("Settings > ", "Settings › ")
@@ -294,83 +295,86 @@ export function NetworkLogDialog(props: {
             <p data-part="notice">{curly(NOT_LOGGED)}</p>
           </Show>
           <VxsDialogBody>
-            <Show
-              when={log.rows().length > 0}
-              fallback={
-                <Show when={!log.failure() || log.all().length > 0}>
-                  <p data-part="none" role="status">
-                    {log.events.loading && !held(log.events)
-                      ? ctx.t("vxs.settings.local.log.loading")
-                      : log.all().length
-                        ? ctx.t("vxs.settings.local.log.none")
-                        : logEmpty(log.settings())}
-                  </p>
-                </Show>
-              }
-            >
-              <div role="table" aria-label={LOG_TITLE}>
-                <div role="row" data-part="columns">
-                  <span role="columnheader">{ctx.t("vxs.settings.local.log.time")}</span>
-                  <span role="columnheader">{ctx.t("vxs.settings.local.log.what")}</span>
-                  <span role="columnheader">{ctx.t("vxs.settings.local.log.where")}</span>
-                  <span role="columnheader">{ctx.t("vxs.settings.local.log.session")}</span>
-                  <span role="columnheader">{ctx.t("vxs.settings.local.log.result")}</span>
+            {/* A log erased in another window takes the row that had the focus with it. */}
+            <div ref={keepFocus}>
+              <Show
+                when={log.rows().length > 0}
+                fallback={
+                  <Show when={!log.failure() || log.all().length > 0}>
+                    <p data-part="none" role="status">
+                      {log.events.loading && !held(log.events)
+                        ? ctx.t("vxs.settings.local.log.loading")
+                        : log.all().length
+                          ? ctx.t("vxs.settings.local.log.none")
+                          : logEmpty(log.settings())}
+                    </p>
+                  </Show>
+                }
+              >
+                <div role="table" aria-label={LOG_TITLE}>
+                  <div role="row" data-part="columns">
+                    <span role="columnheader">{ctx.t("vxs.settings.local.log.time")}</span>
+                    <span role="columnheader">{ctx.t("vxs.settings.local.log.what")}</span>
+                    <span role="columnheader">{ctx.t("vxs.settings.local.log.where")}</span>
+                    <span role="columnheader">{ctx.t("vxs.settings.local.log.session")}</span>
+                    <span role="columnheader">{ctx.t("vxs.settings.local.log.result")}</span>
+                  </div>
+                  <For each={[...rows().keys()]}>
+                    {(key) => (
+                      <Show when={rows().get(key)}>
+                        {(row) => (
+                          <div role="row" data-decision={row().decision}>
+                            <span role="cell" data-part="time">
+                              {row().time}
+                            </span>
+                            <span role="cell" data-part="what">
+                              {/* The size, the answer's size and the rule, which the board leaves out, are one press away. */}
+                              <button
+                                type="button"
+                                aria-expanded={open() === row().id}
+                                aria-controls={`${id}-${row().id}`}
+                                onClick={() => setOpen((current) => (current === row().id ? undefined : row().id))}
+                              >
+                                {row().what}
+                              </button>
+                              <Show when={row().carried}>{(carried) => <small>{carried()}</small>}</Show>
+                              <Show when={row().code}>{(code) => <small data-mono="">{code()}</small>}</Show>
+                            </span>
+                            <span role="cell" data-part="where">
+                              <span data-part="host" title={row().host}>
+                                {row().host}
+                              </span>
+                              <small>{row().where}</small>
+                            </span>
+                            <span role="cell" data-part="session" title={sessionOf(row().session)}>
+                              {sessionOf(row().session) ?? "–"}
+                            </span>
+                            <span role="cell" data-part="result" data-tone={RESULT_TONE[row().decision]}>
+                              <span data-part="dot" aria-hidden="true" />
+                              {row().result}
+                            </span>
+                            <Show when={open() === row().id}>
+                              <span role="cell" data-part="details" id={`${id}-${row().id}`}>
+                                {curly(
+                                  ctx.t("vxs.settings.local.log.details", {
+                                    sent: row().sent,
+                                    received: row().received,
+                                    reason: [row().reason, row().also].filter(Boolean).join(" · "),
+                                  }),
+                                )}
+                                <Show when={log.both()}>
+                                  {` · ${ctx.t("vxs.settings.local.log.decided", { by: row().decidedBy })}`}
+                                </Show>
+                              </span>
+                            </Show>
+                          </div>
+                        )}
+                      </Show>
+                    )}
+                  </For>
                 </div>
-                <For each={[...rows().keys()]}>
-                  {(key) => (
-                    <Show when={rows().get(key)}>
-                      {(row) => (
-                        <div role="row" data-decision={row().decision}>
-                          <span role="cell" data-part="time">
-                            {row().time}
-                          </span>
-                          <span role="cell" data-part="what">
-                            {/* The size, the answer's size and the rule, which the board leaves out, are one press away. */}
-                            <button
-                              type="button"
-                              aria-expanded={open() === row().id}
-                              aria-controls={`${id}-${row().id}`}
-                              onClick={() => setOpen((current) => (current === row().id ? undefined : row().id))}
-                            >
-                              {row().what}
-                            </button>
-                            <Show when={row().carried}>{(carried) => <small>{carried()}</small>}</Show>
-                            <Show when={row().code}>{(code) => <small data-mono="">{code()}</small>}</Show>
-                          </span>
-                          <span role="cell" data-part="where">
-                            <span data-part="host" title={row().host}>
-                              {row().host}
-                            </span>
-                            <small>{row().where}</small>
-                          </span>
-                          <span role="cell" data-part="session" title={sessionOf(row().session)}>
-                            {sessionOf(row().session) ?? "–"}
-                          </span>
-                          <span role="cell" data-part="result" data-tone={RESULT_TONE[row().decision]}>
-                            <span data-part="dot" aria-hidden="true" />
-                            {row().result}
-                          </span>
-                          <Show when={open() === row().id}>
-                            <span role="cell" data-part="details" id={`${id}-${row().id}`}>
-                              {curly(
-                                ctx.t("vxs.settings.local.log.details", {
-                                  sent: row().sent,
-                                  received: row().received,
-                                  reason: [row().reason, row().also].filter(Boolean).join(" · "),
-                                }),
-                              )}
-                              <Show when={log.both()}>
-                                {` · ${ctx.t("vxs.settings.local.log.decided", { by: row().decidedBy })}`}
-                              </Show>
-                            </span>
-                          </Show>
-                        </div>
-                      )}
-                    </Show>
-                  )}
-                </For>
-              </div>
-            </Show>
+              </Show>
+            </div>
           </VxsDialogBody>
         </Show>
       </VxsDialog>
