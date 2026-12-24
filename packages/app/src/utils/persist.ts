@@ -108,7 +108,7 @@ function quota(error: unknown) {
   return false
 }
 
-type Evict = { key: string; size: number }
+type Evict = { key: string; value: string }
 
 function evict(storage: Storage, keep: string, value: string) {
   const total = storage.length
@@ -122,10 +122,10 @@ function evict(storage: Storage, keep: string, value: string) {
     if (name.startsWith(FOLLOWUP_PREFIX)) continue
     if (name === keep) continue
     const stored = storage.getItem(name)
-    items.push({ key: name, size: stored?.length ?? 0 })
+    items.push({ key: name, value: stored ?? "" })
   }
 
-  items.sort((a, b) => b.size - a.size)
+  items.sort((a, b) => b.value.length - a.value.length)
 
   for (const item of items) {
     storage.removeItem(item.key)
@@ -140,6 +140,8 @@ function evict(storage: Storage, keep: string, value: string) {
     }
   }
 
+  // It fits nowhere, so nothing is lost for it: the drafts and settings that made room come back.
+  for (const item of items) storage.setItem(item.key, item.value)
   return false
 }
 

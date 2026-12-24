@@ -6,6 +6,8 @@ type PersistType = typeof import("./persist").Persist
 type RemovePersistedType = typeof import("./persist").removePersisted
 
 class MemoryStorage implements Storage {
+  /** How many characters of values fit. */
+  room = Infinity
   private values = new Map<string, string>()
   readonly events: string[] = []
   readonly calls = { get: 0, set: 0, remove: 0 }
@@ -34,6 +36,8 @@ class MemoryStorage implements Storage {
     this.events.push(`set:${key}`)
     if (key.startsWith("vector.quota")) throw new DOMException("quota", "QuotaExceededError")
     if (key.startsWith("vector.throw")) throw new Error("storage set failed")
+    const others = [...this.values].reduce((sum, [name, held]) => (name === key ? sum : sum + held.length), 0)
+    if (others + value.length > this.room) throw new DOMException("quota", "QuotaExceededError")
     this.values.set(key, value)
   }
 
@@ -64,6 +68,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   storage.clear()
+  storage.room = Infinity
   storage.events.length = 0
   storage.calls.get = 0
   storage.calls.set = 0
@@ -89,7 +94,29 @@ describe("persist localStorage resilience", () => {
     persistTesting.localStorageWithPrefix("vector.quota.evict").setItem("value", '{"value":1}')
 
     expect(storage.getItem("vector.followup.dat:queue:server:ses_1")).toBe("x".repeat(1000))
-    expect(storage.getItem("vector.small")).toBeNull()
+    expect(storage.events).toContain("remove:vector.small")
+    expect(storage.events).not.toContain("remove:vector.followup.dat:queue:server:ses_1")
+  })
+
+  test("a value that never fits costs no other draft or setting", () => {
+    storage.setItem("vector.draft.other.dat:draft:prompt", "words nobody sent yet")
+    storage.setItem("vector.global.dat:settings", "{}")
+    persistTesting.localStorageWithPrefix("vector.quota.picture").setItem("draft:prompt", "x".repeat(1000))
+
+    expect(storage.getItem("vector.draft.other.dat:draft:prompt")).toBe("words nobody sent yet")
+    expect(storage.getItem("vector.global.dat:settings")).toBe("{}")
+    expect(storage.getItem("vector.quota.picture:draft:prompt")).toBeNull()
+  })
+
+  test("a value that fits once there is room takes it from the largest others only", () => {
+    storage.setItem("vector.large", "x".repeat(60))
+    storage.setItem("vector.small", "y")
+    storage.room = 100
+    persistTesting.localStorageWithPrefix("vector.next").setItem("value", "z".repeat(80))
+
+    expect(storage.getItem("vector.next:value")).toBe("z".repeat(80))
+    expect(storage.getItem("vector.large")).toBeNull()
+    expect(storage.getItem("vector.small")).toBe("y")
   })
 
   test("disables only the failing scope when storage throws", () => {
