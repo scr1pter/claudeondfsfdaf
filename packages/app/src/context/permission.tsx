@@ -1,4 +1,4 @@
-import { type Accessor, createMemo, createSignal, onCleanup } from "solid-js"
+import { type Accessor, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import { createStore, produce } from "solid-js/store"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
@@ -262,14 +262,30 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       return allowed && shouldAutoRespond(permission, directory)
     }
 
+    const deciding = new Set<string>()
+
     function autoRespond(permission: PermissionRequest, directory?: string) {
+      if (deciding.has(permission.id)) return
+      deciding.add(permission.id)
       // Shared before the desktop is asked about a phone's turn, so a helper's phone alert waits for this answer
       // however long it takes (helper-phone-alert.ts).
       trackAutoAnswer(
         permission.id,
-        willAutoRespond(permission, directory).then((answer) => answer && respondOnce(permission, directory)),
+        willAutoRespond(permission, directory)
+          .then((answer) => answer && respondOnce(permission, directory))
+          .finally(() => deciding.delete(permission.id)),
       )
     }
+
+    // What Full access answers is shown to nobody, so a question that came before a reload, or while no window was open,
+    // is answered as soon as this window has it. It waits in the folder of the conversation at the top.
+    createEffect(() => {
+      if (!ready()) return
+      for (const item of Object.values(serverSync().session.data.permission).flat()) {
+        const directory = known(item.sessionID).at(-1)?.directory
+        if (directory && shouldAutoRespond(item, directory)) untrack(() => autoRespond(item, directory))
+      }
+    })
 
     function bumpEnableVersion(sessionID: string, directory?: string) {
       const key = acceptKey(sessionID, directory)

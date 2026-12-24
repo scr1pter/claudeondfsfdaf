@@ -130,8 +130,11 @@ for (const on of [false, true])
       await expect(question(page)).toContainText("touch waits.txt")
       expect(existsSync(path.join(project, "waits.txt"))).toBe(false)
 
-      await pickMode(page, "Full access")
+      // Today's design takes the message box away while a question waits. The command that switches the mode stays.
+      if (on) await pickMode(page, "Full access")
+      if (!on) await page.keyboard.press("ControlOrMeta+Shift+A")
       await replied(page, project, "Ran without you.")
+      await expect(mode(page)).toContainText("Full access")
       await expect(question(page)).toHaveCount(0)
       for (const file of ["waits.txt", "free.txt"]) expect(existsSync(path.join(project, file))).toBe(true)
       // The conversation keeps its mode, here and in the engine.

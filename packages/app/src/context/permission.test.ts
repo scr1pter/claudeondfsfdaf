@@ -31,6 +31,8 @@ const engine = {
 }
 const [config, setConfig] = solid.createSignal<{ permission?: PermissionConfig } | undefined>({})
 const [info, setInfo] = store.createStore<Record<string, Session | undefined>>({})
+/** The questions this window holds, by session. */
+const [held, setHeld] = store.createStore<Record<string, PermissionRequest[]>>({})
 const listeners = new Set<(event: unknown) => void>()
 
 const client = {
@@ -54,7 +56,7 @@ const client = {
 }
 
 const marked = (id: string, mode?: PermissionMode.Mode, by = "", parentID?: string) =>
-  ({ id, parentID, metadata: mode ? { [PermissionMode.KEY]: { mode, by } } : undefined }) as unknown as Session
+  ({ id, parentID, directory: DIRECTORY, metadata: mode ? { [PermissionMode.KEY]: { mode, by } } : undefined }) as unknown as Session
 const seed = (...sessions: Session[]) =>
   sessions.forEach((session) => {
     engine.sessions[session.id] = session
@@ -94,6 +96,7 @@ beforeAll(async () => {
       capabilitiesState: () => (engine.read ? "read" : "unread"),
       rereadCapabilities: async () => ({ data: engine.capabilities }),
       session: {
+        data: { permission: held },
         peek: (id: string) => info[id],
         resolve: async (id: string) => {
           const session = engine.sessions[id]
@@ -137,6 +140,7 @@ beforeEach(() => {
   engine.gate = undefined
   setConfig({})
   setInfo(store.reconcile({}))
+  setHeld(store.reconcile({}))
 })
 afterEach(() => disposers.splice(0).forEach((dispose) => dispose()))
 
@@ -210,6 +214,23 @@ describe("the mode of the message box", () => {
     back.resolve()
     expect(await manual).toBe(true)
     expect(engine.answered).toEqual(["per_waits"])
+  })
+
+  test("Full access answers a question from before a reload, for a helper too, and Manual leaves it to the person", async () => {
+    seed(marked(CHAT, "full"), marked("ses_helper", undefined, "", CHAT), marked("ses_manual", "manual"))
+    const permission = mount()
+    setHeld({
+      [CHAT]: [request("per_before")],
+      ses_helper: [request("per_helper", "ses_helper")],
+      ses_manual: [request("per_manual", "ses_manual")],
+    })
+    await Bun.sleep(5)
+    expect(engine.answered).toEqual(["per_before", "per_helper"])
+    expect(permission.autoResponds(request("per_manual", "ses_manual"), DIRECTORY)).toBe(false)
+    // Heard as it is asked and held in the store as well: one answer.
+    setHeld("ses_helper", [request("per_live", "ses_helper")])
+    await ask(request("per_live", "ses_helper"))
+    expect(engine.answered).toEqual(["per_before", "per_helper", "per_live"])
   })
 
   test("the last of two quick choices stays", async () => {

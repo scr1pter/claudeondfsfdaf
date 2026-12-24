@@ -51,13 +51,21 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
 6. **Another window or computer cannot loosen Manual.** It gets a message that says so. This is the price of the key that
    keeps agents and other programs out: any of them may hold the server's password.
 7. **The V2 runner** refuses edits and commands in a conversation that is in Manual instead of asking, because no window
-   shows its questions yet. Swarms and automations have no mode, so nothing changes for them.
+   shows its questions yet. Swarms and automations have no mode, so nothing changes for them. One case does change: an
+   automation, or a teammate's message to a parallel agent, that goes on in a conversation a person has used in Manual.
+   Its edits and commands are refused there until the person chooses Full access; it does not hang. `vector run
+   --continue` into such a conversation declines what Manual asks unless it has `--auto`, as it does with any question.
 8. **The edit question shows the diff,** and a shell command that writes a file shows the command. Before, the question
    named only the file.
 9. **The tour's first stop** says the board's words again: "By default, Vector asks before changing files."
+10. **Full access also answers a question from before a reload.** Such a question was hidden and answered by nobody, so
+    the conversation stood still. It was there before; with more questions it would have been met more often.
+11. **Today's design takes the message box away while a question waits,** as before. There the mode is changed with the
+    command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
-already run in the background, and agents of other makers started from Host locally.
+already run in the background, and agents of other makers started from Host locally. A program that holds the server's
+password cannot loosen Manual, but it can still answer a single question, as it could before.
 
 ## A person must try
 
