@@ -23,11 +23,10 @@ export function provideTreeOrder(tree: Tree) {
     ),
   )
   // The open repository is the one whose folder or worktree the session works in; no address names it. An agent's own
-  // copy is in no list of worktrees, so for that the frame says which repository it came from.
-  const open = () => {
-    const directory = ctx.bridge.sessionDirectory()
-    return directory ? [directory, ctx.bridge.repository() ?? directory].map(pathKey) : []
-  }
+  // copy is in no list of worktrees, so for that the frame says which repository it came from, also while it does not
+  // know that copy's folder.
+  const open = () =>
+    [ctx.bridge.sessionDirectory(), ctx.bridge.repository()].flatMap((folder) => (folder ? [pathKey(folder)] : []))
   provideNavOrder("project", () => {
     const folders = open()
     return hosts()
