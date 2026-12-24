@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, statSync } from "node:fs"
 import { writeFile } from "node:fs/promises"
 import path from "node:path"
+import { ONBOARDING_KEY } from "../signature/flag"
 import { settingsAt, signature } from "../utils/app"
 import { test as base, expect, type Locator, type Page, type Request } from "../utils/test"
 import { createProject, harness, type EngineChange } from "./harness"
@@ -157,10 +158,17 @@ export const test = base.extend<Fixtures>({
   checklist: [
     async ({ page, firstRun }, use) => {
       // A fresh browser context is a first run, so the checklist opens over Home in every test.
-      if (firstRun === "dismiss")
+      if (firstRun === "dismiss") {
         await page.addLocatorHandler(page.getByRole("heading", { name: /first steps/i }), () =>
           page.getByRole("button", { name: "Keep building" }).click(),
         )
+        // The new design's Getting started opens over Home by itself a moment later, in the middle of a test's click.
+        await page.addInitScript((key) => {
+          // A sandboxed frame has no storage.
+          if (origin === "null") return
+          localStorage.setItem(key, JSON.stringify({ tour: true, ...JSON.parse(localStorage.getItem(key) ?? "{}") }))
+        }, ONBOARDING_KEY)
+      }
       await use()
     },
     { auto: true },
@@ -300,6 +308,9 @@ export function newProject(name: string) {
 const newHome = (page: Page) => page.locator("[data-vxs-new-session]")
 
 export async function openHome(page: Page) {
+  // On a slow machine the new design's first start opens Getting started before the first click. A person closes it.
+  const started = page.getByRole("dialog", { name: "Getting started" })
+  await page.addLocatorHandler(started, () => started.getByRole("button", { name: /^Close/ }).click())
   await page.goto("/")
   await expect(page.locator("[data-vector-home]").or(newHome(page))).toBeVisible()
 }
@@ -370,7 +381,7 @@ export function transcript(page: Page) {
  * Picks a mode from the message box's Mode menu and waits until its button names it. A new conversation starts in
  * Manual, where Vector asks before every edit and command; a spec whose agent works by itself picks Full access.
  */
-export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access") {
+export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full access", shows: string = mode) {
   const trigger = page.locator('[data-action="prompt-mode"]').filter({ visible: true })
   await trigger.click()
   // Buttons in today's menu, radio rows in the new design's.
@@ -379,7 +390,7 @@ export async function pickMode(page: Page, mode: "Manual" | "Plan" | "Full acces
     .getByRole("button", { name: new RegExp(`^${mode}`) })
     .or(page.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }))
     .click()
-  await expect(trigger).toHaveText(mode)
+  await expect(trigger).toHaveText(shows)
 }
 
 /** Types into the composer and sends with Enter, then waits for the message to show in the transcript. */
@@ -420,6 +431,14 @@ export async function waitForIdle(page: Page) {
 }
 
 /**
+ * Waits until the question on screen takes an answer. In the new design it takes none in its first moment, so that a
+ * press meant for something else does not answer it.
+ */
+export async function questionTakesAnswer(page: Page) {
+  await expect(page.locator("[data-vxs-ask]:not([data-armed])")).toHaveCount(0)
+}
+
+/**
  * Answers the permission the session is waiting on, from the dock above the composer. The engine remembers `always`
  * for the project's folder until it restarts, so a spec that answers it works in a project of its own (`newProject`).
  */
@@ -427,6 +446,7 @@ export async function answerPermission(page: Page, answer: "once" | "always" | "
   const dock = page.locator('[data-component="dock-prompt"][data-kind="permission"], [data-vxs-composer="permission"]')
   await expect(dock).toBeVisible()
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
+  await questionTakesAnswer(page)
   await dock.getByRole("button", { name: label, exact: true }).click()
   await expect(dock).toBeHidden()
 }

@@ -7,6 +7,7 @@ import {
   projectTrustJobCheckout,
   projectTrustParent,
   projectTrustPrompt,
+  projectTrustQuestion,
   projectTrustRecord,
   projectTrustStatus,
 } from "./project-trust-policy"
@@ -131,6 +132,20 @@ describe("projectTrustPrompt", () => {
 
   test("asks again when a trusted project's settings changed", () => {
     expect(projectTrustPrompt(ignored, "trusted")).toBe("changed")
+  })
+
+  // Another window, a terminal or another Vector may have withdrawn the trust this window remembers giving.
+  test("asks as the first time, not about changed settings, when trust was withdrawn elsewhere", () => {
+    const status = { ...ignored, workspace: "/work/app", trusted: false }
+    expect(projectTrustPrompt(projectTrustStatus({ ...status, changed: false }), "trusted")).toBe("ask")
+    expect(projectTrustPrompt(projectTrustStatus({ ...status, changed: true }), "trusted")).toBe("changed")
+    // An older engine does not say which it is.
+    expect(projectTrustPrompt(projectTrustStatus(status), "trusted")).toBe("changed")
+    expect(projectTrustStatus({ ...status, changed: "yes" })).toBeUndefined()
+    // The repository's menu asks the same question, whatever was answered before.
+    expect(projectTrustQuestion({ changed: false }, "trusted")).toBe("ask")
+    expect(projectTrustQuestion({ changed: true }, "trusted")).toBe("changed")
+    expect(projectTrustQuestion({ changed: true }, "dismissed")).toBe("ask")
   })
 
   test("never asks for a project with no Vector settings of its own", () => {

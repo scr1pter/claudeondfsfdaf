@@ -200,7 +200,8 @@ test("below 600 px the navigation sits over the page, with its search", async ({
 test("a new list keeps the rows it still has, and the focus on them", async ({ page }) => {
   await open(page)
   await search(page).fill("m")
-  const memory = await row(page, "Memory").elementHandle()
+  // By its page: with something to review the row's name also carries the count.
+  const memory = await nav(page).locator('[data-settings-page="memory"]').elementHandle()
   await search(page).fill("mem")
   expect(await memory!.evaluate((node) => node.isConnected)).toBe(true)
 })

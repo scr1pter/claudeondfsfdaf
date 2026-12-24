@@ -181,6 +181,9 @@ html[data-shell="signature"] [data-vxs-models="manage"] :is([data-slot="count"],
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="off"] {
+  font-variant-numeric: normal; /* tabular figures widen the spaces too */
+}
 html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="chevron"] {
   display: grid;
   flex: none;
@@ -331,8 +334,8 @@ html[data-shell="signature"] [data-vxs-models="training"] [data-slot="source"] {
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-models="sent"] {
   display: block;
   width: 320px;
-  max-width: calc(100vw - 16px);
-  max-height: var(--kb-popper-content-available-height, calc(100vh - 16px));
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
+  max-height: var(--kb-popper-content-available-height, calc(calc(100vh / var(--vxs-zoom, 1)) - 16px));
   padding: 4px;
   overflow-y: auto;
   color: var(--vxs-text-row);

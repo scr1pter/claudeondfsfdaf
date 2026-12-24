@@ -553,6 +553,8 @@ describe("the network log", () => {
     expect(ids({ result: "blocked", text: "" })).toEqual(["e2"])
     expect(ids({ result: "allowed", text: "" })).toEqual(["e3", "e1"])
     expect(ids({ result: "all", session: "ses_a", text: "" })).toEqual(["e3", "e1"])
+    // A subagent's own chat lists what it sent.
+    expect(ids({ result: "all", session: "ses_child", text: "" })).toEqual(["e3"])
     expect(ids({ result: "all", text: "catalog" })).toEqual(["e2"])
     expect(ids({ result: "all", text: "CDN.EXAMPLE" })).toEqual(["e3"])
   })

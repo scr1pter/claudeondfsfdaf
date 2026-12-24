@@ -21,7 +21,6 @@ import {
   cycleModelVariant,
   getConfiguredAgentVariant,
   modelSelectionState,
-  normalizeModelVariant,
   resolveModelVariant,
   visibleModelVariants,
 } from "./model-variant"
@@ -437,16 +436,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         configured,
         selected,
         current() {
-          const resolved = resolveModelVariant({
+          const model = current()
+          return resolveModelVariant({
             variants: this.list(),
             selected: this.selected(),
             configured: this.configured(),
+            saved: model && models.variant.get({ providerID: model.provider.id, modelID: model.id }),
           })
-          if (resolved) return resolved
-          const model = current()
-          if (!model) return
-          const saved = models.variant.get({ providerID: model.provider.id, modelID: model.id })
-          return normalizeModelVariant(saved, this.list())
         },
         list() {
           const item = current()
@@ -492,6 +488,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         reset() {
           setStore({ draft: undefined, promoting: undefined })
         },
+        /** The draft's choices as they are now, for a session that is made after its page was left. */
+        keep() {
+          const next = clone(snapshot())
+          const scope = serverSDK().scope
+          return (dir: string, session: string) => void (next && handoff.set(handoffKey(scope, dir, session), next))
+        },
         /** Carries the draft's choices into its new session; `model` is the one its first prompt was routed to. */
         promote(dir: string, session: string, model?: ModelKey) {
           const next = clone({ ...snapshot(), ...(model ? { model } : {}) })
@@ -523,7 +525,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           setSaved("session", session, {
             agent: msg.agent,
             model,
-            variant: model?.variant ?? null,
+            // A message sent on Codium Auto does not say which effort was chosen; any other one without had Default.
+            variant: model?.variant ?? (msg.selected ? undefined : null),
           })
         },
       },

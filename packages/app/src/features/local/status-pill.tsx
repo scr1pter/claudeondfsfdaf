@@ -7,7 +7,7 @@ import { DialogLocalCovers, EgressPopover } from "./egress-popover"
 import { blockedNotice, pillText, pillTitle } from "./local-model"
 import { SignatureSent } from "@/signature/composer/model-picker/sent"
 import { useSignature } from "@/signature/flag"
-import { openDoor } from "@/signature/frame/doors"
+import { useChatSettings } from "@/features/chat-settings"
 import { showToast } from "@/utils/toast"
 import type { LocalStatusReader } from "./use-local"
 import "./local.css"
@@ -28,6 +28,7 @@ export function LocalStatusPill(props: {
 }) {
   // Dialogs open from here, not from the popover, whose content is gone once it closes.
   const dialog = useDialog()
+  const settings = useChatSettings()
   // The engine tells every client about a block worth telling (at most once per source in ten minutes); each open
   // composer hears it, and the app shows it once.
   createEffect(() => {
@@ -47,12 +48,15 @@ export function LocalStatusPill(props: {
   })
   const signature = useSignature()
   const [open, setOpen] = createSignal(false)
+  const [trigger, setTrigger] = createSignal<HTMLElement>()
   const show = async (view: "log" | "covers" | "settings") => {
     setOpen(false)
+    // A pushed dialog hands the focus back to what had it, and the popover's own button is gone by then.
+    trigger()?.focus()
     const status = props.reader.status()
     const client = props.reader.client()
     if (view === "log" && client)
-      return void dialog.show(() => (
+      return void dialog.push(() => (
         <DialogEgressLog
           client={client}
           sources={status?.sources}
@@ -61,11 +65,8 @@ export function LocalStatusPill(props: {
           sessionTitle={props.sessionTitle}
         />
       ))
-    if (view === "covers") return void dialog.show(() => <DialogLocalCovers reader={props.reader} />)
-    openDoor("settings", { rest: "local" }, async () => {
-      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-      void dialog.show(() => <DialogSettings section="local" />)
-    })
+    if (view === "covers") return void dialog.push(() => <DialogLocalCovers reader={props.reader} />)
+    settings("local")
   }
   return (
     <Show when={props.reader.status()?.policy.enabled ? props.reader.status() : undefined}>
@@ -76,6 +77,7 @@ export function LocalStatusPill(props: {
             <MenuV2 open={open()} onOpenChange={setOpen} gutter={6} modal={false} placement="top-start">
               <MenuV2.Trigger
                 as={ButtonV2}
+                ref={setTrigger}
                 data-action="prompt-local-pill"
                 data-locked={status().policy.lock ? "" : undefined}
                 variant="ghost-muted"

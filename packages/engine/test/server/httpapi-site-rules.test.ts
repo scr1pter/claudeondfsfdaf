@@ -8,17 +8,26 @@ import { Permission } from "@/permission"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionID } from "@/session/schema"
 import { Server } from "../../src/server/server"
+import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 import { it } from "../lib/effect"
 
-// What Settings said about a site in Vector's browser, before the engine started. A file of its own: the server reads it
-// once, as it starts.
+// What Settings said about a site in Vector's browser, before the engine started.
 
 const file = path.join(Global.Path.config, "vector.json")
 
+/** The server reads the file once, as it starts, and the file before this one may have started it in this process. */
+async function stopServer() {
+  if (HttpApiApp.webHandler.loaded()) await HttpApiApp.webHandler().dispose()
+  HttpApiApp.webHandler.reset()
+  Server.Default.reset()
+}
+
 afterAll(async () => {
   await rm(file, { force: true })
+  // Nor may the files after this one get a server that holds these rules.
+  await stopServer()
   await disposeAllInstances()
   await resetDatabase()
 })
@@ -50,7 +59,10 @@ it.live(
         }),
       ),
     )
-    const started = yield* Effect.promise(async () => Server.Default().app.request("/global/config"))
+    const started = yield* Effect.promise(async () => {
+      await stopServer()
+      return Server.Default().app.request("/global/config")
+    })
     expect(started.status).toBe(200)
 
     const allowed = (permission: string, url: string) =>

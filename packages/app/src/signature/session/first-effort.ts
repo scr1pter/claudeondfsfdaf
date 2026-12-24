@@ -9,6 +9,7 @@ type Selection = ReturnType<typeof useLocal>["model"]
 
 const FIRST = "medium"
 const LEVELS = ["low", "medium", "high", "xhigh"]
+// "default" is a pick too, and not the same as none.
 const [level, setLevel] = createRoot(() => createSignal<string>())
 
 export function withFirstEffort(selection: Selection, none: Accessor<boolean>): Selection {
@@ -23,9 +24,13 @@ export function withFirstEffort(selection: Selection, none: Accessor<boolean>): 
     state.waited = false
     untrack(() => {
       // A model used before keeps the level saved for it, unless one was picked here.
-      const first = normalizeModelVariant(level() ?? (variant.current() ? undefined : FIRST), variant.list())
+      const picked = level()
+      // null: Default was picked for this model before.
+      const kept = variant.current() || variant.selected() === null
+      const first = normalizeModelVariant(picked ?? (kept ? undefined : FIRST), variant.list())
       setLevel(undefined)
-      if (first && !variant.selected()) variant.set(first)
+      if (variant.selected()) return
+      if (first || picked === "default") variant.set(first)
     })
   })
   return {
@@ -33,9 +38,12 @@ export function withFirstEffort(selection: Selection, none: Accessor<boolean>): 
     variant: {
       ...variant,
       list: () => (none() ? LEVELS : variant.list()),
-      current: () => (none() ? (level() ?? FIRST) : variant.current()),
+      current: () => {
+        if (!none()) return variant.current()
+        return level() === "default" ? undefined : (level() ?? FIRST)
+      },
       set: (value) => {
-        if (none()) return void setLevel(value)
+        if (none()) return void setLevel(value ?? "default")
         variant.set(value)
       },
     },

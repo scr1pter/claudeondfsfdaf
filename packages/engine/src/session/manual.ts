@@ -9,9 +9,12 @@ import { SessionV1 } from "@vectordevai/core/v1/session"
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import type { Config } from "@/config/config"
+import { InstanceState } from "@/effect/instance-state"
 import { Permission } from "@/permission"
 import { ShellID } from "@/tool/shell/id"
+import { PlanFile } from "./plan-file"
 import type { Session } from "./session"
 import type { SessionID } from "./schema"
 
@@ -25,7 +28,9 @@ import type { SessionID } from "./schema"
  * When it is read: at every question (`rules`), from the database, so a change counts from the next edit or command,
  * also in the middle of a turn. Planning steps do not come here: PlanGuard's rules stay the last word there.
  *
- * Helpers have no mark. They follow the nearest one above them (SessionMode.effective), so they also follow a change.
+ * Helpers have no mark. They follow the nearest one above them (SessionMode.effective), so they also follow a change;
+ * one chosen in a helper's own view is set on the conversation it works for (`conversation`), as a helper with a mark of
+ * its own would no longer hear of a change there.
  * A fork has nothing above it, so Session.fork copies the mark in force. Vector's own runs (`internal`: reviews,
  * connected tools) have none.
  *
@@ -34,9 +39,9 @@ import type { SessionID } from "./schema"
  * with the key that set it, so an agent, a phone, a guest or another program with the server's password cannot. Every
  * other write of the metadata leaves the mark as it is (SessionMode.normalize).
  *
- * What may still go unasked in Manual: what the person's own global settings allow, and what they answered with
- * "Always allow". An allow from anywhere else (Vector's defaults, a repository, the session's own rules) becomes a
- * question, and a deny or an ask stays.
+ * What may still go unasked in Manual: what the person's own global settings allow, what they answered with "Always
+ * allow", and the plan agent's own plan file, as Plan is another mode of the message box. An allow from anywhere else
+ * (Vector's defaults, a repository, the session's own rules) becomes a question, and a deny or an ask stays.
  */
 
 /** The permissions every change to a file and every command is asked under, whichever tool makes it. */
@@ -74,9 +79,13 @@ export const rules = Effect.fn("Manual.rules")(function* (input: {
   const global = yield* input.config.getGlobal()
   const own = Permission.fromConfig({ ...global.permission })
   const agent = Permission.fromConfig({ ...global.agent?.[input.agent]?.permission })
+  // Plan mode's own agent writes its plan down, wherever it plans without the Plan pane's rules (PlanGuard).
+  const plans =
+    input.agent === "plan" && permission === "edit" ? PlanFile.patterns((yield* InstanceState.context).worktree) : []
   return [
     ...input.ruleset,
     ...allowed
+      .filter((pattern) => !plans.some((file) => Wildcard.match(pattern, file)))
       .filter((pattern) => Permission.evaluate(permission, pattern, own, agent).action !== "allow")
       .map((pattern) => ({
         permission,
@@ -93,6 +102,22 @@ export class RefusedError extends Schema.TaggedErrorClass<RefusedError>()("Manua
   message: Schema.String,
 }) {}
 
+/** The conversation a session works for: the topmost above it, or itself where one of Vector's own runs is above. */
+const conversation = (
+  sessions: Pick<Session.Interface, "get">,
+  sessionID: SessionID,
+  below: readonly SessionID[] = [],
+): ReturnType<Session.Interface["get"]> =>
+  Effect.gen(function* () {
+    const session = yield* sessions.get(sessionID)
+    const parentID = session.parentID
+    if (!parentID || session.internal !== undefined || below.includes(parentID)) return session
+    const above = yield* conversation(sessions, parentID, [...below, sessionID]).pipe(
+      Effect.catchTag("NotFoundError", () => Effect.succeed(undefined)),
+    )
+    return above && above.internal === undefined ? above : session
+  })
+
 /** Sets the mode, for the window whose `key` this is. In one transaction, so nothing changes the mark in between. */
 export const set = Effect.fn("Manual.set")(function* (
   input: {
@@ -104,23 +129,25 @@ export const set = Effect.fn("Manual.set")(function* (
   next: { mode: PermissionMode.Mode; key: string },
 ) {
   const by = createHash("sha256").update(next.key).digest("hex")
-  return yield* input.db.transaction(
-    () =>
-      Effect.gen(function* () {
-        const session = yield* input.sessions.get(sessionID)
-        const current = yield* SessionMode.stored(input.db, sessionID)
-        if (current?.mode === "manual" && next.mode === "full" && current.by !== by)
-          return yield* new RefusedError({ message: REFUSED })
-        if (current?.mode === next.mode) return session
-        const info = {
-          ...session,
-          metadata: { ...session.metadata, [PermissionMode.KEY]: { mode: next.mode, by } },
-        }
-        yield* input.events
-          .publish(SessionV1.Event.Updated, { sessionID, info })
-          .pipe(Effect.provideService(SessionMode.Setting, true))
-        return info
-      }),
-    { behavior: "immediate" },
-  ).pipe(Effect.catchTag("SqlError", Effect.die))
+  return yield* input.db
+    .transaction(
+      () =>
+        Effect.gen(function* () {
+          const session = yield* conversation(input.sessions, sessionID)
+          const current = yield* SessionMode.stored(input.db, session.id)
+          if (current?.mode === "manual" && next.mode === "full" && current.by !== by)
+            return yield* new RefusedError({ message: REFUSED })
+          if (current?.mode === next.mode) return session
+          const info = {
+            ...session,
+            metadata: { ...session.metadata, [PermissionMode.KEY]: { mode: next.mode, by } },
+          }
+          yield* input.events
+            .publish(SessionV1.Event.Updated, { sessionID: session.id, info })
+            .pipe(Effect.provideService(SessionMode.Setting, true))
+          return info
+        }),
+      { behavior: "immediate" },
+    )
+    .pipe(Effect.catchTag("SqlError", Effect.die))
 })

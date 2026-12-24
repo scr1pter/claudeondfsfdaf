@@ -79,6 +79,7 @@ import {
   getWindowID,
   setPinchZoomEnabled,
   setTitlebar,
+  setPageZoom,
   setWindowDesign,
   updateTitlebar,
 } from "./windows"
@@ -622,7 +623,9 @@ export function registerIpcHandlers(deps: Deps) {
     preparePluginCommand(Array.isArray(command) ? command.map(String) : []),
   )
   handle("local-memory-read", () => readLocalMemory())
-  handle("local-memory-write", (_event, content: string) => writeLocalMemory(String(content ?? "")))
+  handle("local-memory-write", (_event, content: string, expected?: string) =>
+    writeLocalMemory(String(content ?? ""), typeof expected === "string" ? expected : undefined),
+  )
   handle("local-memory-clear", () => clearLocalMemory())
   handle("vector-local-status", () => checkedDesktopLocalStatus())
   handle("repo-rules-list", (_event: IpcMainInvokeEvent, repositoryPath?: string) =>
@@ -721,7 +724,9 @@ export function registerIpcHandlers(deps: Deps) {
     ) => mergeParallelWorkspaceSelection(id, selection, Boolean(force), expected),
   )
   handle("parallel-workspaces-discard", (_event: IpcMainInvokeEvent, id: string) => discardParallelWorkspace(id))
-  handle("parallel-workspaces-remove", (_event: IpcMainInvokeEvent, id: string) => removeParallelWorkspaceRecord(id))
+  handle("parallel-workspaces-remove", (_event: IpcMainInvokeEvent, id: string, shown?: { question: string }) =>
+    removeParallelWorkspaceRecord(id, shown),
+  )
   handle("swarm-runs-list", (_event: IpcMainInvokeEvent, scope?: { sourcePath?: string; parentSessionId?: string }) =>
     listSwarmRuns(scope),
   )
@@ -1230,12 +1235,9 @@ export function registerIpcHandlers(deps: Deps) {
   })
 
   handle("get-zoom-factor", (event: IpcMainInvokeEvent) => event.sender.getZoomFactor())
-  handle("set-zoom-factor", (event: IpcMainInvokeEvent, factor: number) => {
-    event.sender.setZoomFactor(factor)
-    const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win) return
-    updateTitlebar(win)
-  })
+  handle("set-zoom-factor", (event: IpcMainInvokeEvent, factor: number, scale?: boolean) =>
+    setPageZoom(BrowserWindow.fromWebContents(event.sender), event.sender, factor, scale === true),
+  )
   handle("get-usage-sharing", () => deps.getUsageSharing())
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
   // Without a tray, Vector does what it did before background mode whatever the choice (window-all-closed in index.ts),

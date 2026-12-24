@@ -2,6 +2,7 @@
 // repository is open. ⌘⇧L opens it and puts focus on its first row. A session it draws is drawn here only, with its
 // helpers beneath it: which rows those are is the tree's to say (tree/live.ts, `tree.strip`).
 import { createEffect, on, Show } from "solid-js"
+import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import { liveRequests } from "../../frame/nav-order"
 import { ChevronDownGlyph, DiamondGlyph } from "../glyphs"
@@ -108,7 +109,7 @@ export function SidebarLiveStrip(props: { tree: Tree }) {
               data-component="vxs-live-more"
               data-focus-ring="inset"
               title={ctx.t("vxs.sidebar.live.moreTip")}
-              onClick={() => ctx.bridge.open.find()}
+              onClick={() => openDoor("palette", { scope: "live" }, ctx.bridge.open.find)}
             >
               {ctx.t("vxs.sidebar.live.more", { count: strip().more() })}
             </button>

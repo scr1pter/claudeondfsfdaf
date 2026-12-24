@@ -57,9 +57,14 @@ export const refusal = Effect.fn("PlanHold.refusal")(function* (
     .orderBy(asc(MessageTable.time_created), asc(MessageTable.id))
     .all()
     .pipe(Effect.orDie)
-  if (messages.length === 0) return undefined
+  // This is asked before every turn. Most conversations never went to the plan agent, and for the others the files and
+  // images of a message say nothing about a plan.
+  if (!messages.some((message) => message.data.role === "user" && message.data.agent === "plan")) return undefined
   const parts = yield* db
-    .select({ messageID: PartTable.message_id, data: PartTable.data })
+    .select({
+      messageID: PartTable.message_id,
+      data: sql`json_remove(${PartTable.data}, '$.url', '$.source')`.mapWith(PartTable.data),
+    })
     .from(PartTable)
     .where(
       inArray(

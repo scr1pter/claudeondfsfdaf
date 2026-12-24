@@ -20,6 +20,8 @@ import {
 export type SavedWorkflowProps = {
   client: WorkflowClient
   sessionID: string
+  /** Gives the engine the message box's mode before the run starts; false when it did not take it. */
+  settle: () => Promise<boolean>
   /** A saved workflow to open the form for, from `/workflow <name>`. */
   name?: string
   busy: () => boolean
@@ -59,7 +61,12 @@ export function createSavedWorkflow(
     error?: string
   }>({ checking: false, starting: false, issues: [], warnings: [] })
 
-  const reset = () => setState({ plan: undefined, issues: [], warnings: [], error: undefined })
+  // Raised by every change of the workflow or its values, so that the answer to an older check changes nothing.
+  let revision = 0
+  const reset = () => {
+    revision += 1
+    setState({ checking: false, plan: undefined, issues: [], warnings: [], error: undefined })
+  }
   const pick = (item: Saved) => {
     setPicked(item.name)
     setValues({})
@@ -72,7 +79,7 @@ export function createSavedWorkflow(
   const change = (name: string, value: string) => {
     setValues(name, value)
     // A plan checked for other values no longer describes what Run would start.
-    setState({ plan: undefined, issues: [], warnings: [], error: undefined })
+    reset()
   }
 
   const inputs = () => {
@@ -85,14 +92,17 @@ export function createSavedWorkflow(
     const parsed = inputs()
     if (!item || !parsed || state.checking) return
     if (!parsed.ok) return setState({ issues: parsed.issues, plan: undefined })
+    const asked = revision
     setState({ checking: true, error: undefined })
     const result = await validateRequest({ client: props.client, name: item.name, inputs: parsed.inputs }).catch(
       (error: unknown) => {
+        if (asked !== revision) return undefined
         const failure = workflowFailure(error)
         setState({ error: failure.message, issues: failure.issues ?? [] })
         return undefined
       },
     )
+    if (asked !== revision) return
     setState({
       checking: false,
       ...(result
@@ -114,6 +124,7 @@ export function createSavedWorkflow(
     if (!item || !parsed?.ok || !state.plan || state.starting) return
     if (props.busy()) return compose(item.name, parsed.inputs as Record<string, unknown>)
     setState({ starting: true, error: undefined })
+    if (!(await props.settle())) return setState("starting", false)
     const result = await startRequest({
       client: props.client,
       sessionID: props.sessionID,

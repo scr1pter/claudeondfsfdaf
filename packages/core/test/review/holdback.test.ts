@@ -816,7 +816,7 @@ describe("the tool half's redaction", () => {
     // Each pattern's root form or a nested file under it is held back as a credential file.
     const files = CREDENTIAL_FILES.map((pattern) =>
       pattern.startsWith("*") ? pattern.replace("*", "keys/app") : pattern,
-    )
+    ).map((file) => file.replace("*", "config"))
     const result = holdbackFiles(
       files.map((file) => added(file, ["x"])),
       { ignored: [] },

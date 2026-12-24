@@ -13,6 +13,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import { decode64 } from "@/utils/base64"
 import { EventSessionError } from "@vectordevai/sdk/v2"
 import { Persist, persisted } from "@/utils/persist"
+import { isPluginFailure } from "@/signature/screens/session-dialogs/plugin-failures"
 import { playSoundById } from "@/utils/sound"
 import { useGlobal } from "./global"
 import { ServerConnection, useServer } from "./server"
@@ -29,6 +30,7 @@ import {
   createRepeatGate,
   eventInView,
   sessionNotificationAllowed,
+  stoppedByPerson,
 } from "./notification-event-gate"
 import { alertTitle, sendPhoneAlert } from "./phone-alerts"
 import { createHelperPhoneAlerts } from "./helper-phone-alert"
@@ -374,16 +376,21 @@ function createServerNotificationState(input: {
       })
 
       const href = `/${base64Encode(directory)}/session/${sessionID}`
+      const data = serverSync().session.data
+      const stopped = stoppedByPerson(data.message[session.id], data.part)
       if (settings.notifications.agent()) {
-        void platform.notify(language.t("notification.session.responseReady.title"), session.title ?? sessionID, href, {
-          force: true,
-        })
+        void platform.notify(
+          language.t(stopped ? "notification.session.stopped.title" : "notification.session.responseReady.title"),
+          session.title ?? sessionID,
+          href,
+          { force: true },
+        )
       }
       // The paired phones hear of it too, unless the person is looking at this session here (WP A41).
       if (!viewedInCurrentSession(directory, sessionID))
         void sendPhoneAlert(platform, settings.notifications, {
           event: "finished",
-          title: alertTitle("Finished", session.title),
+          title: alertTitle(stopped ? "Stopped" : "Finished", session.title),
           route: "sessions",
         })
     })
@@ -447,7 +454,11 @@ function createServerNotificationState(input: {
       ) {
         const codium = ModelPlanStatus.failureAction(error)
         showToast({
-          title: language.t("notification.session.error.title"),
+          title: language.t(
+            settings.shell.signature() && !sessionID && isPluginFailure(description)
+              ? "vxs.dialogs.status.pluginFailed"
+              : "notification.session.error.title",
+          ),
           description: codium ? codiumErrorText(description, platform) : description,
           variant: "error",
           duration: ERROR_TOAST_MS,

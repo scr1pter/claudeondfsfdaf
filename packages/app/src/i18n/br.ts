@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Sugerido",
   "command.category.view": "Visualizar",
@@ -403,8 +404,7 @@ export const dict = {
   "toast.workspace.disabled.title": "Espaços de trabalho desativados",
   "toast.workspace.disabled.description": "Apenas a worktree principal é exibida na barra lateral",
   "toast.permissions.autoaccept.on.title": "Aceitando permissões automaticamente",
-  "toast.permissions.autoaccept.on.description":
-    "Solicitações de permissão são aprovadas automaticamente. Alterações em contas do Vector Cloud, ações sensíveis no navegador, uso do computador e chamadas de ferramenta repetidas continuam pedindo permissão.",
+  "toast.permissions.autoaccept.on.description": `Solicitações de permissão são aprovadas automaticamente. Alterações em contas do Vector Cloud, ações sensíveis no navegador, ${Hands.NAME} e chamadas de ferramenta repetidas continuam pedindo permissão.`,
   "toast.permissions.autoaccept.off.title": "Parou de aceitar permissões automaticamente",
   "toast.permissions.autoaccept.off.description": "Solicitações de permissão exigirão aprovação",
   "toast.permissions.mode.failed.title": "O Vector não conseguiu mudar o modo",
@@ -804,6 +804,7 @@ export const dict = {
     "Executar um comando de shell fora do sandbox do shell. Permitir sempre deixa todo comando seguinte que não puder ir para o sandbox rodar fora dele sem perguntar",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Abrir um terminal fora do sandbox do shell. Pergunta todas as vezes",
+  "session.permission.read.link": "{{name}} é um link para {{target}}",
   "session.permission.unsandboxed.command": "Comando",
   "session.delete.failed.title": "Falha ao excluir sessão",
   "session.delete.title": "Excluir sessão",

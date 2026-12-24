@@ -11,6 +11,7 @@ import { Location } from "./location"
 import { untrustedChildEnvironment } from "./child-environment"
 import { ProcessIsolation } from "./process-isolation"
 import { CommandFailure } from "./pty/command-failure"
+import { CommandSecrets } from "./pty/command-secrets"
 import { CommandMarks } from "./pty/command-marks"
 import { PtyID } from "./pty/schema"
 import { ShellIntegration } from "./pty/shell-integration"
@@ -501,7 +502,7 @@ function mark(session: Active, commands: Commands, mark: CommandMarks.Mark) {
   session.info.failure = {
     id: commands.count,
     command: CommandFailure.command({ ...ran.mark, prompt: ran.prompt, size: session.size, env: commands.env }),
-    cwd: ran.mark.cwd,
+    cwd: CommandSecrets.folder(ran.mark.cwd, commands.env),
     exitCode: mark.exitCode,
   }
   return true

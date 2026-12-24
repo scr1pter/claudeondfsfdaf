@@ -186,7 +186,7 @@ The tool, the @Hands row and Settings follow one availability check. Each unavai
 | Situation | What the user sees |
 |---|---|
 | Desktop app on macOS 14+ or Windows 10 2004+ / 11, turned on, grants present | Available. |
-| Turned off, never set up | @Hands row reads "Off — set it up". Choosing it opens onboarding. |
+| Turned off, never set up | @Hands row reads "Off — set it up". Choosing it opens onboarding, unless the conversation's engine can never run Hands (company policy, another computer, Vector Local without web access): then its sentence shows instead. |
 | Web build | No Hands surfaces at all (`platform.computer` undefined). |
 | Linux desktop | Settings shows the pill "Not available on Linux yet". There is no @Hands row (`supported: false`). |
 | CLI and TUI | Not offered. If the user mentions it: "Vector Hands works in the Vector desktop app on macOS and Windows, where it can see and use your apps. Open this conversation there to continue." |
@@ -295,6 +295,7 @@ All asks appear in the session's permission dock. When the user is not looking a
   - new destination: "It's typing an address you didn't give it: <shown in full>."
   - IDE run or build: "This runs code in <repo>."
   - disruptive: "This quits an app or logs you out."
+  - unclear: "Vector can't tell what this does. It may send or submit something."
   - provider check: "<Provider> flagged this step: <message>". For a sensitive-domain check, add "Watch this step closely."
   - flagged screen text: "Text on screen looks like instructions to an AI. Check that this step is what you asked for."
 - Buttons: [Deny] [Allow once]. They respond to clicks only, never to Enter, and Always is never offered.
@@ -325,7 +326,7 @@ All asks appear in the session's permission dock. When the user is not looking a
   - a violet [Stop];
   - a "+1 waiting" chip when another conversation is queued.
 - **Clicks.** During a foreground working step, the banner is always click-through, so Vector's own clicks pass under it. Any physical mouse movement pauses Hands first (see G), and then the banner becomes clickable. In practice, reaching for Stop pauses the run, and Stop is always clickable. In background mode the banner is clickable except during, and for 300 ms after, a step that uses the real pointer.
-- **Stepping aside.** When a pointer step falls within the banner plus 24 px, the banner moves to the bottom of that display. It returns after three steps clear of the banner plus 48 px, or after 5 s. This is cosmetic, because the banner is click-through anyway.
+- **Stepping aside.** When a pointer step falls within the banner plus 24 px, the banner moves to the bottom of that display. It returns after three steps clear of the banner plus 48 px, or after 5 s. While Hands asks, waits for the person or is paused it holds still, so a question never moves under the pointer. This is cosmetic, because the banner is click-through anyway.
 
 **Agent cursor.**
 
@@ -1023,7 +1024,7 @@ export function parseAppKey(key: string): {platform; parts: string[]} | undefine
 
 Rules every producer of an `AppIdentity` must follow (helpers M7 and W6, the fake helper C1):
 
-- **Verified identity only.** macOS: bundle id plus the Team ID from the code signature; `apple: true` only for Apple-anchored signatures. Windows: a packaged app's AUMID only when Windows confirms the package for that process; a desktop app's Authenticode publisher (catalog-signed system binaries resolved through the catalog) plus the original filename from the signed image, never the on-disk basename and never the unsigned version resource. Display names and window titles are never identity.
+- **Verified identity only.** macOS: bundle id plus the Team ID from the code signature; `apple: true` only for Apple-anchored signatures. Windows: a packaged app's AUMID only when Windows confirms the package for that process; a desktop app's Authenticode publisher (catalog-signed system binaries resolved through the catalog) plus the original filename from the signed image, never the on-disk basename and never the unsigned version resource. Display names and window titles are never identity. `ComputerApps.category` also reads the on-disk basename, but only to add a rule: a never entry matches by it too (with or without `.exe`), and an app without a signed original filename is judged by it, asked about in every task and never saved. If neither name can be read, the app is refused ("Vector can't tell which app this is, so Vector Hands can't use it.").
 - `verified: false` for ad-hoc, unsigned or unverifiable apps. Such apps can be asked about for one task, never saved with Always allow.
 - `system: true` for OS platform binaries (macOS: Apple platform binaries under `/System`, `/usr/libexec`, `/System/Library/CoreServices`; Windows: Microsoft-signed binaries under `%SystemRoot%`). `ComputerApps.category` treats a `system` identity that is not on the benign allowlist as `security` (never).
 - **Out-of-process UI** (macOS open and save panels, share sheets, Quick Look, the photo picker; Windows `ApplicationFrameHost`) reports the identity of the app that owns it. Security and credential hosts are never remapped.
@@ -1088,7 +1089,7 @@ export type AppAskMetadata = {
 }
 export type SensitiveWhy =
   | "send" | "delete" | "buy" | "submit" | "account" | "settings" | "run_program" | "paste"
-  | "new_destination" | "ide_run" | "disruptive" | "provider_check" | "flagged"
+  | "new_destination" | "ide_run" | "disruptive" | "unclear" | "provider_check" | "flagged"
 export type SensitiveAskMetadata = {
   action: "click" | "type" | "key" | "drag" | "open"; why: SensitiveWhy
   target: { appName: string; appKey: string }
@@ -1924,9 +1925,9 @@ Files / functions:
 
 Refuse (the step never runs; the helper is the floor at the moment of input):
 - credential fields and secret-looking text: a secure text field (AX secure field / UIA
-  `IsPassword`), a field labelled password, OTP, code, CVV or card, or typed text that looks like a
-  secret (a Luhn-valid card number, an ID number, an API-key prefix). Code `secure_field`; the
-  model is told to use `handoff`.
+  `IsPassword`), a field labelled password, OTP, code (not a ZIP, country or promo code), CVV or
+  card, or typed text that looks like a secret (a Luhn-valid card number, an ID number, an API-key
+  prefix). Code `secure_field`; the model is told to use `handoff`.
 - an own-instruction document: `inspect.document` under `SessionMemory.source`, the prompt-guard
   paths, or Vector's config, memory and permission directories (INV-S11).
 - typing text into a `developer` app: IDEs are click-only, and code changes go through Vector's
@@ -1949,10 +1950,19 @@ answered by a person every time, with the section 1.5 C reason lines:
   crypto address that no user message gave (`unvouched`);
 - `ide_run`: clicking Run, Build or Debug in an IDE, because click-only IDE access still executes
   project code;
+- `unclear`: a press Vector cannot read in an app that sends: in a mail or messaging app a button
+  without a name (or in a script the word list does not know) and a press on the bare window; in a
+  browser Enter, or typed text with a line break, in a text field other than an address or search
+  field; in all three typed text with a space or line break after a Tab. A form's field for an e-mail or
+  postal address is no address field. Text typed where a button has the focus asks as Space there does.
+  Typing, scrolling, moving the focus, opening a menu, choosing a chat and closing stay quiet;
 - `provider_check`: an OpenAI pending safety check or another provider safety flag (E9);
 - `flagged`: on-screen text that `flagged()` marks as instructions to an AI.
-- The verb list is narrow (pay, buy, purchase, order, send, post, publish, submit, delete, erase,
-  transfer, sign, uninstall) plus category context, so ordinary dialogs (Save, OK, Add) do not ask.
+- The verbs (pay, buy, purchase, order, send, post, publish, submit, delete, erase, transfer, sign,
+  uninstall and the like) count in every language Vector is translated into, and also inside the short
+  name of a button or a menu item ("Place your order", "Empty Trash"). They live in one list,
+  `packages/core/src/computer/sensitive-words.ts`; no second list may exist. Category context keeps
+  ordinary dialogs (Save, OK, Add), tabs, menus that only open, and names of files and chats quiet.
 
 `entities.ts`: `unvouched(text, history)` returns the entities that appear in no user message's
 `SessionMemory.said()`; it runs whenever `SessionMemory.taint(history)` is set (always, once Hands

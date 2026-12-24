@@ -262,6 +262,83 @@ describe("BrainExport.importText", () => {
     expect(result.imported.refused).toBe(0)
     expect(result.learned.type === "added" && result.learned.entry.status).toBe("proposed")
   })
+
+  test("importing the same large file again brings in what the first import had no room for", async () => {
+    const count = BrainExport.LIMIT.entries + 60
+    const text = [
+      "## Preferences",
+      ...Array.from({ length: count }, (_, index) => `- I prefer report layout number ${index} for weekly summaries`),
+    ].join("\n")
+    const result = await withKnowledge((setup) =>
+      Effect.gen(function* () {
+        const bring = () => BrainExport.importText({ brain: setup.brain, place: setup.place, text })
+        const first = yield* bring()
+        yield* Effect.forEach(first.entries, (entry) =>
+          setup.brain.update(setup.place, entry.id, { action: "approve" }, "user"),
+        )
+        const second = yield* bring()
+        return { first, second, third: yield* bring() }
+      }),
+    )
+    expect(result.first).toMatchObject({ known: 0, refused: 0, over: 60 })
+    expect(result.second.entries.map((entry) => entry.text)).toEqual(
+      Array.from({ length: 60 }, (_, index) => `I prefer report layout number ${500 + index} for weekly summaries`),
+    )
+    expect(result.second).toMatchObject({ known: 500, refused: 0, over: 0 })
+    expect(result.third).toMatchObject({ entries: [], known: count, refused: 0, over: 0 })
+  }, 60_000)
+
+  test("a word in bold at the start of a hand-written line stays, and only an export's own id goes", () => {
+    const lines = [
+      "## Preferences",
+      "- **Never** push to main without a review",
+      "- **merges** need two approvals",
+      "- **m1a2b3** I prefer tables _(personal, format)_",
+    ]
+    expect(BrainExport.parse(lines.join("\n")).map((entry) => entry.text)).toEqual([
+      "**Never** push to main without a review",
+      "**merges** need two approvals",
+      "I prefer tables",
+    ])
+  })
+
+  test("a file that is cut off, not an export or from a newer version is named as such, not read as an empty one", async () => {
+    const json = await withKnowledge((setup) =>
+      Effect.gen(function* () {
+        yield* fill(setup)
+        return yield* BrainExport.render({ ...setup, scope: "all", format: "json" })
+      }),
+    )
+    expect(BrainExport.problem(json)).toBeUndefined()
+    expect(BrainExport.problem(`\uFEFF${json.replaceAll("\n", "\r\n")}`)).toBeUndefined()
+    expect(BrainExport.problem("## Preferences\n- I prefer tables")).toBeUndefined()
+    expect(BrainExport.problem(json.slice(0, -40))).toBe("unreadable")
+    expect(BrainExport.problem('{"hello":"world"}')).toBe("unreadable")
+    // A list, whole or cut off, is no export either.
+    expect(BrainExport.problem('[{"text":"I prefer tables"}]')).toBe("unreadable")
+    expect(BrainExport.problem('[\n  { "text": "I prefer ta')).toBe("unreadable")
+    expect(BrainExport.problem("[]")).toBe("unreadable")
+    // A page of Markdown can start with a link, a note's name or a box to tick.
+    for (const first of ["[Notes](https://example.invalid)", "[[Notes]]", "[ ] Sort these"])
+      expect(BrainExport.problem(`${first}\n\n## Preferences\n- I prefer tables`)).toBeUndefined()
+    // What a Windows shell writes for `vector memory export > file`: UTF-16, read as if it were UTF-8.
+    expect(BrainExport.problem(Buffer.from(json, "utf16le").toString("utf8"))).toBe("unreadable")
+    expect(BrainExport.problem(json.replace('"version": 1', '"version": 2'))).toBe("version")
+  })
+
+  test("a file in another encoding is no text to import, and one in UTF-8 is, whatever it holds", () => {
+    const text = "## Preferences\n- Meet at the café \uFFFD ✅"
+    expect(BrainExport.decode(Buffer.from(text))).toBe(text)
+    expect(BrainExport.decode(Buffer.from(`\uFEFF${text}`))).toBe(text)
+    expect(BrainExport.decode(Buffer.from("- Meet at the café", "latin1"))).toBeUndefined()
+    expect(BrainExport.decode(Buffer.from(`\uFEFF${text}`, "utf16le"))).toBeUndefined()
+  })
+
+  test("a list whose first line follows a byte order mark is read whole", () => {
+    expect(BrainExport.parse("\uFEFF## Preferences\n- I prefer tables").map((entry) => entry.text)).toEqual([
+      "I prefer tables",
+    ])
+  })
 })
 
 // The skills service over the fixture's own brain and brain.db.

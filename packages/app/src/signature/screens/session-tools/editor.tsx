@@ -238,7 +238,7 @@ function EditorHeader(props: {
       data-vxs-header
       data-kind="editor"
       data-sidebar={ctx.sidebar.mode()}
-      style={{ "padding-left": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
+      style={{ "padding-left": headerPaddingLeft(ctx.sidebar.mode()) }}
     >
       <Show when={ctx.sidebar.mode() === "hidden"}>
         <span data-vxs-part="header-sidebar-room" />

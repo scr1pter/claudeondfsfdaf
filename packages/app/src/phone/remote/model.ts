@@ -1,4 +1,5 @@
 import { Connect } from "@vectordevai/schema/connect"
+import { Hands } from "@vectordevai/schema/hands"
 import { destinationLabel, metadataRunID, verdictLabel } from "@/features/connect/connect-model"
 import { connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -457,6 +458,8 @@ const TITLES: Record<string, string> = {
   connect: "Hand work to a connected tool",
   connect_model: "Send code to a review model",
   connect_write: "Change files with a connected tool's fix",
+  computer_app: `${Hands.NAME} wants to use an app`,
+  computer_sensitive: `${Hands.NAME} asks before a step`,
 }
 
 /** One pending permission request, in words, with what it would do. */
@@ -470,10 +473,15 @@ export function permissionView(value: unknown, directory: string): PermissionVie
     ? request.patterns.filter((item): item is string => typeof item === "string")
     : []
   const command = typeof metadata.command === "string" ? metadata.command : undefined
-  const detail = consentDetail(permission, metadata) ?? (command ?? patterns.join("\n")).slice(0, 2_000)
+  // The computer sends these without the app and the step, so only their pattern would be left to show.
+  const hands = PermissionPolicy.handsAsk(permission)
+  const detail = hands
+    ? "Open Vector on your computer to review this request. Here you can only deny it."
+    : (consentDetail(permission, metadata) ?? (command ?? patterns.join("\n")).slice(0, 2_000))
   const denyOnly =
-    PermissionPolicy.requiresConnectConfirmation(permission) &&
-    (permission !== "connect_write" || !Connect.writeApprovalDetails(metadata, Connect.MAX_PHONE_APPROVAL_DIFF))
+    hands ||
+    (PermissionPolicy.requiresConnectConfirmation(permission) &&
+      (permission !== "connect_write" || !Connect.writeApprovalDetails(metadata, Connect.MAX_PHONE_APPROVAL_DIFF)))
   return {
     id: request.id,
     sessionID: request.sessionID,

@@ -6,13 +6,15 @@ A working list, kept by the lead while units are joined. The wording is the owne
 
 - The new design. Settings opens as its own full screen, without the sidebar; Back and Escape return to where you were. Escape closes every full page.
 - Manual really asks before every edit and every command, and new conversations start in Manual. Full access, Plan and automations work as before. (both)
-- "Allow always" saves exactly what the question shows. (both)
+- "Allow always" saves exactly what the question shows, except for a short list of commands that only read or print. A command from that list asks again as soon as it leads outside the folder or to a file with secrets. (both)
+- In Manual every write to a terminal asks; "Always allow" there holds for that one terminal until it closes or Vector quits. (both)
 - Vector Hands: `/hands` lets Vector use this computer, after you agree once and with a question for each app. Typing `/computer` still works.
 - Plan is a document you can edit, comment on and approve; words without an agent are about the plan until it is approved or discarded. Approving runs it on your own agent. A message from a phone never starts a plan.
 - Artifacts: every file and page Vector made, in one place.
 - What fills the context, at the ring beside the message box; what left this computer, with Vector Local; a failed command can be sent to Vector; elements can be picked in Preview; one edit can be undone. (both)
 - Quick tour, Getting started, Help and feedback. The Help assistant works only with an engine that reports zero data retention.
-- Vector can keep a running answer going when the last window closes.
+- Closing the last window keeps running agents going, and a session that waits for an answer keeps Vector open. Quit asks first when something would stop. (both)
+- "Waiting for you" in the header when a session waits for an answer; a turn that waits for a busy model server says so.
 - Notifications can be cleared and marked unread.
 
 ## Works differently
@@ -23,6 +25,9 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - A pull request made from an agent's work is one commit with exactly the reviewed files; the repository's commit hooks do not run for it. (both)
 - Merging an agent's work asks again when the target branch moved, and refuses folders that have become links. Merged work cannot be discarded. (both)
 - While one action on an agent's work runs, every other one waits. (both)
+- An agent whose work was merged while its folder was kept can be removed later.
+- A turn that changed one file can be reviewed and rewound from its row.
+- Vector also asks before a command that names a key, certificate or password file, not only .env. (both)
 - Buttons that delete or stop need a second, real press. (both)
 - Automations follow this computer's time zone. A one-time run that was paused past its time needs "Run now". (both)
 - Terminals keep running when settings change; a paste cannot end the terminal's paste mode. (both)
@@ -36,6 +41,22 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - The dot of the status button shows the true state. (both)
 - Imported sign-ins: sites always ask before Vector uses them; a site set to Ask or Blocked holds at once, also in running work. Cookies of the built-in browser are encrypted on disk. (both)
 - A paired phone names the kind of question about Vector Hands, and shows no text from the screen. (both)
+- Vector Hands asks before it sends, buys or deletes something, in every language Vector is offered in, and refuses a Windows app whose name it cannot read. Stop ends the whole task: nothing goes on until you write again. A phone can only say no to such a question. (both)
+- Vector Hands also asks when it cannot tell what a press does in an app that can send. Resume cannot be pressed for a moment after it takes the place of Take over, so a click meant for Take over never gives the computer back. (both)
+- Undo keeps what changed since: a file that was edited after the undo stays as it is and is named, and "Use the old version" brings back one file at a time. (both)
+- Files that hold secrets (.env, keys) are asked about on every way to a model, also through links, prompt and skill files, commands of a repository, connected tools and the autocomplete of the editor. Reviews leave them out. (both)
+- Launched agents and automations ask before they read keys, certificates and other credential files too, not only `.env` files. (both)
+- The output of a failed command goes to Vector with its passwords and keys hidden. (both)
+- An answer in HTML stays inside its message. (both)
+- The message box keeps the words while the engine cannot say whether zero data retention is on. (both)
+- A memory file that changed on disk is not overwritten: Vector shows the conflict. Replacing a playbook you edited asks first. (both)
+- A list of what left this computer stands on the Zero data retention page too. (both)
+- Notices come one at a time, clear of the message box, and closing one gives the keyboard back.
+- The code editor keeps every line's own line end, also in files that mix them. A notice about a failed save shows at once. (both)
+- Reverting a message by keyboard no longer sends it again when Enter is pressed twice.
+- UI scaling is one value for the whole app and holds after a restart.
+- Getting started no longer opens by itself; the "Get set up" card leads to it on the first start.
+- The first press opens a two-step button, a held key or a double click never confirms it. (both)
 
 ## Faster or repaired
 
@@ -45,6 +66,8 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - Long chats scroll faster, and no text can freeze the chat. (both)
 - The message box is no longer hidden while zero data retention is being read. (both)
 - Stop is no longer reported as an error. (both)
+- The number on Changes counts what is left after an undo or a restore. (both)
+- A terminal command that was typed but not sent stays a terminal command, also after a restart. (both)
 - Erased memory leaves the disk too. (both)
 
 ## Limits to name
@@ -53,4 +76,6 @@ A working list, kept by the lead while units are joined. The wording is the owne
 - With the home folder itself open on Linux, changes in Documents, Desktop and Downloads do not show live.
 - With Vector Local on: pushes do not push submodules, a reset does not fetch missing ones, `vector pr` does not work, and a repository that an agent made inside an opened folder is not used until its note is deleted.
 - Reviews of private code through a model gateway on this computer are refused.
+- With Vector Local on, Git and the GitHub command line of Vector reach only the servers on your list.
+- Files that Git ignores, and very large ones, are not covered by undo.
 - Going back to an older version: with zero data retention on it may refuse to start, saved browser sign-ins are lost, and settings of the new version are not read.

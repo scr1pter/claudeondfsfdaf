@@ -6,6 +6,7 @@ import { Effect, Fiber } from "effect"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, resetPromptTrust, tmpdir, trustWorkspace } from "../fixture/fixture"
 import { it, pollWithTimeout } from "../lib/effect"
+import { testProviderConfig } from "../lib/test-provider"
 import { Global } from "@vectordevai/core/global"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
@@ -99,8 +100,18 @@ afterEach(async () => {
 
 /** Two open folders, the first of which takes until `release` to close, with the user's `username` setting saved. */
 const openFolders = Effect.fnUntraced(function* () {
+  // Another file of this run may have left settings, or a record of approved ones, that a save here would differ from.
+  yield* Effect.promise(() =>
+    Promise.all(
+      ["vector.jsonc", "vector.json", "config.json"].map((name) =>
+        fs.rm(path.join(Global.Path.config, name), { force: true }),
+      ),
+    ),
+  )
+  resetPromptTrust()
   const slow = yield* tmpdirEffect({ config: { formatter: false } })
-  const tmp = yield* tmpdirEffect({ config: { formatter: false } })
+  // A prompt needs a model, and a machine without a provider of its own has none. The prompts here ask for no answer.
+  const tmp = yield* tmpdirEffect({ trusted: true, config: testProviderConfig("http://127.0.0.1:9/v1") })
   const request = requestIn(tmp.path)
   const save = (username: string) =>
     request("/global/config", { method: "PATCH", body: JSON.stringify({ username }) }).pipe(
@@ -410,8 +421,27 @@ describe("config HttpApi", () => {
 
       expect((yield* request("/config")).body.model).not.toBe("test/project-model")
       const status = (yield* request("/config/trust")).body
-      expect(status).toMatchObject({ trusted: false, ignored: true })
+      // Nothing of the settings changed, so the app must not ask about new ones.
+      expect(status).toMatchObject({ trusted: false, ignored: true, changed: false })
       expect(status.revoked).not.toBe(true)
+    }),
+  )
+
+  it.live(
+    "settings changed after their approval are reported as changed, and never approved ones are not",
+    Effect.gen(function* () {
+      const config = { model: "test/project-model", formatter: false }
+      const tmp = yield* tmpdirEffect({ git: true, config, trusted: true })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, changed: false })
+      yield* edit(tmp.path)
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* request("/instance/dispose", { method: "POST" })
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true, changed: true })
+
+      const fresh = yield* tmpdirEffect({ git: true, config })
+      expect((yield* requestIn(fresh.path)("/config/trust")).body).toMatchObject({ trusted: false, changed: false })
     }),
   )
 

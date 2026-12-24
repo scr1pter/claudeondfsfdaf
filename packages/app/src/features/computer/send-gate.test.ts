@@ -478,6 +478,26 @@ describe("computer send gate: destination engine", () => {
       ).toBe(key)
   })
 
+  test("only what setup on this computer cannot change counts as beyond it", async () => {
+    const says = (computer?: Record<string, unknown>) =>
+      ComputerSendGate.beyondSetup(client(async () => ({ data: { backgroundSubagents: false, computer } })).client)
+    expect(await says({ available: true, protocol: Computer.PROTOCOL, reason: "permissions" })).toBeUndefined()
+    // The helper on this computer: the setup starts it again and says what is wrong with it.
+    for (const reason of ["helper_missing", "helper_incompatible", "responsible_missing", "blocked_by_os"])
+      expect(await says({ available: false, reason })).toBeUndefined()
+    expect(await says({ available: false, reason: "bridge_unavailable" })).toBeUndefined()
+    for (const response of [() => Promise.reject(new Error("offline")), async () => ({ error: { status: 500 } })])
+      expect(await ComputerSendGate.beyondSetup(client(response).client)).toBeUndefined()
+
+    expect(await says({ available: false, reason: "policy" })).toBe("computer.availability.company")
+    expect(await says({ available: false, reason: "offline" })).toBe("computer.availability.localNone")
+    expect(await says({ available: false, reason: "disabled" })).toBe("computer.availability.disabled")
+    for (const reason of ["no_desktop_bridge", "remote_unavailable"])
+      expect(await says({ available: false, reason })).toBe("computer.availability.engine")
+    expect(await says()).toBe("computer.availability.engine")
+    expect(await says({ available: true, protocol: Computer.PROTOCOL + 1 })).toBe("computer.availability.engine")
+  })
+
   test("a ready platform still refuses a marked message for an engine without the capability", async () => {
     const engine = client(async () => ({ data: undefined, error: { status: 404 } }))
     expect(

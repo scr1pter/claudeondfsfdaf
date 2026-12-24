@@ -1,7 +1,8 @@
 // What the Hands card does, apart from how it looks: the holder's clock, screenshot, app ask, Stop, Take over, Resume
 // and the input check.
-// Today's card (computer-card.tsx) and the Signature watch window (signature/screens/session-dialogs/watch.tsx) use it.
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+// Today's card (computer-card.tsx), the Signature one (signature/screens/tasks/hands-card.tsx) and its watch window
+// (signature/screens/session-dialogs/watch.tsx) use it.
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
@@ -75,6 +76,23 @@ export function createHolder(props: {
     )
   }
 
+  // Resume stands where Take over stood, and a hand on its way there has already paused the run by moving.
+  const [settled, setSettled] = createSignal(props.card.resume)
+  createEffect(
+    on(
+      () => props.card.resume,
+      (resume) => {
+        if (!resume) return
+        const timer = setTimeout(() => setSettled(true), Computer.LIMITS.resumeArmMs)
+        onCleanup(() => {
+          clearTimeout(timer)
+          setSettled(false)
+        })
+      },
+      { defer: true },
+    ),
+  )
+
   return {
     t,
     now,
@@ -87,30 +105,41 @@ export function createHolder(props: {
     resume: () => run(() => desktop!.command("resume")),
     /** Opens the mouse and keyboard check the card asks for in place of Resume. */
     checkInput: () => (props.card.checkInput ? computerState?.checkInput : undefined),
-    /** Windows Resume waits until its input setup is verified. */
-    resumeReady: () => computerState?.state()?.backend !== "local-windows" || !!computerState?.resumeReady?.(),
+    /** Inert at first, so a click meant for Take over never resumes; on Windows also until the input check has passed. */
+    resumeReady: () =>
+      settled() && (computerState?.state()?.backend !== "local-windows" || !!computerState?.resumeReady?.()),
   }
 }
 
 /**
  * Deny and Allow (once) for the app ask the holder is waiting on, above the same access line and warnings the dock
  * shows (observe or control; not verified, category, built by Vector, local network), so Allow is never offered
- * without them. Allow is inert for 700 ms from when the card shows this request, nothing takes focus, and each
+ * without them. Allow is inert for 700 ms from the first frame that shows this request, nothing takes focus, and each
  * request is answered once; a failed reply can be tried again. Keyed by request ID, so a new ask starts over and an
  * old reply can never answer it.
  */
-export function createAppAsk(props: { request: PermissionRequest; requestID: string }) {
+export function createAppAsk(props: {
+  request: PermissionRequest
+  requestID: string
+  /** The folder whose agent waits for the answer: the engine keeps its asks per folder, and it can be another one. */
+  directory: string
+}) {
   const language = useLanguage()
   const sdk = useSDK()
   const model = createMemo(() => computerAsk(props.request, { t: language.t }))
   const [state, setState] = createStore({ armed: false, decided: false })
   let timer: ReturnType<typeof setTimeout> | undefined
+  let frame = 0
   let disposed = false
   onMount(() => {
-    timer = setTimeout(() => setState("armed", true), Computer.LIMITS.askArmMs)
+    // Counted from the first frame that shows the ask: a busy page can build the card long before it paints it.
+    frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setState("armed", true), Computer.LIMITS.askArmMs)
+    })
   })
   onCleanup(() => {
     disposed = true
+    cancelAnimationFrame(frame)
     clearTimeout(timer)
   })
   const decide = (reply: "once" | "reject", event: MouseEvent) => {
@@ -119,7 +148,10 @@ export function createAppAsk(props: { request: PermissionRequest; requestID: str
     if (reply === "once" && !model()?.enterAllowed && event.detail === 0) return
     setState("decided", true)
     void sdk()
-      .client.permission.reply({ requestID: props.requestID, reply }, { throwOnError: true })
+      .client.permission.reply(
+        { requestID: props.requestID, directory: props.directory, reply },
+        { throwOnError: true },
+      )
       .catch(() => {
         if (disposed) return
         setState("decided", false)

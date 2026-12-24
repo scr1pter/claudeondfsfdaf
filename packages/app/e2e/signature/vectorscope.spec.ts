@@ -5,8 +5,9 @@
 // recent runs that opens it again, goes on while another screen is open, and is asked about first when it is large;
 // signing in, Vector Local, the checks, a new pull request, and the keyboard.
 // Run: bunx playwright test e2e/signature/vectorscope.spec.ts (CI only).
-import { expect, test } from "@playwright/test"
-import { calls, card, first, gate, list, open, runs, screen, second } from "./vectorscope-fixture"
+import { expect, test, type Page } from "@playwright/test"
+import { WARN_ID } from "../tools/signature-scenarios/base"
+import { calls, card, first, gate, inWorktree, list, open, runs, screen, second, WORKTREE } from "./vectorscope-fixture"
 
 test("opens from the sidebar, filters the pull requests, and Escape goes back", async ({ page }) => {
   const { from } = await open(page)
@@ -356,4 +357,65 @@ test("with no task open, the repository it names is the one a review reads", asy
   await card(page).getByRole("button", { name: "Review my changes" }).click()
   expect(new URL((await read).url()).searchParams.get("directory")).toMatch(/\/vector$/)
   await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+})
+
+/** The folders the engine is asked about files in, from now on. */
+const folders = (page: Page) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (/^\/(vcs|file)\//.test(url.pathname)) asked.push(url.searchParams.get("directory") ?? "")
+  })
+  return () => [...new Set(asked)]
+}
+
+test("over a task in a worktree the screen shows the worktree's changes, and a review reads the same", async ({
+  page,
+}) => {
+  await open(page, { reports: [first], noRuns: true }, undefined, inWorktree(page, WARN_ID))
+  await expect(
+    screen(page)
+      .getByText(/^vector-fix-limit · /)
+      .first(),
+  ).toBeVisible()
+  await expect(card(page).getByText("3 uncommitted files")).toBeVisible()
+  const asked = folders(page)
+  await card(page).getByRole("button", { name: "Review my changes" }).click()
+  await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+  expect(asked()).toEqual([WORKTREE])
+})
+
+test("over a draft for another server it names no repository of this computer, and asks it nothing", async ({
+  page,
+}) => {
+  const box = "https://build-box.test"
+  const asked = folders(page)
+  await open(page, { noRuns: true }, undefined, {
+    path: "/new-session?draftId=away",
+    storage: {
+      "vector.window.browser.dat:tabs": JSON.stringify([
+        { type: "draft", draftID: "away", server: box, directory: "/srv/packaging" },
+      ]),
+    },
+    change: (setup) => {
+      const saved = JSON.parse(setup.storage!["vector.global.dat:server"]!) as object
+      setup.storage!["vector.global.dat:server"] = JSON.stringify({ ...saved, list: [box] })
+    },
+    before: () =>
+      page.route(`${box}/**`, (route) => {
+        const path = new URL(route.request().url()).pathname
+        const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+        if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+        const answers: Record<string, unknown> = {
+          "/global/health": { healthy: true, version: "2.0.0" },
+          "/provider": { all: [], connected: [], default: {} },
+          "/path": { directory: "/srv/packaging", worktree: "/srv/packaging", home: "/srv", state: "", config: "" },
+        }
+        return route.fulfill({ json: answers[path] ?? (/(config|status|auth|mcp)$/.test(path) ? {} : []), headers })
+      }),
+  })
+  await expect(card(page).getByText("Open a repository to review its changes")).toBeVisible()
+  await expect(card(page).getByRole("button", { name: "Review my changes" })).toBeDisabled()
+  await expect(screen(page).getByText(/^(vector|packaging) · /)).toHaveCount(0)
+  expect(asked()).toEqual([])
 })

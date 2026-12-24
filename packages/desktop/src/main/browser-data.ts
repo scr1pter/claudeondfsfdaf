@@ -135,13 +135,13 @@ async function clearSite(target: Session, cookies: Electron.Cookie[], belongs: (
   }))
   await Promise.all(urls.map((cookie) => target.cookies.remove(cookie.url, cookie.name)))
   // A page's other storage is kept by origin, with its port: those a cookie names, and those that were opened.
-  const known = origins()
-  const opened = known.filter((origin) => belongs(new URL(origin).hostname))
+  const opened = origins().filter((origin) => belongs(new URL(origin).hostname))
   const named = cookies.flatMap((cookie) => [`https://${host(cookie.domain)}`, `http://${host(cookie.domain)}`])
   await Promise.all([...new Set([...named, ...opened])].map((origin) => target.clearStorageData({ origin })))
+  // Read again: pages went on opening meanwhile.
   getStore().set(
     ORIGINS_KEY,
-    known.filter((origin) => !opened.includes(origin)),
+    origins().filter((origin) => !opened.includes(origin)),
   )
   await target.cookies.flushStore()
 }

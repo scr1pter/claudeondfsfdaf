@@ -115,6 +115,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   // Set while the session plans, or for a helper it started: only tools that read are offered, and every call is
   // checked again before it runs.
   planning?: PlanGuard.Kind
+  // Set for such a helper once its conversation no longer plans: it still only reads, and Manual asks about its commands.
+  approved?: boolean
   // The plan tool this step is offered.
   plan?: string
 }) {
@@ -199,15 +201,14 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   })
 
   // What asks in Manual (session/manual.ts): a change to a file, a command, and any tool from outside Vector, which can
-  // do either. Planning has its own rules.
+  // do either. Planning has its own rules, and asks nothing.
   const acting = new Set(Manual.ACTS)
+  const unasked = input.planning !== undefined && !input.approved
   const manual = () =>
-    input.planning
-      ? Effect.succeed(false)
-      : Manual.mode(sessions, input.session).pipe(Effect.map((mode) => mode === "manual"))
+    unasked ? Effect.succeed(false) : Manual.mode(sessions, input.session).pipe(Effect.map((mode) => mode === "manual"))
   const ruled = (request: Pick<PermissionV1.Request, "permission" | "patterns">) => {
     const ruleset = Permission.merge(input.agent.permission, input.session.permission ?? [])
-    if (input.planning || !acting.has(request.permission)) return Effect.succeed(ruleset)
+    if (unasked || !acting.has(request.permission)) return Effect.succeed(ruleset)
     return Manual.rules({ sessions, config, session: input.session, agent: input.agent.name, request, ruleset })
   }
 
@@ -308,6 +309,19 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               Permission.merge(input.agent.permission, input.session.permission ?? []),
             ).action === "deny",
         ),
+      ),
+    allowedResources: (req) =>
+      Effect.filter(req.patterns, (pattern) =>
+        permission.canAllow
+          ? permission.canAllow({
+              sessionID: input.session.id,
+              permission: req.permission,
+              patterns: [pattern],
+              always: [pattern],
+              metadata: {},
+              ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
+            })
+          : Effect.succeed(false),
       ),
     manual,
     denyRules: (permission, pattern) =>
@@ -452,8 +466,10 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
               : undefined
             if (refused) throw new Error(refused)
             if (ToolRegistry.isPluginToolDef(item)) {
-              acting.add(item.id)
-              if (yield* manual()) yield* ctx.ask({ permission: item.id, metadata: {}, patterns: ["*"], always: ["*"] })
+              // One that takes the name edits or commands are asked under does not share their answers.
+              const permission = Manual.ACTS.includes(item.id) ? `custom:${item.id}` : item.id
+              acting.add(permission)
+              if (yield* manual()) yield* ctx.ask({ permission, metadata: {}, patterns: ["*"], always: ["*"] })
             }
             const result = yield* item.execute(args, ctx).pipe(
               // The owner approved these changes, so they are not held at the next start.

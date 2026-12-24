@@ -1867,7 +1867,11 @@ export const make = Effect.gen(function* () {
 
   const patch = Effect.fn("TaskIsolation.patch")(function* (record: Record, selected?: readonly string[]) {
     const limits = yield* Limits
-    if (["merged", "discarded"].includes(record.state) && record.savedPatch)
+    // Without a path Git would show every file.
+    if (selected?.length === 0) return { patch: "", truncated: false }
+    if (["merged", "discarded"].includes(record.state) && record.savedPatch) {
+      // The saved patch is one text, so it is shown whole or not at all.
+      if (selected && record.files.some((file) => !selected.includes(file.path))) return { patch: "", truncated: false }
       return yield* io(async () => {
         await guarded(record.savedPatch!)
         const handle = await open(record.savedPatch!, "r")
@@ -1882,6 +1886,7 @@ export const make = Effect.gen(function* () {
           }
         })().finally(() => handle.close())
       })
+    }
     if (record.mode === "copy") {
       const parts: string[] = []
       for (const file of record.files.filter((file) => !selected || selected.includes(file.path))) {
@@ -1934,7 +1939,18 @@ export const make = Effect.gen(function* () {
     diff?: boolean
     control?: boolean
     review?: boolean
+    /** Which of the changed files, by their place in the parent's folder, the caller may read. Absent: all of them. */
+    readable?: (targets: string[]) => Effect.Effect<readonly string[], unknown>
   }) {
+    const unsettled = (record: Record) => ["preparing", "running", "settling"].includes(record.state)
+    const target = (record: Record, file: string) => path.join(record.parentDirectory, file)
+    // Answering may wait for a person, so the task's lock is not held meanwhile. What the answer did not name, such as
+    // a file the task changes after it, stays out of the patch.
+    const asked = input.diff && input.control && input.readable ? yield* get(input.taskID) : undefined
+    const readable =
+      input.readable && asked?.files.length && !unsettled(asked)
+        ? yield* input.readable(asked.files.map((file) => target(asked, file.path)))
+        : []
     return yield* lock(
       input.taskID,
       Effect.gen(function* () {
@@ -1945,6 +1961,7 @@ export const make = Effect.gen(function* () {
             record,
             files: remaining,
             patch: undefined,
+            withheld: undefined,
             truncated: false,
             mergeable: record.mergeable ?? "unknown",
           }
@@ -1953,9 +1970,19 @@ export const make = Effect.gen(function* () {
         // A task still preparing, running or saving has no snapshot of this attempt to show or assess, and cannot merge.
         // It gets its stored counts without Git or hashing, because a Stop's completion barrier takes this lock to
         // record `settling`, and a Changes view must not keep that Stop waiting.
-        if (["preparing", "running", "settling"].includes(record.state))
-          return { record, files: remaining, patch: undefined, truncated: false, mergeable: "blocked" }
-        const data = input.diff ? yield* patch(record) : undefined
+        if (unsettled(record))
+          return {
+            record,
+            files: remaining,
+            patch: undefined,
+            withheld: undefined,
+            truncated: false,
+            mergeable: "blocked",
+          }
+        const shown = input.readable
+          ? record.files.map((file) => file.path).filter((file) => readable.includes(target(record, file)))
+          : undefined
+        const data = input.diff ? yield* patch(record, shown) : undefined
         const limits = yield* Limits
         const status =
           record.mode === "copy"
@@ -1989,6 +2016,7 @@ export const make = Effect.gen(function* () {
           record: next,
           files: remaining,
           ...(data ? { patch: data.patch } : {}),
+          ...(shown ? { withheld: record.files.map((file) => file.path).filter((file) => !shown.includes(file)) } : {}),
           truncated: data?.truncated ?? false,
           mergeable: next.mergeable,
         }

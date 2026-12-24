@@ -141,6 +141,7 @@ import {
   type EngineeringTimelineEvent,
 } from "@/utils/engineering-timeline"
 import { showToast } from "@/utils/toast"
+import { dismissVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
@@ -156,10 +157,12 @@ import { usePlatform } from "@/context/platform"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
-import { boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
+import { answerCutOff, answerText, boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
+import { keepLineEnds, lineEnds } from "@/components/line-ends"
 import { createInlineCompletionQueue, requestInlineCompletion } from "@/utils/inline-completion-request"
 import { notifyWorkspaceFileSaved } from "@/utils/workspace-file-saved"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
+import { formatServerError } from "@/utils/server-errors"
 import type { ExternalAgent } from "@vectordevai/schema/external-agent"
 
 const DialogSelectFile = lazy(() =>
@@ -1730,60 +1733,6 @@ function previewDiffLines(before: string, after: string) {
   }))
 }
 
-function extractModelText(value: unknown, depth = 0): string {
-  if (!value || depth > 5) return ""
-  if (typeof value === "string") return value.trim()
-  if (Array.isArray(value))
-    return value
-      .map((item) => extractModelText(item, depth + 1))
-      .filter(Boolean)
-      .join("\n\n")
-      .trim()
-  if (typeof value !== "object") return ""
-
-  const candidate = value as Record<string, unknown>
-  if (candidate.type === "text" && typeof candidate.text === "string") return candidate.text.trim()
-
-  for (const key of ["text", "content", "message", "output", "output_text", "response"]) {
-    const next = candidate[key]
-    if (typeof next === "string" && next.trim()) return next.trim()
-  }
-
-  for (const key of ["parts", "content", "messages", "data", "message", "output"]) {
-    const next = candidate[key]
-    const text = extractModelText(next, depth + 1)
-    if (text) return text
-  }
-
-  return ""
-}
-
-function extractModelTextRaw(value: unknown, depth = 0): string {
-  if (!value || depth > 5) return ""
-  if (typeof value === "string") return value
-  if (Array.isArray(value))
-    return value
-      .map((item) => extractModelTextRaw(item, depth + 1))
-      .filter((item) => item.trim())
-      .join("\n\n")
-  if (typeof value !== "object") return ""
-
-  const candidate = value as Record<string, unknown>
-  if (candidate.type === "text" && typeof candidate.text === "string") return candidate.text
-
-  for (const key of ["text", "content", "message", "output", "output_text", "response"]) {
-    const next = candidate[key]
-    if (typeof next === "string" && next.trim()) return next
-  }
-
-  for (const key of ["parts", "content", "messages", "data", "message", "output"]) {
-    const text = extractModelTextRaw(candidate[key], depth + 1)
-    if (text.trim()) return text
-  }
-
-  return ""
-}
-
 function extractFirstCodeBlock(text: string) {
   const match = text.match(/```[^\n`]*\n([\s\S]*?)```/)
   return match?.[1]?.replace(/\s+$/, "")
@@ -2101,7 +2050,10 @@ export function CodespaceWorkbench(props: {
       tools: { "*": false },
       parts: [{ type: "text", text: input.prompt }],
     })
-    const text = extractModelTextRaw(result.data)
+    const info = result.data?.info
+    if (info?.error) throw new Error(formatServerError(info.error))
+    if (answerCutOff(info?.finish)) throw new Error("The model's answer was cut off. Nothing was replaced.")
+    const text = answerText(result.data?.parts)
     if (!text) throw new Error("The selected model returned an empty response.")
     return text
   }
@@ -2463,14 +2415,18 @@ export function CodespaceWorkbench(props: {
       setDraftBases(path, state.base)
     },
     outdated: (path) => void file.load(path, { force: true }),
-    conflicted: (path, useDisk) =>
-      showToast({
+    conflicted: (path, useDisk) => {
+      const notice = showToast({
         title: "Workspace file changed",
-        // The way back to the other text, also after the next save: long enough to read and decide.
+        // The way back to the other text, also after the next save: long enough to read and decide. Signature shows one
+        // notice at a time, and only one that stays steps back, or a save that failed would be told that much later.
         duration: 30_000,
+        persistent: signature(),
         actions: [{ label: "Use the other version", onClick: useDisk }],
         description: `${fileBasename(path)} changed outside the editor. Vector kept your unsaved draft instead of overwriting either version.`,
-      }),
+      })
+      if (signature()) setTimeout(() => dismissVxsToast(notice), 60_000)
+    },
     failed: (path, error) =>
       showToast({
         variant: "error",
@@ -2591,7 +2547,7 @@ export function CodespaceWorkbench(props: {
   const aiComplete = (input: InlineCompleteInput, signal?: AbortSignal) => {
     const context = boundInlineCompletionContext({ ...input, path: selectedPath() ?? input.path })
     return completionQueue.run(signal, async (active) => {
-      if (props.externalAgent || !settings.editor.aiAutocomplete()) return
+      if (!context || props.externalAgent || !settings.editor.aiAutocomplete()) return
       const model = selectedModelPayload()
       if (!model) return
       const server = sdk()
@@ -2646,8 +2602,8 @@ export function CodespaceWorkbench(props: {
             { signal },
           ),
       }).catch(() => undefined)
-      if (active.aborted) return
-      const text = extractModelText(result?.data)
+      if (active.aborted || result?.data?.info?.error) return
+      const text = answerText(result?.data?.parts).trim()
       const suggestion = text ? sanitizeInlineCompletion(text, context.suffix) : undefined
       if (!suggestion) return
       completionCache.set(cacheKey, suggestion)
@@ -2699,9 +2655,10 @@ export function CodespaceWorkbench(props: {
             },
       )
       const replacement = stripFences(text)
+      // The model answers with "\n"; the file keeps its own line ends.
       const next = selection?.text
-        ? `${current.slice(0, selection.startOffset)}${replacement}${current.slice(selection.endOffset)}`
-        : replacement
+        ? `${current.slice(0, selection.startOffset)}${keepLineEnds(current.slice(selection.startOffset, selection.endOffset), replacement, lineEnds(current).most)}${current.slice(selection.endOffset)}`
+        : keepLineEnds(current, replacement)
       if (next === current) {
         showToast({ title: "No changes", description: "Vector did not change the file." })
         return
@@ -4710,7 +4667,9 @@ export function SessionSidePanel(props: {
 
   // Deep research's Sources tab: offered once the session has a research run, or the build agent delegated research
   // to a lead in a child session, and opened by the report card's citations and Sources button.
-  const [sourcesRequest, setSourcesRequest] = createSignal<OpenSources>()
+  // The panel outlives a switch to another conversation. What was asked for in one counts until the person leaves it.
+  const visit = createMemo(() => ({ id: params.id }))
+  const [sourcesRequest, setSourcesRequest] = createSignal<{ visit: { id?: string }; request: OpenSources }>()
   const hasResearch = createMemo(() => {
     const id = params.id
     if (!id) return false
@@ -4721,7 +4680,7 @@ export function SessionSidePanel(props: {
     layout.fileTree.close()
     void tabs().open("sources")
     tabs().setActive("sources")
-    if (request) setSourcesRequest({ ...request })
+    if (request) setSourcesRequest({ visit: visit(), request: { ...request } })
     announceWorkspaceMode("agent")
   }
   const onOpenSources = (event: Event) => {
@@ -4861,10 +4820,8 @@ export function SessionSidePanel(props: {
     setPanelFacts({
       review: props.canReview(),
       research: hasResearch(),
-      changes: props.hasReview() ? props.reviewCount() : undefined,
     }),
   )
-  onCleanup(() => setPanelFacts("changes", undefined))
 
   // The content of today's panes, drawn once here and handed out two ways: inside today's tab contents, and as the
   // slots the pane files in signature/panels render under the flag.
@@ -4903,7 +4860,7 @@ export function SessionSidePanel(props: {
       </Show>
     ),
     sources: () => (
-      <Show when={reviewOpen() && activeTab() === "sources" && params.id}>
+      <Show when={reviewOpen() && activeTab() === "sources" && params.id} keyed>
         {(id) => (
           <Suspense
             fallback={
@@ -4912,7 +4869,11 @@ export function SessionSidePanel(props: {
               </div>
             }
           >
-            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openAddress} />
+            <ResearchSourcesTab
+              sessionID={id}
+              request={sourcesRequest()?.visit === visit() ? sourcesRequest()?.request : undefined}
+              onOpenInBrowser={openAddress}
+            />
           </Suspense>
         )}
       </Show>

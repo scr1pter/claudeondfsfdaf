@@ -11,9 +11,11 @@ import {
   carriedWidth,
   clampSidebarWidth,
   defaultSidebarState,
+  drawnSidebarWidth,
   isSidebarMode,
   LEGACY_WIDTH_KEY,
   SIDEBAR_KEY,
+  SIDEBAR_NARROW,
   sidebarColumnWidth,
   toggledSidebar,
   type SidebarMode,
@@ -50,6 +52,10 @@ const stores = () => current() ?? fallback
 /** What the resize handle shows while it is dragged. Never stored: the release does that, once. */
 type SidebarPreview = { mode: SidebarMode; width?: number }
 const [preview, setPreview] = createSignal<SidebarPreview>()
+/** The window's width, which a zoom changes as well. No limit until <SignatureStores/> reads it. */
+const [viewport, setViewport] = createSignal(Infinity)
+/** The full sidebar was opened by hand in a window under SIDEBAR_NARROW. Never stored; ends when the window is wide. */
+const [opened, setOpened] = createSignal(false)
 
 /** Mount once, in app.tsx. Creates the stores, migrates the old width once, and sets html[data-vxs-glass]. */
 export function SignatureStores() {
@@ -65,13 +71,25 @@ export function SignatureStores() {
     tree: [tree[0], tree[1]],
     ready,
   })
+  const measure = () =>
+    batch(() => {
+      setViewport(window.innerWidth)
+      if (window.innerWidth >= SIDEBAR_NARROW) setOpened(false)
+    })
+  measure()
+  window.addEventListener("resize", measure)
   onCleanup(() => {
+    window.removeEventListener("resize", measure)
+    setViewport(Infinity)
+    setOpened(false)
     setPreview(undefined)
     setCurrent(undefined)
   })
 
+  const signature = useSignature()
   createEffect(() => {
-    if (!sidebar[3]() || sidebar[0].carried) return
+    // With the switch off the old sidebar can still be dragged: its width is taken over when the new one shows.
+    if (!signature() || !sidebar[3]() || sidebar[0].carried) return
     let raw: string | null | undefined
     try {
       raw = globalThis.localStorage?.getItem(LEGACY_WIDTH_KEY)
@@ -80,7 +98,6 @@ export function SignatureStores() {
   })
 
   // Translucent sidebar off draws the solid set (tokens.css). Only while the shell is on, so flag off leaves html as is.
-  const signature = useSignature()
   createEffect(() => {
     const root = document.documentElement
     const off = signature() && appearance[3]() && appearance[0].translucent === false
@@ -98,12 +115,16 @@ export function useShellSidebar() {
   const set = (patch: Partial<SidebarState>) =>
     batch(() => {
       setPreview(undefined)
+      if (patch.mode) setOpened(patch.mode === "expanded" && viewport() < SIDEBAR_NARROW)
       stores().sidebar[1]((state) => ({ ...state, ...patch }))
     })
   const stored = (): SidebarMode => (isSidebarMode(store().mode) ? store().mode : "expanded")
+  /** What shows without a drag: in a very narrow window the rail stands in for the full sidebar. */
+  const drawn = (): SidebarMode =>
+    stored() === "expanded" && viewport() < SIDEBAR_NARROW && !opened() ? "rail" : stored()
   // A memo: a drag sets the preview every frame, and what reads only the mode (the command list) must not run again.
-  const mode = createMemo(() => preview()?.mode ?? stored())
-  const width = () => clampSidebarWidth(preview()?.width ?? store().width)
+  const mode = createMemo(() => preview()?.mode ?? drawn())
+  const width = () => drawnSidebarWidth(preview()?.width ?? store().width, viewport())
   return {
     mode,
     width,
@@ -116,22 +137,26 @@ export function useShellSidebar() {
     /** A sidebar that is collapsed now changes to the choice right away. */
     setCollapsed: (collapsed: "rail" | "hidden") =>
       set(stored() === "expanded" ? { collapsed } : { collapsed, mode: collapsed }),
-    toggle: () =>
-      set(toggledSidebar({ mode: store().mode, collapsed: store().collapsed === "rail" ? "rail" : "hidden" })),
+    toggle: () => {
+      if (drawn() !== stored()) return set({ mode: "expanded" })
+      set(toggledSidebar({ mode: store().mode, collapsed: store().collapsed === "rail" ? "rail" : "hidden" }))
+    },
     /** True from the resize handle's press to its release or cancel. */
     dragging: () => preview() !== undefined,
     preview: (next: SidebarPreview) => setPreview(next),
     cancel: () => setPreview(undefined),
     /**
      * Stores what a resize ended on. A full width is kept as the one to open to; a rail or hidden sidebar leaves that
-     * width alone and becomes what the toggle goes back to.
+     * width alone and becomes what the toggle goes back to. A resize that changed nothing on screen stores nothing: a
+     * narrow window may draw less than was chosen.
      */
     settle: (next: SidebarPreview) => {
+      if (next.mode !== "expanded") return set(next.mode === drawn() ? {} : { mode: next.mode, collapsed: next.mode })
       const from = stored()
-      if (next.mode !== "expanded") return set(next.mode === from ? {} : { mode: next.mode, collapsed: next.mode })
+      const same = next.width === undefined || next.width === drawnSidebarWidth(store().width, viewport())
       set({
         mode: next.mode,
-        ...(next.width === undefined ? {} : { width: clampSidebarWidth(next.width) }),
+        ...(same ? {} : { width: clampSidebarWidth(next.width!) }),
         ...(from === "expanded" ? {} : { collapsed: from }),
       })
     },

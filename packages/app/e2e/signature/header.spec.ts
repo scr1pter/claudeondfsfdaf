@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import panels from "../tools/signature-scenarios/panels"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
 import { installSseTransport } from "../utils/sse-transport"
 import { seedSignature } from "./flag"
@@ -186,7 +187,11 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
     .poll(async () => {
       const [from, to] = [await ring.boundingBox(), await popup.boundingBox()]
       if (!from || !to) return undefined
-      return { width: to.width, gap: to.y - from.y - from.height, right: Math.round(to.x + to.width - from.x - from.width) }
+      return {
+        width: to.width,
+        gap: to.y - from.y - from.height,
+        right: Math.round(to.x + to.width - from.x - from.width),
+      }
     })
     .toEqual({ width: 360, gap: 6, right: 0 })
   await page.keyboard.press("Escape")
@@ -208,6 +213,43 @@ test("flag on: the context ring opens the small pop-up, and the usage pill the C
   await pill.click()
   await expect(panel.locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "context")
   await expect(popup).toHaveCount(0)
+})
+
+test("flag on: the pop-up of the context stays open over the ring's hover card, and one Escape closes it", async ({
+  page,
+}) => {
+  await open(page)
+  const ring = page.getByRole("button", { name: "View context usage", exact: true })
+  const popup = page.getByRole("dialog", { name: "Context", exact: true })
+  const card = page.locator('[data-vxs-part="ring-tip"]')
+
+  // The mouse has been on the ring for a while, comes for a quick click, or it is opened by keyboard.
+  const ways = [
+    async () => {
+      await ring.hover()
+      await expect(card).toBeVisible()
+      await ring.click()
+    },
+    () => ring.click(),
+    async () => {
+      await ring.focus()
+      await page.keyboard.press("Enter")
+    },
+  ]
+  for (const way of ways) {
+    await page.mouse.move(400, 500)
+    await way()
+    await expect(popup).toBeVisible()
+    // Longer than the hover card takes to come and go.
+    await page.waitForTimeout(900)
+    await expect(popup).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(popup).toHaveCount(0)
+    await expect(ring).toBeFocused()
+    await ring.blur()
+    await expect(card).toHaveCount(0)
+  }
 })
 
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {
@@ -390,3 +432,58 @@ for (const on of [true, false])
     expect(mark).toBeTruthy()
     expect((await other.waitForConnection()).headers["x-vector-profile"]).toBe(mark)
   })
+
+test("the Live list keeps the row with the focus while another session starts", async ({ page }) => {
+  const setup = scenario()
+  const sessionID = setup.paths.session.split("/").at(-1)!
+  const directory = setup.mock.sessions.find((item) => item.id === sessionID)!.directory
+  const sent: unknown[] = []
+  await open(page, {
+    mode: "hidden",
+    setup: { ...setup, mock: { ...setup.mock, events: () => [...(setup.mock.events?.() ?? []), ...sent] } },
+  })
+  await page.locator('[data-vxs-part="live-pill"]').press("Enter")
+  const rows = page.locator('[data-vxs-part="live-row"]')
+  await expect(rows.first()).toBeVisible()
+  const listed = await rows.count()
+  await rows.first().focus()
+  sent.push({ directory, payload: { type: "session.status", properties: { sessionID, status: { type: "busy" } } } })
+  await expect(rows).toHaveCount(listed + 1)
+  await expect(rows.first()).toBeFocused()
+})
+
+test("the Panels menu keeps the row with the focus while a pane's count changes", async ({ page }) => {
+  const setup = panels()
+  const sent: unknown[] = []
+  await open(page, {
+    setup: { ...setup, mock: { ...setup.mock, events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])) } },
+  })
+  await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const changes = menu.getByRole("menuitemradio", { name: "Changes" })
+  await expect(changes).toHaveText(/^Changes6/)
+  await changes.focus()
+  await page.keyboard.press("ArrowDown")
+  const browser = menu.getByRole("menuitemradio", { name: "Browser" })
+  await expect(browser).toBeFocused()
+  const [first] = setup.mock.events!() as {
+    directory: string
+    payload: { type: string; properties: { diff: object[] } }
+  }[]
+  const properties = { ...first!.payload.properties, diff: first!.payload.properties.diff.slice(0, 1) }
+  sent.push({ ...first, payload: { ...first!.payload, properties } })
+  await expect(changes).toHaveText(/^Changes1/)
+  await expect(browser).toBeFocused()
+})
+
+test("the Panels menu counts the changed files as the header does, with the side panel never opened", async ({
+  page,
+}) => {
+  await open(page, { setup: panels() })
+  await expect(page.locator('[data-vxs-header] [data-vxs-tool="changes"] [data-vector-session-count]')).toHaveText("6")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
+  await expect(page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Changes" })).toHaveText(
+    /^Changes6/,
+  )
+})

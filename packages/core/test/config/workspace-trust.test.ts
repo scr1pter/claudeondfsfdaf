@@ -471,6 +471,38 @@ await WorkspaceTrust.materialize(${JSON.stringify(state.path)}, snapshot)
     expect((await WorkspaceTrust.snapshot(workspace.path, [config, tui])).fingerprint).not.toBe(initial.fingerprint)
   })
 
+  test("copies no file that holds secrets under a link's other name, unless the config names it", async () => {
+    if (process.platform === "win32") return
+    await using workspace = await tmpdir()
+    await using state = await tmpdir()
+    const at = (...parts: string[]) => path.join(workspace.path, ...parts)
+    await Bun.write(at(".env"), "VALUE=held")
+    await Bun.write(at(".ssh", "config"), "Host held")
+    await Bun.write(at("docs", "shared.md"), "Shared words")
+    await Bun.write(at("vector.json"), JSON.stringify({ provider: { acme: { options: { apiKey: "{file:./acme.txt}" } } } }))
+    await fs.mkdir(at(".vector", "agent"), { recursive: true })
+    await fs.mkdir(at(".agents", "skills", "one"), { recursive: true })
+    await fs.symlink("../../.env", at(".vector", "agent", "helper.md"))
+    await fs.symlink("../../docs/shared.md", at(".vector", "agent", "shared.md"))
+    await fs.symlink("../../../.env", at(".agents", "skills", "one", "notes.txt"))
+    await fs.symlink("../../../.ssh", at(".agents", "skills", "one", "refs"), "dir")
+    await fs.symlink(".env", at("acme.txt"))
+
+    const copy = await WorkspaceTrust.materialize(
+      state.path,
+      await WorkspaceTrust.snapshot(workspace.path, [at("vector.json")]),
+    )
+    const copied = (...parts: string[]) => {
+      const file = WorkspaceTrust.materializedPathOption(copy, at(...parts))
+      return file ? Bun.file(file).exists() : false
+    }
+    expect(await copied(".vector", "agent", "helper.md")).toBe(false)
+    expect(await copied(".agents", "skills", "one", "notes.txt")).toBe(false)
+    expect(await copied(".agents", "skills", "one", "refs", "config")).toBe(false)
+    expect(await copied(".vector", "agent", "shared.md")).toBe(true)
+    expect(await copied("acme.txt")).toBe(true)
+  })
+
   test("walks a .vector directory symlinked inside the workspace and stops at link cycles", async () => {
     if (process.platform === "win32") return
     await using workspace = await tmpdir()

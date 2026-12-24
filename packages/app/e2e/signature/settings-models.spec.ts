@@ -2,7 +2,7 @@
 // today's config keys, and Check asks the engine only when it is pressed. Every provider, model and model server is
 // made up (e2e/tools/signature-scenarios/models.ts); nothing here reaches a real one.
 // Run: bunx playwright test e2e/signature/settings-models.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { modelsSample, type ModelsOptions } from "../tools/signature-scenarios/models"
 import { settingsSample } from "../tools/signature-scenarios/settings"
@@ -180,6 +180,24 @@ test("a job's model is saved under the config key Vector Local's Roles uses, and
   ])
 })
 
+test("the keys of a word an input method is still writing do nothing else on the page", async ({ page }) => {
+  await open(page)
+  const press = (field: Locator, key: string) => field.dispatchEvent("keydown", { key, isComposing: true })
+  const search = page.getByRole("textbox", { name: "Search models" })
+  await search.fill("coder")
+  await press(search, "Escape")
+  await expect(search).toHaveValue("coder")
+  await search.fill("")
+
+  await chip(page, "Judge").click()
+  const field = menu(page).getByRole("textbox")
+  await press(field, "ArrowDown")
+  await press(field, "Escape")
+  await page.keyboard.type("nothing like it")
+  await expect(field).toHaveValue("nothing like it")
+  await expect(menu(page).getByText("No models match.")).toBeVisible()
+})
+
 test("the menu works with the keyboard and hands focus back", async ({ page }) => {
   await open(page)
   await chip(page, "Judge").focus()
@@ -279,9 +297,11 @@ for (const name of ["Vector Local", "Add server"]) {
 
 test("Providers & keys opens its page", async ({ page }) => {
   await open(page)
-  await button(page, "Providers & keys").click()
+  await button(page, "Providers & keys").press("Enter")
   await expect(page).toHaveURL(/\/place\/settings\/providers$/)
   await expect(page.locator('[data-vxs-settings="content"] h1')).toHaveText("Providers")
+  // The button went with its page: the keyboard goes on in the new one.
+  await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
 })
 
 test("Check beside a cloud model says why it cannot be checked, and sends nothing", async ({ page }) => {

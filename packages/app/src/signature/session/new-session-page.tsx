@@ -30,7 +30,8 @@ import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHomes, useHo
 import { homePath } from "../composer/home-path"
 import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
-import { lacksSize, modelReady } from "@/features/local/local-model"
+import { lacksSize, modelReady, modelsKeptOff } from "@/features/local/local-model"
+import { useLocalStatus } from "@/features/local/use-local"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
 import { createOffline } from "./offline"
@@ -91,8 +92,13 @@ export function SignatureNewSessionPage(props: {
   const offline = createOffline(() => serverSDK().server)
   const project = () => props.projects.selected()
   const home = useHomes()
-  // The providers have been read and none has a model a session can run on.
-  const noModels = createMemo(() => sync().data.provider_loaded && local.model.list().length === 0)
+  // The providers have been read and none is connected that has a model a session can run on.
+  const noModels = createMemo(
+    () =>
+      sync().data.provider_loaded &&
+      local.model.list().length === 0 &&
+      !modelsKeptOff(sync().data.provider.unavailable),
+  )
   const selection = withFirstEffort(local.model, noModels)
   const controls = () => ({ ...props.controls, model: { ...props.controls.model, selection } })
 
@@ -189,7 +195,11 @@ export function SignatureNewSessionPage(props: {
   }
   const hostModels = async () => {
     const { DialogLocalSetup } = await import("@/features/local/setup-wizard")
-    void dialog.show(() => <DialogLocalSetup />)
+    // This page's own server, which need not be the one selected in the app.
+    void dialog.show(() => {
+      const reader = useLocalStatus({ sdk: serverSDK })
+      return <DialogLocalSetup reader={reader} />
+    })
   }
 
   // The repository's agents and models are still being read: Send waits for them. What was read once stays good when a
@@ -282,7 +292,11 @@ export function SignatureNewSessionPage(props: {
   const start = createStartFrom({
     value: () => props.worktree,
     onChange: props.onWorktree,
-    directory: () => (["main", "create"].includes(props.worktree) ? props.root : props.worktree),
+    // A new worktree is made from the folder the draft is in, so its list and its switch are about that one.
+    directory: () => {
+      if (props.worktree === "create") return sdk().directory
+      return props.worktree === "main" ? props.root : props.worktree
+    },
     branch: () => props.branch,
     worktrees: () => sync().project?.sandboxes ?? [],
     root: () => props.root,

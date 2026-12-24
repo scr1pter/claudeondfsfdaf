@@ -495,6 +495,27 @@ describe("permission answers from a phone", () => {
     ])
   })
 
+  test("a Vector Hands question can be denied from the phone and never allowed", async () => {
+    const { ask, engineCalls, passkey, pending } = await setup()
+    const names = ["computer_app", "computer_sensitive"]
+    for (const permission of names)
+      pending.push({ id: `per_${permission}`, sessionID: "ses_1", permission, patterns: ["app:macos:com.apple.mail"] })
+    const reply = (requestID: string, body: unknown) =>
+      ask({ method: "POST", path: `/permission/${requestID}/reply`, directory: "/repo", body })
+    // A valid passkey answer for another request does not help either.
+    const other = await ask({ method: "POST", path: "/remote/approval", directory: "/repo", body: { requestID: "per_1" } })
+    const assertion = await passkey.get((other.body as { challenge: string }).challenge)
+    for (const permission of names) {
+      const requestID = `per_${permission}`
+      const challenge = await ask({ method: "POST", path: "/remote/approval", directory: "/repo", body: { requestID } })
+      expect(code(challenge)).toBe("REMOTE_APPROVAL_DETAILS")
+      expect(code(await reply(requestID, { reply: "once", passkey: assertion }))).toBe("REMOTE_APPROVAL_DETAILS")
+    }
+    expect(engineCalls()).toEqual([])
+    for (const permission of names) expect((await reply(`per_${permission}`, { reply: "reject" })).status).toBe(200)
+    expect(engineCalls().map((call) => call.body)).toEqual([{ reply: "reject" }, { reply: "reject" }])
+  })
+
   test("refuses a passkey answer for another request, another phone, another site, a lapsed challenge or no user check", async () => {
     const { ask, engineCalls, passkey, clock, pending, credentials } = await setup()
     pending.push({ id: "per_2", sessionID: "ses_1", permission: "edit", patterns: ["*"] })

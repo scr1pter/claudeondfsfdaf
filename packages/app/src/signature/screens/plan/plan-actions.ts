@@ -7,10 +7,13 @@ import { planComposer } from "@/components/prompt-input/plan-send"
 import { useLanguage } from "@/context/language"
 import { usePermission } from "@/context/permission"
 import { usePlanMode } from "@/context/plan-mode"
+import { usePlatform } from "@/context/platform"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
+import { stopComputer } from "@/features/computer/stop-computer"
 import { showToast } from "@/utils/toast"
 import type { PlanSession, UsePlan } from "./use-plan"
+import { planUnsaved } from "./use-plan-drafts"
 
 // The mode chosen for a version, shared by the pane and the dock. Every new version starts at Manual again.
 const [chosen, setChosen] = createSignal<{ version: string; mode: SessionPlan.Mode }>()
@@ -23,6 +26,7 @@ export function usePlanActions(plan: UsePlan) {
   const planMode = usePlanMode()
   const permission = usePermission()
   const prompt = usePrompt()
+  const platform = usePlatform()
 
   const mode = (): SessionPlan.Mode => {
     const held = chosen()
@@ -87,15 +91,21 @@ export function usePlanActions(plan: UsePlan) {
         const session = plan.session()
         const held = plan.view().plan
         const target = composer()
-        if (!session || !held || !target || plan.view().state !== "ready") return false
+        if (!session || !held || !target || plan.view().state !== "ready" || planUnsaved(session.id)) return false
         const value = mode()
         const notes = comments()
         const draft = prompt.capture()
         planMode.setEnabled(false)
         // The run and its helpers go by the conversation's mode, so nothing is sent until the engine has it.
+        const taken = await access(session, value)
+        // The composer sends with the model and the agent on screen, which are another session's by now if one was
+        // opened meanwhile.
+        if (taken && !onScreen(session)) failed()
         const sent =
-          (await access(session, value)) &&
+          taken &&
+          onScreen(session) &&
           (await target.send({
+            sessionID: session.id,
             text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
             op: { op: "approve", version: held.version, mode: value },
             context: notes,
@@ -154,6 +164,7 @@ export function usePlanActions(plan: UsePlan) {
         const number = view.plan.steps.findIndex((step) => step.id === view.current) + 1
         planMode.setEnabled(false)
         const sent = await target.send({
+          sessionID: session.id,
           text: language.t("vxs.plan.continue.message", { step: number }),
           op: { op: "continue", step: view.current },
           context: [],
@@ -170,12 +181,15 @@ export function usePlanActions(plan: UsePlan) {
         if (!session) return false
         const busy = ["running", "drafting"].includes(plan.view().state)
         const client = sdk().client
-        const stop = () =>
-          composer()?.stop() ??
-          client.session.abort({ sessionID: session.id }).then(
+        const stop = () => {
+          const box = composer()
+          if (box) return box.stop()
+          stopComputer(platform, session.id)
+          return client.session.abort({ sessionID: session.id }).then(
             () => true,
             () => false,
           )
+        }
         if (busy && !(await stop())) {
           failed()
           return false
