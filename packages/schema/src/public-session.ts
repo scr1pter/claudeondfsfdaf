@@ -7,6 +7,8 @@ export const MAX_BYTES = 4_000_000
 export const MAX_RESPONSE_BYTES = MAX_BYTES + 1_024
 export const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000
 export const CONSENT_VERSION = 1
+// The id of the notice that closes a share which ends at a chosen message. No conversation message has it.
+export const END_ID = "share-end"
 
 export const ID = Schema.String.check(Schema.isPattern(/^[a-f0-9]{32}$/)).annotate({ identifier: "PublicSession.ID" })
 export type ID = typeof ID.Type
@@ -96,6 +98,8 @@ export const Publish = Schema.Struct({
   remember: Schema.Boolean.pipe(optional),
   // A per-publication choice; never remembered for automatic shares or live updates.
   includeScreenshots: Schema.Boolean.pipe(optional),
+  // The last message this publication carries. Such a share is always a one-time copy, never updated.
+  untilMessageID: Label.pipe(optional),
 }).annotate({ identifier: "PublicSession.Publish" })
 
 export interface Info extends Schema.Schema.Type<typeof Info> {}

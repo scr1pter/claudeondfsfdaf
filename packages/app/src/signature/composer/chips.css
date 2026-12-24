@@ -132,6 +132,8 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][aria
   opacity: 1;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="label"] {
+  /* The narrowest the name gets, a short one included (MODEL_MIN in chip-fit.ts counts the same). */
+  min-width: 72px;
   max-width: 200px;
   text-overflow: clip;
   white-space: nowrap;
@@ -360,6 +362,11 @@ html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="action"] {
   flex: none;
   height: 28px;
   color: var(--vxs-text-row);
+}
+/* The row the arrow keys or the search chose, which Enter takes: filled as in the header's branch list. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-component="vxs-picker-row"][data-active] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
 }
 /* Keyboard focus is the inset ring every Signature row has (`data-focus-ring="inset"` on the buttons). */
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"]:hover,

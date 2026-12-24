@@ -48,7 +48,9 @@ describe("row status", () => {
     expect(rowState(session("a", 1, 1, { queued: true }))).toBe("queued")
     expect(rowState(session("a", 1, 1, { files: 1 }))).toBe("ready")
     expect(rowState(session("a", 1, 1))).toBe("done")
-    expect(rowState(session("a", 1, 1, { archived: true, working: true }))).toBe("archived")
+    // Archived or not, a session that works or waits says so.
+    expect(rowState(session("a", 1, 1, { archived: true, working: true }))).toBe("running")
+    expect(rowState(session("a", 1, 1, { archived: true, failed: "x", files: 3, queued: true }))).toBe("archived")
   })
 
   test("ages read now, minutes, hours, days, weeks", () => {
@@ -152,8 +154,9 @@ describe("counts, grouping and order", () => {
         session("p8", 20, 10, { asks: "Wants to run pnpm install" }),
         session("queued", 15, 15, { queued: true }),
         session("gone", 10, 1, { working: true, archived: true }),
+        session("past", 9, 1, { archived: true }),
       ]),
-    ).toEqual({ needs: 1, active: 4 })
+    ).toEqual({ needs: 1, active: 5 })
   })
 
   test("a server's pins are read under each of its names, each session once", () => {

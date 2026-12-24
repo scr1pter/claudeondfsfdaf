@@ -2,9 +2,10 @@
 import { useIsRouting } from "@solidjs/router"
 import { createEffect, createSignal, onCleanup } from "solid-js"
 import type { FrameContext } from "../../registry/context"
-import { canBack, historyBack } from "../../sidebar/top/history"
+import { canBack, historyBack, historyPath } from "../../sidebar/top/history"
 
-export function createClose(ctx: FrameContext) {
+/** `own` tells the place's own addresses, for a place that has more than one: Close goes back past all of them. */
+export function createClose(ctx: FrameContext, own: (path: string) => boolean = () => false) {
   const opener = document.activeElement
   const routing = useIsRouting()
   const [hidden, setHidden] = createSignal(false)
@@ -40,6 +41,7 @@ export function createClose(ctx: FrameContext) {
       if (!canBack()) return ctx.navigate("/")
       arrive()
       historyBack(ctx.trigger)
+      while (canBack() && own(historyPath() ?? "")) historyBack(ctx.trigger)
     },
   }
 }

@@ -396,7 +396,7 @@ html[data-shell="signature"] [data-component="vxs-tree-row"][data-emphasis] {
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-component="vxs-tree-row"][data-state="archived"] {
+html[data-shell="signature"] [data-component="vxs-tree-row"][data-archived] {
   color: var(--vxs-text-3);
 }
 

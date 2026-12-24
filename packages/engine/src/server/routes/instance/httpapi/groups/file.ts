@@ -25,6 +25,9 @@ export const FileWritePayload = Schema.Struct({
 export const FindTextQuery = Schema.Struct({
   ...WorkspaceRoutingQueryFields,
   pattern: Schema.String,
+  limit: Schema.optional(
+    Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(1000)),
+  ),
 })
 
 export const FindFileQuery = Schema.Struct({

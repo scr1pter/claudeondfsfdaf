@@ -52,7 +52,10 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       const locked = Config.lockedIn(ctx.payload, "repository")
       if (locked.length > 0) return yield* configLocked(locked)
       yield* configSvc.update(ctx.payload)
-      yield* markInstanceForDisposal(yield* InstanceState.context)
+      const instance = yield* InstanceState.context
+      // A saved setting reloads the folder; a running dev server stays listed and stoppable.
+      GlobalLifecycle.keepTerminals(instance.directory)
+      yield* markInstanceForDisposal(instance)
       return Redaction.redactConfig(ctx.payload)
     })
 

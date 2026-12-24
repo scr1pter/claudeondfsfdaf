@@ -45,6 +45,7 @@ export default function EverywherePage() {
     get offered() {
       return offered()
     },
+    settled: true,
   })
   const status = () => {
     if (jobs.view().state === "loading") return undefined

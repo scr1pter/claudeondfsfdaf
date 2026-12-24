@@ -18,15 +18,37 @@ html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:not([data
   padding: 16px 32px 0;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-index="0"] > [data-timeline-row] {
-  padding-top: 8px;
+/*
+ * The list starts 8 px under the header's hairline (Chat), not 16. The header gives the space, not the first row,
+ * so no row changes its height when older messages load above it.
+ */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2] {
+  margin-bottom: -7px;
+}
+
+/*
+ * A session with older messages still to load stands at the end from the first paint: loading them above a short last
+ * answer then moves nothing on the screen. A session that is all there starts at the top.
+ */
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] .scroll-view__viewport {
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] .scroll-view__viewport > * {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] [data-timeline-virtual-content] {
+  margin-top: auto;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row][data-vxs-tight] {
   padding-top: 4px;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row="TurnGap"] {
+/* Turns stand 16 apart like every other block: the gap row itself takes no room. */
+html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row][data-timeline-row="TurnGap"] {
   height: 0;
   padding: 0;
 }
@@ -471,6 +493,18 @@ html[data-shell="signature"]
   color: var(--vxs-text-3);
 }
 
+/* A long command ends in an ellipsis, like every other target. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="shell-submessage-value"] {
+  display: inline;
+}
+
+/* A running call, and one the user stopped, is a row of 36 px without a chevron (Chat, SessionTools). */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="tool-trigger"]:has([data-slot="vxs-tool-glyph"][data-pending], [data-slot="vxs-stopped"]) {
+  min-height: 36px;
+}
+
 /* Commands, paths and patterns are mono 12/20. */
 html[data-shell="signature"]
   [data-vxs-transcript]
@@ -480,6 +514,7 @@ html[data-shell="signature"]
     [data-vxs-icon="magnifying-glass"],
     [data-vxs-icon="magnifying-glass-menu"],
     [data-vxs-icon="context"],
+    [data-vxs-icon="code-lines"],
     [data-vxs-icon="window-cursor"]
   )
   :is([data-slot="basic-tool-tool-subtitle"], [data-slot="basic-tool-tool-arg"], [data-slot="shell-submessage-value"]) {
@@ -522,6 +557,11 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-result"]
   font: 400 12px/20px var(--vxs-font-ui);
   font-variant-numeric: tabular-nums;
   color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-tool-word"] {
+  flex: none;
+  font: var(--vxs-type-tool-detail);
 }
 
 /* Chevron: 12 px (M9.5 6l6 6-6 6), always shown, 0deg closed and 90deg open, 140 ms. */
@@ -639,7 +679,7 @@ html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"]
   content: "";
   position: absolute;
   z-index: 1;
-  left: 0;
+  left: -8px;
   top: 6px;
   bottom: 6px;
   width: 2px;
@@ -721,6 +761,7 @@ html[data-shell="signature"] [data-vxs-transcript] .vxs-orbit {
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-edited-card"] {
   box-sizing: border-box;
+  container-type: inline-size;
   width: 100%;
   border: 1px solid var(--vxs-hairline);
   border-radius: 10px;
@@ -751,6 +792,7 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-counts
 
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] [data-slot="vxs-edited-counts"] {
   font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-counts"] [data-kind="add"] {
@@ -857,6 +899,200 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-more"]
   font-weight: 400;
   color: var(--vxs-text-3);
   box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+/* In the narrow column beside the code editor (SessionTools). */
+@container (max-width: 420px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] {
+    gap: 4px;
+  }
+}
+
+/* One file: its row alone, as tall as the card's head (SessionTools). */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="vxs-edited-card"][data-alone]
+  [data-slot="vxs-edited-row"] {
+  height: 34px;
+  box-shadow: none;
+}
+
+/* The name opens the file's change under the row; it keeps the look of plain text. */
+html[data-shell="signature"] [data-vxs-transcript] button[data-slot="vxs-edited-path"] {
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] button[data-slot="vxs-edited-path"]:disabled {
+  cursor: default;
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  button[data-slot="vxs-edited-path"]:enabled:hover
+  [data-slot="vxs-edited-name"] {
+  color: var(--vxs-text);
+}
+
+/* Beside the code editor there is room for the name only (SessionTools). */
+@container (max-width: 420px) {
+  html[data-shell="signature"]
+    [data-vxs-transcript]
+    [data-component="vxs-edited-card"][data-alone]
+    [data-slot="vxs-edited-dir"] {
+    display: none;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-body"] {
+  max-height: 420px;
+  overflow: auto;
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+  background: var(--vxs-code);
+  padding-top: 1px;
+}
+
+/* ---------- Vectorscope review row and the re-check note (FRAME 6.6, 6.7) ---------- */
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-review-row"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-review-row"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-ready);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="vxs-review-row"][data-state="running"]
+  [data-slot="vxs-review-glyph"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="vxs-review-row"]:is([data-state="stopped"], [data-state="unfinished"])
+  [data-slot="vxs-review-glyph"] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-title"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-detail"] {
+  flex: 1;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-chevron"] {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+/* While it runs: a card with the time and the agents that review (Chat, view=running). */
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-review-row"][data-state="running"] {
+  display: block;
+  height: auto;
+  padding: 10px 12px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-head"] [data-slot="vxs-review-glyph"] {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-head"] [data-slot="vxs-review-title"] {
+  flex: 1;
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-time"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-meta"] {
+  display: block;
+  margin-top: 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-agents"] {
+  display: flex;
+  gap: 3px;
+  margin-top: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-agents"] > span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(236, 235, 239, 0.3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-review-agents"] > span[data-working] {
+  background: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-note"] {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  padding: 4px 0;
+  align-items: center;
+  gap: 12px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-note"]::before,
+html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-note"]::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--vxs-hairline);
 }
 
 /* ---------- Turn error: the diagnostics block (BLEND 4.7) ---------- */

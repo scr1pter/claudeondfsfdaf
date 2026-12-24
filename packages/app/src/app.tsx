@@ -79,9 +79,13 @@ import { NewHome } from "@/pages/home"
 import { CloudHome } from "@/features/cloud/cloud-home"
 import { FollowupQueueProvider } from "@/features/followup/followup-queue"
 import { SignatureRootAttribute, useSignature } from "@/signature/flag"
+import { RouteStage } from "@/signature/frame/route-stage"
 import { SignatureStores } from "@/signature/frame/stores"
 import { SignatureHome } from "@/signature/session/home"
 import { PlaceOutlet } from "@/signature/places/outlet"
+import { StartupLaunch } from "@/signature/screens/startup/launch"
+import { StartupUnreachable } from "@/signature/screens/startup/unreachable"
+import { safely, startupSignature } from "@/signature/screens/startup/startup-model"
 
 const NewSession = lazy(() => import("@/pages/new-session"))
 
@@ -117,7 +121,13 @@ const SessionRoute = () => {
   return <SessionPage />
 }
 
-const TargetSessionRoute = () => {
+const TargetSessionRoute = () => (
+  <RouteStage>
+    <TargetSession />
+  </RouteStage>
+)
+
+function TargetSession() {
   const params = useParams<{ serverKey: string; id: string }>()
   const global = useGlobal()
   const language = useLanguage()
@@ -172,7 +182,13 @@ function LegacyServerLayout(props: ParentProps) {
   )
 }
 
-function DraftRoute() {
+const DraftRoute = () => (
+  <RouteStage>
+    <DraftPage />
+  </RouteStage>
+)
+
+function DraftPage() {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
   const signature = useSignature()
@@ -199,19 +215,21 @@ function ResolvedDraftRoute(props: { draft: DraftTab }) {
 
   return (
     <Show when={`${props.draft.server}\0${props.draft.directory}`} keyed>
-      <ServerSDKProvider server={conn}>
-        <ServerSyncProvider server={conn}>
-          <DraftServerScopedProviders directory={directory}>
-            <SDKProvider directory={directory}>
-              <DirectoryDataProvider directory={directory} server={serverKey}>
-                <DraftProviders>
-                  <NewSession />
-                </DraftProviders>
-              </DirectoryDataProvider>
-            </SDKProvider>
-          </DraftServerScopedProviders>
-        </ServerSyncProvider>
-      </ServerSDKProvider>
+      <RouteStage>
+        <ServerSDKProvider server={conn}>
+          <ServerSyncProvider server={conn}>
+            <DraftServerScopedProviders directory={directory}>
+              <SDKProvider directory={directory}>
+                <DirectoryDataProvider directory={directory} server={serverKey}>
+                  <DraftProviders>
+                    <NewSession />
+                  </DraftProviders>
+                </DirectoryDataProvider>
+              </SDKProvider>
+            </DraftServerScopedProviders>
+          </ServerSyncProvider>
+        </ServerSDKProvider>
+      </RouteStage>
     </Show>
   )
 }
@@ -698,7 +716,9 @@ export function AppBaseProviders(props: ParentProps<{ locale?: Locale }>) {
                 // Hand the window to the error page first, so the launch glass
                 // can never cover it, even if rendering the page throws.
                 yieldLaunchScreen("error")
-                Sentry.captureException(error)
+                // Reporting an error that throws when it is read throws too, and then there would be no error page.
+                if (startupSignature()) safely(() => Sentry.captureException(error), undefined)
+                if (!startupSignature()) Sentry.captureException(error)
                 return <ErrorPage error={error} />
               }}
             >
@@ -722,6 +742,10 @@ export function AppBaseProviders(props: ParentProps<{ locale?: Locale }>) {
 function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean }>) {
   const server = useServer()
   const checkServerHealth = useCheckServerHealth()
+  const signature = useSignature()
+  // Signature only: a server was picked on the unreachable screen and has not answered yet.
+  const [switching, setSwitching] = createSignal(false)
+  const [picked, setPicked] = createSignal(false)
 
   const [checkMode, setCheckMode] = createSignal<"blocking" | "background">("blocking")
 
@@ -749,28 +773,48 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean }>) {
     () => checkMode() === "blocking" && ["unresolved", "pending"].includes(startupHealthCheck.state),
   )
 
+  const retry = () => {
+    if (checkMode() === "background") void healthCheckActions.refetch()
+  }
+  const select = (key: ServerConnection.Key) => {
+    setCheckMode("blocking")
+    server.setActive(key)
+    return healthCheckActions.refetch()
+  }
+
   return (
     <Show
-      when={!checking()}
+      when={!checking() && !switching()}
       fallback={
-        <div class="h-dvh w-screen flex flex-col items-center justify-center bg-background-base">
-          <Splash class="w-16 h-20 opacity-50 animate-pulse" />
-        </div>
+        <Show
+          when={signature()}
+          fallback={
+            <div class="h-dvh w-screen flex flex-col items-center justify-center bg-background-base">
+              <Splash class="w-16 h-20 opacity-50 animate-pulse" />
+            </div>
+          }
+        >
+          <StartupLaunch />
+        </Show>
       }
     >
       <Show
         when={startupHealthCheck.latest}
         fallback={
-          <ConnectionError
-            onRetry={() => {
-              if (checkMode() === "background") void healthCheckActions.refetch()
-            }}
-            onServerSelected={(key) => {
-              setCheckMode("blocking")
-              server.setActive(key)
-              void healthCheckActions.refetch()
-            }}
-          />
+          <Show
+            when={signature()}
+            fallback={<ConnectionError onRetry={retry} onServerSelected={(key) => void select(key)} />}
+          >
+            <StartupUnreachable
+              returned={picked()}
+              onRetry={retry}
+              onServerSelected={(key) => {
+                setSwitching(true)
+                setPicked(true)
+                void Promise.resolve(select(key)).finally(() => setSwitching(false))
+              }}
+            />
+          </Show>
         }
       >
         {/* The startup check passed; after that, the desktop says when its engine stops. */}
@@ -923,7 +967,7 @@ export function AppInterface(props: {
 
 function Routes() {
   const settings = useSettings()
-  const inShell = { dir: () => settings.shell.signature() }
+  const inShell = { dir: useSignature() }
 
   return (
     <>
@@ -940,10 +984,24 @@ function Routes() {
       </Route>
       <Show when={settings.general.newLayoutDesigns()}>
         <Route path="/" component={HomeRoute} />
-        <Route path="/place/:id/*rest" component={PlaceOutlet} />
+        <Route
+          path="/place/:id/*rest"
+          component={() => (
+            <RouteStage>
+              <PlaceOutlet />
+            </RouteStage>
+          )}
+        />
         <Route path="/code" component={() => <Navigate href="/" />} />
         <Route path="/work" component={() => <Navigate href="/" />} />
-        <Route path="/cloud" component={CloudHome} />
+        <Route
+          path="/cloud"
+          component={() => (
+            <RouteStage>
+              <CloudHome />
+            </RouteStage>
+          )}
+        />
         <Route path="/canvas" component={() => <Navigate href="/" />} />
         <Route path="/parallel-workspaces" component={() => null} />
         <Route path="/parallel-workspaces/swarm/:swarmId" component={() => null} />
@@ -963,7 +1021,9 @@ function HomeRoute() {
   const signature = useSignature()
   return (
     <Show when={signature()} fallback={<NewHome />}>
-      <SignatureHome />
+      <RouteStage>
+        <SignatureHome />
+      </RouteStage>
     </Show>
   )
 }

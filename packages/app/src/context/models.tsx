@@ -111,7 +111,7 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       visible,
       setVisibility,
       recent: {
-        list: () => recentModels()!,
+        list: () => recentModels.latest!,
         push,
       },
       variant: {

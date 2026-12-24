@@ -12,6 +12,8 @@ const pills = new Map<BrowserWindow, WebContentsView>()
 const cards = new Map<BrowserWindow, { view: WebContentsView; route: string }>()
 /** Windows whose page is under a dialog or a menu of the app, and those watched for a page that starts anew. */
 const covered = new WeakSet<BrowserWindow>()
+// The windows whose chat card had the keyboard when it was hidden.
+const typing = new WeakSet<BrowserWindow>()
 const watched = new WeakSet<BrowserWindow>()
 
 function requireContext(id: unknown) {
@@ -220,9 +222,13 @@ export function coverViews(event: IpcMainInvokeEvent, visible: boolean) {
   if (isChatCard(event.sender)) return false
   const window = BrowserWindow.fromWebContents(event.sender)
   if (!window) return true
+  const card = cards.get(window)?.view
+  // Hiding the card takes the keyboard from it: the user who was typing there goes on there.
+  if (!visible && !covered.has(window) && card?.webContents.isFocused()) typing.add(window)
   if (visible) covered.delete(window)
   else covered.add(window)
-  cards.get(window)?.view.setVisible(visible)
+  card?.setVisible(visible)
+  if (visible && typing.delete(window) && window.isFocused()) card?.webContents.focus()
   pills.get(window)?.setVisible(visible)
   return true
 }

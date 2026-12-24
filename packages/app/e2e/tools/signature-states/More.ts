@@ -56,6 +56,8 @@ const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => 
       live: liveSample,
       more: { ...(more.runs ? { runs: { total: 2, running: 2 } } : {}), connected: more.connect },
       tree: { hosts: more.hosts3 ? [cloudHost, box] : [cloudHost] },
+      // The desktop app has the Remote page, so the Hosts menu offers Pair a phone.
+      settings: { pages: { remote: true } },
     }),
   },
 })
