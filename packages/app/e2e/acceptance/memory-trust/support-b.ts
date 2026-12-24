@@ -4,17 +4,15 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Locator, Page } from "@playwright/test"
 import { closeSettings } from "../../utils/app"
-import { expect, harness, openProject, openSettings } from "../helpers"
+import { expect, harness, openProject } from "../helpers"
+import { add, listed, openPanel, showScope, type Scope } from "./panel"
 
-// Steps the memory specs of this folder share: Settings > Memory, the engine's memory routes, `vector memory` with a
+// Steps the memory specs of this folder share: Settings > Memory (panel.ts), the engine's memory routes, `vector memory` with a
 // data folder of its own, and what the disk still holds.
 
 export { closeSettings }
 
 const engineDir = fileURLToPath(new URL("../../../../engine/", import.meta.url))
-
-export type Kind = "preference" | "decision" | "lesson" | "fact" | "term"
-export type Scope = "personal" | "repository"
 
 export type Entry = {
   id: string
@@ -34,19 +32,10 @@ export type Entry = {
 export const dataDir = () => path.join(harness().root, "xdg/data/vector")
 export const configDir = () => path.join(harness().root, "xdg/config/vector")
 
-/** Opens `directory` and then Settings > Memory, at `tab` when given. Both designs show the same Memory page. */
-export async function openMemory(page: Page, directory?: string, tab?: string) {
+/** Opens `directory` and then Settings > Memory, at `section` when given. */
+export async function openMemory(page: Page, directory?: string, section?: string) {
   await openProject(page, directory)
-  return memoryPage(page, tab)
-}
-
-/** Settings > Memory from a page that has its repository open. */
-export async function memoryPage(page: Page, tab?: string) {
-  const settings = await openSettings(page, "Memory")
-  const panel = settings.locator(".settings-memory")
-  await expect(panel.getByRole("heading", { name: "What Vector remembers" })).toBeVisible()
-  if (tab) await panel.getByRole("tab", { name: tab, exact: true }).click()
-  return panel
+  return openPanel(page, section)
 }
 
 /** The card of the Memory page with this title. */
@@ -54,18 +43,14 @@ export function card(panel: Locator, title: string) {
   return panel
     .locator(".settings-v2-card")
     .filter({ has: panel.page().getByRole("heading", { name: title, exact: true }) })
+    .or(panel.getByRole("region", { name: title, exact: true }))
 }
 
 /** Remembers something in the Memory page's own form, for this repository or for every one. */
-export async function remember(panel: Locator, text: string, scope: Scope, kind: Kind = "decision") {
-  await panel
-    .getByRole("tablist", { name: "Whose memory" })
-    .getByRole("tab", { name: scope === "repository" ? "This repository" : "Every repository" })
-    .click()
-  if (scope === "repository") await panel.getByRole("combobox", { name: "Kind of memory" }).selectOption(kind)
-  await panel.getByRole("textbox", { name: "New memory" }).fill(text)
-  await panel.getByRole("button", { name: "Remember", exact: true }).click()
-  await expect(panel.locator(".settings-memory-list").getByText(text, { exact: true })).toBeVisible()
+export async function remember(panel: Locator, text: string, scope: Scope, kind = "Decision") {
+  await showScope(panel, scope)
+  await add(panel, text, scope === "repository" ? kind : undefined)
+  await expect(listed(panel).getByText(text, { exact: true })).toBeVisible()
 }
 
 /** A call to one of the engine's memory routes for `directory`, as any client of the owner's makes it. */

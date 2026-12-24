@@ -5,7 +5,9 @@ import type { Locator, Page } from "@playwright/test"
 import { BrainEmbedManifest } from "@vectordevai/core/brain/embed-manifest"
 import { expect, harness, newProject, newSession, restartEngine, sendPrompt, test, waitForReply } from "../helpers"
 import { modelHosts, missing, send, sendPart, startOf } from "./model-hosts"
-import { closeSettings, dataDir, memory, memoryPage, openMemory } from "./support-b"
+import { closeSettings, dataDir, memory, openMemory } from "./support-b"
+import { openPanel } from "./panel"
+import { forgetZdr } from "../zdr/support"
 
 // The search model's download (feature 60), from Settings > Memory > Search model, by an engine that asks the real
 // addresses of a server on this computer (model-hosts.ts). The model itself is not here and is never fetched, so no
@@ -43,11 +45,14 @@ test.afterAll(async () => {
   await hosts().close()
 })
 
-const headline = (panel: Locator) => panel.locator('[data-component="settings-memory-model-headline"]')
-const row = (panel: Locator) => panel.locator(`[data-component="settings-memory-model"][data-model="${model.id}"]`)
+const headline = (panel: Locator) =>
+  panel.locator('[data-component="settings-memory-model-headline"], [data-section="vxs.brain.section.search"] > h2 + p')
+const row = (panel: Locator) =>
+  panel.locator(`:is([data-component="settings-memory-model"], [data-brain="model"])[data-model="${model.id}"]`)
 const download = (panel: Locator) =>
   row(panel).getByRole("button", { name: `Download (${BrainEmbedManifest.megabytes(total)})`, exact: true })
-const problem = (panel: Locator) => panel.getByRole("alert")
+// The new design keeps an empty alert ready for what a change of the page's own does.
+const problem = (panel: Locator) => panel.getByRole("alert").filter({ hasText: /\S/ })
 
 async function status(project: string) {
   return (await memory(project, "/model")).json() as { state: string; error?: string; bytes?: number }
@@ -96,7 +101,7 @@ test("a cut download goes on from where it was, and a file with the wrong bytes 
   const again = await memory(project, "/model", { method: "POST", body: { action: "download" } })
   expect(again.json()).toMatchObject({ state: "downloading" })
   await page.reload()
-  const reloaded = await memoryPage(page, "Search model")
+  const reloaded = await openPanel(page, "Search model")
   await expect(reloaded.getByRole("progressbar")).toBeVisible()
   expect(hosts().asked).toHaveLength(1)
 
@@ -165,7 +170,7 @@ test("a download an engine restart cuts short goes on from the same byte when as
 
   expect(await size()).toBe(third)
   await page.reload()
-  const after = await memoryPage(page, "Search model")
+  const after = await openPanel(page, "Search model")
   // Half a file is not a model.
   await expect(headline(after)).toContainText("Searching by keywords and code links")
   hosts().answer((asked, response) => {
@@ -297,11 +302,6 @@ test("zero data retention leaves the download as it is: it sends nothing of the 
       expect(JSON.stringify(asked)).not.toContain(project)
     }
   } finally {
-    // The confirmed state outlives a restart, which would leave every later engine of the run under it.
-    const state = path.join(harness().root, "xdg/state/vector")
-    const files = await readdir(state).catch(() => [])
-    await Promise.all(
-      files.filter((file) => file.startsWith("zdr-confirmed-")).map((file) => rm(path.join(state, file))),
-    )
+    await forgetZdr()
   }
 })

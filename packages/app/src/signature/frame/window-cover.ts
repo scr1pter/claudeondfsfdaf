@@ -36,10 +36,12 @@ export function followQuestion(shell: Element) {
     root.style.setProperty("--vxs-cover-top", `${(entry?.target as HTMLElement | undefined)?.offsetHeight ?? 0}px`),
   )
   const look = () => {
+    // Read before anything is asked: a question that comes later has to follow the column too.
+    const left = column()
     const question = shell.querySelector<HTMLElement>(':scope > [data-component="prompt-trust-banner"]')
     sizes.disconnect()
     if (question) {
-      question.style.setProperty("--vxs-stage-left", `${column()}px`)
+      question.style.setProperty("--vxs-stage-left", `${left}px`)
       return sizes.observe(question)
     }
     root.style.removeProperty("--vxs-cover-top")

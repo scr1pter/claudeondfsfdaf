@@ -7,6 +7,7 @@ import { VxsDialog, VxsDialogFooter } from "@vectordevai/ui/signature/recipes/di
 import { onCleanup, Show } from "solid-js"
 import type { FrameContext } from "../registry/context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
+import { HOME } from "../settings/pages/keep-focus"
 
 type Copy = { title: string; description?: string; confirm: string; cancel: string }
 
@@ -21,10 +22,13 @@ export function askZdr(ctx: Pick<FrameContext, "overlays">, copy: Copy, from?: E
  */
 export function rememberFocus(from: Element | null = document.activeElement) {
   const row = from?.closest('[data-vxs-settings="card-row"]')
+  const section = row?.closest('[data-vxs-settings="section"]')
   return (fallback?: Element | null) => {
     // A mouse press on a switch that goes busy leaves the focus on the page around it, which is the fallback.
     const holder = document.activeElement
-    if (holder && holder !== document.body && holder !== fallback) return
+    // The page may have been quicker: a button that is gone leaves the focus on the heading of its section meanwhile.
+    const rests = holder?.matches(HOME) && section?.contains(holder)
+    if (holder && holder !== document.body && holder !== fallback && !rests) return
     const target = [from === document.body ? undefined : from, row?.querySelector("button"), fallback].find(
       (element) => element instanceof HTMLElement && element.isConnected && !element.matches(":disabled"),
     )

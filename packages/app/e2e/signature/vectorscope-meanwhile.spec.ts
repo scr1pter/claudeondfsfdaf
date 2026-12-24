@@ -266,6 +266,8 @@ test.describe("a pull request that is over", () => {
     await expect(merge(page).getByRole("button", { name: "Merge…" })).toBeFocused()
 
     await merge(page).getByRole("button", { name: "Merge…" }).click()
+    // A second press counts only after a moment.
+    await page.waitForTimeout(450)
     await merge(page).getByRole("button", { name: "Confirm squash merge" }).click()
     // GitHub still calls it open for a moment.
     await expect(merge(page).getByText("Merged into main as one squashed commit")).toBeVisible()
@@ -282,6 +284,7 @@ test.describe("a pull request that is over", () => {
     await openReview(page)
     await answer(page, "pullRequests.merge", { error: "The head moved" })
     await merge(page).getByRole("button", { name: "Merge…" }).click()
+    await page.waitForTimeout(450)
     await merge(page).getByRole("button", { name: "Confirm squash merge" }).press("Enter")
     await expect(screen(page).getByRole("alert")).toContainText("The head moved")
     await expect(merge(page).getByRole("button", { name: "Merge…" })).toBeFocused()
