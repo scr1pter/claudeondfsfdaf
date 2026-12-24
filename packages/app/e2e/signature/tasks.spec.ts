@@ -234,9 +234,12 @@ test("flag on: a plain question is answered on the card", async ({ page }) => {
 
 test("flag on: Ask the agent on a finding stays in this conversation while a question waits", async ({ page }) => {
   await open(page, { finding: true })
+  const asked: { path: string; body: string }[] = []
   const made: string[] = []
   page.on("request", (request) => {
-    if (request.method() === "POST" && /\/session$/.test(new URL(request.url()).pathname)) made.push(request.url())
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/session$/.test(path)) made.push(request.url())
+    if (path.endsWith("/prompt_async")) asked.push({ path, body: request.postData() ?? "" })
   })
   await expect(page.locator('[data-component="session-prompt-dock"]')).toContainText("Should the list include")
   await page
@@ -253,6 +256,13 @@ test("flag on: Ask the agent on a finding stays in this conversation while a que
   await expect(box).toHaveText("")
   await expect(page.locator("#main-content, main").first()).toContainText("Vectorscope found a problem")
   await expect(page).toHaveURL(/ses_warn/)
+  expect(asked).toEqual([])
+  // Its button sends it to this conversation, while the question is still there.
+  await page.getByRole("button", { name: "Steer" }).click()
+  await expect.poll(() => asked.map((item) => item.path)).toEqual(["/session/ses_warn/prompt_async"])
+  expect(asked[0]!.body).toContain("Vectorscope found a problem")
+  await expect(page.getByRole("button", { name: "Steer" })).toHaveCount(0)
+  await expect(dock).toContainText("Should the list include")
   expect(made).toEqual([])
 })
 
@@ -526,6 +536,29 @@ test("flag on: Details shows what a subagent did, in a phase and on an interrupt
   await pane.getByRole("button", { name: "Details", exact: true }).last().click()
   await expect(pane.getByText(step)).toHaveCount(2)
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})
+
+test("flag on: a phase and a helper on its own say how many tokens each helper on an own key used", async ({
+  page,
+}) => {
+  const pane = await open(page, { tokens: { ses_scope_88: 24_300, ses_scope_97: 910, ses_sub: 1_250_000 } })
+  const used = (name: string) =>
+    pane
+      .getByRole("row")
+      .filter({ has: page.getByRole("button", { name }) })
+      .getByRole("cell")
+      .nth(2)
+  await expect(pane.getByRole("table")).toHaveCount(0)
+  await pane.getByRole("button", { name: /^Double-check 1\/2/ }).click()
+  const phase = pane.getByRole("table", { name: "Agents in Double-check" })
+  await expect(phase.getByRole("columnheader").nth(2)).toHaveText("Tokens")
+  await expect(used("Open Verify review.render.ts:88")).toHaveText("24.3k")
+  await expect(used("Open Verify review.render.ts:97")).toHaveText("910")
+  await pane.getByRole("button", { name: "Show details of List every place that renders evidence" }).click()
+  await expect(used("Open List every place that renders evidence")).toHaveText("1.25M")
+  // Codium is counted in percent only, so a helper on it shows no tokens.
+  await pane.getByRole("button", { name: "Show details of Swarm worker 3" }).click()
+  await expect(used("Open Swarm worker 3")).toHaveText("Codium")
 })
 
 test("flag on: the Morning line opens its jobs", async ({ page }) => {

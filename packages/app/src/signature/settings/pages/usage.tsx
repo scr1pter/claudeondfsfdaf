@@ -436,9 +436,12 @@ function Activity(props: { summary: DisplayUsageSummary }) {
     const top = props.summary.favoriteModels[0]
     return top ? modelLabel(top.modelID) : undefined
   }
+  // Made once: the map asks for the names of a whole year, and a formatter for each took 46 ms of the click.
+  const dates = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
+  const weekdays = new Intl.DateTimeFormat(undefined, { weekday: "short" })
   const tip = (day: ActivityDay) => {
-    const date = day.time.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-    const name = `${day.time.toLocaleDateString(undefined, { weekday: "short" })}, ${date}`
+    const date = dates.format(day.time)
+    const name = `${weekdays.format(day.time)}, ${date}`
     if (day.future) return name
     const chats =
       day.chats === 1
@@ -548,13 +551,7 @@ function Activity(props: { summary: DisplayUsageSummary }) {
               </div>
               <div data-part="weekdays" aria-hidden="true">
                 <For each={weeks()[0]!.days}>
-                  {(day, index) => (
-                    <span>
-                      {index() < 5 && index() % 2 === 0
-                        ? day.time.toLocaleDateString(undefined, { weekday: "short" })
-                        : ""}
-                    </span>
-                  )}
+                  {(day, index) => <span>{index() < 5 && index() % 2 === 0 ? weekdays.format(day.time) : ""}</span>}
                 </For>
               </div>
               <div data-part="weeks">

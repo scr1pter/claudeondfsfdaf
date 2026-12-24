@@ -39,6 +39,7 @@ import {
   testInstanceStoreLayer,
   tmpdirScoped,
 } from "../fixture/fixture"
+import { trust } from "../../../core/test/fixture/git-programs"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(
@@ -390,6 +391,7 @@ describe("FileUndo against git", () => {
       Effect.gen(function* () {
         const root = yield* project
         root.write(".gitattributes", "*.up filter=up\n")
+        yield* Effect.promise(() => trust(root.at(".")))
         yield* root.git("config", "filter.up.clean", "tr a-z A-Z")
         yield* root.git("config", "filter.up.smudge", "tr A-Z a-z")
         for (const name of ["linked.txt", "locked.txt", "target.txt", "case.up"]) root.write(name, "one\n")
@@ -498,6 +500,7 @@ describe("FileUndo against git", () => {
       Effect.gen(function* () {
         const root = yield* project
         root.write(".gitattributes", "*.up diff=up\n")
+        yield* Effect.promise(() => trust(root.at(".")))
         yield* root.git("config", "diff.up.textconv", "sed s/^/shown:/")
         yield* root.git("config", "diff.suppressBlankEmpty", "true")
         root.write("words.up", "one\ntwo\n")

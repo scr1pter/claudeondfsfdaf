@@ -2,6 +2,7 @@
 // with its title and its message box, and its messages come in when they arrive. No other page waits for them.
 // Run: bunx playwright test e2e/signature/slow-chat.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { installScenario, minutes, projects, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
 import { planMessages } from "../tools/signature-scenarios/plan"
 import scenario from "../tools/signature-scenarios/sidebar"
@@ -78,7 +79,12 @@ const waitingPlan = (sessionID: string): unknown[] =>
  * Opens the Warn session. The messages of `held` wait for `answer`; while `fails` is on they are refused instead.
  * `sent` has the messages sent there and `others` the commands; `tell` is an event of the engine.
  */
-async function open(page: Page, held: string, items: unknown[] = questions(held)) {
+async function open(
+  page: Page,
+  held: string,
+  items: unknown[] = questions(held),
+  storage: Record<string, string> = {},
+) {
   const setup = scenario()
   const news: { payload: { type: string; properties: unknown } }[] = []
   const events = setup.mock.events
@@ -107,7 +113,7 @@ async function open(page: Page, held: string, items: unknown[] = questions(held)
     if (route.request().method() === "POST") others.push(route.request().postDataJSON())
     await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" }, body: "" })
   })
-  await seedSignature(page, { on: true, storage: setup.storage })
+  await seedSignature(page, { on: true, storage: { ...setup.storage, ...storage } })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-header]").getByText(WARN_TITLE)).toBeVisible()
@@ -256,6 +262,36 @@ test("a chat that could not be read comes by itself once the connection is back"
   await expect(page.getByText(FAILED)).toHaveCount(0)
 })
 
+test("the error page of a chat goes by itself once the server is back and gives the chat", async ({ page }) => {
+  const target = TARGETS[0]!
+  const { read } = await open(page, target.id)
+  const engine = { ill: true, refused: 0 }
+  await page.route(new RegExp(`/session/${target.id}/message(?:\\?|$)`), (route) =>
+    engine.ill
+      ? route.fulfill({
+          status: 401,
+          headers: { "access-control-allow-origin": "*" },
+          json: { _tag: "UnauthorizedError", message: "The password is wrong." },
+        })
+      : route.fallback(),
+  )
+  await page.route(/\/global\/health(?:\?|$)/, (route) => {
+    if (!engine.ill) return route.fallback()
+    engine.refused++
+    return route.abort("connectionrefused")
+  })
+  read.answer.resolve()
+  await row(page, target.id).click()
+  const wrong = page.getByRole("textbox", { name: "Error Details" })
+  await expect(wrong).toHaveValue(/The password is wrong\./)
+  await expect.poll(() => engine.refused, { timeout: 25_000 }).toBeGreaterThan(2)
+  await page.waitForTimeout(300)
+  await expect(wrong).toBeVisible()
+  engine.ill = false
+  await expect(question(page, LAST)).toBeVisible({ timeout: 20_000 })
+  await expect(wrong).toHaveCount(0)
+})
+
 for (const [what, status, json, words] of [
   [
     "its engine's words",
@@ -361,6 +397,41 @@ test.describe("a message sent before the chat arrived", () => {
     expect(sent).toHaveLength(1)
   })
 
+  test("no chip names a model, an effort or a speed before the chat has brought its own", async ({ page }) => {
+    const { read } = await open(page, target.id, asking(target.id))
+    const chips = page.locator(
+      '[data-component="vxs-chip-row"] [data-chip]:is([data-chip="model"], [data-chip="effort"], [data-chip="speed"])',
+    )
+    await expect(chips.first()).toBeVisible()
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await expect(page.getByRole("button", { name: "Mode: Manual", exact: true })).toBeVisible()
+    await expect(chips).toHaveCount(0)
+    read.answer.resolve()
+    await expect(page.locator('[data-chip="model"]')).toContainText("Kimi")
+    await expect(page.locator('[data-chip="speed"]')).toBeVisible()
+  })
+
+  test("does not start Deep research, which nothing named when it was sent, before it is sent again", async ({
+    page,
+  }) => {
+    const researched = asking(target.id).map((message) => ({
+      ...message,
+      info: { ...message.info, agent: "research" },
+    }))
+    const { read, sent } = await send(page, "ok", researched)
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await expect(page.getByText("This conversation runs Deep research. Send it again to start one.")).toBeVisible()
+    await expect(page.locator('[data-chip="speed"]')).toContainText("Deep research")
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("ok")
+    await expect(box(page)).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.map((message) => message.agent)).toEqual(["research"])
+  })
+
   test("stays in the box when the chat cannot be read, and Try again keeps the keyboard", async ({ page }) => {
     const { read, sent } = await send(page, "Sent early", asking(target.id)).then((opened) => {
       opened.read.fails = true
@@ -401,6 +472,60 @@ test.describe("a message sent before the chat arrived", () => {
     await page.waitForTimeout(500)
     expect(sent).toEqual([])
     await expect(box(page)).toHaveText("Sent early or late")
+  })
+
+  test("is not sent when its comment is taken away meanwhile, and the running work goes on", async ({ page }) => {
+    const root = base64Encode(projects[0]!.directory)
+    const kept = `vector.workspace.${root.slice(0, 12)}.${checksum(root)}.dat:session:${target.id}:prompt`
+    const { setup, read, sent } = await open(page, target.id, asking(target.id), {
+      [kept]: JSON.stringify({
+        prompt: [{ type: "text", content: "", start: 0, end: 0 }],
+        context: { items: [{ type: "file", path: "src/limits.ts", comment: "Why 260?", commentID: "one" }] },
+      }),
+    })
+    const statuses = setup.mock.sessionStatus as Record<string, unknown>
+    statuses[target.id] = { type: "busy" }
+    await page.reload()
+    const stopped: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/(?:abort|stop)$/.test(new URL(request.url()).pathname))
+        stopped.push(request.url())
+    })
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await expect(page.getByText("Why 260?")).toBeVisible()
+    await box(page).click()
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await page.getByRole("button", { name: "Remove file from context" }).click()
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    expect(stopped).toEqual([])
+  })
+
+  test("is not sent once the agent was stopped meanwhile, and says so", async ({ page }) => {
+    const { read, sent, tell } = await open(page, target.id, asking(target.id))
+    const stopped = page.waitForRequest((request) => new URL(request.url()).pathname === `/session/${target.id}/abort`)
+    tell("session.status", { sessionID: target.id, status: { type: "busy" } })
+    await row(page, target.id).click()
+    await expect(loading(page)).toBeVisible()
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
+    await box(page).click()
+    await page.keyboard.type("Sent early")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Escape")
+    await stopped
+    await expect(page.getByText("Your message was not sent", { exact: true })).toBeVisible()
+    read.answer.resolve()
+    await expect(page.getByText(ASKED)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
+    await expect(box(page)).toHaveText("Sent early")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => sent.length).toBe(1)
   })
 
   for (const change of [
@@ -505,7 +630,7 @@ test.describe("a message sent before the chat arrived", () => {
     await expect(page.getByText("It is still in its message box.", { exact: false })).toBeVisible()
     await expect(box(page)).toHaveText("")
     read.answer.resolve()
-    await back(page).click()
+    await page.getByRole("button", { name: "Open session", exact: true }).click()
     await expect(page.getByText(ASKED)).toBeVisible()
     await expect(box(page)).toHaveText("Sent early")
     await page.waitForTimeout(500)

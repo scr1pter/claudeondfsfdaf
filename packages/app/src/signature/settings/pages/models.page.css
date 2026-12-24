@@ -874,10 +874,6 @@ html[data-shell="signature"] [data-vxs-models-menu] [data-part="list"] button:fo
   outline: none;
 }
 
-html[data-shell="signature"] [data-vxs-models-menu] [data-part="list"] button[aria-disabled="true"] {
-  color: var(--vxs-text-disabled);
-}
-
 html[data-shell="signature"]
   [data-vxs-models-menu]
   [data-part="list"]

@@ -111,9 +111,14 @@ for (const runtime of runtimes) {
       `/parallel-workspaces/${workspaceId}?${new URLSearchParams({ project: directory, parentSession: parentSessionId })}`,
     )
     // The conversation says whose agent this is: the user's own, running in Vector, not a Vector agent.
-    await expect(page.locator("[data-agent-ownership]")).toHaveText(
-      `This is your own ${runtime.label} running in Vector, not a Vector agent. Vector is not affiliated with ${runtime.vendor}.`,
-    )
+    // In the new design it is the tip of the tag beside the name.
+    const whose = `This is your own ${runtime.label} running in Vector, not a Vector agent. Vector is not affiliated with ${runtime.vendor}.`
+    const old = page.locator("[data-agent-ownership]")
+    const tag = page.getByTitle(whose, { exact: true })
+    await expect(old.or(tag).first()).toBeVisible()
+    const on = await signature(page)
+    if (on) await expect(tag.first()).toHaveText("Installed agent")
+    if (!on) await expect(old).toHaveText(whose)
     const shots = process.env.HOST_LOCALLY_SHOTS
     if (shots) {
       // Let the conversation's entrance settle, so the picture shows it as a person reads it.
@@ -122,26 +127,30 @@ for (const runtime of runtimes) {
         .locator("[data-vector-external-agent-workspace]")
         .screenshot({ path: `${shots}/chat-${runtime.id}.png` })
     }
-    const composer = page.locator("[data-agent-chat-composer]")
+    const composer = on
+      ? page.getByRole("region", { name: "Conversation", exact: true })
+      : page.locator("[data-agent-chat-composer]")
     const chip = composer.getByRole("button", { name: `${runtime.label} model: Agent default`, exact: true })
     await expect(chip).toBeVisible()
 
     await chip.click()
-    const picker = modelPicker(page)
+    // Vector's picker over the runtime's own models in the old design, the agent's own menu of them in the new one. The
+    // default is the current model, and there is no provider to connect.
+    const picker = on ? page.getByRole("menu", { name: "This agent’s models" }) : modelPicker(page)
     await expect(picker).toBeVisible()
-    // Vector's picker, over the runtime's own models: the default is the current model, the runtime is the section,
-    // and there is no provider to connect.
-    if (await signature(page)) {
-      await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Current", runtime.label])
-      await expect(modelRow(page, `Agent default, ${runtime.label}, current model`)).toBeVisible()
-    } else {
+    const row = (name: string) => picker.getByRole("menuitemradio", { name, exact: true })
+    if (on) {
+      await expect(row("Agent default")).toBeChecked()
+      await expect(picker.getByRole("menuitemradio", { checked: true })).toHaveCount(1)
+    }
+    if (!on) {
       await expect(page.locator(".vector-model-popover")).toBeVisible()
       await expect(picker.locator('[data-model-section="recent"]')).toContainText("Current model")
       await expect(picker.locator('[data-model-section="provider"]')).toContainText(runtime.label)
     }
     await expect(picker.getByText(/^Connect (a )?provider/)).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath(`${runtime.id}-model-picker.png`) })
-    await modelRow(page, `${runtime.pick}, ${runtime.label}`).click()
+    await (on ? row(runtime.pick) : modelRow(page, `${runtime.pick}, ${runtime.label}`)).click()
 
     await expect(
       composer.getByRole("button", { name: `${runtime.label} model: ${runtime.pick}`, exact: true }),
@@ -152,10 +161,10 @@ for (const runtime of runtimes) {
     })
     expect(calls).toEqual([{ id: workspaceId, model: runtime.value }])
 
-    // The pick is remembered for this runtime and leads the picker next time.
+    // The pick is remembered for this runtime: next time it leads the picker, or is the menu's chosen one.
     await composer.getByRole("button", { name: `${runtime.label} model: ${runtime.pick}`, exact: true }).click()
-    if (await signature(page)) {
-      await expect(picker.locator('[data-option-key^="current:"]')).toContainText(runtime.pick)
+    if (on) {
+      await expect(row(runtime.pick)).toBeChecked()
       return
     }
     await expect(picker.locator('[data-model-section="recent"]')).toContainText("Recently used")

@@ -1306,15 +1306,17 @@ export function UserMessageDisplay(props: {
   const revert = () => {
     const act = props.actions?.revert
     if (!act || busy()) return
-    setState("busy", true)
-    void Promise.resolve()
-      .then(() =>
+    // Before the button turns off: off, it loses the keyboard at once, and a question that is cancelled gives it back to
+    // what had it when it was asked.
+    void new Promise((resolve) =>
+      resolve(
         act({
           sessionID: props.message.sessionID,
           messageID: props.message.id,
         }),
-      )
-      .finally(() => setState("busy", false))
+      ),
+    ).finally(() => setState("busy", false))
+    setState("busy", true)
   }
 
   return (

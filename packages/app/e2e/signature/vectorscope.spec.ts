@@ -304,9 +304,12 @@ test("signed out: the changes can still be reviewed, and signing in brings the p
   await signIn.getByRole("button", { name: "Not now" }).press("Enter")
   await expect(signIn).toHaveCount(0)
   await expect(pane).toBeFocused()
-  await list(page).getByRole("button", { name: "Connect GitHub" }).click()
+  const connect = list(page).getByRole("button", { name: "Connect GitHub" })
+  await connect.press("Enter")
   await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
-  await signIn.getByRole("button", { name: "Not now" }).click()
+  await signIn.getByRole("button", { name: "Not now" }).press("Enter")
+  // Opened from the list, whose button is still there: it has the keyboard again.
+  await expect(connect).toBeFocused()
   await page.reload()
   await signIn.getByRole("button", { name: "Connect GitHub" }).press("Enter", { timeout: 30_000 })
   await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
@@ -320,6 +323,21 @@ test("signed out: the changes can still be reviewed, and signing in brings the p
 
   await page.getByRole("button", { name: "Sign out of GitHub" }).press("Enter")
   await expect(signIn).toBeVisible()
+  await expect(pane).toBeFocused()
+})
+
+test("Automatic reviews: a sign-in that opens and closes with its own button keeps the keyboard on the page", async ({
+  page,
+}) => {
+  await open(page, { review: true })
+  await list(page)
+    .getByRole("button", { name: /Automatic reviews/ })
+    .click()
+  const pane = page.locator('[data-vxs-part="vs-pane"]')
+  await pane.getByRole("button", { name: "Update GitHub permissions" }).press("Enter")
+  await expect(pane).toBeFocused()
+  await pane.getByRole("button", { name: "Close", exact: true }).press("Enter")
+  await expect(pane.getByRole("button", { name: "Update GitHub permissions" })).toBeVisible()
   await expect(pane).toBeFocused()
 })
 

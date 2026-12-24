@@ -74,4 +74,9 @@ test("the box takes no Enter until the presses stop, and any other key ends that
   giveToBox(box())
   expect(taken("a")).toBe(true)
   expect(taken("Enter")).toBe(true)
+
+  // Words that came without a key, as dictation writes them, are there to be sent.
+  giveToBox(box())
+  box().dispatchEvent(new InputEvent("input", { bubbles: true }))
+  expect(taken("Enter")).toBe(true)
 })

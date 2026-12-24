@@ -3,9 +3,6 @@
 
 import { expect, type Locator, type Page } from "@playwright/test"
 
-/** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
-const TODAYS = ["Memory"]
-
 /** Whether the page is in the new design. Ask once it shows something: the design is set while the app starts. */
 export async function signature(page: Page) {
   return (await page.locator('html[data-shell="signature"]').count()) > 0
@@ -38,8 +35,8 @@ export async function settingsAt(page: Page, tab?: string): Promise<Locator> {
     .filter({ has: page.getByText(tab, { exact: true }) })
   await row.click()
   const own = row.and(page.locator('[aria-current="page"]'))
-  await expect(TODAYS.includes(tab) ? dialog.or(own) : own).toBeVisible()
-  return (await dialog.isVisible()) ? dialog : place
+  await expect(own).toBeVisible()
+  return place
 }
 
 /** What opens the Settings pages, or the page named `tab`: the old design's tabs, the new design's rows. */
@@ -88,6 +85,13 @@ export async function openSidebarEntry(page: Page, entry: Locator) {
   await expect(entry.or(more).first()).toBeVisible()
   if (!(await entry.isVisible())) await more.click()
   await entry.click()
+}
+
+/** The open Vectorscope: a sheet in the old design, a page in the new one. */
+export function vectorscope(page: Page) {
+  const name = { name: "Vectorscope", exact: true }
+  // The page's right-hand part can bear the page's name too.
+  return page.getByRole("dialog", name).or(page.getByRole("region", name)).first()
 }
 
 /** The open list of models: a dialog in the old design, a popover over its chip in the new one. */

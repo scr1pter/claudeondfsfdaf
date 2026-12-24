@@ -57,7 +57,8 @@ html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-vxs="dialog
   gap: 12px;
 }
 html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-vxs="dialog-body"],
-html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-vxs="dialog-body"] {
+html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-vxs="dialog-body"],
+html[data-shell="signature"] [data-vxs-session-dialog="workspace"] [data-vxs="dialog-body"] {
   padding-top: 16px;
 }
 html[data-shell="signature"] [data-vxs-session-dialog] [data-vxs="dialog-body"] > * {
@@ -734,10 +735,16 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="push-log"] {
 
 /* Delete. */
 html[data-shell="signature"] [data-vxs-session-dialog="undo-files"] [data-part="title"],
-html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-part="title"] {
+html[data-shell="signature"] [data-vxs-session-dialog="delete"] [data-part="title"],
+html[data-shell="signature"] [data-vxs-session-dialog="workspace"] [data-part="title"] {
   margin: 0;
   font: 600 15px/20px var(--vxs-font-ui);
   color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="workspace-note"] {
+  margin-top: 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-vxs-session-dialog] [data-part="delete-text"] {
   margin: 4px 0 0;
