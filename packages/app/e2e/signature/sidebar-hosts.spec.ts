@@ -13,6 +13,7 @@ const directory = "/srv/packaging"
 const WORKTREE = "/srv/worktrees/quiet-river"
 const MINUTE = 60_000
 const DAY = 1440 * MINUTE
+const TREE = "vector.global.dat:shell.tree"
 
 const session = (id: string, title: string, ago = 9 * MINUTE, folder = directory) => ({
   id,
@@ -576,6 +577,21 @@ test("Mark all read in a server's View menu reads that server's sessions and no 
   await expect(page.locator('[role="menu"]')).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Sign the nightly build, Done", exact: true })).toBeVisible()
   await expect(here).toHaveCount(1)
+})
+
+test("Mark all read on one server keeps what was marked as unread on another", async ({ page, box }) => {
+  await open(page, [box], { [TREE]: JSON.stringify({ unread: ["ses_installer", "ses_box"] }) })
+  const here = page.getByRole("button", { name: /^Shorten Windows installer progress copy.*unread$/ })
+  await expect(here).toHaveCount(1)
+  const head = page.locator('[data-vxs-part="tree-host-head"]').first()
+  await head.hover()
+  await head.locator('[data-component="vxs-tree-view"]').click()
+  await page.getByRole("menuitem", { name: "Mark all read" }).click()
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(here).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").unread, TREE))
+    .toEqual(["ses_box"])
 })
 
 test("a host picked by keyboard leaves the focus on the Hosts button that is then drawn", async ({
