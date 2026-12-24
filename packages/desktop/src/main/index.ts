@@ -7,7 +7,7 @@ import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Event } from "electron"
-import { app, dialog, powerSaveBlocker, session, webContents } from "electron"
+import { app, dialog, powerMonitor, powerSaveBlocker, session, webContents } from "electron"
 
 import { Deferred, Effect, Fiber } from "effect"
 import contextMenu from "electron-context-menu"
@@ -77,7 +77,7 @@ import { setupSecureRuntimeSecrets } from "./secure-runtime"
 import { loggedAddress } from "./security-redaction"
 import { forgetRetiredCloudProviders, handleCloudOAuthDeepLinks } from "./cloud-connections"
 import { registerManagedVectorAccount, vectorAccount } from "./vector-account-runtime"
-import { backgroundModeStatus, requestQuit } from "./background-mode"
+import { backgroundModeStatus, clearQuitRequest, createWorkWatch, requestQuit, workInProgress } from "./background-mode"
 import {
   onScheduledAgentRunFinished,
   onScheduledAgentsChanged,
@@ -85,12 +85,19 @@ import {
   scheduledAgentWorkState,
   setAllScheduledAgentsPaused,
 } from "./scheduled-agents"
-import { createTray, destroyTray, notifyScheduledRunFinished, updateTray } from "./tray"
+import { createTray, destroyTray, notifyScheduledRunFinished, notifyStillWorking, updateTray } from "./tray"
 import { startComputer, type ComputerRuntime } from "./computer-startup"
 import { electronComputerDeps } from "./computer-electron"
 import { setComputerService } from "./computer-ipc"
 import { createComputerLifecycle } from "./computer-lifecycle"
-import { engineEventSource, setDesktopWorkBlocker, startKeepAwake } from "./keep-awake"
+import {
+  desktopRunCount,
+  engineEventSource,
+  onDesktopRunsChanged,
+  setDesktopWorkBlocker,
+  startKeepAwake,
+} from "./keep-awake"
+import { followEngines } from "./session-work"
 import { remoteLink, startRemote, stopRemote, waitingForEverywhereJobs } from "./remote-runtime"
 import { startVault, stopVault } from "./vault-runtime"
 import { getStore } from "./store"
@@ -340,7 +347,41 @@ const main = Effect.gen(function* () {
   let quitting = false
   let quitFinished = false
   let quitPending = false
+  // Everything background mode weighs, read when it is needed.
+  const workState = () => {
+    const engines = [keepAwake?.sessions() ?? { working: 0, waiting: 0 }, ...wslWork.sessions()]
+    return {
+      ...scheduledAgentWorkState(),
+      agents: engines.reduce((sum, engine) => sum + engine.working, desktopRunCount()),
+      agentsWaiting: engines.reduce((sum, engine) => sum + engine.waiting, 0),
+      everywhereWaiting: waitingForEverywhereJobs(),
+    }
+  }
+  let askingToQuit = false
   app.on("before-quit", (event) => {
+    // An update, a restart or the computer shutting down has already said that it is leaving.
+    const work = isAppQuitting() ? undefined : workInProgress(workState())
+    if (work) {
+      event.preventDefault()
+      if (askingToQuit) return
+      askingToQuit = true
+      void askToQuit(work)
+        .then((quit) => {
+          if (quit) {
+            setAppQuitting()
+            app.quit()
+            return
+          }
+          clearQuitRequest()
+          void updateTray()
+          // Without a tray there is no other way back.
+          if (!trayReady && getMainWindows().length === 0) restoreMainWindows()
+        })
+        .finally(() => {
+          askingToQuit = false
+        })
+      return
+    }
     quitting = true
     // Quitting through the app menu, Cmd+Q, or the updater is just as explicit
     // as the tray's own item, and window-all-closed still fires on the way out.
@@ -367,13 +408,32 @@ const main = Effect.gen(function* () {
 
   // With no window open, background mode decides whether Vector stays running.
   const settleWithoutWindows = () =>
-    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
-      (status) => {
-        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
-        void updateTray()
-        if (!status.keepAlive) app.quit()
-      },
+    void backgroundModeStatus(workState()).then((status) => {
+      logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
+      void updateTray()
+      if (!status.keepAlive) app.quit()
+    })
+  // Work ended or began: the tray says so, and with no window open background mode decides again.
+  const watchWork = createWorkWatch({
+    windows: () => (trayReady ? getMainWindows().length : 1),
+    settle: settleWithoutWindows,
+  })
+  const workChanged = () => {
+    void updateTray()
+    watchWork()
+  }
+  const wslWork = followEngines({ changed: workChanged })
+  wslServers.subscribe((event) => {
+    if (event.type !== "state") return
+    wslWork.follow(
+      event.state.servers.flatMap((item) =>
+        item.runtime.kind === "ready" && item.runtime.username !== null && item.runtime.password !== null
+          ? [{ url: item.runtime.url, username: item.runtime.username, password: item.runtime.password }]
+          : [],
+      ),
     )
+  })
+  onDesktopRunsChanged(workChanged)
 
   app.on("window-all-closed", () => {
     logger.warn("all windows closed; waiting for explicit activation")
@@ -384,6 +444,8 @@ const main = Effect.gen(function* () {
       if (process.platform !== "darwin") app.quit()
       return
     }
+    const work = workInProgress(workState())
+    if (work && !isAppQuitting() && process.platform !== "darwin") notifyStillWorking(work)
     settleWithoutWindows()
   })
 
@@ -421,6 +483,8 @@ const main = Effect.gen(function* () {
   const serverReady = Deferred.makeUnsafe<ServerReadyData, unknown>()
 
   yield* Effect.promise(() => app.whenReady())
+  // Never hold up a computer that is shutting down with the question before quitting.
+  powerMonitor.on("shutdown", () => setAppQuitting())
   void clearOldAppCache(session.defaultSession, getStore(), (message, error) => logger.error(message, error))
   // Before any window or partition loads anything: one Vector Local dispatcher on every Chromium session.
   const chromium = installChromiumLocal({
@@ -680,6 +744,7 @@ const main = Effect.gen(function* () {
       blocker,
       // While a paired phone watches, busy sessions keep the computer awake, those waiting on a person included.
       watching: () => remoteLink()?.watching() ?? false,
+      changed: workChanged,
       log: (message, meta) => logger.log(message, meta),
     })
     setDesktopWorkBlocker(blocker)
@@ -754,7 +819,7 @@ const main = Effect.gen(function* () {
   // background-mode keep-alive would leave a process the user can see no window
   // for and has no menu to quit. trayReady gates the keep-alive below on that.
   trayReady = createTray({
-    readState: () => ({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }),
+    readState: workState,
     openVector: () => {
       const win = getMainWindow()
       if (!win) {
@@ -838,6 +903,20 @@ async function askToTrustCertificates(waiting: readonly WaitingAuthority[]) {
     cancelId: 1,
   })
   return answer.response === 0
+}
+
+/** Quitting ends the engine and with it every agent at work, so the person decides. */
+async function askToQuit(work: string) {
+  const answer = await dialog.showMessageBox({
+    type: "question",
+    title: "Vector",
+    message: "Quit while agents are working?",
+    detail: `${work}. Quitting stops that work. What is written so far is kept.`,
+    buttons: ["Keep working", "Quit and stop the work"],
+    defaultId: 0,
+    cancelId: 0,
+  })
+  return answer.response === 1
 }
 
 // The certificate authorities company policy or the user's config names changed while Vector runs: its engine trusts

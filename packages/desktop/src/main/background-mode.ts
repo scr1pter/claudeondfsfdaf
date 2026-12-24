@@ -10,6 +10,9 @@ const PREFERENCES: BackgroundModePreference[] = ["auto", "always", "never"]
 export type BackgroundWorkState = {
   armedTasks: number
   inFlightRuns: number
+  // Sessions at work, a scheduled run's own included, and how many of them wait for the user's answer.
+  agents?: number
+  agentsWaiting?: number
   everywhereWaiting?: boolean
   // Epoch milliseconds of the soonest armed task; absent when nothing is armed.
   nextRunAt?: number
@@ -30,8 +33,8 @@ export function decideBackgroundMode(input: BackgroundModeInput) {
   // "Never" governs whether Vector idles in the background, not whether it may
   // abandon an agent that is mid-run — killing a run in flight destroys work
   // the user cannot recover. Quit Vector completely remains the way out.
-  if (input.inFlightRuns > 0)
-    return { keepAlive: true, reason: `${plural(input.inFlightRuns, "background run")} in progress` }
+  const work = workInProgress(input)
+  if (work) return { keepAlive: true, reason: work }
   if (input.preference === "never") return { keepAlive: false, reason: "Background mode is off" }
   if (input.armedTasks > 0) {
     return {
@@ -45,6 +48,33 @@ export function decideBackgroundMode(input: BackgroundModeInput) {
   // so background mode must not turn that into a quit.
   if (input.platform === "darwin") return { keepAlive: true, reason: "Idle" }
   return { keepAlive: false, reason: "Nothing scheduled" }
+}
+
+/** What quitting now would stop, in one line, or undefined when nothing runs. */
+export function workInProgress(input: BackgroundWorkState) {
+  const agents = input.agents ?? 0
+  const waiting = input.agentsWaiting ?? 0
+  if (agents > input.inFlightRuns) {
+    if (waiting >= agents) return `${plural(agents, "agent")} waiting for you`
+    return `${plural(agents, "agent")} working${waiting > 0 ? `, ${waiting} waiting for you` : ""}`
+  }
+  if (input.inFlightRuns > 0) return `${plural(input.inFlightRuns, "background run")} in progress`
+}
+
+/**
+ * Decides again once the work that kept Vector open without a window is over. An agent often goes on by itself a moment
+ * after it stopped (the next queued message, the next step of a goal), so the end counts only after a pause.
+ */
+export function createWorkWatch(input: { windows: () => number; settle: () => void; pauseMs?: number }) {
+  const state: { timer?: ReturnType<typeof setTimeout> } = {}
+  return () => {
+    clearTimeout(state.timer)
+    state.timer = undefined
+    if (input.windows() > 0) return
+    state.timer = setTimeout(() => {
+      if (input.windows() === 0) input.settle()
+    }, input.pauseMs ?? 5_000)
+  }
 }
 
 // ./store reaches electron-store and app.getPath, so it stays behind a lazy

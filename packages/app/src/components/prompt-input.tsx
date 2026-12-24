@@ -1,6 +1,7 @@
 import { useFilteredList } from "@vectordevai/ui/hooks"
 import { useSpring } from "@vectordevai/ui/motion-spring"
 import {
+  batch,
   createEffect,
   on,
   Component,
@@ -25,6 +26,7 @@ import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { codeReviewOffered } from "./settings-v2/code-review-model"
 import { useComments } from "@/context/comments"
+import { useTabs } from "@/context/tabs"
 import { Button } from "@vectordevai/ui/button"
 import { DockShellForm, DockTray } from "@vectordevai/ui/dock-surface"
 import { Icon } from "@vectordevai/ui/icon"
@@ -82,6 +84,7 @@ import {
   rememberPaste,
   restorePastes,
   showZdrRefusal,
+  terminalBox,
   type FollowupDraft,
   type ForegroundHold,
   type NewSessionWorktreeMade,
@@ -1001,6 +1004,30 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
+  /** The box remembers with its words that they are a terminal command, so they never come back as a message. */
+  const changeMode = (mode: "normal" | "shell") =>
+    batch(() => {
+      prompt.capture().setShell(mode === "shell")
+      setStore("mode", mode)
+    })
+  // An empty box that is left, or opened, is a message box.
+  createEffect(() => {
+    const box = prompt.capture()
+    if (!prompt.ready()) return
+    const tidy = () => {
+      if (!box.dirty()) box.setShell(false)
+    }
+    untrack(tidy)
+    onCleanup(tidy)
+  })
+  // Follows the box, also when another window or the page changes it. Only what the person does here writes to it.
+  createEffect(() => {
+    const box = prompt.capture()
+    if (!prompt.ready()) return
+    const mode = box.terminal() ? "shell" : "normal"
+    if (untrack(() => store.mode) !== mode) setStore("mode", mode)
+  })
+
   const setMode = (mode: "normal" | "shell") => {
     if (mode === "shell" && planMode.enabled()) {
       showToast({
@@ -1009,7 +1036,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       })
       return
     }
-    setStore("mode", mode)
+    changeMode(mode)
     setStore("popover", null)
     requestAnimationFrame(() => editorRef?.focus())
   }
@@ -1553,6 +1580,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   const [search] = useSearchParams<{ draftId?: string }>()
+  const openTabs = useTabs()
   /** The cloud computer in the "Run on" menu: a draft keeps the choice until Send, a conversation opens the form. */
   const cloudPlace: CloudPlace = {
     shown: () => cloudComputer.shown() && !localMode.guest(),
@@ -1597,6 +1625,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!draft || (!left && cloudPlace.chosen() && !planRead())) return
     untrack(() => {
       setCloudWaits(undefined)
+      if (left && !openTabs.store.some((tab) => tab.type === "draft" && tab.draftID === draft)) return
       if (left)
         return void showToast({
           title: language.t("prompt.toast.promptSendFailed.title"),
@@ -2207,7 +2236,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       resetHistoryNavigation: () => {
         resetHistoryNavigation(true)
       },
-      setMode: (mode) => setStore("mode", mode),
+      setMode: (mode) => changeMode(mode),
       beforeClear: () => {
         // A word being composed (IME) keeps the editor from being drawn again, and the sent message would stay in it.
         if (!composing()) return
@@ -2231,6 +2260,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         void plan.send(draft).then((sent) => {
           if (sent || enqueue(draft)) return
           const text = replyText(draft)
+          // A terminal's box would run it as a command.
+          if (terminalBox(target)) return addToHistory(draft.prompt, "normal")
           const next = target.dirty() && text ? appendPromptText(target.current(), text) : undefined
           target.set(next?.prompt ?? draft.prompt, next?.cursor ?? promptLength(draft.prompt))
         })
@@ -2316,7 +2347,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const chips = {
     controls: () => props.controls,
     shell: () => store.mode === "shell",
-    setShell: (shell: boolean) => setStore("mode", shell ? "shell" : "normal"),
+    setShell: (shell: boolean) => changeMode(shell ? "shell" : "normal"),
     access: access.value,
     setAccess: (mode: ComposerMode) => {
       planMode.setEnabled(mode === "plan")
@@ -2452,7 +2483,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (event.key === "!" && store.mode === "normal" && !planMode.enabled()) {
       const cursorPosition = getCursorPosition(editorRef)
       if (cursorPosition === 0) {
-        setStore("mode", "shell")
+        changeMode("shell")
         setStore("popover", null)
         event.preventDefault()
         return
@@ -2468,7 +2499,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       }
 
       if (store.mode === "shell") {
-        setStore("mode", "normal")
+        changeMode("normal")
         event.preventDefault()
         event.stopPropagation()
         return
@@ -2492,7 +2523,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (store.mode === "shell") {
       const { collapsed, cursorPosition, textLength } = getCaretState()
       if (event.key === "Backspace" && collapsed && cursorPosition === 0 && textLength === 0) {
-        setStore("mode", "normal")
+        changeMode("normal")
         event.preventDefault()
         return
       }
@@ -3629,7 +3660,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       variant="ghost"
                       class="text-text-base"
                       onClick={() => {
-                        setStore("mode", "normal")
+                        changeMode("normal")
                       }}
                     >
                       {language.t("common.cancel")}
