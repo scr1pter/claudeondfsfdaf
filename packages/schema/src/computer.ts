@@ -29,6 +29,11 @@ export const BATCH_FAILURE = "Not executed: an earlier computer action in this t
 export const LIMITS = Object.freeze({
   /** Allow is inert this long after an ask appears. */
   askArmMs: 700,
+  /**
+   * Resume is inert this long after it takes the place of Take over. A hand that moves towards Take over pauses the run
+   * on its way, and the click that follows must not give the computer back.
+   */
+  resumeArmMs: 1500,
   /** The agent's words in an ask. */
   agentTextChars: 200,
   /** Verified accessibility labels in asks and banners. */

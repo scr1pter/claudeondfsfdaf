@@ -45,7 +45,7 @@ export function eventInView(
 }
 
 /**
- * Whether the person ended the last run, with Stop anywhere or at a question of Vector Hands, so that nothing calls it
+ * Whether the person ended the last run, with Stop anywhere or at a question of the computer tool, so that nothing calls it
  * finished.
  */
 export function stoppedByPerson(messages: readonly Message[] | undefined, parts: Record<string, Part[] | undefined>) {
