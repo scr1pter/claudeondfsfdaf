@@ -687,6 +687,20 @@ for (const noResearch of [false, true])
     expect(sent.prompts).toEqual([])
   })
 
+test("the speed picked for a new session holds for its second message too", async ({ page }) => {
+  const sent = await open(page)
+  await page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="speed"]').click()
+  await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("Where is the release script?")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(JSON.parse(sent.prompts[0]!.body).executionMode).toBe("fast")
+  await expect(page).toHaveURL(/ses_new/)
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await expect(page.locator('[data-component="vxs-chip"][data-chip="speed"]')).toHaveText(/Fast/)
+})
+
 test("Enter sends the first message and the draft becomes the session", async ({ page }) => {
   const sent = await open(page)
   await page.keyboard.press("Enter")

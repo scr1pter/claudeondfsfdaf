@@ -2282,6 +2282,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       helpers,
       foreground,
       executionMode: () => (quickHands() ? "normal" : speed.value()),
+      onBegin: speed.begin,
       researchDepth,
       researchScope,
       llmJudge: settings.general.llmJudge,

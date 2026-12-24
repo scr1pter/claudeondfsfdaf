@@ -902,6 +902,8 @@ type PromptSubmitInput = {
   capabilities?: Accessor<EngineCapabilities>
   onSubmit?: () => void
   executionMode?: Accessor<"normal" | "quick" | "fast" | "research">
+  /** The draft has made its session, whose page is about to open. */
+  onBegin?: (sessionID: string) => void
   /** Deep research's Depth and Sources chips. */
   researchDepth?: Accessor<Depth>
   researchScope?: Accessor<Research.Scope>
@@ -1167,6 +1169,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     if (autoAccept) void permission.enableAutoAccept(session.id, directory)
     if (input.askInSession?.()) void permission.disableAutoAccept(session.id, directory)
     local.session.promote(directory, session.id, model)
+    input.onBegin?.(session.id)
     layout.handoff.setTabs(base64Encode(directory), session.id)
     if (draft) return tabs.promoteDraft(draft.id, { server: draft.server, sessionId: session.id })
     navigate(`/${base64Encode(directory)}/session/${session.id}`)
