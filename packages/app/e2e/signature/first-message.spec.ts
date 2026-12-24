@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/new-session"
+import { sessionHref } from "../utils/multiagent"
 import { seedSignature } from "./flag"
 
 const TEXT = "Warn when a finding has no evidence"
@@ -36,9 +37,9 @@ const ofPage = (url: string) => new URL(url).searchParams.has("directory")
 /**
  * A new session. With `late` its engine reloads its settings while the first message makes the session, so the page
  * reads zero data retention for the first time then: that read is answered after the session was made. With `late` or
- * `hold` the session's messages wait for the test; with `hold` the session itself does too.
+ * `hold` the session's messages wait for the test; with `hold` the session itself does too. `refuse` fails the message.
  */
-async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boolean }) {
+async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boolean; refuse?: boolean }) {
   const setup = scenario({})
   const engine = { reloaded: false, told: false }
   const read = { started: Promise.withResolvers<void>(), answer: Promise.withResolvers<void>() }
@@ -95,15 +96,18 @@ async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boo
     if (input.late || input.hold) await messages.promise
     await route.fallback().catch(() => undefined)
   })
-  await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) =>
-    route.fulfill({ status: 204, headers: cors, body: "" }),
-  )
+  const refused = Promise.withResolvers<void>()
+  await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, async (route) => {
+    if (!input.refuse) return route.fulfill({ status: 204, headers: cors, body: "" })
+    await refused.promise
+    await route.fulfill({ status: 500, headers: cors, body: "" })
+  })
   await seedSignature(page, { on: input.on, storage: setup.storage })
   await page.goto(setup.paths["new-session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(input.on ? 1 : 0)
   await expect(box(page)).toBeFocused()
-  return { read, messages, made }
+  return { read, messages, made, refused, other: setup.paths.session }
 }
 
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
@@ -131,6 +135,13 @@ async function expectSession(page: Page) {
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
   await expect(page.locator('[data-component="user-message"]')).toContainText(TEXT)
 }
+
+/** Within the window, as the browser's Back and Forward do: a load would forget the session this engine never lists. */
+const go = (page: Page, path: string) =>
+  page.evaluate((to) => {
+    history.pushState({}, "", to)
+    dispatchEvent(new PopStateEvent("popstate"))
+  }, path)
 
 for (const on of [true, false]) {
   const design = on ? "the new design" : "today's design"
@@ -164,6 +175,7 @@ for (const on of [true, false]) {
     made.resolve()
     await page.keyboard.type("after the day it was made, ", { delay: 30 })
     await expect(box(page)).toHaveText("Then name the file after the day it was made,")
+    await expect(page).toHaveURL(/\/new-session\?/)
     messages.resolve()
     await page.keyboard.type("and tell me what you did with the rest of it", { delay: 30 })
     await expectSession(page)
@@ -171,6 +183,36 @@ for (const on of [true, false]) {
       "Then name the file after the day it was made, and tell me what you did with the rest of it",
     )
     await expect(box(page)).toBeFocused()
+  })
+
+  test(`${design}: what was typed behind the first message waits in its session when the person left meanwhile`, async ({
+    page,
+  }) => {
+    const { messages, made, other } = await open(page, { on, hold: true })
+    messages.resolve()
+    await send(page)
+    await page.keyboard.type(", then name the file")
+    await go(page, other)
+    await expect(page).toHaveURL(new RegExp(`${other.slice(other.indexOf("/session/"))}$`))
+    await expect(box(page)).toHaveText("")
+    const sent = page.waitForRequest(/\/session\/ses_new\/prompt_async(?:\?|$)/)
+    made.resolve()
+    await sent
+    await go(page, sessionHref("ses_new"))
+    await expect(box(page)).toHaveText(", then name the file")
+  })
+
+  test(`${design}: a first message the engine refuses comes back in front of the next one`, async ({ page }) => {
+    const { made, messages, refused } = await open(page, { on, hold: true, refuse: true })
+    await send(page)
+    made.resolve()
+    await expect(box(page)).toHaveText("")
+    await page.keyboard.type("Then name the file")
+    messages.resolve()
+    await expect(page).toHaveURL(/\/session\/ses_new$/)
+    await expect(box(page)).toHaveText("Then name the file")
+    refused.resolve()
+    await expect.poll(() => box(page).innerText()).toBe(`${TEXT}\nThen name the file`)
   })
 }
 

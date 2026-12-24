@@ -107,6 +107,19 @@ describe("prompt submission state", () => {
     ).toBe("first prompt\nsecond")
   })
 
+  test("a first message that fails later comes back in front of what was carried", () => {
+    const { draft, session, submission } = started()
+    submission.retarget(session)
+    submission.clear()
+    draft.set(words("second"))
+    submission.carry()
+
+    expect(text(draft.current())).toBe("")
+    expect(text(submission.restore()!.prompt)).toBe("first prompt\nsecond")
+    session.set(words("second, changed"))
+    expect(submission.restore()).toBeUndefined()
+  })
+
   test("keeps what was typed behind a message on its way, when it is sent and when it comes back", () => {
     const { draft, submission } = started()
     draft.set(words("first prompt and more"))

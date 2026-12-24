@@ -7,7 +7,7 @@ import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { useNavigate, useParams, useSearchParams } from "@solidjs/router"
-import { batch, createSignal, onCleanup, type Accessor } from "solid-js"
+import { batch, createEffect, createSignal, onCleanup, type Accessor } from "solid-js"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { useServerSync, type ServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
@@ -823,6 +823,20 @@ function firstSend(key: string) {
   }
 }
 
+// How many composers show each box: a draft can be left and opened again while its first message is on its way.
+const shown = new WeakMap<object, number>()
+// The first send of each box still shown after its message went out.
+const started = new WeakMap<object, ReturnType<typeof createPromptSubmissionState>>()
+
+/** The session a box started gets what was written in the box since, and what was pasted into that. */
+function handOver(box: object, submission: ReturnType<typeof createPromptSubmissionState>) {
+  started.delete(box)
+  if (!submission.carry()) return false
+  restorePastes(submission.target(), "", drafts.get(box))
+  drafts.delete(box)
+  return true
+}
+
 /** `from` is the repository the draft was in when it was sent: it may be in another by now. */
 export type NewSessionWorktreeMade = (
   directory: string,
@@ -845,6 +859,8 @@ type PromptSubmitInput = {
   addToHistory: (prompt: Prompt, mode: "normal" | "shell") => void
   resetHistoryNavigation: () => void
   setMode: (mode: "normal" | "shell") => void
+  /** Called before a sent message leaves the editor. */
+  beforeClear?: () => void
   setPopover: (popover: "at" | "slash" | null) => void
   newSessionWorktree?: Accessor<string | undefined>
   /** The session exists, so the choice of where it starts is used up. */
@@ -911,14 +927,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   // while it reads is the same send; an Enter on an edited draft starts a newer check, and only the newest may report
   // or send.
   let gate: { prompt: Prompt; settled: boolean } | undefined
-  // The send that turned this box's draft into a session.
-  let started: ReturnType<typeof createPromptSubmissionState> | undefined
-  onCleanup(() => {
-    if (!started?.carry()) return
-    // The keyboard goes along: with no box focused, a Space typed next would scroll the page and be missing.
-    queueMicrotask(() => {
-      if (document.activeElement !== document.body) return
-      document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus()
+  // This composer can stay while the page goes from one box to another.
+  createEffect(() => {
+    const box = prompt.capture()
+    shown.set(box, (shown.get(box) ?? 0) + 1)
+    onCleanup(() => {
+      shown.set(box, shown.get(box)! - 1)
+      const submission = started.get(box)
+      if (!submission || !handOver(box, submission)) return
+      // The keyboard goes along: with no box focused, a Space typed next would scroll the page and be missing.
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return
+        document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus()
+      })
     })
   })
 
@@ -1112,7 +1133,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   /** `prepared`: the Plan pane's own message, sent in place of what the editor holds. Resolves true once it is sent. */
   const send = (event: Event, options?: { alternate?: boolean; prepared?: PlanMessage }) => {
     event.preventDefault()
-    if (sending()) return Promise.resolve(undefined)
+    // Or it went, and this page is about to be the session's.
+    if (sending() || started.has(prompt.capture())) return Promise.resolve(undefined)
     const key = firstSendKey()
     const first = key ? firstSend(key) : undefined
     return submit(options, first).finally(() => first?.release())
@@ -1379,6 +1401,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
+    // As above: the page can show another session by now, and this message is not for that one.
+    if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
     if (first && !first.take()) return
 
     if (!prepared) {
@@ -1468,7 +1492,6 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })
         else navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
-        started = submission
       }
     }
     if (!session) {
@@ -1498,6 +1521,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         duration: 5_000,
       })
     }
+    const marks = drafts.get(target)
     const pasted = takePastes(target, text)
     const plan =
       prepared?.op ?? (input.signature?.() && isPlanMode && agent === "plan" ? { op: "request" as const } : undefined)
@@ -1521,9 +1545,21 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       ...(plan ? { plan } : {}),
     }
 
+    // This box has started its session: what is in it now, or written there later, belongs to that one.
+    const follow = () => {
+      if (!first) return
+      if (shown.get(target)) started.set(target, submission)
+      else handOver(target, submission)
+    }
+
     const clearInput = () => {
+      if (!prepared) input.beforeClear?.()
       const typed = submission.clear()
-      if (prepared) return
+      if (typed) restorePastes(target, "", marks)
+      const here = prompt.capture() === target
+      follow()
+      // The page can show another session by now: its box is not this one's.
+      if (prepared || !here) return
       const editor = input.editor()
       // The box was drawn again, shorter: the person goes on behind what is left.
       if (typed && editor && document.activeElement === editor) setCursorPosition(editor, input.promptLength(typed))
@@ -1544,7 +1580,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const editor = input.editor()
         if (!editor) return
         editor.focus()
-        setCursorPosition(editor, input.promptLength(currentPrompt))
+        setCursorPosition(editor, input.promptLength(restored.prompt))
         input.queueScroll()
       })
       return true
@@ -1579,6 +1615,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       } catch (error) {
         showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
         restorePastes(target, text)
+        follow()
         return
       }
     }

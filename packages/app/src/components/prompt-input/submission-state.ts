@@ -40,15 +40,18 @@ export function createPromptSubmissionState(input: {
     carry() {
       if (initial === target || !initial.dirty()) return false
       const words = initial.current()
-      const at = promptLength(target.current())
-      const next: Prompt = target.dirty()
-        ? [
-            ...target.current(),
-            { type: "text", content: "\n", start: at, end: at + 1 },
-            ...words.map((part) => moved(part, at + 1)),
-          ]
-        : words
+      const behind = (first: Prompt): Prompt => {
+        const at = promptLength(first)
+        const line = { type: "text" as const, content: "\n", start: at, end: at + 1 }
+        return [...first, line, ...words.map((part) => moved(part, at + 1))]
+      }
+      const waiting = target.current() === cleared
+      const next = target.dirty() ? behind(target.current()) : words
       target.set(next, promptLength(next))
+      initial.reset()
+      // The message may still fail, and then comes back in front of these words.
+      if (waiting) prompt = behind(input.prompt)
+      if (waiting) cleared = target.current()
       return true
     },
     restore() {

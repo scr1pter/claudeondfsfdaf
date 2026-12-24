@@ -2012,6 +2012,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         resetHistoryNavigation(true)
       },
       setMode: (mode) => setStore("mode", mode),
+      beforeClear: () => {
+        // A word being composed (IME) keeps the editor from being drawn again, and the sent message would stay in it.
+        if (!composing()) return
+        mirror.input = false
+        setComposing(false)
+      },
       setPopover: (popover) => setStore("popover", popover),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
