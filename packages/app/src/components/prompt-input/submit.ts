@@ -1170,7 +1170,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     event.preventDefault()
     // The composer's own waiting message does not hold back a plan's button.
     if (!options?.prepared && sending()) return Promise.resolve(undefined)
-    // Or it went, and this page is about to be the session's.
+    // Or the first message went, and this page is about to be the session's.
     if (firstSending() || started.has(prompt.capture())) return Promise.resolve(undefined)
     const key = firstSendKey()
     const first = key ? firstSend(key) : undefined
@@ -1469,9 +1469,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
-    // Slow answers and a dialog came between: the message is for the page it was written on, so it stays in its box there,
-    // and the person is told, as nothing on the page they see now shows it.
+    // Slow answers and a dialog came between: what is open now may be another session, and it never gets this message.
+    // It stays in its box, and someone who went to another page, where nothing shows it, is told.
     if (moved()) {
+      if (params.id === sessionID && search.draftId === draftID) return
       showToast({
         title: language.t("prompt.toast.promptSendFailed.title"),
         description: prepared

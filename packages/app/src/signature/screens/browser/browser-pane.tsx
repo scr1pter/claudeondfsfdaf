@@ -121,14 +121,16 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   const dialog = useDialog()
   let section: HTMLElement | undefined
   // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
-  // was picked in still holds the focus while it closes, for as long as that takes, so this waits for the menu to go.
+  // was picked in gives the focus to its button once it is gone, in a timer of its own, so this comes after that.
   onMount(() => {
     const timer = setInterval(() => {
-      const on = document.activeElement
-      if (on?.closest('[role="menu"]')) return
+      if (document.querySelector('[role="menu"]')) return
       clearInterval(timer)
-      if (on && on !== document.body && on.checkVisibility()) return
-      section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+      setTimeout(() => {
+        const on = document.activeElement
+        if (on && on !== document.body && on.checkVisibility()) return
+        section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+      })
     }, 50)
     onCleanup(() => clearInterval(timer))
   })
