@@ -130,7 +130,9 @@ const layer = Layer.effect(
           sessionID: request.sessionID,
           permission: request.permission,
           patterns: request.patterns,
-          metadata: request.metadata,
+          // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer: a window
+          // that loads then would show no request of the folder, and the agent would wait for good.
+          metadata: JSON.parse(JSON.stringify(request.metadata ?? {})),
           always: request.always,
           tool: request.tool,
         }
