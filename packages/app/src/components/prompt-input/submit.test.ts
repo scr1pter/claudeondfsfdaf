@@ -3250,6 +3250,23 @@ describe("the first send of a draft", () => {
     expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/worktree-a" }])
   })
 
+  test("a message sent as Manual stays Manual when its folder gets Full access while its worktree is made", async () => {
+    selected = "create"
+    const gate = Promise.withResolvers<void>()
+    worktreeGate = gate.promise
+    const box = { full: false }
+    const sending = composer({ autoAccept: () => box.full }).handleSubmit(enter)
+    await Bun.sleep(1)
+    // The switch of the folder, for a next conversation or in another window.
+    box.full = true
+    fullAccess.add("/repo/main/new-1")
+    gate.resolve()
+    await sending
+    expect(createdSessions).toHaveLength(1)
+    expect(enabledAutoAccept).toEqual([])
+    expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: createdSessions[0]! }])
+  })
+
   test("a chosen worktree is kept when the session cannot be made in it", async () => {
     selected = "/repo/worktree-a"
     sessionError = new Error("no session")
