@@ -421,8 +421,27 @@ describe("config HttpApi", () => {
 
       expect((yield* request("/config")).body.model).not.toBe("test/project-model")
       const status = (yield* request("/config/trust")).body
-      expect(status).toMatchObject({ trusted: false, ignored: true })
+      // Nothing of the settings changed, so the app must not ask about new ones.
+      expect(status).toMatchObject({ trusted: false, ignored: true, changed: false })
       expect(status.revoked).not.toBe(true)
+    }),
+  )
+
+  it.live(
+    "settings changed after their approval are reported as changed, and never approved ones are not",
+    Effect.gen(function* () {
+      const config = { model: "test/project-model", formatter: false }
+      const tmp = yield* tmpdirEffect({ git: true, config, trusted: true })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, changed: false })
+      yield* edit(tmp.path)
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* request("/instance/dispose", { method: "POST" })
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true, changed: true })
+
+      const fresh = yield* tmpdirEffect({ git: true, config })
+      expect((yield* requestIn(fresh.path)("/config/trust")).body).toMatchObject({ trusted: false, changed: false })
     }),
   )
 

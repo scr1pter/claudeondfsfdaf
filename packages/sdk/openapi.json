@@ -42296,6 +42296,9 @@
           },
           "revoked": {
             "type": "boolean"
+          },
+          "changed": {
+            "type": "boolean"
           }
         },
         "required": ["workspace", "trusted", "ignored", "settings", "approvable"],
