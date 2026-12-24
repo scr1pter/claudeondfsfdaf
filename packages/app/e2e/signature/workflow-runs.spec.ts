@@ -139,6 +139,7 @@ test("Stop says it is stopping until the desktop answers, then Resume takes its 
   await drawer.getByRole("button", { name: "Resume" }).click()
   await expect(drawer.getByRole("button", { name: "Stop run" })).toBeVisible()
   expect(await calls(page, "run.resume")).toEqual(["run_menu"])
+  await expect(drawer.getByText(/^Running · 1 of 5 tasks done · resumed just now$/)).toBeVisible()
 })
 
 test("Discard and Merge each ask by a second press", async ({ page }) => {
@@ -679,6 +680,12 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   // A legal line, word for word today's.
   await expect(launcher.getByText(HOST_FOOTNOTE, { exact: true })).toBeVisible()
 
+  // The board: the field's border shows the focus, with no ring around it, and the search reads the row's own line.
+  await expect(search).toHaveCSS("outline-style", "none")
+  await expect(search).toHaveCSS("border-color", "rgba(182, 159, 247, 0.45)")
+  await search.fill("your")
+  await expect(launcher.getByRole("radio")).toHaveCount(1)
+  await expect(ready).toBeVisible()
   await search.fill("nothing like this")
   await expect(launcher.getByText("No coding agents match")).toBeVisible()
   await search.fill("")
