@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { EventEmitter } from "node:events"
 
-import { askOn, atMost, createQuitQuestion, createShutdownNotice } from "./quit-question"
+import { askOn, atMost, confirmLeaving, createQuitQuestion, createShutdownNotice, leavingStops } from "./quit-question"
 
 function question() {
   const seen = { asked: 0, focused: 0, quit: 0, stayed: 0, dropped: 0 }
@@ -110,4 +110,42 @@ test("a stopped shutdown is forgotten a while after the last one, not after the 
   expect(told).toEqual([true, true])
   await Bun.sleep(50)
   expect(told).toEqual([true, true, false])
+})
+
+describe("restarting into an update", () => {
+  test("names the work it stops once, also work that began while the question was open", async () => {
+    const seen: { work?: string; asked: (string | undefined)[] } = { asked: [] }
+    const ask = (answers: boolean[]) =>
+      confirmLeaving(
+        () => seen.work,
+        async (running) => {
+          seen.asked.push(running)
+          if (seen.asked.length === 2) seen.work = "1 agent working"
+          return answers.shift() ?? false
+        },
+      )
+    expect(await ask([true])).toBe(true)
+    expect(seen.asked).toEqual([undefined])
+    // An agent started while the question was on screen: the answer did not count it.
+    expect(await ask([true, false])).toBe(false)
+    expect(seen.asked).toEqual([undefined, undefined, "1 agent working"])
+    expect(await ask([true])).toBe(true)
+    expect(seen.asked).toHaveLength(4)
+    expect(leavingStops("Restart", "1 agent working")).toBe(
+      "1 agent working. Restarting stops that work. What is written so far is kept.",
+    )
+  })
+
+  // Neither the menus nor the updater's dialog can run without Electron, and a restart that skips the question ends
+  // the agents at work without a word.
+  test("the menus' Restart and the updater's dialog ask what quitting asks", async () => {
+    const [main, ipc] = await Promise.all(
+      ["./index.ts", "./ipc.ts"].map((file) => Bun.file(new URL(file, import.meta.url)).text()),
+    )
+    const count = (text: string, line: string) => text.split(line).length - 1
+    expect(count(main, "relaunch: restart,")).toBe(1)
+    expect(count(ipc, "relaunch: deps.restart,")).toBe(1)
+    expect(count(main, "showUpdaterDialog(updater, true, () => workInProgress(workState()))")).toBe(2)
+    expect(count(main, "showUpdaterDialog(updater")).toBe(2)
+  })
 })

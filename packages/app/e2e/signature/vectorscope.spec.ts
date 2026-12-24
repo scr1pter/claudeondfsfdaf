@@ -96,12 +96,35 @@ test("a running review holds the other rows, not the Automatic reviews page, and
     .click()
   await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
 
-  // Away from the screen the review is in Live, and its row leads back.
+  // Away from the screen the review is in Live, and its row leads back to it, whatever page was left open.
+  await list(page)
+    .getByRole("button", { name: /^Automatic reviews/ })
+    .click()
   await page.keyboard.press("Escape")
   await expect(screen(page)).toHaveCount(0)
   await page.locator('[data-vxs-part="live"]').getByText("Vectorscope review · Your changes").click()
   await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
+
+  // Settings takes the whole window; its own Live list leads there too, and the keyboard goes along.
   await page.keyboard.press("Escape")
+  await expect(screen(page)).toHaveCount(0)
+  await page.keyboard.press("Meta+Comma")
+  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  await page.keyboard.press("Meta+Shift+L")
+  // Opening puts the focus on Close first; a key pressed before that would land there.
+  await expect(page.locator('[data-vxs-live-popover] [data-vxs-part="live-close"]')).toBeFocused()
+  await page
+    .locator("[data-vxs-live-popover]")
+    .getByRole("button", { name: /Vectorscope review · Your changes/ })
+    .press("Enter")
+  await expect(page.locator("[data-vxs-live-popover]")).toHaveCount(0)
+  await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
+  await expect.poll(() => screen(page).evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  // Escape goes back the way the person came.
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
   answer.open()
   await expect(page.locator('[data-vxs-part="live"]').getByText("Vectorscope review · Your changes")).toHaveCount(0, {
     timeout: 20_000,
@@ -281,9 +304,12 @@ test("signed out: the changes can still be reviewed, and signing in brings the p
   await signIn.getByRole("button", { name: "Not now" }).press("Enter")
   await expect(signIn).toHaveCount(0)
   await expect(pane).toBeFocused()
-  await list(page).getByRole("button", { name: "Connect GitHub" }).click()
+  const connect = list(page).getByRole("button", { name: "Connect GitHub" })
+  await connect.press("Enter")
   await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
-  await signIn.getByRole("button", { name: "Not now" }).click()
+  await signIn.getByRole("button", { name: "Not now" }).press("Enter")
+  // Opened from the list, whose button is still there: it has the keyboard again.
+  await expect(connect).toBeFocused()
   await page.reload()
   await signIn.getByRole("button", { name: "Connect GitHub" }).press("Enter", { timeout: 30_000 })
   await expect(signIn.getByText("WDJB-MJHT")).toBeVisible()
@@ -297,6 +323,21 @@ test("signed out: the changes can still be reviewed, and signing in brings the p
 
   await page.getByRole("button", { name: "Sign out of GitHub" }).press("Enter")
   await expect(signIn).toBeVisible()
+  await expect(pane).toBeFocused()
+})
+
+test("Automatic reviews: a sign-in that opens and closes with its own button keeps the keyboard on the page", async ({
+  page,
+}) => {
+  await open(page, { review: true })
+  await list(page)
+    .getByRole("button", { name: /Automatic reviews/ })
+    .click()
+  const pane = page.locator('[data-vxs-part="vs-pane"]')
+  await pane.getByRole("button", { name: "Update GitHub permissions" }).press("Enter")
+  await expect(pane).toBeFocused()
+  await pane.getByRole("button", { name: "Close", exact: true }).press("Enter")
+  await expect(pane.getByRole("button", { name: "Update GitHub permissions" })).toBeVisible()
   await expect(pane).toBeFocused()
 })
 

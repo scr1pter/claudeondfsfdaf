@@ -1217,6 +1217,19 @@ test.describe("the main working tree in Changes", () => {
     await mainDiff(page, "fails")
     await pane(page).getByRole("button", { name: "Main", exact: true }).click()
     await expect(pane(page).getByText("Vector could not read the main working tree.")).toBeVisible()
+    await expect(pane(page).getByText("git is missing")).toBeVisible()
+    await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
+    await mainDiff(page, "clean")
+    await pane(page).getByRole("button", { name: "Try again" }).click()
+    await expect(pane(page).getByText("Main working tree is clean.")).toBeVisible()
+  })
+
+  test("a folder whose changes git cannot show is not called clean", async ({ page }) => {
+    await open(page, { record: { isolation: "copy" } }, { view: "changes" })
+    await readOnOpen(page)
+    await mainDiff(page, "clean")
+    await pane(page).getByRole("button", { name: "Main", exact: true }).click()
+    await expect(pane(page).getByText("Vector sees no changes in the main folder.")).toBeVisible()
     await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
   })
 

@@ -29,7 +29,7 @@ import {
   spawnLocalServer,
   type SidecarListener,
 } from "./server"
-import { askOn, atMost, createQuitQuestion, createShutdownNotice } from "./quit-question"
+import { askOn, atMost, createQuitQuestion, createShutdownNotice, leavingStops } from "./quit-question"
 import { setupAutoUpdater, showUpdaterDialog } from "./updater"
 import {
   getLastFocusedWindow,
@@ -37,7 +37,9 @@ import {
   getMainWindows,
   isAppQuitting,
   isTrustedRendererUrl,
+  opensInSignature,
   registerRendererProtocol,
+  setDesignHandler,
   setLeavingHandler,
   setRelaunchHandler,
   setAppQuitting,
@@ -87,6 +89,8 @@ import {
   watchWithoutWindows,
   workInProgress,
 } from "./background-mode"
+import { openTerminalAgents } from "./external-agents"
+import { settlingWork } from "./parallel-workspaces"
 import {
   onScheduledAgentRunFinished,
   onScheduledAgentsChanged,
@@ -367,12 +371,14 @@ const main = Effect.gen(function* () {
       agents: engines.reduce((sum, engine) => sum + engine.working, desktopRunCount()),
       agentsWaiting: engines.reduce((sum, engine) => sum + engine.waiting, 0),
       agentsWorking: runsInProgress(),
+      settling: settlingWork(),
+      terminalAgents: openTerminalAgents(),
       everywhereWaiting: waitingForEverywhereJobs(),
       noticeShown: noticeShown(),
     }
   }
   const quitQuestion = createQuitQuestion({
-    ask: (signal) => askToQuit(workInProgress(workState()) ?? "Agents are working", signal),
+    ask: (signal) => askToLeave("Quit", workInProgress(workState()), signal),
     focus: showMainWindow,
     quit: () => {
       setAppQuitting()
@@ -386,7 +392,22 @@ const main = Effect.gen(function* () {
     },
     dropped: clearQuitRequest,
   })
-  setLeavingHandler(quitQuestion.leave)
+  const restartQuestion = createQuitQuestion({
+    ask: (signal) => askToLeave("Restart", workInProgress(workState()), signal),
+    focus: showMainWindow,
+    quit: relaunch,
+    stay: () => {},
+    dropped: () => {},
+  })
+  // The person's own Restart ends the agents at work as Quit does, so it asks as Quit does.
+  const restart = () => {
+    if (workInProgress(workState())) return void restartQuestion.open()
+    relaunch()
+  }
+  setLeavingHandler(() => {
+    quitQuestion.leave()
+    restartQuestion.leave()
+  })
   app.on("before-quit", (event) => {
     // An update, a restart or the computer shutting down has already said that it is leaving.
     if (!isAppQuitting() && workInProgress(workState())) {
@@ -594,6 +615,7 @@ const main = Effect.gen(function* () {
     killSidecar: () => killSidecar(),
     everywherePreferences: () => server?.everywherePreferences,
     relaunch,
+    restart,
     awaitInitialization: Effect.fnUntraced(
       function* () {
         logger.log("awaiting server ready")
@@ -611,7 +633,7 @@ const main = Effect.gen(function* () {
     checkAppExists: (appName) => checkAppExists(appName),
     resolveAppPath: async (appName) => resolveAppPath(appName),
     updater,
-    showUpdater: () => showUpdaterDialog(updater, true),
+    showUpdater: () => showUpdaterDialog(updater, true, () => workInProgress(workState())),
     setBackgroundColor: (color) => setBackgroundColor(color),
     exportDebugLogs: () => exportDebugLogs(),
     recordFatalRendererError: (error) => writeLog("renderer", "fatal renderer error", { ...error }, "error"),
@@ -911,17 +933,23 @@ const main = Effect.gen(function* () {
 
   const windows = restoreMainWindows()
   if (windows.length) {
-    createMenu({
-      trigger: (id) => {
-        const win = getLastFocusedWindow()
-        if (win) sendMenuCommand(win, id)
-      },
-      checkForUpdates: () => {
-        void showUpdaterDialog(updater, true)
-      },
-      relaunch: () => {
-        relaunch()
-      },
+    const menu = (signature: boolean) => {
+      createMenu({
+        signature,
+        trigger: (id) => {
+          const win = getLastFocusedWindow()
+          if (win) sendMenuCommand(win, id)
+        },
+        checkForUpdates: () => {
+          void showUpdaterDialog(updater, true, () => workInProgress(workState()))
+        },
+        relaunch: restart,
+      })
+      return signature
+    }
+    let shown = menu(opensInSignature())
+    setDesignHandler((signature) => {
+      if (signature !== shown) shown = menu(signature)
     })
   }
 })
@@ -955,16 +983,17 @@ function showMainWindow() {
 }
 
 /**
- * Quitting ends the engine and with it every agent at work, so the person decides. The question belongs to a window:
- * without one it stops the whole main process on a Mac, where a log-out then waits for it, and may open out of sight.
+ * Quitting and restarting end the engine and with it every agent at work, so the person decides. The question belongs to
+ * a window: without one it stops the whole main process on a Mac, where a log-out then waits for it, and may open out of
+ * sight.
  */
-async function askToQuit(work: string, leaving: AbortSignal) {
+async function askToLeave(how: "Quit" | "Restart", work = "Agents are working", leaving: AbortSignal) {
   const options = (signal: AbortSignal): MessageBoxOptions => ({
     type: "question",
     title: "Vector",
-    message: "Quit while agents are working?",
-    detail: `${work}. Quitting stops that work. What is written so far is kept.`,
-    buttons: ["Keep working", "Quit and stop the work"],
+    message: `${how} while agents are working?`,
+    detail: leavingStops(how, work),
+    buttons: ["Keep working", `${how} and stop the work`],
     defaultId: 0,
     cancelId: 0,
     signal,

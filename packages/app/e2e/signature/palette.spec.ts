@@ -65,18 +65,19 @@ test("nothing typed: the common commands, the first selected, and the app's shor
   await open(page)
   await page.keyboard.press("Meta+k")
   await expect(group(page, "Commands").getByRole("option")).toContainText([
-    "New task",
+    "New session",
     "Previous session",
     "Next session",
     "Toggle terminal",
     "Toggle review",
   ])
-  await expect(selected(page)).toContainText("New task")
+  // The name and the key Settings › Keyboard shortcuts gives it, also where the open session registers its own.
+  await expect(selected(page)).toHaveText(/^New session.*⌘N$/)
   expect(await field(page).getAttribute("aria-activedescendant")).toBe(await selected(page).getAttribute("id"))
   await page.keyboard.press("ArrowUp")
   await expect(selected(page)).toContainText("Toggle review")
   await page.keyboard.press("ArrowDown")
-  await expect(selected(page)).toContainText("New task")
+  await expect(selected(page)).toContainText("New session")
   const sidebar = page.locator('[data-tour="tour-search"]')
   await page.keyboard.press("Meta+b")
   await expect(sidebar).toBeVisible()

@@ -43,9 +43,9 @@ import {
   isHiddenProvider,
   matchRank,
   modelDisplayName,
+  pickerModelName,
   type PickerSection,
 } from "@/utils/provider-brand"
-import { signatureSample } from "../../data/sample"
 import { useCodiumRing } from "../../data/codium-ring"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
@@ -272,14 +272,14 @@ function CodiumSection(props: { lists: Lists; query: string; off: boolean }) {
   })
   const items = createMemo(() =>
     (props.lists.codium()?.items ?? []).filter(
-      (item) => matchRank(item, props.query.toLowerCase(), props.lists.now) !== undefined,
+      (item) => matchRank(item, props.query.toLowerCase(), props.lists.now, pickerModelName(item)) !== undefined,
     ),
   )
-  // The catalog names the cheapest plan only for a model the account does not have. For the others the page says
-  // nothing; only the boards' sample names their plans.
+  // The plan a model starts at, as the engine's list says it. An older one names it only for a model the account does
+  // not have, and then the page says nothing for the others.
   const tag = (item: Item) => {
     const locked = item.codium?.locked
-    const id = locked?.plan ?? signatureSample().codiumPlans?.[item.id]
+    const id = locked?.plan ?? item.codium?.minPlan
     if (!id) return
     const name = locked?.name ?? CodiumPlan.name(id)
     if (!name) return
@@ -420,10 +420,13 @@ function ProviderCard(props: { lists: Lists; section: PickerSection<Item>; query
   const [all, setAll] = createSignal(false)
   const off = () => props.lists.refused(props.section.items[0]!)
   const matches = createMemo(() =>
-    props.section.items.filter((item) => matchRank(item, props.query.toLowerCase(), props.lists.now) !== undefined),
+    props.section.items.filter(
+      (item) => matchRank(item, props.query.toLowerCase(), props.lists.now, pickerModelName(item)) !== undefined,
+    ),
   )
-  // A search opens every provider, as it does in the picker.
-  const shown = () => open() || !!props.query
+  // A search opens every provider with a match, as it does in the picker.
+  const found = () => !!props.query && matches().length > 0
+  const shown = () => open() || found()
   const rows = () => (props.query || all() ? matches() : matches().slice(0, FIRST))
   const count = () => props.section.items.filter((item) => props.lists.models.visible(keyOf(item))).length
   const tag = () => {
@@ -442,7 +445,7 @@ function ProviderCard(props: { lists: Lists; section: PickerSection<Item>; query
         data-part="head"
         aria-expanded={shown()}
         aria-controls={id}
-        disabled={!!props.query}
+        disabled={found()}
         onClick={() => setOpen(!open())}
       >
         <span data-part="glyph" aria-hidden="true">
@@ -666,7 +669,7 @@ function JobMenu(props: {
   const groups = createMemo(() => {
     const term = query().trim().toLowerCase()
     const found = (item: Item, name: string) =>
-      matchRank(item, term, props.lists.now) !== undefined || name.toLowerCase().includes(term)
+      matchRank(item, term, props.lists.now, pickerModelName(item)) !== undefined || name.toLowerCase().includes(term)
     const codium = props.lists.codium()
     return [
       ...(codium ? [{ name: codium.label, items: codium.items }] : []),

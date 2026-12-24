@@ -3224,6 +3224,7 @@ export type ModelsListOutput = {
       readonly lab?: string
       readonly role?: "floor" | "default" | "ceiling"
       readonly manualOnly?: boolean
+      readonly minPlan?: string
       readonly locked?: { readonly plan: string; readonly name: string; readonly previewUntil?: number }
       readonly preview?: { readonly until: number }
       readonly auto?: { readonly floor: string; readonly default: string; readonly ceiling: string }

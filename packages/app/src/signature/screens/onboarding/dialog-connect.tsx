@@ -20,6 +20,7 @@ import { useAsksToSignIn, VECTOR } from "./first-run"
 import { ChipGlyph, KeyGlyph, LinkGlyph, ScreenGlyph } from "./glyphs"
 import { providerLists } from "./onboarding-model"
 import { useSignIn } from "./sign-in"
+import { useShellBridge } from "../../frame/shell-bridge"
 
 export function DialogConnectModel(props: { directory?: Accessor<string | undefined> }) {
   const dialog = useDialog()
@@ -27,7 +28,8 @@ export function DialogConnectModel(props: { directory?: Accessor<string | undefi
   const providers = useProviders(props.directory)
   const serverSDK = useServerSDK()
   const hostName = useHostName()
-  const asks = useAsksToSignIn(useAccountRow().row)
+  const account = useAccountRow().row
+  const asks = useAsksToSignIn(account)
   const signIn = useSignIn()
   const [query, setQuery] = createSignal("")
   const [all, setAll] = createSignal(false)
@@ -55,7 +57,10 @@ export function DialogConnectModel(props: { directory?: Accessor<string | undefi
   const connect = (id: string) =>
     void dialog.show(() => <DialogProviderSteps provider={id} directory={props.directory} onBack={again} />)
   const start = () => {
+    const row = account()
     dialog.close()
+    // One that waits in the browser is shown where it waits; starting again would end it.
+    if (row.kind === "signed-out" && row.pending) return useShellBridge().open.account()
     signIn.start()
   }
   const local = async () => {

@@ -46,6 +46,7 @@ import {
 } from "@/pages/session/preview-panel"
 import { resolveBrowserAddress, selectUnambiguousPreviewUrl } from "@/utils/browser-address"
 import { formatServerError } from "@/utils/server-errors"
+import { stopWaits } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { uuid } from "@/utils/uuid"
 import type { VxsKey } from "../../i18n"
@@ -424,6 +425,7 @@ export function createBrowserController(input: {
   // ---- Control ----
   const abort = () => {
     if (!sessionID) return Promise.resolve(false)
+    stopWaits(sessionID)
     stopComputer(platform, sessionID)
     return sdk()
       .client.session.abort({ sessionID })

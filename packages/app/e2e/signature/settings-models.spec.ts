@@ -4,7 +4,7 @@
 // Run: bunx playwright test e2e/signature/settings-models.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { modelsSample, type ModelsOptions } from "../tools/signature-scenarios/models"
+import scenario, { type ModelsOptions } from "../tools/signature-scenarios/models"
 import { settingsSample } from "../tools/signature-scenarios/settings"
 import { seedSignature } from "./flag"
 
@@ -27,7 +27,7 @@ async function open(
     on: input.on ?? true,
     storage: {
       ...setup.storage,
-      ...modelsSample(settingsSample("general").storage ?? {}),
+      ...settingsSample("general").storage,
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
@@ -98,6 +98,19 @@ test("a switch shows or hides its model in the picker, and the card counts it", 
   await expect(show(page, "embed-small")).not.toBeChecked()
 })
 
+test("every Codium model says the plan it starts at, and an engine that does not name it shows none", async ({
+  page,
+}) => {
+  const tags = (page: Page) => view(page).locator('[data-part="codium"]:not([data-auto])')
+  await open(page)
+  await expect(tags(page).nth(3)).toContainText("Plus and up")
+  await expect(tags(page).nth(4)).toContainText("Max and up")
+  await expect(tags(page).nth(5)).toContainText(/Ultra(?! and up)/)
+  await open(page, { unnamed: true })
+  await expect(tags(page).nth(5)).toContainText("Ultra")
+  await expect(tags(page).filter({ hasText: "and up" })).toHaveCount(0)
+})
+
 test("a provider opens and closes, and Show 8 more lists the rest", async ({ page }) => {
   await open(page)
   await expect(show(page, "Your API key model 5")).toHaveCount(0)
@@ -121,6 +134,11 @@ test("search looks through every provider and server, and Escape clears it befor
     await flip(page, `Your API key model ${at}`)
     await expect(show(page, `Your API key model ${at}`)).toBeChecked({ checked: !before })
   }
+  // A provider that was closed opens for a match, and stays closed without one.
+  await expect(card(page, "Custom provider")).toHaveAttribute("aria-expanded", "false")
+  await search.fill("custom provider model 3")
+  await expect(show(page, "Custom provider model 3")).toBeVisible()
+  await search.fill("model 12")
   await expect(view(page).getByText("No Vector Codium models match “model 12”.")).toBeVisible()
   await expect(view(page).getByText("No models on gpu-box match “model 12”.")).toBeVisible()
   await expect(view(page).getByText("No models on this computer match “model 12”.")).toBeVisible()
@@ -197,6 +215,17 @@ test("a free model that may train on prompts says so wherever the page offers it
   await expect(listed("Free model 1")).toContainText(label)
   await expect(listed("Free model 2")).toBeVisible()
   await expect(listed("Free model 2")).not.toContainText(label)
+})
+
+test("a model is found by the name it is shown under, on the page and in a job's menu", async ({ page }) => {
+  await open(page, { free: true })
+  await page.getByRole("textbox", { name: "Search models" }).fill("auto (f")
+  await expect(show(page, "Auto (free)")).toBeVisible()
+  await expect(show(page, "Free model 1")).toHaveCount(0)
+  await chip(page, "Titles and summaries").click()
+  await menu(page).getByRole("textbox").fill("auto (f")
+  await expect(menu(page).getByRole("button", { name: /^Auto \(free\)/ })).toBeVisible()
+  await expect(menu(page).getByRole("button", { name: /^Free model 1/ })).toHaveCount(0)
 })
 
 test("the keys of a word an input method is still writing do nothing else on the page", async ({ page }) => {

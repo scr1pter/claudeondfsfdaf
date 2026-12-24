@@ -94,15 +94,15 @@ test("holding Enter on Undo block undoes that block only", async ({ page }) => {
   await undo(page, 10).focus()
   await page.keyboard.down("Enter")
   await expect(undo(page, 10)).toHaveCount(0)
-  // The next block's button has taken the place of the one that went, and with it the keys.
-  await expect(undo(page, 30)).toBeFocused()
+  // The next block's button has taken the place of the one that went, but the keyboard is on the diff.
+  await expect(panel(page).locator('[data-component="file"][data-mode="diff"]')).toBeFocused()
   await page.keyboard.down("Enter")
   await page.keyboard.down("Enter")
   await page.keyboard.up("Enter")
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   expect(undone).toEqual([{ file: "src/steps.txt", line: 10 }])
 
-  await page.keyboard.press("Enter")
+  await undo(page, 30).press("Enter")
   await expect(undo(page, 30)).toHaveCount(0)
   expect(undone.map((item) => item.line)).toEqual([10, 30])
 })

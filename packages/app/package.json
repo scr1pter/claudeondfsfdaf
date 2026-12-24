@@ -15,6 +15,7 @@
     "./schedule": "./src/features/scheduled/schedule-model.ts",
     "./wsl/types": "./src/wsl/types.ts",
     "./vite": "./vite.js",
+    "./signature-default": "./src/signature/default.js",
     "./index.css": "./src/index.css",
     "./judge": "./src/features/judge/verified-completion.ts",
     "./ops": "./src/features/cloud/ops/ops-requests.ts",

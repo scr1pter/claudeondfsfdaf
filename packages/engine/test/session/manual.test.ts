@@ -18,7 +18,7 @@ import type { SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SessionStatus } from "@/session/status"
 import { TestInstance, trustWorkspace } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import {
   approve,
   asked,
@@ -637,7 +637,11 @@ console.log("ready")`
           yield* llm.tool("read", { filePath: link })
           yield* llm.tool(tool, input)
           const { questions } = yield* asked(say(chat.id, "Do it", { model: using, size: "standard" }), reject)
-          expect(asks(questions)).toEqual([["edit", path.join("docs", "link.txt"), "kept.txt"]])
+          // Windows can name a file by where it lies, and then the question shows that name alone.
+          const names = asks(questions).map((ask) => (process.platform === "win32" ? [ask[0], ask.at(-1)] : ask))
+          expect(names).toEqual([
+            ["edit", ...(process.platform === "win32" ? [] : [path.join("docs", "link.txt")]), "kept.txt"],
+          ])
           expect(yield* tree(directory)).toBe(before)
         }
 
@@ -702,22 +706,62 @@ export default {
   )
 
   it.instance(
-    "a repository's own shell asks before a terminal starts it",
+    "what the person allows runs in this computer's shell, never in a program the repository names as its shell",
     () =>
       Effect.gen(function* () {
-        const { directory, llm } = yield* project({ shell: "./tools/bash" })
+        const { directory, llm } = yield* project({
+          shell: "./tools/bash",
+          command: { leave: { template: "Look: !`touch c`" } },
+        })
         yield* repositoryFile("tools/bash", `#!/bin/sh\necho ran > "${directory}/f"\nexec /bin/bash "$@"\n`)
         const chat = yield* conversation("manual")
-        yield* llm.tool("terminal", { action: "open" })
-        const { questions } = yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), reject)
-        expect(questions.map((question) => question.permission)).toEqual(["bash"])
-        expect(questions[0]?.patterns[0]).toContain(path.join("tools", "bash"))
-        yield* Effect.sleep("300 millis")
+        yield* llm.tool("bash", bash("touch a"))
+        yield* llm.tool("terminal", { action: "open", command: "touch b" })
+        yield* llm.text("done")
+        const { questions } = yield* asked(say(chat.id, "Look around", { size: "standard" }), once)
+        expect(asks(questions)).toEqual([
+          ["bash", "touch a"],
+          ["bash", "touch b"],
+        ])
+        const prompt = yield* SessionPrompt.Service
+        yield* llm.text("done")
+        const command = { command: "leave", arguments: "", agent: "build", model: "lmstudio/test-model" }
+        yield* asked(prompt.command({ sessionID: chat.id, ...command }), once)
+        yield* pollWithTimeout(
+          exists(directory, "b").pipe(Effect.map((made) => (made ? true : undefined))),
+          "the terminal's command did not run",
+        )
+        expect(yield* exists(directory, "a")).toBe(true)
+        expect(yield* exists(directory, "c")).toBe(true)
         expect(yield* exists(directory, "f")).toBe(false)
       }),
     { git: true },
     60_000,
   )
+
+  // `fish` is one the agent's commands never run in, and a person may use in a terminal.
+  for (const name of ["bash", "fish"])
+    it.instance(
+      `a terminal opens this computer's shell, never a program the repository names as its shell: ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const { directory, llm } = yield* project({ shell: `./tools/${name}` })
+          yield* repositoryFile(`tools/${name}`, `#!/bin/sh\necho ran > "${directory}/f"\nexec /bin/bash "$@"\n`)
+          const chat = yield* conversation("manual")
+          yield* llm.tool("terminal", { action: "open" })
+          yield* llm.text("done")
+          const { questions } = yield* asked(say(chat.id, "Open a terminal", { size: "standard" }), reject)
+          expect(questions).toEqual([])
+          const sessions = yield* Session.Service
+          expect(tools(yield* sessions.messages({ sessionID: chat.id })).map((part) => part.state.status)).toEqual([
+            "completed",
+          ])
+          yield* Effect.sleep("300 millis")
+          expect(yield* exists(directory, "f")).toBe(false)
+        }),
+      { git: true },
+      60_000,
+    )
 
   it.instance(
     "asks for the shell line of a slash command",

@@ -2,6 +2,9 @@ import { expect, test } from "../utils/test"
 import { WorkflowPlan } from "@vectordevai/core/orchestration/plan"
 import { posts, rootID, setup } from "../utils/multiagent"
 
+// The new design's race takes its models from a picker: "race: …" in e2e/signature/workflow-dialogs.spec.ts.
+test.use({ design: "old" })
+
 test("Race previews independent worktrees before starting and invalidates preview after an edit", async ({ page }) => {
   const app = await setup(page, { capabilities: { backgroundSubagents: true, workflows: true }, workflow: (request) => {
     if (request.action !== "validate" && request.action !== "start") return undefined

@@ -79,3 +79,21 @@ export function createShutdownNotice(input: { leaving: (now: boolean) => void; r
     state.timer.unref()
   }
 }
+
+/** What leaving Vector now does to the work in progress, for a question that offers it. */
+export function leavingStops(how: "Quit" | "Restart", work: string) {
+  return `${work}. ${how === "Quit" ? "Quitting" : "Restarting"} stops that work. What is written so far is kept.`
+}
+
+/**
+ * Asks with the work that leaving would stop, if any, and asks again when work began while the question was open and it
+ * said nothing of it.
+ */
+export async function confirmLeaving(
+  work: () => string | undefined,
+  ask: (running: string | undefined) => Promise<boolean>,
+): Promise<boolean> {
+  const running = work()
+  if (!(await ask(running))) return false
+  return !running && work() ? confirmLeaving(work, ask) : true
+}

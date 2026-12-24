@@ -103,6 +103,22 @@ describe("launch host", () => {
     expect(html.hasAttribute("data-vector-launch-look")).toBe(false)
   })
 
+  test("a build that opens in the Signature shell starts on its look, unless the switch was saved as off", () => {
+    html.setAttribute("data-signature-default", "")
+    const look = (saved?: string) => {
+      localStorage.clear()
+      if (saved) localStorage.setItem(SIGNATURE_MIRROR_KEY, saved)
+      const api = start()
+      const seen = html.getAttribute("data-vector-launch-look")
+      api.dispose()
+      html.removeAttribute("data-vector-launch-look")
+      return seen
+    }
+    const seen = [look(), look("1"), look("0")]
+    html.removeAttribute("data-signature-default")
+    expect(seen).toEqual(["signature", "signature", null])
+  })
+
   test("reveals on the web once everything is ready, stops taking input, then removes itself", () => {
     const done = mock(() => {})
     window.addEventListener("vector:launch-done", done)

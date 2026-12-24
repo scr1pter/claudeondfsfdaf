@@ -24,14 +24,17 @@ html[data-shell="signature"] [data-vxs-browser-servers] * {
   text-rendering: auto;
 }
 
-/* The pane's rows are the panel's top rows (BLEND 6.A): today's strip comes back with any other pane. */
-html[data-shell="signature"] [data-vector-review-panel]:has([data-vxs-browser]) [data-vxs-part="panel-strip"] {
+/* The pane's rows are the panel's top rows (BLEND 6.A): today's strip comes back with any other pane, and when this one
+   could not be drawn. */
+html[data-shell="signature"]
+  [data-vector-review-panel][data-vxs-pane="preview"]
+  [data-vxs-part="panel-strip"]:has(~ [data-vxs-part="panel-body"] > [data-vxs-browser]) {
   display: none;
 }
 
 /* The panel's own fill and edge, over vector-premium.css's (see panel-host.css). */
 @layer base {
-  html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"]:has([data-vxs-browser]) {
+  html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"][data-vxs-pane="preview"] {
     border-left-color: #2c2c2c !important;
   }
 }
@@ -41,8 +44,9 @@ html[data-shell="signature"] [data-vector-review-panel]:has([data-vxs-browser]) 
  * (panel-host.css). Once the transcript has scrolled the header draws its own.
  */
 html[data-shell="signature"]
-  [data-vxs-session-route]:has([data-vector-review-panel]:not([inert]) [data-vxs-browser])
-  [data-vxs-header]:not([data-scrolled]) {
+  [data-vxs-header]:not([data-scrolled]):has(
+    + [data-vector-session-split] > [data-vector-review-panel][data-vxs-pane="preview"]:not([inert])
+  ) {
   box-shadow: none;
 }
 
@@ -689,7 +693,7 @@ html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers])
 
 html[data-shell="signature"]
   :is([data-vxs-browser], [data-vxs-browser-servers])
-  [data-slot="play"]:not(:disabled):hover {
+  [data-slot="play"]:not([aria-disabled="true"]):hover {
   background: #474747;
 }
 

@@ -271,11 +271,10 @@ export function createSpeed(input: {
     modes: createMemo(() => modesFor(input.hosted(), input.research())),
     value,
     meta: createMemo(() => MODES.find((mode) => mode.id === value()) ?? MODES[0]!),
-    /** The first message has made its session: the speed picked for it stays. */
-    begin(sessionID: string) {
-      const chosen = picked[key()]
-      if (chosen) begun.set(sessionID, chosen)
-    },
+    /** Whether it holds before the session's messages are read, which can say that it is in Deep research. */
+    known: () => picked[key()] !== undefined || begun.has(key()),
+    /** The first message has made its session: the speed it goes out with stays. */
+    begin: (sessionID: string) => void begun.set(sessionID, picked[key()] ?? value()),
     set(mode: Mode) {
       begun.delete(key())
       setPicked(key(), mode)

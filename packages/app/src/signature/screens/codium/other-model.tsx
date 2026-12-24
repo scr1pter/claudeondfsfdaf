@@ -12,7 +12,7 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
@@ -20,6 +20,7 @@ import { useSDK } from "@/context/sdk"
 import { onePress, useNow } from "@/features/cloud/hosted/signature-hosted-bar"
 import { popularProviders } from "@/hooks/use-providers"
 import { useFreeLimit, useModelSource } from "@/signature/composer/model-picker/source"
+import { setOtherModelOpen } from "@/signature/composer/other-model-open"
 import { pickerModelKey, pickerModelName, type PickerModel } from "@/utils/provider-brand"
 import { outsidePlan } from "./codium-model"
 
@@ -67,6 +68,9 @@ export function OtherModel() {
   const all = () => command.trigger("model.choose")
   // The menu gives the focus back to its button first: a picker opened before that would lose it, and close again.
   const next: { run?: () => void } = {}
+  // With its last model the menu goes too, without a word.
+  createEffect(() => rows().size === 0 && setOtherModelOpen(false))
+  onCleanup(() => setOtherModelOpen(false))
   return (
     <Show
       when={rows().size > 0}
@@ -79,6 +83,7 @@ export function OtherModel() {
     >
       <VxsMenu
         modal={false}
+        onOpenChange={setOtherModelOpen}
         placement="top-end"
         // At the end of the message box's row, over the model's own button. The card itself scrolls away.
         getAnchorRect={(anchor) => {

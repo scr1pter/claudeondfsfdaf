@@ -220,7 +220,7 @@ function LinkFile(props: {
     <form
       data-part="link-file"
       aria-label={t("vxs.brain.record.link.open")}
-      onKeyDown={(event) => escape(event, props.onClose)}
+      onKeyDown={(event) => escape(event, props.onClose, Boolean(file().trim() || symbol().trim()))}
       onSubmit={async (event) => {
         event.preventDefault()
         const path = file().trim()

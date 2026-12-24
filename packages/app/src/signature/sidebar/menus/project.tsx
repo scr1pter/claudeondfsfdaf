@@ -50,13 +50,21 @@ export function ProjectActions(props: {
     return tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
   }
 
+  // It gives the focus back to what has it as it opens. That is the button from here on: the menu is gone by then, and a
+  // new draft's message box or a row of the list, drawn again just now, may have taken it. A turn later, because the
+  // layout closes an open launcher while the page changes.
+  const launcher = () =>
+    setTimeout(() => {
+      more()?.focus({ preventScroll: true })
+      ctx.bridge.open.launcher()
+    })
+
   // The launcher works in the repository of the open session or draft. From another repository's row a draft is opened
   // there first, and the launcher waits for that draft, so an agent never starts in the wrong repository; going anywhere
   // else ends the wait. The row takes these actions away when the pointer leaves it, so the wait has a root of its own.
   const newWorkspace = () => {
     const wanted = props.project.worktree
-    if (ctx.bridge.repository() === wanted && ctx.bridge.sessionDirectory() === wanted)
-      return ctx.bridge.open.launcher()
+    if (ctx.bridge.repository() === wanted && ctx.bridge.sessionDirectory() === wanted) return launcher()
     const from = location.pathname + location.search
     const draftID = newSession()
     if (!draftID) return
@@ -65,9 +73,8 @@ export function ProjectActions(props: {
         const at = location.pathname + location.search
         if (at === from) return
         dispose()
-        // After this update: the layout closes an open launcher while the page changes.
-        if (new URLSearchParams(location.search).get("draftId") === draftID)
-          setTimeout(() => ctx.bridge.open.launcher())
+        if (new URLSearchParams(location.search).get("draftId") !== draftID) return
+        launcher()
       }),
     )
   }

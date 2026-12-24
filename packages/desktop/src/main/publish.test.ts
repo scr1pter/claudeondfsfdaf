@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
 import { Egress } from "@vectordevai/core/local-mode/egress"
@@ -10,6 +10,9 @@ import { OpenFolders } from "@vectordevai/core/open-folders"
 
 import { fakeVercel } from "../../test/fake-vercel"
 import { plantInside, plantLinkedBin, repository, temporary } from "./git.fixture"
+
+// A log says "~" for the home folder, and on some computers the folder for temporary files is in it.
+const logged = (path: string) => path.replace(homedir(), "~")
 
 // publish reaches electron-store through cloud-console and electron's shell
 // through cloud-connections, so both are mocked before it is imported.
@@ -245,7 +248,7 @@ echo "https://${preview.url}"
       expect(await detectPublishTargets()).toMatchObject([{ available: true }])
       expect(existsSync(marker)).toBe(false)
       const result = await publishProject({ projectPath: root, target: "vercel" })
-      expect(result.log).toContain(`ran --yes vercel@${VERCEL_CLI_VERSION} deploy --yes --cwd ${root}\n`)
+      expect(result.log).toContain(`ran --yes vercel@${VERCEL_CLI_VERSION} deploy --yes --cwd ${logged(root)}\n`)
       expect(result.log).toContain("signed in yes, status=")
       expect(result).toMatchObject({ ok: true, providerDeploymentId: "dpl_own" })
       // With Vector Local on the CLI finds no repository, for git would run what the one in it names. With it off that
@@ -376,7 +379,7 @@ echo "https://${preview.url}"
       url: "https://shop-preview1.vercel.app/",
       providerDeploymentId: "dpl_preview",
     })
-    expect(result.log).toContain(`args deploy --yes --cwd ${project}\n`)
+    expect(result.log).toContain(`args deploy --yes --cwd ${logged(project)}\n`)
     expect(result.log).toContain(`org=team_1 project=${remote.id}`)
     expect(result.log).not.toContain(api.token)
     expect(browsed).toEqual(["https://shop-preview1.vercel.app"])
@@ -420,7 +423,7 @@ echo "https://${preview.url}"
       productionUrl: "https://shop.vercel.app",
       url: "https://shop.vercel.app",
     })
-    expect(result.log).toContain(`args deploy --yes --prod --skip-domain --cwd ${project}\n`)
+    expect(result.log).toContain(`args deploy --yes --prod --skip-domain --cwd ${logged(project)}\n`)
     expect(order).toEqual(["check shop-new.vercel.app"])
     expect(remote.productionId).toBe("dpl_new")
     expect(listDeployments(project)[0]).toMatchObject({

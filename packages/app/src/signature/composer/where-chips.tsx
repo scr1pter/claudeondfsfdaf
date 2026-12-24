@@ -194,7 +194,7 @@ export function HostChip(props: {
           place={{
             label: label(),
             here: host().label,
-            glyph: <HostGlyph cloud={chosen() || !host().local} />,
+            glyph: <HostGlyph cloud={cloud() || !host().local} />,
             cloud: props.cloud,
           }}
         />
@@ -367,6 +367,10 @@ export function ProjectPickerChip(props: {
           data-cc={row?.fit().project === "quiet" ? "" : undefined}
           data-missing={props.controller.selected() ? undefined : ""}
           aria-label={props.controller.selected() ? language.t("vxs.composer.project.aria", { name: name() }) : name()}
+          // The picker is drawn a moment before its field has the focus. An arrow key pressed then is for the picker.
+          onKeyDown={(event: KeyboardEvent) => {
+            if (props.controller.open()) move(event)
+          }}
         >
           <span data-slot="label">{name()}</span>
           <Chevron />

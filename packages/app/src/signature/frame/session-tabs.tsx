@@ -1,7 +1,7 @@
 // The strip above the stage with a tab for each open session (context/tabs, the same list today's titlebar shows).
 // The sidebar stays the main way to move; this is for the few sessions kept open. Drawn only when Settings asks.
 import { useLocation, useNavigate, useParams } from "@solidjs/router"
-import { createMemo, createSignal, For, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { Portal } from "solid-js/web"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
@@ -20,14 +20,14 @@ export function SessionTabs() {
     <Show when={strip.shown() && stage()}>
       {(mount) => (
         <Portal mount={mount()}>
-          <Strip />
+          <Strip stage={mount()} />
         </Portal>
       )}
     </Show>
   )
 }
 
-function Strip() {
+function Strip(props: { stage: Element }) {
   const ctx = useFrameContext()
   const tabs = useTabs()
   const server = useServer()
@@ -37,6 +37,13 @@ function Strip() {
   const navigate = useNavigate()
   const sidebar = useShellSidebar()
   const list = createMemo(() => tabs.store.filter((tab): tab is SessionTab => tab.type === "session"))
+  // The strip is the window's first row then, so the header under it leaves no room for the window's buttons (frame.css).
+  createEffect(() => {
+    if (!list().length) return
+    const stage = props.stage
+    stage.setAttribute("data-vxs-tabbed", "")
+    onCleanup(() => stage.removeAttribute("data-vxs-tabbed"))
+  })
   // As the titlebar matches a route to its tab: the session itself, or the one that launched the helper shown.
   const current = createMemo(() => {
     const own = list().find((tab) => tabHref(tab) === location.pathname)

@@ -187,6 +187,20 @@ for (const on of [true, false]) {
     await page.keyboard.type("Explain the")
     await mode(page).getByRole("button", { name: "Editor" }).click()
     await expect.poll(() => made.length).toBe(1)
+    if (on) {
+      // The session's page waits for its messages for a moment only: it comes up while the words are being typed.
+      await box(page).click()
+      await page.keyboard.type(" release script", { delay: 40 })
+      await expect(page).toHaveURL(/ses_made/)
+      await expect(box(page)).toHaveText(words)
+      gate.resolve()
+      await page.waitForTimeout(500)
+      expect(made).toEqual(["here"])
+      await expect(box(page)).toHaveText(words)
+      await page.reload()
+      await expect(box(page)).toHaveText(words, { timeout: 30_000 })
+      return
+    }
     await page.waitForTimeout(300)
     await box(page).click()
     await page.keyboard.type(" release script")
@@ -292,7 +306,8 @@ for (const back of [false, true])
     }
     if (back) {
       await leave()
-      await sidebar.getByRole("button", { name: "Back", exact: true }).click()
+      // Settings has the whole window, so the way back is its own.
+      await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Back to Vector" }).click()
       await expect(page).toHaveURL(/new-session/)
     }
     await box(page).focus()

@@ -88,6 +88,13 @@ export async function openSidebarEntry(page: Page, entry: Locator) {
   await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
 }
 
+/** The open Vectorscope: a sheet in the old design, a page in the new one. */
+export function vectorscope(page: Page) {
+  const name = { name: "Vectorscope", exact: true }
+  // The page's right-hand part can bear the page's name too.
+  return page.getByRole("dialog", name).or(page.getByRole("region", name)).first()
+}
+
 /** The open list of models: a dialog in the old design, a popover over its chip in the new one. */
 export function modelPicker(page: Page) {
   return page.locator(".vector-select-model-dialog, .vector-model-popover, [data-vxs-picker]")

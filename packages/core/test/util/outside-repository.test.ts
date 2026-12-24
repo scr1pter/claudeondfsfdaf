@@ -5,15 +5,17 @@ import { outsideRepository } from "@vectordevai/core/util/outside-repository"
 import { tmpdir } from "../fixture/tmpdir"
 
 // No program in the temporary folder is taken (SharedFolders), so each test names one beside its programs.
-const temporary = process.env.TMPDIR
+// Windows calls it TEMP.
+const variable = process.platform === "win32" ? "TEMP" : "TMPDIR"
+const temporary = process.env[variable]
 afterEach(() => {
-  delete process.env.TMPDIR
-  if (temporary !== undefined) process.env.TMPDIR = temporary
+  delete process.env[variable]
+  if (temporary !== undefined) process.env[variable] = temporary
 })
 
 test("looks past a PATH entry it cannot search to the program further along", async () => {
   await using tmp = await tmpdir()
-  process.env.TMPDIR = path.join(tmp.path, "tmp")
+  process.env[variable] = path.join(tmp.path, "tmp")
   const cwd = path.join(tmp.path, "repo")
   const tools = path.join(tmp.path, "tools")
   const file = path.join(tmp.path, "a-file")
@@ -44,7 +46,7 @@ test("looks past a PATH entry it cannot search to the program further along", as
 test("a .git it cannot read does not stop the lookup, and the repository above it still counts", async () => {
   if (process.platform === "win32") return
   await using tmp = await tmpdir()
-  process.env.TMPDIR = path.join(tmp.path, "tmp")
+  process.env[variable] = path.join(tmp.path, "tmp")
   const cwd = path.join(tmp.path, "repo", "nested")
   const inside = path.join(tmp.path, "repo", "bin")
   const tools = path.join(tmp.path, "tools")

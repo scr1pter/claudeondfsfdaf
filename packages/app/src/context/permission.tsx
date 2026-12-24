@@ -1,4 +1,4 @@
-import { type Accessor, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { type Accessor, createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { PermissionMode } from "@vectordevai/schema/permission-mode"
@@ -12,9 +12,9 @@ import { usePlatform } from "./platform"
 import { useParams } from "@solidjs/router"
 import { decode64 } from "@/utils/base64"
 import { formatServerError } from "@/utils/server-errors"
+import { stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import { trackAutoAnswer } from "./auto-answers"
-import { useSignature } from "@/signature/flag"
 import { useLanguage } from "./language"
 import { ANSWER_WITHIN_MS, modeKey, ownSettingsAllow, setMode } from "./permission-mode"
 import {
@@ -60,8 +60,10 @@ function hasPermissionPromptRules(permission: unknown) {
 /** How long after a failed automatic answer it is given again. After the last one the question is the person's. */
 const ANSWER_AGAIN_MS = [1_000, 3_000, 10_000]
 
-/** Changes to this window's own Full access settings, by key. Undefined takes one away. */
+/** Changes to the windows' own Full access settings, by key. Undefined takes one away. */
 type Accepts = Record<string, boolean | undefined>
+/** The changes made since this window opened, here and in the others, each with its time. */
+type Changes = Record<string, { accept: boolean | undefined; at: number }>
 
 /**
  * What this window holds and does about one server's modes and questions. Several of these providers are mounted at once
@@ -92,37 +94,60 @@ const windowState = createRefCountMap((scope) => {
   // The desktop reads the stored settings from the disk, and they then replace all that is held here. What was chosen
   // before that is only held, not saved over them, and is put on top of them once they are read.
   const [ready, setReady] = createSignal(!(init instanceof Promise))
-  const early: Accepts = {}
-  const hold = (accepts: Accepts) => {
-    if (!untrack(ready)) Object.assign(early, accepts)
-    setStore("autoAccept", accepts)
+  const changes: Changes = {}
+  // All of them each time: a window saves its whole copy, and one that did so meanwhile may not have had them yet.
+  const put = (stored = untrack(ready)) => {
+    if (Object.keys(changes).length === 0) return
+    const accepts = Object.fromEntries(Object.entries(changes).map(([key, item]) => [key, item.accept]))
+    if (stored) save("autoAccept", accepts)
+    else setStore("autoAccept", accepts)
   }
-  if (init instanceof Promise)
-    void init.then(
-      () => {
-        if (Object.keys(early).length > 0) save("autoAccept", early)
-        setReady(true)
-      },
-      () => setReady(true),
-    )
-  // Every window answers questions by its own copy, and an engine that knows no modes tells the others of no choice.
+  const read = Promise.resolve(init)
+    .catch(() => undefined)
+    .then(() => {
+      if (untrack(ready)) return
+      put(true)
+      setReady(true)
+    })
+  // Every window answers questions by its own copy, and an engine that knows no modes tells the others of no choice. The
+  // latest choice counts in all of them, and Manual where two are made at the same time. A window that opens asks for
+  // what the disk may not have yet.
   const others = new BroadcastChannel("vector.permission")
-  others.onmessage = (event: MessageEvent<{ scope: string; accepts: Accepts }>) => {
-    if (event.data.scope === scope) hold(event.data.accepts)
+  others.onmessage = (event: MessageEvent<{ scope: string; changes?: Changes }>) => {
+    if (event.data.scope !== scope) return
+    if (!event.data.changes) return others.postMessage({ scope, changes })
+    const later = Object.entries(event.data.changes).filter(([key, item]) => {
+      const own = changes[key]
+      return !own || item.at > own.at || (item.at === own.at && own.accept === true && item.accept !== true)
+    })
+    Object.assign(changes, Object.fromEntries(later))
+    put()
   }
+  others.postMessage({ scope })
   onCleanup(() => others.close())
   // The modes this window is telling the engine, until it has answered.
-  const [chosen, setChosen] = createStore<Record<string, PermissionMode.Mode | undefined>>({})
+  const [chosen, setChosen] = createStore<Record<string, { mode: PermissionMode.Mode; picked: boolean } | undefined>>(
+    {},
+  )
   // Requests auto-accept leaves to a person: a paired phone started their turn (Vector Remote, S6), or its own answer
   // did not reach the engine.
   const [held, setHeld] = createSignal<ReadonlySet<string>>(new Set())
   return {
     store,
     ready,
+    /** The stored settings are read. */
+    read,
     change(accepts: Accepts) {
-      others.postMessage({ scope, accepts })
-      if (!untrack(ready)) return hold(accepts)
-      save("autoAccept", accepts)
+      const now = Date.now()
+      const made = Object.fromEntries(
+        Object.entries(accepts).map(([key, accept]) => [
+          key,
+          { accept, at: Math.max(now, (changes[key]?.at ?? 0) + 1) },
+        ]),
+      )
+      Object.assign(changes, made)
+      others.postMessage({ scope, changes: made })
+      put()
     },
     chosen,
     setChosen,
@@ -136,6 +161,13 @@ const windowState = createRefCountMap((scope) => {
   }
 })
 
+/** Keeps what the window holds about a server while something in it goes on, also when its last page has gone. */
+const keep = (scope: string) =>
+  createRoot((dispose) => {
+    windowState(scope)
+    return dispose
+  })
+
 export type ManualAsks = ReturnType<ReturnType<typeof usePermission>["manualAsks"]>
 
 export const { use: usePermission, provider: PermissionProvider } = createSimpleContext({
@@ -146,10 +178,22 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     const serverSDK = useServerSDK()
     const serverSync = useServerSync()
     const platform = usePlatform()
-    const signature = useSignature()
     const language = useLanguage()
-    const { store, change, ready, chosen, setChosen, held, setHeld, telling, responded, deciding, enableVersion } =
-      windowState(serverSDK().scope)
+    const {
+      store,
+      change,
+      ready,
+      read,
+      chosen,
+      setChosen,
+      held,
+      setHeld,
+      telling,
+      responded,
+      deciding,
+      enableVersion,
+    } = windowState(serverSDK().scope)
+    if (!ready()) void read.then(keep(serverSDK().scope))
 
     const permissionsEnabled = createMemo(() => {
       const directory = props.directory?.() ?? decode64(params.dir)
@@ -211,7 +255,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       const sdk = serverSDK()
       const sync = serverSync()
       const top = conversation(sessionID, directory)
-      setChosen(top, mode)
+      const done = keep(sdk.scope)
+      setChosen(top, { mode, picked: input.taken !== undefined || untrack(() => chosen[top]?.picked === true) })
       const failed = (description: string) => {
         showToast({ variant: "error", title: language.t("toast.permissions.mode.failed.title"), description })
         return false
@@ -252,6 +297,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
           return taken
         })
         .finally(() => {
+          done()
           if (telling.get(top) !== told) return
           telling.delete(top)
           setChosen(top, undefined)
@@ -317,11 +363,11 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     /** Whether a conversation has Full access: by the mode the engine holds, or else by this window's setting. */
     const hasAutoAccept = (sessionID: string, directory?: string) =>
-      autoRespondsPermission(store.autoAccept, known(sessionID, directory), { sessionID }, directory, signature())
+      autoRespondsPermission(store.autoAccept, known(sessionID, directory), { sessionID }, directory)
 
     /** Whether the person wants Full access here: their choice on its way, or what the conversation has. */
     function wantsAutoAccept(sessionID: string, directory?: string) {
-      const mode = choice(sessionID, directory)
+      const mode = choice(sessionID, directory)?.mode
       return mode ? mode === "full" : hasAutoAccept(sessionID, directory)
     }
 
@@ -340,11 +386,16 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     /**
      * What the mode in the message box waits for: the mode the engine has yet to take, or `reading` while this window
-     * has yet to read what the engine can do, the conversation, or whether something works in one without a mode.
+     * has yet to read what the engine can do, the conversation, or whether something works in one without a mode. One
+     * the person picks waits also where the box says it already: the engine may hold none yet.
      */
     function modePending(sessionID: string, directory: string) {
-      const mode = choice(sessionID, directory)
-      if (mode) return (mode === "full") === isAutoAccepting(sessionID, directory) ? undefined : mode
+      const own = choice(sessionID, directory)
+      if (own) {
+        const shown = (own.mode === "full") === isAutoAccepting(sessionID, directory)
+        const holds = !own.picked || knowsNoModes() || engineMode(sessionID, directory) === own.mode
+        return shown && holds ? undefined : own.mode
+      }
       if (!ready()) return "reading" as const
       if (knowsNoModes() || engineMode(sessionID, directory)) return undefined
       if (!serverSync().capabilitiesRead() || serverSync().capabilitiesUnreached()) return "reading" as const
@@ -363,16 +414,15 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       if (held().has(permission.id)) return false
       const sessions = known(permission.sessionID, directory)
       // Manual counts from the moment it is chosen, Full access once the engine has taken it.
-      if (sessions.some((item) => chosen[item.id] === "manual")) return false
-      return autoRespondsPermission(store.autoAccept, sessions, permission, directory, signature())
+      if (sessions.some((item) => chosen[item.id]?.mode === "manual")) return false
+      return autoRespondsPermission(store.autoAccept, sessions, permission, directory)
     }
 
-    async function readAbove(sessionID: string, directory?: string, seen: string[] = []): Promise<void> {
-      const session =
-        known(sessionID, directory).find((item) => item.id === sessionID) ??
-        (await serverSync().session.resolve(sessionID))
+    // Another window or computer may have chosen Manual while this one heard nothing, so the engine is asked again.
+    async function readAbove(sessionID: string, seen: string[] = []): Promise<void> {
+      const session = await serverSync().session.resolve(sessionID, { force: true })
       if (!session.parentID || seen.includes(sessionID)) return
-      return readAbove(session.parentID, directory, [...seen, sessionID])
+      return readAbove(session.parentID, [...seen, sessionID])
     }
 
     const hold = (id: string) => setHeld((current) => new Set([...current].slice(-999)).add(id))
@@ -381,8 +431,7 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     // a phone's turn is held for a person, shown here as any other request is (Vector Remote, S6).
     async function willAutoRespond(permission: PermissionRequest, directory?: string) {
       if (!shouldAutoRespond(permission, directory)) return false
-      // The conversation above a helper may be one this window has not read, and in Manual.
-      const complete = await readAbove(permission.sessionID, directory).then(
+      const complete = await readAbove(permission.sessionID).then(
         () => true,
         () => false,
       )
@@ -507,6 +556,22 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     const ownSettings = createMemo(() => ownSettingsAllow(serverSync().globalConfig()?.permission))
 
+    /**
+     * Before the person sends a message or starts work in a conversation: the engine it goes to has the mode the box
+     * shows. False when it did not take it, and the person was told why, or when they stopped the conversation
+     * meanwhile: then nothing may be sent.
+     */
+    async function settle(sessionID: string, directory: string, client?: VectorClient): Promise<boolean> {
+      const stop = stopSignal(sessionID)
+      if (!ready()) await read
+      const full = wantsAutoAccept(sessionID, directory)
+      const taken =
+        !full && ownSettings() === "everything"
+          ? true
+          : await tell(sessionID, directory, full ? "full" : "manual", { to: client })
+      return taken && !stop.aborted
+    }
+
     return {
       ready,
       respond,
@@ -552,15 +617,9 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         if (ownSettings() === "everything") return "nothing" as const
         return ownSettings() === "some" || knowsNoModes() ? ("rules" as const) : ("mode" as const)
       },
-      /**
-       * Before the person sends a message or starts work in a conversation: the engine it goes to has the mode the box
-       * shows. False when it did not take it, and then nothing may be sent. The person was told why.
-       */
-      settle(sessionID: string, directory: string, client?: VectorClient) {
-        if (wantsAutoAccept(sessionID, directory)) return tell(sessionID, directory, "full", { to: client })
-        if (ownSettings() === "everything") return Promise.resolve(true)
-        return tell(sessionID, directory, "manual", { to: client })
-      },
+      settle,
+      /** The modes on their way to the engine for a conversation, until it has answered for the last of them. */
+      changing: (sessionID: string, directory: string) => telling.get(conversation(sessionID, directory)),
       permissionsEnabled,
     }
   },

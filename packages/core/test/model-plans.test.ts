@@ -702,15 +702,15 @@ test("current clients decode the v2 catalog leniently and keep Codium Auto only 
     plan: null,
     limits: { inFlight: 2 },
     models: [
-      { ...deep, lab: "deepseek", weight: 1, role: "default" },
-      auto,
-      { ...luna, lab: "a-new-lab", role: "a-new-role", weight: -1, manualOnly: "yes" },
+      { ...deep, lab: "deepseek", weight: 1, role: "default", minPlan: "vector-10" },
+      { ...auto, minPlan: "vector-10" },
+      { ...luna, lab: "a-new-lab", role: "a-new-role", weight: -1, minPlan: "a-new-plan", manualOnly: "yes" },
       { ...sol, locked: { plan: "vector-50", name: "Pro" }, preview: { until: "soon" } },
     ],
     judges: { [deep.id]: luna.id, [luna.id]: "vendor/unlisted" },
     review: { triage: deep.id, confirm: "vendor/unlisted" },
   })
-  // An unknown lab or role and malformed extras drop only those fields; plan null means Plus's locks and limits.
+  // An unknown lab, role or plan and malformed extras drop only those fields; plan null means Plus's locks and limits.
   expect(decoded.models.find((model) => model.id === luna.id)).toEqual(luna)
   expect(decoded).toMatchObject({ plan: null, limits: { inFlight: 2 }, judges: { [deep.id]: luna.id } })
   expect(decoded.review).toEqual({ triage: deep.id })
@@ -719,13 +719,13 @@ test("current clients decode the v2 catalog leniently and keep Codium Auto only 
   expect(decoded.models.find((model) => model.id === sol.id)?.locked).toEqual({ plan: "vector-50", name: "Pro" })
   const unlocked = await decode({ enabled: true, models: [deep, auto, luna, { ...sol, manualOnly: true }] })
   expect(unlocked.models.map((model) => model.id)).toEqual([deep.id, luna.id, sol.id])
-  const offered = await decode({ enabled: true, models: [deep, auto, luna, sol] })
+  const offered = await decode({ enabled: true, models: [deep, { ...auto, minPlan: "vector-10" }, luna, sol] })
   expect(offered.models.find((model) => model.id === ModelPlans.AUTO_ID)?.auto).toEqual(auto.auto)
   // Only Auto carries roles; any other entry's map is dropped.
   const extra = await decode({ enabled: true, models: [{ ...deep, auto: auto.auto }] })
   expect(extra.models[0]).toEqual(deep)
-  // What a picker is given of each entry: lab, role, locks and Auto's models, never the hidden weight.
-  expect(ModelPlans.listing(decoded.models[0]!)).toEqual({ lab: "deepseek", role: "default" })
+  // What a picker is given of each entry: lab, role, cheapest plan, locks and Auto's models, never the hidden weight.
+  expect(ModelPlans.listing(decoded.models[0]!)).toEqual({ lab: "deepseek", role: "default", minPlan: "vector-10" })
   expect(ModelPlans.listing(decoded.models.find((model) => model.id === sol.id)!)).toEqual({
     locked: { plan: "vector-50", name: "Pro" },
   })

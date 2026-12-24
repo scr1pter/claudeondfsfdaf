@@ -16,7 +16,7 @@ import { useFrameContext } from "../frame/frame-context"
 import { liveRequests } from "../frame/nav-order"
 import { useShellSidebar } from "../frame/stores"
 import { windowCovered } from "../frame/window-cover"
-import { shortcut } from "../sidebar/keys"
+import { useShortcuts } from "../sidebar/keys"
 import { Keyed } from "../sidebar/tree/keyed"
 import { liveTip } from "./live-model"
 
@@ -56,6 +56,7 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
 
 function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
   const ctx = useFrameContext()
+  const shortcuts = useShortcuts()
   const language = useLanguage()
   const navigate = useNavigate()
   const live = useLiveItems()
@@ -101,7 +102,7 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
           data-component="vxs-header-control"
           data-vxs-part="live-pill"
           aria-label={aria()}
-          title={`${language.t("vxs.header.live")}  ${shortcut(ctx, "⌘⇧L", "Ctrl+Shift+L")}`}
+          title={shortcuts.tip(language.t("vxs.header.live"), "live")}
         >
           <span data-vxs-part="live-glyph" data-state="needs">
             <LiveDiamond size={10} />
@@ -169,8 +170,7 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
                       const href = item().href
                       picked = item().state === "needs" ? href : undefined
                       setOpen(false)
-                      // A review or a cloud run has no page of its own yet: its row only closes the list.
-                      if (href) navigate(href)
+                      navigate(href)
                     }}
                   >
                     <span data-vxs-part="live-row-glyph">

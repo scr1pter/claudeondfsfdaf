@@ -104,7 +104,7 @@ import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { sameWorkspaceRevisions } from "@/utils/workspace-revisions"
 
 import FileTree, { CODESPACE_EXCLUDED_DIRECTORIES, type FileTreeMarker, type Kind } from "@/components/file-tree"
-import { PromptInput } from "@/components/prompt-input"
+import { PromptInput, type PromptInputProps } from "@/components/prompt-input"
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { SessionContextTab, SortableTab, FileVisual } from "@/components/session"
 import { useCommand } from "@/context/command"
@@ -1824,8 +1824,8 @@ export function CodespaceWorkbench(props: {
   diffs: () => readonly RenderDiff[]
   focusReviewDiff: (path: string) => void
   sessionId?: () => string | undefined
-  /** What a message to the agent waits for while the conversation is still being read. */
-  chat?: () => Promise<boolean> | undefined
+  /** The conversation while it is read for the first time, which a message to the agent waits for. */
+  chat?: PromptInputProps["chat"]
   onClose: () => void
   embedded?: boolean
   portalMount?: Node
@@ -4107,7 +4107,7 @@ export function SessionSidePanel(props: {
   focusReviewDiff: (path: string) => void
   reviewSnap: boolean
   size: Sizing
-  chat?: () => Promise<boolean> | undefined
+  chat?: PromptInputProps["chat"]
 }) {
   const layout = useLayout()
   const settings = useSettings()
@@ -5005,6 +5005,7 @@ export function SessionSidePanel(props: {
         id="review-panel"
         data-vector-review-panel
         data-vxs-panel={signature() ? panelStripKind(stripPanes()) : undefined}
+        data-vxs-pane={signature() && reviewOpen() ? panels.forTab(activeTab())?.id : undefined}
         // Signature names the panel after its open pane, as the boards do ("Changes"); a file tab keeps today's name.
         aria-label={language.t((signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles")}
         aria-hidden={!open()}

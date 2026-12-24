@@ -41,6 +41,7 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useSignature } from "@/signature/flag"
 import { handFocus } from "@/signature/frame/hand-focus"
 import { setPanelFacts } from "@/signature/session/panel-slots"
@@ -148,6 +149,7 @@ import { WORKSPACE_FILE_SAVED_EVENT, workspaceFileSavedMatchesDirectory } from "
 import { extractPromptFromParts, takenBack } from "@/utils/prompt"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
+import { stopWaits } from "@/utils/stop-signal"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { createSessionOwnership } from "./session/session-ownership"
 import { createSessionLineage } from "./session/session-lineage"
@@ -464,6 +466,8 @@ function CommitDialog(props: {
       // Closed while the check ran: that is a no.
       if (closed.signal.aborted || !dialogContext.isOpen()) return
       setChecking(false)
+      // The message was edited while the check ran: what was checked is not what would go out.
+      if (value !== message().trim()) return
       if (result.status !== "clean") {
         setWarned({ message: value, warning: commitWarning(result) })
         return
@@ -773,6 +777,8 @@ export default function Page() {
       // The new design keeps its message box beside a question; a message sent then queues, as a typed one does.
       const open = !isChildSession() && (signature() || !composer.blocked())
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
+      // The box is empty, but may wait for a terminal command: these are words for the agent.
+      if (signature()) prompt.capture().setShell(false)
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
       return true
@@ -976,7 +982,10 @@ export default function Page() {
   }
 
   createEffect(() =>
-    setPanelFacts("listed", signature() && store.changes !== "git" && reviewReady() ? reviewCount() : undefined),
+    setPanelFacts(
+      "listed",
+      signature() && store.changes !== "git" && reviewReady() && !reviewProblem() ? reviewCount() : undefined,
+    ),
   )
   onCleanup(() => setPanelFacts("listed", undefined))
 
@@ -1149,7 +1158,8 @@ export default function Page() {
   let promptDock: HTMLDivElement | undefined
   let dockHeight = 0
   let scroller: HTMLDivElement | undefined
-  let content: HTMLDivElement | undefined
+  // The chat may arrive after its page, and each session has its own.
+  const [content, setContent] = createSignal<HTMLDivElement>()
   let revealMessage = (_id: string) => {}
   let scrollToEnd = () => {}
   let scrollMark = 0
@@ -1559,6 +1569,12 @@ export default function Page() {
     )
   }
 
+  // Changes that are read now take the button's place, and the keyboard goes on in them.
+  const retryChanges = () =>
+    void vcsQuery.refetch().then((read) => {
+      if (read.data && !read.data.problem) setTree("asked", {})
+    })
+
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
     if ((store.changes === "git" || store.changes === "branch") && !reviewReady()) {
@@ -1570,7 +1586,19 @@ export default function Page() {
     }
     // A folder that Vector did not read says so before anything about a plan.
     const problem = reviewProblem()
-    if (problem) return <SessionReviewEmptyChangesV2 problem={problem} />
+    if (problem)
+      return (
+        <SessionReviewEmptyChangesV2
+          problem={problem}
+          action={
+            <Show when={signature()}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+                {language.t("vxs.review.tryAgain")}
+              </VxsButton>
+            </Show>
+          }
+        />
+      )
     return (
       <PlanChanges sessionID={params.id}>
         <SessionReviewEmptyChangesV2 />
@@ -1643,6 +1671,9 @@ export default function Page() {
     onModeChange: (mode: ChangeMode) => setStore("changes", mode),
     get empty() {
       return reviewEmptyV2()
+    },
+    get unread() {
+      return !!reviewProblem()
     },
     get footer() {
       return reviewFooterV2()
@@ -2042,14 +2073,11 @@ export default function Page() {
     scrollMark += 1
   }
 
-  createResizeObserver(
-    () => content,
-    () => {
-      const el = scroller
-      if (el) scheduleScrollState(el)
-      fill()
-    },
-  )
+  createResizeObserver(content, () => {
+    const el = scroller
+    if (el) scheduleScrollState(el)
+    fill()
+  })
 
   let captureHistoryAnchor = () => {}
   let restoreHistoryAnchor = (_done: boolean) => {}
@@ -2319,9 +2347,9 @@ export default function Page() {
   type Origin = ReturnType<typeof origin> & { files: { overwrite?: string[] } }
 
   const halt = (sessionID: string, from: Origin) => {
-    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
-    // As Stop does: a queued message sent now would make the undo final.
+    // As Stop does, also between two runs: a queued message sent now would make the undo final.
     void followups.pause(from.server, sessionID, "aborted")
+    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
     stopComputer(platform, sessionID)
     return from.client.session.abort({ sessionID }).catch(() => {})
   }
@@ -2330,6 +2358,8 @@ export default function Page() {
     mutationFn: async (input: { sessionID: string; messageID: string; from: () => Origin }) => {
       const from = input.from()
       const { client, target, box, files } = from
+      // So would one that waits to go out.
+      stopWaits(input.sessionID)
       // A copy: the store writes the next mark into the same object.
       const last = structuredClone(unwrap(target.session.get(input.sessionID)?.revert))
       await runPromptRollbackMutation({
@@ -2356,6 +2386,7 @@ export default function Page() {
       const from = input.from()
       const { client, target, box, files } = from
       const { sessionID, next } = input
+      stopWaits(sessionID)
       const last = structuredClone(unwrap(target.session.get(sessionID)?.revert))
 
       await runPromptRollbackMutation({
@@ -2565,7 +2596,7 @@ export default function Page() {
             ref={(el) => {
               inputRef = el
             }}
-            chat={timeline.arriving}
+            chat={timeline.chat}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
             onNewSessionWorktreeMade={(directory, from) => {
@@ -2634,6 +2665,8 @@ export default function Page() {
 
   const sessionErrorFallback = (error: unknown, reset: () => void) => {
     createEffect(on(sessionKey, reset, { defer: true }))
+    // The messages are asked for again once the server is back: what was wrong may be over.
+    createEffect(on(timeline.broken, (now, before) => before && !now && reset()))
     return (
       <SessionErrorFallback
         error={error}
@@ -2694,7 +2727,7 @@ export default function Page() {
                   }
                   centered={centered()}
                   setContentRef={(el) => {
-                    content = el
+                    setContent(el)
                     autoScroll.contentRef(el)
 
                     const root = scroller
@@ -2805,7 +2838,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
-            chat={timeline.arriving}
+            chat={timeline.chat}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}>

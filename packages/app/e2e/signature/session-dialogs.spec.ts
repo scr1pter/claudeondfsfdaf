@@ -3,7 +3,7 @@
 // deletes in routed requests. Run: bunx playwright test e2e/signature/session-dialogs.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
-import scenario, { KNOWN, OLD_LINKS, SHARE_URL } from "../tools/signature-scenarios/session-dialogs"
+import scenario, { KNOWN, OLD_LINKS, SHARE_URL, type GitlabSignIn } from "../tools/signature-scenarios/session-dialogs"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
@@ -433,17 +433,20 @@ test("a second Enter right after the one that closed a dialog does nothing to wh
 test("an Enter works at once after a dialog that Escape closed, also when Enter was used in it", async ({ page }) => {
   await open(page)
   await pickAndSettle(page, "Share publicly…")
-  // What takes the focus gets an Enter in the same moment.
+  // What takes the focus gets two in the same moment: one on a button, one on a row of its menu.
   await trigger(page).evaluate((button) => {
-    button.setAttribute("data-next", "dropped")
-    button.addEventListener("keydown", () => button.setAttribute("data-next", "through"))
-    button.addEventListener("focus", () =>
-      button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+    button.setAttribute("data-next", "0")
+    button.addEventListener("keydown", () =>
+      button.setAttribute("data-next", String(Number(button.getAttribute("data-next")) + 1)),
     )
+    button.addEventListener("focus", () => {
+      for (const _ of [1, 2])
+        button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+    })
   })
   await dialog(page, "share").getByRole("radio", { name: "Whole session" }).press("Enter")
   await page.keyboard.press("Escape")
-  await expect(trigger(page)).toHaveAttribute("data-next", "through")
+  await expect(trigger(page)).toHaveAttribute("data-next", "2")
 })
 
 test("share: the menu leaves out what an undo took back and says where older messages are", async ({ page }) => {
@@ -738,6 +741,52 @@ test("push: both hosts are in the palette, and GitLab gets the choice made", asy
   await push.getByRole("button", { name: "Commit & push" }).click()
   await expect(push.getByRole("button", { name: "Open on GitLab" })).toBeVisible()
   expect((await seen(page)).pushed).toMatchObject([{ repo: { pathWithNamespace: "you/vector-hands" } }])
+})
+
+test("push: a GitLab code that ran out leaves at once, and a dialog closed before its code waits for nothing", async ({
+  page,
+}) => {
+  await open(page, { github: { state: "repos" }, gitlab: "signed-out" })
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  const asked = () =>
+    page.evaluate(() => {
+      const seen = (window as unknown as { __gitlab: GitlabSignIn }).__gitlab
+      return { starts: seen.codes.length, waits: seen.answers.length, cancelled: seen.cancelled }
+    })
+  const code = (index: number, value: string) =>
+    page.evaluate(([index, value]) => (window as unknown as { __gitlab: GitlabSignIn }).__gitlab.codes[index]!(value), [
+      index,
+      value,
+    ] as const)
+  const push = dialog(page, "push")
+  const start = async () => {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await palette.getByRole("combobox").fill("Push to GitLab…")
+    await palette.getByRole("option", { name: "Push to GitLab…" }).click()
+    await push.getByRole("button", { name: "Connect GitLab" }).click()
+  }
+  await start()
+  await code(0, "OLD-CODE")
+  await expect(push).toContainText("OLD-CODE")
+  await page.evaluate(() =>
+    (window as unknown as { __gitlab: GitlabSignIn }).__gitlab.answers[0]!({ ok: false, error: "The code expired." }),
+  )
+  await push.getByRole("button", { name: "Try again" }).click()
+  await expect(push).not.toContainText("OLD-CODE")
+  await expect(push.getByRole("button", { name: "Contacting GitLab…" })).toBeVisible()
+  // Closed before the new code came: nothing waits for it, and a sign-in begun elsewhere meanwhile is left alone.
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  await code(1, "UNSEEN")
+  await start()
+  await code(2, "NEW-CODE")
+  await expect(push).toContainText("NEW-CODE")
+  expect(await asked()).toEqual({ starts: 3, waits: 2, cancelled: 0 })
+  // Closed while a code is on show, its wait ends.
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  expect(await asked()).toEqual({ starts: 3, waits: 2, cancelled: 1 })
 })
 
 test("push: the chosen repository stays on show, above the others, while a search hides it", async ({ page }) => {

@@ -257,13 +257,16 @@ test("flag on: the mode control has the board's tooltip and menu width", async (
   await expect(check("Git changes")).toBeVisible()
   await expect(check("Last turn changes")).toBeHidden()
 
-  // The chip counts the files listed, the header those of the working tree.
+  // The chip counts the files listed, the header and the Panels menu those of the working tree.
   const badge = page.locator('[data-vxs-part="pane-badge"]')
   await expect(badge.first()).toHaveText("6")
   await page.getByRole("option", { name: "Last turn changes" }).click()
   await expect(slot(page, "summary-label")).toContainText("1 file changed last turn")
   await expect(badge.first()).toHaveText("1")
   await expect(page.locator('[data-vxs-tool="changes"]')).toContainText("6")
+  await page.locator('[data-vxs-tool="panels"]').click()
+  const row = page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Changes" })
+  await expect(row.locator('[data-slot="count"]')).toHaveText("6")
 })
 
 test("flag on: an edited comment is saved with Comment, as on the board", async ({ page }) => {
@@ -633,4 +636,26 @@ test("flag on: a comment's chip shows the comment when the list on show does not
   await page.getByRole("button", { name: "Go to comment in config.ts" }).click()
   await expect(slot(page, "file-name").last()).toHaveText("config.ts")
   await expect(page.locator('[data-slot="line-comment-v2-text"]', { hasText: "Name the unit." })).toBeInViewport()
+})
+
+test("flag on: changes that could not be read are not called none, and can be read again", async ({ page }) => {
+  const git = { fails: true }
+  await page.setViewportSize({ width: 1520, height: 900 })
+  const setup = scenario({})
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { on: true, storage: setup.storage })
+  await page.route(/\/vcs\/diff(?:\?|$)/, (route) =>
+    git.fails ? route.fulfill({ status: 500, json: { message: "git is missing" } }) : route.fallback(),
+  )
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  const list = slot(page, "list")
+  await expect(list.getByText("Vector could not read the changes")).toBeVisible({ timeout: 30_000 })
+  await expect(list.getByText("No file changes yet")).toHaveCount(0)
+  await expect(list.getByText("0 files changed")).toHaveCount(0)
+  git.fails = false
+  await list.getByRole("button", { name: "Try again" }).click()
+  await expect(slot(page, "file-row")).toHaveCount(6)
+  await expect(slot(page, "file-row").first()).toBeFocused()
 })

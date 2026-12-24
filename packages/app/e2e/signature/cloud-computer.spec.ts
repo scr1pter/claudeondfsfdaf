@@ -284,7 +284,10 @@ for (const place of ["bar", "card"] as const) {
     await expect(lines).toHaveCount(1)
     await of(CLOUD_TITLE, "Stop").click()
     await of(CLOUD_TITLE, "Stop now").click()
-    await expect(lines).toHaveCount(0)
+    // A card stays, and says that it was stopped.
+    await expect(lines.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0)
+    if (place === "card") await expect(lines).toHaveAttribute("data-tone", "stopped")
+    else await expect(lines).toHaveCount(0)
     expect((await calls(page, "stop")).map((call) => call.id)).toEqual([OTHER_RUN, RUN])
   })
 }
@@ -385,7 +388,7 @@ test("a control window is closed too when its chat was left before Stop was pres
   const card = page.locator('[data-component="vxs-tasks-cloud"]')
   await card.getByRole("button", { name: "Stop", exact: true }).click()
   await card.getByRole("button", { name: "Stop now" }).click()
-  await expect(card).toHaveCount(0)
+  await expect(card).toHaveAttribute("data-tone", "stopped")
   await cloud(page, (cloud) => void (cloud.waits = []), undefined)
   await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
 })
@@ -467,7 +470,8 @@ test("Stop on a card in the Tasks pane takes two presses, and a held key is one"
   await expect(card.getByRole("button", { name: "Stop now" })).toBeFocused()
   expect(await calls(page, "stop")).toEqual([])
   await page.keyboard.press("Enter")
-  await expect(card).toHaveCount(0)
+  await expect(card).toHaveAttribute("data-tone", "stopped")
+  await expect(card.getByRole("button")).toHaveCount(0)
   expect(await calls(page, "stop")).toHaveLength(1)
 })
 
@@ -715,10 +719,7 @@ test("a job started from this chat can open beside it", async ({ page }) => {
   await page.locator('[data-chip="host"]').click()
   await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
   await page.getByRole("dialog").getByRole("textbox").first().fill("Run the packaging dry run")
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /^Start/ })
-    .click()
+  await page.getByRole("dialog").getByRole("button", { name: "Start", exact: true }).click()
   await expect(bar(page)).toContainText("Run the packaging dry run · Working")
   await watch(page)
   expect(await page.evaluate((key) => localStorage.getItem(key), LINKS_KEY)).toContain(`hs_${"c".repeat(26)}`)
@@ -893,14 +894,12 @@ test("a new session on the cloud computer opens with its words in the form, and 
   await expect(messageBox(page)).toHaveText("Run the packaging dry run")
   await host.click()
   await page.getByRole("menuitemradio", { name: "Cloud computer" }).click()
-  await form.getByRole("button", { name: /^Start/ }).click()
+  await form.getByRole("button", { name: "Start", exact: true }).click()
   await expect(bar(page)).toContainText("Run the packaging dry run · Working")
   expect(sent).toEqual([])
 })
 
-test("with zero data retention and the web off, the cloud computer's row says why it cannot be picked", async ({
-  page,
-}) => {
+test("with zero data retention the cloud computer's row says why it cannot be picked", async ({ page }) => {
   const setup = scenario({ runs: [] })
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
@@ -934,7 +933,7 @@ test("with zero data retention and the web off, the cloud computer's row says wh
   const row = page.getByRole("menuitemradio", { name: "Cloud computer" })
   await expect(row).toHaveAttribute("aria-disabled", "true")
   await expect(page.getByRole("menu", { name: "Host" })).toContainText(
-    "Zero data retention is on and the web is off, so nothing goes to your cloud computer.",
+    "Zero data retention is on, so nothing goes to your cloud computer.",
   )
   await row.click({ force: true })
   await expect(page.locator('[data-chip="host"]')).toHaveAccessibleName("This Mac")
@@ -1012,13 +1011,20 @@ function vectorLocal(page: Page) {
   return { route, said }
 }
 
-test("under Vector Local the cloud computer's row says why it cannot be picked", async ({ page }) => {
+test("under Vector Local the place button shows what was sent, and offers no cloud computer", async ({ page }) => {
   const local = vectorLocal(page)
   local.said.now = "on"
-  const { host } = await draft(page, { before: local.route })
+  const before = async () => {
+    await local.route()
+    await page.route(/\/local\/egress\/summary(?:\?|$)/, (route) =>
+      route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, json: {} }),
+    )
+  }
+  const { host } = await draft(page, { before })
   await host.click()
-  await expect(page.getByRole("menuitemradio", { name: "Cloud computer" })).toHaveAttribute("aria-disabled", "true")
-  await expect(page.getByRole("menu", { name: "Host" })).toContainText("Off in Vector Local")
+  const sent = page.locator('[data-vxs-models="sent"]')
+  await expect(sent).toBeVisible()
+  await expect(sent.getByText("Cloud computer", { exact: true })).toHaveCount(0)
 })
 
 for (const now of ["on", "unread"] as const)
@@ -1053,7 +1059,7 @@ for (const now of ["on", "unread"] as const)
     await expect(form.getByRole("textbox").first()).toHaveValue("Run the packaging dry run")
     await expect(page.getByText(why)).toHaveCount(0, { timeout: 15_000 })
     local.said.now = now
-    await form.getByRole("button", { name: /^Start/ }).click()
+    await form.getByRole("button", { name: "Start", exact: true }).click()
     await expect(page.getByText(why).first()).toBeVisible()
     await page.waitForTimeout(500)
     expect(await calls(page, "start")).toEqual([])
@@ -1253,6 +1259,7 @@ test("with the redesign off, today's bar and window are as they were", async ({ 
 
 // Zero data retention: what a person types on the cloud computer leaves this one, so it can be watched and not driven.
 const ONLY_WATCH = "Zero data retention is on, so you can only watch."
+const BEGAN_UNDER_IT = "This conversation started under zero data retention, so you can only watch."
 const UNREAD = "Vector could not read zero data retention, so you can only watch."
 /** The engine reloads its settings, as it does when another window changes them. */
 const RELOADED = {
@@ -1358,6 +1365,19 @@ test("one read that fails ends nobody's control, and is asked again", async ({ p
   expect(await modes(page)).toEqual(["control"])
 })
 
+test("control ends when zero data retention is read again and no answer comes", async ({ page }) => {
+  const engine: { answer?: Promise<{ enabled: boolean }> } = {}
+  const events: object[] = []
+  await open(page, {}, { events, retention: () => engine.answer ?? { enabled: false } })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  engine.answer = new Promise(() => {})
+  events.push(RELOADED)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view", { timeout: 10_000 })
+  await expect(bar(page)).toContainText(UNREAD)
+  expect(await modes(page)).toEqual(["control", "view"])
+})
+
 test("after a read that failed, Take over in the bar gives control in the open pane too", async ({ page }) => {
   const engine = { fails: false }
   const events: object[] = []
@@ -1393,7 +1413,7 @@ test("a chat that began under zero data retention keeps its run to watch", async
   const metadata = { [CLOUD_ID]: { [ZDR_STICKY_METADATA]: true } }
   await open(page, { metadata }, { retention: () => ({ enabled: false, web: false }) })
   await button(page, "Take over").click()
-  await expect(bar(page)).toContainText(ONLY_WATCH)
+  await expect(bar(page)).toContainText(BEGAN_UNDER_IT)
   expect(await calls(page, "takeover")).toEqual([])
 })
 
@@ -1438,7 +1458,8 @@ test("the card in the Tasks pane keeps to zero data retention too", async ({ pag
   retention.enabled = false
   events.push(RELOADED)
   await expect(async () => {
-    await card.getByRole("button", { name: "Take over" }).click({ timeout: 1_000 })
+    // The page hears of the change a moment later, and a press before that is refused.
+    if ((await windows()).length === 0) await card.getByRole("button", { name: "Take over" }).click({ timeout: 1_000 })
     expect(await windows()).toEqual(["control"])
   }).toPass()
   await expect(card.getByRole("button", { name: "Open control" })).toBeVisible()
@@ -1641,7 +1662,7 @@ test("a run without a known chat keeps to the one its window was opened from", a
     history.pushState({}, "", location.pathname.replace(/[^/]+$/, id))
     dispatchEvent(new PopStateEvent("popstate"))
   }, OTHER_CHAT)
-  await expect(today).toContainText(ONLY_WATCH)
+  await expect(today).toContainText(BEGAN_UNDER_IT)
   await page.waitForTimeout(1_000)
   expect(await calls(page, "end-control")).toEqual([])
   // From there its own chat still counts.

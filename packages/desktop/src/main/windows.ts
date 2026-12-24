@@ -1,4 +1,5 @@
 import windowState from "electron-window-state"
+import { signatureByDefault } from "@vectordevai/app/signature-default"
 import { resolveThemeVariant } from "@vectordevai/ui/theme/resolve"
 import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
@@ -18,6 +19,8 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
+import { APP_NAMES } from "../shared/app-names"
+import { CHANNEL } from "./constants"
 import { exportDebugLogs, write as writeLog } from "./logging"
 import { loggedAddress } from "./security-redaction"
 import { getStore, removeStoreFile } from "./store"
@@ -89,6 +92,7 @@ const materials = createWindowMaterials({
   dark: (win) => (win && titlebarThemes.get(win)?.mode) !== "light",
   background: () => backgroundColor ?? defaultBackgroundColor(),
   updateTitlebar: (win) => updateTitlebar(win),
+  signatureByDefault: signatureByDefault(CHANNEL),
   read: () => getStore().get(WINDOW_DESIGN_KEY),
   write: (design) => (design ? getStore().set(WINDOW_DESIGN_KEY, design) : getStore().delete(WINDOW_DESIGN_KEY)),
 })
@@ -126,7 +130,19 @@ export function setBackgroundColor(color: string) {
 export function setWindowDesign(contents: WebContents, value: unknown) {
   const design = readDesign(value)
   const win = getMainWindows().find((item) => item.webContents.id === contents.id)
-  if (design && win) materials.set(win, design)
+  if (!design || !win) return
+  materials.set(win, design)
+  designed.told(design.signature)
+}
+
+const designed = { told: (_signature: boolean) => {} }
+
+/** Whether the next window opens in the new design: what a page last said, or the build's default. */
+export const opensInSignature = () => materials.opening().design.signature
+
+/** Called each time a main window's page has said which design it is in. */
+export function setDesignHandler(handler: (signature: boolean) => void) {
+  designed.told = handler
 }
 
 /** The system says when its look changes; a window that gets focus asks again, since not every change is said. */
@@ -281,7 +297,7 @@ export function createMainWindow(id: string = randomUUID()) {
     height: bounds.height,
     show: false,
     autoHideMenuBar: true,
-    title: "Vector",
+    title: APP_NAMES[CHANNEL],
     icon: iconPath(),
     ...(process.platform === "darwin" ? { titleBarStyle: "hidden" as const } : {}),
     ...(process.platform === "win32"
@@ -300,6 +316,7 @@ export function createMainWindow(id: string = randomUUID()) {
   })
 
   if (process.platform === "win32") overlaid.add(win)
+  keepTitle(win)
   allowRendererPermissions(win)
   wireWindowRecovery(win, id)
   keepOnRenderer(win.webContents)
@@ -349,11 +366,12 @@ export function createBrowserWindow(route: string) {
     minHeight: 320,
     show: false,
     autoHideMenuBar: true,
-    title: "Vector",
+    title: APP_NAMES[CHANNEL],
     icon: iconPath(),
     backgroundColor: backgroundColor ?? defaultBackgroundColor(),
     webPreferences: SURFACE_PREFERENCES,
   })
+  keepTitle(win)
   wireWindowRecovery(win, "browser")
   wireZoom(win)
   win.once("ready-to-show", () => win.show())
@@ -361,6 +379,11 @@ export function createBrowserWindow(route: string) {
   win.once("closed", () => lastWindow(win))
   loadSurface(win.webContents, "browser", route)
   return win
+}
+
+/** The page is called "Vector" in every build, so it may not rename the window: Vector Beta runs beside Vector. */
+function keepTitle(win: BrowserWindow) {
+  win.on("page-title-updated", (event) => event.preventDefault())
 }
 
 /** Loads a second copy of the app that shows one part of one session, guarded as a main window's page is. */

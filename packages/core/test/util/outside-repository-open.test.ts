@@ -16,6 +16,7 @@ import { GitState } from "@vectordevai/core/git-state"
 import { OpenFolders } from "@vectordevai/core/open-folders"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { outsidePath, outsideRepository } from "@vectordevai/core/util/outside-repository"
+import { trust } from "../fixture/git-programs"
 import { tmpdir } from "../fixture/tmpdir"
 
 // The engine's own git and rg run outside any sandbox. A command in one project may write a PATH folder there (an
@@ -251,6 +252,8 @@ linux(
       const text = await git(main.directory, PATH, ...args)
       return { text, ran: Array.from(new Set((await fs.readFile(seen, "utf8")).trim().split("\n"))) }
     }
+    // The filter is the repository's own, and runs because the person trusts that.
+    await trust(main.directory)
     const status = ["status", "--porcelain", "--untracked-files=no"]
     // What this is about: the first one on PATH runs.
     expect(await run(...status)).toEqual({ text: " M f\n", ran: ["planted git-lfs"] })

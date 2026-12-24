@@ -21,6 +21,7 @@ import { useGlobal } from "@/context/global"
 import { directoryKey } from "@/context/global-sync/utils"
 import { useLanguage } from "@/context/language"
 import { PermissionProvider, usePermission } from "@/context/permission"
+import { mayLeave } from "@/context/permission-mode"
 import { usePlatform } from "@/context/platform"
 import { ServerConnection, useServer } from "@/context/server"
 import { ServerSDKProvider, useServerSDK } from "@/context/server-sdk"
@@ -34,6 +35,7 @@ import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/sessio
 import { Identifier } from "@/utils/id"
 import { formatServerError, isLocalSessionNotFoundError, isSessionNotFoundError } from "@/utils/server-errors"
 import { sessionHref } from "@/utils/session-route"
+import { stopSignal } from "@/utils/stop-signal"
 import { showToast } from "@/utils/toast"
 import {
   adopt,
@@ -87,8 +89,12 @@ export type DrainEnv = {
   known(item: FollowupItem): boolean
   /** Waits for that when the user sends the item; false, and the user told, when the engine could not say it. */
   check(item: FollowupItem): Promise<boolean>
-  /** sendFollowupDraft with this message ID. */
-  send(item: FollowupItem, messageID: string): Promise<boolean>
+  /**
+   * sendFollowupDraft with this message ID. What it asks first can take seconds: `running` says, right before the words
+   * leave, whether the queue still goes on, as another window may have paused it. False, too, once `stop` says that the
+   * conversation was stopped.
+   */
+  send(item: FollowupItem, messageID: string, stop: AbortSignal, running: () => Promise<boolean>): Promise<boolean>
   /** Whether the engine already has the message a claim named. */
   delivered(item: FollowupItem, messageID: string): Promise<boolean>
   notFound(error: unknown, sessionID: string): boolean
@@ -166,7 +172,7 @@ export function createFollowupDrain(input: {
     return "failed"
   }
 
-  const deliver = async (head: FollowupItem): Promise<DrainResult> => {
+  const deliver = async (head: FollowupItem, stop: AbortSignal): Promise<DrainResult> => {
     const session = head.sessionID
     let messageID: string
     if (head.claim) {
@@ -193,7 +199,7 @@ export function createFollowupDrain(input: {
 
     input.onSending?.(session, head.id)
     try {
-      const sent = await env.send(head, messageID)
+      const sent = await env.send(head, messageID, stop, async () => !(await store.read(server, session))?.paused)
       if (!sent) {
         await update(session, (current) => release(current, head.id) ?? KEEP)
         return "held"
@@ -208,6 +214,7 @@ export function createFollowupDrain(input: {
   }
 
   const step = async (session: string, manual: string | undefined): Promise<DrainResult> => {
+    const stop = stopSignal(session)
     const queue = await store.read(server, session)
     const head = manual === undefined ? queue?.items[0] : queue?.items.find((item) => item.id === manual)
     if (!queue || !head) return "empty"
@@ -228,11 +235,12 @@ export function createFollowupDrain(input: {
     if (manual !== undefined) {
       if (gate.child) return "held"
       // Send now and Retry are the user resuming the queue: the pause, the failure and the last run's ending go.
-      await update(session, (current) => retry(current, gate.lastRun.id) ?? KEEP)
-      return deliver(head)
+      // Unless it was stopped meanwhile: that pause stays.
+      await update(session, (current) => (stop.aborted ? KEEP : (retry(current, gate.lastRun.id) ?? KEEP)))
+      return stop.aborted ? "held" : deliver(head, stop)
     }
     const next = nextToSend(queue, gate)
-    if ("send" in next) return env.known(next.send) ? deliver(next.send) : "waiting"
+    if ("send" in next) return env.known(next.send) ? deliver(next.send, stop) : "waiting"
     if (next.hold === "ended") {
       const reason = next.reason
       await update(session, (current) => pause(current, reason, env.now()) ?? KEEP)
@@ -298,7 +306,8 @@ export function createFollowupDrain(input: {
  * turn instead: that send marks nothing busy, and when it fails it never shows the running session idle (5.I.1).
  * `settle` sees to it that the conversation has a mode in the engine: an item an older version queued can wait in one
  * that has none. Where the engine does not take it, the item fails and stays for Retry. `allowed` is the last question
- * before the words leave: what zero data retention says by then. A no leaves the item where it is.
+ * before the words leave: what zero data retention says by then. A no leaves the item where it is. `changing`: a mode
+ * the person picked meanwhile, which the item waits for.
  */
 export async function sendQueued(input: {
   client: Parameters<typeof sendFollowupDraft>[0]["client"]
@@ -310,10 +319,12 @@ export async function sendQueued(input: {
   messageID: string
   settle: () => Promise<boolean>
   allowed: () => Promise<boolean>
+  changing: () => Promise<boolean> | undefined
   t: (key: string) => string
+  stop?: AbortSignal
 }) {
   if (!(await input.settle())) throw new Error(input.t("toast.permissions.mode.failed.title"))
-  if (!(await input.allowed())) return false
+  if (!(await mayLeave(input.allowed, input.changing))) return false
   const steering = input.serverSync.session.data.session_working(input.item.sessionID)
   return sendFollowupDraft({
     client: input.client,
@@ -324,6 +335,7 @@ export async function sendQueued(input: {
     draft: input.item,
     messageID: input.messageID,
     optimisticBusy: !steering,
+    stop: input.stop,
   })
 }
 
@@ -586,7 +598,7 @@ function ServerDrain() {
       })
       return false
     },
-    async send(item, messageID) {
+    async send(item, messageID, stop, running) {
       // The claim took time, and an engine that reloaded its settings meanwhile is being asked again.
       if (!env.known(item)) return false
       const sync = directoryOf(item.sessionDirectory)
@@ -600,12 +612,14 @@ function ServerDrain() {
         serverSync: serverSync(),
         item,
         messageID,
+        stop,
         // One that goes out by itself leaves the mode of a conversation that has one: the latest choice may have been
         // made in another window. Send now and Resume settle it where they are pressed (pages/session.tsx).
         settle: async () =>
           permission.hasMode(item.sessionID, item.sessionDirectory) ||
           permission.settle(item.sessionID, item.sessionDirectory, client),
-        allowed: async () => item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS)),
+        allowed: async () => (item.shell === true || (await zdr.confirm(ZDR_CONFIRM_MS))) && (await running()),
+        changing: () => permission.changing(item.sessionID, item.sessionDirectory),
         t: language.t,
       })
     },

@@ -50,6 +50,8 @@ export type DesktopMenuItem = {
   role?: DesktopMenuRole
   href?: string
   accelerator?: Partial<Record<DesktopMenuPlatform, string>>
+  /** The keys in the new design, where they are others. */
+  signatureAccelerator?: Partial<Record<DesktopMenuPlatform, string>>
   enabled?: "updater"
   platforms?: DesktopMenuPlatform[]
 }
@@ -97,6 +99,7 @@ export const DESKTOP_MENU: DesktopMenu[] = [
         label: "New Session",
         command: "session.new",
         accelerator: { macos: "Shift+Cmd+S" },
+        signatureAccelerator: { macos: "Cmd+N" },
       },
       { type: "item", label: "Open Repository...", command: "project.open", accelerator: { macos: "Cmd+O" } },
       {

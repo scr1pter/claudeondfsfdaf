@@ -115,6 +115,8 @@ describe("swarm lifecycle", () => {
           return Response.json({ data: {} })
         }
         if (path === "/api/session/active") return Response.json({ data: { planner: { type: "busy" } } })
+        // Ordinary chats: none.
+        if (path === "/session/status") return Response.json({})
         if (path === "/api/session/planner/interrupt") return new Response(null, { status: 204 })
         return new Response("Unexpected request", { status: 404 })
       },
