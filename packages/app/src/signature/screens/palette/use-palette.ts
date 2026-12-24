@@ -181,8 +181,9 @@ export function usePalette(input: {
         project: row?.project ?? "",
         state: item.state,
         updated: item.updated,
-        cloud: row?.cloud ?? item.kind === "cloud",
+        cloud: row?.cloud || item.kind === "cloud",
         href: row?.href ?? item.href,
+        open: item.open,
       }
     })
     const now = new Map(items.map((row) => [row.id, row]))
@@ -190,7 +191,7 @@ export function usePalette(input: {
     // The tree has an ended session, unless it is old, archived or deleted. A deleted one cannot be opened.
     const ended = (row: SessionRow): SessionRow => {
       const info = serverSync().session.get(row.id.slice("session:".length))
-      return { ...row, state: info?.time.archived ? "archived" : "done", href: info && row.href }
+      return { ...row, state: info?.time.archived ? "archived" : "done", href: info && row.href, open: undefined }
     }
     return [
       ...before.map((row) => now.get(row.id) ?? known.get(row.id) ?? ended(row)),
