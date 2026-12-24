@@ -1419,6 +1419,28 @@ describe("tabs", () => {
 })
 
 describe("the request log", () => {
+  test("a page cannot make its own log slow, or leave half a secret or a coloured one in it", async () => {
+    await run({ contextId: "ses_long", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const say = (message: string) => page.emit("console-message", { level: "info", message, sourceId: "", lineNumber: 1 })
+    const started = performance.now()
+    say("-eyJaaaaaaaaaaa".repeat(20_000))
+    const id = ++ids.request
+    const url = `http://localhost:3000/?a=${"-eyJaaaaaaaaaaa".repeat(20_000)}`
+    session().web.get("sendHeaders")!({ id, url, method: "GET", webContentsId: page.id, resourceType: "xhr" })
+    session().web.get("completed")!({ id, url, method: "GET", webContentsId: page.id, resourceType: "xhr", statusCode: 200 })
+    expect(performance.now() - started).toBeLessThan(1_000)
+    say(`token=${"x".repeat(3_978)} ghp_leaked${"a".repeat(40)}`)
+    say("\u001b[32mtoken\u001b[39m=\u001b[33mleaked\u001b[39m")
+    say("{ token: { value: 'leaked', type: 'x' } }")
+    const agents = await run({ contextId: "ses_long", command: "listTabs" })
+    expect(agents.console).toHaveLength(4)
+    ;[agents.console, agent.readBrowserAgentLogs("ses_long").console].forEach((entries) =>
+      expect(JSON.stringify(entries)).not.toMatch(/leaked|ghp_|u001b/),
+    )
+    await run({ contextId: "ses_long", command: "closeBrowser" })
+  })
+
   test("lists each request of the tab, redacted; failed answers and failed requests are network errors too", async () => {
     await run({ contextId: "ses_requests", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
@@ -1543,6 +1565,19 @@ describe("the device Inspect shows the page as", () => {
     await measure({ device })
     expect(one.zoom).toBe(0.5)
     await run({ contextId: "ses_one", command: "closeBrowser" })
+  })
+
+  test("a task that closes its browser leaves its frame's zoom on no other page of the site", async () => {
+    await run({ contextId: "ses_behind", command: "openUrl", url: "http://localhost:5000/" })
+    const behind = latest().webContents
+    await run({ contextId: "ses_behind", command: "openTab", url: "http://127.0.0.1:5000/" })
+    await run({ contextId: "ses_framed", command: "openUrl", url: "http://localhost:3000/" })
+    const measure = await show("ses_framed")
+    await measure({ device })
+    expect(behind.zoom).toBe(0.5)
+    await run({ contextId: "ses_framed", command: "closeBrowser" })
+    expect(behind.zoom).toBe(1)
+    await run({ contextId: "ses_behind", command: "closeBrowser" })
   })
 
   test("two tabs of one task on one site: the one in front always has its own frame, over a switch and a navigation", async () => {

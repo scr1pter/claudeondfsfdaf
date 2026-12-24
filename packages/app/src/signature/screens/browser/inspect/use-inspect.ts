@@ -20,7 +20,7 @@ import { onPickEscape } from "./escape"
 import { consoleRows, networkRows, rowLabel, type ConsoleRow, type LogRow, type NetworkRow } from "./logs"
 import { areaParts, attachmentsOf, elementParts, logPart, splitAttachments, withNote } from "./report"
 import { createServerLog } from "./server-log"
-import { inspectSettings, setCleared, setInspect, type Tool } from "./store"
+import { inspectSettings, setCleared, setInspect, wasChipRemoved, type Tool } from "./store"
 
 export const PICK_COMMAND = "browser.pickElement"
 /** The logs are read again this often: while their rows are on screen, and for the number of errors alone. */
@@ -262,10 +262,12 @@ export function createInspect(browser: BrowserController) {
     () => (sync().data.message[browser.contextId] ?? []).findLast((message) => message.role === "user")?.id,
   )
   createEffect(on(asked, leave, { defer: true }))
-  const written = createMemo(() => prompt.current().some((part) => part.type !== "image" && !!part.content.trim()))
+  // A pick whose chip the user took away was not sent: they go on picking.
+  const inMessage = createMemo(() => prompt.current().flatMap((part) => (part.type === "image" ? [part.id] : [])))
   createEffect(
-    on([written, () => pins().length], ([now, count], was) => {
-      if (was?.[0] && was[1] && !now && !count) leave()
+    on(inMessage, (now, was) => {
+      const gone = pick.picked.filter((id) => was?.includes(id) && !now.includes(id))
+      if (gone.some((id) => !wasChipRemoved(id))) leave()
     }),
   )
   // The page is laid out anew at another size, so nothing drawn on it holds.
@@ -285,6 +287,19 @@ export function createInspect(browser: BrowserController) {
           void freeze()
         }, 150)
         onCleanup(() => clearTimeout(timer))
+      },
+      { defer: true },
+    ),
+  )
+  // The desktop holds the page at full size, or no longer does, while it is shown as a picture of the old layout: a mark
+  // or an area on that picture would be at another place of the page.
+  createEffect(
+    on(
+      () => [rows.zoom?.least, rows.zoom?.most, frame().page.width, frame().page.height] as const,
+      (now, was) => {
+        const held = now[0] !== was?.[0] || now[1] !== was?.[1]
+        const moved = now[2] !== was?.[2] || now[3] !== was?.[3]
+        if (held && moved) leave()
       },
       { defer: true },
     ),

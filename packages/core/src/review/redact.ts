@@ -43,69 +43,140 @@ export function redactSecrets(text: string, values: string[], hide = (_value: st
 
 /** The most of one log text that is shown. */
 export const LOG_TEXT_MAX = 2_000
-// Text past what is shown is read too, so that a secret at the end is masked whole; what is left at the end of a cut
-// text may be half a secret, and is dropped.
+// Text past what is shown is read too, so that a secret at the end is masked whole. What is left at the end of a cut
+// text may be half a secret that no pattern knows, and is dropped.
 const LOG_TEXT_READ = LOG_TEXT_MAX * 2
 const LOG_TEXT_DROPPED = LOG_TEXT_MAX / 2
+/** The most of one text that is looked at before its colours are taken out. */
+export const LOG_TEXT_RAW = LOG_TEXT_MAX * 20
 const MASK = "[REDACTED]"
+
+// Colours, cursor moves, window titles and the other control characters a terminal acts on.
+const ESCAPES =
+  // oxlint-disable-next-line no-control-regex
+  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[ -/]*[0-~]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g
+export const withoutTerminalCodes = (text: string) => text.replace(ESCAPES, "")
 
 const LOG_SHAPES = [
   ...TOKEN_SHAPES,
   /\b[sprw]k_(?:live|test)_[A-Za-z0-9]{8,}/g,
   /\bwhsec_[A-Za-z0-9]{16,}/g,
   /\bglpat-[A-Za-z0-9_-]{16,}/g,
-  /\b(?:nfp|sbp|npm)_[A-Za-z0-9]{20,}/g,
+  /\b(?:nfp|sbp|npm|hf)_[A-Za-z0-9]{20,}/g,
+  /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g,
+  /\bASIA[0-9A-Z]{16}\b/g,
   /\bAIza[A-Za-z0-9_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*){0,2}/g,
-  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[^]*?(?:-----END|$)/g,
+  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[^]*?(?:-----END|$)/g,
 ]
+/** Addresses whose path is the secret. */
+const SECRET_PATH = /\b(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[^\s"'<>]+/gi
 // A user and password in any scheme's address (https, wss, postgres). The password may hold an "@" itself.
 const ADDRESS_USER = /\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>]+@/gi
 const SCHEME = /\b(Bearer|Basic|Digest)(\s+)(?!realm\b)[A-Za-z0-9+/=_\-.:~]{4,}/gi
 // "password hunter2": no separator, and a word that is not plain prose.
 const SPOKEN = /\b(pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)(\s+(?:is\s+)?)(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
 const SPOKEN_CODE = /\b((?:otp|pin)\s+(?:is\s+)?|code\s+is\s+|code\s+(?=\d{6}))\d{4,10}\b/gi
+// "accessToken X": a name of several words, which prose has only before the words of NOT_GIVEN.
+const SPOKEN_NAME = /(?<![\w.-])([\w.-]+)([ \t]+)([^\s"'`,;:=()[\]{}<>]{6,})/g
+const NOT_GIVEN =
+  /^(?:accepted|cannot|changed|check|cleared|created|deleted|error|exists|expired|expires|expiry|failed|generated|header|invalid|loaded|middleware|missing|provided|received|refresh|refreshed|rejected|removed|required|should|source|stored|undefined|updated|validated|validation|verified|without)\b/i
+// "--token X" and "-u name:X", as commands are given them.
+const FLAG = /(?<![\w-])(--?)([\w.-]+)([ \t]+)("[^"\n]*"?|'[^'\n]*'?|[^\s-]\S*)/g
+const FLAG_USER = /(?<![\w-])(-u|--user)([ \t]+[^\s:]{1,100}:)\S+/g
 // One cookie of a list, known by what stands after it.
 const COOKIE_PAIR =
   /(?<![\w.-])([\w.-]+=)[^\s;,"'=]+={0,2}(?=;\s*(?:path|domain|expires|max-age|secure|httponly|samesite)\b)/gi
+// A row of a cookie jar file: site, subsites, path, secure, end, name, value.
+const COOKIE_ROW = /\b((?:TRUE|FALSE)[ \t]+\/\S{0,200}[ \t]+(?:TRUE|FALSE)[ \t]+\d+[ \t]+\S{1,200}[ \t]+)\S[^\n]*/g
 
 // A name and its separator, at the start of the name alone, so a long run of letters is read once.
-const NAMED = /(?<![\w.-])([\w.-]+)([\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
-const COOKIE = /(?:cookies?2?|authorization)$/
-const PASSWORD = /pass(?:word|wd|phrase|code)$|(?:^|[-_.])pass$|pwd$/
-const SECRET =
-  /(?:token|secret|bearer|credentials?|signature|jwt|csrf|xsrf|api[-_.]?key|(?:access|private|secret|signing|encryption|service)[-_.]?key(?:[-_.]?id)?)$|(?:^|[-_.])(?:session|session[-_]?id|sess|sess[-_]?id|sid|otp|auth|sig)$|^x-amz-/
+const NAMED = /(?<![\w.-])([\w.-]+)((?:\[\w{0,40}\])?[\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
+// Words that make a name a secret's wherever they stand in it, and those that do so only at its end.
+const PASSWORD_WORD = /(?:pass(?:word|wd|phrase|code)s?|pwd)$/
+const SECRET_WORD =
+  /(?:token|secrets?|bearer|credentials?|jwt|apikeys?|(?:access|private|secret|signing|encryption|service)key(?:id)?)$|^apikey/
+const TOKENS_WORD = /tokens$/
+const LAST_WORD = /^(?:.*(?:signature|csrf|xsrf)|session|sessionid|phpsessid|sess|sessid|sid|otp|auth|sig|pass)$/
+const COOKIE_WORD = /(?:cookies?2?|authorization)$/
+/** What a name can end with after the word that says what it is. */
+const TAIL_WORD = /^(?:v?\d*|value|hash|id|base|prod|production|dev|development|staging|stage|test|live|local|old|new)$/
+/** Keys that find something, not ones that open it: `queryKey`, `cache-key`. A `_KEY` is a secret all the same. */
+const PLAIN_KEY = /^(?:query|cache|primary|foreign|row|sort|index|unique|partition|composite|storage|item|react|data|map|object|event|mutation|group|node|menu|tab)$/
 const SPACED_KEY = /\b(?:api|access|private|secret|signing|encryption)[ \t]+$/i
 /** In an address's query these short names carry sign-ins too. */
 const IN_QUERY =
   /token|secret|passw|signature|session|credential|^(?:auth|code|key|jwt|pass|pwd|sid|sig|state|ticket|nonce)$/
 const ABSENT = /\b(?:no|missing|without)[ \t]+$/i
+/** "Unexpected token: {" is a parser's word for a character. */
+const UNEXPECTED = /\bunexpected[ \t]+$/i
+/** `src/token.ts:41`: a place in a file. */
+const FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs)$/i
 
 // Values, read where a name's separator ends. An earlier mask may stand at the start of one with the rest behind it.
+const TRIPLE = /("""|''')[^]*?(?:\1|$)/y
 const QUOTED = /"(?:[^"\\\n]|\\.)*"(?:[^\s,;}\])&"'][^"\n]*"?)?|'(?:[^'\\\n]|\\.)*'(?:[^\s,;}\])&"'][^'\n]*'?)?|`[^`]*`/y
 const ESCAPED = /(\\+["'])[^\n]*?\1/y
-const LIST = /\[(?!REDACTED)[^\]]*\]?|\[REDACTED\]\s*["'][^\]]*\]?/y
+const MASKED_LIST = /\[REDACTED\]\s*["'][^\]]*\]?/y
+// `password: |` and the lines set in under it.
+const BLOCK = /[|>][-+]?[ \t]*(?:\n[ \t]+[^\n]*)+/y
 const LINE = /[^\n]+/y
-const PHRASE = /(?:[^\n,;}&]|[,;}](?=[^\s"'}]))+/y
+const PHRASE = /(?:[^\n,;}]|[,;}](?=[^\s"'}]))+/y
 const WORD = /[^\s,;}&"'<>]+/y
+/** A quote that is never closed. */
+const OPEN_QUOTE = /\\*["'`][^\n]+/y
 
 /**
- * Log text a person reads and sends on (a page's console and addresses, a server's output) without its cookies,
- * credentials headers, passwords, tokens and sign-in codes, and cut to what is shown. Where it cannot tell a secret
- * from ordinary text it masks. The text is cut before it is read, so a page cannot make this slow.
+ * Log text a person reads and sends on (a page's console and addresses, a server's output) without its colours,
+ * cookies, credentials headers, passwords, tokens and sign-in codes, and cut to what is shown. Where it cannot tell a
+ * secret from ordinary text it masks. The text is cut before it is read, so a page cannot make this slow. `more` says
+ * that the text given is itself the start of a longer one.
  */
-export function redactLogText(text: string) {
-  const cut = text.length > LOG_TEXT_READ
-  const read = maskNamed(
-    LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), (cut ? text.slice(0, LOG_TEXT_READ) : text))
-      .replace(ADDRESS_USER, `$1${MASK}@`)
-      .replace(SCHEME, `$1$2${MASK}`),
-  )
-    .replace(COOKIE_PAIR, `$1${MASK}`)
-    .replace(SPOKEN, `$1$2${MASK}`)
-    .replace(SPOKEN_CODE, `$1${MASK}`)
+export function redactLogText(text: string, more = false) {
+  const plain = withoutTerminalCodes(text.slice(0, LOG_TEXT_RAW))
+  const cut = more || text.length > LOG_TEXT_RAW || plain.length > LOG_TEXT_READ
+  const read = maskText(maskEncoded(plain.slice(0, LOG_TEXT_READ)))
   const kept = cut ? read.slice(0, -LOG_TEXT_DROPPED) : read
   return cut || kept.length > LOG_TEXT_MAX ? `${kept.slice(0, LOG_TEXT_MAX - 1)}…` : kept
+}
+
+function maskText(text: string) {
+  return maskNamed(
+    LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
+      .replace(SECRET_PATH, `$1${MASK}`)
+      .replace(ADDRESS_USER, `$1${MASK}@`)
+      .replace(SCHEME, `$1$2${MASK}`)
+      .replace(COOKIE_ROW, `$1${MASK}`)
+      .replace(FLAG_USER, `$1$2${MASK}`)
+      .replace(FLAG, (whole, dash: string, name: string, space: string) =>
+        kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
+      ),
+  )
+    .replace(COOKIE_PAIR, `$1${MASK}`)
+    .replace(SPOKEN_NAME, (whole, name: string, space: string, value: string) =>
+      value.startsWith(MASK) || NOT_GIVEN.test(value) || FILE.test(name) || !/[a-z][A-Z]|[\w][-_.][\w]/.test(name) || !endsSecret(name)
+        ? whole
+        : `${name}${space}${MASK}`,
+    )
+    .replace(SPOKEN, `$1$2${MASK}`)
+    .replace(SPOKEN_CODE, `$1${MASK}`)
+}
+
+/** An address inside an address is written in escapes (`redirect=https%3A%2F%2F…%3Ftoken%3D…`), and read without them. */
+function maskEncoded(text: string) {
+  if (!/%[2-7]/.test(text)) return text
+  const holds = (part: string) => {
+    const plain = [1, 2, 3].reduce(
+      (out) => out.replace(/%([2-7][0-9a-f])/gi, (_escape, code: string) => String.fromCharCode(parseInt(code, 16))),
+      part,
+    )
+    return plain !== part && maskText(plain) !== plain
+  }
+  return text.replace(/[^\s"'<>&]+/g, (run) => {
+    if (!holds(run)) return run
+    const value = run.indexOf("=") + 1
+    return `${value && !holds(run.slice(0, value - 1)) ? run.slice(0, value) : run.slice(0, run.indexOf("%"))}${MASK}`
+  })
 }
 
 function maskNamed(text: string) {
@@ -122,32 +193,135 @@ function maskNamed(text: string) {
   return out.join("") + text.slice(at.copied)
 }
 
+const wordsOf = (name: string) =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[-_.]+/)
+    .filter(Boolean)
+
+/** What kind of secret a name says it holds, if any. */
+function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
+  if (/^use[A-Z]/.test(name)) return undefined
+  const words = wordsOf(name)
+  if (words.some((word) => PASSWORD_WORD.test(word))) return "password"
+  if (words.some((word) => SECRET_WORD.test(word) || TOKENS_WORD.test(word))) return "secret"
+  if (words.some((word, index) => word === "key" && words[index - 1] === "api")) return "secret"
+  if (/^x-amz-/i.test(name)) return "secret"
+  const last = words.findLastIndex((word) => !TAIL_WORD.test(word))
+  const word = words[last]
+  if (!word) return undefined
+  if (COOKIE_WORD.test(word)) return "cookie"
+  if (word === "pass") return "password"
+  if (LAST_WORD.test(word)) return "secret"
+  if (!/^keys?$/.test(word) || last === 0) return undefined
+  return /_keys?(?:_|$)/i.test(name) || !PLAIN_KEY.test(words[last - 1]!) ? "secret" : undefined
+}
+
+/** Whether it is the end of a name that says so: `accessToken`, not `token-service`. */
+const endsSecret = (name: string) => {
+  const words = wordsOf(name)
+  const last = words.findLastIndex((word) => !TAIL_WORD.test(word))
+  const word = words[last] ?? ""
+  if (word === "key") return last > 0 && !PLAIN_KEY.test(words[last - 1]!)
+  return !TOKENS_WORD.test(word) && !!kindOf(word)
+}
+
+const reading = (text: string, from: number) => (value: RegExp) => {
+  value.lastIndex = from
+  return value.exec(text)?.[0]
+}
+
 /** How long the secret is that a name is given, or undefined when it is given none. */
 function secretValue(text: string, match: RegExpExecArray, from: number) {
-  const name = match[1]!.slice(-64).toLowerCase().replace(/[-_.]?(?:\d+|value|hash)$/, "")
+  const name = match[1]!
+  const short = name.toLowerCase().replace(/[-_.]?(?:\d+|value|hash)$/, "")
   const before = text.slice(Math.max(0, match.index - 14), match.index)
   const query = /[?&#;]$/.test(before)
-  const cookie = COOKIE.test(name)
-  const password = PASSWORD.test(name)
-  const secret =
-    (SECRET.test(name) && !/^use[A-Z]/.test(match[1]!)) ||
-    (query && IN_QUERY.test(name)) ||
-    (name === "key" && SPACED_KEY.test(before))
-  const read = (value: RegExp) => {
-    value.lastIndex = from
-    return value.exec(text)?.[0]
+  const read = reading(text, from)
+  const kind =
+    kindOf(name) ??
+    ((query && IN_QUERY.test(short)) || (short === "key" && SPACED_KEY.test(before)) ? "secret" : undefined)
+  if (!kind && name === "value") {
+    const found = read(QUOTED) ?? read(WORD)
+    // `{ name: 'sid', value: 'X' }`: what it is called stands beside it.
+    const start = Math.max(0, match.index - 120)
+    const beside = `${text.slice(Math.max(start, text.lastIndexOf("{", match.index)), match.index)}${text.slice(from + (found?.length ?? 0), from + (found?.length ?? 0) + 120).split("}")[0]}`
+    const called = /\b(?:name|key)["']?\s{0,9}[:=]\s{0,9}["']?([\w.-]{1,100})/.exec(beside)?.[1]
+    const cookie = /cookie\s{0,9}[({]?\s{0,9}$/i.test(text.slice(start, Math.max(start, text.lastIndexOf("{", match.index))))
+    return found && called && (cookie || kindOf(called)) ? masked(found) : undefined
   }
-  if (!cookie && !password && !secret)
-    return /(?:^|[-_.])code$/.test(name) && /^["']?\d{6,10}\b/.test(text.slice(from, from + 12))
+  if (!kind)
+    return /(?:^|[-_.])code$/.test(short) && /^["']?\d{6,10}\b/.test(text.slice(from, from + 12))
       ? { length: read(QUOTED)?.length ?? read(WORD)!.length, masked: MASK }
       : undefined
-  const found =
-    read(QUOTED) ?? read(ESCAPED) ?? read(LIST) ?? read(cookie ? LINE : password && !query ? PHRASE : WORD)
+  if (UNEXPECTED.test(before) || (FILE.test(name) && /^\d+\b/.test(text.slice(from, from + 12)))) return undefined
+  const nested = /[[{]/.test(text[from] ?? "") && !text.startsWith(MASK, from)
+  const found = nested
+    ? text.slice(from, from + nesting(text.slice(from)).length)
+    : (read(TRIPLE) ??
+      read(QUOTED) ??
+      read(ESCAPED) ??
+      read(MASKED_LIST) ??
+      read(BLOCK) ??
+      read(kind === "cookie" ? LINE : kind === "password" && !query ? PHRASE : WORD) ??
+      read(OPEN_QUOTE))
   if (!found || /^(?:undefined|null|true|false)$/.test(found)) return undefined
-  if (/^credentials?$/.test(name) && /^["']?(?:include|omit|same-origin)\b/.test(found)) return undefined
+  if (/^credentials?$/.test(short) && /^["']?(?:include|omit|same-origin)\b/.test(found)) return undefined
+  // Counts of tokens: `max_tokens: 4096`, `tokens: { prompt: 12 }`.
+  if (TOKENS_WORD.test(wordsOf(name).find((word) => SECRET_WORD.test(word) || TOKENS_WORD.test(word)) ?? "")) {
+    if (!/[a-z]/i.test(found.replace(/["']?\b\w{1,40}["']?\s*:/g, ""))) return undefined
+  }
   // "No cookie: request to /api failed" tells of one that is not there.
-  if (cookie && ABSENT.test(before) && !/=|[^\s]{24}/.test(found)) return undefined
-  // A quoted value stays quoted, so masked JSON is still JSON.
+  if (kind === "cookie" && ABSENT.test(before) && !/=|[^\s]{24}/.test(found)) return undefined
+  return masked(found)
+}
+
+/** A quoted value stays quoted, so masked JSON is still JSON. */
+function masked(found: string) {
   const quote = /^\\*["'`]/.exec(found)?.[0] ?? ""
   return { length: found.length, masked: `${quote}${MASK}${quote}` }
+}
+
+/** How far a list or an object goes, and how deep in it the text ends. A string in it ends with its line. */
+function nesting(text: string, inside = 0) {
+  const at = { depth: inside, quote: "" }
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!
+    if (char === "\\") index++
+    else if (at.quote) at.quote = char === at.quote || char === "\n" ? "" : at.quote
+    else if (/["'`]/.test(char)) at.quote = char
+    else if (/[[{]/.test(char)) at.depth++
+    else if (/[\]}]/.test(char) && --at.depth <= 0) return { length: index + 1, depth: 0 }
+  }
+  return { length: text.length, depth: at.depth }
+}
+
+/** A secret that goes on after its line: on the next one, on those set in under it, or to the end of a list. */
+export type OpenSecret = { until: "next" } | { until: "indent" } | { until: "close"; depth: number }
+
+/** What a line of a log (without its colours) leaves open, for the lines after it to be masked. */
+export function openSecret(line: string): OpenSecret | undefined {
+  const text = line.slice(0, LOG_TEXT_READ)
+  NAMED.lastIndex = 0
+  for (let match = NAMED.exec(text); match; match = NAMED.exec(text)) {
+    const from = NAMED.lastIndex
+    if (!kindOf(match[1]!) || UNEXPECTED.test(text.slice(Math.max(0, match.index - 14), match.index))) continue
+    const rest = text.slice(from).trim()
+    if (!rest || /^(?:"""|''')$/.test(rest)) return { until: "next" }
+    if (/^[|>][-+]?$/.test(rest)) return { until: "indent" }
+    if (!/^[[{]/.test(rest)) continue
+    const { length, depth } = nesting(rest)
+    if (depth > 0) return { until: "close", depth }
+    NAMED.lastIndex = from + length
+  }
+  return undefined
+}
+
+/** How a line changes what the one before it left open. */
+export function closeSecret(open: OpenSecret, line: string): OpenSecret | undefined {
+  if (open.until !== "close") return open.until === "indent" ? open : undefined
+  const depth = nesting(line.slice(0, LOG_TEXT_READ), open.depth).depth
+  return depth > 0 ? { until: "close", depth } : undefined
 }

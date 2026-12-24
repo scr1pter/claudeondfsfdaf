@@ -1,6 +1,13 @@
 // The drawer's rows, from what the desktop read of the page and what a dev server printed. Pure, so the words and the
 // numbers are tested without the app.
-import { redactLogText } from "@vectordevai/core/review/redact"
+import {
+  closeSecret,
+  LOG_TEXT_RAW,
+  openSecret,
+  redactLogText,
+  withoutTerminalCodes,
+  type OpenSecret,
+} from "@vectordevai/core/review/redact"
 import type { PageLogs } from "./desktop"
 
 export type ConsoleRow = {
@@ -97,14 +104,17 @@ export function timeText(ms: number | undefined) {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
 }
 
-// Colours, cursor moves, window titles and the other control characters a terminal acts on.
-const ESCAPES =
-  // oxlint-disable-next-line no-control-regex
-  /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[ -/]*[0-~]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g
-
 const ROWS_KEPT = 1_000
-/** Of one line, before its colours are taken out. More than is ever shown of it. */
-const LINE_KEPT = 10_000
+/** How many lines one secret can hide: a long private key's. What comes after is read as lines again. */
+const HIDDEN_LINES = 400
+// A key starts where its marker ends the line; a message that only speaks of one goes on after it, or no key follows.
+const KEY_START = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:\\n)?["'`]?[\s,+\\]*$/
+const KEY_END = /-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
+const KEY_LINE = /^[A-Za-z0-9+/]{40,}={0,2}$/
+/** The last line of a key is shorter, and a PGP key has a checksum after it. */
+const KEY_LAST = /^[A-Za-z0-9+/]{1,39}={0,2}$/
+const KEY_SUM = /^=[A-Za-z0-9+/]{4}$/
+const KEY_HEADER = /^(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): /
 
 /** A terminal's output from one place in it. `within` says that place is inside a line that is not wanted. */
 export type OutputPoint = { cursor: number; within?: boolean }
@@ -121,28 +131,69 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
     at: from.cursor,
     length: 0,
     text: "",
+    /** More was printed on it than is kept. */
+    cut: false,
     hidden: from.within ? from.cursor : undefined,
-    key: false,
+    /** A secret from a line before this one that goes on in it, and for how many lines it has. */
+    open: undefined as OpenSecret | { until: "key" } | { until: "sum" } | undefined,
+    lines: 0,
+  }
+  const line = () => withoutTerminalCodes(now.text.slice(0, endOf(now.text))).split("\r").at(-1)!
+  /** Whether a line belongs to the secret that the lines before it left open. */
+  const held = (text: string) => {
+    const open = now.open
+    if (!open) return false
+    const bare = bareLine(text)
+    if (open.until === "sum") return KEY_SUM.test(bare) || KEY_END.test(bare)
+    if (open.until === "key")
+      return [KEY_LINE, KEY_LAST, KEY_SUM, KEY_HEADER, KEY_END].some((shape) => shape.test(bare))
+    return open.until !== "indent" || /^\s/.test(text)
   }
   const read = () => {
-    const line = now.text.replace(ESCAPES, "").replace(/\r+$/, "").split("\r").at(-1)!.trim()
-    if (!line || now.at === now.hidden) return []
-    // A private key is one secret over many lines, and may have started before what the engine kept.
-    const message = now.key || /^[A-Za-z0-9+/]{60,}={0,2}$/.test(line) ? "[REDACTED]" : redactLogText(line)
+    const whole = line()
+    const text = whole.trim()
+    if (!text || now.at === now.hidden) return []
+    // Lines of a key may come without its start, which the engine no longer had.
+    const message = held(whole) || /^[A-Za-z0-9+/]{60,}={0,2}$/.test(text) ? "[REDACTED]" : redactLogText(text, now.cut)
     return [{ at: now.at, row: { kind: "server" as const, id: `line_${now.at}`, message, server } }]
   }
   const extend = (piece: string) => {
     now.length += piece.length
     const text = now.text + piece
-    now.text = text.slice(text.replace(/\r+$/, "").lastIndexOf("\r") + 1).slice(0, LINE_KEPT)
+    // Only what was drawn last on the line is kept.
+    const start = text.lastIndexOf("\r", endOf(text) - 1) + 1
+    now.cut = text.length - start > LOG_TEXT_RAW || (now.cut && start === 0)
+    now.text = text.slice(start, start + LOG_TEXT_RAW)
+  }
+  /** What is open after this line. */
+  const next = (whole: string): typeof now.open => {
+    const text = whole.trim()
+    if (!text) return now.open
+    const holds = held(whole)
+    if (holds && now.lines < HIDDEN_LINES) {
+      const open = now.open!
+      if (open.until === "sum") return undefined
+      if (open.until === "key") {
+        if (KEY_END.test(text)) return undefined
+        const bare = bareLine(whole)
+        if (KEY_SUM.test(bare)) return undefined
+        return KEY_LAST.test(bare) ? { until: "sum" } : open
+      }
+      if (open.until !== "next") return closeSecret(open, whole)
+      return KEY_START.test(text) ? { until: "key" } : undefined
+    }
+    return KEY_START.test(text) ? { until: "key" } : openSecret(text)
   }
   const end = () => {
-    if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/.test(now.text)) now.key = true
+    const whole = line()
     now.done.push(...read())
-    if (/-----END [A-Z ]{0,40}PRIVATE KEY-----/.test(now.text)) now.key = false
+    const open = next(whole)
+    now.lines = open && now.open ? now.lines + 1 : 0
+    now.open = open
     now.at += now.length + 1
     now.length = 0
     now.text = ""
+    now.cut = false
   }
   return {
     add: (output: string) => {
@@ -176,6 +227,20 @@ export function createServerLines(server: string, from: OutputPoint = { cursor: 
       return { cursor: now.at, within: now.length > 0 }
     },
   }
+}
+
+/** A line of a key without what is around it in a container's log (`web | MIIE…`) or in quotes. */
+const bareLine = (text: string) =>
+  text
+    .replace(/^[\w.-]{1,40}\s{1,9}\|\s/, "")
+    .replace(/^[\s"'`+]{0,40}/, "")
+    .replace(/(?:\\n)?["'`]?[\s,+\\]{0,40}$/, "")
+
+/** Where a line ends without the returns after it. */
+function endOf(text: string) {
+  let end = text.length
+  while (text[end - 1] === "\r") end--
+  return end
 }
 
 const clip = (text: string) => (text.length > 40 ? `${text.slice(0, 39).trimEnd()}…` : text)

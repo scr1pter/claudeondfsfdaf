@@ -728,7 +728,7 @@ export default function scenario(options: BrowserOptions = {}): Scenario {
       fileList: () => [{ name: "pnpm-lock.yaml", path: "pnpm-lock.yaml", absolute: `${SITE.directory}/pnpm-lock.yaml`, type: "file", ignored: false }],
       fileContent: (path) => ({
         type: "text",
-        content: path === "package.json" ? JSON.stringify({ name: "vector-web", scripts: { dev: "astro dev", build: "astro build", ...(options.two ? { "dev:docs": "vite --port 4331" } : {}) } }) : "",
+        content: path === "package.json" ? JSON.stringify({ name: "vector-web", scripts: { ...(options.two ? { "dev:docs": "vite --port 4331" } : {}), dev: "astro dev", build: "astro build" } }) : "",
       }),
     },
     setup: async (page: Page, baseURL: string) => {

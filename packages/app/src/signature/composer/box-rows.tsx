@@ -20,6 +20,7 @@ import { useLanguage } from "@/context/language"
 import { DEPTHS, SCOPES, scopeLabel, type Depth } from "@/features/research/research-model"
 import { ErrorGlyph, LogGlyph, TargetGlyph } from "../screens/browser/inspect/glyphs"
 import { splitAttachments, type Chip } from "../screens/browser/inspect/report"
+import { chipRemoved } from "../screens/browser/inspect/store"
 import { PlanChip } from "../screens/plan/plan-chip"
 import { ChipMenuRadioItem } from "./chip-menu"
 
@@ -172,6 +173,7 @@ function PickChip(props: { chip: Chip; onOpen(picture: ImageAttachmentPart): voi
         title={language.t("vxs.inspect.chip.removeTip")}
         onClick={() => {
           const picture = props.chip.picture
+          chipRemoved(props.chip.part.id)
           props.onRemove(props.chip.part.id)
           if (picture) props.onRemove(picture.id)
         }}

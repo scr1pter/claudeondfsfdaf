@@ -27,6 +27,11 @@ const [sessions, setSessions] = createStore<Record<string, Settings>>({})
 export const inspectSettings = (key: string) => sessions[key] ?? START
 export const setInspect = (key: string, change: Partial<Settings>) =>
   setSessions(key, (now) => ({ ...START, ...now, ...change }))
+/** Picks whose chip was taken out of the message by hand, not sent with it. */
+const removed = new Set<string>()
+export const chipRemoved = (id: string) => void removed.add(id)
+export const wasChipRemoved = (id: string) => removed.has(id)
+
 export const setCleared = (key: string, tool: Exclude<Tool, "server">, tab: string, ids: readonly string[]) => {
   const cleared = inspectSettings(key).cleared
   setInspect(key, { cleared: { ...cleared, [tool]: { ...cleared[tool], [tab]: ids } } })

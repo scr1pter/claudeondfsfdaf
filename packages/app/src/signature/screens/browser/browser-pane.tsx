@@ -593,6 +593,8 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
   }
   // The picture is as large as the page is drawn, so its name does not give the device's size.
   const deviceShot = () => t("vxs.inspect.shot.name", { device: t(`vxs.inspect.name.${props.inspect.device()}`) })
+  /** Inspect gives the chat nothing of a private page. */
+  const hidden = () => props.inspect.framed() && props.browser.private()
   const running = () => props.browser.servers.rows().filter((server) => server.status() === "running").length
   // The menu hands the focus back to its button as it goes. A popover open by then would take that for a click
   // outside, and close.
@@ -607,12 +609,16 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
       }}
     >
       {/* A capture takes the page's turn from Vector while it drives. */}
-      <VxsMenuItem
-        disabled={!url() || !props.browser.desktop || props.browser.phase() === "driving"}
-        onSelect={() => props.browser.screenshot(props.inspect.framed() ? deviceShot() : undefined)}
-      >
-        {t(props.inspect.framed() ? "vxs.inspect.shot" : "vxs.browser.menu.shot")}
-      </VxsMenuItem>
+      {/* The title is around the row: a disabled row takes no pointer. */}
+      <div role="none" title={hidden() ? t("vxs.inspect.private") : undefined}>
+        <VxsMenuItem
+          disabled={!url() || !props.browser.desktop || props.browser.phase() === "driving" || hidden()}
+          aria-description={hidden() ? t("vxs.inspect.private") : undefined}
+          onSelect={() => props.browser.screenshot(props.inspect.framed() ? deviceShot() : undefined)}
+        >
+          {t(props.inspect.framed() ? "vxs.inspect.shot" : "vxs.browser.menu.shot")}
+        </VxsMenuItem>
+      </div>
       {/* The plain page's row 2 has no place for Inspect's button (board Browser A), so it is turned on here. */}
       <Show when={props.inspect.available && !props.inspect.active() && !browserRuns(props.browser.sessionKey)}>
         <VxsMenuItem onSelect={props.inspect.toggle}>{t("vxs.inspect.menu")}</VxsMenuItem>

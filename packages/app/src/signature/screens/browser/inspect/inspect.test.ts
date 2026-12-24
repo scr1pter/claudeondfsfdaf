@@ -190,10 +190,88 @@ describe("the drawer's rows", () => {
     expect(again.rows()).toEqual(lines.rows())
   })
 
+  test("a secret that goes on over lines is masked on each of them, and what comes after is not", () => {
+    const shown = (output: string) => read(output).rows().map((row) => row.message)
+    expect(shown("token:\n\n  leaked\nGET / 200\n")).toEqual(["token:", "[REDACTED]", "GET / 200"])
+    expect(shown("password: |\n  leaked\n  leaked\nGET / 200\n")).toEqual([
+      "password: [REDACTED]",
+      "[REDACTED]",
+      "[REDACTED]",
+      "GET / 200",
+    ])
+    expect(shown("'set-cookie': [\n  'a=1; Path=/',\n  'b=leaked'\n],\nGET / 200\n")).toEqual([
+      "'set-cookie': [REDACTED]",
+      "[REDACTED]",
+      "[REDACTED]",
+      "[REDACTED]",
+      "GET / 200",
+    ])
+    // One that is never closed does not hide the log for good.
+    expect(shown(`token: {\n${"x: 1,\n".repeat(500)}`).at(-1)).toBe("x: 1,")
+  })
+
+  test("a private key is hidden to its end, and a line that only speaks of one hides nothing", () => {
+    const line = "leaked+/".repeat(8)
+    const key = (kind: string, more = "") =>
+      `-----BEGIN ${kind}-----\n${more}${line}\n${line}\nleakedAB==\n${more ? "=leak\n" : ""}-----END ${kind}-----\nGET / 200\n`
+    ;[
+      key("RSA PRIVATE KEY"),
+      key("PGP PRIVATE KEY BLOCK", "Version: leaked\n\n"),
+      key("PRIVATE KEY").replaceAll(/^(?=.)/gm, "web  | "),
+      // Its end was never printed.
+      `-----BEGIN PRIVATE KEY-----\n${line}\nleakedAB==\nGET / 200\n`,
+    ].forEach((output) => {
+      const rows = read(output).rows()
+      expect(JSON.stringify(rows)).not.toContain("leak")
+      expect(rows.at(-1)?.message).toEndWith("GET / 200")
+    })
+    const spoken = "Error: PEM must start with -----BEGIN PRIVATE KEY-----"
+    const after = ["GET / 200", "TypeError: boom", "compiled ok"]
+    expect(read([spoken, ...after, ""].join("\n")).rows().slice(1).map((row) => row.message)).toEqual(after)
+    const within = `${spoken} but got nothing\nready\n`
+    expect(read(within).rows().at(-1)?.message).toBe("ready")
+  })
+
+  test("a line of a key whose start is gone is hidden", () => {
+    const line = "leaked+/".repeat(8)
+    expect(read(`${line}\nready\n`).rows().map((row) => row.message)).toEqual(["[REDACTED]", "ready"])
+  })
+
+  test("the first line is hidden when the engine no longer had its start, whether it has ended or not", () => {
+    const ended = read("leaked\nnext\n")
+    ended.reached(1_000)
+    expect(ended.rows().map((row) => row.message)).toEqual(["next"])
+    const going = read("leak")
+    going.reached(1_000)
+    going.add("ed\nnext\n")
+    expect(going.rows().map((row) => row.message)).toEqual(["next"])
+  })
+
+  test("a very long line is kept in part, with no half secret where it is cut", () => {
+    const lines = read("a ".repeat(500_000))
+    lines.add(" leaked at the end\nnext\n")
+    expect(lines.rows().map((row) => row.message.length)).toEqual([2_000, 4])
+    const coloured = (text: string) => Array.from(text, (char) => `\u001b[38;2;120;130;140m${char}\u001b[39m`).join("")
+    // 24 characters are printed for each one shown, so the limit falls inside the secret at one of these.
+    Array.from({ length: 300 }, (_, index) => 1_400 + index).forEach((before) => {
+      const [row] = read(coloured(`token=${"x".repeat(before)} ghp_${"leaked".repeat(6)}`)).rows()
+      expect(row!.message).not.toContain("ghp_")
+    })
+    // What is drawn over it afterwards is whole again.
+    const drawn = read(`${"a".repeat(1_000_000)}\rdone`)
+    expect(drawn.rows()[0]?.message).toBe("done")
+  })
+
+  test("a line of returns alone is read as fast as any other", () => {
+    const started = performance.now()
+    read(`${"\r".repeat(200_000)}x`).rows()
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   test("a line without an end costs no more as it grows", () => {
     const lines = createServerLines("web")
     const started = performance.now()
-    Array.from({ length: 2_000 }, () => lines.add("csrf".repeat(100)))
+    Array.from({ length: 10_000 }, () => lines.add("csrf".repeat(250)))
     lines.rows()
     expect(performance.now() - started).toBeLessThan(1_000)
   })

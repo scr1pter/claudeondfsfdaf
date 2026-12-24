@@ -207,6 +207,24 @@ test("a message sent while the user has the page, and Vector is still at work, e
   await expect.poll(async () => (await native(page)).shown).toBe(true)
 })
 
+test("a queued pick with no words of its own ends picking, and one taken out by hand does not", async ({ page }) => {
+  await open(page, { browser: "control" })
+  await button(page, "Take over").click()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await pickPro(page)
+  await page.getByRole("button", { name: "Remove pick 1, div.plan-card" }).click()
+  await expect(chips(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "true")
+  await button(page, "Done").click()
+  await pickPro(page)
+  await composer(page).click()
+  await page.keyboard.press("Enter")
+  await expect(chips(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+  await expect(button(page, "Pick an element")).toBeEnabled()
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+})
+
 test("Attach by the keyboard leaves the focus on the pick's number, which opens the note again", async ({ page }) => {
   await open(page)
   await pickPro(page)
@@ -284,6 +302,11 @@ test("a private tab gives the chat nothing until it is shared again", async ({ p
   await expect(send).toBeDisabled()
   await expect(send).toHaveAttribute("title", why)
   await expect(rows(page).first().getByRole("button", { name: "Send to chat" })).toBeDisabled()
+  await button(page, "More").click()
+  const shot = page.getByRole("menuitem", { name: "Add a screenshot of this device to the chat" })
+  await expect(shot).toBeDisabled()
+  await expect(page.getByRole("menu").getByTitle(why)).toHaveText("Add a screenshot of this device to the chat")
+  await page.keyboard.press("Escape")
   await browser(page).locator('[data-slot="shared"]').click()
   await expect(button(page, "Pick an element")).toBeEnabled()
   await expect(send).toBeEnabled()
@@ -299,6 +322,21 @@ test("while another session has the site open the page stays at full size, and t
   await expect(readout).toHaveText(/^375 × \d{3} · 100%$/)
   await expect(readout).toHaveAttribute("title", /^Another session has a page of this site open/)
   await expect.poll(async () => (await device(page))?.zoom).toBe(1)
+})
+
+test("picking ends when another session's page puts this one back to full size", async ({ page }) => {
+  await open(page)
+  await pickPro(page)
+  await expect.poll(async () => (await native(page)).shown).toBe(false)
+  await page.evaluate(() => {
+    ;(window as unknown as { __browser: FakeDesktop }).__browser.logs.zoom = { least: 1, most: 1 }
+  })
+  await expect(browser(page).locator('[data-slot="readout"]')).toHaveText(/100%$/)
+  await expect(note(page)).toHaveCount(0)
+  await expect(button(page, "Pick an element")).toHaveAttribute("aria-pressed", "false")
+  await expect.poll(async () => (await native(page)).shown).toBe(true)
+  // The pick itself stays in the message.
+  await expect(chips(page)).toHaveCount(1)
 })
 
 test("the menu opens the dev servers and says what the browser keeps off", async ({ page }) => {
@@ -540,20 +578,31 @@ test("a terminal that cannot be reached is said, and tried again", async ({ page
   await expect(drawer(page).getByText("Couldn’t read the server’s output. Trying again…")).toHaveCount(0)
 })
 
-test("with two servers started the log is the page's own server's, and the other's when asked for", async ({ page }) => {
+test("with two servers started the log is the page's own server's, or the one asked for till the page moves", async ({
+  page,
+}) => {
   await open(page, { stopped: true, two: true })
   await page.routeWebSocket(/\/pty\/pty_(site|docs)\/connect/, (route) =>
     route.send(route.url().includes("pty_docs") ? "docs output\r\n" : "site output\r\n"),
   )
+  const whose = (name: string) => expect(drawer(page).getByText(`Output of ${name}`, { exact: true })).toBeVisible()
   await drawer(page).getByRole("tab", { name: "Server log" }).click()
+  // It is the first of the two in the list, and was started first.
   await button(page, "Start dev:docs").click()
   await expect(rows(page)).toHaveText(/docs output/)
   await button(page, "Start dev").click()
-  // The page is on :4321.
-  await expect(drawer(page).getByText("Output of dev", { exact: true })).toBeVisible()
+  // The page is on :4321, which is dev's.
+  await whose("dev")
   await expect(rows(page)).toHaveText(/site output/)
   await button(page, "dev:docs").press("Enter")
-  await expect(drawer(page).getByText("Output of dev:docs", { exact: true })).toBeVisible()
+  await whose("dev:docs")
+  await expect(rows(page)).toHaveText(/docs output/)
+  await button(page, "dev").click()
+  await whose("dev")
+  const address = browser(page).getByRole("textbox", { name: "Browser address" })
+  await address.fill("http://localhost:4331/")
+  await address.press("Enter")
+  await whose("dev:docs")
   await expect(rows(page)).toHaveText(/docs output/)
 })
 

@@ -47,7 +47,7 @@ import type {
   BrowserAgentTab,
   BrowserAutomationRun,
 } from "../preload/types"
-import { redactPageLog, redactText } from "./security-redaction"
+import { redactPageAddress, redactPageLog, redactPageText, redactText } from "./security-redaction"
 import { egressFilter } from "./egress-filter"
 import { holdDebugger } from "./debugger-hold"
 
@@ -396,7 +396,7 @@ function hardenSession(partition: Electron.Session) {
       context.tabs.filter((tab) => tab.view.webContents === contents).map((tab) => ({ context, tab })),
     )[0]
     if (!found) return
-    const shown = redactText(item.getURL())
+    const shown = redactPageAddress(item.getURL())
     found.tab.networkErrors = [...found.tab.networkErrors, { url: shown, error: DOWNLOADS_OFF }].slice(-50)
     pushAction("Cancelled a download", false, DOWNLOADS_OFF, undefined, found.context)
   })
@@ -405,7 +405,7 @@ function hardenSession(partition: Electron.Session) {
     if (!tab) return
     requestStarts.set(details.id, { order: ++requestCount.value, started: Date.now(), private: tab.private })
     const entry = {
-      request: { method: details.method, url: redactText(details.url), type: details.resourceType, at: now() },
+      request: { method: details.method, url: redactPageAddress(details.url), type: details.resourceType, at: now() },
       started: Date.now(),
     }
     // A new page load ends what the page it leaves had on its way.
@@ -436,7 +436,7 @@ function finishRequest(
   const request: BrowserAgentRequest = {
     ...(started?.request ?? {
       method: details.method,
-      url: redactText(details.url),
+      url: redactPageAddress(details.url),
       type: details.resourceType,
       at: now(),
     }),
@@ -624,7 +624,7 @@ function emitPageEvent(context: BrowserContext, tab = activeTab(context), crashe
 function wireTab(context: BrowserContext, tab: BrowserTab) {
   const contents = tab.view.webContents
   const blockNavigation = (url: string) => {
-    const shown = redactText(url)
+    const shown = redactPageAddress(url)
     const message = `Browser Agent did not follow ${shown}: ${browserOrigin(url) ?? "that address"} is not approved for this task. Open it with open_url to ask the user.`
     if (!tab.private) context.blockedNavigationError = message
     tab.networkErrors = [...tab.networkErrors, { url: shown, error: message }].slice(-50)
@@ -715,7 +715,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     event.preventDefault()
     tab.dialogs = [
       ...tab.dialogs,
-      { type: "beforeunload" as const, message: "", url: redactText(contents.getURL()), at: now() },
+      { type: "beforeunload" as const, message: "", url: redactPageAddress(contents.getURL()), at: now() },
     ].slice(-20)
   })
   contents.on("console-message", (event) => {
@@ -724,8 +724,8 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
       ...tab.consoleLogs,
       {
         level: labels[event.level] ?? "log",
-        message: redactText(event.message),
-        location: event.sourceId ? redactText(`${event.sourceId}:${event.lineNumber}`) : undefined,
+        message: redactPageText(event.message),
+        location: event.sourceId ? redactPageAddress(`${event.sourceId}:${event.lineNumber}`) : undefined,
       },
     ].slice(-CONSOLE_KEPT)
   })
@@ -737,7 +737,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     if (errorCode === -3) return
     tab.networkErrors = [
       ...tab.networkErrors,
-      { url: redactText(validatedURL), status: errorCode, error: redactText(errorDescription) },
+      { url: redactPageAddress(validatedURL), status: errorCode, error: redactText(errorDescription) },
     ].slice(-50)
   })
   // A page can close itself (window.close() on a page with no history): its tab goes, and the one before it shows.
@@ -767,7 +767,7 @@ async function drainInjectedIssues(tab = activeTab(currentContext())) {
               {
                 type: item.type,
                 message: redactText(String(item.message ?? "").slice(0, 500)),
-                url: redactText(String(item.url ?? "")),
+                url: redactPageAddress(String(item.url ?? "")),
                 at: String(item.at ?? now()).slice(0, 40),
               },
             ]
@@ -1199,6 +1199,8 @@ function destroyContext(context: BrowserContext) {
     },
   ]
   contexts.delete(context.id)
+  // Its frame no longer holds a zoom for its site, which other tasks' pages, also those behind, may be on.
+  zoomPages()
   releasePark()
   emitActivity(context, true)
 }
@@ -1886,8 +1888,8 @@ export function clearLogs() {
 /**
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
- * use, so an open drawer never keeps an idle browser alive. redactText masked the entries when they were logged, and
- * redactPageLog masks here what that leaves, and cuts them: a page can log megabytes, or request a long data: URL.
+ * use, so an open drawer never keeps an idle browser alive. The entries were masked and cut when they were logged;
+ * redactPageLog masks here what that leaves in an address.
  */
 export function readBrowserAgentLogs(contextId: string, tabId?: string): BrowserAgentLogs {
   const id = contextId.trim()
@@ -2519,7 +2521,7 @@ function tabList(context: BrowserContext): BrowserAgentTab[] {
     .filter((tab) => !tab.view.webContents.isDestroyed())
     .map((tab) => ({
       id: tab.id,
-      url: redactText(tab.view.webContents.getURL()),
+      url: redactPageAddress(tab.view.webContents.getURL()),
       title: tab.view.webContents.getTitle() || tab.title,
       active: tab.id === context.active,
       loading: tab.view.webContents.isLoading(),
