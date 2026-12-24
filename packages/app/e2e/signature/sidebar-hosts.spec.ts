@@ -50,6 +50,8 @@ async function fakeServer() {
     sessions: [nightly()] as ReturnType<typeof session>[],
     status: {} as Record<string, unknown>,
     permissions: [] as unknown[],
+    /** How often reading one session is refused. */
+    refuse: 0,
     /** The repository's worktrees. */
     sandboxes: [] as string[],
     /** The session list answers with an error: always, or for this folder. */
@@ -98,6 +100,10 @@ async function fakeServer() {
       ])
     const found = state.sessions.find((item) => url.pathname === `/session/${item.id}`)
     if (found && request.method === "PATCH") await state.held
+    if (found && request.method === "GET" && state.refuse) {
+      state.refuse--
+      return json({ name: "UnknownError" }, 500)
+    }
     if (found) return json(found)
     if (url.pathname === "/provider") return json({ all: [], connected: [], default: {} })
     if (["/global/config", "/config", "/provider/auth", "/mcp"].includes(url.pathname)) return json({})
@@ -372,6 +378,8 @@ test("a session of another server that is pinned stands in Pinned, says where it
 }) => {
   // The older one is in none of its server's lists; the last one is gone from that server.
   box.sessions = [nightly(), ...old(), session("ses_far", "Far back", 300 * DAY)]
+  // A server that is busy for a moment: it is asked again.
+  box.refuse = 1
   const pin = (server: string, id: string) => `${server}::${id}`
   const pinned = page.locator('[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
   const names = () => pinned.evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")))
