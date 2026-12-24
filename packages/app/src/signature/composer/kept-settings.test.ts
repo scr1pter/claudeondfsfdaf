@@ -7,6 +7,7 @@ const shown: KeptSettings = {
   agent: "build",
   model: model("default"),
   picked: false,
+  free: false,
   variant: undefined,
   access: "default",
   speed: "standard",
@@ -17,6 +18,12 @@ const shown: KeptSettings = {
 describe("a message that waits", () => {
   test("follows the model the repository's config names when nobody picked one", () => {
     expect(sameChoice(shown, { ...shown, model: model("config") })).toBe(true)
+  })
+
+  test("never goes from a free model to a paid one by itself", () => {
+    const free = { ...shown, free: true }
+    expect(sameChoice(free, { ...free, model: model("paid"), free: false })).toBe(false)
+    expect(sameChoice(free, { ...free, model: model("other-free") })).toBe(true)
   })
 
   test("stays when the person picks another model", () => {

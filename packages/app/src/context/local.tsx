@@ -372,7 +372,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
        * so the composer can say why it is held.
        */
       selected: currentSelection,
-      /** Whether this draft or session has a model of its own, not one the agent, the config or a default gives it. */
+      /** Whether this draft or session keeps a model of its own: a picked one, or one that came with a picked agent. */
       picked: () => !!scope()?.model,
       /** The model server the engine says the current model's requests go to, when someone hosts it. */
       hosted: () => {
