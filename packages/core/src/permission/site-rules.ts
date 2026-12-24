@@ -42,9 +42,15 @@ export function namedHost(pattern: string) {
 
 /** Whether a pattern reaches addresses of the site only, a subdomain's included. */
 export function within(site: string, pattern: string) {
-  const host = /^[a-z*]+:\/\/([^/:]+)(?::[^/]*)?$/.exec(pattern)?.[1]
+  const host = hostIn(pattern)
   return host === site || host?.endsWith(`.${site}`) === true
 }
+
+/** The one of these sites whose addresses alone a pattern reaches, by the longest name. */
+export const siteIn = (sites: ReadonlySet<string>, pattern: string) =>
+  upwards(hostIn(pattern) ?? "").find((name) => sites.has(name))
+
+const hostIn = (pattern: string) => /^[a-z*]+:\/\/([^/:]+)(?::[^/]*)?$/.exec(pattern)?.[1]
 
 // "a.b.c" itself, then "b.c" and "c".
 const upwards = (host: string) => host.split(".").map((_, at, parts) => parts.slice(at).join("."))

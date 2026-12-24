@@ -663,6 +663,8 @@ export type BrowserAgentInput = {
     | "readLogs"
   url?: string
   allowExternal?: boolean
+  /** The panel opens this address by itself, such as a dev server it found: nothing the user did stands behind it. */
+  auto?: boolean
   /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
   focus?: boolean
   selector?: string

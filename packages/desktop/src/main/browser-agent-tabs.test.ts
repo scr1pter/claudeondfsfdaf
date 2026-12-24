@@ -90,6 +90,7 @@ class FakeContents extends Emitter {
   destroyed = false
   history: string[] = []
   index = -1
+  added = 0
   openHandler?: Listener
   /** Where a load of a URL is redirected to, before it commits. */
   readonly redirects = new Map<string, { url: string; isMainFrame: boolean }>()
@@ -103,14 +104,18 @@ class FakeContents extends Emitter {
       this.history = [this.url]
       this.index = 0
     },
-    goBack: () => this.traverse(-1),
+    getActiveIndex: () => this.index,
+    getEntryAtIndex: (index: number) => ({ url: this.history[index]!, title: "" }),
+    goToIndex: (index: number) => this.traverse(index - this.index),
+    // As a browser's button does, past the pages another added without a click.
+    goBack: () => this.traverse(-1 - this.added),
     goForward: () => this.traverse(1),
   }
   setWindowOpenHandler(handler: Listener) {
     this.openHandler = handler
   }
   async loadURL(url: string) {
-    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url })
     const redirect = this.redirects.get(url)
     if (redirect) {
       const event = preventable({ url: redirect.url, isMainFrame: redirect.isMainFrame })
@@ -127,8 +132,8 @@ class FakeContents extends Emitter {
     this.emit("did-stop-loading")
   }
   traverse(step: number) {
-    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
     this.index += step
+    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: this.history[this.index] })
     this.url = this.history[this.index]!
     setTimeout(() => {
       this.emit("did-navigate", {}, this.url)
@@ -136,7 +141,7 @@ class FakeContents extends Emitter {
     }, 30)
   }
   reload() {
-    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+    this.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, url: this.url })
     setTimeout(() => {
       this.emit("did-navigate", {}, this.url)
       this.emit("did-stop-loading")
@@ -1862,24 +1867,26 @@ describe("navigation rules", () => {
     const contextId = "ses_two_answers"
     const mail = "https://mail.example.com/"
     const local = frame("http://localhost:3000")
+    const app = "https://app.example.com/"
+    const own = frame("https://app.example.com")
     // Past the time in which a move still counts as what the user just did.
     const clock = Date.now
     const passed = { ms: 0 }
     const time = spyOn(Date, "now").mockImplementation(() => clock() + passed.ms)
     const later = () => (passed.ms += 11_000)
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
-    await run({ contextId, command: "openUrl", url: mail, allowExternal: true }, event)
+    await run({ contextId, command: "openUrl", url: mail, allowExternal: true, settle: false }, event)
     try {
       // The user's own page goes there also long after they last did something in it, as after a slow sign-in.
-      await run({ contextId, command: "openTab", url: "http://localhost:3000/app" }, event)
+      await run({ contextId, command: "openTab", url: app, allowExternal: true, settle: false }, event)
       const theirs = latest().webContents
       later()
-      expect(goes(theirs, mail, local)).toBe(true)
+      expect(goes(theirs, mail, own)).toBe(true)
       // The agent's address leads there, or a page or a window it opened goes there by itself.
-      await run({ contextId, command: "openTab", url: "http://localhost:3000/agent" })
+      await run({ contextId, command: "openTab", url: "http://localhost:3000/agent", settle: false })
       const page = latest().webContents
       page.redirects.set("http://localhost:3000/out", { url: mail, isMainFrame: true })
-      const led = await run({ contextId, command: "openUrl", url: "http://localhost:3000/out" })
+      const led = await run({ contextId, command: "openUrl", url: "http://localhost:3000/out", settle: false })
       expect(led.error).toContain("https://mail.example.com is not approved for this task")
       expect(goes(page, mail, local)).toBe(false)
       expect(page.openHandler!({ url: mail })).toEqual({ action: "deny" })
@@ -1891,18 +1898,108 @@ describe("navigation rules", () => {
       await run({ contextId, command: "press", key: "a", settle: false })
       later()
       expect(goes(theirs, mail)).toBe(false)
-      await run({ contextId, command: "reload" }, event)
+      await run({ contextId, command: "reload", settle: false }, event)
       await run({ contextId, command: "press", key: "a", settle: false })
       later()
       theirs.emit("input-event", {}, { type: "keyDown" })
       later()
+      expect(goes(theirs, mail, own)).toBe(true)
+      // The agent may have started or changed what runs on this computer, so such a page is no page of the user's,
+      // however it came up. What they click there still goes where they chose.
+      await run({ contextId, command: "openUrl", url: "http://localhost:3000/app", settle: false }, event)
+      later()
+      expect(goes(theirs, mail, local)).toBe(false)
+      theirs.emit("input-event", {}, { type: "mouseDown" })
       expect(goes(theirs, mail, local)).toBe(true)
+      later()
+      const starts = (url: string) =>
+        theirs.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false, initiator: local, url })
+      const redirected = (url: string) => {
+        const redirect = preventable({ url, isMainFrame: true })
+        theirs.emit("will-redirect", redirect)
+        return !redirect.prevented()
+      }
+      // A click that brings no page, such as one on an address for mail or a file, does not make it theirs either.
+      theirs.emit("input-event", {}, { type: "mouseDown" })
+      starts("mailto:someone@example.com")
+      later()
+      expect(goes(theirs, mail, local)).toBe(false)
+      // What they entered or clicked may take its time, and go on from the site it leads to.
+      theirs.emit("input-event", {}, { type: "mouseDown" })
+      starts("http://localhost:3000/slow")
+      later()
+      expect(redirected("https://unopened.example.com/")).toBe(false)
+      expect(redirected(mail)).toBe(true)
+      theirs.commit(mail)
+      expect(goes(theirs, app, frame("https://mail.example.com"))).toBe(true)
+      await run({ contextId, command: "openUrl", url: app, allowExternal: true, settle: false }, event)
+      later()
+      expect(goes(theirs, mail, own)).toBe(true)
+      starts("http://localhost:3000/back")
+      expect(redirected(mail)).toBe(false)
+      theirs.commit("http://localhost:3000/back")
+      expect(goes(theirs, mail, local)).toBe(false)
       // The page the user reached themselves still counts as opened when the research lead reads it.
       await run({ contextId, command: "switchTab", tabId: "tab_1" }, event)
       expect((await run({ contextId, command: "inspectDom" })).approved).toBe(true)
     } finally {
       time.mockRestore()
     }
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a dev server the panel opens by itself leads nowhere the user did not click", async () => {
+    const { event } = panel()
+    const contextId = "ses_found"
+    const mail = "https://mail.example.com/"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: mail, allowExternal: true, settle: false }, event)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/", settle: false })
+    const page = latest().webContents
+    page.redirects.set("http://localhost:3000/out", { url: mail, isMainFrame: true })
+    const out = { contextId, command: "openUrl", url: "http://localhost:3000/out", settle: false } as const
+    expect(await run({ ...out, auto: true }, event)).toMatchObject({ ok: false, url: "http://localhost:3000/" })
+    // The same address entered by the user goes where it leads.
+    expect(await run(out, event)).toMatchObject({ ok: true, url: mail })
+    // Nor does the page move there once it is up.
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/", auto: true, settle: false }, event)
+    expect(goes(latest().webContents, mail, frame("http://localhost:3000"))).toBe(false)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("the agent goes back or forward only to sites it was allowed, and the user anywhere", async () => {
+    const { event } = panel()
+    const contextId = "ses_steps"
+    const mail = "https://mail.example.com/"
+    const step = (command: "goBack" | "goForward", allowExternal?: boolean) =>
+      run({ contextId, command, allowExternal, settle: false })
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: mail, allowExternal: true, settle: false }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/", settle: false })
+    const page = latest().webContents
+    const refused = await step("goBack")
+    expect(refused).toMatchObject({ ok: false, url: "http://localhost:3000/" })
+    expect(refused.error).toContain("not approved for this task")
+    expect(refused.error).not.toContain("mail.example.com")
+    expect(await run({ contextId, command: "goBack", settle: false }, event)).toMatchObject({ ok: true, url: mail })
+    expect(await step("goForward")).toMatchObject({ ok: true, url: "http://localhost:3000/" })
+    // Allowed once, also after it moved on. Taken back, as an import does, it is refused again.
+    await run({ contextId, command: "openUrl", url: mail, allowExternal: true, settle: false })
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/", settle: false })
+    expect(await step("goBack")).toMatchObject({ ok: true, url: mail })
+    // To the page that was looked at, also where a page added others on its way: a browser's own Back passes those.
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/", settle: false })
+    page.commit("http://localhost:3000/two")
+    page.added = 1
+    expect(await step("goBack")).toMatchObject({ ok: true, url: "http://localhost:3000/" })
+    page.added = 0
+    expect(await step("goBack")).toMatchObject({ ok: true, url: mail })
+    // One the agent was allowed to use may go back within its own origin.
+    await run({ contextId, command: "openUrl", url: `${mail}next`, allowExternal: true }, event)
+    agent.forgetApprovals((host) => host === "mail.example.com")
+    expect(await step("goBack", true)).toMatchObject({ ok: true, url: mail })
+    expect(await step("goForward")).toMatchObject({ ok: false, url: mail })
+    expect(page.getURL()).toBe(mail)
     await run({ contextId, command: "closeBrowser" }, event)
   })
 

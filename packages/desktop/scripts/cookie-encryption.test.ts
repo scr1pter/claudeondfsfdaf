@@ -182,6 +182,17 @@ describe.skipIf(!runs)("cookies across an update", () => {
       own: ["/plain: __Host-b a n"],
     })
     expect(sealed.moves.error).toContain("is not approved for this task")
+    // Nor does its Back, or a page the panel opened by itself. The user's own address does.
+    expect(sealed.steps).toMatchObject({ back: false, auto: false, seen: [] })
+    expect(sealed.steps.local.toSorted()).toEqual(["/frame: ", "/script: "])
+    expect(sealed.steps.error).toContain("not approved for this task")
+    expect(sealed.added.from).toEndWith("/plain?own")
+    expect(sealed.added.ok).toBe(true)
+    expect(sealed.added.url).toStartWith("http://localhost:")
+    expect(sealed.added.seen.filter((item: string) => item.startsWith("/plain"))).toEqual([])
+    expect(sealed.entered.ok).toBe(true)
+    expect(sealed.entered.seen).toHaveLength(1)
+    expect(sealed.entered.seen[0]).toStartWith("/plain: ")
 
     expect(sealed.race).toEqual({
       done: { ok: true, sites: [{ site: "github.com", ok: true }] },

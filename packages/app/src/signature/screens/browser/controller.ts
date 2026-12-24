@@ -296,9 +296,14 @@ export function createBrowserController(input: {
   /**
    * Opens an address in front: in place of the page there, or in a tab of its own (a blank tab always becomes one).
    * `told`: a failure is said. `keys`: the user asked for the page just now, so it gets the keyboard, unless they have
-   * gone on typing in the app since.
+   * gone on typing in the app since. `auto`: the panel opens it by itself.
    */
-  const go = async (url: string, external: boolean, told: boolean, how: { own?: boolean; keys?: boolean } = {}) => {
+  const go = async (
+    url: string,
+    external: boolean,
+    told: boolean,
+    how: { own?: boolean; keys?: boolean; auto?: boolean } = {},
+  ) => {
     // No page can be shown here without the desktop app, so a server's row opens it where it can be seen.
     if (!api) {
       globalThis.window?.open(url, "_blank", "noopener")
@@ -318,6 +323,7 @@ export function createBrowserController(input: {
       url,
       allowExternal: external,
       focus: !!how.keys && !typingInApp(),
+      auto: how.auto,
     })
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
@@ -518,7 +524,7 @@ export function createBrowserController(input: {
   const openOnce = (url: string) => {
     if (open().length > 0 || disposed || opened.has(url)) return
     opened.add(url)
-    void go(url, false, false)
+    void go(url, false, false, { auto: true })
   }
   const detect = async () => {
     if (open().length > 0 || state.closed) return

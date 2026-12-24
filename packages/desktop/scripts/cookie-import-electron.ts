@@ -1,6 +1,6 @@
 // Run inside Electron by cookie-encryption.test.ts, with a made-up Chrome folder, password and engine: imports into the
 // real session of Vector's browser, then removes it again, and prints what each step replied and left behind.
-import { app, BrowserWindow, session, webContents } from "electron"
+import { app, BrowserWindow, session, webContents, type IpcMainInvokeEvent } from "electron"
 import { once } from "node:events"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import http from "node:http"
@@ -40,7 +40,7 @@ app
         },
         ask: async (sites) => {
           asked.push(...sites)
-          return undefined
+          return { undo: async () => undefined }
         },
       },
     )
@@ -122,8 +122,26 @@ app
     await own.executeJavaScript(`location.href = "/plain?own"`)
     await moved
     const moves = { opened: opened.ok, pages, led: led.ok, error: led.error, own: await until(1) }
+    // Nor may it step back to that page from one on this computer, or a page the panel opened by itself lead there.
+    await runBrowserAgent(undefined, { ...agent, url: site.other })
+    const local = await until(2)
+    const back = await runBrowserAgent(undefined, { ...agent, command: "goBack" })
+    const panel = { sender: page.webContents } as unknown as IpcMainInvokeEvent
+    const found = { contextId: "found", command: "openUrl", url: `${site.other}out` } as const
+    const auto = await runBrowserAgent(panel, { ...found, auto: true })
+    const steps = { local, back: back.ok, error: back.error, auto: auto.ok, seen: site.seen.splice(0) }
+    // Chromium's own Back passes over the pages one added without a click, and would land on the site's.
+    const users = await runBrowserAgent(panel, { ...agent, command: "goBack" })
+    await runBrowserAgent(undefined, { ...agent, url: `${site.other}added` })
+    site.seen.splice(0)
+    const passed = await runBrowserAgent(undefined, { ...agent, command: "goBack" })
+    const added = { from: users.url, ok: passed.ok, url: passed.url, seen: site.seen.splice(0) }
+    // The same address, entered by the user.
+    const entered = { ok: (await runBrowserAgent(panel, found)).ok, seen: await until(1) }
+    // With two browsers open, Electron does not exit.
+    await runBrowserAgent(undefined, { contextId: "found", command: "closeBrowser" })
     console.log(
-      `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, posted, stored, moves, scratch: existsSync(scratch) })}`,
+      `import ${JSON.stringify({ listed, imported, asked: ask, cookies, clear: bytes.includes("made-up-secret"), names, before, elsewhere, kept, removed, left, signedOut, race, posted, stored, moves, steps, added, entered, scratch: existsSync(scratch) })}`,
     )
     app.exit(0)
   })
@@ -168,6 +186,8 @@ async function madeUpSite(certificate: string) {
     if (request.url === "/out") return answer.writeHead(302, { location: `${own}/plain` }).end()
     answer.setHeader("content-type", "text/html")
     if (request.url === "/stored") return answer.end(shows(own))
+    if (request.url === "/added")
+      return answer.end(`<script>history.pushState({}, "", "/added-2"); location.href = "/two"</script>`)
     answer.end(
       `<iframe src="${own}/frame"></iframe><script>fetch("${own}/script", { credentials: "include", mode: "no-cors" })</script>`,
     )

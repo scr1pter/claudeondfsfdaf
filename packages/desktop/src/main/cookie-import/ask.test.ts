@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { siteAddresses } from "../../../../app/src/features/browser-agent/import-signins"
-import { allowedBy, askAdded, askPatch, setToAsk, split, takeBack } from "./ask"
+import { allowedBy, askAdded, askPatch, joined, ofSites, setToAsk, takeBack, without } from "./ask"
 
 type Config = Record<string, unknown>
 const isRecord = (value: unknown): value is Config => !!value && typeof value === "object" && !Array.isArray(value)
@@ -248,10 +248,10 @@ describe("through the engine", () => {
 
   test("reads the rules, changes them and looks again", async () => {
     state.config = { permission: "allow" }
-    const asks = Object.fromEntries(siteAddresses("github.com").map((address) => [address, "ask"]))
+    const asks = siteAddresses("github.com")
     // Not the list's own start, which stands for other sites.
-    const added = { browser_external: asks, browser_interact: asks }
-    expect(await setToAsk(engine(), ["github.com"])).toEqual({ added, allowedBy: undefined } as never)
+    const added = { "github.com": { browser_external: asks, browser_interact: asks } }
+    expect(await setToAsk(engine(), ["github.com"])).toEqual({ added, allowedBy: undefined })
     const signed = `Basic ${btoa("vector:made-up")}`
     expect(state.asked).toEqual(["PATCH", "PATCH", "GET"].map((method) => `${method} /global/config ${signed}`))
   })
@@ -264,12 +264,16 @@ describe("through the engine", () => {
   })
 
   test("gives back what was added, by site", async () => {
-    const { own, others } = split(askAdded({}, ["github.com", "other.test"]), ["github.com"])
+    const both = askAdded({}, ["github.com", "other.test"])
+    const own = ofSites(both, (site) => site === "github.com")
     expect(own).toEqual(askAdded({}, ["github.com"]))
-    expect(others).toEqual(askAdded({}, ["other.test"]))
+    expect(without(both, own)).toEqual(askAdded({}, ["other.test"]))
+    expect(joined(without(both, own), own)).toEqual(both)
+    expect(joined(both, own)).toEqual(both)
     await takeBack(engine(), own)
     expect(state.asked.at(-1)).toStartWith("POST /global/config/forget Basic ")
-    expect(state.forgotten).toEqual(own)
+    const asks = Object.fromEntries(siteAddresses("github.com").map((address) => [address, "ask"]))
+    expect(state.forgotten).toEqual({ browser_external: asks, browser_interact: asks })
   })
 })
 
@@ -278,17 +282,33 @@ describe("what an import added", () => {
 
   test("is only what was not there, and what asks", () => {
     const rules = { "*": "allow", "https://github.com": "allow", "https://gist.github.com": "deny" }
-    const added = askAdded({ browser_external: rules, "browser_*": { "https://*.github.com": "ask" } }, ["github.com"])
+    const wide = { "https://*.github.com": "ask" }
+    const added = askAdded({ browser_external: rules, "browser_*": wide }, ["github.com"])["github.com"]!
     // The one the person had stays, though it asks now, and so does the refusal written again behind it.
-    expect(Object.keys(added.browser_external)).toEqual(github.filter((pattern) => pattern !== "https://github.com"))
+    expect(added.browser_external).toEqual(github.filter((pattern) => pattern !== "https://github.com"))
     // What the new list took over from the rule for the whole browser is not the import's either.
-    expect(added.browser_interact).not.toHaveProperty(["https://*.github.com"])
-    expect(added.browser_interact).not.toHaveProperty(["*"])
+    expect(added.browser_interact).not.toContain("https://*.github.com")
+    expect(added.browser_interact).not.toContain("*")
   })
 
   test("is nothing the second time", () => {
     const { permission } = after({ browser_external: { "*": "allow" } }, ["github.com"])
-    expect(askAdded(permission, ["github.com"])).toEqual({ browser_external: {}, browser_interact: {} })
+    expect(askAdded(permission, ["github.com"])).toEqual({})
+  })
+
+  test("belongs to the site with the longest name", () => {
+    const added = askAdded({}, ["amazonaws.com", "bucket.s3.amazonaws.com"])
+    expect(added["bucket.s3.amazonaws.com"]!.browser_external).toEqual(siteAddresses("bucket.s3.amazonaws.com"))
+    expect(added["amazonaws.com"]!.browser_external).toEqual(siteAddresses("amazonaws.com"))
+  })
+
+  test("of a thousand sites takes no time to speak of", () => {
+    const sites = Array.from({ length: 1000 }, (_, at) => `site${at}.test`)
+    const started = performance.now()
+    const added = askAdded({}, sites)
+    const others = ofSites(added, (site) => site !== "site7.test")
+    expect(Object.keys(without(joined(added, added), others))).toEqual(["site7.test"])
+    expect(performance.now() - started).toBeLessThan(1_000)
   })
 
   test("taken back, every address is treated as before, or more strictly", () => {
@@ -303,9 +323,9 @@ describe("what an import added", () => {
     ] as const) {
       const before = { "*": "allow", [pattern]: action }
       const { permission } = after({ browser_external: before }, ["github.com"])
-      const added = askAdded({ browser_external: before }, ["github.com"]).browser_external
+      const added = askAdded({ browser_external: before }, ["github.com"])["github.com"]?.browser_external ?? []
       const left = Object.fromEntries(
-        Object.entries(permission.browser_external!).filter(([key, value]) => added[key] !== value),
+        Object.entries(permission.browser_external!).filter(([key, value]) => !added.includes(key) || value !== "ask"),
       )
       for (const address of ["https://github.com", "https://gist.github.com", "http://github.com:81", "https://a.test"])
         expect(strictness.indexOf(says(left, address))).toBeGreaterThanOrEqual(

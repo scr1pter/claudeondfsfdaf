@@ -17,16 +17,34 @@ export function askPatch(permissions: Rules, sites: readonly string[]) {
   return changes(permissions, sites, (choices) => choices)
 }
 
+/** The rules an import added for each site, by permission: all of them say "ask". */
+export type Added = Record<string, Record<(typeof PERMISSIONS)[number], string[]>>
+
 /**
- * The rules of that change that were not there, which Remove takes back. Only those that ask: a refusal stays, and so
+ * The rules of that change that were not there, which can be taken back. Only those that ask: a refusal stays, and so
  * does what a new list starts with.
  */
-export function askAdded(permissions: Rules, sites: readonly string[]) {
-  return changes(permissions, sites, (choices, before) =>
+export function askAdded(permissions: Rules, sites: readonly string[]): Added {
+  const known = new Set(sites)
+  const added = changes(permissions, sites, (choices, before) =>
     choices.filter(([pattern, action]) => action === "ask" && !before.has(pattern)),
   )
+  const patterns = Object.fromEntries(
+    PERMISSIONS.map((permission) => [
+      permission,
+      Map.groupBy(Object.keys(added[permission]), (pattern) => SiteRules.siteIn(known, pattern)),
+    ]),
+  ) as Record<(typeof PERMISSIONS)[number], Map<string | undefined, string[]>>
+  return Object.fromEntries(
+    [...known].flatMap((site) => {
+      const own = {
+        browser_external: patterns.browser_external.get(site) ?? [],
+        browser_interact: patterns.browser_interact.get(site) ?? [],
+      }
+      return own.browser_external.length + own.browser_interact.length > 0 ? [[site, own]] : []
+    }),
+  )
 }
-export type Added = ReturnType<typeof askAdded>
 
 function changes(
   permissions: Rules,
@@ -75,8 +93,18 @@ export async function setToAsk(engine: ServerReadyData, sites: readonly string[]
 }
 
 /** Takes rules out of the local engine's config again. One that says something else by now stays. */
-export const takeBack = (engine: ServerReadyData, permission: Added) =>
-  call(engine, "/global/config/forget", { method: "POST", body: JSON.stringify({ permission }) })
+export const takeBack = (engine: ServerReadyData, added: Added) =>
+  call(engine, "/global/config/forget", {
+    method: "POST",
+    body: JSON.stringify({
+      permission: Object.fromEntries(
+        PERMISSIONS.map((permission) => [
+          permission,
+          Object.fromEntries(Object.values(added).flatMap((own) => own[permission].map((pattern) => [pattern, "ask"]))),
+        ]),
+      ),
+    }),
+  })
 
 async function call(engine: ServerReadyData, route: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(new URL(route, engine.url), {
@@ -96,21 +124,26 @@ async function call(engine: ServerReadyData, route: string, init?: RequestInit):
   return response.json()
 }
 
-/** Rules in two parts: those for addresses of these sites, and the others. */
-export function split(rules: Added, sites: readonly string[]) {
-  const part = (own: boolean) =>
-    Object.fromEntries(
-      PERMISSIONS.map((permission) => [
-        permission,
-        Object.fromEntries(
-          Object.entries(record(rules[permission])).filter(
-            ([pattern]) => sites.some((site) => SiteRules.within(site, pattern)) === own,
-          ),
-        ),
-      ]),
-    ) as Added
-  return { own: part(true), others: part(false) }
+/** Two notes of added rules as one, or the first without what the second holds. */
+export const joined = (a: Added, b: Added) => combined(a, b, (one, other) => [...new Set([...one, ...other])])
+export const without = (a: Added, b: Added) =>
+  combined(a, b, (one, other) => one.filter((item) => !other.includes(item)))
+
+function combined(a: Added, b: Added, combine: (one: string[], other: string[]) => string[]): Added {
+  return Object.fromEntries(
+    [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((site) => {
+      const own = {
+        browser_external: combine(a[site]?.browser_external ?? [], b[site]?.browser_external ?? []),
+        browser_interact: combine(a[site]?.browser_interact ?? [], b[site]?.browser_interact ?? []),
+      }
+      return own.browser_external.length + own.browser_interact.length > 0 ? [[site, own]] : []
+    }),
+  )
 }
+
+/** The rules noted for the sites that pass. */
+export const ofSites = (added: Added, pass: (site: string) => boolean): Added =>
+  Object.fromEntries(Object.entries(added).filter(([site]) => pass(site)))
 
 const rulesOf = (value: unknown): Rules => (typeof value === "string" ? { "*": value } : record(value))
 const record = (value: unknown) =>

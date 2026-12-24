@@ -45,10 +45,16 @@ function madeUpJar(refuses: (details: Electron.CookiesSetDetails) => boolean = (
   return { jar, log, values }
 }
 
-async function setup(cookies: MadeUpCookie[], change: Partial<SigninImportDeps> = {}, jar = madeUpJar()) {
+async function setup(
+  cookies: MadeUpCookie[],
+  change: Partial<SigninImportDeps> = {},
+  jar = madeUpJar(),
+  allows?: string,
+) {
   const chrome = await madeUpChrome({ Default: { name: "Me", cookies } })
   homes.push(chrome.home)
-  const seen = { asked: [] as string[][], unasked: [] as string[][], record: [] as string[], questions: 0, clears: 0 }
+  // `rules`: the sites with rules of an import's, as electron.ts notes them.
+  const seen = { asked: [] as string[][], rules: new Set<string>(), record: [] as string[], questions: 0, clears: 0 }
   const signins = createSigninImport({
     platform: "darwin",
     chrome,
@@ -62,9 +68,15 @@ async function setup(cookies: MadeUpCookie[], change: Partial<SigninImportDeps> 
     ask: async (sites) => {
       jar.log.push(`ask ${sites}`)
       seen.asked.push([...sites])
-      return undefined
+      const added = sites.filter((site) => !seen.rules.has(site))
+      added.forEach((site) => seen.rules.add(site))
+      return {
+        allowedBy: allows,
+        undo: async (failed) =>
+          added.filter((site) => failed.includes(site)).forEach((site) => seen.rules.delete(site)),
+      }
     },
-    unask: async (sites) => void seen.unasked.push([...sites]),
+    unask: async (signedOut) => [...seen.rules].filter(signedOut).forEach((site) => seen.rules.delete(site)),
     unapprove: (sites) => void jar.log.push(`unapprove ${sites}`),
     reload: (sites) => void jar.log.push(`reload ${sites}`),
     // Vector's own list of sites does this (browser-data.ts), which the test in the real Electron uses.
@@ -124,14 +136,16 @@ describe("importing", () => {
   })
 
   test("nothing is written when a site cannot be set to ask", async () => {
-    for (const [ask, reply] of [
-      [async () => "agent.build.permission", { setting: "agent.build.permission" }],
-      [() => Promise.reject(new Error("made up")), {}],
+    const cookies = [{ host: "github.com", value: "secret-a" }]
+    const setting = "agent.build.permission"
+    const refused = { ask: () => Promise.reject(new Error("made up")) }
+    for (const [made, reply] of [
+      [await setup(cookies, {}, madeUpJar(), setting), { setting }],
+      [await setup(cookies, refused), {}],
     ] as const) {
-      const made = await setup([{ host: "github.com", value: "secret-a" }], { ask })
       expect(await run(made, "github.com")).toEqual({ ok: false, reason: "rules", ...reply })
       expect(made.jar.values()).toEqual({})
-      expect(made.seen).toMatchObject({ record: [], unasked: [["github.com"]] })
+      expect(made.seen).toMatchObject({ record: [], rules: new Set() })
     }
   })
 
@@ -197,7 +211,34 @@ describe("one site failing leaves the others", () => {
     expect(made.jar.values()).toEqual({ "github.com session": "secret-a", "refused.test before": "kept" })
     expect(made.seen.record).toEqual(["github.com"])
     // What was not imported does not keep a rule for it either.
-    expect(made.seen.unasked).toEqual([["refused.test"]])
+    expect([...made.seen.rules]).toEqual(["github.com"])
+  })
+
+  test("a site signed in to by hand goes on asking, whether a later import fails or others are removed", async () => {
+    const refuses = { on: false }
+    const made = await setup(
+      [
+        { host: "github.com", value: "secret-a" },
+        { host: "vercel.com", value: "secret-b" },
+      ],
+      {},
+      madeUpJar((details) => refuses.on && details.value === "secret-a"),
+    )
+    await run(made, "github.com", "vercel.com")
+    // Cleared on its own, then signed in to by hand.
+    await made.jar.jar.remove("https://github.com/", "session")
+    expect(await made.signins.imported()).toEqual({ ok: true, sites: ["vercel.com"] })
+    await made.jar.jar.set({ url: "https://github.com/", name: "own", value: "by-hand", path: "/", httpOnly: true })
+    refuses.on = true
+    expect(await run(made, "github.com")).toMatchObject({ sites: [{ ok: false, reason: "refused" }] })
+    expect(made.jar.values()).toMatchObject({ "github.com own": "by-hand" })
+    expect([...made.seen.rules]).toEqual(["github.com", "vercel.com"])
+    await made.signins.removeImported()
+    expect([...made.seen.rules]).toEqual(["github.com"])
+    // Without a sign-in, the next Remove takes the rules of an earlier import back too.
+    await made.jar.jar.remove("https://github.com/", "own")
+    await made.signins.removeImported()
+    expect([...made.seen.rules]).toEqual([])
   })
 
   test("macOS is not asked when no ticked site has a cookie left", async () => {
@@ -288,7 +329,7 @@ describe("removing", () => {
     await run(made, "github.com", "vercel.com")
     expect(await made.signins.removeImported()).toEqual({ ok: true, removed: 2 })
     expect(made.jar.values()).toEqual({ "signed-in-by-hand.test own": "z" })
-    expect(made.seen).toMatchObject({ record: [], unasked: [["github.com", "vercel.com"]] })
+    expect(made.seen).toMatchObject({ record: [], rules: new Set() })
     expect(await made.signins.imported()).toEqual({ ok: true, sites: [] })
   })
 

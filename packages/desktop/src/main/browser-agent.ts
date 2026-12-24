@@ -89,8 +89,13 @@ export type BrowserTab = {
   again?: "soon" | "now"
   /** The origin of a page that is loaded again, by Vector or an agent allowed to, while it loads: it may stay there. */
   own?: string
-  /** The user opened this page: the agent did not, nor did a page the agent opened. */
+  /**
+   * The user opened this page: the agent did not, nor did a page the agent opened. Never one of this computer's own,
+   * whose server the agent may have started or changed.
+   */
   users?: boolean
+  /** The same of the page that loads, until it is there: a click may also start one that never comes. */
+  coming?: boolean
   /** The agent did something in this page, and the user nothing since. */
   driven?: boolean
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
@@ -147,6 +152,8 @@ export type BrowserContext = {
 type Turn = {
   context: BrowserContext
   user: boolean
+  /** The panel does it by itself, so it is no click or key press of the user's. */
+  auto: boolean
   agent: boolean
   userTabs: number
   tab?: BrowserTab
@@ -235,6 +242,8 @@ const BESIDE_PRIVATE = new Set(["listTabs", "openTab", "switchTab", "closeTab", 
 const COVERS_PRIVATE = new Set(["openTab", "switchTab", "detach", "setVisible"])
 // The commands that press keys, for which the page takes the keyboard.
 const KEY_COMMANDS = new Set(["type", "typeRef", "press"])
+const HISTORY_REFUSED =
+  "That page is on a site that is not approved for this task. Open the address you need with open_url to ask the user."
 const TURN_OVER = "This command was ended before it was done, so Vector stopped where it was."
 // How long the last key or click of an ended command may take to reach the page, where it would pass for the user's.
 const KEY_SETTLE_MS = 100
@@ -682,13 +691,14 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   const byHand = () =>
     isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
   // `from` is the origin of the page that starts it, where a page does: one that is open may go on to its own origin's
-  // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows.
-  const allowNavigation = (url: string, from: string | undefined) => {
+  // pages, approved or not. An address the agent opens gets no such leave, whatever page the tab shows. `users`: whether
+  // the user stands behind it, as far as that says something for a site they opened.
+  const allowNavigation = (url: string, from: string | undefined, users = tab.users) => {
     if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return true
     const origin = browserOrigin(url)
     if (!origin) return false
     if (origin === from || origin === tab.own) return true
-    if (tab.users && !tab.driven && context.userOrigins.has(origin)) return true
+    if (users && !tab.driven && context.userOrigins.has(origin)) return true
     if (!byHand()) return false
     context.userOrigins.add(origin)
     return true
@@ -727,36 +737,43 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     void opened.view.webContents.loadURL(url).catch(() => undefined)
     return { action: "deny" }
   })
-  const guardNavigation = (event: Electron.Event<{ initiator?: Electron.WebFrameMain | null }>, url: string) => {
+  const guardNavigation = (
+    event: Electron.Event<{ initiator?: Electron.WebFrameMain | null }>,
+    url: string,
+    users?: boolean,
+  ) => {
     // What a script or a click in the page starts names its frame. A frame inside the page speaks for itself, not for
     // the page.
     const frame = event.initiator
-    if (allowNavigation(url, frame && !frame.isDestroyed() && !frame.parent ? frame.origin : undefined)) return
+    if (allowNavigation(url, frame && !frame.isDestroyed() && !frame.parent ? frame.origin : undefined, users)) return
     // After an import or a clear a site may move on to another of its own addresses, such as accounts.example.com to
     // my.example.com. The agent still has to ask before it uses that page. Any other address waits for the user.
     if (tab.again === "now" && sameSite(contents.getURL(), url)) return
     event.preventDefault()
     blockNavigation(url)
   }
-  contents.on("will-navigate", guardNavigation)
+  contents.on("will-navigate", (event, url) => guardNavigation(event, url))
   // A frame's own redirect is not the page's navigation: a frame's first load is never checked either, and blocking
   // its redirect would fail the command that loaded the page around it.
   contents.on("will-redirect", (details) => {
-    if (details.isMainFrame) guardNavigation(details, details.url)
+    if (details.isMainFrame) guardNavigation(details, details.url, tab.coming === true)
   })
   // The page's next load is the one Vector asked for, and where its own script moves on from there still belongs to
   // it. Any later load is not, nor is anything once the agent or the user does something in the page.
   contents.on("did-start-navigation", (details) => {
     if (!details.isMainFrame || details.isSameDocument) return
     // Whose page comes next. One Vector loads again stays whose it was.
-    if (tab.again !== "soon" && byHand()) Object.assign(tab, { users: true, driven: false })
-    if (tab.again !== "soon" && tab.driven) tab.users = false
+    const again = tab.again === "soon"
+    const hand = !again && byHand()
+    if (hand) tab.driven = false
+    tab.coming = hand || (tab.users === true && (again || !tab.driven) && !isLocalBrowserUrl(details.url))
     if (details.initiator !== undefined) return
     tab.again = tab.again === "soon" ? "now" : undefined
   })
   contents.on("did-navigate", () => {
     // Its page is there now: what still loads is part of what the user sees.
     tab.vectorsLoad = false
+    tab.users = tab.coming === true && !isLocalBrowserUrl(contents.getURL())
     tab.consoleLogs = []
     tab.pageErrors = []
     tab.networkErrors = []
@@ -1338,12 +1355,14 @@ export async function openUrl(url: string, allowExternal = false, focus = false)
   const context = currentContext()
   const target = safeUrl(url, allowExternal)
   const origin = browserOrigin(target)
-  const user = contextStorage.getStore()?.user
+  const turn = contextStorage.getStore()
+  const user = turn?.user && !turn.auto
   if (origin && !isLocalBrowserUrl(target) && allowExternal)
-    (user ? context.userOrigins : context.allowedExternalOrigins).add(origin)
+    (turn?.user ? context.userOrigins : context.allowedExternalOrigins).add(origin)
   const tab = ensureTab()
   const contents = tab.view.webContents
   tab.own = undefined
+  if (turn?.auto) tab.gestureAt = undefined
   if (user) {
     tab.gestureAt = Date.now()
     // Pages take no focus by loading (focusOnNavigation), so the one whose address the user entered is given it.
@@ -1848,15 +1867,33 @@ export async function reload(allowExternal = false) {
 export async function goBack(allowExternal = false) {
   const contents = ensureView()
   if (!contents.navigationHistory.canGoBack()) throw new Error("There is no earlier page in this tab.")
-  await travel(contents, allowExternal, () => contents.navigationHistory.goBack())
+  await step(contents, -1, allowExternal)
   pushAction("Went back")
 }
 
 export async function goForward(allowExternal = false) {
   const contents = ensureView()
   if (!contents.navigationHistory.canGoForward()) throw new Error("There is no later page in this tab.")
-  await travel(contents, allowExternal, () => contents.navigationHistory.goForward())
+  await step(contents, 1, allowExternal)
   pushAction("Went forward")
+}
+
+// A tab also remembers pages the user opened there, and those of a site whose sign-in was imported since. Without this,
+// the agent would get such a page from one of this computer's own, where nothing is asked.
+async function step(contents: WebContents, by: 1 | -1, allowed: boolean) {
+  const history = contents.navigationHistory
+  const turn = contextStorage.getStore()
+  if (!turn?.agent) return travel(contents, allowed, () => (by < 0 ? history.goBack() : history.goForward()))
+  const index = history.getActiveIndex() + by
+  const url = history.getEntryAtIndex(index).url
+  const origin = browserOrigin(url)
+  if (
+    !isAllowedBrowserNavigation(url, turn.context.allowedExternalOrigins) &&
+    !(allowed && origin && origin === browserOrigin(contents.getURL()))
+  )
+    throw new Error(HISTORY_REFUSED)
+  // To the page looked at: goBack passes over the ones a page added by itself.
+  await travel(contents, allowed, () => history.goToIndex(index))
 }
 
 /**
@@ -2182,13 +2219,14 @@ export async function runBrowserAgent(
     started.tab = activeTab(context)
     // A page that is opened gets its own once its tab is there (openUrl), and leaves the one in front as it is.
     const front = command === "openTab" ? undefined : started.tab
-    if (user && DRIVING_COMMANDS.has(command)) {
+    if (user && !input.auto && DRIVING_COMMANDS.has(command)) {
       context.intent.userInputAt = Date.now()
       if (front) Object.assign(front, { gestureAt: context.intent.userInputAt, again: undefined })
     }
     const turn: Turn = {
       context,
       user,
+      auto: input.auto === true,
       agent,
       userTabs: context.userTabs,
       tab: started.tab,

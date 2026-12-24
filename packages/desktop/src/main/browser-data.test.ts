@@ -139,6 +139,14 @@ test("clearing imported sites leaves a site apart from them beneath one alone", 
   expect([apart.reloads, own.reloads]).toEqual([0, 1])
 })
 
+test("an imported site without a cookie left still loses what its pages stored", async () => {
+  state.cookies = []
+  open(profile, "https://www.a.org/")
+  open(profile, "https://b.org/")
+  await data.clearBrowserSites(["a.org"])
+  expect(state.cleared).toEqual(["https://www.a.org"])
+})
+
 test("a page that answered a form is opened anew, since a reload does nothing there", async () => {
   const page = open(profile, "https://app.google.com/login#help")
   page.posted = true

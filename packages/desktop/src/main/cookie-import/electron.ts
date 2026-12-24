@@ -17,7 +17,7 @@ import {
 } from "../browser-data"
 import { getStore } from "../store"
 import { IMPORTED_SIGNINS_KEY, IMPORTED_SIGNINS_STORE } from "../store-keys"
-import { setToAsk, split, takeBack, type Added } from "./ask"
+import { joined, ofSites, setToAsk, takeBack, without, type Added } from "./ask"
 import { holdsSealed, type OpenDatabase } from "./chrome"
 import { chromePassword } from "./keychain"
 import { keepToOwnPages } from "./own-pages"
@@ -34,7 +34,7 @@ function saveSites(sites: readonly string[]) {
 }
 
 // The rules earlier imports added and none took back since. A file of its own, since it can hold thousands.
-const savedRules = () => split((getStore(IMPORTED_SIGNINS_STORE).get("rules") ?? {}) as Added, []).others
+const savedRules = () => (getStore(IMPORTED_SIGNINS_STORE).get("rules") ?? {}) as Added
 const saveRules = (rules: Added) => getStore(IMPORTED_SIGNINS_STORE).set("rules", rules)
 
 // `cleared` changes when Clear browsing data starts and when it is done, `written` when an import names its sites.
@@ -83,6 +83,11 @@ export function electronSigninImport(
 ) {
   // Asked for when it is needed: Bun, which runs the unit tests, has no node:sqlite.
   const open: OpenDatabase = (file) => new (process.getBuiltinModule("node:sqlite").DatabaseSync)(file)
+  const forgetRules = async (rules: Added) => {
+    if (Object.keys(rules).length === 0) return
+    await takeBack(await input.engine(), rules)
+    saveRules(without(savedRules(), rules))
+  }
   // Before a page of Vector's browser can load.
   keepToOwnPages(browserSession(), new Set(savedSites()))
   return createSigninImport({
@@ -93,20 +98,11 @@ export function electronSigninImport(
     jar: () => browserSession().cookies,
     sealed: () => sealsCookies(browserSession(), input.scratch, open),
     ask: async (sites) => {
-      const result = await setToAsk(await input.engine(), sites)
-      const saved = savedRules()
-      saveRules({
-        browser_external: { ...saved.browser_external, ...result.added.browser_external },
-        browser_interact: { ...saved.browser_interact, ...result.added.browser_interact },
-      })
-      return result.allowedBy
+      const { added, allowedBy } = await setToAsk(await input.engine(), sites)
+      saveRules(joined(savedRules(), added))
+      return { allowedBy, undo: (failed) => forgetRules(ofSites(added, (site) => failed.includes(site))) }
     },
-    unask: async (sites) => {
-      const rules = split(savedRules(), sites)
-      if (Object.values(rules.own).every((own) => Object.keys(own).length === 0)) return
-      await takeBack(await input.engine(), rules.own)
-      saveRules(rules.others)
-    },
+    unask: (signedOut) => forgetRules(ofSites(savedRules(), signedOut)),
     unapprove: (sites) => forgetApprovals((host) => sites.some((site) => ofSite(site, host))),
     reload: reloadSites,
     clear: clearBrowserSites,

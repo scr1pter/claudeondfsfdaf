@@ -115,13 +115,14 @@ export async function clearBrowserData(site?: string) {
   return browserSites()
 }
 
-/** Clears several whole sites, for Remove imported sign-ins. One that keeps nothing is passed over. */
+/** Clears several whole sites, for Remove imported sign-ins. */
 export async function clearBrowserSites(sites: readonly string[]) {
   const target = browserSession()
   const cookies = await target.cookies.get({})
   for (const site of sites) {
     const own = cookies.filter((cookie) => ofSite(site, cookie.domain))
-    if (own.length > 0) await clearSite(target, own, (domain) => ofSite(site, domain))
+    // Also without a cookie left: what its pages stored may hold a sign-in too.
+    await clearSite(target, own, (domain) => ofSite(site, domain))
   }
   await target.clearCache()
   reloadSites(sites)
