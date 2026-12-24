@@ -21,6 +21,7 @@ export function mask(text: string, env: Env, typed = false) {
   const mixed = short(env)
     .reduce((out, value) => out.replaceAll(value, REDACTED), BrainScan.named(read, known(env), { code: true }).text)
     .replace(RANDOM, (run) => (random(run) ? REDACTED : run))
+    .replace(MIXED, (run) => (/\d/.test(run) && random(run) ? REDACTED : run))
     .replace(ALONE, (line, run: string) => (mixes(run) && random(run) ? line.replace(run, REDACTED) : line))
     .replace(CARD, (run) => (card(run) ? REDACTED : run))
   return aside.back(
@@ -40,10 +41,11 @@ export function folder(path: string, env: Env) {
 
 // ---- What is no secret by its form
 
-// A checksum with its kind before it and as long as its kind is, and an id in a path. They are looked at after the names
+// A checksum with its kind before it and as long as its kind is, an id or a commit in a path, and the hash a build puts
+// into a file's name. They are looked at after the names
 // ("API_KEY=<id>"), and only what is no secret of the environment is left.
 const HARMLESS =
-  /\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])/gi
+  /\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
 
 // Characters no text means anything by, which stand for what is put aside while the rest is read.
 const PRIVATE_USE = /[\ue000-\uf8ff]/g
@@ -58,6 +60,13 @@ function asideOf(env: Env) {
     back: (text: string) => text.replace(PRIVATE_USE, (char) => kept[char.charCodeAt(0) - 0xe000]),
   }
 }
+
+// What a name can be given that says there is none, or whether there is one. BrainScan would hide it.
+const PLAINLY = /auth|cookie|cred|key|pass|pwd|secret|token/i
+const PLAIN =
+  /["']?(?:\d{1,3}(?![\w.-])|(?:undefined|null|none|true|false|yes|no|on|off|enabled|disabled|required|optional)\b(?=["']?[ \t]*(?:$|[,;)}\]|&]|["']?[\w-]{1,64}["']?[ \t]*[:=])))["']?/iy
+// "Unexpected token = in line 4": a parser's word for a character.
+const CHARACTER = /["'`]?(?:\w{1,2}|[^\w\s])["'`]?(?=\s|$)/y
 
 // Code that asks for a secret: a constant or a variable that is given a call with no number in it and no text but the
 // word a person is asked with. The same for a shell's `$(…)`, unless it prints what it is given.
@@ -93,7 +102,7 @@ const NOT_GIVEN = [
   /^[<[{][A-Za-z.-]*$/,
   /^\W*$/,
   /^["']?[\w./~-]+\.(?:json|ya?ml|toml|pem|key|crt|cert|p12|pfx|pub|txt|env|[cm]?[jt]sx?|py|rb|go|rs|java|kt|php|cs|html?|s?css|md)(?::\d+)*["']?\W*$/i,
-  /^["']?(?:a|an|and|are|argument|as|authentication|be|been|boolean|bytes|can|cannot|contains|could|does|enabled|disabled|empty|error|exceeded|expected|expects|expired|expires|failed|false|field|file|flag|for|found|from|has|have|header|if|in|incorrect|input|int|integer|invalid|is|it|just|length|login|mismatch|missing|must|needed|needs|new|no|none|not|null|number|object|of|ok|on|option|optional|or|path|please|protected|rejected|required|requires|resolving|see|set|should|string|text|than|that|the|this|to|too|true|type|undefined|unexpected|unknown|unset|use|using|value|variable|was|were|when|will|with|within|without|wrong|yes|you|your|add|check|fix|handle|refresh|remove|rename|support|update|validate|basic|bearer|oauth2?|sso)["']?\W*$/i,
+  /^["']?(?:a|an|and|are|argument|as|authentication|be|been|boolean|bytes|can|cannot|contains|could|does|enabled|disabled|empty|error|exceeded|expected|expects|expired|expires|failed|false|field|file|flag|for|found|from|has|have|header|if|in|include|incorrect|input|int|integer|invalid|is|it|just|length|login|mismatch|missing|must|needed|needs|new|no|none|not|null|number|object|of|ok|omit|on|option|optional|or|path|please|protected|rejected|required|requires|resolving|see|set|should|string|text|than|that|the|this|to|too|true|type|undefined|unexpected|unknown|unset|use|using|value|variable|was|were|when|will|with|within|without|wrong|yes|you|your|add|check|fix|handle|refresh|remove|rename|support|update|validate|basic|bearer|oauth2?|sso)["']?\W*$/i,
 ]
 // None of those is long, and only a short text is worth the patterns' time.
 const given = (value: string) =>
@@ -130,6 +139,11 @@ function smells(name: string) {
   })
 }
 
+// Names that hold a secret only at times: with a value of letters and digits in one, which is no word.
+const HINTS =
+  /(?:^|[^A-Za-z])(?:key|Key|KEY|[Ss]ession(?:_?[Ii][Dd])?|SESSION(?:_?ID)?)["']?$|[a-z](?:Key|Session(?:I[Dd])?)["']?$/
+const HINTED = /["']?(?=[A-Za-z]{0,128}\d)(?=\d{0,128}[A-Za-z])[A-Za-z0-9]{6,128}["']?(?![\w.=/:-])/y
+
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs)$/i
 // Three digits are no secret ("PASS=1"), and neither is any number of them ("tokens=4096", "key_id: 12045").
 const counted = (name: string, value: string) =>
@@ -152,11 +166,15 @@ const hides = (name: string, value: string) =>
 // language ("Token::new") is none. Read from the start of the name alone, so a long run of letters is read once.
 const NAMED =
   /(?<![\w.$%-])(["']?(?:(?!%(?:25){0,3}3D)[\w.$%-])+)((?:\[\w{0,40}\])?[\\"'`]{0,8}[ \t]*(?:=>|\+=|={1,3}|:(?!:)|%(?:25){0,3}3[AD])(?:[ \t]|\\ )*)/gi
+const SPACED = /\b(?:access|api|encryption|license|master|private|secret|signing)[ \t]+$/i
+const ABSENT = /\b(?:missing|no|without)[ \t]+$/i
 const SCHEME = /(?:basic|bearer|digest|token|apikey)(?:[ \t]|\\ )+/iy
 const ESCAPED = /(\\{1,8}["'])[^\n]*?\1/y
 const WHOLE = new RegExp(VALUE, "y")
 const TO_QUOTE = /[^"'\n]+/y
 const PHRASE = /[^\n,;}"']+/y
+const SENTENCE = /[^\n,;}"']{1,512}/y
+const MIX = /\b(?=[a-z]{0,64}\d)(?=\d{0,64}[a-z])[a-z0-9]{6,64}\b/i
 const TO_END = /\S[^\n]*/y
 
 function named(line: string, aside = (text: string) => text) {
@@ -166,7 +184,8 @@ function named(line: string, aside = (text: string) => text) {
   for (let match = NAMED.exec(line); match; match = NAMED.exec(line)) {
     const from = NAMED.lastIndex
     const name = match[1]
-    if (!smells(name)) continue
+    const spaced = name === "key" ? SPACED.exec(line.slice(Math.max(0, match.index - 16), match.index))?.[0] : undefined
+    const called = spaced ? `${spaced.trim()}_key` : name
     const read = (pattern: RegExp, start = from) => {
       pattern.lastIndex = start
       return pattern.exec(line)?.[0]
@@ -175,10 +194,28 @@ function named(line: string, aside = (text: string) => text) {
       out.push(line.slice(at.copied, start), quote, REDACTED, quote)
       at.copied = NAMED.lastIndex = start + length
     }
+    const plain =
+      (PLAINLY.test(name) ? read(PLAIN) : undefined) ??
+      (/\bunexpected $/i.test(line.slice(Math.max(0, match.index - 12), match.index)) ? read(CHARACTER) : undefined)
+    if (plain) {
+      out.push(line.slice(at.copied, match.index), aside(match[0] + plain))
+      at.copied = NAMED.lastIndex = from + plain.length
+      continue
+    }
+    if (!smells(called)) {
+      const value = HINTS.test(name) ? read(HINTED) : undefined
+      if (value) hide(from, value.length)
+      continue
+    }
     // A header's: all of the line, after the scheme that says how to read it.
     if (/(?:cookie2?|authorization)["']?$/i.test(name)) {
-      const start = from + (read(SCHEME)?.length ?? 0)
-      const value = read(TO_QUOTE, start) ?? read(TO_END, start)
+      const scheme = read(SCHEME)
+      const start = from + (scheme?.length ?? 0)
+      // Digest's are quoted one by one.
+      const value = (/^digest/i.test(scheme ?? "") ? undefined : read(TO_QUOTE, start)) ?? read(TO_END, start)
+      // "No cookie: request to /api failed" tells of one that is not there.
+      if (value && ABSENT.test(line.slice(Math.max(0, match.index - 10), match.index)) && !/=|\S{24}/.test(value))
+        continue
       if (
         value &&
         (start > from ||
@@ -191,7 +228,7 @@ function named(line: string, aside = (text: string) => text) {
     const escaped = read(ESCAPED)
     if (escaped) {
       const quote = /^\\+["']/.exec(escaped)![0]
-      if (hides(name, escaped.slice(quote.length, -quote.length))) hide(from, escaped.length, quote)
+      if (hides(called, escaped.slice(quote.length, -quote.length))) hide(from, escaped.length, quote)
       continue
     }
     const callee = read(CALL) ?? read(SUBSTITUTION)
@@ -212,13 +249,23 @@ function named(line: string, aside = (text: string) => text) {
     if (!whole) continue
     // What closes the list or the sentence it stands in is not part of it.
     const value = nested || /^["']/.test(whole) ? whole : whole.replace(/(?<![,;)}\]])[,;)}\]]+$/, "")
-    if (!hides(name, value)) continue
+    const password = /pass|pwd/i.test(name) && /:\s*$/.test(match[2]) && !/^["'\\]/.test(value)
+    if (!hides(called, value) && password) {
+      // "password: the hill 7oaks": words of a sentence, unless one of them is none.
+      const sentence = read(SENTENCE)
+      if (sentence && MIX.test(sentence)) hide(from, sentence.trimEnd().length)
+      continue
+    }
+    if (!hides(called, value) || (nested && /tokens$/i.test(name) && numbers(value))) continue
     // A password may be several words, up to the end of what it stands in.
-    const phrase = /pass|pwd/i.test(name) && /:\s*$/.test(match[2]) && !/^["'\\]/.test(value) ? read(PHRASE) : undefined
+    const phrase = password ? read(PHRASE) : undefined
     hide(from, Math.max(value.length, phrase?.trimEnd().length ?? 0))
   }
   return out.join("") + line.slice(at.copied)
 }
+
+// "tokens: { prompt: 12, completion: 30 }"
+const numbers = (list: string) => !/[a-z]/i.test(list.replace(/["']?\b\w{1,40}["']?\s{0,8}:/g, ""))
 
 /** How long the list, the object or the arguments are that open at `from`. */
 function nesting(text: string, from: number) {
@@ -338,6 +385,12 @@ const PLACED: readonly Rule[] = [
     secret:
       /(\bhttps?:\/\/(?:hooks\.[^\s"'<>/]{1,256}\/|[^\s"'<>]{1,256}?\/(?:webhooks?|reset|reset-password|invites?|verify|confirm|magic|share)\/))([^\s"'<>]{12,})/gi,
   },
+  { secret: /(\bcookie\b[^\n{]{0,16}\{[^\n}]{0,256}?\bvalue["']?\s{0,8}:\s{0,8}["'])([^"'\n]+)/gi },
+  // One cookie of a list, known by what stands after it.
+  {
+    secret:
+      /((?<![\w.-])[\w.-]{1,128}=)([^\s;,"'=]+={0,2})(?=;\s{0,8}(?:path|domain|expires|max-age|secure|httponly|samesite)\b)/gi,
+  },
   { secret: /([?&](?:key|code|state|ticket|nonce)=)(?=[^\s?&"'#]{0,256}\d)([^\s?&"'#]{6,})/gi },
   { secret: /(\bBearer\s+)(?=[^\s"']{0,256}\d)([^\s"']{6,})/gi },
   { secret: /(\bcode["']?\s{0,8}[:=]\s{0,8}["']?)(\d{6})(?!\d)/gi },
@@ -362,6 +415,12 @@ const BESIDE: readonly (Rule & { readonly digit?: boolean })[] = [
     ),
   },
   { digit: true, secret: /((?<![\w.$-])([A-Za-z][\w.-]{1,128})(?:[ \t]{2,}|[ \t]*[|│][ \t]*))([^\s|│]+)/g },
+  // "accessToken X": a name of several words, which prose has none of.
+  {
+    digit: true,
+    secret:
+      /((?<![\w.$-])((?=[\w.-]*(?:[a-z][A-Z]|\w[-_.]\w))[A-Za-z][\w.-]{1,128})[ \t])([^\s"'`,;:=()[\]{}<>|│]{6,})/g,
+  },
   { secret: /(<([\w:.-]{1,128})(?:\s[^<>\n]{0,256})?>)([^<>\n]+)(?=<\/)/g },
   {
     secret:
@@ -435,7 +494,7 @@ const short = (env: Env) =>
 
 // Tokens of services that BrainScan has no shape for, and those it has that a program broke over lines.
 const SHAPES =
-  /\beyJ[\w-]{10,}(?:\.[\w-]*){0,2}(?:\n(?=[\w.-]*\d)[\w.-]{6,}(?=\n|$))*|\b(?:gh[a-z]_|github_pat_|gl[a-z]{2,5}-|npm_|sk[-_]|xox[a-z]-)(?=[\w-]*\d)[\w-]{12,}(?:\n(?=[\w-]*\d)[\w-]{6,}(?=\n|$))?|\b(?:AGE-SECRET-KEY-1[0-9A-Z]{20,}|xapp-\d-[\w-]{10,}|SG\.[\w-]{16,}\.[\w-]{16,}|whsec_[\w+/=-]{16,}|ya29\.[\w.-]{16,}|dckr_[a-z]{3}_[\w-]{20,}|hv[bsr]\.[\w-]{16,}|(?:nfp|sbp|lin_api|shp[a-z]{2}|dop_v1|pypi)[_-][\w-]{20,}|ASIA[0-9A-Z]{16})|\b1\/\/0[\w-]{20,}/g
+  /\beyJ[\w-]{10,}(?:\.[\w-]*){0,2}(?:\n(?=[\w.-]*\d)[\w.-]{6,}(?=\n|$))*|\b(?:gh[a-z]_|github_pat_|gl[a-z]{2,5}-|npm_|hf_|sk[-_]|xox[a-z]-)(?=[\w-]*\d)[\w-]{12,}(?:\n(?=[\w-]*\d)[\w-]{6,}(?=\n|$))?|\b(?:AGE-SECRET-KEY-1[0-9A-Z]{20,}|xapp-\d-[\w-]{10,}|SG\.[\w-]{16,}\.[\w-]{16,}|whsec_[\w+/=-]{16,}|ya29\.[\w.-]{16,}|dckr_[a-z]{3}_[\w-]{20,}|hv[bsr]\.[\w-]{16,}|(?:nfp|sbp|lin_api|shp[a-z]{2}|dop_v1|pypi)[_-][\w-]{20,}|ASIA[0-9A-Z]{16})|\b1\/\/0[\w-]{20,}/g
 
 // Random letters in base64, which BrainScan leaves alone where slashes cut them into what could be the words of a path.
 // In random text most letters are of another kind than the one before (capital, small, digit or sign), in words few.
@@ -447,6 +506,9 @@ function random(run: string) {
   const changes = Array.from(kinds).filter((kind, index) => index > 0 && kind !== kinds[index - 1]).length
   return changes >= run.length * 0.4
 }
+
+// The same without a slash, from a length no word or name has that mixes letters and digits like this. Not in a file name.
+const MIXED = /(?<![\w.+/-])[A-Za-z0-9]{24,31}(?![\w+/=-]|\.\w)/g
 
 // A shorter one that is alone on its line, where a program prints what it was asked for.
 const ALONE = /^[ \t]*([\w+/.=-]{12,64})[ \t]*$/gm

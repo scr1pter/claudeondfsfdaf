@@ -486,6 +486,52 @@ describe("the output of a failed command", () => {
     expect(CommandSecrets.folder(folder, {})).toBe(folder)
   })
 
+  test("masks a cookie, a digest, a key by two words, a mixed run and a value that only its look gives away", () => {
+    const printed = [
+      "the api key: Zq81Hunter9",
+      "'set-cookie': ['a=Zq81Hunter9; Path=/']",
+      "  'remember_me=Zq81Hunter9; Path=/',",
+      "Cookie { name: 'theme', value: 'Zq81Hunter9' }",
+      `Authorization: Digest username="me", response="Zq81Hunter9"`,
+      "session: Zq81Hunter9",
+      "queryKey: Zq81Hunter9",
+      "accessToken Zq81Hunter9",
+      `<Row key="Zq81Hunter9f8e7d6c5b4a39281706f5e4">`,
+      "got 9f8e7Zq81Hunter9d6c5b4a39281706f5e4",
+      "hf_Zq81Hunter9Zq81Hunter9",
+      "password: the Zq81Hunter9 hill",
+      "password: no Zq81Hunter9",
+    ]
+    expect(printed.filter((text) => output(text).output.includes("Zq81Hunter9"))).toEqual([])
+  })
+
+  test("keeps the plain words after such a name, and the hash of a commit and of a built file", () => {
+    const kept = [
+      "No cookie: request to /api failed with 401 at auth.ts:20",
+      "Missing authorization: add a header, then retry at line 40",
+      "useSession: credentials: include, mode: cors, status 500",
+      "token === undefined",
+      "PASS=1 requires-token: yes useToken: enabled",
+      "tokens: { prompt: 12, completion: 30 }, total_tokens=42",
+      "SyntaxError: Unexpected token: { in JSON at position 3",
+      "Unexpected token = in line 4",
+      `<Row key="row-1" key={item.id}>`,
+      "https://github.com/a/b/commit/7f3a9c1e5b2d8f6a4c0e9b7d5f3a1c8e6b4d2f0a",
+      "/static/media/logo.6ce24c58023cc2f8fd88fe9d219db6c6.svg 200",
+      "at chunk-a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6.js:1:2",
+    ]
+    expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
+    const given = [
+      "No cookie: sid=Zq81Hunter9",
+      "token = undefinedZq81Hunter9",
+      "password: on Zq81Hunter9",
+      "PASS=1Zq81Hunter9",
+      `tokens: { github: "Zq81Hunter9" }`,
+      "https://example.com/7f3a9c1e5b2d8f6a4c0e9b7d5f3a1c8e6b4d2f0a token=Zq81Hunter9",
+    ]
+    expect(given.filter((text) => output(text).output.includes("Zq81Hunter9"))).toEqual([])
+  })
+
   test("masks the headers curl -v prints", () => {
     const printed = output(
       [
