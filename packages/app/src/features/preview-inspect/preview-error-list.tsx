@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js"
 import { PreviewReport } from "@vectordevai/core/preview-report"
 import { Icon } from "@vectordevai/ui/icon"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
@@ -14,6 +14,8 @@ export function PreviewErrorList(props: {
   page: string
   /** The errors the message being written already carries. */
   added: ReadonlySet<string>
+  /** What a panel with its own rules for sending gives each button that sends. */
+  way?: (own: { disabled?: boolean }) => JSX.ButtonHTMLAttributes<HTMLButtonElement>
   onSend: (issue: PreviewReport.Issue) => void
   onSendAll: () => void
   onClear: () => void
@@ -58,7 +60,10 @@ export function PreviewErrorList(props: {
             size="small"
             variant="outline"
             data-action="preview-errors-send-all"
-            disabled={props.issues.every((issue) => props.added.has(issue.id))}
+            {...sending(
+              props.way,
+              props.issues.every((issue) => props.added.has(issue.id)),
+            )}
             onClick={() => props.onSendAll()}
           >
             {language.t("preview.errors.sendAll")}
@@ -107,6 +112,7 @@ export function PreviewErrorList(props: {
                     issue={issue()}
                     page={props.page}
                     added={props.added.has(id)}
+                    way={props.way}
                     onSend={() => props.onSend(issue())}
                   />
                 )}
@@ -119,7 +125,10 @@ export function PreviewErrorList(props: {
   )
 }
 
-function Row(props: { issue: PreviewReport.Issue; page: string; added: boolean; onSend: () => void }) {
+type Way = Parameters<typeof PreviewErrorList>[0]["way"]
+const sending = (way: Way, disabled: boolean) => way?.({ disabled }) ?? { disabled }
+
+function Row(props: { issue: PreviewReport.Issue; page: string; added: boolean; way?: Way; onSend: () => void }) {
   const language = useLanguage()
   const [whole, setWhole] = createSignal(false)
   const failure = () => (props.issue.kind === "request" ? props.issue : undefined)
@@ -181,6 +190,7 @@ function Row(props: { issue: PreviewReport.Issue; page: string; added: boolean; 
         size="small"
         variant="ghost"
         data-action="preview-error-send"
+        {...sending(props.way, false)}
         // Not disabled once sent, so the keyboard keeps its place in the list.
         aria-disabled={props.added}
         aria-label={language.t(props.added ? "preview.errors.sentNamed" : "preview.errors.sendNamed", { name: name() })}

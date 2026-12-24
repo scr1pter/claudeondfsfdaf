@@ -13,6 +13,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { desktopOwns } from "@/pages/layout-computer-notify"
 import { useLanguage } from "@/context/language"
 import { ServerConnection } from "@/context/server"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { createBackgroundTasks, type BackgroundTasks } from "./background-tasks"
 import { appendTaskQuestion } from "./task-board-model"
@@ -49,7 +50,8 @@ export function BackgroundTasksProvider(props: ParentProps<{ sessionID: Accessor
       next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
     )
     if (props.sessionID() !== rootID) open(rootID)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
+    // A second Enter was meant for the button: here it would send the message.
+    requestAnimationFrame(() => giveToBox(document.querySelector<HTMLElement>('[data-component="prompt-input"]')))
   }
   const value = createBackgroundTasks({
     sessionID: props.sessionID,
