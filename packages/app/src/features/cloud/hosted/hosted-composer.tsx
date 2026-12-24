@@ -916,7 +916,10 @@ export function useHostedStart(
         })
         if (!answer.ok) return refused(answer)
         const run = decodeSessionAnswer(answer.body)
-        if (!run) return setProblem("Vector could not read the cloud computer's answer.")
+        if (!run) {
+          setUnsure(true)
+          return setProblem("Vector could not read the cloud computer's answer.")
+        }
         computer.link(run, chat)
         toast({ title: "Vector is starting its cloud computer", description: "Watch it or take over from the bar above the composer." })
       } else {

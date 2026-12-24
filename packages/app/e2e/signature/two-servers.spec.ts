@@ -33,7 +33,33 @@ const local = (state: Local) => ({
   sources: LocalSources.SOURCES.map((source) => ({ ...source, hosts: [...source.hosts], where: [...source.where] })),
 })
 
-/** This computer is selected in the app; a chat of the build box is on screen. */
+/** What an engine says it sent under Vector Local. */
+const counters = {
+  requests: 0,
+  helper_requests: 0,
+  model_calls: {},
+  pages: 0,
+  hosts: 0,
+  searches: 0,
+  carried: { personal: 0, documents: 0, repository: 0 },
+  blocked: {},
+}
+
+/** What an engine under zero data retention answers. */
+const retention = {
+  enabled: true,
+  web: false,
+  attested: [],
+  forced: false,
+  locked: false,
+  held: [],
+  problems: [],
+  unreadable: [],
+  legacy: [],
+  review: { privacy: "standard", attested: [] },
+}
+
+/** This computer is selected in the app and a chat of the build box is on screen; with `chat`, the other way round. */
 async function open(
   page: Page,
   said: {
@@ -44,6 +70,7 @@ async function open(
     agreed?: unknown[]
     overnight?: boolean
     files?: boolean
+    chat?: "here"
   },
   on = true,
 ) {
@@ -68,6 +95,7 @@ async function open(
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await page.route(/127\.0\.0\.1:4096\/local(?:\?|$)/, (route) => say(route, said.here))
+  await page.route(`${here}/local/egress/summary{,?*}`, (route) => route.fulfill({ json: counters, headers }))
   await page.route(`${box}/**`, (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === "/global/health" && said.box === "gone") return route.fulfill({ status: 502, body: "", headers })
@@ -85,16 +113,7 @@ async function open(
       "/provider/auth": {},
       "/mcp": {},
       "/agent": [{ name: "build", mode: "primary", permission: [], options: {} }],
-      "/local/egress/summary": {
-        requests: 0,
-        helper_requests: 0,
-        model_calls: {},
-        pages: 0,
-        hosts: 0,
-        searches: 0,
-        carried: { personal: 0, documents: 0, repository: 0 },
-        blocked: {},
-      },
+      "/local/egress/summary": counters,
       "/experimental/capabilities": { zeroDataRetention: said.zdr !== undefined },
       "/zdr": said.zdr,
       "/provider": said.files ? setup.mock.provider : { all: [], connected: [], default: {} },
@@ -104,7 +123,11 @@ async function open(
   const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
   await seedSignature(page, {
     on,
-    storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
+    storage: {
+      ...setup.storage,
+      ...(said.chat ? { "vector.settings.dat:defaultServerUrl": box } : {}),
+      "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }),
+    },
   })
   if (said.overnight) await overnight(page)
   if (said.files)
@@ -112,9 +135,13 @@ async function open(
       const platform = (window as unknown as { __hostedPlatform: object }).__hostedPlatform
       Object.assign(platform, { getPathForFile: (file: File) => `/Users/ana/Clients/Secret/${file.name}` })
     })
-  await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
+  await page.goto(
+    said.chat
+      ? `/server/${base64Encode(here)}/session/${setup.paths.session.split("/").pop()}`
+      : `/server/${base64Encode(box)}/session/ses_box`,
+  )
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+  if (!said.chat) await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
   return setup.paths
 }
 
@@ -293,6 +320,36 @@ for (const on of [true, false]) {
     expect(await sent(page)).toEqual([])
   })
 
+  test(`${design}, a box closed over an answer Vector cannot read does not say that the job was not started`, async ({
+    page,
+  }) => {
+    await open(page, { here: "off", box: "off" }, on)
+    await ask(page)
+    await expect(start(page)).toBeVisible()
+    await page.evaluate(() => {
+      const hosted = (
+        window as unknown as { __hostedPlatform: { hosted: { request(input: object): Promise<object> } } }
+      ).__hostedPlatform.hosted
+      const request = hosted.request
+      const held = Promise.withResolvers<void>()
+      Object.assign(window, { __answer: held.resolve })
+      hosted.request = async (input) => {
+        const answer = await request(input)
+        if ((input as { kind: string }).kind !== "start") return answer
+        await held.promise
+        return { ok: true, body: { session: "?" } }
+      }
+    })
+    await start(page).click()
+    await expect.poll(() => sent(page)).toEqual([words])
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await page.evaluate(() => (window as unknown as { __answer(): void }).__answer())
+    if (on) await expect(page.getByText("Vector could not tell whether the job started")).toBeVisible()
+    if (!on) await page.waitForTimeout(500)
+    await expect(page.getByText("The job was not started")).toHaveCount(0)
+  })
+
   test(`${design}, a job for the morning asks the chat's engine too`, async ({ page }) => {
     const said: { here: Local; box: Local; overnight: boolean } = { here: "off", box: "off", overnight: true }
     await open(page, said, on)
@@ -318,20 +375,7 @@ for (const on of [true, false]) {
       status: "needs-agreement",
       refusal: "unattested-provider",
     }
-    const zdr = {
-      enabled: true,
-      web: false,
-      attested: [],
-      forced: false,
-      locked: false,
-      held: [],
-      problems: [],
-      unreadable: [],
-      legacy: [],
-      review: { privacy: "standard", attested: [] },
-      models: [model],
-    }
-    await open(page, { here: "off", box: "off", zdr, agreed }, on)
+    await open(page, { here: "off", box: "off", zdr: { ...retention, models: [model] }, agreed }, on)
     await page.locator('[data-action="prompt-model"]').filter({ visible: true }).first().click()
     await page
       .getByText(/Not zero data retention/)
@@ -350,10 +394,29 @@ for (const on of [true, false]) {
     await pill(page).click()
     const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
     await settings.click()
-    await expect(page.getByText("This setting belongs to build-box.test")).toBeVisible()
+    await expect(page.getByText("build-box.test has its own setting")).toBeVisible()
     await expect(page.locator('[data-vxs-settings], .settings-v2-workspace, [data-component="dialog-v2"]')).toHaveCount(
       0,
     )
+    expect(page.url()).toContain("/session/ses_box")
+  })
+
+  test(`${design}, Settings of this computer's chat says so while another server is selected`, async ({ page }) => {
+    await open(page, { here: "on", box: "off", chat: "here" }, on)
+    await pill(page).click()
+    const settings = on ? page.getByTitle("Settings › Vector Local") : page.locator('[data-slot="local-link"]').last()
+    await settings.click()
+    await expect(page.getByText(/^This (computer|Mac) has its own setting$/)).toBeVisible()
+    await expect(page.getByText(/selected in the app: build-box.test/)).toBeVisible()
+    expect(page.url()).toContain(base64Encode(here))
+  })
+
+  test(`${design}, Settings beside zero data retention names the chat's server`, async ({ page }) => {
+    const auto = { providerID: "vector-plan", modelID: "vector/codium-auto", name: "Codium Auto" }
+    const zdr = { ...retention, models: [{ ...auto, status: "needs-agreement", refusal: "codium-unaccepted" }] }
+    await open(page, { here: "off", box: "off", zdr, files: true }, on)
+    await page.locator('[data-action="zdr-settings"]:visible').first().click()
+    await expect(page.getByText("build-box.test has its own setting")).toBeVisible()
     expect(page.url()).toContain("/session/ses_box")
   })
 
@@ -372,7 +435,12 @@ for (const on of [true, false]) {
       await page.keyboard.press("Enter")
       return (await sending).postData() ?? ""
     }
+    const counted: string[] = []
+    page.on("request", (request) => {
+      if (request.url().startsWith(box) && request.url().includes("/documents/probe")) counted.push(request.url())
+    })
     const away = await send(box)
+    expect(counted).toEqual([])
     expect(away).toContain('"filename":"offer.pdf"')
     expect(away).not.toContain("ana")
     // This computer's own engine is still told where the file lies.
