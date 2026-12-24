@@ -19,6 +19,17 @@ test("a match runs across inline elements", () => {
   expect(words(root, "ai-review.ts now")).toEqual(["ai-review.ts now"])
 })
 
+test("each of many matches in one line is found in its own piece of text", () => {
+  const root = page("<pre><span>ab</span><span>cab</span><span>c a</span><span>b</span><span>c</span></pre>")
+  const ranges = findRanges(root, "abc")
+  expect(ranges.map(String)).toEqual(["abc", "abc", "abc"])
+  expect(ranges.map((range) => [range.startOffset, range.endOffset])).toEqual([
+    [0, 1],
+    [1, 1],
+    [2, 1],
+  ])
+})
+
 test("a match never joins two blocks", () => {
   expect(words(page("<p>one</p><p>two</p>"), "onetwo")).toEqual([])
   expect(words(page("<div>one<p>two</p>three</div>"), "onethree")).toEqual([])

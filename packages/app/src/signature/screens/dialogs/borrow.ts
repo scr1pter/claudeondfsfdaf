@@ -1,5 +1,5 @@
 // What a dialog or drawer borrows while it shows and gives back when it leaves: the focus, the app's shortcuts and
-// the room the browser's own pages take. (The quick tour has its own copy, tied to its steps.)
+// the room the browser's own pages take.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { createEffect, onCleanup } from "solid-js"
 import { useCommand } from "@/context/command"
@@ -14,8 +14,6 @@ const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
  */
 export function returnFocus(surface: () => HTMLElement | undefined) {
   const place = { back: undefined as HTMLElement | undefined }
-  // The menu this was opened from, still fading. It gives its button the focus once it is gone.
-  const menu = document.querySelector('[role="menu"]')
   const note = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement) || target === document.body || surface()?.contains(target)) return
     if (target.closest('[role="menu"], [data-focus-trap]')) return
@@ -29,34 +27,42 @@ export function returnFocus(surface: () => HTMLElement | undefined) {
   onCleanup(() => {
     document.removeEventListener("focusin", arrive, true)
     document.removeEventListener("focusout", leave, true)
-    // After the dialog's own clean-up, which runs in a task of its own.
-    const give = () => {
+    const taken = () => {
       const now = document.activeElement
-      if (now && now !== document.body && now.isConnected) return
-      const target = place.back?.isConnected ? place.back : document.querySelector<HTMLElement>(PROMPT)
-      target?.focus({ preventScroll: true })
+      return now && now !== document.body && now.isConnected
     }
-    // Closed before that menu was done: its button comes first, the message box only when nothing took the focus.
-    const wait = () => (menu?.isConnected ? requestAnimationFrame(wait) : setTimeout(give, 50))
-    setTimeout(() => (menu && !place.back ? wait() : give()))
+    // After the dialog's own clean-up, which runs in a task of its own.
+    setTimeout(() => {
+      if (taken()) return
+      if (place.back?.isConnected) return place.back.focus({ preventScroll: true })
+      // Closed before the menu it was opened from had left, it never saw the button that menu gives the focus to.
+      afterMenus(() => {
+        if (!taken()) document.querySelector<HTMLElement>(PROMPT)?.focus({ preventScroll: true })
+      })
+    })
   })
 }
 
 /** Gives the focus to a surface without a trap, once the menu that opened it has closed and handed it to its button. */
 export function takeFocus(target: () => HTMLElement | undefined) {
+  onCleanup(afterMenus(() => target()?.focus({ preventScroll: true })))
+}
+
+/** Runs once no menu is left and the last one has handed the focus to its button. Returns what calls it off. */
+function afterMenus(run: () => void) {
   const state = { frame: 0, timer: 0 }
   const check = () => {
     if (document.querySelector('[role="menu"]')) {
       state.frame = requestAnimationFrame(check)
       return
     }
-    state.timer = window.setTimeout(() => target()?.focus({ preventScroll: true }))
+    state.timer = window.setTimeout(run)
   }
   state.frame = requestAnimationFrame(check)
-  onCleanup(() => {
+  return () => {
     cancelAnimationFrame(state.frame)
     clearTimeout(state.timer)
-  })
+  }
 }
 
 /** A dialog owns the keyboard: ⌘K, ⌘N and the others wait until it is closed, as under today's dialogs. */

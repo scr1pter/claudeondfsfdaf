@@ -45,6 +45,7 @@ function Feedback(props: OverlayProps) {
     <BoardDialog
       name="feedback"
       width={520}
+      stays
       focus={() => field}
       // A report on its way is not left behind without its answer.
       onClose={() => (sending() ? undefined : props.close())}

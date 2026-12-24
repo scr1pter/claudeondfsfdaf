@@ -9,8 +9,9 @@ import { createBrowserWindow, getMainWindows, isAppQuitting, loadSurface } from 
 
 const windows = new Map<string, BrowserWindow>()
 const openers = new Map<string, BrowserWindow>()
-const pills = new Map<BrowserWindow, WebContentsView>()
-const cards = new Map<BrowserWindow, { view: WebContentsView; route: string }>()
+// Each holds its page itself: Electron's view has none once the page is gone.
+const pills = new Map<BrowserWindow, { view: WebContentsView; contents: WebContents }>()
+const cards = new Map<BrowserWindow, { view: WebContentsView; contents: WebContents; route: string }>()
 /** Windows whose page is under a dialog or a menu of the app, and those watched for a page that starts anew. */
 const covered = new WeakSet<BrowserWindow>()
 // The windows whose chat card had the keyboard when it was hidden.
@@ -105,7 +106,7 @@ export function placeChatCard(
   card.view.setBounds(scaledBounds(event.sender, input.bounds))
   // Minimized it is a pill, whose ends are round.
   card.view.setBorderRadius(input.bounds.height <= 40 ? 16 : 12)
-  if (input.focus) card.view.webContents.focus()
+  if (input.focus) card.contents.focus()
 }
 
 /** What floats over a page goes with it: a reloaded page starts beside the chat and knows of neither. */
@@ -132,17 +133,24 @@ const CARD_CRASHES_WITHIN = 60_000
 
 function addCard(window: BrowserWindow, route: string) {
   const view = new WebContentsView({ webPreferences: { ...SURFACE_PREFERENCES, ...NO_FOCUS } })
-  const card = { view, route }
-  loadSurface(view.webContents, "chat", route)
+  const contents = view.webContents
+  const card = { view, contents, route }
+  loadSurface(contents, "chat", route)
+  // As when the browser's own window closes: the page stands beside the chat again, where there is one.
+  const lost = () => {
+    if (cards.get(window) !== card) return
+    dropCard(window)
+    if (window.isDestroyed()) return
+    window.webContents.send("browser-window", { contextId: route.split("/").at(-1), open: false })
+  }
+  contents.once("destroyed", lost)
   // A crashed page is a blank card over the user's page. It loads again, and one that keeps crashing goes away.
   const crashes = { at: [] as number[] }
-  view.webContents.on("render-process-gone", (_event, details) => {
+  contents.on("render-process-gone", (_event, details) => {
     if (details.reason === "clean-exit" || cards.get(window) !== card) return
     crashes.at = [...crashes.at.filter((at) => Date.now() - at < CARD_CRASHES_WITHIN), Date.now()]
-    if (crashes.at.length <= CARD_RELOADS) return view.webContents.reload()
-    dropCard(window)
-    // As when the browser's own window closes: the page stands beside the chat again, where there is one.
-    window.webContents.send("browser-window", { contextId: route.split("/").at(-1), open: false })
+    if (crashes.at.length <= CARD_RELOADS) return contents.reload()
+    lost()
   })
   setNativeView(view, window)
   window.contentView.addChildView(view)
@@ -158,7 +166,7 @@ function dropCard(window: BrowserWindow) {
   cards.delete(window)
   if (!window.isDestroyed()) window.contentView.removeChildView(card.view)
   setNativeView(card.view, undefined)
-  if (!card.view.webContents.isDestroyed()) card.view.webContents.close()
+  if (!card.contents.isDestroyed()) card.contents.close()
 }
 
 // The words in it come from the page and from Vector, so they are only ever set as text, in a page of its own that has
@@ -173,10 +181,10 @@ b{flex:none;font-weight:400;color:#95929c}span{overflow:hidden;text-overflow:ell
 export async function placeStepPill(event: IpcMainInvokeEvent, pill?: BrowserStepPill) {
   const window = requireWindow(event)
   if (!pill) return dropPill(window)
-  const view = pills.get(window) ?? addPill(window)
+  const { view, contents } = pills.get(window) ?? addPill(window)
   view.setBounds(scaledBounds(event.sender, pill.bounds))
   const shown = JSON.stringify({ tone: String(pill.tone), step: String(pill.step), text: String(pill.text) })
-  await view.webContents.executeJavaScript(
+  await contents.executeJavaScript(
     `{ const s = ${shown}, d = document.querySelector("div"); d.dataset.tone = s.tone; d.setAttribute("aria-live", s.tone === "driving" ? "off" : "polite"); d.children[1].textContent = s.step; d.children[1].hidden = !s.step; d.children[2].textContent = s.text }`,
   )
 }
@@ -185,8 +193,13 @@ function addPill(window: BrowserWindow) {
   const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, ...NO_FOCUS } })
   view.setBackgroundColor("#00000000")
   view.setBorderRadius(14)
-  view.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
-  void view.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PILL)}`)
+  const contents = view.webContents
+  const added = { view, contents }
+  contents.once("destroyed", () => {
+    if (pills.get(window) === added) dropPill(window)
+  })
+  contents.setWindowOpenHandler(() => ({ action: "deny" }))
+  void contents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PILL)}`)
   setNativeView(view, window)
   // Under the chat card, over the page.
   window.contentView.addChildView(view)
@@ -194,29 +207,29 @@ function addPill(window: BrowserWindow) {
   if (card) window.contentView.addChildView(card.view)
   view.setVisible(!covered.has(window))
   watch(window)
-  pills.set(window, view)
-  return view
+  pills.set(window, added)
+  return added
 }
 
 function dropPill(window: BrowserWindow) {
-  const view = pills.get(window)
-  if (!view) return
+  const pill = pills.get(window)
+  if (!pill) return
   pills.delete(window)
-  if (!window.isDestroyed()) window.contentView.removeChildView(view)
-  setNativeView(view, undefined)
-  if (!view.webContents.isDestroyed()) view.webContents.close()
+  if (!window.isDestroyed()) window.contentView.removeChildView(pill.view)
+  setNativeView(pill.view, undefined)
+  if (!pill.contents.isDestroyed()) pill.contents.close()
 }
 
 /** The chat cards, as windows: what every window is told, a card's page must hear too, and it is none of its own. */
 export function getChatCards() {
   return [...cards.values()].map((card) => ({
-    isDestroyed: () => card.view.webContents.isDestroyed(),
-    webContents: card.view.webContents,
+    isDestroyed: () => card.contents.isDestroyed(),
+    webContents: card.contents,
   }))
 }
 
 function isChatCard(contents: WebContents) {
-  return [...cards.values()].some((card) => card.view.webContents === contents)
+  return [...cards.values()].some((card) => card.contents === contents)
 }
 
 /**
@@ -227,14 +240,14 @@ export function coverViews(event: IpcMainInvokeEvent, visible: boolean) {
   if (isChatCard(event.sender)) return false
   const window = BrowserWindow.fromWebContents(event.sender)
   if (!window) return true
-  const card = cards.get(window)?.view
+  const card = cards.get(window)
   // Hiding the card takes the keyboard from it: the user who was typing there goes on there.
-  if (!visible && !covered.has(window) && card?.webContents.isFocused()) typing.add(window)
+  if (!visible && !covered.has(window) && card?.contents.isFocused()) typing.add(window)
   if (visible) covered.delete(window)
   else covered.add(window)
-  card?.setVisible(visible)
-  if (visible && typing.delete(window) && window.isFocused()) card?.webContents.focus()
-  pills.get(window)?.setVisible(visible)
+  card?.view.setVisible(visible)
+  if (visible && typing.delete(window) && window.isFocused()) card?.contents.focus()
+  pills.get(window)?.view.setVisible(visible)
   return true
 }
 

@@ -608,6 +608,10 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
   await page.evaluate(() => void (window.reviewDesk.fail.mainDiff = "gone"))
   await button(sheet, "Refresh main").click()
   await expect(sheet.getByText("could not read the main working tree")).toBeVisible()
+  await expect(sheet.getByText("Main working tree is clean.")).toHaveCount(0)
+  await button(sheet, "Try again").press("Enter")
+  await expect(sheet.getByRole("group", { name: "Main working tree" })).toContainText("mine")
+  await expect.poll(() => sheet.evaluate((node) => node.contains(document.activeElement))).toBe(true)
   await mode("Main").focus()
   await page.keyboard.press("ArrowRight")
   await expect(mode("Side-by-side")).toBeFocused()
@@ -892,7 +896,10 @@ test("a narrow window keeps every action in view", async ({ page }) => {
 test("switch off: today's review sheet opens, not this one", async ({ page }) => {
   await open(page, {}, { on: false })
   await page.locator("[data-vector-nav-coordinated-runs]").click()
-  await page.locator("button:not([title])", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover()
+  await page
+    .locator("button:not([title])", { hasText: "Swarm worker 2" })
+    .filter({ hasText: "3 files" })
+    .hover({ position: { x: 24, y: 12 } })
   await page
     .getByRole("button", { name: /^Review (&|and) merge/ })
     .first()

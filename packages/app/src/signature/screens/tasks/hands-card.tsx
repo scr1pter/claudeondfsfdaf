@@ -1,17 +1,13 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
-import { createStore } from "solid-js/store"
-import { Computer } from "@vectordevai/schema/computer"
+import { For, mergeProps, Show } from "solid-js"
 import { Hands } from "@vectordevai/schema/hands"
 import type { Part, PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
-import { useSDK } from "@/context/sdk"
-import { useSync } from "@/context/sync"
 import { safeLabel } from "@/context/permission-policy"
-import { computerAsk } from "@/features/computer/ask-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
-import { latestShot, type HolderCard, type QueuedCard } from "@/features/background-tasks/computer-card-model"
+import type { HolderCard, QueuedCard } from "@/features/background-tasks/computer-card-model"
+import { createAppAsk, createHolder } from "@/features/background-tasks/computer-holder"
 import { showToast } from "@/utils/toast"
 import { AppGlyph, StatusGlyph } from "./glyphs"
 import { duration, type handsCard } from "./model"
@@ -57,55 +53,9 @@ function tone(card: HolderCard) {
 }
 
 function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) {
-  const sdk = useSDK()
-  const sync = useSync()
-  const language = useLanguage()
-  const computer = useComputerState()
-  const desktop = computer?.desktop
-  const [now, setNow] = createSignal(Date.now())
-  createEffect(() => {
-    if (!props.card.stop) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => clearInterval(timer))
-  })
-  const shot = createMemo(() => latestShot(props.run()))
+  const holder = createHolder(mergeProps(props, { anyFolder: true }))
   // The desktop keeps the app it is using now last in `apps`.
   const app = () => props.card.apps.at(-1)
-  // Only an app ask this conversation's folder still has pending is answered on the card.
-  const request = createMemo(() => {
-    const ask = props.card.ask
-    if (ask?.kind !== "app") return
-    return (sync().data.permission[props.card.holder.sessionID] ?? []).find(
-      (item) => item.id === ask.requestID && item.permission === "computer_app",
-    )
-  })
-  const pause = () => {
-    const value = props.card.pause
-    if (!value) return
-    const name = value.app ?? props.t("ui.tool.computer.theApp")
-    return { text: props.t(value.key, { app: name }), detail: value.detail && props.t(value.detail, { app: name }) }
-  }
-  const run = (action: () => Promise<unknown>) =>
-    void action().catch(() => showToast({ variant: "error", title: language.t("common.requestFailed") }))
-  // Input stops first on the desktop. Without it, or when the desktop rejects the stop, the holder shown at the click
-  // has its turn aborted, so Stop still ends the run; the toast shows only when that abort fails too.
-  const stop = () => {
-    const holder = props.card.holder
-    const abort = () =>
-      sdk().client.session.abort(
-        { sessionID: holder.sessionID, ...(holder.directory ? { directory: holder.directory } : {}) },
-        { throwOnError: true },
-      )
-    run(() =>
-      desktop
-        ? desktop.command("stop").catch((error) => {
-            console.error("[computer] the desktop could not stop the run; aborting the holder's turn", error)
-            return abort()
-          })
-        : abort(),
-    )
-  }
   const apps = () => (
     <ul class="vxs-tasks-apps">
       <For each={props.card.apps}>
@@ -122,7 +72,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
   )
   const meta = () =>
     [
-      ...(props.card.stop ? [duration(now() - props.card.startedAt)] : []),
+      ...(props.card.stop ? [duration(holder.now() - props.card.startedAt)] : []),
       props.t(props.card.actions === 1 ? "computer.tasks.action" : "computer.tasks.actions", {
         count: props.card.actions,
       }),
@@ -149,7 +99,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
         {(title) => <From title={title()} onOpen={() => props.onOpen(props.card.holder)} />}
       </Show>
       <Show
-        when={pause()}
+        when={holder.pause()}
         fallback={
           <Show when={!props.card.ask && props.card.step}>
             {(step) => <p class="vxs-tasks-computer-line">{step()}</p>}
@@ -170,7 +120,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
         when={!props.card.ask}
         fallback={
           <Show
-            when={request()?.id}
+            when={holder.appRequest()?.id}
             keyed
             fallback={
               <>
@@ -180,17 +130,25 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
                   <Show when={props.card.ask?.kind !== "pointer"}>
                     <Review {...props} />
                   </Show>
-                  <Controls {...props} desktop={desktop} run={run} stop={stop} ready />
+                  <Controls {...props} holder={holder} />
                 </div>
               </>
             }
           >
-            {(id) => <AppAsk {...props} request={request()!} requestID={id} stop={stop} />}
+            {(id) => (
+              <AppAsk
+                {...props}
+                request={holder.appRequest()!}
+                requestID={id}
+                directory={props.card.ask!.directory}
+                stop={holder.stop}
+              />
+            )}
           </Show>
         }
       >
         <div class="vxs-tasks-computer-media">
-          <Show when={shot()}>
+          <Show when={holder.shot()}>
             {(latest) => (
               <Show
                 when={latest().image}
@@ -224,15 +182,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
         </div>
         <Show when={props.card.stop || props.run()}>
           <div class="vxs-tasks-computer-actions">
-            <Controls
-              {...props}
-              desktop={desktop}
-              checkInput={computer?.checkInput}
-              run={run}
-              stop={stop}
-              watch={props.card.phase !== "paused"}
-              ready={computer?.state()?.backend !== "local-windows" || !!computer?.resumeReady?.()}
-            />
+            <Controls {...props} holder={holder} watch={props.card.phase !== "paused"} />
           </div>
         </Show>
       </Show>
@@ -251,15 +201,9 @@ function Review(props: HandsCardProps & { card: HolderCard; t: Translate }) {
 function Controls(props: {
   card: HolderCard
   t: Translate
-  desktop?: Computer.ComputerPlatform
-  /** Windows: the mouse and keyboard check a paused run needs before Resume. */
-  checkInput?: () => void
-  run: (action: () => Promise<unknown>) => void
-  stop: () => void
+  holder: ReturnType<typeof createHolder>
   onWatch: () => void
   watch?: boolean
-  /** Windows Resume waits until its input setup is verified. */
-  ready: boolean
 }) {
   return (
     <>
@@ -268,22 +212,22 @@ function Controls(props: {
           {props.t("computer.action.watch")}
         </VxsButton>
       </Show>
-      <Show when={props.desktop && props.card.takeOver}>
-        <VxsButton kind="secondary" size={24} onClick={() => props.run(() => props.desktop!.command("takeover"))}>
+      <Show when={props.holder.desktop && props.card.takeOver}>
+        <VxsButton kind="secondary" size={24} onClick={() => props.holder.takeOver()}>
           {props.t("computer.action.takeOver")}
         </VxsButton>
       </Show>
-      <Show when={props.desktop && props.card.resume}>
+      <Show when={props.holder.desktop && props.card.resume}>
         <VxsButton
           kind="primary"
           size={24}
-          disabled={!props.ready}
-          onClick={() => props.run(() => props.desktop!.command("resume"))}
+          disabled={!props.holder.resumeReady()}
+          onClick={() => props.holder.resume()}
         >
           {props.t("computer.action.resume")}
         </VxsButton>
       </Show>
-      <Show when={props.card.checkInput && props.checkInput}>
+      <Show when={props.holder.checkInput()}>
         {(check) => (
           <VxsButton kind="primary" size={24} onClick={() => check()()}>
             {props.t("computer.action.checkInput")}
@@ -291,7 +235,7 @@ function Controls(props: {
         )}
       </Show>
       <Show when={props.card.stop}>
-        <VxsButton kind="accent" size={24} onClick={() => props.stop()}>
+        <VxsButton kind="accent" size={24} onClick={() => props.holder.stop()}>
           {props.t("computer.action.stop")}
         </VxsButton>
       </Show>
@@ -322,51 +266,18 @@ export function From(props: { title: string; onOpen?: () => void }) {
   )
 }
 
-/**
- * Deny and Allow once for the app ask the holder waits on, with the same guards as today's card: Allow is inert for
- * 700 ms from when the card shows this request, nothing takes focus, each request is answered once, and a failed reply
- * can be tried again. Keyed by request id, so a new ask starts over and an old reply can never answer it.
- */
+/** Deny and Allow once for the app ask the holder waits on. The rules are today's (createAppAsk). */
 function AppAsk(
   props: HandsCardProps & {
     card: HolderCard
     t: Translate
     request: PermissionRequest
     requestID: string
+    directory: string
     stop: () => void
   },
 ) {
-  const language = useLanguage()
-  const sdk = useSDK()
-  const model = createMemo(() => computerAsk(props.request, { t: language.t }))
-  const [state, setState] = createStore({ armed: false, decided: false })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let frame = 0
-  let disposed = false
-  onMount(() => {
-    // Counted from the first frame that shows the ask: a busy page can build the card long before it paints it.
-    frame = requestAnimationFrame(() => {
-      timer = setTimeout(() => setState("armed", true), Computer.LIMITS.askArmMs)
-    })
-  })
-  onCleanup(() => {
-    disposed = true
-    cancelAnimationFrame(frame)
-    clearTimeout(timer)
-  })
-  const decide = (reply: "once" | "reject", event: MouseEvent) => {
-    if (disposed || state.decided) return
-    if (reply === "once" && (!state.armed || model()?.kind !== "app")) return
-    if (reply === "once" && !model()?.enterAllowed && event.detail === 0) return
-    setState("decided", true)
-    void sdk()
-      .client.permission.reply({ requestID: props.requestID, reply }, { throwOnError: true })
-      .catch(() => {
-        if (disposed) return
-        setState("decided", false)
-        showToast({ variant: "error", title: language.t("common.requestFailed") })
-      })
-  }
+  const { model, state, decide } = createAppAsk(props)
   // The app asked for, not the ones the run already uses.
   const target = () => {
     const value = props.request.metadata?.target

@@ -1,7 +1,7 @@
 // Escape closes a place: one rule for all of them (outlet.tsx). It is the last to be asked. A menu, a dialog, a search
 // with words in it and a field the person changed have the key first, and so has the place itself, which takes back its
-// own last step (an open form, a question) and calls preventDefault. A place without a Close button is left alone: the
-// page of one agent is a chat.
+// own last step (an open form, a question) and calls preventDefault. A place without the shared header's Close button is
+// left alone: the page of one agent is a chat, and Connected tools has a header and an Escape of its own.
 
 /** Anything open over the page takes Escape first. */
 const OVER = [

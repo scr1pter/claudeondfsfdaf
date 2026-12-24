@@ -475,6 +475,8 @@ export const SensitiveWhy = Schema.Literals([
   "new_destination",
   "ide_run",
   "disruptive",
+  /** Vector cannot tell what the press does, in an app where it may send something. */
+  "unclear",
   "provider_check",
   "flagged",
 ]).annotate({ identifier: "Computer.SensitiveWhy" })

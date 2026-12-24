@@ -8,6 +8,7 @@ import {
   type VaultStatus,
   type VaultVersions,
 } from "@/context/platform"
+import { setVaultCode, vaultCode } from "@/features/memory/vault-code"
 import { onCodiumChange } from "@/vector-account"
 import {
   GITHUB_COPY,
@@ -30,7 +31,7 @@ import {
 // Settings → Memory → Backup (WP A45): Brain Vault on this computer. Choose where backups go (a private GitHub
 // repository you own, free, or Brain Vault on Vector while the plan includes it), back up now, keep backing up every
 // night while Vector is open, list the versions, restore one, forget one, or delete the vault. The desktop's main
-// process encrypts the memory and keeps the vault key; the first backup shows the recovery code once.
+// process encrypts the memory and keeps the vault key; the first backup's recovery code shows until it is saved.
 export function SettingsMemoryBackup() {
   const platform = usePlatform()
   const vault = platform.vault
@@ -45,7 +46,6 @@ function Backup(props: { vault: VaultPlatform }) {
   const platform = usePlatform()
   const [status, setStatus] = createSignal<VaultStatus>()
   const [versions, setVersions] = createSignal<VaultVersions>()
-  const [code, setCode] = createSignal<string>()
   const [notice, setNotice] = createSignal("")
   const [problem, setProblem] = createSignal("")
   const [repo, setRepo] = createSignal("")
@@ -118,7 +118,7 @@ function Backup(props: { vault: VaultPlatform }) {
     act(
       () => props.vault.backup(),
       (result: VaultResult) => {
-        if (result.code) setCode(result.code)
+        if (result.code) setVaultCode(result.code)
         if (versions()) void props.vault.versions().then(setVersions)
       },
     )
@@ -170,14 +170,15 @@ function Backup(props: { vault: VaultPlatform }) {
   const remove = () =>
     act(
       () => props.vault.remove(),
-      () => {
+      (result) => {
+        if (result.ok) setVaultCode(undefined)
         setConfirmDelete(false)
         setVersions(undefined)
       },
     )
 
   const copyCode = async () => {
-    const value = code()
+    const value = vaultCode()
     if (!value) return
     await navigator.clipboard?.writeText(value).catch(() => undefined)
     setNotice("Copied the recovery code. Keep it somewhere other than this computer.")
@@ -303,7 +304,7 @@ function Backup(props: { vault: VaultPlatform }) {
                 <p class="settings-memory-error">Last attempt: {current().error}</p>
               </Show>
 
-              <Show when={code()}>
+              <Show when={vaultCode()}>
                 {(value) => (
                   <div class="settings-memory-warning" data-component="settings-memory-backup-code">
                     <strong>Your Brain Vault recovery code</strong>
@@ -313,7 +314,7 @@ function Backup(props: { vault: VaultPlatform }) {
                       <ButtonV2 variant="outline" icon="copy" onClick={() => void copyCode()}>
                         Copy
                       </ButtonV2>
-                      <ButtonV2 variant="outline" icon="check" onClick={() => setCode(undefined)}>
+                      <ButtonV2 variant="outline" icon="check" onClick={() => setVaultCode(undefined)}>
                         I saved it
                       </ButtonV2>
                     </div>

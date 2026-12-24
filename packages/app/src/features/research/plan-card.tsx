@@ -12,6 +12,7 @@ import { showToast } from "@/utils/toast"
 import {
   PREVIEW,
   SCOPES,
+  UNSENT_REPLY,
   draftOf,
   planProblem,
   planReply,
@@ -62,7 +63,8 @@ function LegacyPlanCard(props: PlanCardProps) {
   const [adding, setAdding] = createStore({ prefer: "", avoid: "" })
   const [steer, setSteer] = createSignal("")
   const [setup, setSetup] = createSignal(false)
-  const problem = createMemo(() => planProblem(draft))
+  // A typed reply answers the plan instead of Start, which would drop it.
+  const problem = createMemo(() => planProblem(draft) ?? (steer().trim() ? UNSENT_REPLY : undefined))
   // The user's own sites, which the card marks "from your preferences", for each list.
   const learned = createMemo(() => ({
     prefer_domains: new Set(card()?.preferences.prefer ?? []),
