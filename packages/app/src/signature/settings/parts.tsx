@@ -288,20 +288,34 @@ export function SettingsSelect<T extends string>(
   )
 }
 
-/** In a menu: it opens at the checked row, with the focus on it, so the arrow keys go on from there. */
+/**
+ * In a menu: it opens at the checked row, with the focus on it, so the arrow keys go on from there. The focus does not
+ * wait for a frame, and a key that came first is left what it did: a quick press must never be taken back.
+ */
 function StartAtChecked() {
   let mark: HTMLSpanElement | undefined
   onMount(() => {
     const wait = { timer: 0, frame: 0 }
+    const keys = new AbortController()
+    const pressed = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) keys.abort()
+    }
+    // From the start: a key can come between any two of the timeouts below.
+    document.addEventListener("keydown", pressed, { capture: true, signal: keys.signal })
     // The menu gives the focus to itself or its first row in a timeout, and is measured before the next frame.
     wait.timer = window.setTimeout(() => {
+      const menu = mark?.closest<HTMLElement>('[role="menu"]')
+      wait.timer = window.setTimeout(() => {
+        if (keys.signal.aborted) return
+        menu?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true })
+      })
       wait.frame = requestAnimationFrame(() => {
-        const row = mark?.closest('[role="menu"]')?.querySelector<HTMLElement>('[aria-checked="true"]')
-        row?.scrollIntoView({ block: "nearest" })
-        row?.focus({ preventScroll: true })
+        if (keys.signal.aborted) return
+        menu?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" })
       })
     })
     onCleanup(() => {
+      keys.abort()
       clearTimeout(wait.timer)
       cancelAnimationFrame(wait.frame)
     })
