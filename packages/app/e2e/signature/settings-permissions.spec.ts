@@ -9,9 +9,16 @@ import { seedSignature } from "./flag"
 async function open(
   page: Page,
   server: PermissionsServer,
-  input: { folder?: boolean; width?: number; route?: string; ready?: Locator; before?: () => Promise<void> } = {},
+  input: {
+    folder?: boolean
+    modes?: boolean
+    width?: number
+    route?: string
+    ready?: Locator
+    before?: () => Promise<void>
+  } = {},
 ) {
-  const setup = scenario({ server, folder: input.folder })
+  const setup = scenario({ server, folder: input.folder, modes: input.modes })
   await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
@@ -113,7 +120,7 @@ test("lists the folder's answers and each tool's rule, in the recipe's sizes", a
   // The same answer given twice is one row: removing it takes both.
   server.approved.push(server.approved[0]!)
   await open(page, server)
-  await expect(content(page)).toContainText("Each tool's rule for the build agent in this folder")
+  await expect(content(page)).toContainText("Each tool’s rule for the build agent in this folder")
   await expect(approved(page)).toContainText("It stays allowed until Vector quits.")
   await expect(rows(page)).toHaveText(["Bashgit status *Remove", "Editsrc/**Remove", "github_create_issue*Remove"])
   expect(server.listed).toEqual([projects[0]!.directory])
@@ -135,6 +142,20 @@ test("lists the folder's answers and each tool's rule, in the recipe's sizes", a
   expect((await box(removes(page).first())).height).toBe(24)
   const card = approved(page).getByRole("list")
   expect(await card.evaluate((node) => getComputedStyle(node).borderRadius)).toBe("10px")
+})
+
+test("says what Manual and Full access do", async ({ page }) => {
+  await open(page, permissionsServer())
+  await expect(tools(page)).toContainText("In Manual, Vector also asks before every edit and command")
+  await expect(tools(page)).toContainText("In Full access, Vector answers most of these questions for you.")
+  await expect(approved(page)).toContainText("Remove one, and Manual asks again.")
+})
+
+test("on a server without modes it says that Manual asks by the rules", async ({ page }) => {
+  await open(page, permissionsServer(), { modes: false })
+  await expect(tools(page)).toContainText("On this server, Manual asks only where these rules say so.")
+  await expect(approved(page)).toContainText("Remove one, and the tool’s rule counts again.")
+  await expect(content(page)).not.toContainText("In Manual, Vector also asks")
 })
 
 test("Remove sends the permission and the pattern, and the row goes", async ({ page }) => {
