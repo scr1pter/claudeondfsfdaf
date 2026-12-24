@@ -75,4 +75,7 @@ export const composer = {
   "vxs.composer.research.capTip":
     "What stops this research: your own run cap when you set one, otherwise Deep research's default for the depth.",
   "vxs.composer.zdr.use": "Use {{name}}",
+  "vxs.composer.settings.elsewhere": "This setting belongs to {{server}}",
+  "vxs.composer.settings.elsewhere.about":
+    "Settings shows the server selected in the app, which is {{selected}}. Select {{server}} to change this.",
 }

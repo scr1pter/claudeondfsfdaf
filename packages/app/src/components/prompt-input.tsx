@@ -111,7 +111,6 @@ import {
   createSpeed,
 } from "./prompt-input/chip-state"
 import { useSignature } from "@/signature/flag"
-import { openDoor } from "@/signature/frame/doors"
 import { sessionPermissionRequest } from "@/pages/session/composer/session-request-tree"
 import { SignatureComposerBox } from "@/signature/composer/box"
 import {
@@ -167,6 +166,7 @@ import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
+import { useChatSettings } from "@/features/chat-settings"
 import { useLocalStatus } from "@/features/local/use-local"
 import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import { useServerSDK } from "@/context/server-sdk"
@@ -804,11 +804,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!key && !sync().data.provider_loaded) return undefined
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
-  const openZdrSettings = () =>
-    openDoor("settings", { rest: "zdr" }, async () => {
-      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-      void dialog.show(() => <DialogSettings section="zdr" />)
-    })
+  const chatSettings = useChatSettings()
+  const openZdrSettings = () => chatSettings("zdr")
   const zdrChosen = { at: -Infinity }
   const useZdrModel = (model: { providerID: string; modelID: string }) => {
     zdrChosen.at = performance.now()
