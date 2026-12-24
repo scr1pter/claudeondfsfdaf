@@ -84,6 +84,7 @@ export const tree = {
   "vxs.tree.view.settingsTitle": "Opens Settings › Environment and servers",
   "vxs.tree.view.disconnect": "Disconnect",
   "vxs.tree.view.disconnectTitle": "Stops using this server until you connect it again",
+  "vxs.tree.project.moved": "{{name}} is now {{place}} of {{count}}",
   "vxs.tree.project.options": "{{name}} options",
   "vxs.tree.project.session": "New session",
   "vxs.tree.project.edit": "Edit repository…",
