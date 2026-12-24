@@ -122,11 +122,13 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
   const Run = (run: { session: HostedSession }) => {
     const can = () => sessionControls(run.session)
     const control = () => run.session.state === "takeover"
+    // Under zero data retention the screen can only be watched, whoever has the computer.
+    const typing = () => control() && !actions.held()
     const armed = () => actions.confirming() === run.session.id
     const shown = () => panel().open && panel().active === CLOUD_PANE && run.session.id === props.computer.run()
     const tip = () => {
       if (shown()) return language.t("vxs.cloud.hide.tip")
-      if (control()) return language.t(paned(run.session) ? "vxs.cloud.control.tip" : "vxs.cloud.control.window")
+      if (typing()) return language.t(paned(run.session) ? "vxs.cloud.control.tip" : "vxs.cloud.control.window")
       return language.t(paned(run.session) ? "vxs.cloud.watch.tip" : "vxs.cloud.watch.window")
     }
     // Pressed, a button keeps the focus while its request runs, so it is not `disabled` (that drops the focus).
@@ -140,7 +142,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             {stateLabel(run.session)}
           </span>
           <Show when={control()}>
-            <span data-slot="line">{language.t("vxs.cloud.inControl")}</span>
+            <span data-slot="line">{actions.held() ?? language.t("vxs.cloud.inControl")}</span>
           </Show>
           {/* Not read out: it changes every minute. */}
           <Show when={takeoverLine(run.session, now())}>
@@ -167,14 +169,18 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               }}
               {...waiting()}
             >
-              {language.t(control() ? "vxs.cloud.control" : "vxs.cloud.watch")}
+              {language.t(typing() ? "vxs.cloud.control" : "vxs.cloud.watch")}
             </VxsButton>
           </Show>
           <Show when={can().takeover || can().release}>
             <VxsButton
               size={24}
               kind="primary"
-              title={language.t(control() ? "vxs.cloud.release.tip" : "vxs.cloud.takeover.tip")}
+              title={
+                control()
+                  ? language.t("vxs.cloud.release.tip")
+                  : (actions.held() ?? language.t("vxs.cloud.takeover.tip"))
+              }
               onClick={() => void (control() ? actions.release(run.session) : actions.takeover(run.session))}
               onKeyDown={onePress}
               {...waiting()}

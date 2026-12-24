@@ -1,27 +1,35 @@
 import type { VectorClient, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createResource, createRoot, createSignal, onCleanup } from "solid-js"
 import { useGlobal } from "@/context/global"
-import { useServer } from "@/context/server"
+import { useServer, type ServerConnection } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { capabilitiesChanged } from "@/features/background-tasks/engine-capabilities"
 
 // Zero data retention as the app reads it: GET /zdr, only from an engine that reports zeroDataRetention, read again when
 // the engine reloads its settings (a change through these routes or by hand reloads it) or the app reconnects. The
 // routes are the owner's, so an invited guest gets 401 or 403. The policy is the engine process's, so the server's own
-// client reads it; `directory` only says whose providers the models are read for.
+// client reads it; `directory` only says whose providers the models are read for. `server` asks another server than the
+// one selected in the app; while it names none, nothing is read and nothing is known.
 
-export function useZdrStatus(options: { directory?: () => string | undefined } = {}) {
+export function useZdrStatus(
+  options: { directory?: () => string | undefined; server?: () => ServerConnection.Any | undefined } = {},
+) {
   const global = useGlobal()
   const server = useServer()
-  const serverSync = useServerSync()
-  const sdk = createMemo(() => (server.current ? global.ensureServerCtx(server.current).sdk : undefined))
+  const selected = useServerSync()
+  const asked = createMemo(() => {
+    const conn = options.server ? options.server() : server.current
+    return conn ? global.ensureServerCtx(conn) : undefined
+  })
+  const sdk = () => asked()?.sdk
+  const serverSync = () => (options.server ? asked()?.sync : selected())
   const [version, setVersion] = createSignal(0)
   const refresh = () => setVersion((value) => value + 1)
 
   const [read, { mutate }] = createResource(
     () => {
       const current = sdk()
-      if (!current || !serverSync().capabilities().zeroDataRetention) return false
+      if (!current || !serverSync()?.capabilities().zeroDataRetention) return false
       return { client: current.client, directory: options.directory?.(), version: version() }
     },
     (input) =>
@@ -49,9 +57,9 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
   const latest = () => (read.state === "ready" || read.state === "refreshing" ? read.latest : undefined)
   /** "read" also for an engine that has none. While it is anything else, zero data retention counts as on. */
   const known = () => {
-    const state = serverSync().capabilitiesState()
+    const state = serverSync()?.capabilitiesState() ?? "unread"
     if (state !== "read") return state
-    if (!serverSync().capabilities().zeroDataRetention) return "read"
+    if (!serverSync()?.capabilities().zeroDataRetention) return "read"
     if (read.state !== "ready") return "unread"
     return latest()?.data ? "read" : "failed"
   }
@@ -63,7 +71,7 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     /** Waits up to `ms` for what the engine says, reading again what failed. False when it is still not known. */
     ensure: async (ms: number) => {
       const reread = async () => {
-        if (serverSync().capabilitiesState() !== "read") await serverSync().rereadCapabilities()
+        if (serverSync()?.capabilitiesState() !== "read") await serverSync()?.rereadCapabilities()
         refresh()
       }
       const settled = () =>
@@ -88,7 +96,8 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     loading: () => read.loading,
     /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
     settled: () =>
-      serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || latest() !== undefined),
+      serverSync()?.capabilitiesRead() === true &&
+      (!serverSync()?.capabilities().zeroDataRetention || latest() !== undefined),
     guest: () => latest()?.status === 401 || latest()?.status === 403,
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {

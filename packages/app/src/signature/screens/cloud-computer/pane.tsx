@@ -47,7 +47,11 @@ function Pane(props: { pane: HostedPanePlatform }) {
   const layout = useSessionLayout()
   const now = useNow()
   const computer = useHostedComputer(() => layout.params.id)
-  const actions = useHostedActions(computer, async () => ({ ok: true }))
+  const actions = useHostedActions(
+    computer,
+    async () => ({ ok: true }),
+    () => computer.run() !== undefined,
+  )
   useHostedToasts(actions, true)
 
   // Without a plan that shows the cloud computer nothing reads its status, so the pane asks once why: signed out,
@@ -104,9 +108,12 @@ function Pane(props: { pane: HostedPanePlatform }) {
   })
   const size = createMemo(() => fitFrame(area().width, area().height))
 
+  // A view that can type is asked for only when zero data retention allows it, and gives way to watching when it no
+  // longer does.
   const mode = createMemo(() => {
-    if (can()?.control) return "control" as const
-    return can()?.watch ? ("view" as const) : undefined
+    if (!can()?.control) return can()?.watch ? ("view" as const) : undefined
+    if (actions.asking()) return "asking" as const
+    return actions.held() ? ("view" as const) : ("control" as const)
   })
   const runView = useRunView({
     pane: props.pane,
@@ -150,7 +157,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
     return control() ? "vxs.cloud.screen.control" : "vxs.cloud.screen.working"
   }
   // A person without a mouse goes to the screen like to any control, and Enter hands it the keyboard.
-  const typing = () => control() && !message()
+  const typing = () => control() && !actions.held() && !message()
   const retry = async () => {
     const read = Promise.all([computer.refresh(), answer() ? refetch() : undefined])
     runView.retry()
@@ -195,7 +202,7 @@ function Pane(props: { pane: HostedPanePlatform }) {
       </div>
       <Show when={can()?.stop ? session() : undefined}>
         {(run) => {
-          const detail = () => (control() ? language.t("vxs.cloud.waits") : run().title)
+          const detail = () => (control() ? (actions.held() ?? language.t("vxs.cloud.waits")) : run().title)
           return (
             <div role="status" data-slot="bar" data-control={control() ? "" : undefined}>
               <span aria-hidden="true" data-slot="mark">
@@ -237,7 +244,11 @@ function Pane(props: { pane: HostedPanePlatform }) {
                   size={22}
                   kind={control() || run().handoff ? "primary" : "secondary"}
                   data-slot="hand"
-                  title={language.t(control() ? "vxs.cloud.release.tip" : "vxs.cloud.takeover.tip")}
+                  title={
+                    control()
+                      ? language.t("vxs.cloud.release.tip")
+                      : (actions.held() ?? language.t("vxs.cloud.takeover.tip"))
+                  }
                   onClick={() => void (control() ? actions.release(run()) : actions.takeover(run()))}
                   onKeyDown={onePress}
                   {...waiting()}

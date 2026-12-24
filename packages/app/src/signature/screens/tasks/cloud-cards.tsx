@@ -4,7 +4,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
 import { PlatformProvider, usePlatform, type HostedPlatform, type Platform } from "@/context/platform"
-import { DialogHostedJobs, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { DialogHostedJobs, useHostedControl, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import {
   decodeJobs,
   handoffLine,
@@ -53,6 +53,7 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
   const t = language.t
   const dialog = useDialog()
   const hosted = () => props.computer.platform.hosted
+  const control = useHostedControl(props.computer)
   const [busy, setBusy] = createSignal<string>()
   const [confirming, setConfirming] = createSignal<string>()
   const [notice, setNotice] = createSignal<{ id: string; text: string; error?: boolean }>()
@@ -104,13 +105,18 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
     setBusy(undefined)
     setConfirming(undefined)
   }
-  const view = (session: HostedSession, mode: "view" | "control") =>
-    act(session.id, "", () => hosted()!.liveView({ id: session.id, mode }))
+  const open = async (session: HostedSession, wanted: "view" | "control") => {
+    const mode = wanted === "control" && (await control.ask()) ? "view" : wanted
+    return hosted()!.liveView({ id: session.id, mode })
+  }
+  const view = (session: HostedSession, mode: "view" | "control") => act(session.id, "", () => open(session, mode))
   const takeover = (session: HostedSession) =>
     act(session.id, t("vxs.tasks.cloud.tookOver"), async () => {
+      const held = await control.ask()
+      if (held) return { ok: false, message: held }
       const answer = await props.computer.request({ kind: "takeover", id: session.id })
       // Control links are issued only during a take-over, so the window opens once the server agreed.
-      return answer.ok ? hosted()!.liveView({ id: session.id, mode: "control" }) : answer
+      return answer.ok ? open(session, "control") : answer
     })
   const files = (session: HostedSession) =>
     act(session.id, "", async () => {
@@ -181,6 +187,9 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                 >
                   {(line) => <p class="vxs-tasks-computer-second">{line()}</p>}
                 </Show>
+                <Show when={controls().control ? control.held() : undefined}>
+                  {(line) => <p class="vxs-tasks-computer-second">{line()}</p>}
+                </Show>
                 <Show when={handoffLine(session().handoff)}>
                   {(line) => (
                     <p class="vxs-tasks-computer-alert" role="alert">
@@ -217,7 +226,7 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                       disabled={busy() === id}
                       onClick={() => void view(session(), "control")}
                     >
-                      {t("vxs.tasks.cloud.openControl")}
+                      {t(control.held() ? "vxs.tasks.cloud.watch" : "vxs.tasks.cloud.openControl")}
                     </VxsButton>
                   </Show>
                   <Show when={controls().release}>

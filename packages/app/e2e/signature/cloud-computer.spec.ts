@@ -3,9 +3,11 @@
 // picture drawn where the pane reports its bounds, and no computer starts.
 // Run: bunx playwright test e2e/signature/cloud-computer.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { installScenario, projects } from "../tools/signature-scenarios/base"
 import scenario, {
   CLOUD_TITLE,
+  links,
   LINKS_KEY,
   OTHER_RUN,
   RUN,
@@ -15,14 +17,27 @@ import scenario, {
 } from "../tools/signature-scenarios/cloud"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
+import { answerRetention, type Retention } from "./retention"
 
-async function open(page: Page, options: CloudOptions = {}, seed: { on?: boolean; width?: number } = {}) {
-  const setup = scenario(options)
+type Seed = {
+  on?: boolean
+  width?: number
+  retention?: Retention
+  events?: object[]
+  storage?: Record<string, string>
+}
+
+async function open(page: Page, options: CloudOptions = {}, seed: Seed = {}) {
+  const inner = scenario(options)
+  const events = () => [...(inner.mock.events?.() ?? []), ...(seed.events ?? [])]
+  const engine = seed.retention ? { events, eventRetry: 200, capabilities: { zeroDataRetention: true } } : {}
+  const setup = { ...inner, mock: { ...inner.mock, ...engine } }
   await page.setViewportSize({ width: seed.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   // The links follow the server the app was built for.
-  await seedSignature(page, { on: seed.on ?? true, storage: setup.storage })
+  await seedSignature(page, { on: seed.on ?? true, storage: { ...setup.storage, ...seed.storage } })
+  if (seed.retention) await answerRetention(page, seed.retention)
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -568,4 +583,220 @@ test("with the redesign off, today's bar and window are as they were", async ({ 
   await today.getByRole("button", { name: "Stop now" }).click()
   await expect(today).toHaveCount(0)
   expect(await calls(page, "pane")).toEqual([])
+})
+
+// Zero data retention: what a person types on the cloud computer leaves this one, so it can be watched and not driven.
+const ONLY_WATCH = "Zero data retention is on, so you can only watch."
+const UNREAD = "Vector could not read zero data retention, so you can only watch for now."
+/** The engine reloads its settings, as it does when another window changes them. */
+const RELOADED = {
+  directory: projects[0]!.directory,
+  payload: { type: "server.instance.disposed", properties: { directory: projects[0]!.directory } },
+}
+const modes = async (page: Page) => (await calls(page, "pane")).map((call) => call.mode)
+
+test("under zero data retention the computer can be watched, stopped and emptied, but not taken over", async ({
+  page,
+}) => {
+  await open(page, {}, { retention: () => ({ enabled: true, web: false }) })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  await watch(page)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(pane(page).getByRole("button", { name: "Take over" })).toHaveAttribute("title", ONLY_WATCH)
+  await pane(page).getByRole("button", { name: "Take over" }).click()
+  await expect(toast(page)).toContainText(ONLY_WATCH)
+  await button(page, "Files").click()
+  await expect.poll(() => calls(page, "files")).toHaveLength(1)
+  expect(await calls(page, "takeover")).toEqual([])
+  expect(await modes(page)).toEqual(["view"])
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+})
+
+test("with the web allowed under zero data retention, control works", async ({ page }) => {
+  await open(page, {}, { retention: () => ({ enabled: true, web: true }) })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+})
+
+test("zero data retention switched on in control leaves the screen to watch, and Give back", async ({ page }) => {
+  const retention = { enabled: false, web: false }
+  const events: object[] = []
+  await open(page, {}, { events, retention: () => retention })
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  const area = pane(page).locator('[data-slot="screen"]')
+  await expect(area).toHaveAttribute("tabindex", "0")
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  await expect(pane(page).getByRole("status").first()).toContainText(ONLY_WATCH)
+  await expect(button(page, "Watch")).toHaveAttribute("aria-pressed", "true")
+  await expect(area).toHaveAttribute("tabindex", "-1")
+  await button(page, "Give back").click()
+  await expect(button(page, "Take over")).toBeVisible()
+  expect(await calls(page, "release")).toHaveLength(1)
+  expect(await modes(page)).toEqual(["control", "view"])
+})
+
+test("settings read again without a change leave the person in control", async ({ page }) => {
+  const read = { count: 0 }
+  const events: object[] = []
+  await open(
+    page,
+    {},
+    {
+      events,
+      retention: () => {
+        read.count++
+        return { enabled: false, web: false }
+      },
+    },
+  )
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  const before = read.count
+  events.push(RELOADED)
+  await expect.poll(() => read.count).toBeGreaterThan(before)
+  await page.waitForTimeout(500)
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect(await modes(page)).toEqual(["control"])
+})
+
+test("a run already in control asks for a view that can type only once zero data retention is known", async ({
+  page,
+}) => {
+  const engine = Promise.withResolvers<{ enabled: boolean; web: boolean }>()
+  await open(page, { runs: [{ id: RUN, state: "takeover" }] }, { retention: () => engine.promise })
+  await button(page, "Open control").click()
+  await expect(pane(page)).toContainText("Connecting…")
+  await page.waitForTimeout(500)
+  expect(await modes(page)).toEqual([])
+  engine.resolve({ enabled: true, web: false })
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await modes(page)).toEqual(["view"])
+})
+
+test("a zero data retention that cannot be read counts as on, until it can", async ({ page }) => {
+  const engine = { fails: true }
+  await open(page, {}, { retention: () => (engine.fails ? undefined : { enabled: false, web: false }) })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(UNREAD)
+  expect(await calls(page, "takeover")).toEqual([])
+  engine.fails = false
+  await button(page, "Take over").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect(await calls(page, "takeover")).toHaveLength(1)
+})
+
+test("the card in the Tasks pane keeps to zero data retention too", async ({ page }) => {
+  const retention = { enabled: true, web: false }
+  const events: object[] = []
+  const layout = { open: true, floating: false, expanded: false }
+  const storage = { "vector.backgroundTasks.pane.v2": JSON.stringify(layout) }
+  await open(page, {}, { events, storage, retention: () => retention })
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  const windows = async () => (await calls(page, "window")).map((call) => call.mode)
+  await card.getByRole("button", { name: "Take over" }).click()
+  await expect(card).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+  retention.enabled = false
+  events.push(RELOADED)
+  await expect(async () => {
+    await card.getByRole("button", { name: "Take over" }).click({ timeout: 1_000 })
+    expect(await windows()).toEqual(["control"])
+  }).toPass()
+  await expect(card.getByRole("button", { name: "Open control" })).toBeVisible()
+  retention.enabled = true
+  events.push(RELOADED)
+  await expect(card).toContainText(ONLY_WATCH)
+  await card.getByRole("button", { name: "Watch" }).click()
+  await expect.poll(windows).toEqual(["control", "view"])
+})
+
+test("with the redesign off, zero data retention leaves today's bar to watch too", async ({ page }) => {
+  const today = page.locator('[data-component="hosted-bar"]')
+  await open(page, {}, { on: false, retention: () => ({ enabled: true, web: false }) })
+  await today.getByRole("button", { name: "Take over" }).click()
+  await expect(today).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
+  expect(await calls(page, "window")).toEqual([])
+})
+
+test("with the redesign off, a run already in control opens to watch", async ({ page }) => {
+  const today = page.locator('[data-component="hosted-bar"]')
+  await open(
+    page,
+    { runs: [{ id: RUN, state: "takeover" }] },
+    { on: false, retention: () => ({ enabled: true, web: false }) },
+  )
+  await expect(today).toContainText(ONLY_WATCH)
+  await expect(today.getByRole("button", { name: "Open control" })).toHaveCount(0)
+  await today.getByRole("button", { name: "Watch" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "view" }])
+  await expect(today.getByRole("button", { name: "Give back" })).toBeVisible()
+})
+
+test("zero data retention is asked of the chat's own server, not of the one selected in the app", async ({ page }) => {
+  const box = "http://127.0.0.1:4977"
+  const setup = scenario({ linked: [] })
+  const created = Date.now() - 600_000
+  const chat = {
+    id: "ses_box",
+    slug: "ses_box",
+    projectID: "proj_box",
+    directory: "/srv/packaging",
+    title: "Sign the nightly build",
+    version: "dev",
+    time: { created, updated: created },
+  }
+  const answers: Record<string, unknown> = {
+    "/global/health": { healthy: true, version: "2.0.0" },
+    "/session": [chat],
+    "/session/ses_box": chat,
+    "/session/status": {},
+    "/provider": { all: [], connected: [], default: {} },
+    "/global/config": {},
+    "/config": {},
+    "/provider/auth": {},
+    "/mcp": {},
+  }
+  const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as { projects: Record<string, unknown> }
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: true,
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:server": JSON.stringify({
+        ...saved,
+        list: [box],
+        projects: { ...saved.projects, [box]: [{ worktree: chat.directory, expanded: true }] },
+      }),
+      [LINKS_KEY]: links([RUN], Date.now(), { server: box, session: chat.id }),
+    },
+  })
+  // This computer's server has no zero data retention; the chat's own has it on.
+  await page.route(`${box}/**`, (route) => {
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+    const path = new URL(route.request().url()).pathname
+    if (path === "/global/event")
+      return route.fulfill({
+        headers: { ...headers, "content-type": "text/event-stream" },
+        body: `retry: 60000\n\ndata: ${JSON.stringify({ payload: { id: "evt", type: "server.connected", properties: {} } })}\n\n`,
+      })
+    if (path === "/experimental/capabilities") return route.fulfill({ headers, json: { zeroDataRetention: true } })
+    return route.fulfill({ headers, json: answers[path] ?? [] })
+  })
+  await answerRetention(page, () => ({ enabled: true, web: false }))
+  // Its own address: it does not change which server is selected.
+  await page.goto(`/server/${base64Encode(box)}/session/${chat.id}`)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText(ONLY_WATCH)
+  expect(await calls(page, "takeover")).toEqual([])
 })
