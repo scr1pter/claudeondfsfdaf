@@ -294,6 +294,19 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             ).action === "deny",
         ),
       ),
+    allowedResources: (req) =>
+      Effect.filter(req.patterns, (pattern) =>
+        permission.canAllow
+          ? permission.canAllow({
+              sessionID: input.session.id,
+              permission: req.permission,
+              patterns: [pattern],
+              always: [pattern],
+              metadata: {},
+              ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
+            })
+          : Effect.succeed(false),
+      ),
     denyRules: (permission, pattern) =>
       Effect.succeed(
         Permission.merge(input.agent.permission, input.session.permission ?? []).filter(

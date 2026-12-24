@@ -400,7 +400,7 @@ describe("tabs", () => {
     expect(opened.url).toBe("https://docs.example/guide")
     expect(opened.tabs).toEqual([
       { id: "tab_1", url: "http://localhost:3000/", title: "", active: false, loading: false },
-      { id: "tab_2", url: "https://docs.example/guide", title: "", active: true, loading: false },
+      { id: "tab_2", by: "agent", url: "https://docs.example/guide", title: "", active: true, loading: false },
     ])
     // The new tab's origin is approved like open_url's: a link there is followed.
     const event = preventable({})
@@ -1815,6 +1815,49 @@ describe("navigation rules", () => {
     expect(automated.ok).toBe(false)
     expect(automated.error).toContain("did not follow https://www.google.com/")
     await run({ contextId: "ses_agent", command: "closeBrowser" })
+  })
+
+  test("each tab says who opened its site, until an import takes that back", async () => {
+    const { event } = panel()
+    const contextId = "ses_by"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/" })
+    await run({ contextId, command: "openTab", url: "https://docs.example.com/guide", allowExternal: true })
+    await run({ contextId, command: "openTab", url: "https://mail.example.org/inbox", allowExternal: true }, event)
+    const by = async () => (await run({ contextId, command: "listTabs" })).tabs?.map((tab) => tab.by)
+    expect(await by()).toEqual([undefined, "agent", "user"])
+    // The agent is let onto the user's site too.
+    await run({ contextId, command: "openTab", url: "https://mail.example.org/sent", allowExternal: true })
+    expect(await by()).toEqual([undefined, "agent", "agent", "agent"])
+    agent.forgetApprovals((host) => host === "mail.example.org")
+    expect(await by()).toEqual([undefined, "agent", undefined, undefined])
+    await run({ contextId, command: "closeBrowser" })
+  })
+
+  test("a page the agent was not let onto says only which site it tried to go to", async () => {
+    const { event } = panel()
+    const contextId = "ses_theirs"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    const to = "https://calendar.example.com/salary?with=someone"
+    const wait = () => run({ contextId, command: "wait", milliseconds: 0 })
+    const leaves = (page: { emit: (name: string, ...input: unknown[]) => void }) => {
+      const move = preventable({})
+      page.emit("will-navigate", move, to)
+      expect(move.prevented()).toBe(true)
+    }
+    await run({ contextId, command: "openUrl", url: "https://mail.example.org/", allowExternal: true }, event)
+    const theirs = latest().webContents
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/" })
+    const mine = latest().webContents
+    await Bun.sleep(0)
+    leaves(theirs)
+    const told = await wait()
+    expect(told).toMatchObject({ ok: false, url: "http://localhost:3000/" })
+    expect(told.error).toContain("did not follow https://calendar.example.com: https://calendar.example.com is not")
+    // Its own page names the address in full, so the agent can ask to open it.
+    leaves(mine)
+    expect((await wait()).error).toContain(`did not follow ${to}: `)
+    await run({ contextId, command: "closeBrowser" })
   })
 
   test("an import takes back what was allowed, and what was asked for before it reports nothing", async () => {

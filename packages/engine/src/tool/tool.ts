@@ -76,6 +76,8 @@ export type Context<M extends Metadata = Metadata> = {
   history?: () => Effect.Effect<SessionV1.WithParts[]>
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
   deniedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
+  /** The patterns an `ask` for this permission would let through without a question. Never prompts. */
+  allowedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
   /** Every deny rule that matches, from the agent, its configuration and the session. Never prompts. */
   denyRules?(permission: string, pattern: string): Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
   /**

@@ -682,8 +682,14 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
     // What a page does by itself after Vector loaded it again is no failure of what the agent does meanwhile.
     if (tab.again === "now") return
     const shown = redactText(url)
-    const message = `Browser Agent did not follow ${shown}: ${browserOrigin(url) ?? "that address"} is not approved for this task. Open it with open_url to ask the user.`
-    if (!tab.private) context.blockedNavigationError = message
+    const site = browserOrigin(url) ?? "that address"
+    const blocked = (address: string) =>
+      `Browser Agent did not follow ${address}: ${site} is not approved for this task. Open it with open_url to ask the user.`
+    const message = blocked(shown)
+    // It can reach the agent with another page's report. A page the agent was not let onto and has not acted on says
+    // there only which site it tried to go to.
+    const own = tab.driven || isAllowedBrowserNavigation(contents.getURL(), context.allowedExternalOrigins)
+    if (!tab.private) context.blockedNavigationError = own ? message : blocked(site)
     tab.networkErrors = [...tab.networkErrors, { url: shown, error: message }].slice(-50)
     if (tab.private) return
     pushAction("Blocked unapproved external navigation", false, message, undefined, context)
@@ -2329,7 +2335,9 @@ function withoutPrivate(
 ): BrowserAutomationRun {
   const beside = BESIDE_PRIVATE.has(command)
   const tabs = report.tabs?.map((item) =>
-    context.tabs.find((tab) => tab.id === item.id)?.private ? { ...item, url: "", title: "Private page" } : item,
+    context.tabs.find((tab) => tab.id === item.id)?.private
+      ? { ...item, url: "", title: "Private page", by: undefined }
+      : item,
   )
   if (!activeTab(context)?.private && (beside || !started?.private)) return tabs ? { ...report, tabs } : report
   return {
@@ -2636,10 +2644,16 @@ async function runBrowserAgentInContext(
 
 // The context's open tabs, as a report lists them.
 function tabList(context: BrowserContext): BrowserAgentTab[] {
+  const by = (url: string) => {
+    if (isLocalBrowserUrl(url)) return {}
+    if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return { by: "agent" as const }
+    return isAllowedBrowserNavigation(url, context.userOrigins) ? { by: "user" as const } : {}
+  }
   return context.tabs
     .filter((tab) => !tab.view.webContents.isDestroyed())
     .map((tab) => ({
       id: tab.id,
+      ...by(tab.view.webContents.getURL()),
       url: redactText(tab.view.webContents.getURL()),
       title: tab.view.webContents.getTitle() || tab.title,
       active: tab.id === context.active,

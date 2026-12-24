@@ -13,6 +13,7 @@ import {
   BrowserTool,
   describeSensitiveBrowserAction,
   GUESTED,
+  HOST_ONLY,
   isLocalUrl,
   NOT_JUDGED,
   NOT_WEB,
@@ -445,7 +446,7 @@ const run = (
   params: Tool.InferParameters<typeof BrowserTool>,
   extra?: Tool.Context["extra"],
   guests?: FreeModelGuests.Interface,
-  policy?: Partial<Pick<Tool.Context, "deniedResources" | "denyRules" | "parentID">>,
+  policy?: Partial<Pick<Tool.Context, "allowedResources" | "deniedResources" | "denyRules" | "parentID">>,
 ) =>
   Effect.gen(function* () {
     asked.length = 0
@@ -793,7 +794,7 @@ describe("browser tool", () => {
     }),
   )
 
-  it.instance("a page of a site nothing was asked about is named, and what it shows is left out", () =>
+  it.instance("a page of a site nothing was asked about is named by its host, and what it shows is left out", () =>
     Effect.gen(function* () {
       const inbox = {
         ...FakeBridge.visible({ url: "https://mail.example.com/inbox", title: "Mail" }),
@@ -812,12 +813,11 @@ describe("browser tool", () => {
       }
       const local = FakeBridge.visible({ url: "http://localhost:3000/", title: "Mine" })
       const left = (output: string) =>
-        expect({ named: output.includes("https://mail.example.com/inbox"), shown: output.includes("private") }).toEqual(
-          {
-            named: true,
-            shown: false,
-          },
-        )
+        expect({
+          named: output.includes("Page: mail.example.com\n"),
+          address: /Mail|inbox/.test(output),
+          shown: output.includes("private"),
+        }).toEqual({ named: true, address: false, shown: false })
 
       // The user opened it, and the agent only picks, lists or closes a tab.
       bridge.answer(() => inbox)
@@ -857,6 +857,141 @@ describe("browser tool", () => {
       const read = yield* run({ action: "read_console" })
       expect(read.asked).toEqual(["browser_interact"])
       expect(read.result.output).toContain("made-up private text")
+      expect(read.result.output).toContain("URL: https://mail.example.com/inbox")
+    }),
+  )
+
+  // Every action the tool has, but for handoff, which needs a question to ask (browser-actions.test.ts). A new one does
+  // not compile until it is here.
+  type Action = Tool.InferParameters<typeof BrowserTool>["action"]
+  const EVERY: Record<Exclude<Action, "handoff">, Omit<Tool.InferParameters<typeof BrowserTool>, "action">> = {
+    observe: {},
+    read: {},
+    links: {},
+    find: { text: "price" },
+    open_url: { url: "http://localhost:3000/next" },
+    open_tab: { url: "http://localhost:3000/next" },
+    list_tabs: {},
+    switch_tab: { tab: "tab_1" },
+    close_tab: { tab: "tab_9" },
+    click: { selector: "#go" },
+    type: { selector: "#q", text: "x" },
+    press: { key: "a" },
+    select_option: { selector: "#size", values: ["M"] },
+    hover: { selector: "#go" },
+    scroll: { deltaY: 100 },
+    wait: { milliseconds: 1 },
+    wait_for_selector: { selector: "#go" },
+    wait_for_text: { text: "price" },
+    screenshot: {},
+    reload: {},
+    back: {},
+    forward: {},
+    read_console: {},
+    read_network: {},
+    read_html: {},
+    inspect_styles: { selector: "#go" },
+    current_url: {},
+    close: {},
+  }
+  const actions = Object.entries(EVERY) as [keyof typeof EVERY, (typeof EVERY)[keyof typeof EVERY]][]
+
+  const READS_ALL = { model: { ...READS_IMAGES.model, limit: { context: 200_000, output: 8_000 } } }
+
+  // Made-up words that stand only in the titles, paths and queries of pages nobody was asked about.
+  const SECRET = /salary|t0p/i
+  const pageOf = (url: string, title: string) => ({
+    ...FakeBridge.visible({ url, title }),
+    screenshotDataUrl: "data:image/png;base64,bWFkZS11cA==",
+    pageHtml: "<p>Prices</p>",
+    observed: { title, url, text: "Prices", elements: [] },
+    page: { html: "<p>Prices</p>", title, url, links: [], forms: [], truncated: false },
+    network: [],
+  })
+  const MAIL = "https://mail.example.com/salary/7?thread=t0p"
+  const beside = (active: "tab_1" | "tab_2" | undefined, front = "http://localhost:3000/") =>
+    [
+      { id: "tab_1", url: front, title: "Mine" },
+      { id: "tab_2", url: MAIL, title: "Your salary", by: "user" },
+      // Its approval was taken back, as an import does.
+      { id: "tab_3", url: "https://bank.example.com:8443/t0p", title: "Salary account" },
+      { id: "tab_4", url: "https://docs.example.com/guide?page=2", title: "Guide", by: "agent" },
+    ].map((tab) => ({ ...tab, active: tab.id === active, loading: false }))
+  const LISTED = [
+    "mail.example.com, opened by the user",
+    "- tab_3 bank.example.com:8443\n",
+    "- tab_4 Guide — https://docs.example.com/guide?page=2",
+    HOST_ONLY,
+  ]
+
+  it.instance("no action names more than the host of a tab nobody was asked about", () =>
+    Effect.gen(function* () {
+      const mine = { ...pageOf("http://localhost:3000/", "Mine"), tabs: beside("tab_1"), activeTab: "tab_1" }
+      const shop = {
+        ...pageOf("https://shop.example.com/", "Shop"),
+        tabs: beside("tab_1", "https://shop.example.com/"),
+        activeTab: "tab_1",
+      }
+      const mail = { ...pageOf(MAIL, "Your salary"), tabs: beside("tab_2"), activeTab: "tab_2" }
+      const failed = {
+        ...mail,
+        ok: false,
+        error: `Browser Agent did not follow ${MAIL}: https://mail.example.com is not approved for this task.`,
+      }
+      const cases = {
+        "beside a page on this computer": { look: mine, answer: mine },
+        "beside a page that was asked about": { look: shop, answer: shop },
+        "in front once the action ended": { look: mine, answer: mail },
+        "in front, where the action failed": { look: mine, answer: failed },
+        "in front, where the first look failed": { look: failed, answer: failed },
+        "beside a page on this computer, where the action failed": {
+          look: mine,
+          answer: { ...mine, ok: false, error: "Nothing to press." },
+        },
+      }
+      for (const [name, state] of Object.entries(cases))
+        for (const [action, params] of actions) {
+          bridge.answer((call) => (call.body.command === "inspectDom" ? state.look : state.answer))
+          const done = yield* run({ ...params, action }, READS_ALL)
+          const told = JSON.stringify([done.result.title, done.result.output, done.result.metadata])
+          expect({ name, action, told: told.match(SECRET)?.[0] }).toEqual({ name, action, told: undefined })
+          if (name.includes("in front") && state.look === mine && action !== "current_url") {
+            expect(done.result.output).toContain("Page: mail.example.com, opened by the user\n")
+            expect(done.result.metadata.url).not.toContain("salary")
+            expect(done.result.attachments).toBeUndefined()
+          }
+          // read, links, find and observe show their page alone.
+          if (!done.result.output.includes("Tabs:")) continue
+          for (const line of LISTED) expect(done.result.output).toContain(line)
+        }
+    }),
+  )
+
+  it.instance("a tab is named in full once nothing would ask before its page is read, and not when it is blocked", () =>
+    Effect.gen(function* () {
+      bridge.answer(() => ({ ...pageOf(MAIL, "Your salary"), tabs: beside("tab_2"), activeTab: "tab_2" }))
+      const allowing = (origins: readonly string[]): Pick<Tool.Context, "allowedResources"> => ({
+        allowedResources: (req) =>
+          Effect.succeed(
+            req.patterns.filter((pattern) => req.permission === "browser_interact" && origins.includes(pattern)),
+          ),
+      })
+      const mail = yield* run({ action: "list_tabs" }, undefined, undefined, allowing(["https://mail.example.com"]))
+      expect(mail.asked).toEqual([])
+      expect(mail.result.title).toBe("list tabs — Your salary")
+      expect(mail.result.output).toContain("- tab_2 (active) Your salary — https://mail.example.com/salary/7?thread=t0p")
+      expect(mail.result.output).toContain("- tab_3 bank.example.com:8443\n")
+      // What it shows still waits for a look.
+      expect(mail.result.output).toStartWith(NOT_JUDGED)
+      expect(mail.result.output).not.toContain("Prices")
+
+      // A site blocked since the agent opened it is named by its host again.
+      const refused = yield* run({ action: "list_tabs" }, undefined, undefined, {
+        ...allowing(["https://docs.example.com"]),
+        ...ruled(["browser_interact https://docs.example.com"]),
+      })
+      expect(refused.result.output).toContain("- tab_4 docs.example.com\n")
+      expect(refused.result.output).not.toContain("Guide")
     }),
   )
 
