@@ -14,6 +14,8 @@ const PROMPT = '[data-vxs-prompt] [data-component="prompt-input"]'
  */
 export function returnFocus(surface: () => HTMLElement | undefined) {
   const place = { back: undefined as HTMLElement | undefined }
+  // The menu this was opened from, still fading. It gives its button the focus once it is gone.
+  const menu = document.querySelector('[role="menu"]')
   const note = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement) || target === document.body || surface()?.contains(target)) return
     if (target.closest('[role="menu"], [data-focus-trap]')) return
@@ -28,12 +30,15 @@ export function returnFocus(surface: () => HTMLElement | undefined) {
     document.removeEventListener("focusin", arrive, true)
     document.removeEventListener("focusout", leave, true)
     // After the dialog's own clean-up, which runs in a task of its own.
-    setTimeout(() => {
+    const give = () => {
       const now = document.activeElement
       if (now && now !== document.body && now.isConnected) return
       const target = place.back?.isConnected ? place.back : document.querySelector<HTMLElement>(PROMPT)
       target?.focus({ preventScroll: true })
-    })
+    }
+    // Closed before that menu was done: its button comes first, the message box only when nothing took the focus.
+    const wait = () => (menu?.isConnected ? requestAnimationFrame(wait) : setTimeout(give, 50))
+    setTimeout(() => (menu && !place.back ? wait() : give()))
   })
 }
 
