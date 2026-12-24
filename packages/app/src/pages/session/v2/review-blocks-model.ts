@@ -22,6 +22,9 @@ export function blockRefusal(cause: unknown, source?: "git" | "branch" | "turn")
   if (data.reason === "busy" || data.reason === "changed" || data.reason === "expired") return REFUSED[data.reason]
 }
 
+/** Whether no answer came at all, so that the file may have been changed or not. */
+export const blockUnanswered = (cause: unknown) => cause instanceof TypeError
+
 /** The diff a request to redo carries. The agent can read the rest of a very long one from the file. */
 export function blockReferenceDiff(diff: string) {
   if (diff.length <= MAX_DIFF) return diff
