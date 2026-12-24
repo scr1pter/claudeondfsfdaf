@@ -662,6 +662,54 @@ test("+N more under Live opens Search with every live item", async ({ page }) =>
   await expect(page).toHaveURL(/ses_sim/)
 })
 
+test("the rows of Search's live items stay in place while it is open", async ({ page }) => {
+  const server = live()
+  await openTree(page, "expanded", (setup) => server.change(fiveLive(setup)))
+  await page.getByTitle("Show every live item in Search").click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(items).toHaveCount(5)
+  await page.keyboard.press("ArrowDown")
+  const picked = search.getByRole("option", { name: "Shorten Windows installer progress copy" })
+  await expect(picked).toHaveAttribute("aria-selected", "true")
+  await expect(picked).toContainText("Running")
+
+  // The selected one finishes, and the last one asks: neither takes another row under the selection.
+  server.status("ses_installer", "idle")
+  server.asks("ses_sim", "bun test")
+  await expect(items).toContainText([
+    "Fix Codium P8 CI, Needs you",
+    "Shorten Windows installer progress copy",
+    "Warn on review model evidence, Running",
+    "Recheck keyboard focus across menu reads, Running",
+    "Check Remote’s Sessions screen on iPhone, Needs you",
+  ])
+  await expect(picked).not.toContainText("Running")
+  await expect(picked).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_installer/)
+})
+
+test("Backspace in the empty field and ⌘P leave Search's live items", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
+  const more = page.getByTitle("Show every live item in Search")
+  await more.click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await page.keyboard.type("r")
+  await page.keyboard.press("Backspace")
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await page.keyboard.press("Backspace")
+  await expect(search.getByRole("group", { name: "Commands" })).toBeVisible()
+  await expect(search.getByRole("button", { name: "Search everything" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  await more.click()
+  await page.keyboard.press("Control+p")
+  await expect(search.getByRole("combobox", { name: "Search files" })).toBeFocused()
+  await expect(search.getByRole("group", { name: "Live", exact: true })).toHaveCount(0)
+})
+
 test("a host's row folds its repositories away and shows what is still going on", async ({ page }) => {
   await openTree(page)
   const mac = page.locator('[data-vxs-part="sidebar-scroller"]').getByRole("group", { name: "This Mac" })

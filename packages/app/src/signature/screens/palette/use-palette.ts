@@ -165,10 +165,12 @@ export function usePalette(input: {
     return [...new Map([...older, ...known].map((row) => [row.id, row])).values()]
   })
 
-  // Every item of the Live strip, in its order and with the state it has there.
-  const live = createMemo((): SessionRow[] => {
+  // Every item of the Live strip, in its order and with the state it has there. While they are shown each keeps its
+  // place: one that ended stays with its present state and a new one goes last, so Enter opens what was selected.
+  const live = createMemo((before: SessionRow[]) => {
+    if (input.scope() !== "live") return []
     const known = new Map(sessions().map((row) => [row.id, row]))
-    return (input.tree()?.live.items() ?? []).map((item): SessionRow => {
+    const items = (input.tree()?.live.items() ?? []).map((item): SessionRow => {
       const row = known.get(`session:${item.session}`)
       return {
         kind: "session",
@@ -178,10 +180,16 @@ export function usePalette(input: {
         state: item.state,
         updated: item.updated,
         cloud: row?.cloud ?? item.kind === "cloud",
-        href: item.href,
+        href: row?.href ?? item.href,
       }
     })
-  })
+    const now = new Map(items.map((row) => [row.id, row]))
+    const shown = new Set(before.map((row) => row.id))
+    return [
+      ...before.map((row): SessionRow => now.get(row.id) ?? known.get(row.id) ?? { ...row, state: "done" }),
+      ...items.filter((row) => !shown.has(row.id)),
+    ]
+  }, [])
 
   // Each group's rows on their own, and a row that did not change stays the same object, so a session that moves on
   // while the pointer is down does not take the row away.
