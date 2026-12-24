@@ -45,6 +45,8 @@ const contents = () => {
     setWindowOpenHandler: () => undefined,
     isDestroyed: () => state.closed,
     getURL: () => "",
+    getZoomFactor: () => 1,
+    setZoomFactor: () => undefined,
     getTitle: () => "",
     close: () => {
       state.closed = true

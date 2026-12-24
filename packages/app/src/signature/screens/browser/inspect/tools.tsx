@@ -3,6 +3,7 @@ import { For, Show } from "solid-js"
 import { useCommand } from "@/context/command"
 import type { BrowserController } from "../controller"
 import { PickGlyph } from "../glyphs"
+import { toChat } from "../to-chat"
 import { canRotate, type DeviceId } from "./devices"
 import { DeviceGlyph, InspectGlyph, RotateGlyph } from "./glyphs"
 import { PICK_COMMAND, type Inspect } from "./use-inspect"
@@ -14,7 +15,6 @@ export function InspectTools(props: { browser: BrowserController; inspect: Inspe
   const command = useCommand()
   const frame = () => props.inspect.frame()
   const pickTitle = () => {
-    if (props.inspect.private()) return t("vxs.inspect.private")
     const keys = command.keybind(PICK_COMMAND)
     return keys ? t("vxs.inspect.pick.keys", { keys }) : t("vxs.browser.pick")
   }
@@ -84,8 +84,7 @@ export function InspectTools(props: { browser: BrowserController; inspect: Inspe
         data-hover
         aria-label={t("vxs.browser.pick")}
         aria-pressed={props.inspect.pick.on}
-        title={pickTitle()}
-        disabled={!props.inspect.pickable()}
+        {...toChat(props.browser, "pick", { title: pickTitle(), disabled: !props.inspect.pickable() })}
         onClick={props.inspect.togglePick}
       >
         <PickGlyph />

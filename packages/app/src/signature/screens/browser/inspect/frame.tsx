@@ -4,6 +4,7 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
 import type { BrowserController } from "../controller"
 import { addressParts } from "../browser-state"
+import { toChat } from "../to-chat"
 import { areaBetween, areaByKey, pickPlaces } from "./devices"
 import type { Inspect } from "./use-inspect"
 
@@ -263,14 +264,19 @@ export function PickPalette(props: { browser: BrowserController; inspect: Inspec
       <div role="toolbar" aria-label={t("vxs.inspect.pick.mode")}>
         <div role="group" aria-label={t("vxs.inspect.pick.by")}>
           <Show when={props.inspect.canPickElement}>
-            <button type="button" aria-pressed={by("element")} onClick={props.inspect.byElement}>
+            <button
+              type="button"
+              aria-pressed={by("element")}
+              {...toChat(props.browser, "pick")}
+              onClick={props.inspect.byElement}
+            >
               {t("vxs.inspect.pick.element")}
             </button>
           </Show>
           <button
             type="button"
             aria-pressed={by("area")}
-            title={t("vxs.inspect.pick.area.title")}
+            {...toChat(props.browser, "area", { title: t("vxs.inspect.pick.area.title") })}
             onClick={props.inspect.byArea}
           >
             {t("vxs.inspect.pick.area")}

@@ -80,7 +80,7 @@ const SPOKEN_CODE = /\b((?:otp|pin)\s+(?:is\s+)?|code\s+is\s+|code\s+(?=\d{6}))\
 // "accessToken X": a name of several words, which prose has only before the words of NOT_GIVEN.
 const SPOKEN_NAME = /(?<![\w.-])([\w.-]+)([ \t]+)([^\s"'`,;:=()[\]{}<>]{6,})/g
 const NOT_GIVEN =
-  /^(?:accepted|cannot|changed|check|cleared|created|deleted|error|exists|expired|expires|expiry|failed|generated|header|invalid|loaded|middleware|missing|provided|received|refresh|refreshed|rejected|removed|required|should|source|stored|undefined|updated|validated|validation|verified|without)\b/i
+  /^(?:accepted|cannot|changed|check|cleared|constraint|created|deleted|error|exists|expired|expires|expiry|failed|generated|header|invalid|loaded|middleware|missing|provided|received|refresh|refreshed|rejected|removed|required|should|source|stored|undefined|updated|validated|validation|verified|violates|violation|without)\b/i
 // "--token X" and "-u name:X", as commands are given them.
 const FLAG = /(?<![\w-])(--?)([\w.-]+)([ \t]+)("[^"\n]*"?|'[^'\n]*'?|[^\s-]\S*)/g
 const FLAG_USER = /(?<![\w-])(-u|--user)([ \t]+[^\s:]{1,100}:)\S+/g
@@ -92,17 +92,16 @@ const COOKIE_ROW = /\b((?:TRUE|FALSE)[ \t]+\/\S{0,200}[ \t]+(?:TRUE|FALSE)[ \t]+
 
 // A name and its separator, at the start of the name alone, so a long run of letters is read once.
 const NAMED = /(?<![\w.-])([\w.-]+)((?:\[\w{0,40}\])?[\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
-// Words that make a name a secret's wherever they stand in it, and those that do so only at its end.
-const PASSWORD_WORD = /(?:pass(?:word|wd|phrase|code)s?|pwd)$/
+// Words that make a name a secret's wherever they stand in it, whole or run together with another (`authtoken`), and
+// those that do so only at its end. `author`, `keyboard` and `passed` are other words.
+const PASSWORD_WORD = /^(?:pass|pw|passkeys?)$|(?:pass(?:word|wd|phrase|code)s?|pwd)$/
 const SECRET_WORD =
-  /(?:token|secrets?|bearer|credentials?|jwt|apikeys?|(?:access|private|secret|signing|encryption|service)key(?:id)?)$|^apikey/
+  /^(?:auth|dsn|creds?)$|(?:token|secrets?|bearer|credentials?|jwt|(?:api|auth|access|private|public|secret|signing|encryption|service|master|client)keys?(?:id)?)$|^(?:api|access|secret|private)key/
 const TOKENS_WORD = /tokens$/
-const LAST_WORD = /^(?:.*(?:signature|csrf|xsrf)|session|sessionid|phpsessid|sess|sessid|sid|otp|auth|sig|pass)$/
+const LAST_WORD = /^(?:.*(?:signature|csrf|xsrf)|session|sessionid|phpsessid|sess|sessid|sid|otp|sig)$/
 const COOKIE_WORD = /(?:cookies?2?|authorization)$/
 /** What a name can end with after the word that says what it is. */
 const TAIL_WORD = /^(?:v?\d*|value|hash|id|base|prod|production|dev|development|staging|stage|test|live|local|old|new)$/
-/** Keys that find something, not ones that open it: `queryKey`, `cache-key`. A `_KEY` is a secret all the same. */
-const PLAIN_KEY = /^(?:query|cache|primary|foreign|row|sort|index|unique|partition|composite|storage|item|react|data|map|object|event|mutation|group|node|menu|tab)$/
 const SPACED_KEY = /\b(?:api|access|private|secret|signing|encryption)[ \t]+$/i
 /** In an address's query these short names carry sign-ins too. */
 const IN_QUERY =
@@ -111,6 +110,7 @@ const ABSENT = /\b(?:no|missing|without)[ \t]+$/i
 /** "Unexpected token: {" is a parser's word for a character. */
 const UNEXPECTED = /\bunexpected[ \t]+$/i
 /** `src/token.ts:41`: a place in a file. */
+const FILE_END = /^\.(?:chunk\.|min\.|module\.)?(?:[cm]?[jt]sx?|s?css|html?|json|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|mp4|webm|wasm|txt|xml)\b/i
 const FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs)$/i
 
 // Values, read where a name's separator ends. An earlier mask may stand at the start of one with the rest behind it.
@@ -141,7 +141,8 @@ export function redactLogText(text: string, more = false) {
 }
 
 function maskText(text: string) {
-  return maskNamed(
+  return maskRuns(
+    maskNamed(
     LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
       .replace(SECRET_PATH, `$1${MASK}`)
       .replace(ADDRESS_USER, `$1${MASK}@`)
@@ -159,7 +160,8 @@ function maskText(text: string) {
         : `${name}${space}${MASK}`,
     )
     .replace(SPOKEN, `$1$2${MASK}`)
-    .replace(SPOKEN_CODE, `$1${MASK}`)
+    .replace(SPOKEN_CODE, `$1${MASK}`),
+  )
 }
 
 /** An address inside an address is written in escapes (`redirect=https%3A%2F%2F…%3Ftoken%3D…`), and read without them. */
@@ -203,29 +205,54 @@ const wordsOf = (name: string) =>
 
 /** What kind of secret a name says it holds, if any. */
 function kindOf(name: string): "cookie" | "password" | "secret" | undefined {
-  if (/^use[A-Z]/.test(name)) return undefined
   const words = wordsOf(name)
   if (words.some((word) => PASSWORD_WORD.test(word))) return "password"
   if (words.some((word) => SECRET_WORD.test(word) || TOKENS_WORD.test(word))) return "secret"
-  if (words.some((word, index) => word === "key" && words[index - 1] === "api")) return "secret"
+  // A `key` alone finds something in a list as often as it opens something.
+  if (words.length > 1 && words.some((word) => /^keys?$/.test(word))) return "secret"
   if (/^x-amz-/i.test(name)) return "secret"
-  const last = words.findLastIndex((word) => !TAIL_WORD.test(word))
-  const word = words[last]
-  if (!word) return undefined
+  const word = lastWord(words)
   if (COOKIE_WORD.test(word)) return "cookie"
-  if (word === "pass") return "password"
-  if (LAST_WORD.test(word)) return "secret"
-  if (!/^keys?$/.test(word) || last === 0) return undefined
-  return /_keys?(?:_|$)/i.test(name) || !PLAIN_KEY.test(words[last - 1]!) ? "secret" : undefined
+  return LAST_WORD.test(word) && !/^use[A-Z]/.test(name) ? "secret" : undefined
 }
+
+const lastWord = (words: string[]) => words.findLast((word) => !TAIL_WORD.test(word)) ?? ""
 
 /** Whether it is the end of a name that says so: `accessToken`, not `token-service`. */
 const endsSecret = (name: string) => {
-  const words = wordsOf(name)
-  const last = words.findLastIndex((word) => !TAIL_WORD.test(word))
-  const word = words[last] ?? ""
-  if (word === "key") return last > 0 && !PLAIN_KEY.test(words[last - 1]!)
-  return !TOKENS_WORD.test(word) && !!kindOf(word)
+  const word = lastWord(wordsOf(name))
+  return word === "key" || (!TOKENS_WORD.test(word) && !!kindOf(word))
+}
+
+// A long run of letters and digits that no one writes. A path is read as a whole and by its parts.
+const LONG_RUN = /[\w+/=-]{24,}/g
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+// What a run is when this stands before it: a commit, a checksum.
+const KNOWN_RUN = /(?:\b(?:commits?|git|rev(?:ision)?|HEAD|merge[ds]?|tree|parent|object|checkout|checksum|digest|integrity)|_?sha-?(?:1|256|384|512)?)["']?[\s:=/(-]{1,3}["']?$/i
+const maskRuns = (text: string) =>
+  text.replace(LONG_RUN, (run, at: number) => {
+    // `logo.6ce24c58023cc2f8fd88fe9d219db6c6.svg`: a file that a build named.
+    if (FILE_END.test(text.slice(at + run.length, at + run.length + 12))) return run
+    if (/^sha\d{1,3}-/.test(run) || KNOWN_RUN.test(text.slice(Math.max(0, at - 16), at))) return run
+    if (!run.includes("/")) return isRandom(run) ? MASK : run
+    const parts = run.split("/")
+    const masked = parts
+      .map((part, index) => (part.length >= 24 && isRandom(part) && !KNOWN_RUN.test(`${parts[index - 1] ?? ""}/`) ? MASK : part))
+      .join("/")
+    if (masked !== run) return masked
+    // Base64 has slashes of its own.
+    const path = /^\/|[-_]/.test(run) || run.length < 32 || parts.some((part) => part.length >= 24)
+    return path || !isRandom(run) ? run : MASK
+  })
+
+/** Whether letters, capitals and digits change places as often as chance would have it. */
+function isRandom(run: string) {
+  if (UUID.test(run)) return false
+  const kinds = Array.from(run.replace(/[^A-Za-z0-9]/g, ""), (char) => (/\d/.test(char) ? "0" : /[a-z]/.test(char) ? "a" : "A"))
+  const changes = kinds.filter((kind, index) => index > 0 && kind !== kinds[index - 1]).length / kinds.length
+  const has = (wanted: string) => kinds.some((kind) => kind === wanted)
+  if (has("a") && has("A")) return changes >= 0.38
+  return kinds.filter((kind) => kind === "0").length >= 3 && has("0") && (has("a") || has("A")) && changes >= 0.2
 }
 
 const reading = (text: string, from: number) => (value: RegExp) => {

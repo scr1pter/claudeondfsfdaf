@@ -14,6 +14,7 @@ import { showToast } from "@/utils/toast"
 import type { BrowserController } from "../controller"
 import { addressParts } from "../browser-state"
 import { browserControl, browserRuns, setBrowserView, sideView, surface } from "../control-store"
+import { TO_CHAT } from "../to-chat"
 import { pageLogsApi, pickerApi, type Picked, type Refusal } from "./desktop"
 import { deviceFrame, type DeviceId, type Frame, type Rect, type Zoom } from "./devices"
 import { onPickEscape } from "./escape"
@@ -112,7 +113,7 @@ export function createInspect(browser: BrowserController) {
   // Each start, stop and change of picking is a turn: what an earlier one was waiting for no longer counts.
   let turn = 0
   const pickable = () =>
-    available && browser.desktop && !browser.blank() && !browser.private() && browser.phase() !== "driving"
+    available && browser.desktop && !browser.blank() && !browser.unshared() && browser.phase() !== "driving"
   const refused = (reason: Refusal) =>
     showToast({
       variant: "error",
@@ -179,10 +180,9 @@ export function createInspect(browser: BrowserController) {
     if (picker) return void aim()
     byArea()
   }
-  const add = (parts: ReturnType<typeof elementParts>) => prompt.set([...prompt.current(), ...parts], prompt.cursor())
   const picked = (found: Picked, more: boolean) => {
     const parts = elementParts(found.text, found.shot)
-    add(parts)
+    if (!browser.give("pick", parts)) return
     setPick("picked", (ids) => [...ids, parts[0]!.id])
     if (more) return
     setPick("note", parts[0]!.id)
@@ -206,7 +206,7 @@ export function createInspect(browser: BrowserController) {
     cutting = false
     if (mine !== turn) return
     batch(() => {
-      add(parts)
+      if (!browser.give("area", parts)) return
       setPick({ area: undefined, picked: [...pick.picked, parts[0]!.id], note: parts[0]!.id })
     })
   }
@@ -309,7 +309,7 @@ export function createInspect(browser: BrowserController) {
       id: PICK_COMMAND,
       title: browser.t("vxs.browser.pick"),
       category: browser.t("vxs.browser.label"),
-      keybind: "mod+alt+p",
+      keybind: TO_CHAT.pick.keys,
       disabled: !pickable(),
       onSelect: () => (pick.on ? leave() : start()),
     },
@@ -444,17 +444,13 @@ export function createInspect(browser: BrowserController) {
     source: () => source()?.name,
     setSource: (name: string) => setInspect(key, { server: { name, page: pageServer()?.name } }),
     serverFailed: () => settings().tool === "server" && serverLog.failed(),
-    /** Private means Vector does not see the page: nothing here goes into the chat. */
-    private: browser.private,
     /** Another session's page is on this site, so the desktop shows this one at full size. */
     zoomHeld: () => !!rows.zoom && rows.zoom.least === rows.zoom.most,
     send: (row: LogRow) => {
-      if (browser.private()) return
       const id = `${row.id} ${rowLabel(row)}`
       if (attachmentsOf(prompt.current()).some((part) => part.id === sent.get(id))) return
       const part = logPart(row, rows.page)
-      sent.set(id, part.id)
-      add([part])
+      if (browser.give("row", [part])) sent.set(id, part.id)
     },
   }
 }

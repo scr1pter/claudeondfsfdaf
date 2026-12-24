@@ -2,6 +2,7 @@
 import { For, Match, Show, Switch, type JSX } from "solid-js"
 import type { BrowserController } from "../controller"
 import { ServersGlyph } from "../glyphs"
+import { toChat } from "../to-chat"
 import { ChevronGlyph, ClearGlyph, ErrorGlyph, WarningGlyph } from "./glyphs"
 import { sizeText, timeText, type LogRow } from "./logs"
 import type { Tool } from "./store"
@@ -63,8 +64,10 @@ export function InspectDrawer(props: {
           type="button"
           data-slot="send"
           data-hover
-          title={t(props.inspect.private() ? "vxs.inspect.private" : "vxs.inspect.drawer.send.title")}
-          disabled={!open() || !props.inspect.selected() || props.inspect.private()}
+          {...toChat(props.browser, "row", {
+            title: t("vxs.inspect.drawer.send.title"),
+            disabled: !open() || !props.inspect.selected(),
+          })}
           onClick={() => {
             const row = props.inspect.selected()
             if (row) props.inspect.send(row)
@@ -228,8 +231,7 @@ function Row(props: { browser: BrowserController; inspect: Inspect; row: LogRow 
       <span data-slot="act">
         <button
           type="button"
-          disabled={props.inspect.private()}
-          title={props.inspect.private() ? t("vxs.inspect.private") : undefined}
+          {...toChat(props.browser, "row")}
           onClick={() => props.inspect.send(props.row)}
         >
           {t("vxs.inspect.drawer.send")}

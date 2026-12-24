@@ -42,6 +42,7 @@ import { askCopies, browserControl, browserRuns, onCopyAsks, setHeld, setTakenOv
 import { addLink, LINK_WAITS, takeLinks } from "./link-queue"
 import { browserSteps, currentTurn, isBrowserTool, stepTime, typingNow, type BrowserStep } from "./steps"
 import { createDevServers } from "./use-dev-servers"
+import type { ToChat } from "./to-chat"
 
 /** The engine's own words for the question it asks when it hands the page over (engine tool/browser.ts). */
 const HANDOFF = "Browser handoff"
@@ -476,7 +477,16 @@ export function createBrowserController(input: {
   )
 
   // ---- The chat ----
-  const attach = (dataUrl: string, filename = "vector-browser.png") => {
+  /** The page in front is private: Vector does not see it, and nothing of the browser goes into the message. */
+  const unshared = () =>
+    input.watching ? !!browserControl(input.sessionKey).held : state.tabs.some((tab) => tab.active && tab.private)
+  /** The one place where something of the browser enters the message. Whether it did. */
+  const give = (_way: ToChat, parts: readonly ImageAttachmentPart[]) => {
+    if (unshared()) return false
+    prompt.set([...prompt.current(), ...parts], prompt.cursor())
+    return true
+  }
+  const attach = (way: ToChat, dataUrl: string, filename = "vector-browser.png") => {
     const image: ImageAttachmentPart = {
       type: "image",
       id: uuid(),
@@ -484,7 +494,7 @@ export function createBrowserController(input: {
       mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
       dataUrl,
     }
-    prompt.set([...prompt.current(), image], prompt.cursor())
+    return give(way, [image])
   }
   /** A picture of the page as it is now, or undefined once the user was told why there is none. */
   const shoot = () =>
@@ -497,8 +507,9 @@ export function createBrowserController(input: {
       (error: unknown) => void failed("vxs.browser.shot.failed", error),
     )
   const screenshot = async (filename?: string) => {
+    if (unshared()) return
     const shot = await shoot()
-    if (shot) attach(shot, filename)
+    if (shot) attach("screenshot", shot, filename)
   }
 
   // ---- Life ----
@@ -776,6 +787,8 @@ export function createBrowserController(input: {
     },
     /** Back to the step the screenshots were opened from. */
     leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
+    unshared,
+    give,
     attach,
     shoot,
     screenshot: (filename?: string) => void screenshot(filename),

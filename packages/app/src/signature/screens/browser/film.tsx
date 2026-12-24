@@ -4,6 +4,7 @@ import { Dialog } from "@kobalte/core/dialog"
 import { createMemo, For, Show } from "solid-js"
 import type { BrowserController } from "./controller"
 import { CrossGlyph, NextGlyph, PreviousGlyph } from "./glyphs"
+import { toChat } from "./to-chat"
 
 const HEADER = 44
 
@@ -55,8 +56,9 @@ export function BrowserFilm(props: { browser: BrowserController }) {
                   type="button"
                   data-slot="send"
                   data-hover
+                  {...toChat(props.browser, "film")}
                   onClick={() => {
-                    props.browser.attach(shown().shot)
+                    props.browser.attach("film", shown().shot)
                     props.browser.closeFilm()
                   }}
                 >
