@@ -969,6 +969,44 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-more"]
   }
 }
 
+/* A small window with Changes open. Every file's row has its own counts. */
+@container (max-width: 340px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-edited-counts"] {
+    display: none;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-title"] {
+    white-space: nowrap;
+  }
+}
+
+/* Rewind and Review go under the title, and there the counts are the turn's: a file's name needs the room of its own. */
+@container (max-width: 260px) {
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    height: auto;
+    padding-block: 10px 6px;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-title"] {
+    flex: 1;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-edited-counts"] {
+    display: inline-flex;
+    padding-right: 8px;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"] [data-slot="vxs-spacer"] {
+    flex-basis: 100%;
+  }
+
+  html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-row"] [data-slot="vxs-edited-counts"] {
+    display: none;
+  }
+}
+
 /* One file: its row alone, as tall as the card's head (SessionTools). */
 html[data-shell="signature"]
   [data-vxs-transcript]

@@ -142,6 +142,25 @@ for (const width of [900, 1360]) {
   })
 }
 
+for (const width of [900, 960, 1024]) {
+  test(`flag on: in a ${width} wide window Changes leaves the Edited card its Rewind and Review`, async ({ page }) => {
+    await open(page, { on: true })
+    await page.setViewportSize({ width, height: 700 })
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect(row(page, "ai-review.ts")).toBeVisible()
+    const card = page.locator('[data-component="vxs-edited-card"]').last()
+    await card.scrollIntoViewIfNeeded()
+    const right = async (name: string) => {
+      const box = (await card.getByRole("button", { name, exact: true }).boundingBox())!
+      return box.x + box.width
+    }
+    const edge = (await card.boundingBox())!
+    await expect.poll(() => right("Review")).toBeLessThanOrEqual(edge.x + edge.width)
+    expect(await right("Rewind")).toBeLessThan(await right("Review"))
+    expect(await card.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  })
+}
+
 test("flag on: a long summary is cut short of the counts in a narrow panel", async ({ page }) => {
   await open(page, { on: true })
   await page.setViewportSize({ width: 1100, height: 900 })
