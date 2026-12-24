@@ -207,7 +207,7 @@ const run = (input: RunInput) => ({
   diff: "",
   riskLevel: "low",
   summary: "",
-  logs: [],
+  logs: [] as string[],
   ...input,
 })
 

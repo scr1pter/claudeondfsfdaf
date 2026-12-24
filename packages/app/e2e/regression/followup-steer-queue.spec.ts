@@ -216,6 +216,29 @@ test("a spend-stopped last run pauses the queue until Resume", async ({ page }) 
   expect(JSON.stringify(posts(app.capture.session, prompt)[0]!.body)).toContain(text)
 })
 
+test("what was queued before a plan waits with it, until Resume", async ({ page }) => {
+  const { app, idle } = await busySession(page, { followup: "queue" })
+  const text = "Then add the header"
+  await type(page, text)
+  await page.keyboard.press("Enter")
+  await expect(row(page)).toContainText(text)
+
+  // Then the person asked for a plan, and the plan is ready when the session goes idle.
+  const plan = { state: "ready", version: "plan_1", steps: 1, files: 0, done: 0, messageID: "msg_zz_plan" }
+  await app.send("message.updated", { info: assistantInfo(rootID, ASSISTANT, "msg_0001_user") })
+  await app.send("session.updated", { info: { ...session(rootID, "Planned"), metadata: { plan } } })
+  await idle()
+
+  const paused = followups(page).getByRole("status")
+  await expect(paused).toContainText("Queue paused: a plan waits for you, and this was queued before it")
+  await page.waitForTimeout(500)
+  expect(posts(app.capture.session, prompt)).toHaveLength(0)
+
+  await paused.getByRole("button", { name: "Resume", exact: true }).click()
+  await expect.poll(() => posts(app.capture.session, prompt).length, { timeout: 15_000 }).toBe(1)
+  expect(JSON.stringify(posts(app.capture.session, prompt)[0]!.body)).toContain(text)
+})
+
 for (const how of ["the message's button", "/undo"])
   test(`undo with ${how} stops the turn and holds the queue until Resume`, async ({ page }) => {
     const { app, idle } = await busySession(page, { followup: "queue" })

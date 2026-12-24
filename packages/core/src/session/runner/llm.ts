@@ -284,16 +284,19 @@ const layer = Layer.effect(
       const model = yield* models.resolve(session).pipe(
         // Nobody awaits a woken drain, so the session itself says why its prompt got no answer. Without this step a
         // caller that reads the session once it is idle takes the turn for a finished one.
-        Effect.tapError((error) => {
-          const wanted =
-            session.model ?? ("modelID" in error ? { id: error.modelID, providerID: error.providerID } : undefined)
-          if (!wanted) return Effect.void
-          return createLLMEventPublisher(events, {
+        Effect.tapError((error) =>
+          createLLMEventPublisher(events, {
             sessionID: session.id,
             agent: agent.id,
-            model: wanted,
-          }).failAssistant(error.message)
-        }),
+            // Empty ids stand for no model, as in the classic reads of a session without one: none was chosen, or the
+            // sign-in of the one picked for this turn failed.
+            model:
+              session.model ??
+              ("modelID" in error
+                ? { id: error.modelID, providerID: error.providerID }
+                : { id: ModelV2.ID.make(""), providerID: ProviderV2.ID.make("") }),
+          }).failAssistant(error.message),
+        ),
       )
       const entries = yield* SessionHistory.entriesForRunner(db, session.id, system.baselineSeq)
       const context = entries.map((entry) => entry.message)
@@ -564,13 +567,14 @@ const layer = Layer.effect(
       // it, so only the root begins and ends one: a subagent would otherwise hold an empty run of its own and push
       // a stray finished run into the guard's bounded history.
       const owner = (yield* guard.rootOf(input.sessionID)) === input.sessionID
-      // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps the stopped run's cap
-      // unless a new budget was armed. That drain often starts at once: a prompt admitted during the stopped turn
-      // wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed stays the
-      // owner's in the successor, so research's default caps do not replace it. A run with neither starts under the
-      // user's budget.run.
+      // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps a cap the owner armed for
+      // the stopped run unless a new budget was armed. That drain often starts at once: a prompt admitted during the
+      // stopped turn wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed
+      // stays the owner's in the successor, so research's default caps do not replace it. Any other run starts under
+      // the user's budget.run as it is now, none included.
       const previous = owner ? yield* guard.snapshot(input.sessionID) : undefined
-      if (owner) yield* guard.begin(input.sessionID, yield* ownBudget(), previous?.stopped ? previous : undefined)
+      if (owner)
+        yield* guard.begin(input.sessionID, (yield* ownBudget()) ?? {}, previous?.stopped ? previous : undefined)
       yield* Effect.gen(function* () {
         let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
         let shouldRun = input.force || hasSteer || hasQueue

@@ -5,6 +5,7 @@ import type { Locator, Page } from "@playwright/test"
 import { openLauncher, signature } from "../../utils/app"
 import {
   chosen,
+  composer,
   expect,
   lastUserText,
   newProject,
@@ -234,7 +235,7 @@ desktopTest(
   },
 )
 
-desktopTest("a launched Vector agent's session shows its work in Vector's chat", async ({ page, model, desktop }) => {
+desktopTest("a launched Vector agent's session shows its work in Vector's chat", async ({ page, model, desktop, pageErrors }) => {
   const project = await newProject("launcher-transcript")
   const hello = token("hello")
   const mission = token("transcript")
@@ -278,6 +279,18 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
   await expect(popup).toContainText(/\d+% used/)
   await expect(popup).toContainText("No breakdown for this session.")
   await expect(popup.getByRole("button")).toHaveText(["Session details"])
+
+  // The engine cannot continue this history yet. It says so, sends nothing, and the page keeps the message.
+  const followUp = `And one more line ${token("follow-up")}`
+  await composer(page).click()
+  await page.keyboard.type(followUp)
+  await page.keyboard.press("Enter")
+  await expect(page.getByText(/cannot continue it with its history yet\. Start a new chat/).first()).toBeVisible()
+  await expect(composer(page)).toHaveText(followUp)
+  expect((await model.hits()).filter((hit) => lastUserText(hit.body).includes(followUp))).toHaveLength(0)
+  const refusal = new RegExp(` 400\\b.*/session/${workspace.agentSessionId}/prompt_async\\b`)
+  await expect.poll(() => pageErrors.filter((error) => refusal.test(error)).length).toBeGreaterThan(0)
+  pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !refusal.test(error)))
 })
 
 desktopTest(

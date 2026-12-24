@@ -133,6 +133,7 @@ export const plan = {
   "vxs.plan.mode.manual": "Manual",
   "vxs.plan.mode.full": "Full access",
   "vxs.plan.changes.file": "{{file}} hasn’t changed yet. Vector edits it after you approve the plan.",
+  "vxs.plan.changes.none": "No changes yet",
   "vxs.plan.changes.waiting": "Vector edits files after you approve the plan.",
   "vxs.plan.live": "Plan ready for you",
   "vxs.plan.work": "Writing the plan",

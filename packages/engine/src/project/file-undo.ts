@@ -246,7 +246,7 @@ const layer = Layer.effect(
 
     const tracked = Effect.fnUntraced(function* (source: "git" | "branch", file: string) {
       const ctx = yield* InstanceState.context
-      const against = yield* vcs.base(source)
+      const against = yield* vcs.base(source).pipe(Effect.mapError((error) => refuse("failed", error.message)))
       if (!against) return yield* refuse("changed", CHANGED)
       const spec = `:(top,literal)${file}`
       const run = Effect.fnUntraced(function* (args: string[]) {
@@ -354,7 +354,9 @@ const layer = Layer.effect(
     // git cannot tell, or tells of too many.
     const namesOf = Effect.fnUntraced(function* (input: Input, there: boolean) {
       const ctx = yield* InstanceState.context
-      const ref = input.source === "branch" ? (yield* vcs.base("branch"))?.ref : undefined
+      const base = input.source === "branch" ? yield* vcs.base("branch").pipe(Effect.option) : undefined
+      if (base?._tag === "None") return
+      const ref = base?.value?.ref
       const list = Effect.fnUntraced(function* (args: string[]) {
         const result = yield* git.run(args, { cwd: ctx.worktree })
         return result.exitCode === 0 ? result.stdout.toString("utf8").split("\0") : undefined
@@ -571,14 +573,15 @@ const layer = Layer.effect(
               if (back) yield* io(() => unlink(target))
               return yield* refuse("expired", "Vector no longer has the version of this file from before the turn.")
             }).pipe(Effect.tapError(() => tidy(created, target)))
-            // A file git was told to forget stays out of its comparison until the index lists the path again.
-            if ("index" in compared && compared.index)
-              yield* git.run(
-                input.source === "git"
-                  ? ["reset", "--quiet", "HEAD", "--", `:(top,literal)${input.file}`]
-                  : ["add", "--intent-to-add", "--", `:(top,literal)${input.file}`],
-                { cwd: ctx.worktree },
-              )
+            // A file git was told to forget stays out of its comparison until the index lists the path again: as the last
+            // commit has it, or as a new file whose content is not staged. `git add` would look inside a repository that
+            // a command has put in the file's place meanwhile, and run what its settings name (core git-guard.ts).
+            if ("index" in compared && compared.index) {
+              yield* git.run(["update-index", "--add", "--", input.file], { cwd: ctx.worktree })
+              yield* git.run(["reset", "--quiet", "--intent-to-add", "HEAD", "--", `:(top,literal)${input.file}`], {
+                cwd: ctx.worktree,
+              })
+            }
             return yield* finish({
               record: {
                 ...record,
@@ -670,10 +673,9 @@ const layer = Layer.effect(
               yield* unchanged(ctx.directory, target, disk)
               yield* io(() => settled(() => unlink(target)))
               yield* tidy(change.created, target)
+              // `git rm` looks inside a repository in its place, as `git add` does.
               if (change.indexed)
-                yield* git.run(["rm", "--cached", "--quiet", "--", `:(top,literal)${record.file}`], {
-                  cwd: ctx.worktree,
-                })
+                yield* git.run(["update-index", "--force-remove", "--", record.file], { cwd: ctx.worktree })
               return { event: "unlink" as const, diff: listed("-", FileBlock.lines(change.content)) }
             }
             const back =

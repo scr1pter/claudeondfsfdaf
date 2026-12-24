@@ -6,11 +6,24 @@
 // window-all-closed decision).
 //
 //   bun --preload ./electron.ts ./sidecar.ts <engine URL>    prints {"port":<n>} once it listens on 127.0.0.1
-import { backgroundModeStatus, requestQuit, setBackgroundModePreference } from "../../../../../desktop/src/main/background-mode"
+import {
+  backgroundModeStatus,
+  requestQuit,
+  runsInProgress,
+  setBackgroundModePreference,
+  watchWithoutWindows,
+} from "../../../../../desktop/src/main/background-mode"
 import { agentCommands, detectExternalAgents, listAgentModels } from "../../../../../desktop/src/main/external-agents"
+import { desktopRunCount, engineEventSource, startKeepAwake } from "../../../../../desktop/src/main/keep-awake"
 import { saveRepoRule } from "../../../../../desktop/src/main/repo-rules"
 import { createScheduledAgents } from "../../../../../desktop/src/main/scheduled-agents"
-import { createTray, notifyScheduledRunFinished, updateTray } from "../../../../../desktop/src/main/tray"
+import {
+  createTray,
+  forgetNotices,
+  noticeShown,
+  notifyScheduledRunFinished,
+  updateTray,
+} from "../../../../../desktop/src/main/tray"
 // The stand-in itself, already loaded by --preload, for what it records: the desktop's modules get the same objects as
 // "electron".
 import { Notification, Tray, app } from "./electron"
@@ -23,11 +36,36 @@ if (!engine.url) throw new Error("Usage: sidecar.ts <engine URL>")
 const clock = { offset: 0 }
 const scheduler = createScheduledAgents({ now: () => new Date(Date.now() + clock.offset) })
 const opened = { count: 0 }
+const windows = { open: true }
+
+// Follows the engine's event stream as the desktop app does, so the sessions with a turn running are counted.
+const keepAwake = startKeepAwake({
+  source: engineEventSource({ url: engine.url, username: "vector", password: "" }),
+  blocker: { start: () => 0, stop: () => {} },
+})
+const workState = () => {
+  const sessions = keepAwake.sessions()
+  return {
+    ...scheduler.workState(),
+    agents: sessions.working + desktopRunCount(),
+    agentsWaiting: sessions.waiting,
+    agentsWorking: runsInProgress(),
+    noticeShown: noticeShown(),
+  }
+}
+const withoutWindows = watchWithoutWindows({
+  windowless: () => !windows.open,
+  state: workState,
+  quit: () => app.quit(),
+  // The app looks every 10 seconds.
+  everyMs: 500,
+})
 
 createTray({
-  readState: () => scheduler.workState(),
+  readState: workState,
   openVector: () => {
     opened.count += 1
+    windows.open = true
   },
   runNext: () => {
     scheduler.runNext()
@@ -46,6 +84,7 @@ scheduler.onChanged(() => void updateTray())
 scheduler.onRunFinished((record) => {
   notifyScheduledRunFinished(record)
   void updateTray()
+  if (!windows.open) void withoutWindows.settle()
 })
 scheduler.start(async () => engine)
 
@@ -87,12 +126,16 @@ const routes: Record<string, (body: Body) => unknown> = {
     return trayNow()
   },
   "/tray/notifications": () => Notification.shown,
+  // Clicks the newest one.
+  "/tray/notifications/click": () => Notification.created.at(-1)?.handlers.get("click")?.(),
   "/app": () => ({ quitCalls: app.quitCalls, opened: opened.count }),
   // The desktop app's window-all-closed handler: it asks background mode whether to stay running, and quits if not.
   "/app/window-all-closed": async () => {
-    const status = await backgroundModeStatus(scheduler.workState())
+    windows.open = false
+    forgetNotices()
+    const status = await backgroundModeStatus(workState())
+    await withoutWindows.settle()
     await updateTray()
-    if (!status.keepAlive) app.quit()
     return { ...status, quitCalls: app.quitCalls }
   },
   "/background/preference": (body) =>

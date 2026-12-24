@@ -331,7 +331,7 @@ export const ResearchBrowserTool = Tool.define<
             }
           // Not offered while research is offline; a run that began before it went offline reaches no more pages, though its
           // browser may still be closed.
-          if (action !== "close" && ResearchRun.offline())
+          if (action !== "close" && ResearchRun.offline(ctx.sessionID))
             return {
               title: "Not done",
               output: ResearchRun.offlineMessage(),

@@ -262,6 +262,13 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     const kinds = ["disruptive", "delete", "buy", "send", "submit", "account"] as const
     const why = writes ? undefined : (kinds.find(english) ?? kinds.find(says))
     if (why) return ask(why)
+    // The price on a button says what a press may cost, however many words stand around it.
+    if (
+      room === BUTTON_WORDS &&
+      !SENDS_NOTHING.test((inspect.element?.role ?? "").replace(/^AX/, "")) &&
+      MONEY.test(label)
+    )
+      return ask("buy")
     if (
       inspect.category === "finance" &&
       !/^(?:cancel|close|back|home|help|search|view|history|statements?)\b/i.test(label)
@@ -313,6 +320,14 @@ export function pastes(
         ComputerKeys.pasteCombo(shortcut, { platform: inspect.app.platform === "windows" ? "windows" : "macos" })))
   )
 }
+
+// "$12", "12 €", "USD 12", "kr 120", "99元".
+const CURRENCY =
+  "USD|EUR|GBP|CHF|CAD|AUD|NZD|JPY|CNY|HKD|SGD|INR|BRL|MXN|SEK|NOK|DKK|PLN|CZK|HUF|RON|RSD|BAM|TRY|TL|RUB|UAH|AED|SAR|EGP|KRW|TWD|THB|IDR|ZAR|RM|Rs|Rp|kr|zł|Kč|Ft|lei|руб|грн|ريال|درهم"
+const MONEY = new RegExp(
+  `\\p{Sc} ?\\d|\\d ?\\p{Sc}|(?<!\\p{L})(?:${CURRENCY})\\.? ?\\d|\\d ?(?:${CURRENCY})(?!\\p{L})|\\d ?[万만]? ?(?:[元円원]|บาท)`,
+  "u",
+)
 
 // How long a name may be and still count as what the control does; see ComputerWords.says.
 const BUTTON_WORDS = 8

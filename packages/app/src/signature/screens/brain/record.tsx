@@ -16,7 +16,12 @@ import { typographic } from "./format"
 import { Action, escape, Glyph, More, Tag } from "./parts"
 import { createOnce, holdFocus, restoreFocus, useHandOver } from "./read"
 
-export function RecordCard(props: { record: MemoryRecord; anchors: readonly MemoryAnchor[] }) {
+export function RecordCard(props: {
+  record: MemoryRecord
+  anchors: readonly MemoryAnchor[]
+  /** It was set aside: forgotten, or not what Vector called it. */
+  onAside?: () => void
+}) {
   const brain = useBrain()
   const t = brain.t
   const [open, setOpen] = createSignal<"edit" | "link">()
@@ -38,6 +43,10 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
         return changed
       },
     )
+  const setAside = async (action: "forget" | "not-applicable", done: string) => {
+    // Its place in the list is kept before the list is read again without it.
+    if (await update({ action }, done)) props.onAside?.()
+  }
   const resolve = (action: "approve" | "reject", done: string) =>
     void once(() => brain.act((client) => client.memory.review.resolve({ itemID: props.record.id, action }), done))
   const suggested = () => suggestion(props.record)
@@ -151,7 +160,7 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
             >
               {t(props.record.pinned ? "vxs.brain.unpin" : "vxs.brain.pin")}
             </Action>
-            <Action kind="ghost" onClick={() => void update({ action: "forget" }, t("vxs.brain.record.forgotten"))}>
+            <Action kind="ghost" onClick={() => void setAside("forget", t("vxs.brain.record.forgotten"))}>
               {t("vxs.brain.forget")}
             </Action>
             <More
@@ -163,9 +172,7 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
                 t("vxs.brain.record.link.open"),
               ].join(" · ")}
             >
-              <VxsMenuItem
-                onSelect={() => void update({ action: "not-applicable" }, t("vxs.brain.record.notApplicable"))}
-              >
+              <VxsMenuItem onSelect={() => void setAside("not-applicable", t("vxs.brain.record.notApplicable"))}>
                 {notApplicableLabel(props.record.kind)}
               </VxsMenuItem>
               <VxsMenuItem onSelect={() => void update({ action: "make-memory" }, t("vxs.brain.record.memory.done"))}>

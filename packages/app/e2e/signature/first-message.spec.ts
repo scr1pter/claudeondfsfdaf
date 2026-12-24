@@ -65,7 +65,8 @@ async function open(page: Page, input: { on: boolean; late?: boolean; hold?: boo
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
   )
   await page.route(/\/zdr(?:\?|$)/, async (route) => {
-    if (ofPage(route.request().url())) {
+    // Before the reload it is the message's own question, which is answered at once.
+    if (engine.reloaded && ofPage(route.request().url())) {
       read.started.resolve()
       await read.answer.promise
     }
