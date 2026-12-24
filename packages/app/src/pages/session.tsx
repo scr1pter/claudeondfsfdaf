@@ -1659,7 +1659,7 @@ export default function Page() {
     const asked = tree.asked
     if (!asked) return
     // The pane was closed or left before its changes were read.
-    if (!wantsReview()) return setTree("asked", undefined)
+    if (!desktopReviewOpen() || activeTab() !== "review") return setTree("asked", undefined)
     // A list read before is out of date until it has been read again.
     if (!reviewReady() || (vcsMode() && vcsQuery.isFetching)) return
     const file = asked.file
