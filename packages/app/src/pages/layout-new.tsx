@@ -3026,7 +3026,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     setParallelBusy(true)
-    const updated = await api.pullRequest(record.id).catch((error: unknown) => {
+    const updated = await api.pullRequest(record.id, { diff: record.diff }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: "Pull request blocked", description: message })
@@ -3072,7 +3072,7 @@ export default function NewLayout(props: ParentProps) {
       showToast({ title: "Nothing to merge", description: message })
       return
     }
-    const merged = await api.merge(current.id, force, commit).catch((error: unknown) => {
+    const merged = await api.merge(current.id, force, commit, { diff: record.diff }).catch((error: unknown) => {
       const message = error instanceof Error && error.message ? error.message : String(error)
       setParallelError(message)
       showToast({ variant: "error", title: committing ? "Commit blocked" : "Merge blocked", description: message })
@@ -3121,13 +3121,15 @@ export default function NewLayout(props: ParentProps) {
     }
     const count = selection.hunkIds.length + selection.files.length
     if (!count) return
-    const merged = await api.mergeSelection(record.id, selection).catch((error: unknown) => {
-      const message = error instanceof Error && error.message ? error.message : String(error)
-      setParallelError(message)
-      showToast({ variant: "error", title: "Selective merge blocked", description: message })
-      void refreshParallelWorkspace(record.id)
-      return undefined
-    })
+    const merged = await api
+      .mergeSelection(record.id, selection, false, { diff: record.diff })
+      .catch((error: unknown) => {
+        const message = error instanceof Error && error.message ? error.message : String(error)
+        setParallelError(message)
+        showToast({ variant: "error", title: "Selective merge blocked", description: message })
+        void refreshParallelWorkspace(record.id)
+        return undefined
+      })
     if (!merged) return
     setParallelRecords((records) => records.map((item) => (item.id === merged.id ? merged : item)))
     if (merged.error) {

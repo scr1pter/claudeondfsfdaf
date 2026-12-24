@@ -515,10 +515,19 @@ export function stopSwarmTask(id: string, taskID: string, timeoutMs = 10_000, re
   })
 }
 
+// The review shows the run's own copy of the aggregate diff, so a newer one is shown before anything merges.
+async function requireShownAggregate(run: SwarmRunRecord, workspaceId: string) {
+  const aggregate = await refreshParallelWorkspace(workspaceId)
+  if (aggregate.mergeState !== "none" || aggregate.diff === run.diff) return
+  updateRun(run.id, (current) => ({ ...current, diff: aggregate.diff, changedFiles: aggregate.changedFiles }))
+  throw new Error("The combined work changed since you looked at it. Look at the changes again, then try again.")
+}
+
 export async function mergeSwarmRun(id: string, force = false) {
   const run = getSwarmRun(id)
   if (!run?.coordinatorWorkspaceId) throw new Error("This swarm has no aggregate workspace to merge.")
-  const merged = await mergeParallelWorkspace(run.coordinatorWorkspaceId, force)
+  await requireShownAggregate(run, run.coordinatorWorkspaceId)
+  const merged = await mergeParallelWorkspace(run.coordinatorWorkspaceId, force, undefined, { diff: run.diff })
   if (merged.status !== "merged") {
     return updateRun(id, (current) => ({
       ...current,
@@ -541,7 +550,10 @@ export async function mergeSwarmRun(id: string, force = false) {
 export async function mergeSwarmRunSelection(id: string, selection: UnifiedDiffSelection, force = false) {
   const run = getSwarmRun(id)
   if (!run?.coordinatorWorkspaceId) throw new Error("This swarm has no aggregate workspace to merge.")
-  const merged = await mergeParallelWorkspaceSelection(run.coordinatorWorkspaceId, selection, force)
+  await requireShownAggregate(run, run.coordinatorWorkspaceId)
+  const merged = await mergeParallelWorkspaceSelection(run.coordinatorWorkspaceId, selection, force, {
+    diff: run.diff,
+  })
   const refreshed = merged.mergeState === "none" ? await refreshParallelWorkspace(merged.id) : merged
   return updateRun(id, (current) => ({
     ...current,
