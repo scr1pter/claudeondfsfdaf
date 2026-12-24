@@ -4,7 +4,8 @@
 // Run: bunx playwright test e2e/signature/getting-help.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
-import { installScenario, WARN_TITLE } from "../tools/signature-scenarios/base"
+import { installScenario, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
+import browserScenario from "../tools/signature-scenarios/browser"
 import scenario, { NOTES, routeNotes } from "../tools/signature-scenarios/getting-help"
 import newSession from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
@@ -32,6 +33,10 @@ type Input = {
   before?: (page: Page) => Promise<unknown>
   /** A second server in the app's list, with the same repository. */
   other?: { url: string; name: string }
+  /** Vector drives its browser, beside the chat. */
+  driving?: boolean
+  /** Events the engine sends: what is put in goes out once. */
+  events?: unknown[]
 }
 
 const SERVER_KEY = "vector.global.dat:server"
@@ -45,7 +50,11 @@ function withServer(saved: string, other: { url: string; name: string }) {
 }
 
 async function open(page: Page, input: Input = {}) {
-  const setup = input.first ? newSession({ first: true }) : scenario(input.agents === 3 ? { agents: 3 } : {})
+  const setup = input.first
+    ? newSession({ first: true })
+    : input.driving
+      ? browserScenario({ browser: "driving" })
+      : scenario(input.agents === 3 ? { agents: 3 } : {})
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.context().route(
     (url) => !["127.0.0.1", "localhost"].includes(url.hostname),
@@ -60,6 +69,7 @@ async function open(page: Page, input: Input = {}) {
         ...(input.agents === 0 ? { sessionStatus: {} } : {}),
         // An engine that says nothing of its flags holds every question for the help assistant.
         capabilities: { zeroDataRetention: Boolean(input.zdr) },
+        ...(input.events ? { events: () => input.events!.splice(0), eventRetry: 100, permissions: [] } : {}),
       },
     },
     test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
@@ -682,13 +692,14 @@ test.describe("the Help drawer", () => {
   test("another server's session on screen has its say too, also when it comes up during the question", async ({
     page,
   }) => {
-    const other = { url: "http://127.0.0.1:4096", name: "Build server" }
+    // The app's own server is at the other of the two addresses.
+    const other = { url: "http://localhost:4096", name: "Build server" }
     const engine = { gate: Promise.resolve() }
     const asked = await noteQuestions(page)
     await open(page, {
       other,
       zdr: async (route) => {
-        const on = new URL(route.request().url()).hostname === "127.0.0.1"
+        const on = route.request().url().startsWith(other.url)
         if (!on) await engine.gate
         await route.fulfill({ json: status(on), headers: CORS })
       },
@@ -713,7 +724,9 @@ test.describe("the Help drawer", () => {
     await expect(page).toHaveURL(own)
     const gate = Promise.withResolvers<void>()
     engine.gate = gate.promise
-    const read = page.waitForRequest((request) => request.url().startsWith("http://localhost:4096/zdr"))
+    const read = page.waitForRequest(
+      (request) => /\/zdr(?:\?|$)/.test(request.url()) && !request.url().startsWith(other.url),
+    )
     await field(page).press("Enter")
     await read
     await expect(alert).toHaveCount(0)
@@ -765,6 +778,62 @@ test.describe("the Help drawer", () => {
     await wait(page)
     await expect(help(page)).toBeVisible()
     await expect(changes).toHaveAttribute("aria-pressed", "true")
+  })
+
+  test("Escape on a line of the drawer closes it, and the run in Vector's browser goes on", async ({ page }) => {
+    const stopped: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/abort")) stopped.push(request.url())
+    })
+    await open(page, { driving: true })
+    await page.locator('[data-vxs-tool="panels"]').click()
+    await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Browser" }).click()
+    const browser = page.locator("#review-panel [data-vxs-browser]")
+    await expect(browser).toHaveAttribute("data-phase", "driving")
+    await openHelp(page)
+    await help(page).getByRole("tab", { name: "Documentation" }).click()
+    await help(page)
+      .getByRole("button", { name: /^Terminal/ })
+      .focus()
+    await page.keyboard.press("Escape")
+    await expect(help(page)).toHaveCount(0)
+    await wait(page)
+    await expect(browser).toHaveAttribute("data-phase", "driving")
+    expect(stopped).toHaveLength(0)
+  })
+
+  test("a permission question leaves the focus in the drawer, on a line and in the box", async ({ page }) => {
+    const events: unknown[] = []
+    await open(page, { events })
+    const ask = (id: string) =>
+      events.push({
+        directory: "/Users/you/vector",
+        payload: {
+          type: "permission.asked",
+          properties: { id, sessionID: WARN_ID, permission: "bash", patterns: [id], always: [], metadata: {} },
+        },
+      })
+    const dock = page.locator('[data-vxs-composer="permission"]')
+    await openHelp(page)
+    await help(page).getByRole("tab", { name: "Documentation" }).click()
+    const line = help(page).getByRole("button", { name: /^Terminal/ })
+    await line.focus()
+    ask("per_line")
+    await expect(dock).toBeVisible()
+    await wait(page)
+    await expect(line).toBeFocused()
+
+    events.push({
+      directory: "/Users/you/vector",
+      payload: { type: "permission.replied", properties: { sessionID: WARN_ID, requestID: "per_line", reply: "once" } },
+    })
+    await expect(dock).toHaveCount(0)
+    await help(page).getByRole("tab", { name: "Assistant" }).click()
+    await field(page).focus()
+    ask("per_box")
+    await expect(dock).toBeVisible()
+    await wait(page)
+    await expect(field(page)).toBeFocused()
   })
 
   test("Escape still works beside it: in the Changes panel and in Settings", async ({ page }) => {
