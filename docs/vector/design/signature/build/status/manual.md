@@ -97,7 +97,7 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     modes it would else have answered a question of a conversation that was set to Manual here. The latest choice counts
     in all of them, and Manual where two are made in the same moment. A window that opens later asks the others for it.
     A choice on its way stays when its page goes. Full access that reaches the engine late, after Manual was chosen in
-    another window, gives way to it.
+    another window, gives way to it, whether it was a pick or came with a message.
 17. **A queued message goes out only in a conversation that has a mode.** Send now, Retry and Resume tell the engine the
     mode first; one that goes out by itself does so where the conversation has none yet. `run-starters.test.ts` lists
     every route and every button that starts work, and fails for a new one until somebody has decided about it.
@@ -121,6 +121,10 @@ Known, and left as it is:
   and the conversation has no mark, so there it is the next message too.
 - An answered "Always allow" for `git status` also covers a bare repository inside the folder whose own settings name a
   program (`core.fsmonitor`). For the later list: limit it to the conversation's own repository.
+- An idle conversation nobody chose a mode for says Manual, since a message from its box asks. If the engine does not take
+  a pick of Manual there, the person hears so and the box still says Manual. Work that something else starts there (the
+  terminal app, an automation) then asks nothing, and the box says Full access while it goes on. A page opened during
+  such work can say Manual for up to half a second.
 - A conversation deleted while a step still streams: the step ends on its own.
 - A saved copy of a conversation (export and import) has no mode.
 - Whoever holds the server's password can write the person's global settings, and so allow everything.

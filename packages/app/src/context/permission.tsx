@@ -258,12 +258,13 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       sessionID: string,
       directory: string,
       mode: PermissionMode.Mode,
-      input: { to?: VectorClient; taken?: () => void } = {},
+      input: { to?: VectorClient; taken?: (at: number) => void } = {},
     ) {
       const sdk = serverSDK()
       const sync = serverSync()
       const top = conversation(sessionID, directory)
       const done = keep(sdk.scope)
+      const at = moment(acceptKey(top, directory))
       setChosen(top, { mode, picked: input.taken !== undefined || untrack(() => chosen[top]?.picked === true) })
       const failed = (description: string) => {
         showToast({ variant: "error", title: language.t("toast.permissions.mode.failed.title"), description })
@@ -301,7 +302,10 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         .then(run)
         .catch((error: unknown) => failed(reason(error)))
         .then((taken) => {
-          if (taken) input.taken?.()
+          // Full access that was long on its way: Manual chosen meanwhile in another window is the latest choice.
+          const late = taken && mode === "full" && manualSince(acceptKey(top, directory), at)
+          if (late) void choose(top, directory, "manual")
+          if (taken && !late) input.taken?.(at)
           return taken
         })
         .finally(() => {
@@ -318,15 +322,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     // next message may come from somewhere else (a phone, an automation), and the person's latest choice wins there too.
     // This window keeps the choice once the engine has taken it, so one that fails leaves the old mode in the box.
     function choose(sessionID: string, directory: string, mode: PermissionMode.Mode) {
-      const at = moment(acceptKey(conversation(sessionID, directory), directory))
       return tell(sessionID, directory, mode, {
-        taken: () => {
-          const top = conversation(sessionID, directory)
-          // Full access that was long on its way: Manual chosen meanwhile in another window is the latest choice.
-          if (mode === "full" && manualSince(acceptKey(top, directory), at))
-            return void choose(top, directory, "manual")
-          remember(top, directory, mode === "full", at)
-        },
+        taken: (at) => remember(conversation(sessionID, directory), directory, mode === "full", at),
       })
     }
 
