@@ -78,9 +78,11 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
           {language.t("vxs.header.menu.share")}
         </VxsMenuItem>
         <VxsMenuItem onSelect={() => void props.actions.fork()}>{language.t("vxs.dialogs.fork.menu")}</VxsMenuItem>
-        <VxsMenuItem onSelect={() => void props.actions.pushToGitHub()}>
-          {language.t("vxs.dialogs.push.menu")}
-        </VxsMenuItem>
+        <Show when={props.actions.canPush()}>
+          <VxsMenuItem onSelect={() => void props.actions.pushToGitHub()}>
+            {language.t("vxs.dialogs.push.menu")}
+          </VxsMenuItem>
+        </Show>
         <VxsMenuItem onSelect={() => props.actions.rename(props.sessionID)}>
           {language.t("vxs.header.rename")}
         </VxsMenuItem>

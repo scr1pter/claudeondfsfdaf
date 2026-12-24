@@ -8,7 +8,7 @@ html[data-shell="signature"] [data-vxs-session-missing] {
   justify-content: safe center;
   gap: 16px;
   /* The board's 168 below holds the words above the middle; a low window gives that room up first. */
-  padding: 0 24px min(168px, 20vh);
+  padding: 0 24px min(168px, calc(20vh / var(--vxs-zoom, 1)));
   box-sizing: border-box;
   overflow: auto;
   text-align: center;

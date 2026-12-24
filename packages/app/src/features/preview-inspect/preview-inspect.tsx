@@ -184,6 +184,14 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
       .catch(() => undefined)
   })
 
+  // The page has the keys back once nothing here listens for them.
+  onCleanup(
+    () =>
+      void props.api
+        .previewInspect({ contextId: props.contextId, command: "shortcut", keys: [] })
+        .catch(() => undefined),
+  )
+
   // Escape stops picking from this window too, before anything else here takes it.
   makeEventListener(
     window,

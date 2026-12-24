@@ -46,7 +46,7 @@ import { ComputerScreens } from "@/computer/screens"
 import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
-import { assertExternalDirectoryEffect, readPatterns, readsUnasked } from "@/tool/external-directory"
+import { assertExternalDirectoryEffect, heldLink, readPatterns, readsUnasked } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
 import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "../mcp"
@@ -2206,9 +2206,56 @@ const layer = Layer.effect(
           }
           if (keptInstead(input.parts, part)) return [{ ...part, messageID: info.id, sessionID: input.sessionID }]
           const url = new URL(part.url)
+          // A file the user attached is theirs to share, wherever it lives. A file part written by a model, a
+          // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
+          const attachedByUser = options?.userFile?.(part.url) === true
+          const instance = yield* InstanceState.context
+          const askRead = (
+            request: Parameters<Tool.Context["ask"]>[0],
+            link?: ReturnType<typeof heldLink>,
+          ) =>
+            permission
+              .ask({
+                ...request,
+                metadata: { ...request.metadata, ...(link ? { link } : {}) },
+                sessionID: input.sessionID,
+                ruleset: Permission.merge(ag.permission, current.permission ?? []),
+              })
+              .pipe(Effect.orDie)
           switch (url.protocol) {
             case "data:":
               if (part.mime === "text/plain") {
+                // A file dropped on the message comes with its text, and with its path as its name.
+                const file = part.filename
+                const admitted = yield* Effect.suspend(() => {
+                  const link =
+                    attachedByUser && file && path.isAbsolute(file) ? heldLink(instance.worktree, file) : undefined
+                  if (!link) return Effect.void
+                  return askRead(
+                    { permission: "read", patterns: [link.name, link.target], always: ["*"], metadata: {} },
+                    link,
+                  )
+                }).pipe(Effect.exit)
+                if (Exit.isFailure(admitted)) {
+                  const error = Cause.squash(admitted.cause)
+                  yield* Effect.logError("failed to read file", { error, filepath: file })
+                  const message = error instanceof Error ? error.message : String(error)
+                  yield* events.publish(Session.Event.Error, {
+                    sessionID: input.sessionID,
+                    error: new NamedError.Unknown({ message }).toObject(),
+                  })
+                  // Carries the client part's id, as a refused binary file does below, and never its data.
+                  return [
+                    {
+                      id: part.id,
+                      messageID: info.id,
+                      sessionID: input.sessionID,
+                      type: "text",
+                      synthetic: true,
+                      text: `Read tool failed to read ${file} with the following error: ${message}`,
+                    },
+                  ]
+                }
                 return [
                   {
                     messageID: info.id,
@@ -2235,15 +2282,12 @@ const layer = Layer.effect(
 
               const { read } = yield* registry.named()
               const controller = new AbortController()
-              // A file the user attached is theirs to share, wherever it lives. A file part written by a model, a
-              // subagent brief or a guest goes through the Read tool's workspace boundary and read permission.
-              const attachedByUser = options?.userFile?.(part.url) === true
               // A guest family's attachment passes the same private-folder and output checks as its Read calls.
               const access = PrivateAccess.make({
                 sessionID: input.sessionID,
                 audience: privacy,
                 git,
-                instance: yield* InstanceState.context,
+                instance,
               })
               // Reading this file for a plan starts no language server, as the plan agent's own reading does not.
               const planning =
@@ -2264,16 +2308,10 @@ const layer = Layer.effect(
                 assertReadable: (request) =>
                   access.read(request.files, { ancestors: request.recursive }).pipe(Effect.orDie),
                 assertOutput: (value) => access.output(value).pipe(Effect.asVoid, Effect.orDie),
-                ask: (request) =>
-                  attachedByUser
-                    ? Effect.void
-                    : permission
-                        .ask({
-                          ...request,
-                          sessionID: input.sessionID,
-                          ruleset: Permission.merge(ag.permission, current.permission ?? []),
-                        })
-                        .pipe(Effect.orDie),
+                ask: (request) => {
+                  const link = heldLink(instance.worktree, filepath)
+                  return attachedByUser && !link ? Effect.void : askRead(request, link)
+                },
               }
               const execRead = (args: Parameters<typeof read.execute>[0]) =>
                 read.execute(args, readContext).pipe(Effect.onInterrupt(() => Effect.sync(() => controller.abort())))
@@ -2417,7 +2455,6 @@ const layer = Layer.effect(
               // Binary attachments skip the Read tool's text handling, never its boundary: the same
               // outside-directory and read permission checks run before any byte leaves the disk.
               const bytes = yield* Effect.gen(function* () {
-                const instance = yield* InstanceState.context
                 yield* access.read([filepath]).pipe(Effect.orDie)
                 yield* assertExternalDirectoryEffect(readContext, filepath, { bypass: attachedByUser })
                 yield* readContext.ask({
@@ -3595,10 +3632,7 @@ const layer = Layer.effect(
               first: !msgs.some((message) => message.info.role === "assistant" && message.info.agent !== "quick"),
             })
         if (outwardRoot)
-          msgs = msgs.map((message) => ({
-            ...message,
-            parts: message.parts.filter((part) => !SessionMemory.recall(part)),
-          }))
+          msgs = msgs.map(SessionMemory.withoutRecall)
         msgs = yield* withheldRecall(sessionID, msgs, { personal, audience, holdback })
         // The screened notes carry no recall mark (they are never saved), so the network log counts them here.
         const screened: string[] = []
@@ -3893,7 +3927,9 @@ const layer = Layer.effect(
             })
           }
 
-          if (step === 1) {
+          // A resumed message keeps its numbers until its next step ends: the step that was cut off left no closing
+          // snapshot, so counting now would drop its files.
+          if (step === 1 && !resumed) {
             const background = yield* InstanceState.get(backgroundTasks)
             yield* summary
               .summarize({ sessionID, messageID: lastUser.id })
@@ -4672,13 +4708,14 @@ const layer = Layer.effect(
         messageID: first.info.id,
         sessionID: input.session.id,
         type: "text",
-        text: result?.shared ?? "",
+        text: "",
         synthetic: true,
         metadata: {
           [SessionMemory.RECALL]: {
             ids: [...habits.ids, ...(result?.ids ?? [])],
             tokens: habits.tokens + (result?.tokens ?? 0),
             personal: [...(habits.personal ?? []), ...(result?.personal ?? [])],
+            ...SessionMemory.kinds(result?.shared),
             ...(result?.newest ? { newest: true } : {}),
             ...(result?.cards.length ? { cards: [...result.cards], why: result.why } : {}),
             brief: true,
@@ -4834,19 +4871,21 @@ const layer = Layer.effect(
         input.screenedRequest.recall = { id: PartID.ascending(), ids: result.ids, newest: result.newest }
         return input.msgs
       }
-      // Only the repository's lines are saved with the message; personal ones are filled in for each request below.
+      // Only ids and kinds are saved with the message, so that what is forgotten does not stay in the session; each
+      // request fills in what the entries say below.
       const part = yield* sessions.updatePart({
         id: PartID.ascending(),
         messageID: message.info.id,
         sessionID: input.sessionID,
         type: "text",
-        text: result.shared ?? "",
+        text: "",
         synthetic: true,
         metadata: {
           [SessionMemory.RECALL]: {
             ids: [...result.ids],
             tokens: result.tokens,
             personal: [...(result.personal ?? [])],
+            ...SessionMemory.kinds(result.shared),
             ...(result.newest ? { newest: true } : {}),
             // Card text is never saved: each request renders the cards from their ids.
             ...(result.cards.length ? { cards: [...result.cards], why: result.why } : {}),
@@ -4871,13 +4910,13 @@ const layer = Layer.effect(
         .map((entry) => entry.id)
     })
 
-    // Personal memory and document knowledge are never saved in the transcript, whether recalled or returned by the
-    // memory tool, so a session that is shared, exported or opened by an invited guest later does not carry them, and
+    // Recalled memory is never saved in the transcript, nor is personal memory or document knowledge the memory tool
+    // returned, so a session that is shared, exported or opened by an invited guest later does not carry them, and
     // forgetting an entry or a document takes it out of later requests too, old sessions included. Each request fills
     // them in from the brain where allowed: personal memory and private documents only while personal memory is allowed
-    // for the request, the repository's own docs always. What a recall part has saved is never sent as it was: its lines
-    // are read again by id, so an edited entry says what it says now. Lines are the same from step to step (cards keep
-    // the bytes the session was first shown), so the provider's cache still holds.
+    // for the request, the repository's own memory and docs always. What an old session's recall part has saved is not
+    // sent: its lines are read again by id, so an edited entry says what it says now. Lines are the same from step to
+    // step (cards keep the bytes the session was first shown), so the provider's cache still holds.
     const withheldRecall = Effect.fn("SessionPrompt.withheldRecall")(function* (
       sessionID: SessionID,
       msgs: SessionV1.WithParts[],
@@ -5369,10 +5408,15 @@ const layer = Layer.effect(
           : cmd.source === "mcp"
             ? ("mcp" as const)
             : undefined
-      const templateParts = (yield* resolvePromptParts(template)).map((part) =>
+      // Only the files and agents that the template and the typed arguments name are attached. A snippet prints other
+      // people's words too, a commit message or a pull request, so an @name in its output stays text. What stands for
+      // the output here is no space, so a name the output completes is not cut short to another one.
+      const named = yield* resolvePromptParts(prepared.render(prepared.shellCommands.map(() => "\uFFFC")))
+      const templateParts = named.map((part) =>
         part.type === "text"
           ? {
               ...part,
+              text: template,
               metadata: {
                 ...part.metadata,
                 [SessionMemory.COMMAND]: {
@@ -5420,7 +5464,10 @@ const layer = Layer.effect(
         { parts },
       )
 
-      const attached = new Set(input.parts?.map((part) => part.url))
+      const typed = cmd.repository ? yield* resolvePromptParts(input.arguments) : []
+      const attached = new Set(
+        [...(input.parts ?? []), ...typed].flatMap((part) => (part.type === "file" ? [part.url] : [])),
+      )
       const result = yield* prompt(
         {
           sessionID: input.sessionID,
@@ -5444,8 +5491,9 @@ const layer = Layer.effect(
           ...(input.secondOpinion ? { secondOpinion: true } : {}),
           ...(input.codeReview ? { codeReview: true } : {}),
         },
-        // @file references in an MCP prompt or a skill are not the user's choice; the user's own attachments are.
-        { userFile: (url) => attached.has(url) || cmd.source === "command" },
+        // @file references in a repository's command, an MCP prompt or a skill are not the user's choice; the user's own
+        // attachments and what they typed after a repository's command are.
+        { userFile: (url) => attached.has(url) || (cmd.source === "command" && !cmd.repository) },
       )
       yield* events.publish(Command.Event.Executed, {
         name: input.command,

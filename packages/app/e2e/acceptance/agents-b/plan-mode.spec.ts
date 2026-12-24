@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import {
+  answerPermission,
   composer,
   expect,
   lastUserText,
@@ -81,6 +82,8 @@ test.describe("Plan mode", () => {
 
       await pickMode(page, "Manual")
       await sendPrompt(page, `Create blocked.txt now ${manual}`)
+      // Manual makes the edit once the person allows it.
+      await answerPermission(page, "once")
       await waitForReply(page, "Wrote blocked.txt.")
       expect(await readFile(blocked, "utf8")).toBe("written\n")
       const agents = await promptAgents(id)
@@ -155,6 +158,8 @@ test.describe("Plan mode", () => {
 
       await pickMode(page, "Manual")
       await sendPrompt(page, `Create blocked.txt now ${manual}`)
+      // Manual makes the edit once the person allows it.
+      await answerPermission(page, "once")
       await waitForReply(page, "Wrote blocked.txt.")
       expect(await readFile(blocked, "utf8")).toBe("written\n")
       const agents = await promptAgents(id)

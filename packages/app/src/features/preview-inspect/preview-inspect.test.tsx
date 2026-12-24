@@ -367,6 +367,15 @@ describe("picking an element in Preview", () => {
     expect(bridge.commands()).toEqual(["pick", "stopPick"])
     expect(bridge.listeners.size).toBe(0)
   })
+
+  test("the page has its keys back once nothing here listens for them", async () => {
+    const bridge = desktop()
+    const view = await mount(true, bridge.page)
+    const watched = () => bridge.sent.flatMap((input) => (input.command === "shortcut" ? [input.keys.length] : []))
+    expect(watched()).toEqual([1])
+    view.dispose()
+    expect(watched()).toEqual([1, 0])
+  })
 })
 
 describe("page errors in Preview", () => {

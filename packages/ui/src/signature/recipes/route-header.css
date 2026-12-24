@@ -19,7 +19,7 @@ html[data-shell="signature"] [data-vxs="route-header"][data-scrolled] {
 
 /* Beside the rail: its traffic lights reach over the edge (frame/sidebar-store.ts headerPaddingLeft, as below). */
 html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="rail"] {
-  padding-left: 26px;
+  padding-left: max(20px, calc(78px / var(--vxs-lights-zoom, 1) - 52px));
 }
 
 /*
@@ -27,7 +27,7 @@ html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="rail"] {
  * room is cut out of the drag region, so the buttons over it take their clicks.
  */
 html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"] {
-  padding-left: 78px;
+  padding-left: calc(78px / var(--vxs-lights-zoom, 1));
 }
 
 html[data-shell="signature"] [data-vxs="route-header"][data-sidebar="hidden"]::before {

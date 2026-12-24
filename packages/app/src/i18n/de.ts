@@ -817,6 +817,7 @@ export const dict = {
     "Einen Shell-Befehl außerhalb der Shell-Sandbox ausführen. Immer erlauben lässt jeden späteren Befehl, der nicht in der Sandbox laufen kann, ohne Nachfrage außerhalb laufen",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Ein Terminal außerhalb der Shell-Sandbox öffnen. Fragt jedes Mal",
+  "session.permission.read.link": "{{name}} ist eine Verknüpfung zu {{target}}",
   "session.permission.unsandboxed.command": "Befehl",
   "session.delete.failed.title": "Sitzung konnte nicht gelöscht werden",
   "session.delete.title": "Sitzung löschen",

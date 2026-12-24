@@ -262,6 +262,8 @@ for (const [state, answer, says, link] of [
     await button(page, "Bind repository").click()
     await expect(root(page).getByRole("alert")).toHaveText(says)
     await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", link)
+    // A run has nothing to merge.
+    await expect(root(page).getByText("Check and merge workflow changes")).toHaveCount(state === "failed" ? 1 : 0)
     await expect(button(page, "Bind repository")).toBeEnabled()
     expect(await calls(page, "status")).toHaveLength(asked)
     // The same operation again: the desktop answers it from memory and starts no second run.
@@ -289,6 +291,7 @@ test("flag off: a pending binding says so and keeps its link too", async ({ page
     "Binding is still pending. Check the Actions run, then check again.",
   )
   await expect(dialog.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", runUrl)
+  await expect(dialog.getByText("Check and merge workflow changes")).toHaveCount(0)
 })
 
 /** Every folder the desktop was asked about or changed. */
@@ -380,9 +383,7 @@ test("an agent's session clicked in the sidebar: Repository trust and Permission
   expect([...new Set(permissions.listed)]).toEqual([AGENT_FOLDER])
 })
 
-test("a page that is not built opens today's dialog at its tab, and one within another selects that one's row", async ({
-  page,
-}) => {
+test("Memory opens its own page, and a page within another selects that one's row", async ({ page }) => {
   await open(page)
   await page.route(/\/memory(?:\?|$)/, (route) =>
     route.request().resourceType() === "document"
@@ -391,14 +392,11 @@ test("a page that is not built opens today's dialog at its tab, and one within a
   )
   const row = (name: string) =>
     page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true })
-  // Memory is the one page the new design does not have yet.
-  await row("Memory").click()
-  const dialog = page.getByRole("dialog")
-  await expect(dialog.getByLabel("Memory sections")).toBeVisible()
-  await expect(page).toHaveURL(/\/place\/settings\/github$/)
-  await page.keyboard.press("Escape")
-  await expect(dialog).toHaveCount(0)
-  await expect(root(page)).toBeVisible()
+  // Its row also says how many memories wait for a review.
+  await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: /^Memory/ }).click()
+  await expect(page).toHaveURL(/\/place\/settings\/memory$/)
+  await expect(root(page).getByRole("heading", { level: 1 })).toHaveText("Memory")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
   await expect(row("Playbooks")).toHaveCount(0)
   await page.evaluate(() => {
     history.pushState(null, "", "/place/settings/playbooks")

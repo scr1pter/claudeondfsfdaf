@@ -243,7 +243,7 @@ export function GithubAgentsSetup(props: {
               <a href={state.opened} target="_blank" rel="noopener noreferrer">
                 Open on GitHub
               </a>
-              . Check and merge workflow changes before checking again.
+              {state.merge ? ". Check and merge workflow changes before checking again." : "."}
             </p>
           </Show>
           <Show when={state.error}>

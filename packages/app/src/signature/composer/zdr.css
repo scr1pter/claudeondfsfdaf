@@ -64,3 +64,18 @@ html[data-shell="signature"] [data-component="vxs-tooltip"] [data-slot="zdr"] {
   display: block;
   color: var(--vxs-text-2);
 }
+
+/* What the chip's menu says above its rows. */
+html[data-shell="signature"] [data-vxs-chips="retention"] [data-slot="about"] {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px 8px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-chips="retention"] [data-slot="about"] strong {
+  font-weight: 500;
+  color: var(--vxs-text);
+}

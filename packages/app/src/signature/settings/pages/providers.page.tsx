@@ -23,7 +23,8 @@ import { brandProviderName } from "@/utils/provider-brand"
 import { onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
-import { defineSettingsPage } from "../../registry/settings-pages"
+import { defineSettingsPage, type SettingsSearchEntry } from "../../registry/settings-pages"
+import { settingsShown } from "../facts"
 import { SettingsCard, SettingsCardRow, SettingsPage, SettingsSection } from "../parts"
 import { settingsEntry } from "../search-index"
 import { Organization } from "./organization"
@@ -319,9 +320,15 @@ function Custom() {
 export default defineSettingsPage({
   ...settingsEntry("providers"),
   component: ProvidersPage,
-  search: [
-    { section: "vxs.settings.providers.connected", keywords: ["api", "key", "disconnect"] },
-    { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key"] },
-    { section: "vxs.settings.providers.custom", keywords: ["base", "url", "openai", "compatible", "gateway"] },
-  ],
+  get search(): SettingsSearchEntry[] {
+    return [
+      { section: "vxs.settings.providers.connected", keywords: ["api", "key", "disconnect"] },
+      { section: "vxs.settings.providers.popular", keywords: ["connect", "api", "key"] },
+      { section: "vxs.settings.providers.custom", keywords: ["base", "url", "openai", "compatible", "gateway"] },
+      // Stands here only where there is no Account page.
+      ...(settingsShown("account")
+        ? []
+        : [{ section: "vxs.settings.account.organization" as const, keywords: ["organization"] }]),
+    ]
+  },
 })

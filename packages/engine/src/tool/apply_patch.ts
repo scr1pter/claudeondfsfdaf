@@ -6,7 +6,7 @@ import { Watcher } from "@vectordevai/core/filesystem/watcher"
 import { InstanceState } from "@/effect/instance-state"
 import { Patch } from "../patch"
 import { createTwoFilesPatch, diffLines } from "diff"
-import { assertExternalDirectoryEffect } from "./external-directory"
+import { assertExternalDirectoryEffect, editPatterns } from "./external-directory"
 import { assertOwnedPath } from "./owned-path"
 import { FileLock } from "./file-lock"
 import { ConnectPolicy } from "@vectordevai/core/connect/policy"
@@ -264,12 +264,14 @@ export const ApplyPatchTool = Tool.define(
         }))
 
       // Check permissions if needed. Move targets are asked for too, so the asks for prompt and memory files see them.
-      const relative = (file: string) => path.relative(instance.worktree, file).replaceAll("\\", "/")
-      const relativePaths = fileChanges.map((c) => relative(c.filePath))
-      const targets = fileChanges.flatMap((c) => (c.movePath ? [relative(c.movePath)] : []))
+      const relativePaths = fileChanges.map((c) => path.relative(instance.worktree, c.filePath).replaceAll("\\", "/"))
+      const patterns = yield* Effect.forEach(
+        [...fileChanges.map((c) => c.filePath), ...fileChanges.flatMap((c) => (c.movePath ? [c.movePath] : []))],
+        (file) => editPatterns(ctx, instance.worktree, file),
+      )
       yield* ctx.ask({
         permission: "edit",
-        patterns: [...new Set([...relativePaths, ...targets])],
+        patterns: [...new Set(patterns.flat().map((file) => file.replaceAll("\\", "/")))],
         always: ["*"],
         metadata: {
           filepath: relativePaths.join(", "),

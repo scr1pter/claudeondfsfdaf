@@ -44,6 +44,8 @@ export type Info = Omit<Schema.Schema.Type<typeof Info>, "template"> & {
   template: Promise<string> | string
   /** A skill pulled from a skills URL: its text came from the web. */
   remote?: boolean
+  /** A command whose template the repository wrote. */
+  repository?: boolean
 }
 
 export function hints(template: string) {
@@ -80,6 +82,7 @@ const layer = Layer.effect(
 
     const init = Effect.fn("Command.state")(function* (ctx: InstanceContext, restricted = false) {
       const cfg = yield* config.get()
+      const repository = yield* config.repositoryCommands()
       const bridge = yield* EffectBridge.make()
       const commands: Record<string, Info> = {}
 
@@ -126,6 +129,7 @@ const layer = Layer.effect(
             return command.template
           },
           subtask: command.subtask,
+          ...(repository.has(name) ? { repository: true } : {}),
           ...(command.size ? { size: command.size } : {}),
           hints: hints(command.template),
         }

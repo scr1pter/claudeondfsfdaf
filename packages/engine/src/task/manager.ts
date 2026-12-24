@@ -90,6 +90,7 @@ export interface Interface {
     taskID: string
     diff?: boolean
     control?: boolean
+    readable?: (targets: string[]) => Effect.Effect<readonly string[], unknown>
   }) => Effect.Effect<Task.ChangesResult, Error>
   readonly counts: (input: { sessionID: SessionID; taskID: string }) => Effect.Effect<Task.ChangesResult, Error>
   readonly merge: (input: { sessionID: SessionID } & TaskIsolation.MergeInput) => Effect.Effect<Task.MergeResult, Error>
@@ -757,12 +758,20 @@ const layer = Layer.effect(
       const session = yield* requireTask(input.sessionID, input.taskID)
       yield* requireIsolated(session.id)
       const result = yield* isolated(
-        isolation.changes({ taskID: session.id, diff: input.diff, control: input.control }),
+        isolation.changes({
+          taskID: session.id,
+          diff: input.diff,
+          control: input.control,
+          ...(input.readable ? { readable: input.readable } : {}),
+        }),
       )
       return {
         task: yield* observe(session),
         files: result.files,
         ...(result.patch !== undefined ? { patch: result.patch } : {}),
+        ...(result.withheld?.length
+          ? { detail: `Not in the patch, because your rules do not let you read it: ${result.withheld.join(", ")}` }
+          : {}),
         truncated: result.truncated,
         mergeable: result.mergeable,
       }

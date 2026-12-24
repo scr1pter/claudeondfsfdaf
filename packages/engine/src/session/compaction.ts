@@ -28,6 +28,7 @@ import { Plan } from "@vectordevai/core/session/plan"
 import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionCompactionEvent } from "@vectordevai/schema/session-compaction-event"
 import { SessionCodiumAuto } from "./codium-auto"
+import { SessionMemory } from "./memory"
 
 export const Event = SessionCompactionEvent
 
@@ -579,7 +580,8 @@ const layer = Layer.effect(
       const nextPrompt = compacting.prompt
         ? [compacting.prompt, ...(input.context ?? [])].join("\n\n")
         : buildPrompt({ previousSummary, context: [...compacting.context, ...(input.context ?? [])] })
-      const msgs = structuredClone(selected.head)
+      // A summary is saved and sent from then on, so it is written without recalled memory, which may be forgotten later.
+      const msgs = structuredClone(selected.head.map(SessionMemory.withoutRecall))
       yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
       const modelMessages = yield* MessageV2.toModelMessagesEffect(msgs, model, {
         stripMedia: true,
@@ -682,7 +684,9 @@ const layer = Layer.effect(
             const replayPart =
               part.type === "file" && MessageV2.isMedia(part.mime)
                 ? { type: "text" as const, text: `[Attached ${part.mime}: ${part.filename ?? "file"}]` }
-                : part
+                : part.type === "text" && SessionMemory.recall(part)
+                  ? { ...part, text: "" }
+                  : part
             yield* session.updatePart({
               ...replayPart,
               // Names the message this one repeats, so Share lists the question once. No model is sent a user text's

@@ -57,7 +57,7 @@ beforeAll(async () => {
   Bun.plugin({
     name: "hosted bar Solid DOM fixture",
     setup(build) {
-      build.onLoad({ filter: /packages\/(app|ui)\/src\/.*\.tsx$/ }, async (args) => ({
+      build.onLoad({ filter: /packages[\\/](app|ui)[\\/]src[\\/].*\.tsx$/ }, async (args) => ({
         contents:
           babel.transformSync(await Bun.file(args.path).text(), {
             filename: args.path,
