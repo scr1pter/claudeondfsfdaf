@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { expect, harness, newSession, openProject, openSettings, test } from "../helpers"
+import { expect, harness, newSession, openProject, openSettings, settingsPanel, test } from "../helpers"
 import { engineJSON, toast } from "./support"
 
 // Feature 78: Settings > Providers & keys and Default models. Providers & keys lists the connected providers with where
@@ -24,11 +24,11 @@ function connectedRow(panel: Locator, name: string) {
 }
 
 async function providersPanel(page: Page) {
-  return (await openSettings(page, "Providers & keys")).getByRole("tabpanel", { name: "Providers & keys" })
+  return settingsPanel(await openSettings(page, "Providers & keys"), "Providers & keys")
 }
 
 async function modelsPanel(page: Page) {
-  return (await openSettings(page, "Default models")).getByRole("tabpanel", { name: "Default models" })
+  return settingsPanel(await openSettings(page, "Default models"), "Default models")
 }
 
 function modelGroup(panel: Locator, name: string) {
@@ -122,7 +122,9 @@ test("Default models: search narrows the list, and a model switched off stays of
   await expect(row).not.toBeChecked()
   const stored = await page.evaluate(() => localStorage.getItem("vector.global.dat:model"))
   expect(JSON.parse(stored ?? "{}").user).toEqual(
-    expect.arrayContaining([expect.objectContaining({ providerID: "scripted", modelID: "test-model", visibility: "hide" })]),
+    expect.arrayContaining([
+      expect.objectContaining({ providerID: "scripted", modelID: "test-model", visibility: "hide" }),
+    ]),
   )
   await page.reload()
   const reloaded = await modelsPanel(page)

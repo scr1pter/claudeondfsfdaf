@@ -347,6 +347,7 @@ export const SessionApi = HttpApi.make("session")
           query: Schema.Struct({
             ...WorkspaceRoutingQuery.fields,
             includeScreenshots: Schema.Literals(["true", "false"]).pipe(Schema.optional),
+            untilMessageID: Schema.String.pipe(Schema.optional),
           }),
           success: PublicSession.Archive,
           error: [ApiNotFoundError, PublicSession.Error],

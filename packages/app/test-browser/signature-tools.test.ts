@@ -48,6 +48,14 @@ describe("signature states", () => {
     expect(state.props).toEqual({ view: "b", side: "shut" })
   })
 
+  test("a state that stands alone takes the base and nothing of the other tweaks", () => {
+    const states = { ...def, tweaks: { ...def.tweaks, side: { shut: { alone: true, storage: { three: "3" } } } } }
+    const state = stateFor(states, { view: "b", side: "shut" })
+    expect(state.storage).toEqual({ ...def.base.storage, three: "3" })
+    expect(state.actions).toEqual(def.base.actions ?? [])
+    expect(state.id).toBe("Demo:side=shut,view=b")
+  })
+
   test("a value equal to the default is the default state", () => {
     expect(stateFor(def, { view: "a" }).id).toBe("Demo:default")
     expect(() => stateFor(def, { nope: "x" })).toThrow()

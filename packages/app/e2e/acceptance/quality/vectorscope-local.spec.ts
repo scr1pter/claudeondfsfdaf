@@ -5,14 +5,16 @@ import {
   expect,
   harness,
   lastUserText,
+  type ModelServer,
   newSession,
   openProject,
   openSettings,
   restartEngine,
   sendPrompt,
+  setSwitch,
+  settingsRow,
   test,
   waitForReply,
-  type ModelServer,
 } from "../helpers"
 import {
   CHANGED,
@@ -23,8 +25,6 @@ import {
   reviewerReply,
   reviewProject,
   rootSession,
-  setSwitch,
-  settingsRow,
   trustWhenAsked,
 } from "./support"
 
@@ -312,7 +312,9 @@ test("review memory: allow review use, add an entry, then erase it", async ({ pa
 
   // The engine holds the entry for this repository.
   const inspect = async () => {
-    const response = await fetch(`${harness().engine}/experimental/review-memory?directory=${encodeURIComponent(project)}`)
+    const response = await fetch(
+      `${harness().engine}/experimental/review-memory?directory=${encodeURIComponent(project)}`,
+    )
     expect(response.ok, `GET review memory: ${response.status}`).toBe(true)
     return JSON.stringify(await response.json())
   }

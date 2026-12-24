@@ -828,6 +828,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         publicSharing.review({
           sessionID: ctx.params.sessionID,
           includeScreenshots: ctx.query.includeScreenshots === "true",
+          untilMessageID: ctx.query.untilMessageID,
         }),
       )
       .handle("shareFlush", shareFlush)

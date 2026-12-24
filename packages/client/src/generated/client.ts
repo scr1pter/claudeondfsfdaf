@@ -353,6 +353,7 @@ export function make(options: ClientOptions) {
               previewHash: input["previewHash"],
               remember: input["remember"],
               includeScreenshots: input["includeScreenshots"],
+              untilMessageID: input["untilMessageID"],
             },
             successStatus: 200,
             declaredStatuses: [400, 401, 403],
@@ -370,7 +371,7 @@ export function make(options: ClientOptions) {
                 throw new Error(`Refusing cross-origin endpoint path: ${path}`)
               return path
             })(),
-            query: { includeScreenshots: input["includeScreenshots"] },
+            query: { includeScreenshots: input["includeScreenshots"], untilMessageID: input["untilMessageID"] },
             successStatus: 200,
             declaredStatuses: [400, 401, 403],
             empty: false,

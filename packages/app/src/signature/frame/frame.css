@@ -7,6 +7,12 @@ html[data-shell="signature"] [data-vxs-shell] {
   color: var(--vxs-text);
 }
 
+/* The shell's own layers (the sidebar at 50, today's sheets up to 165) count only among themselves. What opens in the
+   body, such as a menu at 40, then lies above whatever it was opened from. */
+html[data-shell="signature"] [data-vxs-shell] {
+  isolation: isolate;
+}
+
 /* index.html insets #root by 1 px; the board's window has no inset. */
 html[data-shell="signature"] #root {
   padding: 0;

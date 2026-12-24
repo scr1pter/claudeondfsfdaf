@@ -146,8 +146,12 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
     // The switches' and Vectorscope's saves, which today's pages and the new Agents and Vectorscope pages share.
     "packages/app/src/components/settings-v2/use-agent-switches.ts",
     "packages/app/src/components/settings-v2/use-vectorscope.ts",
-    // Connected tools' review settings, which only an engine with the connected workspace is sent.
-    "packages/app/src/signature/settings/pages/connected-tools-today.tsx",
+    // Connected tools' review settings, which only an engine with the connected workspace is sent. Published versions up
+    // to 1.99.112 refuse the whole settings file when it has a top-level key they do not know (packages/engine
+    // src/config/parse.ts, "Unrecognized key"), and `connect` is such a key. So it may be saved only while the engine
+    // reports `connections`, which needs the experimental flag that stays off in this release. Checked in
+    // packages/app/e2e/signature/connections.spec.ts, "review settings are never saved once ...".
+    "packages/app/src/signature/screens/connections/tool-sources.tsx",
     // Saves what the subagent limits and workflow cards build, on today's page and on the new Playbooks page.
     "packages/app/src/components/settings-v2/use-running-work.ts",
   ])

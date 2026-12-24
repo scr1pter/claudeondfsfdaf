@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
+import { openLauncher } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 // Host locally: the launcher for coding agents installed on this computer. The desktop bridge is a fake that reports
@@ -206,9 +207,7 @@ async function setup(page: Page, options: SetupOptions = {}) {
     { directory, detectDelay: options.detectDelay ?? 0 },
   )
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
-  await page.getByRole("button", { name: "New workspace", exact: true }).click()
-  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  await expect(launcher).toBeVisible()
+  const launcher = await openLauncher(page)
   return { launcher, events, ptys }
 }
 
@@ -566,8 +565,7 @@ test("agents stay off while zero data retention cannot be read, and come back on
   engine.reply = zdrStatus(false)
   await page.keyboard.press("Escape")
   await expect(fixture.launcher).toHaveCount(0)
-  await page.getByRole("button", { name: "New workspace", exact: true }).click()
-  await expect(fixture.launcher).toBeVisible()
+  await openLauncher(page)
   await expect(off).toHaveCount(0)
   const host = await openHost(page)
   await expect(host.locator('[data-slot="host-notice"]')).toHaveCount(0)

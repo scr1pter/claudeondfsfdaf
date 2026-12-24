@@ -17,7 +17,7 @@ import { seedSignature } from "./flag"
 
 type Sent = { path: string; body: unknown }
 
-async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }, chat?: number, zdr?: ZdrStatus) {
+async function open(page: Page, options: ResearchOptions, size = { width: 1520, height: 900 }, chat?: number, zdr?: ZdrStatus, on = true) {
   const setup = withReadme(scenario(options))
   const sent: Sent[] = []
   await page.setViewportSize(size)
@@ -49,6 +49,7 @@ async function open(page: Page, options: ResearchOptions, size = { width: 1520, 
     })
   })
   await seedSignature(page, {
+    on,
     storage: {
       ...setup.storage,
       ...(chat && { "vector.global.dat:layout": JSON.stringify({ session: { width: chat } }) }),
@@ -63,6 +64,7 @@ const setupDirectory = scenario({}).directory
 const plan = (page: Page) => page.getByRole("region", { name: "Research plan" })
 const sources = (page: Page) => page.locator('[data-vxs-research="sources"]')
 const card = (page: Page) => page.locator('[data-vxs-research="report-card"]')
+const artifacts = (page: Page) => page.locator('[data-vxs-screen="artifacts"]')
 const box = (page: Page) => page.locator('[data-component="prompt-input"]')
 /** What waits in the open session's queue, oldest first. */
 const queued = (page: Page) =>
@@ -503,12 +505,25 @@ test.describe("the run", () => {
 })
 
 test.describe("the report", () => {
-  test("Open shows the report beside the chat, and a citation opens its source", async ({ page }) => {
+  test("Open shows the report in Artifacts with no Back and no pager, and a citation opens its source", async ({ page }) => {
     await open(page, { phase: "report" })
     await expect(card(page)).toContainText("What people ask about Codium")
     await expect(card(page)).toContainText("12 sources")
     await card(page).getByRole("button", { name: "Open the report" }).click()
-    const article = page.getByRole("article", { name: "What people ask about Codium" })
+    const article = artifacts(page).getByRole("article", { name: "What people ask about Codium" })
+    const head = artifacts(page).locator('[data-part="preview-head"]')
+    await expect(head).toContainText("Report · Draft the Codium FAQ · ")
+    await expect(head.getByRole("button")).toHaveCount(3)
+    for (const name of ["Copy share link", "Download", "More actions"])
+      await expect(head.getByRole("button", { name })).toBeVisible()
+    await head.getByRole("button", { name: "Download" }).click()
+    await expect(page.getByRole("menu", { name: "Download the report" }).getByRole("menuitem")).toHaveText([
+      "Export Markdown",
+      "Export JSON",
+      "Export Word",
+      "Export PDF",
+    ])
+    await page.keyboard.press("Escape")
     await expect(article.getByRole("heading", { name: /Which limits confuse people most/ })).toContainText("High")
     await expect(article.getByText("Confidence:").filter({ visible: true })).toHaveCount(0)
     await expect(article.locator("ol > li")).toHaveCount(12)
@@ -545,9 +560,102 @@ test.describe("the report", () => {
     )
   })
 
-  test("Back to sources and saved text hand the keyboard on", async ({ page }) => {
+  test("the report is counted on the tab and in the Panels menu, and Forget in the chat takes the count away", async ({
+    page,
+  }) => {
     await open(page, { phase: "report" })
     await card(page).getByRole("button", { name: "Open the report" }).click()
+    const tab = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: /^Artifacts/ })
+    // This engine has no list of the repository's artifacts, so the words claim no more than the session.
+    await expect(tab.getByRole("img", { name: "1 artifact in this session" })).toHaveText("1")
+    await page.route(new RegExp(`/memory/research/${RUN_ID}(?:\\?|$)`), (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            status: 400,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify({ name: "BadRequest", data: { code: "not-found", message: "No such run" } }),
+          })
+        : route.fallback(),
+    )
+    await card(page).getByRole("button", { name: "Forget" }).click()
+    await card(page).getByRole("button", { name: "Forget" }).click()
+    await expect(artifacts(page).getByText("Nothing to look at yet")).toBeVisible()
+    await expect(tab).toBeVisible()
+    await expect(tab.getByRole("img")).toHaveCount(0)
+    await page.locator('[data-vxs-tool="panels"]').click()
+    const row = page.getByRole("menuitemradio", { name: /^Artifacts/ })
+    await expect(row).toBeVisible()
+    await expect(row.locator('[data-vxs-part="pane-badge"]')).toHaveCount(0)
+  })
+
+  test("what a report says cannot load anything, run anything, take the app's window away or reach back into it", async ({ page }) => {
+    const reached: string[] = []
+    page.on("request", (request) => request.url().includes("evil.test") && reached.push(request.url()))
+    await open(page, { phase: "report" })
+    await page.route(new RegExp(`/memory/research/${RUN_ID}(?:\\?|$)`), (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({
+          run: { id: RUN_ID, session_id: "ses_faq", question: QUESTION, status: "done", kept: true, updated_at: 1, created_at: 1 },
+          sources: [],
+          notes: [],
+          queries: [],
+          bytes: 1,
+          guest: false,
+          report: [
+            "# Hostile",
+            "[Away](/elsewhere) [Script](javascript:window.hacked=1) ![picture](https://evil.test/a.png)",
+            '<img src="https://evil.test/b.png" onerror="window.hacked = 1"><script>window.hacked = 1</script><iframe src="https://evil.test/c"></iframe>',
+          ].join("\n\n"),
+        }),
+      }),
+    )
+    await card(page).getByRole("button", { name: "Open the report" }).click()
+    const article = artifacts(page).getByRole("article", { name: "Hostile" })
+    await expect(article.getByText("Away")).toBeVisible()
+    const address = page.url()
+    // Middle click has no way of its own: an address inside the app goes nowhere.
+    await article.getByText("Away").click({ button: "middle" })
+    await page.waitForTimeout(500)
+    expect(page.context().pages()).toHaveLength(1)
+    // A link leaves by the app's one way out, a window of its own that cannot reach back.
+    await page.context().route("**/elsewhere", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: `<title>Away</title><link rel="icon" href="data:,">` }),
+    )
+    const popup = page.waitForEvent("popup")
+    await article.getByText("Away").click()
+    const away = await popup
+    await expect(away).toHaveTitle("Away")
+    expect(await away.evaluate(() => window.opener)).toBeNull()
+    await expect(article.getByText("Script", { exact: true })).not.toHaveAttribute("href")
+    await expect(article).toBeVisible()
+    expect(page.url()).toBe(address)
+    await expect(article.locator("img, script, iframe")).toHaveCount(0)
+    expect(await page.evaluate(() => Reflect.get(window, "hacked"))).toBeUndefined()
+    expect(reached).toEqual([])
+  })
+
+  test("with the switch off the report stays whole in the chat, and a citation opens Sources", async ({ page }) => {
+    await open(page, { phase: "report" }, undefined, undefined, undefined, false)
+    const report = page.locator('[data-component="research-report"]')
+    await expect(report.getByRole("button", { name: "Export Markdown" })).toBeVisible()
+    await expect(card(page)).toHaveCount(0)
+    await report.locator('[data-component="research-citation"]').first().click()
+    await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+    await expect(page.locator("#review-panel").getByText("Codium plans").first()).toBeVisible()
+    await expect(artifacts(page)).toHaveCount(0)
+  })
+
+  test("Back to sources and saved text hand the keyboard on", async ({ page }) => {
+    await open(page, { phase: "report" })
+    // The card opens Artifacts now; Sources still shows a report when it is asked for one.
+    await page.evaluate(
+      (detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })),
+      { sessionID: "ses_faq", runID: RUN_ID, view: "report" },
+    )
     await sources(page).getByRole("button", { name: "Back to sources" }).click()
     await expect(sources(page).locator('[data-slot="list"]')).toBeFocused()
     await sources(page).getByRole("button", { name: /^Codium plans/ }).click()
@@ -587,6 +695,7 @@ test.describe("the report", () => {
     await open(page, { phase: "report" }, { width: 700, height: 900 })
     await card(page).getByRole("button", { name: "Open the report" }).click()
     await expect(card(page).getByRole("article")).toBeVisible()
+    await expect(artifacts(page)).toHaveCount(0)
     // No pane fits here, so a citation goes to its line in the report's own list.
     await card(page).getByRole("button", { name: "Citation 11: Plan limits, explained" }).click()
     await expect(card(page).locator('li[data-source="S11"]')).toBeFocused()

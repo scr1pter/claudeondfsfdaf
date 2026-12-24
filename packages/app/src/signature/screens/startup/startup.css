@@ -1,0 +1,289 @@
+/*
+ * The startup screens (U30B): launch, unreachable server and the error page. Onboarding board,
+ * step=launch, unreachable, crash (step=error is in features/launch/launch-screen.css). They cover the window, or fill a session's panel when a session failed.
+ */
+html[data-shell="signature"] [data-vxs-startup] {
+  position: relative;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  font: var(--vxs-type-row);
+  letter-spacing: normal;
+  text-align: left;
+}
+
+/* Old CSS draws small text a pixel too high (see header.css). */
+html[data-shell="signature"] [data-vxs-startup],
+html[data-shell="signature"] [data-vxs-startup] * {
+  text-rendering: auto;
+}
+
+/* The window has no title bar: its top row moves it. */
+html[data-shell="signature"] #root > [data-vxs-startup]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44px;
+  app-region: drag;
+}
+
+/* margin auto, not justify-content: a low window can then scroll to the top. */
+html[data-shell="signature"] [data-vxs-startup] [data-part="column"] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin: auto;
+}
+
+html[data-shell="signature"] [data-vxs-startup] button {
+  app-region: no-drag;
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="tile"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--vxs-gradient-brand);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 4px 14px rgba(124, 77, 255, 0.22);
+  color: #0f0d19;
+}
+
+html[data-shell="signature"] [data-vxs-startup] :is(h1, h2, p) {
+  max-width: calc(100% - 64px);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="message"] {
+  margin-top: 16px;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="message"] strong {
+  font-weight: 600;
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="note"] {
+  margin-top: 4px;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-startup="launch"] [data-part="note"] {
+  margin-top: 12px;
+}
+
+/* The page's own launch screen is still up and says it itself. */
+html[data-shell="signature"]:is(
+    [data-vector-launch="veiled"],
+    [data-vector-launch="slow"],
+    [data-vector-launch="failed"]
+  )
+  [data-vxs-startup="launch"]
+  [data-part="note"] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: calc(100% - 64px);
+  margin-top: 16px;
+}
+
+/* ---- Unreachable: the other servers ---- */
+html[data-shell="signature"] [data-vxs-startup] [data-part="servers"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  max-width: calc(100% - 64px);
+  margin-top: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="servers"] h2 {
+  max-width: none;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-startup] [data-part="servers"] [role="group"] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-component="vxs-startup-server"] {
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-component="vxs-startup-server"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-component="vxs-startup-server"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+/* ---- The error page ---- */
+html[data-shell="signature"] [data-vxs-startup="crash"] h1 {
+  margin-top: 24px;
+  color: var(--vxs-text);
+  font: 600 17px/22px var(--vxs-font-ui);
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="description"] {
+  margin-top: 6px;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="details"] {
+  position: relative;
+  width: 600px;
+  max-width: calc(100% - 64px);
+  margin-top: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 160px;
+  margin: 0;
+  padding: 10px 84px 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 10px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text-2);
+  font: 400 11px/16px var(--vxs-font-mono);
+  white-space: pre;
+  resize: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] textarea:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="details"] [data-component="vxs-button"] {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  border-radius: 7px;
+  background: var(--vxs-main);
+}
+
+/* The hover tint over the solid fill, so the text behind stays covered. */
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="details"] [data-component="vxs-button"]:hover {
+  background: linear-gradient(var(--vxs-row-hover), var(--vxs-row-hover)) var(--vxs-main);
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="actions"] {
+  margin-top: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="actions"] [data-kind="secondary"] {
+  padding: 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-component="vxs-button"][aria-disabled="true"] {
+  background: transparent;
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="answer"] {
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="answer"]:not(:empty) {
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="problem"] {
+  max-width: min(600px, calc(100% - 64px));
+  margin-top: 12px;
+  color: var(--vxs-diff-del);
+  font: 400 12px/16px var(--vxs-font-ui);
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="issue"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: calc(100% - 64px);
+  margin-top: 24px;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-component="vxs-startup-issue"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 0 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vxs-accent-text);
+  font: 400 12px/16px var(--vxs-font-ui);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-component="vxs-startup-issue"]:hover {
+  color: #d2c4fb;
+}
+
+html[data-shell="signature"] [data-vxs-startup="crash"] [data-part="version"] {
+  margin-top: 8px;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+}

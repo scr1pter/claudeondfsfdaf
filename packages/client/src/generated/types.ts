@@ -322,6 +322,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["consent"]
   readonly expiresAt: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -329,6 +330,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["expiresAt"]
   readonly previewHash?: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -336,6 +338,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["previewHash"]
   readonly remember?: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -343,6 +346,7 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["remember"]
   readonly includeScreenshots?: {
     readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
@@ -350,7 +354,16 @@ export type SessionsShareInput = {
     readonly previewHash?: string
     readonly remember?: boolean
     readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
   }["includeScreenshots"]
+  readonly untilMessageID?: {
+    readonly consent: { readonly version: 1; readonly public: true; readonly updates: boolean }
+    readonly expiresAt: number
+    readonly previewHash?: string
+    readonly remember?: boolean
+    readonly includeScreenshots?: boolean
+    readonly untilMessageID?: string
+  }["untilMessageID"]
 }
 
 export type SessionsShareOutput = {
@@ -366,7 +379,14 @@ export type SessionsShareOutput = {
 
 export type SessionsSharePreviewInput = {
   readonly sessionID: { readonly sessionID: string }["sessionID"]
-  readonly includeScreenshots?: { readonly includeScreenshots?: "true" | "false" | undefined }["includeScreenshots"]
+  readonly includeScreenshots?: {
+    readonly includeScreenshots?: "true" | "false" | undefined
+    readonly untilMessageID?: string | undefined
+  }["includeScreenshots"]
+  readonly untilMessageID?: {
+    readonly includeScreenshots?: "true" | "false" | undefined
+    readonly untilMessageID?: string | undefined
+  }["untilMessageID"]
 }
 
 export type SessionsSharePreviewOutput = {

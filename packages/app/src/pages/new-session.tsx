@@ -1,11 +1,14 @@
-import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { NewSessionDesignView } from "@/components/session"
 import { useSignature } from "@/signature/flag"
 import { SignatureNewSessionPage } from "@/signature/session/new-session-page"
 import { PromptInput } from "@/components/prompt-input"
+import { getCursorPosition, setCursorPosition } from "@/components/prompt-input/editor-dom"
+import { promptLength } from "@/components/prompt-input/history"
 import {
   PromptProjectAddButton,
   PromptProjectSelector,
@@ -31,6 +34,11 @@ import { DialogDeleteWorkspace, DialogResetWorkspace, useWorkspaceActions } from
 import { composerTakes, handoffPrompt, onComposerPrompt, type ComposerPrompt } from "@/utils/composer-handoff"
 
 const showWorkspaceBar = import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
+
+// The draft this page was last built for, and its server and folder.
+const shown = { draft: undefined as string | undefined, place: "" }
+// Where the caret stood when the message box was left: picking a repository builds the page, and its box, again.
+const caret = { draft: undefined as string | undefined, at: 0 }
 
 /**
  * The `/new-session` draft page. Unlike `session.tsx`, this only renders the prompt
@@ -62,12 +70,26 @@ export default function NewSessionPage() {
 
   useComposerCommands()
 
+  const place = `${tabs.store.find((tab) => tab.type === "draft" && tab.draftID === searchParams.draftId)?.server}\0${sdk().directory}`
+  const again = !!searchParams.draftId && shown.draft === searchParams.draftId && shown.place !== place
+  onMount(() => Object.assign(shown, { draft: searchParams.draftId, place }))
+
   let inputRef: HTMLDivElement | undefined
+  makeEventListener(document, "focusout", (event) => {
+    if (inputRef && event.target === inputRef)
+      Object.assign(caret, { draft: searchParams.draftId, at: getCursorPosition(inputRef) })
+  })
 
   const inputController = createPromptInputController({
     sessionKey: route.sessionKey,
     sessionID: () => route.params.id,
     queryOptions: serverSync().queryOptions,
+    // Only for a draft that was on screen and is built again for another repository: the page before it would stay, and
+    // take keys, until the new one's agents are read. A first page waits as ever; without the wait it can stay empty.
+    now: () => signature() && again,
+    onAgents: (agents) => {
+      if (signature()) serverSync().child(sdk().directory)[1]("agent", agents)
+    },
   })
   const projectControls = createPromptProjectControls()
   const projectController = createPromptProjectController({
@@ -147,6 +169,21 @@ export default function NewSessionPage() {
 
   createEffect(() => {
     if (!prompt.ready()) return
+    // Another repository builds the page again: the keyboard goes on in the message box, where it was in the words.
+    if (signature())
+      queueMicrotask(() => {
+        if (!inputRef?.isConnected || document.activeElement !== document.body) return
+        const words = prompt.current()
+        const at = caret.draft === searchParams.draftId ? caret.at : undefined
+        const place = () => {
+          if (inputRef?.isConnected && document.activeElement === inputRef && prompt.current() === words)
+            setCursorPosition(inputRef, at ?? prompt.cursor() ?? promptLength(words))
+        }
+        inputRef.focus()
+        place()
+        // The composer sets the caret itself a frame after it is focused, to where the last key left it.
+        requestAnimationFrame(place)
+      })
     requestAnimationFrame(() => inputRef?.focus())
   })
   const ready = Promise.resolve()
@@ -162,7 +199,11 @@ export default function NewSessionPage() {
   const worktreeMade: NewSessionWorktreeMade = (directory, from) => {
     if (!from.draft) return chooseWorktree(directory)
     const place = { server: from.draft.server, directory: from.directory }
-    if (sameRepository(draftTab(from.draft.id), place)) chooseWorktree(directory, from.draft.id)
+    const tab = draftTab(from.draft.id)
+    // A choice made while the send was under way is newer than what came of it.
+    if (!sameRepository(tab, place) || (store.worktree[from.draft.id] ?? tab?.worktree) !== "create") return
+    setStore("worktree", from.draft.id, directory)
+    tabs.updateDraft(from.draft.id, { worktree: directory }, place)
   }
 
   // Today's composer block. The Signature screen (seam 8) shares all of the state above and builds its own chips.

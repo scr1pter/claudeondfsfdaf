@@ -68,6 +68,7 @@ type Endpoint3_1Input = {
   readonly previewHash?: Endpoint3_1Request["payload"]["previewHash"]
   readonly remember?: Endpoint3_1Request["payload"]["remember"]
   readonly includeScreenshots?: Endpoint3_1Request["payload"]["includeScreenshots"]
+  readonly untilMessageID?: Endpoint3_1Request["payload"]["untilMessageID"]
 }
 const Endpoint3_1 = (raw: RawClient["server.session"]) => (input: Endpoint3_1Input) =>
   raw["session.share"]({
@@ -78,6 +79,7 @@ const Endpoint3_1 = (raw: RawClient["server.session"]) => (input: Endpoint3_1Inp
       previewHash: input["previewHash"],
       remember: input["remember"],
       includeScreenshots: input["includeScreenshots"],
+      untilMessageID: input["untilMessageID"],
     },
   }).pipe(
     Effect.mapError(mapClientError),
@@ -88,11 +90,12 @@ type Endpoint3_2Request = Parameters<RawClient["server.session"]["session.shareP
 type Endpoint3_2Input = {
   readonly sessionID: Endpoint3_2Request["params"]["sessionID"]
   readonly includeScreenshots?: Endpoint3_2Request["query"]["includeScreenshots"]
+  readonly untilMessageID?: Endpoint3_2Request["query"]["untilMessageID"]
 }
 const Endpoint3_2 = (raw: RawClient["server.session"]) => (input: Endpoint3_2Input) =>
   raw["session.sharePreview"]({
     params: { sessionID: input["sessionID"] },
-    query: { includeScreenshots: input["includeScreenshots"] },
+    query: { includeScreenshots: input["includeScreenshots"], untilMessageID: input["untilMessageID"] },
   }).pipe(
     Effect.mapError(mapClientError),
     Effect.map((value) => value.data),

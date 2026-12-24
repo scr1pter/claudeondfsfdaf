@@ -2,7 +2,7 @@
 // keyboard, against a fake desktop bridge that records its calls: nothing here starts an agent, merges or pushes.
 // Run: bunx playwright test e2e/signature/workflow-runs.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario, NOW } from "../tools/signature-scenarios/base"
+import { installScenario, NOW, projects } from "../tools/signature-scenarios/base"
 import scenario, {
   READY_AGENT,
   SIGNED_OUT_AGENT,
@@ -144,6 +144,8 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
 
   await run(drawer, "Settings search fix").click()
   await drawer.getByRole("button", { name: "Discard" }).click()
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm discard" }).click()
   await expect(run(drawer, "Settings search fix")).toHaveCount(0)
   await expect(run(drawer, "Menu keyboard pass")).toHaveAttribute("aria-current", "true")
@@ -152,10 +154,53 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
   await run(drawer, "Windows packaging limit").click()
   await drawer.getByRole("button", { name: "Merge result" }).click()
   expect(await calls(page, "run.merge")).toEqual([])
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm merge" }).click()
   await expect(drawer.getByRole("status")).toContainText("Merged · 4 of 4 tasks done")
   expect(await calls(page, "run.merge")).toEqual(["run_windows"])
   await expect(drawer.getByRole("button", { name: "Discard" })).toHaveCount(0)
+})
+
+test("a double click or a held Enter key only asks, for Discard and for Merge result", async ({ page }) => {
+  const drawer = await openRuns(page)
+  await run(drawer, "Windows packaging limit").click()
+  await drawer.getByRole("button", { name: "Discard", exact: true }).dblclick()
+  await expect(drawer.getByRole("button", { name: "Confirm discard" })).toBeVisible()
+  await drawer.getByRole("button", { name: "Merge result" }).dblclick()
+  await expect(drawer.getByRole("button", { name: "Confirm merge" })).toBeVisible()
+  await run(drawer, "Settings search fix").click()
+  await drawer.getByRole("button", { name: "Discard", exact: true }).focus()
+  // Playwright marks a second keydown without a keyup as a repeat, as a held key sends it.
+  await page.keyboard.down("Enter")
+  await page.waitForTimeout(600)
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(drawer.getByRole("button", { name: "Confirm discard" })).toBeVisible()
+  expect([...(await calls(page, "run.discard")), ...(await calls(page, "run.merge"))]).toEqual([])
+  await page.keyboard.press("Enter")
+  await expect.poll(() => calls(page, "run.discard")).toEqual(["run_search"])
+})
+
+test("a run whose worker is busy in its own chat is neither discarded nor resumed", async ({ page }) => {
+  const drawer = await openRuns(page, { busyWorker: true })
+  await run(drawer, "Settings search fix").click()
+  await expect(drawer.getByText("A worker is busy in its own chat. Stop it there first.")).toBeVisible()
+  for (const name of ["Discard", "Resume"]) {
+    const control = drawer.getByRole("button", { name, exact: true })
+    await expect(control).toHaveAttribute("aria-disabled", "true")
+    await control.press("Enter")
+  }
+  await expect(drawer.getByRole("button", { name: "Confirm discard" })).toHaveCount(0)
+  expect([...(await calls(page, "run.discard")), ...(await calls(page, "run.resume"))]).toEqual([])
+})
+
+test("a failed run says why", async ({ page }) => {
+  const drawer = await openRuns(page, { reason: "The provider refused the key." })
+  await run(drawer, "Settings search fix").click()
+  await expect(drawer.locator('[data-part="reason"]')).toHaveText("The provider refused the key.")
+  await run(drawer, "Menu keyboard pass").click()
+  await expect(drawer.locator('[data-part="reason"]')).toHaveCount(0)
 })
 
 test("progress on another run leaves Confirm merge and Confirm discard armed", async ({ page }) => {
@@ -188,6 +233,8 @@ test("a run does one thing at a time, and says which", async ({ page }) => {
   const drawer = await openRuns(page, { hold: true })
   await run(drawer, "Windows packaging limit").click()
   await drawer.getByRole("button", { name: "Merge result" }).click()
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm merge" }).press("Enter")
   const merging = drawer.getByRole("button", { name: "Merging…" })
   await expect(merging).toHaveAttribute("aria-busy", "true")
@@ -217,6 +264,8 @@ test("Discarding says so and is asked for once", async ({ page }) => {
   const drawer = await openRuns(page, { hold: true })
   await run(drawer, "Settings search fix").click()
   await drawer.getByRole("button", { name: "Discard" }).click()
+  // A press sooner than 0.4 s after the first is a double click.
+  await page.waitForTimeout(500)
   await drawer.getByRole("button", { name: "Confirm discard" }).press("Enter")
   const discarding = drawer.getByRole("button", { name: "Discarding…" })
   await expect(discarding).toBeDisabled()
@@ -272,7 +321,7 @@ test("a finished run opens its selective review, which merges a part and comes b
 })
 
 test("Review & merge shows on hover and on focus and opens that workspace's review", async ({ page }) => {
-  const drawer = await openRuns(page)
+  const drawer = await openRuns(page, { own: true })
   const review = drawer.getByRole("button", { name: "Review and merge Swarm worker 2" })
   await expect(review).toHaveCSS("opacity", "0")
   await drawer.locator('[data-part="workspace"]').first().hover()
@@ -283,6 +332,12 @@ test("Review & merge shows on hover and on focus and opens that workspace's revi
   await expect(review).toHaveCSS("opacity", "1")
   await page.keyboard.press("Enter")
   await expect(drawer).toHaveCount(0)
+})
+
+test("a run's worker has no review of its own", async ({ page }) => {
+  const drawer = await openRuns(page)
+  await expect(drawer.locator('[data-part="workspace"]', { hasText: "Swarm worker 2" })).toBeVisible()
+  await expect(drawer.getByRole("button", { name: /^Review and merge/ })).toHaveCount(0)
 })
 
 test("a workspace opens from its row and from its task", async ({ page }) => {
@@ -359,17 +414,41 @@ test("a coordinated run takes its name, goal, routing and amounts, and opens the
   expect(created).toMatchObject({ name: "Focus pass", strategy: "quality", maxAgents: 5, maxConcurrency: 3 })
 })
 
+test("a run says which other models it uses, and keeps to the chosen one when asked", async ({ page }) => {
+  const launcher = await openRunLauncher(page)
+  const line = launcher.locator("[data-vxs-run-models]")
+  await expect(line).toContainText("Codium Auto, or one of your other connected models, DeepSeek")
+  await expect(line).toContainText(
+    "Claude Haiku 5.5 (Vector Codium), GPT-6 Luna (Vector Codium) and 2 more from Vector Codium",
+  )
+  await expect(launcher.getByRole("button", { name: "Model: Codium Auto" })).toHaveAttribute(
+    "title",
+    /another you have connected/,
+  )
+  await launcher.getByRole("switch", { name: "Only this model" }).focus()
+  await page.keyboard.press("Space")
+  await expect(line).toContainText("Every agent of the run, and its planning, use Codium Auto.")
+  await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Reach every menu by keyboard.")
+  await launcher.getByRole("button", { name: "Start coordinated run" }).click()
+  await expect(page.getByRole("dialog", { name: "Coordinated runs" })).toBeVisible()
+  const [created] = await calls(page, "run.create")
+  expect(created).toMatchObject({ primaryModel: "vector/codium-auto" })
+  expect((created as { modelPool: { model: string }[] }).modelPool.map((item) => item.model)).toEqual([
+    "vector/codium-auto",
+  ])
+})
+
 test("the model chip opens the model list inside the launcher", async ({ page }) => {
   const launcher = await openLauncher(page)
   await launcher.getByRole("button", { name: "Model: Codium Auto" }).click()
+  const picker = page.getByRole("dialog", { name: "Choose model", exact: true })
+  await expect(picker.getByRole("textbox", { name: "Search models" })).toBeFocused()
   // Any other model of the scenario: its name is read from the list, then typed into the search.
-  await page.locator('.vector-model-popover [aria-expanded="false"]').first().click()
-  const names = page.locator('.vector-model-popover [role="menuitemradio"] [data-slot="model-row-name"]')
-  await expect(names.first()).toBeVisible()
+  const names = picker.locator('[data-slot="row"] [data-slot="name"]')
+  await expect.poll(() => names.count()).toBeGreaterThan(1)
   const other = (await names.allTextContents()).map((name) => name.trim()).find((name) => name !== "Codium Auto")!
   await page.keyboard.type(other)
-  await expect(names).toHaveCount(1)
-  await names.click()
+  await picker.locator('[data-slot="row"]').filter({ hasText: other }).first().click()
   await expect(launcher.getByRole("button", { name: `Model: ${other}` })).toBeFocused()
 })
 
@@ -441,6 +520,50 @@ test("Together: joining a group opens who may message whom, pair by pair", async
   const [saved] = (await calls(page, "group.setGraph")) as { id: string; graph: { links: unknown[] } }[]
   expect(saved?.id).toBe("group_menu")
   expect(saved?.graph.links.length).toBeGreaterThan(0)
+})
+
+test("an agent that is made but does not start says why after the launcher closed", async ({ page }) => {
+  const launcher = await openLauncher(page, { refuseStart: "The engine is not running." })
+  await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
+  await launcher.getByRole("button", { name: "Launch agent" }).click()
+  await expect(launcher).toHaveCount(0)
+  await expect(page.getByText("The engine is not running.").first()).toBeVisible()
+})
+
+test("a launch from a new session that fails says why, and the text is still there", async ({ page }) => {
+  await open(page, { refuse: "The disk is full." })
+  await page.route(/\/session(\?.*)?$/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const time = { created: 1, updated: 1 }
+    const directory = projects[0]!.directory
+    return route.fulfill({ json: { id: "ses_new", title: "New", directory, projectID: "p", version: "1", time } })
+  })
+  await page.goto(scenario().paths["new-session"])
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(page).toHaveURL(/draftId=/)
+  const ask = () =>
+    page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
+    )
+  await ask()
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await launcher.getByRole("button", { name: "Launch agent" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_new/)
+  await expect(launcher.getByRole("alert")).toContainText("The disk is full.")
+  await expect(launcher.getByRole("textbox", { name: "Agent instructions" })).toHaveValue("Fix the tests")
+})
+
+test("Launch pressed again while it checks starts one agent", async ({ page }) => {
+  const launcher = await openLauncher(page, { hold: true })
+  await launcher.getByRole("textbox", { name: "Agent instructions" }).fill("Fix the focus order.")
+  // Two in one task, before the app can say that it is busy.
+  await launcher.getByRole("button", { name: "Launch agent" }).evaluate((node: HTMLButtonElement) => {
+    node.form!.requestSubmit()
+    node.form!.requestSubmit()
+  })
+  await release(page)
+  await expect(launcher).toHaveCount(0)
+  expect(await calls(page, "workspace.create")).toHaveLength(1)
 })
 
 test("a pairing that was not saved is said after the launcher closed", async ({ page }) => {

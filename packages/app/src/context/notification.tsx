@@ -436,6 +436,8 @@ function createServerNotificationState(input: {
       })
       const href = sessionID ? `/${base64Encode(directory)}/session/${sessionID}` : `/${base64Encode(directory)}`
       if (
+        // The main window tells it: the browser's own copies stand over the page or the chat.
+        !platform.surface &&
         inView(directory, sessionID) &&
         !freeModelsLimitNotice(error) &&
         // A refused prompt is also the failed send's reply, which the composer shows.
@@ -481,6 +483,7 @@ function createServerNotificationState(input: {
       return
     }
     if (event.type === "tui.toast.show") {
+      if (platform.surface) return
       showToast({
         title: event.properties.title,
         description: event.properties.message,

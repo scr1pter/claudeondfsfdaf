@@ -19,6 +19,8 @@ export type PlanOptions = ScenarioOptions & {
   comments?: Record<string, string>
   /** Another plan in place of the board's. */
   plan?: SessionPlan.Plan
+  /** How many steps are finished while the plan is drafted. The board has three. */
+  drafted?: number
   /** Versions written before it, oldest first. */
   earlier?: SessionPlan.Plan[]
 }
@@ -92,6 +94,22 @@ const ALL = [
   diff("packages/app/src/i18n/en.ts", 13, 2),
 ]
 const CHANGED: Record<PlanState, Diff[]> = { ready: [], drafting: [], running: FIRST, stopped: FIRST, done: ALL, empty: ALL }
+
+/** The part that is written while the plan is drafted, and the engine's events for it. */
+export const DRAFT_PART = "prt_msg_1001_assistant_004"
+export const draftEvent = (draft: SessionPlan.Draft) => ({
+  directory: root,
+  payload: {
+    type: "message.part.delta",
+    properties: {
+      sessionID: WARN_ID,
+      messageID: "msg_1001_assistant",
+      partID: DRAFT_PART,
+      field: SessionPlan.DRAFT_FIELD,
+      delta: JSON.stringify(draft) + "\n",
+    },
+  },
+})
 
 const model = { providerID: "vector-plan", modelID: "vector/codium-auto", variant: "medium" }
 
@@ -213,7 +231,7 @@ export function planMessages(options: PlanOptions = {}): Message[] {
       request,
       assistant("msg_1001_assistant", "msg_1000_user", asked + 500, undefined, [
         ...intro,
-        open("plan_write", asked + 20_000, {}),
+        { ...open("plan_write", asked + 20_000, {}), state: { status: "pending", input: {}, raw: "" } },
       ]),
     ]
 
@@ -361,6 +379,9 @@ export default function scenario(options: PlanOptions = {}): Scenario {
         taskList: () => ({ tasks: [], truncated: false }),
         pageMessages: (id, limit, before) => (id === WARN_ID ? { items: messages } : pages(id, limit, before)),
         events: () => [
+          ...(state === "drafting" && options.drafted !== 0
+            ? [draftEvent({ title: plan.title, goal: plan.goal, steps: plan.steps.slice(0, options.drafted ?? 3) })]
+            : []),
           { directory: root, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff: changed } } },
         ],
       },

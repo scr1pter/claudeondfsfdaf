@@ -16,6 +16,7 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import { Session } from "./session"
+import { PlanFile } from "./plan-file"
 import { PlanSummary } from "./plan-summary"
 import { LLM } from "./llm"
 import { MessageV2 } from "./message-v2"
@@ -38,11 +39,13 @@ import { Usage, type LLMEvent } from "@vectordevai/llm"
 import { EffectBridge } from "@/effect/bridge"
 import { NativePatch } from "./llm/native-patch"
 import { SessionFork } from "./fork"
+import { PlanDraft } from "@vectordevai/core/session/plan-draft"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
 import { NEXT_STEP_SLACK } from "@vectordevai/core/review/plan"
 import { PINNED_SESSION_PREFIX } from "@vectordevai/core/review/prompt"
 import { providerCredentialAllowed, providerUsable } from "@vectordevai/core/provider-policy"
 import { isFreeModel } from "@vectordevai/schema/free-model"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Auth } from "@/auth"
 import { ModelSlots } from "@vectordevai/core/local-mode/model-slots"
 import { LocalErrors } from "@vectordevai/core/local-mode/errors"
@@ -179,6 +182,8 @@ type ToolCall = {
   sessionID: SessionV1.ToolPart["sessionID"]
   done: Deferred.Deferred<void>
   writes: Semaphore.Semaphore
+  // Reads a plan while it is written, for whoever watches (SessionPlan.Draft).
+  draft?: ReturnType<typeof PlanDraft.reader>
 }
 
 interface ProcessorContext extends Input {
@@ -730,16 +735,33 @@ const layer = Layer.effect(
             yield* finishReasoning(value.id)
             return
 
-          case "tool-input-start":
+          case "tool-input-start": {
             if (ctx.assistantMessage.summary) {
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
-            yield* ensureToolCall(value)
+            const started = yield* ensureToolCall(value)
+            // A stream that is tried again can name its call as the one that broke off did.
+            started.call.draft = undefined
             return
+          }
 
-          case "tool-input-delta":
-            yield* ensureToolCall(value)
+          case "tool-input-delta": {
+            const written = yield* ensureToolCall(value)
+            if (!input.planning || value.name !== "plan_write") return
+            const directory = ctx.assistantMessage.path.cwd
+            const draft = (written.call.draft ??= PlanDraft.reader((path) => PlanFile.inside(path, directory)))(
+              value.text,
+            )
+            if (!draft) return
+            yield* session.updatePartDelta({
+              sessionID: written.call.sessionID,
+              messageID: written.call.messageID,
+              partID: written.call.partID,
+              field: SessionPlan.DRAFT_FIELD,
+              delta: JSON.stringify(draft) + "\n",
+            })
             return
+          }
 
           case "tool-input-end": {
             yield* ensureToolCall(value)

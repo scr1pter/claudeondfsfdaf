@@ -88,4 +88,102 @@ describe("crash diagnostics preference", () => {
       }),
     ).toEqual({ message: "render failed" })
   })
+
+  // Built from pieces, so nothing in this file looks like a key or an address.
+  const key = ["sk", "ant", "abcdefghijklmnopqrstuvwx"].join("-")
+  const mail = ["someone", "localhost.test"].join("@")
+  const words = `Refused ${key} at https://localhost/a?token=hunter2 for ${mail} in /Users/someone/vector/a.ts:12:3`
+  const clean =
+    "Refused [redacted] at https://localhost/a?token=[redacted] for [redacted] in /Users/[redacted]/vector/a.ts:12:3"
+
+  test("cleans the error's words wherever they are, and keeps what the report is for", () => {
+    const own = {
+      event_id: "0123456789abcdef0123456789abcdef",
+      timestamp: 1,
+      level: "error",
+      platform: "javascript",
+      release: "desktop@2.0.0",
+      environment: "production",
+      sdk: { name: "sentry.javascript.solid" },
+    }
+    const frame = { function: "App", lineno: 12, colno: 3, in_app: true }
+    const event = {
+      user: undefined,
+      ...own,
+      message: words,
+      logentry: { message: words, params: [words] },
+      transaction: words,
+      fingerprint: [words],
+      tags: { platform: "desktop", place: words },
+      contexts: { app: { text: words, password: "hunter2" } },
+      exception: {
+        values: [
+          {
+            type: words,
+            value: words,
+            mechanism: { type: "generic", handled: true, data: { text: words } },
+            stacktrace: {
+              frames: [
+                {
+                  ...frame,
+                  filename: "file:///home/someone/vector/a.js",
+                  abs_path: String.raw`C:\Users\someone\a.js`,
+                  context_line: words,
+                  pre_context: [words],
+                  post_context: [words],
+                  vars: { token: "hunter2" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    }
+    expect(scrubDiagnosticEvent(event)).toEqual({
+      ...own,
+      message: clean,
+      logentry: { message: clean, params: [clean] },
+      transaction: clean,
+      fingerprint: [clean],
+      tags: { platform: "desktop", place: clean },
+      contexts: { app: { text: clean, password: "[redacted]" } },
+      exception: {
+        values: [
+          {
+            type: clean,
+            value: clean,
+            mechanism: { type: "generic", handled: true, data: { text: clean } },
+            stacktrace: {
+              frames: [
+                {
+                  ...frame,
+                  filename: "file:///home/[redacted]/vector/a.js",
+                  abs_path: String.raw`C:\Users\[redacted]\a.js`,
+                  context_line: clean,
+                  pre_context: [clean],
+                  post_context: [clean],
+                  vars: { token: "[redacted]" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+  })
+
+  test("text that cannot be cleaned is left out, and nothing throws", () => {
+    const { proxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    const value: { type: string; value?: string } = {
+      type: "Error",
+      get value(): string {
+        throw new Error(words)
+      },
+    }
+    const event = { user: undefined, level: "error", contexts: proxy, exception: { values: [value] } }
+    const scrubbed: object = scrubDiagnosticEvent(event)
+    expect(scrubbed).toEqual({ level: "error", exception: { values: [{ type: "Error" }] } })
+    expect(scrubDiagnosticEvent(proxy)).toEqual({})
+  })
 })

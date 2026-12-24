@@ -7,6 +7,7 @@ import { PublicSession } from "@vectordevai/schema/public-session"
 import { Database } from "./database/database"
 import { makeGlobalNode } from "./effect/app-node"
 import { FreeModels } from "./free-models"
+import { ReviewMemoryFence } from "./review/memory-fence"
 import { ReviewSessionAdmission } from "./review/session-admission"
 import { EventV2 } from "./event"
 import { SessionEvent } from "./session/event"
@@ -22,11 +23,11 @@ import { ZdrCopy } from "./zdr/copy"
 export { refusedShare, shareID }
 export interface Interface extends SessionArchive.Interface {
   readonly publish: (
-    input: SessionArchive.Selection & PublicSession.Publish,
+    input: SessionArchive.PublicSelection & PublicSession.Publish,
   ) => Effect.Effect<PublicSession.Info, PublicSession.Error>
   // The share dialog's review. Unlike `preview`, which local export also uses, it refuses an opted-in copy that is
   // too large to publish instead of returning every screenshot.
-  readonly review: (input: SessionArchive.Selection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
+  readonly review: (input: SessionArchive.PublicSelection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
   readonly flush: (sessionID: SessionSchema.ID) => Effect.Effect<PublicSession.Info, PublicSession.Error>
   readonly unshare: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
   readonly removeTree: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
@@ -62,7 +63,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
       // adds rows and comes before any private bytes, so a snapshot that does not show it holds none of them. Building,
       // encoding and scanning the public archive run after that snapshot is released: a live share captures about once
       // a second, and must neither hold back another engine's writes nor wait on them.
-      const captureArchive = (input: SessionArchive.Selection) =>
+      const captureArchive = (input: SessionArchive.PublicSelection) =>
         Effect.gen(function* () {
           const local = yield* archive.export(input)
           if (local.privacy === "owner-only") return yield* privateShare()
@@ -73,6 +74,24 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           const body = yield* Effect.try({ try: () => encodedBody(snapshot), catch: unavailable })
           if (yield* audience.containsPrivateText(body)) return yield* privateShare()
           return snapshot
+        })
+      const memory = ReviewMemoryFence.make(db)
+      // A one-time copy goes out as it was reviewed and stored. The conversation may have grown since: what came later
+      // is not read here, so it neither goes out nor makes a copy it is not part of too large to send.
+      const reviewedCopy = (sessionID: SessionSchema.ID, copy: PublicSession.Archive | null) =>
+        Effect.gen(function* () {
+          if (!copy)
+            return yield* new PublicSession.Error({
+              code: "CONFLICT",
+              message:
+                "The reviewed copy is no longer stored. Unshare it, then review the conversation and share again.",
+            })
+          if (yield* audience.isPrivate(sessionID)) return yield* privateShare()
+          if (yield* memory.requiresLease(sessionID).pipe(Effect.orElseSucceed(() => true)))
+            return yield* privateShare()
+          const body = yield* Effect.try({ try: () => encodedBody(copy), catch: unavailable })
+          if (yield* audience.containsPrivateText(body)) return yield* privateShare()
+          return copy
         })
       const credentials = yield* FreeModels.CredentialsService
       const events = yield* EventV2.Service
@@ -129,6 +148,8 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
         db
           .transaction(() =>
             Effect.gen(function* () {
+              // A one-time copy never falls behind the conversation, whatever that holds by now.
+              if (!row.updates) return
               // A remote write may have captured public history immediately before the family was fenced.
               // Its acknowledgement can commit without producing another public snapshot of this private session.
               if (yield* audience.isPrivate(SessionSchema.ID.make(row.session_id))) return
@@ -154,8 +175,10 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             }),
           )
           .pipe(Effect.mapError(unavailable))
-      const persist = (row: typeof PublicSessionShareTable.$inferSelect, value: PublicSession.Info, hash: string) =>
-        db
+      const persist = (row: typeof PublicSessionShareTable.$inferSelect, answer: PublicSession.Info, hash: string) => {
+        // Only the person's own consent makes a share follow the conversation, never the service's answer.
+        const value = { ...answer, updates: row.updates && answer.updates }
+        return db
           .transaction(
             () =>
               Effect.gen(function* () {
@@ -206,6 +229,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             { behavior: "immediate" },
           )
           .pipe(Effect.mapError(unavailable))
+      }
       const write = Effect.fn("PublicSessionShare.write")(function* (
         row: typeof PublicSessionShareTable.$inferSelect,
         auth: { token: string; owner: string },
@@ -228,10 +252,9 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
         if (row.state === "active" && !row.updates) return info(row)
         if (yield* zdrHeld(db, SessionSchema.ID.make(row.session_id))) return yield* zdrRefusal(row.session_id)
         // The network sends only these captured bytes, which a later fence cannot reach.
-        const snapshot = yield* captureArchive({
-          sessionID: SessionSchema.ID.make(row.session_id),
-          engine: row.engine,
-        })
+        const snapshot = row.updates
+          ? yield* captureArchive({ sessionID: SessionSchema.ID.make(row.session_id), engine: row.engine })
+          : yield* reviewedCopy(SessionSchema.ID.make(row.session_id), row.initial_archive)
         const hash = createHash("sha256").update(encodedBody(snapshot)).digest("hex")
         touched.add(SessionSchema.ID.make(row.session_id))
         if (row.state === "active" && liveBaseline(row) === hash) {
@@ -350,7 +373,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             yield* write(row, auth)
           }),
         )
-      const publish = (input: SessionArchive.Selection & PublicSession.Publish) =>
+      const publish = (input: SessionArchive.PublicSelection & PublicSession.Publish) =>
         lock(input.sessionID).withPermit(
           Effect.gen(function* () {
             if (yield* audience.isPrivate(input.sessionID)) return yield* privateShare()
@@ -359,6 +382,11 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
               return yield* new PublicSession.Error({
                 code: "CONSENT_REQUIRED",
                 message: "Confirm that this conversation will be public before sharing it.",
+              })
+            if (input.untilMessageID !== undefined && input.consent.updates)
+              return yield* new PublicSession.Error({
+                code: "INVALID",
+                message: "A share that ends at a chosen message cannot include future updates.",
               })
             if (
               !Number.isSafeInteger(input.expiresAt) ||
@@ -377,7 +405,9 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             // Unreviewed callers such as `vector run --share` after automatic sharing, or on a session it already
             // shared, still receive the existing share.
             if (
-              (input.previewHash !== undefined || input.includeScreenshots === true) &&
+              (input.previewHash !== undefined ||
+                input.includeScreenshots === true ||
+                input.untilMessageID !== undefined) &&
               prior?.state === "active" &&
               prior.owner === auth.owner &&
               prior.expires_at > Date.now()

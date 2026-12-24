@@ -107,6 +107,28 @@ export function cleanupDroppedSessionCaches(
   )
 }
 
+/** By how much an event changes the number of root sessions that are not archived. `active`: which ones, once known. */
+function sessionCountChange(
+  event: { type: string; properties?: unknown },
+  listed: readonly Session[],
+  wasArchived: boolean,
+  active?: Set<string>,
+) {
+  if (event.type !== "session.created" && event.type !== "session.updated" && event.type !== "session.deleted") return 0
+  const { info, unarchived } = event.properties as { info: Session; unarchived?: true }
+  if (info.parentID || isInternalSession(info)) return 0
+  if (active) {
+    const before = active.size
+    if (event.type === "session.deleted" || info.time.archived) active.delete(info.id)
+    if (event.type !== "session.deleted" && !info.time.archived) active.add(info.id)
+    return active.size - before
+  }
+  if (event.type === "session.created") return listed.some((item) => item.id === info.id) ? 0 : 1
+  // The unarchive command's answer can bring the session back before its event comes, which says so once.
+  if (event.type === "session.updated" && !info.time.archived) return unarchived || wasArchived ? 1 : 0
+  return wasArchived ? 0 : -1
+}
+
 export function applyDirectoryEvent(input: {
   event: { type: string; properties?: unknown }
   store: Store<State>
@@ -123,12 +145,17 @@ export function applyDirectoryEvent(input: {
   sessionContent?: boolean
   permission?: State["permission"]
   question?: State["question"]
-  /** For `session.updated`: the list held the session, not archived, before the session store applied this event. */
-  wasActive?: boolean
+  /** Whether the event's session was archived before it. The list cannot say: it shares its session objects with the
+   * session store, which has applied the event by now. */
+  wasArchived?: boolean
+  /** The ids of the root sessions that are not archived, once all were read; the event is applied to them. */
+  active?: Set<string>
 }) {
   const event = input.event
   if (input.sessionContent === false && SESSION_CONTENT_EVENTS.has(event.type)) return
   const limit = Math.max(input.store.limit, input.retainedLimit ?? 0)
+  const change = sessionCountChange(event, input.store.session, !!input.wasArchived, input.active)
+  if (change) input.setStore("sessionCount", (value) => value + change)
   switch (event.type) {
     case "server.instance.disposed": {
       input.push(input.directory)
@@ -170,12 +197,7 @@ export function applyDirectoryEvent(input: {
       }
       if (info.time.archived) {
         // Off the list already when this app archived it: its own request can answer before the event comes.
-        if (result.found && input.store.session[result.index]!.time.archived === info.time.archived) {
-          // The list and the session store share their session objects, so the list can say archived already when this
-          // is the event that archives the session. The total below has not been told of it then.
-          if (input.wasActive && !info.parentID) input.setStore("sessionTotalArchived", (value) => (value ?? 0) + 1)
-          break
-        }
+        if (result.found && input.store.session[result.index]!.time.archived === info.time.archived) break
         if (result.found) {
           input.setStore(
             "session",

@@ -40,6 +40,8 @@ const Context = createContext<ReturnType<typeof init>>()
 
 function init() {
   const [stack, setStack] = createSignal<Active[]>([])
+  /** The modals drawn outside this stack, each as what makes it go. */
+  const [held, setHeld] = createSignal<(() => void)[]>([])
   const timer = { current: undefined as ReturnType<typeof setTimeout> | undefined }
   const lock = { value: false }
 
@@ -186,6 +188,8 @@ function init() {
 
     if (!dispose || !root || !setClosing) return
 
+    // Two modals at once would each hide the other from a screen reader and keep the keyboard from it.
+    for (const giveWay of held()) giveWay()
     const active: Active = { id, node, dispose, owner, root, onClose, setClosing, restoreFocus }
     setStack((items) => [...items, active])
   }
@@ -211,8 +215,15 @@ function init() {
     mount(element, owner, onClose, 0)
   }
 
+  const hold = (giveWay: () => void) => {
+    setHeld((items) => [...items, giveWay])
+    onCleanup(() => setHeld((items) => items.filter((item) => item !== giveWay)))
+  }
+
   return {
     stack,
+    held,
+    hold,
     close,
     show,
     push,
@@ -247,8 +258,16 @@ export function useDialog() {
   const base = () => ctx.stack().findLast((item) => within(owner, item.root))?.owner ?? owner
 
   return {
+    /** A dialog is open: one of this stack, or a modal that holds (`hold`). The page behind takes no keys or drops. */
     get active() {
-      return ctx.stack().at(-1)
+      return ctx.stack().at(-1) ?? (ctx.held().length > 0 || undefined)
+    },
+    /**
+     * Counts the calling component as an open dialog while it lives: for a modal drawn outside this stack. `giveWay`
+     * closes it: a dialog of the stack that opens takes its place, as it would take another dialog's.
+     */
+    hold(giveWay: () => void) {
+      ctx.hold(giveWay)
     },
     show(element: DialogElement, onClose?: () => void) {
       const parent = base()

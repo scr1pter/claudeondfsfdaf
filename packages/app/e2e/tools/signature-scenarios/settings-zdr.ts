@@ -168,6 +168,7 @@ export default function scenario(options: Options = {}): Scenario & { engine: Zd
     engine,
     mock: {
       ...inner.mock,
+      provider: named(inner.mock.provider),
       capabilities: () => ({ zeroDataRetention: engine.supported }),
       // The app reads what an engine can do again after this event.
       events: () =>
@@ -181,6 +182,18 @@ export default function scenario(options: Options = {}): Scenario & { engine: Zd
       await inner.setup?.(page, baseURL)
       await routes(page, engine)
     },
+  }
+}
+
+/** The engine always names the providers it decides on. */
+function named(provider: unknown) {
+  const list = provider as { all: { id: string }[] }
+  const missing = Object.entries({ openai: "OpenAI", azure: "Azure" }).filter(
+    ([id]) => !list.all.some((item) => item.id === id),
+  )
+  return {
+    ...list,
+    all: [...list.all, ...missing.map(([id, name]) => ({ id, name, source: "api", env: [], options: {}, models: {} }))],
   }
 }
 

@@ -3,7 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises"
 import http from "node:http"
 import path from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { composer, expect, harness, openSettings } from "../helpers"
+import { composer, expect, harness, openSettings, settingsPanel } from "../helpers"
 
 // Steps and stand-ins the models specs share. Playwright's workers run under Node, so every server here is node:http.
 
@@ -156,7 +156,10 @@ export function providerList(directory?: string) {
  * The harness's model catalog (a copy of the engine's test fixture) with `change` applied to some providers, written
  * as a file of the spec's own for VECTOR_MODELS_PATH. The catalog is where a built-in provider's endpoint comes from.
  */
-export async function catalogWith(name: string, change: Record<string, (provider: CatalogProvider) => CatalogProvider>) {
+export async function catalogWith(
+  name: string,
+  change: Record<string, (provider: CatalogProvider) => CatalogProvider>,
+) {
   const catalog = JSON.parse(await readFile(path.join(harness().root, "models-api.json"), "utf8")) as Record<
     string,
     CatalogProvider
@@ -240,7 +243,7 @@ export async function pickerRows(page: Page, search: string) {
 /** Opens Settings on a tab, from the page's Settings button. */
 export async function settingsTab(page: Page, tab: string): Promise<Locator> {
   const settings = await openSettings(page, tab)
-  return settings.getByRole("tabpanel", { name: tab })
+  return settingsPanel(settings, tab)
 }
 
 /** Types a prompt into the composer and sends it with Enter. Unlike sendPrompt it does not wait for the transcript. */
@@ -256,7 +259,7 @@ export async function typeAndSend(page: Page, text: string) {
  */
 export async function setModelShown(page: Page, search: string, name: string, on: boolean) {
   const settings = await openSettings(page, "Default models")
-  const panel = settings.getByRole("tabpanel", { name: "Default models" })
+  const panel = settingsPanel(settings, "Default models")
   await panel.getByPlaceholder("Search models").fill(search)
   const input = panel.getByRole("switch", { name, exact: true })
   await expect(input).toHaveCount(1)

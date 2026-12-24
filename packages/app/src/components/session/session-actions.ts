@@ -32,6 +32,24 @@ import {
   type TranscriptView,
 } from "./session-actions-model"
 
+/** Leads to a folder's sessions without starting the folder in the engine, as useSync does. */
+export function useSessionLink(server?: () => string | undefined) {
+  const sdk = useSDK()
+  const dialog = useDialog()
+  const { params, sessionKey } = useSessionKey()
+  const ownership = createSessionOwnership(sessionKey)
+  const serverKey = () => (server ? server() : params.serverKey)
+  return {
+    href: (id: string) =>
+      serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id),
+    async share(sessionID: string) {
+      const owner = ownership.capture()
+      const { DialogShareSession } = await import("@/components/dialog-share-session")
+      owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
+    },
+  }
+}
+
 export function useSessionActions(
   options: {
     onTitleSaved?: () => void
@@ -47,8 +65,7 @@ export function useSessionActions(
   const dialog = useDialog()
   const language = useLanguage()
   const pinned = useShellPinned()
-  const { params, sessionKey } = useSessionKey()
-  const ownership = createSessionOwnership(sessionKey)
+  const { params } = useSessionKey()
   const serverSDK = useServerSDK()
   const serverKey = () => (options.serverKey ? options.serverKey() : params.serverKey)
 
@@ -61,16 +78,12 @@ export function useSessionActions(
     return language.t("common.requestFailed")
   }
 
-  const href = (id: string) =>
-    serverKey() ? sessionHref(requireServerKey(serverKey()), id) : legacySessionHref(sdk().directory, id)
+  const link = useSessionLink(options.serverKey)
+  const href = link.href
   const visibleSessions = () =>
     (sync().data.session ?? []).filter((s) => !s.parentID && !s.time?.archived && !isInternalSession(s))
 
-  const share = async (sessionID: string) => {
-    const owner = ownership.capture()
-    const { DialogShareSession } = await import("@/components/dialog-share-session")
-    owner.run(() => dialog.show(() => createComponent(DialogShareSession, { sessionID })))
-  }
+  const share = link.share
 
   const title = useMutation(() => ({
     mutationFn: (input: { id: string; title: string }) =>
@@ -110,7 +123,13 @@ export function useSessionActions(
   }
 
   // The server can be switched before the answer comes: the list and the tab are the ones the session was in.
-  const origin = () => ({ sync: sync(), directory: sdk().directory, server: ServerConnection.key(serverSDK().server) })
+  const origin = () => ({
+    sync: sync(),
+    directory: sdk().directory,
+    server: ServerConnection.key(serverSDK().server),
+    /** The server in the address. */
+    route: params.serverKey,
+  })
 
   const dropFromList = (from: ReturnType<typeof origin>, removed: Set<string>) => {
     from.sync.set(
@@ -155,7 +174,8 @@ export function useSessionActions(
 
     const removed = sessionTreeIDs(from.sync.data.session, sessionID)
     for (const id of removed) from.sync.session.markDeleted(id)
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(from, removed)
     return true
   }
@@ -175,7 +195,8 @@ export function useSessionActions(
       })
     if (!done) return false
     const data = from.sync.data
-    navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
+    // On another server by now: the same id there is another session.
+    if (params.serverKey === from.route) navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
     dropFromList(
       from,
       archivedTreeIDs(
@@ -255,6 +276,10 @@ export function useSessionActions(
     pushToGitHub: async () => {
       const { DialogGithubPush } = await import("@/components/session-github-push")
       dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
+    },
+    pushToGitLab: async () => {
+      const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
+      dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
     },
     transcriptView: () =>
       transcriptView({

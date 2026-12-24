@@ -6,27 +6,19 @@ import {
   expect,
   harness,
   lastUserText,
+  type ModelServer,
   newProject,
   newSession,
   openProject,
   openSettings,
   sendPrompt,
+  setSwitch,
+  settingsRow,
   test,
   transcript,
   waitForReply,
-  type ModelServer,
 } from "../helpers"
-import {
-  JUDGE_BRIEF,
-  JUDGE_REPAIR,
-  judgeCards,
-  judgeHits,
-  judgeParts,
-  rootSession,
-  setJudge,
-  setSwitch,
-  settingsRow,
-} from "./support"
+import { JUDGE_BRIEF, JUDGE_REPAIR, judgeCards, judgeHits, judgeParts, rootSession, setJudge } from "./support"
 
 // LLM-as-a-judge (feature 40). Settings > General turns it on and picks which tasks it checks; the composer sends the
 // choice with each prompt as `judge`, and the engine runs the Judge subagent itself once a run that changed files ends.
@@ -68,7 +60,10 @@ test("a FAIL sends the work back to the agent, and the repair passes", async ({ 
     text: "The helper is not covered by a check.\nVERDICT: FAIL\nSCORES: requirement 2/4, correctness 2/4",
   })
   await writeTurn(model, JUDGE_REPAIR, file, "repaired", "Repaired the helper after the judge's findings.")
-  await model.queue({ match: JUDGE_BRIEF, text: "Everything asked for is there.\nVERDICT: PASS\nSCORES: requirement 4/4" })
+  await model.queue({
+    match: JUDGE_BRIEF,
+    text: "Everything asked for is there.\nVERDICT: PASS\nSCORES: requirement 4/4",
+  })
 
   await openProject(page, project)
   await setJudge(page, { on: true })
@@ -111,7 +106,11 @@ test("a FAIL sends the work back to the agent, and the repair passes", async ({ 
   await expect(pane).toBeVisible()
   await expect(pane).toContainText("Check the finished work")
   await cards.nth(0).click({ modifiers: ["ControlOrMeta"] })
-  await expect(answers(page).getByText(/VERDICT: FAIL/).first()).toBeVisible()
+  await expect(
+    answers(page)
+      .getByText(/VERDICT: FAIL/)
+      .first(),
+  ).toBeVisible()
 })
 
 test("thorough work that changes no file is not judged", async ({ page, model }) => {

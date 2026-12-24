@@ -116,7 +116,7 @@ const models = createSimpleContext({
       visible,
       setVisibility,
       recent: {
-        list: () => recentModels()!,
+        list: () => recentModels.latest!,
         push,
       },
       variant: {

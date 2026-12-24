@@ -6,12 +6,12 @@ import { useGlobal } from "@/context/global"
 import { useLayout } from "@/context/layout"
 import { useServer } from "@/context/server"
 import { isInternalSession } from "@/utils/internal-sessions"
-import { legacySessionHref } from "@/utils/session-route"
 import { getFilename } from "@vectordevai/core/util/path"
 import { composerActions } from "../../commands/composer-actions"
 import { slashCatalogue } from "../../commands/slash-catalogue"
 import { slashRows } from "../../commands/slash-model"
 import { artifacts, artifactsLoading } from "../../data/artifacts"
+import { useSessionHref } from "../../data/session-href"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { shownSettingsPages, shownSettingsRows } from "../../settings/rows"
@@ -52,6 +52,7 @@ export function usePalette(input: {
   const global = useGlobal()
   const layout = useLayout()
   const server = useServer()
+  const sessionHref = useSessionHref()
   const text = () => input.query().trim()
 
   const commands = createMemo(() => {
@@ -157,7 +158,7 @@ export function usePalette(input: {
         state: item.session.time.archived ? "archived" : (item.session.summary?.files ?? 0) > 0 ? "ready" : "done",
         updated: item.session.time.updated ?? item.session.time.created,
         cloud: false,
-        href: legacySessionHref(item.session.directory, item.session.id),
+        href: sessionHref(item.session.id),
       }),
     )
     // The tree knows what a session is doing now, so its row goes before the server's.

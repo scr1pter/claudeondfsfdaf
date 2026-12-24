@@ -2,7 +2,20 @@
 // while the row has room, the branch chip. `SignatureWhere` is what PromptInput shows when a page passes no `where`
 // of its own; a page that owns more state (the worktree choice, its own project picker) composes the three chips.
 
-import { For, Show, createEffect, createMemo, onCleanup, untrack, type JSX } from "solid-js"
+import {
+  For,
+  Show,
+  createContext,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  on,
+  onCleanup,
+  untrack,
+  useContext,
+  type JSX,
+} from "solid-js"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import {
@@ -28,6 +41,7 @@ import { useSync } from "@/context/sync"
 import { type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
 import { ChipMenuRadioItem } from "./chip-menu"
+import { homePath } from "./home-path"
 import { useChipRow } from "./chip-row"
 
 const stroke = {
@@ -71,12 +85,6 @@ function HostGlyph(props: { cloud?: boolean }) {
       </Show>
     </svg>
   )
-}
-
-/** A path as people write it: the home directory becomes `~`. */
-export function homePath(path: string, home: string | undefined) {
-  if (!home || !path.startsWith(home)) return path
-  return `~${path.slice(home.length)}`
 }
 
 /** How a host is named: the computer the app runs on is "This Mac" (or "This computer"), any other by its own name. */
@@ -146,7 +154,11 @@ export function ProjectChip() {
   const sync = useSync()
   const serverSync = useServerSync()
   const row = useChipRow()
-  const root = createMemo(() => sync().project?.worktree ?? sdk().directory)
+  // A folder that is no repository belongs to the "global" project, whose own folder is "/".
+  const root = createMemo(() => {
+    const project = sync().project
+    return project && project.id !== "global" ? project.worktree : sdk().directory
+  })
   const name = createMemo(() => {
     const project = sync().project
     return project ? displayName(project) : getFilename(root()) || root()
@@ -191,19 +203,8 @@ export function ProjectChip() {
   )
 }
 
-/** The arrow keys walk the picker from the search field down its rows and round again; Enter picks the row in focus. */
-function moveInPicker(event: KeyboardEvent & { currentTarget: HTMLElement }) {
-  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-  const stops = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      '[data-slot="search"], [data-component="vxs-picker-row"]:not(:disabled)',
-    ),
-  ]
-  const at = stops.findIndex((stop) => stop === document.activeElement)
-  const step = event.key === "ArrowDown" ? 1 : -1
-  event.preventDefault()
-  stops[at === -1 && step === -1 ? stops.length - 1 : (at + step + stops.length) % stops.length]?.focus()
-}
+/** How a "Start from" row takes part in the picker's one list. */
+const PickerMark = createContext<{ id: (key: string) => string; marked: (key: string) => "" | undefined }>()
 
 /** A new session's project: the chip opens the picker, with search, every known project and the two ways to add one. */
 export function ProjectPickerChip(props: {
@@ -223,6 +224,39 @@ export function ProjectPickerChip(props: {
   })
   createEffect(() => row?.setWhere("project", name()))
   onCleanup(() => row?.setWhere("project", undefined))
+  // The row Enter takes. The controller knows which one that is; it shows once an arrow key or the search chose it, and
+  // before that it is the checked row. With no repository chosen and nothing typed there is none, and Enter does nothing.
+  const list = createUniqueId()
+  const [moved, setMoved] = createSignal(false)
+  const active = () => {
+    if (moved()) return props.controller.active()
+    const selected = props.controller.selected()
+    return selected ? props.controller.projectKey(selected) : ""
+  }
+  const marked = (key: string) => (moved() && active() === key ? "" : undefined)
+  const rowID = (key: string) => `${list}-${key.replace(/[^\w-]/g, (char) => `_${char.charCodeAt(0)}`)}`
+  createEffect(on(props.controller.open, () => setMoved(false)))
+  const rowsShown = () => [
+    ...(document
+      .getElementById(list)
+      ?.querySelectorAll<HTMLElement>('[data-component="vxs-picker-row"]:not(:disabled)') ?? []),
+  ]
+  // The arrow keys walk every row the picker shows, "Start from" and the ways to add one with it. From the field the
+  // keyboard stays in the field; a row reached with Tab hands the focus on.
+  const move = (event: KeyboardEvent) => {
+    if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || event.altKey || event.metaKey) return
+    event.preventDefault()
+    const rows = rowsShown()
+    const step = event.key === "ArrowDown" ? 1 : -1
+    const focused = rows.findIndex((item) => item === document.activeElement)
+    const at = focused === -1 ? rows.findIndex((item) => item.dataset.optionKey === active()) : focused
+    const next = rows[at === -1 && step === -1 ? rows.length - 1 : (at + step + rows.length) % rows.length]
+    if (!next) return
+    props.controller.setActive(next.dataset.optionKey ?? "")
+    setMoved(true)
+    if (focused !== -1) return next.focus()
+    next.scrollIntoView({ block: "nearest" })
+  }
   // Nothing has been opened yet: the list says so, and there is nothing to search (Onboarding board).
   const empty = () => props.controller.search() === "" && props.controller.projects().length === 0
   // Projects sit under the host they are on, one heading per host, as the board lists them.
@@ -240,6 +274,10 @@ export function ProjectPickerChip(props: {
       })
       .filter((group) => group.projects.length)
   })
+  const addKey = () => {
+    const servers = props.controller.servers()
+    return props.controller.actionKey(servers.length > 1 ? undefined : servers[0]?.key)
+  }
   return (
     <VxsPopover placement="top-start" gutter={6} open={props.controller.open()} onOpenChange={props.controller.setOpen}>
       <VxsTooltip label={language.t("vxs.composer.project.choose")} placement="top">
@@ -262,23 +300,36 @@ export function ProjectPickerChip(props: {
         data-vxs-chips="projects"
         data-empty={empty() ? "" : undefined}
         aria-label={language.t("vxs.composer.project.choose")}
-        onKeyDown={moveInPicker}
+        id={list}
+        onKeyDown={move}
       >
         <Show when={!empty()}>
           <input
             ref={props.controller.setSearchRef}
             data-slot="search"
             type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="dialog"
+            aria-expanded="true"
+            aria-controls={list}
+            aria-activedescendant={active() ? rowID(active()) : undefined}
             placeholder={language.t("vxs.composer.project.search")}
             aria-label={language.t("vxs.composer.project.search")}
             value={props.controller.search()}
-            onInput={(event) => props.controller.setSearch(event.currentTarget.value)}
+            onInput={(event) => {
+              props.controller.setSearch(event.currentTarget.value)
+              setMoved(event.currentTarget.value.trim() !== "")
+            }}
             onKeyDown={(event) => {
-              if (event.key !== "Enter") return
-              const first = props.controller.projects()[0]
-              if (!first) return
+              if (event.key !== "Enter" || event.isComposing) return
               event.preventDefault()
-              props.controller.select(first)
+              if (!active()) return
+              const project = moved() ? props.controller.activeProject() : props.controller.selected()
+              if (project) return props.controller.select(project)
+              rowsShown()
+                .find((item) => item.dataset.optionKey === active())
+                ?.click()
             }}
           />
         </Show>
@@ -301,6 +352,9 @@ export function ProjectPickerChip(props: {
                       data-component="vxs-picker-row"
                       data-focus-ring="inset"
                       data-slot="row"
+                      id={rowID(props.controller.projectKey(project))}
+                      data-option-key={props.controller.projectKey(project)}
+                      data-active={marked(props.controller.projectKey(project))}
                       aria-pressed={props.controller.selected() === project}
                       onClick={() => props.controller.select(project)}
                     >
@@ -320,13 +374,16 @@ export function ProjectPickerChip(props: {
             )}
           </For>
         </div>
-        {props.startFrom}
+        <PickerMark.Provider value={{ id: rowID, marked }}>{props.startFrom}</PickerMark.Provider>
         <div data-slot="rule" />
         <button
           type="button"
           data-component="vxs-picker-row"
           data-focus-ring="inset"
           data-slot="action"
+          id={rowID(addKey())}
+          data-option-key={addKey()}
+          data-active={marked(addKey())}
           onClick={() => props.controller.add()}
         >
           <span data-slot="glyph" aria-hidden="true">
@@ -342,6 +399,9 @@ export function ProjectPickerChip(props: {
             data-component="vxs-picker-row"
             data-focus-ring="inset"
             data-slot="action"
+            id={rowID(props.controller.cloneKey)}
+            data-option-key={props.controller.cloneKey}
+            data-active={marked(props.controller.cloneKey)}
             onClick={() => props.controller.clone()}
           >
             <span data-slot="glyph" aria-hidden="true">
@@ -368,6 +428,8 @@ export type StartFrom = {
   worktrees?: readonly string[]
   branches?: readonly { name: string; disabled?: boolean }[]
   onBranch?: (name: string) => void
+  /** The branch switch under way, which a message waits for; false when it failed. */
+  switching?: () => Promise<boolean> | undefined
   /** Why no other branch can be picked now. */
   note?: string
   /** The menu opened: the time to read the branches. */
@@ -457,7 +519,15 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
   // Read only where the rows show: with room for the branch chip, its own menu reads them.
   const shown = createMemo(() => !!row && !row.fit().branch)
   createEffect(() => shown() && untrack(() => props.start.onOpen?.()))
-  const Row = (item: { checked: boolean; mono?: boolean; disabled?: boolean; label: string; pick: () => void }) => (
+  const mark = useContext(PickerMark)
+  const Row = (item: {
+    key: string
+    checked: boolean
+    mono?: boolean
+    disabled?: boolean
+    label: string
+    pick: () => void
+  }) => (
     <button
       type="button"
       aria-pressed={item.checked}
@@ -465,6 +535,9 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
       data-component="vxs-picker-row"
       data-focus-ring="inset"
       data-slot="start"
+      id={mark?.id(item.key)}
+      data-option-key={item.key}
+      data-active={mark?.marked(item.key)}
       data-mono={item.mono ? "" : undefined}
       onClick={() => {
         item.pick()
@@ -492,6 +565,7 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
         <For each={rows.branches()}>
           {(item) => (
             <Row
+              key={`branch:${item.name}`}
               mono
               checked={item.name === props.branch}
               disabled={item.disabled}
@@ -505,6 +579,7 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
       <div data-slot="rule" data-tight />
       <div data-slot="places" role="group" aria-label={language.t("vxs.composer.branch.title")}>
         <Row
+          key="place:main"
           checked={rows.place() === "main"}
           label={language.t("vxs.composer.branch.local")}
           pick={() => props.start.onChange("main")}
@@ -512,6 +587,7 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
         <For each={rows.places()}>
           {(folder) => (
             <Row
+              key={`place:${folder}`}
               checked={rows.place() === folder}
               label={getFilename(folder)}
               pick={() => props.start.onChange(folder)}
@@ -519,6 +595,7 @@ export function StartFromRows(props: { branch: string; start: StartFrom; onDone:
           )}
         </For>
         <Row
+          key="place:create"
           checked={rows.place() === "create"}
           label={language.t("vxs.composer.branch.worktree")}
           pick={() => props.start.onChange("create")}

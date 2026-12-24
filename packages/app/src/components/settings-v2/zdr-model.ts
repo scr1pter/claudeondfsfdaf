@@ -107,7 +107,7 @@ export function providerRows(status: Pick<ZdrStatus, "models" | "attested">, nam
           ? "needs-agreement"
           : "not-available"
       const refused = models.find((model) => model.status === tag && model.refusal)
-      const short = refused?.short ?? (refused?.refusal ? ZdrCopy.short(refused.refusal) : TAG[tag])
+      const short = refused?.short ?? (known(refused?.refusal) ? ZdrCopy.short(refused.refusal) : TAG[tag])
       const why = refused?.why ?? ""
       return {
         id,
@@ -181,8 +181,13 @@ export function withheld(status: Pick<ZdrStatus, "enabled" | "models"> | undefin
 export function message(model: Pick<ZdrModel, "refusal" | "why" | "fix">) {
   if (model.why && model.fix)
     return `Not sent: zero data retention is on, and ${model.why} Nothing left this computer. ${model.fix}`
-  if (model.refusal) return ZdrCopy.message(model.refusal)
+  if (known(model.refusal)) return ZdrCopy.message(model.refusal)
   return "Not sent: zero data retention is on, and Vector can't confirm this model keeps nothing. Nothing left this computer. Pick a model marked Ready."
+}
+
+/** Whether this app has words for a refusal. A newer engine's code it doesn't know still counts as refused. */
+function known(refusal: ZdrModel["refusal"]): refusal is keyof typeof ZdrCopy.COPY {
+  return refusal !== undefined && Object.hasOwn(ZdrCopy.COPY, refusal)
 }
 
 /** Up to `limit` Ready models the banner offers as "Use {model}", in the engine's order, never the selected one. */
@@ -223,7 +228,7 @@ export function pickerRows(status: Pick<ZdrStatus, "enabled" | "models"> | undef
             providerID: model.providerID,
             modelID: model.modelID,
             name: model.name,
-            short: model.short ?? (model.refusal ? ZdrCopy.short(model.refusal) : TAG[model.status]),
+            short: model.short ?? (known(model.refusal) ? ZdrCopy.short(model.refusal) : TAG[model.status]),
             ...(model.refusal === "free-model" ? { caption: FREE_MODELS_DATA_POLICY } : {}),
             agreement: model.status === "needs-agreement",
             ...(model.refusal === "unattested-network-server" && model.agreement ? { host: model.agreement } : {}),

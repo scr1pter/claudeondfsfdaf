@@ -104,7 +104,8 @@ html[data-shell="signature"] [data-vxs-part="live"] [data-slot="mark"] {
 }
 
 /* Menus opened from the sidebar draw over it (the sidebar is 50, toasts are 60). */
-html[data-shell="signature"] [data-vxs="menu"][data-vxs-sidebar-menu] {
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-sidebar-menu],
+html[data-shell="signature"] [data-vxs="menu"][data-sub][data-vxs-sidebar-menu] {
   z-index: 55;
 }
 

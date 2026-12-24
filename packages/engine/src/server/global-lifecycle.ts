@@ -5,6 +5,9 @@ import type { InstanceContext } from "@/project/instance-context"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionStatus } from "@/session/status"
 import { Clock, Deferred, Effect, Option, RcMap } from "effect"
+import { Location } from "@vectordevai/core/location"
+import { PtyHold } from "@vectordevai/core/pty/hold"
+import { AbsolutePath } from "@vectordevai/core/schema"
 import { LocationServiceMap } from "@vectordevai/core/location-service-map"
 import { Event } from "./event"
 
@@ -26,6 +29,8 @@ export const disposeAllInstancesAndEmitGlobalDisposed = Effect.fn("Server.dispos
     // prompt sent after the answer then finds its folder marked, however many folders reload before it (see current).
     if (busy) yield* store.outdate()
     yield* Effect.gen(function* () {
+      // A running terminal (a dev server) outlives the reload, so it must stay listed and stoppable after it.
+      PtyHold.carry()
       const locations = yield* Effect.serviceOption(LocationServiceMap.Service)
       if (Option.isSome(locations)) {
         const keys = yield* RcMap.keys(locations.value.rcMap)
@@ -63,6 +68,7 @@ const disposeIdleInstances = Effect.fnUntraced(function* (store: InstanceStore.I
 
 // The same wait for one instance, for a reload that only brings new settings to its folder, such as approving its trust.
 export const disposeWhenIdle = Effect.fnUntraced(function* (store: InstanceStore.Interface, ctx: InstanceContext) {
+  keepTerminals(ctx.directory)
   const busy = yield* busyCheck
   if (!busy) return yield* store.dispose(ctx)
   yield* store.outdate(ctx)
@@ -103,6 +109,8 @@ const reload = (store: InstanceStore.Interface, ctx: InstanceContext) =>
     if (running) return Deferred.await(running)
     const done = Deferred.makeUnsafe<void>()
     reloads.set(ctx.directory, done)
+    // Also the terminals started while the reload waited.
+    keepTerminals(ctx.directory)
     return store.disposeDirectory(ctx.directory).pipe(
       Effect.exit,
       Effect.flatMap((exit) => {
@@ -113,6 +121,10 @@ const reload = (store: InstanceStore.Interface, ctx: InstanceContext) =>
       Effect.andThen(Deferred.await(done)),
     )
   })
+
+/** Before a folder reloads: its running terminals stay listed and stoppable afterwards. */
+export const keepTerminals = (directory: string) =>
+  PtyHold.carry(Location.Ref.make({ directory: AbsolutePath.make(directory) }))
 
 /** Whether disposeWhenIdle would wait for work running in the folder instead of disposing it now. */
 export const working = (ctx: InstanceContext) =>
