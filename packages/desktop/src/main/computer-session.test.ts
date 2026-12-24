@@ -790,6 +790,87 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.session.state().phase).toBe("stopped")
   })
 
+  for (const how of ["Esc", "the shortcut", "a long pause", "the banner"] as const)
+    test(`${how}: a Stop that the engine did not hear is said, and input stays stopped`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.state.abortFails = true
+      if (how === "Esc") fake.session.helperEvent({ event: "stop", by: "esc" })
+      if (how === "the shortcut") fake.session.helperEvent({ event: "stop", by: "chord" })
+      if (how === "the banner") void fake.session.stop()
+      if (how === "a long pause") {
+        await fake.session.pause("button")
+        await fake.advance(30 * 60_000, scope)
+      }
+      await flush()
+      expect(fake.session.state()).toMatchObject({ phase: "stopped", problem: "turn_running" })
+      expect(fake.session.state().holder).toBeUndefined()
+      expect(fake.state.visible).toBe(true)
+      fake.time.advance(2000)
+      fake.time.advance(Computer.LIMITS.overlayFadeMs)
+      expect(fake.session.state().problem).toBeUndefined()
+      expect(fake.state.visible).toBe(false)
+    })
+
+  test("the engine's late refusal is said again after the banner has gone, but never over the next run", async () => {
+    const late = async (next: boolean) => {
+      const fake = fixture()
+      await fake.acquire()
+      const answer = Promise.withResolvers<void>()
+      fake.state.abortWait = answer.promise
+      const stopping = fake.session.stop()
+      fake.time.advance(2000)
+      fake.time.advance(Computer.LIMITS.overlayFadeMs)
+      expect(fake.session.state().phase).toBe("ready")
+      if (next) await fake.acquire(NEXT)
+      answer.reject(new Error("timeout"))
+      expect(await stopping).toBe(false)
+      await flush()
+      return fake.session.state()
+    }
+    expect(await late(false)).toMatchObject({ phase: "stopped", problem: "turn_running" })
+    const next = await late(true)
+    expect(next.holder?.sessionID).toBe(NEXT.rootSessionID)
+    expect(next.problem).toBeUndefined()
+  })
+
+  test("Stop in a conversation stops its input at once, and nobody else's", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const wrote = 1_700_000_000_000 + fake.time.now()
+    const next = fake.request(NEXT, true)
+    const waiting = fake.session.acquire(next.body, next.key)
+    await flush()
+    // Another conversation's Stop changes nothing here.
+    fake.session.stopConversation("ses_elsewhere")
+    expect(fake.session.state().holder?.sessionID).toBe(ROOT.rootSessionID)
+    const start = fake.log.length
+    fake.session.stopConversation(ROOT.rootSessionID)
+    expect(fake.log.slice(start).map((entry) => entry.kind)).toContain("release")
+    // The conversation ends its own turn, and the one that waited goes on.
+    expect(fake.state.aborts).toEqual([])
+    expect(await waiting).toHaveProperty("lease")
+    expect(fake.session.state().holder?.sessionID).toBe(NEXT.rootSessionID)
+    // The engine did not hear it: the same turn still gets no computer.
+    const call = fake.request(ROOT)
+    await expect(fake.session.acquire({ ...call.body, asked: wrote }, call.key)).rejects.toMatchObject({
+      code: "stopped",
+    })
+  })
+
+  test("Stop in a conversation that waits for the computer takes it out of the line", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    const next = fake.request(NEXT, true)
+    const waiting = fake.session.acquire(next.body, next.key).catch((error) => error)
+    await flush()
+    fake.session.stopConversation(NEXT.rootSessionID)
+    expect(await waiting).toMatchObject({ code: "stopped" })
+    expect(fake.session.state().holder?.sessionID).toBe(ROOT.rootSessionID)
+  })
+
   test("a run that ends without its Stop shortcut keeps the reason until the ended state is cleared", async () => {
     const fake = fixture()
     await fake.acquire()

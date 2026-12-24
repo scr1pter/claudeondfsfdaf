@@ -653,7 +653,7 @@ function ComputerMotionMirror() {
 // It stands with the layout: a dialog lives under whoever opens it, and the pages of Settings need the router, the
 // commands and the server's contexts.
 // Another server mounts it again: the notice is still on screen, is not said twice, and opens Settings of the new one.
-const setupNotice: { shortcut: boolean; open?: () => void } = { shortcut: false }
+const setupNotice: { shortcut: boolean; running?: boolean; open?: () => void } = { shortcut: false }
 function ComputerSetupRequests() {
   const computer = setupListener(usePlatform())
   if (!computer) return null
@@ -673,6 +673,12 @@ function ComputerSetupRequests() {
             description: language.t("computer.stopShortcut.taken"),
             persistent: true,
             actions: [{ label: language.t("computer.action.changeShortcut"), onClick: () => setupNotice.open?.() }],
+          }),
+        turnRunning: () =>
+          showToast({
+            title: language.t("computer.stopShortcut.stopped", { name: Hands.NAME }),
+            description: language.t("computer.turnRunning"),
+            persistent: true,
           }),
       },
       setupNotice,

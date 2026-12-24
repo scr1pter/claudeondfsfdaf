@@ -1226,8 +1226,10 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
         return
       }
       if (command === "stop") {
+        // A conversation's own Stop ends its turn by itself, and says so when that fails.
+        if (arg?.sessionID) return controller.stopConversation(arg.sessionID)
         // Input has stopped. The Tasks card ends the turn itself when this fails.
-        if (!(await controller.stop())) throw new Error("The conversation could not be stopped.")
+        if (!(await controller.end())) throw new Error("The conversation could not be stopped.")
         return
       }
       if (command === "hand-over" || command === "not-now") {

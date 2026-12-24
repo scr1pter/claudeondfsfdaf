@@ -273,6 +273,9 @@ describe("views", () => {
     expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "stop_shortcut" }))!.line).toBe(
       "Stopped — another app may be using the Stop shortcut",
     )
+    expect(ComputerOverlayPage.bannerView(state({ phase: "stopped", problem: "turn_running" }))!.line).toBe(
+      "Stopped — the conversation may still be running",
+    )
     expect(actions({ phase: "paused", pause: "locked", problem: "input_check" })).toEqual(["check-input", "stop"])
     expect(actions({ phase: "asking", ask: ask("check_in") })).toEqual(["keep-going", "stop"])
     expect(actions({ phase: "paused", pause: "pointer", ask: ask("pointer") })).toEqual([

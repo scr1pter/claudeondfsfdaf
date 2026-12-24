@@ -32,6 +32,7 @@ export function banner() {
 
 export function bannerEnd(input: { reason: "done" | "stopped"; problem?: Computer.ComputerState["problem"] }) {
   if (input.problem === "stop_shortcut") return "Stopped — another app may be using the Stop shortcut"
+  if (input.problem === "turn_running") return "Stopped — the conversation may still be running"
   return `${input.reason === "done" ? "Done" : "Stopped"} — your computer is yours again`
 }
 
@@ -88,6 +89,10 @@ export function notificationStopped() {
 
 export function notificationShortcut() {
   return `${Hands.NAME} stopped. Another app may be using the Stop shortcut. Click to choose another.`
+}
+
+export function notificationTurnRunning() {
+  return `${Hands.NAME} stopped, but the conversation may still be running. Click to open it and press Stop there.`
 }
 
 /** reason must be a short, fixed Vector-built failure description, never the model's explanation. */

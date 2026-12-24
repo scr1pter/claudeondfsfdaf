@@ -1045,8 +1045,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   /**
    * Stops the open session. Without a scope it uses the Stop button setting, so Esc, Ctrl+G and Stop agree. The main
    * turn alone is the unchanged abort; after it, a toast says how many helpers still work and offers to stop them too.
+   * `answered` leaves a failure's words to the caller.
    */
-  const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
+  const abort = async (scope: StopScope = input.stopScope?.() ?? "turn", answered = false) => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
     // Read before anything is awaited: another session can be open by the time a plan has closed.
@@ -1075,6 +1076,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       pending.delete(key)
       return Promise.resolve()
     }
+    // This computer's mouse and keyboard stop first, and stay stopped when the engine does not hear the abort.
+    if (platform.computer?.supported)
+      void platform.computer
+        .command("stop", { sessionID })
+        .catch((error) => console.error("[computer] the desktop could not stop this conversation's input", error))
     if (scope === "all") return stopAll(target)
     const stopped = await target.client.session
       .abort({
@@ -1084,6 +1090,12 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         () => true,
         () => false,
       )
+    if (!stopped && !answered)
+      showToast({
+        variant: "error",
+        title: language.t("prompt.toast.stopFailed.title"),
+        description: language.t("prompt.toast.stopFailed.description"),
+      })
     const left = target.targets.count
     if (left === 0) return stopped
     showToast({
@@ -2072,7 +2084,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
     submit: () => outcome(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
-    stop: async () => (await abort("turn")) !== false,
+    stop: async () => (await abort("turn", true)) !== false,
   })
 
   return {

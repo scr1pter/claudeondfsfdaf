@@ -66,6 +66,21 @@ describe("computer notifications (INV-T6)", () => {
     expect(f.fronts).toEqual([])
   })
 
+  test("a Stop that the engine did not hear is said once, and a click opens the conversation", () => {
+    const f = fixture()
+    f.notify.state(working())
+    f.notify.state({ ...idle, phase: "stopped" })
+    f.notify.state({ ...idle, phase: "stopped", problem: "turn_running" })
+    f.notify.state({ ...idle, phase: "stopped", problem: "turn_running" })
+    f.notify.state(idle)
+    expect(f.bodies().slice(1)).toEqual([
+      `${Hands.NAME} stopped.`,
+      `${Hands.NAME} stopped, but the conversation may still be running. Click to open it and press Stop there.`,
+    ])
+    f.shown.at(-1)!.click()
+    expect(f.opened).toEqual([{ sessionID: A.sessionID, directory: A.directory }])
+  })
+
   test("the start notification is throttled to one per conversation per 5 minutes", () => {
     const f = fixture()
     f.notify.state(working(A))
