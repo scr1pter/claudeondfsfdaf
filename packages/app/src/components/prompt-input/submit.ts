@@ -2079,20 +2079,20 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     // Shell and slash commands bypass sendFollowupDraft, so recheck their destination after asynchronous setup too.
-    if (mode === "shell" || text.startsWith("/")) {
+    const reachable = async () => {
+      if (mode !== "shell" && !text.startsWith("/")) return true
       try {
         await requireLocalEngine(client)
+        return true
       } catch (error) {
         showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
-        restorePastes(target, "", marks)
-        follow(mode === "shell")
-        return
+        return false
       }
     }
-    // Asked only once the message before it has its answer, or the one the engine answers sooner would go out first.
+    // Asked only once the message before it has its answers, or the one that is answered sooner would go out first.
     const answer = (lastAsked.get(session.id) ?? Promise.resolve())
       .catch(() => undefined)
-      .then(allowed)
+      .then(async () => (await reachable()) && allowed())
       .finally(() => {
         if (lastAsked.get(session.id) === answer) lastAsked.delete(session.id)
       })

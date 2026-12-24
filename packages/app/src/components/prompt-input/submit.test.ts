@@ -2889,6 +2889,53 @@ describe("the first send of a draft", () => {
     expect(sentPrompts.map((item) => item.input.parts?.[0]?.text)).toEqual(["a plan's button", "a typed message"])
   })
 
+  for (const [name, words, mode] of [
+    ["terminal", "ls", "shell"],
+    ["slash", "/review the parser", "normal"],
+  ] as const)
+    test(`a ${name} command and a plan's button go out in that order while this computer is slow to say how it runs models`, async () => {
+      const { planComposer } = await import("./plan-send")
+      params = { id: "session-1" }
+      commands = [{ name: "review" }] as typeof commands
+      const off = { enabled: false, held: false, sources: {} }
+      // Each message asks when it starts and once more when the engine has the mode: that second answer is the slow one.
+      const [asked, slow] = [Promise.withResolvers<void>(), Promise.withResolvers<typeof off>()]
+      const answers = [Promise.resolve(off), slow.promise]
+      const api = window.api
+      window.api = {
+        vectorLocal: {
+          status: () => {
+            if (answers.length === 1) asked.resolve()
+            return answers.shift() ?? Promise.resolve(off)
+          },
+        },
+      }
+      const submit = composer({
+        prompt: written(words),
+        info: () => ({ id: "session-1" }),
+        signature: () => true,
+        mode: () => mode,
+      })
+      const sending = submit.handleSubmit(enter)
+      await asked.promise
+      const approved = planComposer("session-1")!.send({
+        sessionID: "session-1",
+        text: "a plan's button",
+        op: { op: "continue", step: "s3" },
+        context: [],
+      })
+      await until(() => settled.length === 2)
+      for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setTimeout(resolve, 0))
+      const overtook = sentPrompts.length
+      slow.resolve(off)
+      await sending
+      await approved
+      window.api = api
+      expect(overtook).toBe(0)
+      expect(sentShell.length + sentCommands.length).toBe(1)
+      expect(sentPrompts).toHaveLength(1)
+    })
+
   test("what is written while a command is on its way stays in the box", async () => {
     params = { id: "session-1" }
     const gate = Promise.withResolvers<void>()
