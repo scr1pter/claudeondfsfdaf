@@ -315,6 +315,57 @@ test("a take over that comes back after Stop opens no window", async ({ page }) 
   expect(await calls(page, "window")).toEqual([])
 })
 
+test("a control window whose link comes after Stop is closed at once", async ({ page }) => {
+  await open(page, { pane: false })
+  await cloud(page, (cloud) => void (cloud.waits = ["window"]), undefined)
+  await button(page, "Take over").click()
+  await expect.poll(() => calls(page, "window")).toHaveLength(1)
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect.poll(() => calls(page, "end-control")).toEqual([{ kind: "end-control", id: RUN }])
+  expect(await cloud(page, (cloud) => cloud.driving, undefined)).toEqual([])
+})
+
+test("Stop pressed while zero data retention is still being read keeps the take over from being sent", async ({
+  page,
+}) => {
+  const held = Promise.withResolvers<void>()
+  const retention = () => held.promise.then(() => ({ enabled: false, web: false }))
+  await open(page, { pane: false }, { retention })
+  await button(page, "Take over").click()
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect.poll(() => calls(page, "stop")).toHaveLength(1)
+  held.resolve()
+  await page.waitForTimeout(500)
+  expect(await calls(page, "takeover")).toEqual([])
+})
+
+test("a refused Stop stays said when the files answer after it", async ({ page }) => {
+  await open(page, { refuse: { stop: { message: "The computer could not be stopped." } } })
+  await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+  await button(page, "Files").click()
+  await button(page, "Stop").click()
+  await button(page, "Stop now").click()
+  await expect(bar(page)).toContainText("The computer could not be stopped.")
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(button(page, "Files")).not.toHaveAttribute("aria-disabled", "true")
+  await expect(bar(page)).toContainText("The computer could not be stopped.")
+})
+
+test("what is on its way from the bar holds up the same computer's card in Tasks", async ({ page }) => {
+  await open(page, {}, { storage: TASKS })
+  const card = page.locator('[data-component="vxs-tasks-cloud"]')
+  await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
+  await button(page, "Files").click()
+  await expect(card.getByRole("button", { name: "Take over" })).toBeDisabled()
+  await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeEnabled()
+  await cloud(page, (cloud) => void (cloud.waits = []), undefined)
+  await expect(card.getByRole("button", { name: "Take over" })).toBeEnabled()
+})
+
 test("Stop on a card in the Tasks pane takes two presses, and a held key is one", async ({ page }) => {
   await open(page, {}, { storage: TASKS })
   const card = page.locator('[data-component="vxs-tasks-cloud"]')
@@ -346,16 +397,19 @@ for (const code of ["LOCAL_OFF", "SIGN_IN"]) {
   })
 }
 
-test("with the redesign off, one computer's action does not hold up another one's Stop", async ({ page }) => {
+test("with the redesign off, one computer's action holds up neither another one nor Stop", async ({ page }) => {
   await open(page, { runs: TWO_RUNS, linked: [RUN] }, { on: false })
   const of = (title: string) => page.locator('[data-component="hosted-bar"]').filter({ hasText: title })
   await cloud(page, (cloud) => void (cloud.waits = ["files"]), undefined)
   await of(CLOUD_TITLE).getByRole("button", { name: "Files" }).click()
-  await expect(of(CLOUD_TITLE).getByRole("button", { name: "Stop" })).toBeDisabled()
+  await expect(of(CLOUD_TITLE).getByRole("button", { name: "Take over" })).toBeDisabled()
   await of("Nightly import").getByRole("button", { name: "Stop", exact: true }).click()
   await of("Nightly import").getByRole("button", { name: "Stop now" }).click()
   await expect(of("Nightly import")).toHaveCount(0)
-  expect(await calls(page, "stop")).toEqual([{ kind: "stop", id: OTHER_RUN }])
+  await of(CLOUD_TITLE).getByRole("button", { name: "Stop", exact: true }).click()
+  await of(CLOUD_TITLE).getByRole("button", { name: "Stop now" }).click()
+  await expect(of(CLOUD_TITLE)).toHaveCount(0)
+  expect((await calls(page, "stop")).map((call) => call.id)).toEqual([OTHER_RUN, RUN])
 })
 
 test("a lost view is tried three more times, then the person decides", async ({ page }) => {

@@ -218,6 +218,7 @@ function fakeHosted(options: Install) {
     },
     liveView: async (input: { id: string; mode: string }) => {
       cloud.calls.push({ kind: "window", ...input })
+      await turn("window")
       cloud.driving = cloud.driving.filter((run) => run !== input.id).concat(input.mode === "control" ? [input.id] : [])
       return { ok: true }
     },
