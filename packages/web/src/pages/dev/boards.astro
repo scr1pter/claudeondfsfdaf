@@ -1,0 +1,37 @@
+---
+// Every board the site can play, with each of its stories and all of its states, on one page. For looking at the demos
+// while working on them; it only exists on the dev server. Add ?board=Chat for one of them.
+import BoardDemo from "../../components/marketing/BoardDemo.astro"
+import MarketingLayout from "../../components/marketing/MarketingLayout.astro"
+import { boardNames } from "../../boards/load"
+import { boards } from "../../boards/scenes"
+
+if (!import.meta.env.DEV) return Astro.redirect("/", 302)
+
+const only = Astro.url.searchParams.get("board")
+const demos = boardNames.filter((name) => !only || name === only).flatMap((name) => {
+  const stories = Object.keys(boards[name].stories)
+  return (stories.length ? stories : [undefined]).map((story) => ({ name, story }))
+})
+---
+
+<MarketingLayout title="Boards" description="The boards the site can play.">
+  <main style="width: min(1520px, calc(100% - 40px)); margin: 120px auto; display: grid; gap: 120px">
+    {
+      demos.map((demo) => (
+        <section>
+          <h2 style="margin: 0 0 20px; color: #f5f5f7; font-size: 22px">
+            {demo.name}
+            {demo.story && ` · ${demo.story}`}
+          </h2>
+          <BoardDemo
+            board={demo.name}
+            story={demo.story}
+            states={Object.fromEntries(Object.keys(boards[demo.name].states).map((state) => [state, state]))}
+            label={`${demo.name} ${demo.story ?? ""}`}
+          />
+        </section>
+      ))
+    }
+  </main>
+</MarketingLayout>

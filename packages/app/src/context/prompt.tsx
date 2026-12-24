@@ -1,14 +1,14 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { useParams, useSearchParams } from "@solidjs/router"
-import { batch, createMemo, createRoot, getOwner, onCleanup, type Accessor } from "solid-js"
+import { batch, createMemo, createRoot, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
 import { createStore, type SetStoreFunction } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
 import { Persist, persisted } from "@/utils/persist"
 import { useServerSDK } from "./server-sdk"
 import type { ServerScope } from "@/utils/server-scope"
 import { useSDK } from "./sdk"
-import { useTabs, type Tab } from "./tabs"
+import { useTabs, type DraftTab, type Tab } from "./tabs"
 import { ServerConnection } from "./server"
 import { requireServerKey } from "@/utils/session-route"
 import { useSettings } from "./settings"
@@ -169,15 +169,7 @@ function isCommentItem(item: ContextItem | (ContextItem & { key: string })) {
   return item.type === "file" && !!item.comment?.trim()
 }
 
-function createPromptActions(
-  setStore: SetStoreFunction<{
-    prompt: Prompt
-    cursor?: number
-    context: {
-      items: (ContextItem & { key: string })[]
-    }
-  }>,
-) {
+function createPromptActions(setStore: SetStoreFunction<PromptStore>) {
   return {
     set(prompt: Prompt, cursorPosition?: number) {
       const next = clonePrompt(prompt)
@@ -190,6 +182,7 @@ function createPromptActions(
       batch(() => {
         setStore("prompt", clonePrompt(DEFAULT_PROMPT))
         setStore("cursor", 0)
+        setStore("shell", undefined)
       })
     },
   }
@@ -203,6 +196,8 @@ type PromptSession = ReturnType<typeof createPromptSession>
 type PromptStore = {
   prompt: Prompt
   cursor?: number
+  /** The words are a command for the terminal: kept with them, so they never come back as a message to a model. */
+  shell?: true
   context: {
     items: (ContextItem & { key: string })[]
   }
@@ -298,6 +293,14 @@ function createPromptStateValue(store: PromptStore, setStore: SetStoreFunction<P
         ])
       },
     },
+    /** What is typed here is for the terminal; also while the box is still empty. */
+    terminal: () => !!store.shell,
+    /** The words it holds are a command for the terminal. */
+    shell: () => !!store.shell && value.dirty(),
+    /** Every write goes to storage and to the other windows, so one that changes nothing is none. */
+    setShell: (shell: boolean) => {
+      if (untrack(() => !!store.shell) !== shell) setStore("shell", shell ? true : undefined)
+    },
     set: actions.set,
     reset: actions.reset,
     capture: () => value,
@@ -319,6 +322,27 @@ export const createTabPromptState = (
   tab: Tab,
   ...args: Parameters<typeof createPromptSession>
 ) => tabs.state(tab, "prompt", () => createPromptSession(...args))
+
+/**
+ * A draft becomes a session without being sent: what its box holds goes into the session's box. Before the draft is
+ * promoted, which deletes its copy.
+ */
+export async function carryPrompt(
+  tabs: ReturnType<typeof useTabs>,
+  draft: DraftTab,
+  session: { id: string; directory: string },
+  scope: ServerScope,
+) {
+  const from = createTabPromptState(tabs, draft, scope, { draftID: draft.draftID })
+  const to = createTabPromptState(tabs, { type: "session", server: draft.server, sessionId: session.id }, scope, {
+    dir: base64Encode(session.directory),
+    id: session.id,
+  })
+  await Promise.all([from.ready.promise, to.ready.promise])
+  from.context.items().forEach(to.context.add)
+  to.set(from.current(), from.cursor())
+  return { from: from.capture(), to: to.capture() }
+}
 
 export const { use: usePrompt, provider: PromptProvider } = createSimpleContext({
   name: "Prompt",
