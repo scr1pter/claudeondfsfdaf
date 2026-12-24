@@ -20,6 +20,7 @@ import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
 import { pickerModelName } from "@/utils/provider-brand"
 import { LiveOrbit } from "../header/live-popover"
+import { VECTOR } from "../screens/onboarding/first-run"
 import { useSignIn } from "../screens/onboarding/sign-in"
 import { useAccountRow } from "../sidebar/footer/account"
 import type { setupSteps } from "./new-session-model"
@@ -226,8 +227,13 @@ function useModelWords(account: ReturnType<typeof useAccountRow>["row"]) {
     const row = account()
     const plan = row.kind === "account" && row.subscribed ? row.plan : undefined
     const current = local.model.current()
-    if (!current)
-      return plan ? language.t("vxs.new.setup.model.pick.plan", { plan }) : language.t("vxs.new.setup.model.pick.any")
+    if (!current) {
+      if (plan) return language.t("vxs.new.setup.model.pick.plan", { plan })
+      const own = local.model
+        .list()
+        .some((item) => item.provider.source === "api" && !VECTOR.includes(item.provider.id))
+      return language.t(own ? "vxs.new.setup.model.pick.key" : "vxs.new.setup.model.pick.any")
+    }
     const model = pickerModelName(current)
     if (current.provider.id === ModelPlanStatus.PROVIDER_ID)
       return plan
