@@ -984,7 +984,9 @@ test("a repository unfolded and closed before the connection was down has no old
 }) => {
   const server = archiveServer()
   await open(page, server, {}, true, `/${base64Encode(site)}/session/ses_site_0`)
-  await page.route(/\/find\/file\?/, (route) => route.fulfill({ json: ["vector"] }))
+  await page.route(/\/file\?/, (route) =>
+    route.fulfill({ json: route.request().url().includes("/find/file") ? ["vector"] : [] }),
+  )
   await page.getByRole("button", { name: "Show 7 more" }).click()
   await expect(row(page, "ses_older_6")).toBeVisible()
   const vector = page.locator(`[data-vxs-key="${projects[0]!.directory}"]`)
@@ -998,9 +1000,10 @@ test("a repository unfolded and closed before the connection was down has no old
   await page.locator('[data-vxs-part="tree-host-head"]').first().hover()
   await page.getByRole("button", { name: /^New session on / }).click()
   await page.getByRole("menuitem", { name: "Open a folder…" }).click()
-  const picker = page.getByRole("dialog", { name: "Open a folder…" })
-  await picker.getByRole("textbox").fill("vector")
-  await picker.getByRole("button", { name: /^~\/ ?vector ?\/$/ }).click()
+  const picker = page.getByRole("dialog", { name: "Open a folder" })
+  await picker.getByRole("textbox", { name: "Folder" }).fill("vector")
+  await picker.getByRole("radio", { name: "vector" }).click()
+  await picker.getByRole("button", { name: "Open", exact: true }).click()
   await expect(vector).toHaveCount(1)
   await expect(row(page, WARN_ID)).toHaveCount(1)
   await page.waitForTimeout(500)
