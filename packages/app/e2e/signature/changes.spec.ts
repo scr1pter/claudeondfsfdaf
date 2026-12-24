@@ -174,6 +174,28 @@ for (const on of [true, false]) {
     answer()
     await expect(offer).toHaveCount(0)
   })
+
+  test(`${on ? "flag on" : "flag off"}: a session in a folder with no repository names no branch`, async ({ page }) => {
+    const setup = scenario({ empty: true })
+    await page.setViewportSize({ width: 1520, height: 900 })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    // What the engine says about a folder without Git, and about a checkout that is on no branch.
+    await page.route(/\/vcs(\?|$)/, (route) =>
+      ["fetch", "xhr"].includes(route.request().resourceType())
+        ? route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, json: {} })
+        : route.fallback(),
+    )
+    await seedSignature(page, { on, storage: setup.storage })
+    const read = page.waitForResponse((response) => new URL(response.url()).pathname === "/vcs")
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await read
+    const controls = on
+      ? page.locator('[data-vxs-tool="changes"]').locator("..")
+      : page.locator("[data-vector-session-controls]")
+    await expect(controls).toBeVisible()
+    await expect(controls.getByText("main", { exact: true })).toHaveCount(0)
+  })
 }
 
 const reader = (page: Page) => page.locator('[data-slot="session-review-v2-preview"]')
@@ -394,6 +416,20 @@ for (const on of [true, false]) {
     await expect.poll(() => at.commits).toEqual(["vector: This one"])
   })
 }
+
+test("flag on: a commit message corrected while it is checked is the one that is committed", async ({ page }) => {
+  await open(page, { on: true })
+  const at = await commitDialog(page, true)
+  await at.message.fill("Fix teh retry")
+  await at.commit.click()
+  await expect(at.checking).toBeVisible()
+  await at.message.fill("Fix the retry")
+  at.answer()
+  await expect(at.commit).toBeEnabled()
+  await at.commit.click()
+  await expect(at.dialog).toHaveCount(0)
+  await expect.poll(() => at.commits).toEqual(["vector: Fix the retry"])
+})
 
 test("flag on: the commit dialog commits the repository it was opened for, whichever is behind it by then", async ({
   page,

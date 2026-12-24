@@ -33,6 +33,14 @@ test("a row that goes after a key hands the keyboard to the message box", async 
   expect(document.activeElement === box()).toBe(true)
 })
 
+test("a row that goes by itself does so too, when the keyboard stands on it", async () => {
+  const button = document.querySelector("button")!
+  button.focus()
+  button.closest("p")!.remove()
+  await settled()
+  expect(document.activeElement === box()).toBe(true)
+})
+
 test("not after a click", async () => {
   press(1).closest("p")!.remove()
   await settled()

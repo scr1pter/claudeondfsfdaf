@@ -88,6 +88,12 @@ export function useLoosening() {
 
 export function LoosenDialog(props: { loosening: ReturnType<typeof useLoosening> }) {
   const ctx = useFrameContext()
+  // The engine says "sets Web access to Ask"; the board says it in a sentence of its own.
+  const loosens = (changes: readonly string[]) => {
+    const web = changes.length === 1 && /^sets Web access to (.+)$/.exec(changes[0])?.[1]
+    if (web) return ctx.t("vxs.settings.local.confirm.web", { choice: web })
+    return curly(changesText(changes) || ctx.t("vxs.settings.local.confirm.more"))
+  }
   return (
     <Show when={props.loosening.asked()} keyed>
       {(asked) => (
@@ -95,7 +101,7 @@ export function LoosenDialog(props: { loosening: ReturnType<typeof useLoosening>
           width={440}
           class="vxs-local-loosen"
           title={LOOSENING}
-          description={curly(changesText(asked.changes) || ctx.t("vxs.settings.local.confirm.more"))}
+          description={loosens(asked.changes)}
           onCancel={() => props.loosening.answer(false)}
           actions={
             <VxsButton kind="primary" onClick={() => props.loosening.answer(true)}>

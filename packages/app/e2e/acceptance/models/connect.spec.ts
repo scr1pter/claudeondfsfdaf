@@ -23,7 +23,8 @@ test.afterAll(async () => {
 /** The row of a provider in Settings > Providers & keys > Connected providers. */
 function connectedRow(settings: Locator, name: string) {
   return settings
-    .locator('[data-component="connected-providers-section"] .group')
+    .locator('[data-component="connected-providers-section"]')
+    .locator('.group, [data-vxs-settings="card-row"]')
     .filter({ has: settings.page().getByText(name, { exact: true }) })
 }
 
@@ -101,7 +102,8 @@ test("an API key from Show more providers connects DeepSeek; its model answers w
   expect(savedKeys().deepseek).toBeUndefined()
   expect((await providerList()).connected).not.toContain("deepseek")
   await page.keyboard.press("Escape")
-  expect(await pickerRows(page, "deepseek")).toEqual([])
+  // The page reads the project's models again once the engine has reloaded for the removed key.
+  await expect.poll(() => pickerRows(page, "deepseek")).toEqual([])
 
   await standIn.close()
   await restore()
@@ -194,7 +196,7 @@ test("a custom OpenAI-compatible provider: the form checks its fields, saves key
   expect(globalConfigFile().disabled_providers).toContain("acme-local")
   expect((await providerList()).connected).not.toContain("acme-local")
   await page.keyboard.press("Escape")
-  expect(await pickerRows(page, "acme")).toEqual([])
+  await expect.poll(() => pickerRows(page, "acme")).toEqual([])
 
   await standIn.close()
   await restore()
@@ -254,7 +256,8 @@ test("Disconnect on a provider Vector found from the environment does not claim 
   const disconnect = row.getByRole("button", { name: "Disconnect" })
   if ((await disconnect.count()) === 0) return
   await disconnect.click()
-  await expect(toast(page, "Vertex")).toBeVisible()
+  // A notice, or in the new design the row itself, which says why Vertex is still there.
+  await expect(toast(page, "Vertex").or(row.getByText("Vertex stays listed while")).first()).toBeVisible()
   // What a user should get: either Vertex is really gone, or no notice that says it is.
   const gone = !(await providerList()).connected.includes("google-vertex")
   const claimed = (await toast(page, "Vertex disconnected").count()) > 0

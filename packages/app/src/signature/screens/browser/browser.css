@@ -68,7 +68,10 @@ html[data-shell="signature"] [data-vxs-browser] {
   --vx-red: var(--vxs-failed);
 }
 
-html[data-shell="signature"] [data-vxs-browser] button,
+/* The buttons features/preview-inspect draws in its strip, its list and its notice keep the look they have there. */
+html[data-shell="signature"]
+  [data-vxs-browser]
+  button:where(:not([data-action^="preview-"], [data-component="preview-notice"] *)),
 html[data-shell="signature"] [data-vxs-browser-film] button,
 html[data-shell="signature"] [data-vxs-browser-servers] button {
   flex: none;

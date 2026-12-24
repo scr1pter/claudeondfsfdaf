@@ -11,7 +11,7 @@ import { seedSignature } from "./flag"
 
 type Computer = NonNullable<Parameters<typeof scenario>[0]>["computer"]
 
-async function open(page: Page, computer: Computer = {}, input: { width?: number; sidebar?: number } = {}) {
+async function open(page: Page, computer: Computer = {}, input: { width?: number } = {}) {
   const setup = scenario({ computer })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -19,7 +19,7 @@ async function open(page: Page, computer: Computer = {}, input: { width?: number
     on: true,
     storage: {
       ...setup.storage,
-      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: 383 }),
     },
   })
   await page.goto(setup.paths.session)
@@ -150,7 +150,12 @@ test("built-in blocks are fixed, defaults can be allowed, and an app is blocked 
   await button(page, "Block an app…").click()
   const search = root(page).getByRole("searchbox", { name: "Search apps" })
   await expect(search).toBeFocused()
+  // Apps are listed before anything is typed; the ones that are blocked already are not.
+  await expect(button(page, "Block Music")).toBeVisible()
+  await expect(button(page, "Block Mail")).toBeVisible()
+  await expect(button(page, "Block Messages")).toHaveCount(0)
   await search.fill("mu")
+  await expect(button(page, "Block Mail")).toHaveCount(0)
   await button(page, "Block Music").click()
   await expect(search).toHaveCount(0)
   await expect
@@ -159,7 +164,9 @@ test("built-in blocks are fixed, defaults can be allowed, and an app is blocked 
       method: "block",
       app: { key: "app:macos:com.apple.music", name: "Music" },
     })
-  await button(page, "Unblock Messages").click()
+  // The button goes with its row, and the keyboard stays in the section.
+  await button(page, "Unblock Messages").press("Enter")
+  await expect(page.locator('[data-section="vxs.settings.hands.blocked"] h2')).toBeFocused()
   await expect
     .poll(async () => (await changes(page)).at(-1))
     .toEqual({
@@ -211,9 +218,9 @@ test("what a company sets is shown as its choice and cannot be changed", async (
   await expect(page.getByRole("menuitemradio", { name: "30 days" })).toHaveCount(0)
 })
 
-for (const sidebar of [228, 460]) {
-  test(`the page fits with the sidebar at ${sidebar} px`, async ({ page }) => {
-    await open(page, {}, { sidebar, width: 1000 })
+for (const width of [772, 540]) {
+  test(`the page fits in a window of ${width} px`, async ({ page }) => {
+    await open(page, {}, { width })
     await button(page, "Change").click()
     await button(page, "Delete all screenshots").click()
     const overflow = await root(page).evaluate((node) => {
@@ -223,7 +230,7 @@ for (const sidebar of [228, 460]) {
         .map((item) => `${item.getAttribute("data-part") ?? item.tagName} ${item.textContent?.slice(0, 40)}`)
     })
     expect(overflow).toEqual([])
-    await page.screenshot({ path: test.info().outputPath(`hands-${sidebar}.png`) })
+    await page.screenshot({ path: test.info().outputPath(`hands-${width}.png`) })
   })
 }
 

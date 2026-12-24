@@ -502,13 +502,18 @@ test.describe("the menu of an agent", () => {
 })
 
 test.describe("search and filters", () => {
-  test("search narrows the agents, the summary and the messages, and Clear brings them back", async ({ page }) => {
+  test("search narrows the agents and leaves the counts, the conflict and the messages, as the board does", async ({
+    page,
+  }) => {
     await open(page)
     await dashboard(page).getByRole("searchbox", { name: "Search agents" }).fill("packaging")
     expect(await shown(page)).toEqual(["cloud:sample-0", "pw_packaging"])
-    await expect(dashboard(page)).toContainText("2 agents")
-    await expect(dashboard(page).getByRole("region", { name: "File conflicts" })).toHaveCount(0)
-    await expect(dashboard(page).getByRole("region", { name: "Messages between agents" })).toHaveCount(0)
+    await expect(dashboard(page)).toContainText("8 agents")
+    await expect(dashboard(page)).toContainText("1 file conflict")
+    await expect(dashboard(page).getByRole("region", { name: "File conflicts" })).toBeVisible()
+    await expect(dashboard(page).getByRole("region", { name: "Messages between agents" })).toBeVisible()
+    await dashboard(page).getByRole("searchbox").fill("Group: Menu")
+    expect(await shown(page)).toContain("pw_swarm2")
     await dashboard(page).getByRole("searchbox").fill("nobody works on this")
     await expect(dashboard(page)).toContainText("No matching agents")
     await dashboard(page).getByRole("button", { name: "Clear", exact: true }).click()
@@ -964,6 +969,22 @@ test.describe("a cloud session that needs the person", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await expect(card(page, `cloud:${ID}`)).toBeFocused()
     await expect(dashboard(page)).toBeVisible()
+  })
+
+  test("a double click on Take over does not give the computer back", async ({ page }) => {
+    await cloud(page, true)
+    await open(page)
+    await card(page, `cloud:${ID}`).click()
+    await page.getByRole("dialog").getByRole("button", { name: "Take over" }).click()
+    const mine = page.getByRole("dialog", { name: "You have control of Order the test phones" })
+    const back = mine.getByRole("button", { name: "Give back" })
+    await expect(back).toBeEnabled()
+    const box = (await back.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down({ clickCount: 2 })
+    await page.mouse.up({ clickCount: 2 })
+    await expect(back).toBeEnabled()
+    expect(await asked(page)).toEqual(["takeover", "control"])
   })
 
   test("under zero data retention it is watched and not taken over", async ({ page }) => {

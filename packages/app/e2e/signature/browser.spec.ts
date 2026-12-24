@@ -963,6 +963,11 @@ test("with the UI at 125 % the chat card stays under the pointer that drags it",
 })
 
 test("Tasks opens beside the page of the full view, not over it, and floats again after", async ({ page }) => {
+  await page.addInitScript(() => {
+    const key = "vector.backgroundTasks.pane.v2"
+    if (localStorage.getItem(key)) return
+    localStorage.setItem(key, JSON.stringify({ open: false, floating: true, expanded: false }))
+  })
   await open(page, { browser: "idle", tabs: false, stage: true })
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   await expect(header(page)).toBeVisible()
@@ -1234,6 +1239,8 @@ test("a link whose panel closes before it has the page opens in the default brow
 async function toOwnWindow(page: Page, answers: boolean) {
   await browser(page).getByRole("button", { name: "Open in a window" }).click()
   await expect.poll(async () => (await sent(page, "window.open")).length).toBe(1)
+  // The panel is gone from under the pointer, which now rests on the header: what the session used is told over the link.
+  await message(page).hover()
   await page.evaluate((answers) => {
     type Said = { type: string; key?: string; act?: { do: string; id: string; url: string } }
     const channel = new BroadcastChannel("vector.browser")
@@ -1253,6 +1260,9 @@ async function toOwnWindow(page: Page, answers: boolean) {
         (window as unknown as { __heard: { type: string; key?: string; act?: { do: string; url: string } }[] }).__heard,
     )
   await expect.poll(async () => (await heard()).map((item) => item.type)).toContain("snapshot")
+  // The panel went, so the header's usage is under the pointer now, and its hint would lie over the chat.
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-vxs-part="usage-tip"]')).toHaveCount(0)
   return async () => (await heard()).filter((item) => item.act?.do === "link")
 }
 
@@ -1859,6 +1869,13 @@ test("the page's errors are listed above the page, which makes room, and go into
   await expect(list.getByRole("listitem")).toHaveCount(2)
   const box = (await list.boundingBox())!
   await expect.poll(async () => (await view(page)).y).toBeCloseTo(before.y + box.height, 0)
+  // The panel's own buttons have no space around their words. These have.
+  const [all, clear] = await Promise.all(
+    ["Send all", "Clear"].map((name) => list.getByRole("button", { name, exact: true }).boundingBox()),
+  )
+  expect(clear!.x - all!.x - all!.width).toBeGreaterThanOrEqual(4)
+  for (const button of await list.getByRole("button", { name: /^(Send|Clear)/ }).all())
+    expect(await button.evaluate((item) => parseFloat(getComputedStyle(item).paddingLeft))).toBeGreaterThanOrEqual(8)
   await list.getByRole("button", { name: "Send all" }).click()
   await expect(list).toHaveCount(0)
   await expect(chips(page)).toHaveCount(1)

@@ -13,7 +13,7 @@ function reply(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) })
 }
 
-/** Connected tools: on the old design's Agents tab of Settings, or the place a row of the new design's Agents page opens. */
+/** Connected tools: on the old design's Agents tab in Settings; the new design's Agents page opens its own screen. */
 async function connectedTools(page: Page) {
   const settings = await openSettings(page, "Agents")
   const tools = settings.locator('[data-component="connected-tools"]')
@@ -27,6 +27,12 @@ async function connectedTools(page: Page) {
   await expect(settings).toHaveCount(0)
   return page.getByRole("region", { name: "Connected tools", exact: true })
 }
+
+/** What a review may cost, in dollars. */
+const reviewCap = (tools: Locator) => tools.getByRole("textbox", { name: /^Review cap( in dollars)?$/ })
+
+/** The new design's button that says when reviews run after a run, and opens the choices. */
+const afterRun = (tools: Locator) => tools.getByRole("button", { name: /^After a run: / })
 
 test("connected write approval shows the full patch as text before an explicit once-only decision", async ({
   page,
@@ -73,7 +79,7 @@ test("connected settings keep an unsaved draft and focus when a run refreshes", 
   })
   await app.open()
   const tools = await connectedTools(page)
-  const cap = tools.getByRole("textbox", { name: "Review cap", exact: true })
+  const cap = reviewCap(tools)
   await expect(cap).toBeVisible()
   await cap.fill("1.25")
   const refresh = page.waitForResponse((response) => new URL(response.url()).pathname === "/experimental/connect/runs")
@@ -86,42 +92,99 @@ test("connected settings keep an unsaved draft and focus when a run refreshes", 
   expect(app.capture.config).toEqual([])
 })
 
-test("Connected tools offers report mode but cannot newly select automatic repair", async ({ page }) => {
-  const app = await setup(page, { capabilities: { connections: true }, globalConfig: {} })
-  await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
-  await app.open()
-  const tools = await connectedTools(page)
-  const mode = tools.getByRole("combobox", { name: "After-run review", exact: true })
-  await expect(mode).toHaveValue("off")
-  // Playwright's disabled matcher follows the enclosing label to the select.
-  await expect(mode.locator('option[value="repair"]')).toHaveJSProperty("disabled", true)
-  await mode.selectOption("report")
-  await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
-  await expect
-    .poll(() => app.capture.config)
-    .toEqual([{ connect: { review: { after_run: "report", before_commit: "offer", max_rounds: 1, max_cost_usd: 2 } } }])
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("Connected tools offers report mode but cannot newly select automatic repair", async ({ page }) => {
+    const app = await setup(page, { capabilities: { connections: true }, globalConfig: {} })
+    await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
+    await app.open()
+    const tools = await connectedTools(page)
+    const mode = tools.getByRole("combobox", { name: "After-run review", exact: true })
+    await expect(mode).toHaveValue("off")
+    // Playwright's disabled matcher follows the enclosing label to the select.
+    await expect(mode.locator('option[value="repair"]')).toHaveJSProperty("disabled", true)
+    await mode.selectOption("report")
+    await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
+    await expect
+      .poll(() => app.capture.config)
+      .toEqual([
+        { connect: { review: { after_run: "report", before_commit: "offer", max_rounds: 1, max_cost_usd: 2 } } },
+      ])
+  })
+
+  test("Connected tools retains a saved repair setting when another review setting changes", async ({ page }) => {
+    const app = await setup(page, {
+      capabilities: { connections: true },
+      globalConfig: {
+        connect: { review: { after_run: "repair", before_commit: "offer", max_rounds: 1, max_cost_usd: 2 } },
+      },
+    })
+    await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
+    await app.open()
+    const tools = await connectedTools(page)
+    const mode = tools.getByRole("combobox", { name: "After-run review", exact: true })
+    await expect(mode).toHaveValue("repair")
+    await expect(mode.locator('option[value="repair"]')).toHaveJSProperty("disabled", true)
+    await tools.getByRole("textbox", { name: "Review cap", exact: true }).fill("1.25")
+    await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
+    await expect
+      .poll(() => app.capture.config)
+      .toEqual([
+        { connect: { review: { after_run: "repair", before_commit: "offer", max_rounds: 1, max_cost_usd: 1.25 } } },
+      ])
+  })
 })
 
-test("Connected tools retains a saved repair setting when another review setting changes", async ({ page }) => {
-  const app = await setup(page, {
-    capabilities: { connections: true },
-    globalConfig: {
-      connect: { review: { after_run: "repair", before_commit: "offer", max_rounds: 1, max_cost_usd: 2 } },
-    },
+// The new screen saves each review setting when it is picked. e2e/signature/connections.spec.ts proves that Repair cannot
+// be picked ("a review setting is saved when picked, and running work is asked about first").
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("Connected tools has reviews off after a run at first, and saves Report with the other defaults", async ({
+    page,
+  }) => {
+    const app = await setup(page, { capabilities: { connections: true }, globalConfig: {} })
+    await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
+    await app.open()
+    const tools = await connectedTools(page)
+    await expect(afterRun(tools)).toHaveAccessibleName("After a run: Off")
+    await afterRun(tools).click()
+    await page.getByRole("menuitemradio", { name: "Report", exact: true }).click()
+    await expect
+      .poll(() => app.capture.config)
+      .toEqual([
+        { connect: { review: { after_run: "report", before_commit: "offer", max_rounds: 1, max_cost_usd: 2 } } },
+      ])
+    await expect(afterRun(tools)).toHaveAccessibleName("After a run: Report")
   })
-  await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
-  await app.open()
-  const tools = await connectedTools(page)
-  const mode = tools.getByRole("combobox", { name: "After-run review", exact: true })
-  await expect(mode).toHaveValue("repair")
-  await expect(mode.locator('option[value="repair"]')).toHaveJSProperty("disabled", true)
-  await tools.getByRole("textbox", { name: "Review cap", exact: true }).fill("1.25")
-  await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
-  await expect
-    .poll(() => app.capture.config)
-    .toEqual([
-      { connect: { review: { after_run: "repair", before_commit: "offer", max_rounds: 1, max_cost_usd: 1.25 } } },
-    ])
+
+  test("Connected tools retains a saved repair setting when another review setting changes", async ({ page }) => {
+    const app = await setup(page, {
+      capabilities: { connections: true },
+      globalConfig: {
+        connect: { review: { after_run: "repair", before_commit: "offer", max_rounds: 1, max_cost_usd: 2 } },
+      },
+    })
+    await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => reply(route, []))
+    await app.open()
+    const tools = await connectedTools(page)
+    await expect(afterRun(tools)).toHaveAccessibleName("After a run: Repair")
+    await afterRun(tools).click()
+    const repair = page.getByRole("menuitemradio", { name: "Repair", exact: true })
+    await expect(repair).toBeChecked()
+    await expect(repair).toBeDisabled()
+    await page.keyboard.press("Escape")
+    await expect(repair).toHaveCount(0)
+    await reviewCap(tools).fill("1.25")
+    await reviewCap(tools).press("Enter")
+    await expect
+      .poll(() => app.capture.config)
+      .toEqual([
+        { connect: { review: { after_run: "repair", before_commit: "offer", max_rounds: 1, max_cost_usd: 1.25 } } },
+      ])
+    await expect(afterRun(tools)).toHaveAccessibleName("After a run: Repair")
+  })
 })
 
 test("Connected tools fixes an existing owned run through an identifier-only composer handoff", async ({ page }) => {
@@ -489,9 +552,18 @@ for (const label of ["Fix", "Fix in a worktree", "Dismiss"]) {
   })
 }
 
-test("a pending connected-review save confirmation cannot apply after same-SDK authority retirement", async ({
-  page,
-}) => {
+/** Changes the review cap and asks for it to be saved: with a button in the old design, at once in the new one. */
+async function saveCap(tools: Locator, design: "old" | "new") {
+  await reviewCap(tools).fill("1.25")
+  if (design === "old") return tools.getByRole("button", { name: "Save review settings", exact: true }).click()
+  return reviewCap(tools).press("Enter")
+}
+
+/**
+ * The owner has to be verified again while the question about a save is open, and the answer is yes. `waits` proves that
+ * nothing can be saved meanwhile. Ends with the owner still unverified, and returns what verifies them.
+ */
+async function answerAfterRetirement(page: Page, design: "old" | "new", waits: (tools: Locator) => Promise<void>) {
   const app = await setup(page, {
     capabilities: { connections: true },
     globalConfig: {},
@@ -512,25 +584,23 @@ test("a pending connected-review save confirmation cannot apply after same-SDK a
   })
   await app.open()
   const tools = await connectedTools(page)
-  await tools.getByRole("textbox", { name: "Review cap", exact: true }).fill("1.25")
-  await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
+  await saveCap(tools, design)
   const title = { name: "Save connected review settings?" }
   const confirm = page.getByRole("dialog", title).or(page.getByRole("alertdialog", title))
   await expect(confirm).toBeVisible()
   fresh = true
   await app.send("global.disposed", {}, "global")
   await expect.poll(() => reads).toBeGreaterThan(0)
-  await expect(tools.getByRole("button", { name: "Save review settings", exact: true })).toHaveCount(0)
+  await waits(tools)
   await confirm.getByRole("button", { name: "Save anyway", exact: true }).click()
   await expect(confirm).toHaveCount(0)
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
   expect(app.capture.config).toEqual([])
-  release()
-})
+  return { app, tools, release }
+}
 
-test("closing Connected tools during the save-confirmation owner read cannot save after that read completes", async ({
-  page,
-}) => {
+/** Connected tools is closed while the engine is still asked what a save would stop, and the answer comes later. */
+async function closeWhileAsking(page: Page, design: "old" | "new") {
   const app = await setup(page, {
     capabilities: { connections: true, backgroundShells: true },
     globalConfig: {},
@@ -561,9 +631,8 @@ test("closing Connected tools during the save-confirmation owner read cannot sav
   })
   await app.open()
   const tools = await connectedTools(page)
-  await tools.getByRole("textbox", { name: "Review cap", exact: true }).fill("1.25")
   hold = true
-  await tools.getByRole("button", { name: "Save review settings", exact: true }).click()
+  await saveCap(tools, design)
   await entered
   await page.keyboard.press("Escape")
   await expect(tools).toHaveCount(0)
@@ -576,6 +645,51 @@ test("closing Connected tools during the save-confirmation owner read cannot sav
   await (await response).finished()
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
   expect(app.capture.config).toEqual([])
+}
+
+test.describe("the old design", () => {
+  test.use({ design: "old" })
+
+  test("a pending connected-review save confirmation cannot apply after same-SDK authority retirement", async ({
+    page,
+  }) => {
+    const { release } = await answerAfterRetirement(page, "old", (tools) =>
+      expect(tools.getByRole("button", { name: "Save review settings", exact: true })).toHaveCount(0),
+    )
+    release()
+  })
+
+  test("closing Connected tools during the save-confirmation owner read cannot save after that read completes", async ({
+    page,
+  }) => {
+    await closeWhileAsking(page, "old")
+  })
+})
+
+test.describe("the new design", () => {
+  test.use({ design: "new" })
+
+  test("a pending connected-review save confirmation cannot apply after same-SDK authority retirement", async ({
+    page,
+  }) => {
+    // The settings stay on the new screen, and nothing on it can be changed until the owner is verified. The question
+    // hides the page behind it from roles, so the button is found by its label there.
+    const { app, tools, release } = await answerAfterRetirement(page, "new", (tools) =>
+      expect(tools.getByLabel(/^After a run: /)).toHaveAttribute("aria-disabled", "true"),
+    )
+    await expect(afterRun(tools)).toHaveAttribute("aria-disabled", "true")
+    await expect(reviewCap(tools)).toHaveJSProperty("readOnly", true)
+    release()
+    await expect(afterRun(tools)).not.toHaveAttribute("aria-disabled")
+    await expect(reviewCap(tools)).toHaveValue("2")
+    expect(app.capture.config).toEqual([])
+  })
+
+  test("closing Connected tools during the save-confirmation owner read cannot save after that read completes", async ({
+    page,
+  }) => {
+    await closeWhileAsking(page, "new")
+  })
 })
 
 const vectorscopeMember = {

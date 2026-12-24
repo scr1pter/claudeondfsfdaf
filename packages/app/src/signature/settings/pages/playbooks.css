@@ -49,6 +49,10 @@ html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input:foc
   border-color: rgba(182, 159, 247, 0.45);
 }
 
+html[data-shell="signature"] [data-vxs-playbooks] [data-part="fields"] input[aria-invalid="true"] {
+  border-color: rgba(238, 131, 136, 0.45);
+}
+
 html[data-shell="signature"] [data-vxs-playbooks] [data-part="buttons"] {
   display: flex;
   justify-content: flex-end;

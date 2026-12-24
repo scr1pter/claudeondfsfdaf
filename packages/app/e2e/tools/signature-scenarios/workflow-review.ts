@@ -503,7 +503,10 @@ function openWhenReady(open: { workspace?: string; run?: string }) {
   // The dev server adds a time to the address of an edited module, and its bare address would load a second copy, with
   // a list of overlays the app never reads. So the address is the one the app's own module imports. (The page's list of
   // requests has it too, but is empty under the gate's fixed clock.)
+  // The packed app has no such address: there e2e/vite.config.ts hands the two modules over.
   const load = async (name: string) => {
+    const packed = (window as unknown as { __signatureModules?: Record<string, unknown> }).__signatureModules
+    if (packed) return packed[name]
     const source = await fetch("/src/signature/frame/frame-context.ts").then((response) => response.text())
     return import(new RegExp(`from "([^"]*/${name}\\.tsx[^"]*)"`).exec(source)![1]!)
   }

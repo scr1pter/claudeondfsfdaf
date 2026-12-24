@@ -232,6 +232,24 @@ test("flag on: a plain question is answered on the card", async ({ page }) => {
   await expect(pane.locator(".vxs-tasks-answer-box").filter({ has: page.locator(".vxs-tasks-answer") })).toBeFocused()
 })
 
+test("flag on: Ask the agent on a finding stays in this conversation while a question waits", async ({ page }) => {
+  await open(page, { finding: true })
+  const made: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/session$/.test(new URL(request.url()).pathname)) made.push(request.url())
+  })
+  await expect(page.locator('[data-component="session-prompt-dock"]')).toContainText("Should the list include")
+  await page
+    .getByRole("article", { name: /^Vectorscope finding/ })
+    .getByRole("button", { name: "Ask the agent" })
+    .click()
+  // It waits behind the question, as a typed message does.
+  await expect(page.getByRole("button", { name: "Steer" })).toBeVisible()
+  await expect(page.locator("#main-content, main").first()).toContainText("Vectorscope found a problem")
+  await expect(page).toHaveURL(/ses_warn/)
+  expect(made).toEqual([])
+})
+
 test("flag on: Hands in another conversation is named, and its card's controls reach the computer", async ({
   page,
 }) => {

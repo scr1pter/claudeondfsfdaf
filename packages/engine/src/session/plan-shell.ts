@@ -3,6 +3,7 @@ export * as PlanShell from "./plan-shell"
 import path from "path"
 import { Effect } from "effect"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { GitGuard } from "@vectordevai/core/git-guard"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
 import { UntrustedGitEnvironment } from "@vectordevai/core/untrusted-git-environment"
@@ -256,5 +257,7 @@ const FLAGS: Record<string, string> = {
   log: " --no-ext-diff --no-textconv",
 }
 
-export const UNPREPARED =
+/** Why `hardened` gave nothing: Vector's own git may not start there, which says what to do about it, or the settings. */
+export const unprepared = (cwd: string, env: NodeJS.ProcessEnv) =>
+  GitGuard.start(["status"], cwd, env).refused ??
   "Vector could not switch off the programs this repository's Git settings can start, so the command was not run."

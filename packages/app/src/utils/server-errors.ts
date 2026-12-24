@@ -82,6 +82,14 @@ export function isPassingError(error: unknown) {
   return typeof cause.status !== "number" || cause.status >= 500 || cause.status === 408 || cause.status === 429
 }
 
+/** The engine answered and says what is wrong. A server that is away, or a proxy before it, gives no such words. */
+export function isEngineError(error: unknown) {
+  const body = unwrapNamedError(error)
+  if (structuredMessage(body) !== undefined) return true
+  if (typeof body !== "object" || body === null || isPassingError(error)) return false
+  return "_tag" in body || ("name" in body && "data" in body)
+}
+
 export function isLocalSessionNotFoundError(error: unknown, sessionID: string) {
   return error instanceof Error && error.message === sessionNotFoundMessage(sessionID)
 }

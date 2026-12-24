@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
 import { Egress } from "@vectordevai/core/local-mode/egress"
@@ -10,6 +10,9 @@ import { OpenFolders } from "@vectordevai/core/open-folders"
 
 import { fakeVercel } from "../../test/fake-vercel"
 import { plantInside, plantLinkedBin, repository, temporary } from "./git.fixture"
+
+// A log says "~" for the home folder, and on some computers the folder for temporary files is in it.
+const logged = (path: string) => path.replace(homedir(), "~")
 
 // publish reaches electron-store through cloud-console and electron's shell
 // through cloud-connections, so both are mocked before it is imported.
@@ -238,13 +241,14 @@ echo "https://${preview.url}"
         PATH: await plantLinkedBin(root, join(tmp.path, "elsewhere"), marker, ["npx", "vercel", "git", "sh"]),
       })
       refreshAgentEnvironment()
-      Egress.configure(LocalPolicy.resolve({ global: { enabled } }))
+      // The person allows Vector Cloud: without that nothing is published (the next test).
+      Egress.configure(LocalPolicy.resolve({ global: { enabled, allow: [{ source: "vector-cloud", reason: "a test" }] } }))
       // No project is named here, so what counts is that Vector has it open.
       OpenFolders.add(root)
       expect(await detectPublishTargets()).toMatchObject([{ available: true }])
       expect(existsSync(marker)).toBe(false)
       const result = await publishProject({ projectPath: root, target: "vercel" })
-      expect(result.log).toContain(`ran --yes vercel@${VERCEL_CLI_VERSION} deploy --yes --cwd ${root}\n`)
+      expect(result.log).toContain(`ran --yes vercel@${VERCEL_CLI_VERSION} deploy --yes --cwd ${logged(root)}\n`)
       expect(result.log).toContain("signed in yes, status=")
       expect(result).toMatchObject({ ok: true, providerDeploymentId: "dpl_own" })
       // With Vector Local on the CLI finds no repository, for git would run what the one in it names. With it off that
@@ -256,6 +260,37 @@ echo "https://${preview.url}"
       Object.assign(process.env, { HOME, PATH, SHELL })
       refreshAgentEnvironment()
     }
+  })
+
+  test("the Vercel CLI starts only once Vector Local allows Vector Cloud, and the network log lists it", async () => {
+    const ran = join(directory, "ran")
+    const cli = join(directory, "vercel")
+    await writeFile(cli, `#!/bin/sh\ntouch '${ran}'\necho "https://shop.vercel.app"\n`, { mode: 0o755 })
+    const run = async () => {
+      const seen = new Set(Egress.events().map((event) => event.id))
+      const result = await runVercel({ command: [cli], args: ["deploy"], cwd: directory, token: "fixture-token" })
+      return {
+        result,
+        lines: Egress.events()
+          .filter((event) => !seen.has(event.id))
+          .map((event) => `${event.decision} ${event.method} ${event.source} ${event.origin}`),
+      }
+    }
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    const held = await run()
+    expect(existsSync(ran)).toBe(false)
+    expect(held.result).toMatchObject({
+      ok: false,
+      blocked: expect.stringContaining("Vector Local blocked the Vercel CLI."),
+    })
+    expect(held.lines).toEqual(["block POST vector-cloud https://api.vercel.com"])
+    Egress.configure(
+      LocalPolicy.resolve({ global: { enabled: true, allow: [{ source: "vector-cloud", reason: "a test" }] } }),
+    )
+    const sent = await run()
+    expect(existsSync(ran)).toBe(true)
+    expect(sent.result).toMatchObject({ ok: true, log: expect.stringContaining("https://shop.vercel.app") })
+    expect(sent.lines).toEqual(["allow POST vector-cloud https://api.vercel.com"])
   })
 
   // `pnpm env use` puts an npx in pnpm's home that starts files in a folder beside it.
@@ -344,7 +379,7 @@ echo "https://${preview.url}"
       url: "https://shop-preview1.vercel.app/",
       providerDeploymentId: "dpl_preview",
     })
-    expect(result.log).toContain(`args deploy --yes --cwd ${project}\n`)
+    expect(result.log).toContain(`args deploy --yes --cwd ${logged(project)}\n`)
     expect(result.log).toContain(`org=team_1 project=${remote.id}`)
     expect(result.log).not.toContain(api.token)
     expect(browsed).toEqual(["https://shop-preview1.vercel.app"])
@@ -388,7 +423,7 @@ echo "https://${preview.url}"
       productionUrl: "https://shop.vercel.app",
       url: "https://shop.vercel.app",
     })
-    expect(result.log).toContain(`args deploy --yes --prod --skip-domain --cwd ${project}\n`)
+    expect(result.log).toContain(`args deploy --yes --prod --skip-domain --cwd ${logged(project)}\n`)
     expect(order).toEqual(["check shop-new.vercel.app"])
     expect(remote.productionId).toBe("dpl_new")
     expect(listDeployments(project)[0]).toMatchObject({
@@ -813,7 +848,9 @@ echo "https://${preview.url}"
       cli,
       `${await readFile(cli, "utf8")}\necho '${join(directory, "elsewhere", ".git")}' > '${planted}'\n`,
     )
-    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    Egress.configure(
+      LocalPolicy.resolve({ global: { enabled: true, allow: [{ source: "vector-cloud", reason: "a test" }] } }),
+    )
     const result = await publishProject({ projectPath: project, target: "vercel" }, undefined, { command: [cli] })
     expect(result).toMatchObject({ ok: true, url: "https://shop-late.vercel.app/" })
     expect(result.notes?.join("\n")).toContain(
