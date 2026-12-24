@@ -12,6 +12,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
+import { AFTER_CLOSE, handFocus } from "../../frame/hand-focus"
 import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
@@ -420,7 +421,7 @@ function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(
               <CollapseGlyph />
             </Show>
           </Tool>
-          <Tool label={t("vxs.browser.close")} onClick={props.onClose}>
+          <Tool label={t("vxs.browser.close")} onClick={() => handFocus(props.onClose, AFTER_CLOSE)}>
             <CrossGlyph />
           </Tool>
         </Show>

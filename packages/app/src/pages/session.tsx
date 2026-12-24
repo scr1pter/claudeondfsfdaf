@@ -582,8 +582,7 @@ export default function Page() {
     open: desktopReviewOpen,
     pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
   })
-  const openingWidth = () =>
-    signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined
+  const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
@@ -950,7 +949,7 @@ export default function Page() {
   }
 
   const newSessionWorktree = createMemo(() => {
-    if (store.newSessionWorktree === "create") return "create"
+    if (store.newSessionWorktree !== "main") return store.newSessionWorktree
     const project = sync().project
     if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
@@ -2290,6 +2289,9 @@ export default function Page() {
             }}
             newSessionWorktree={newSessionWorktree()}
             onNewSessionWorktreeReset={() => setStore("newSessionWorktree", "main")}
+            onNewSessionWorktreeMade={(directory, from) => {
+              if (from.directory === sdk().directory) setStore("newSessionWorktree", directory)
+            }}
             onSubmit={() => {
               comments.clear()
               resumeScroll()
@@ -2504,12 +2506,11 @@ export default function Page() {
             queueing={signature() ? queueing : undefined}
           />
 
-          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
+          <Show when={signature()} fallback={<BackgroundTasksPane />}>
+            <TasksPane />
+          </Show>
           <BrowserStage />
-          <BrowserActivity
-            sessionID={params.id}
-            parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}
-          />
+          <BrowserActivity sessionID={params.id} parentOf={(sessionID) => sync().session.get(sessionID)?.parentID} />
         </div>
 
         <Show when={!terminalInColumn()}>

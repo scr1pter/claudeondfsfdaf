@@ -598,8 +598,8 @@ type Mode = "now" | "morning"
 export function DialogRunOnCloudComputer(props: {
   computer: HostedComputer
   prompt: string
-  /** Asked at Start: true, once the person has been told, when nothing may be sent. */
-  shut?: () => boolean
+  /** Asked at Start: true, once the person has been told, when nothing may be sent. `again` is Start pressed again. */
+  shut?: (again: () => void) => Promise<boolean>
   /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
   onStarted?: (cut: boolean) => void
 }) {
@@ -634,16 +634,22 @@ export function DialogRunOnCloudComputer(props: {
 
   const title = () => cleanTitle(prompt().split("\n")[0]?.slice(0, LIMITS.title))
   const deliverBy = () => deliverByFromTime(deliverAt(), Date.now())
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
 
   const start = async () => {
-    if (busy()) return
+    if (busy() || closed) return
     setProblem(undefined)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
-    if (props.shut?.()) return
     setBusy(true)
     const chat = props.computer.sessionID()
     try {
+      if (await props.shut?.(() => void start())) return
+      // Closed while it was asked: nothing starts.
+      if (closed) return
       if (mode() === "now") {
         const answer = await props.computer.request({
           kind: "start",
