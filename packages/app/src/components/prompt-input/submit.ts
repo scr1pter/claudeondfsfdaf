@@ -1219,6 +1219,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // the send started on is the one promoted to the new session.
     const sessionID = params.id
     const draftID = search.draftId
+    // Several checks below wait, and the page can show another session by then.
+    const moved = () => sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID
     const from = {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
       directory: destination.directory,
@@ -1249,7 +1251,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
       return
     }
-    if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+    if (moved()) return
 
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
@@ -1401,8 +1403,17 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       !(await input.confirmFreeModelTraining(routed.model))
     )
       return
-    // As above: the page can show another session by now, and this message is not for that one.
-    if (sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID) return
+    // The folder check can take a while: the message is for the page it was written on, so it stays in its box there,
+    // and the person is told, as nothing on the page they see now shows it.
+    if (moved()) {
+      showToast({
+        title: language.t("prompt.toast.promptSendFailed.title"),
+        description: prepared
+          ? undefined
+          : "You went to another page before it was sent. It is still in its message box.",
+      })
+      return
+    }
     if (first && !first.take()) return
 
     if (!prepared) {
@@ -1553,10 +1564,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const clearInput = () => {
-      if (!prepared) input.beforeClear?.()
+      const here = prompt.capture() === target
+      if (here && !prepared) input.beforeClear?.()
       const typed = submission.clear()
       if (typed) restorePastes(target, "", marks)
-      const here = prompt.capture() === target
       follow()
       // The page can show another session by now: its box is not this one's.
       if (prepared || !here) return
