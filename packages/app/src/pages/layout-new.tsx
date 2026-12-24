@@ -1485,6 +1485,13 @@ export default function NewLayout(props: ParentProps) {
     if (browserAgentRoute() || parallelWorkspacesRoute() || cloudRoute() || onPlace()) return
     setFullscreenReturnPath(path + (location.search ?? ""))
   })
+  // A first message can become its session while a place covers the draft: from then on the place covers that session.
+  createEffect(() => {
+    const draftID = onPlace() ? new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("draftId") : undefined
+    if (!draftID || tabs.store.some((tab) => tab.type === "draft" && tab.draftID === draftID)) return
+    const session = tabs.sentTo(draftID)
+    if (session) setFullscreenReturnPath(session)
+  })
 
   const closeFullscreenWorkspace = () => {
     setBrowserAgentOpen(false)

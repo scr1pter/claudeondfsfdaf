@@ -9,6 +9,7 @@ import { useFrameContext } from "@/signature/frame/frame-context"
 import type { OverlayProps } from "@/signature/registry/overlays"
 import {
   mergeApproved,
+  readAgain,
   mergeRunApproved,
   pendingStep,
   readTarget,
@@ -103,7 +104,7 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
           />
         </Show>
       </div>
-      <ReviewNoteLine id={id} />
+      <ReviewNoteLine id={id} retry={run ? undefined : () => void readAgain(ctx.bridge, id)} />
       <Show when={otherBranch() && target()}>
         <div class="vxs-rv-note" role="status">
           {goesTo()}

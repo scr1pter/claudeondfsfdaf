@@ -9,6 +9,7 @@ import {
   mergeRunApproved,
   openPullRequest,
   pendingStep,
+  readAgain,
   reviewNote,
   reviewRecord,
   watchReview,
@@ -86,6 +87,7 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     records: [start],
     error: "",
     refreshError: "",
+    unread: false,
     branch: "main" as string | undefined,
     /** A list that fails while an action runs: its error is shared, and the records are gone until the next list. */
     pollFails: false,
@@ -114,7 +116,9 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     refresh: async () => {
       calls.push("refresh")
       if (state.refreshError) state.error = state.refreshError
-      if (!state.refreshError) update(disk)
+      if (state.refreshError || state.unread) return false
+      update(disk)
+      return true
     },
     branch: async () => state.branch,
     merge: (id: string) => act(`merge ${id}`),
@@ -406,6 +410,42 @@ describe("Merge all, Open PR and Discard", () => {
     expect(keyOf(agent.id)).toBe("vxs.review.branchUnread")
     fake.bridge.workspaces.branch = read
     expect(await mergeAll(fake.bridge, agent.id, agent, { branch: "feature" })).toBe(true)
+  })
+
+  test("a read that brings nothing back stops a merge and says so, until it works again", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    fake.state.unread = true
+    fake.state.answer = merged
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(false)
+    expect(fake.calls).toEqual(["refresh"])
+    expect(reviewNote(agent.id)).toEqual({ key: "vxs.review.unread", tone: "warning", unread: true })
+    await readAgain(fake.bridge, agent.id)
+    expect(keyOf(agent.id)).toBe("vxs.review.unread")
+    fake.state.unread = false
+    await readAgain(fake.bridge, agent.id)
+    expect(reviewNote(agent.id)).toBeUndefined()
+    expect(await mergeAll(fake.bridge, agent.id, agent)).toBe(true)
+  })
+
+  test("the desktop is held to the branch that was named, and to none when none was read", async () => {
+    for (const [branch, expected] of [
+      ["main", { branch: "main" }],
+      [undefined, {}],
+    ] as const) {
+      const agent = record()
+      const fake = fakeBridge(agent)
+      fake.state.answer = merged
+      fake.state.branch = branch
+      const sent: unknown[] = []
+      const merge = fake.bridge.workspaces.merge
+      fake.bridge.workspaces.merge = (id, message, held) => {
+        sent.push(held)
+        return merge(id, message, held)
+      }
+      expect(await mergeAll(fake.bridge, agent.id, agent, { branch })).toBe(true)
+      expect(sent).toEqual([{ diff: agent.diff, ...expected }])
+    }
   })
 
   test("without a current state nothing merges, but a broken workspace can be discarded", async () => {

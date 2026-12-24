@@ -69,7 +69,7 @@ export function ActionButton(props: VxsButtonProps & { off?: boolean; press: () 
   )
 }
 
-export function ReviewNoteLine(props: { id: string; fallback?: JSX.Element }) {
+export function ReviewNoteLine(props: { id: string; retry?: () => void; fallback?: JSX.Element }) {
   const language = useLanguage()
   return (
     <Show when={reviewNote(props.id)} fallback={props.fallback}>
@@ -81,6 +81,13 @@ export function ReviewNoteLine(props: { id: string; fallback?: JSX.Element }) {
         return (
           <div class="vxs-rv-note" data-tone={note().tone} role="alert">
             {text()}
+            <Show when={note().unread && props.retry}>
+              {(retry) => (
+                <VxsButton kind="ghost" size={24} onKeyDown={onePress} onClick={() => retry()()}>
+                  {language.t("vxs.review.tryAgain")}
+                </VxsButton>
+              )}
+            </Show>
           </div>
         )
       }}

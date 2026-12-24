@@ -23,6 +23,7 @@ import type { OverlayProps } from "@/signature/registry/overlays"
 import {
   discardAll,
   finish,
+  readAgain,
   mergeAll,
   mergeApproved,
   openPullRequest,
@@ -100,7 +101,7 @@ export function ReviewSheet(props: OverlayProps) {
             pick={(next) => {
               setID(next)
               ctx.bridge.workspaces.select(next)
-              void ctx.bridge.workspaces.refresh(next)
+              void readAgain(ctx.bridge, next)
             }}
           />
         )}
@@ -467,6 +468,7 @@ function Review(props: {
 
       <ReviewNoteLine
         id={id()}
+        retry={() => void readAgain(ctx.bridge, id()).then(keepFocus)}
         fallback={
           <Show when={props.missing}>
             <div class="vxs-rv-note" data-tone="warning" role="status">
@@ -508,10 +510,7 @@ function Review(props: {
             </ActionButton>
           }
         >
-          <VxsButton
-            kind="ghost"
-            onClick={() => void report(ctx.bridge, id(), async () => void (await ctx.bridge.workspaces.refresh(id())))}
-          >
+          <VxsButton kind="ghost" onClick={() => void readAgain(ctx.bridge, id())}>
             {copy().refreshActivityLabel}
           </VxsButton>
         </Show>

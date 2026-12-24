@@ -12,7 +12,10 @@ import { isClosed, isInPlace, isWorking, sameChanges, selectionGone, selectionHo
 
 export type ReviewStep = "merge" | "selection" | "pullRequest" | "discard" | "remove"
 /** What the person is told: one of ours, or the desktop's own words. */
-export type ReviewNote = { key: VxsKey; tone: "warning" | "failed" } | { text: string; tone: "failed" }
+export type ReviewNote = ({ key: VxsKey; tone: "warning" | "failed" } | { text: string; tone: "failed" }) & {
+  /** The agent could not be read: the line offers to read it again. */
+  unread?: boolean
+}
 
 type Bridge = Pick<ShellBridge, "parallelRecords" | "workspaces">
 type Runs = Pick<ShellBridge, "swarmRuns"> & { runs: Pick<RunActions, "mergeSelection" | "branch"> }
@@ -62,13 +65,29 @@ async function exclusively(id: string, step: ReviewStep, run: () => Promise<Revi
   return !note
 }
 
+/** Asks for the agent's current state. What to tell the person when there is none. */
+async function read(bridge: Bridge, id: string): Promise<ReviewNote | undefined> {
+  const done = await bridge.workspaces.refresh(id).catch(() => false)
+  const error = bridge.workspaces.error()
+  if (error) return { text: error, tone: "failed", unread: true }
+  if (!done) return { key: "vxs.review.unread", tone: "warning", unread: true }
+}
+
+/** Reads the agent again, for a picked one, Refresh activity and Try again. */
+export async function readAgain(bridge: Bridge, id: string) {
+  setReviewNote(id)
+  bridge.workspaces.clearError()
+  const note = await read(bridge, id)
+  bridge.workspaces.clearError()
+  if (note) setReviewNote(id, note)
+}
+
 /** Whether the agent is still the one on screen; `holds` compares what it changed. */
 async function check(bridge: Bridge, id: string, step: ReviewStep, holds: (changes: Changes) => boolean) {
   bridge.workspaces.clearError()
-  await bridge.workspaces.refresh(id)
-  const error = bridge.workspaces.error()
+  const unread = await read(bridge, id)
   // An agent whose folder cannot be read can still be thrown away, never merged.
-  if (error && step !== "discard") return failure(error, "vxs.review.failed")
+  if (unread && step !== "discard") return unread
   const record = bridge.parallelRecords().find((item) => item.id === id)
   if (!record) return warning("vxs.review.missing")
   if (isClosed(record)) return warning("vxs.review.alreadyClosed")

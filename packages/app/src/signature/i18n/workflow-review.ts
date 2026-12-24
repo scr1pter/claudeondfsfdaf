@@ -53,6 +53,8 @@ export const workflowReview = {
   "vxs.review.mode.main": "Main",
   "vxs.review.mode.split": "Side-by-side",
   "vxs.review.refreshingMain": "Refreshing…",
+  "vxs.review.unread": "The changes could not be read again.",
+  "vxs.review.tryAgain": "Try again",
   "vxs.review.refreshMain": "Refresh main",
   "vxs.review.mainNone":
     "Vector sees no changes in the main working tree. New files that are not text do not show here.",

@@ -558,6 +558,50 @@ test("an agent that is made but does not start says why after the launcher close
   await expect(page.getByText("The engine is not running.").first()).toBeVisible()
 })
 
+test("over a place, a launch still starts when its new session's draft is a session by now", async ({ page }) => {
+  await open(page)
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route(/\/session(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    await held
+    return route.fulfill({
+      json: {
+        id: "ses_late",
+        slug: "ses_late",
+        projectID: "proj_vector",
+        directory: projects[0]!.directory,
+        title: "A first message",
+        version: "dev",
+        time: { created: NOW, updated: NOW },
+      },
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await page.goto("/")
+  await expect(page).toHaveURL(/draftId=/)
+  const box = page.getByRole("main").getByRole("textbox").first()
+  await box.click()
+  await page.keyboard.type("A first message")
+  const asked = page.waitForRequest((request) => request.method() === "POST" && /\/session(?:\?|$)/.test(request.url()))
+  await page.keyboard.press("Enter")
+  await asked
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings" }).click()
+  await expect(page).toHaveURL(/\/place\/settings/)
+  answer()
+  await expect
+    .poll(() => page.evaluate(() => JSON.stringify({ ...localStorage }).includes("ses_late")), { timeout: 10_000 })
+    .toBe(true)
+  await page.keyboard.press("ControlOrMeta+Shift+W")
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await launcher.getByRole("textbox").last().fill("Fix the tests")
+  await launcher.getByRole("button", { name: "Launch agent" }).click()
+  await expect.poll(async () => (await calls(page, "workspace.create")).length).toBe(1)
+  expect(errors).toEqual([])
+})
+
 test("a launch from a new session that fails says why, and the text is still there", async ({ page }) => {
   await open(page, { refuse: "The disk is full." })
   await page.route(/\/session(\?.*)?$/, (route) => {

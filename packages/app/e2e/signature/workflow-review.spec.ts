@@ -217,6 +217,24 @@ test("Merge all, Merge approved and Open PR hold the desktop to what was on scre
   await expect.poll(() => expected("merge")).toEqual({ diff: left, branch: "main" })
 })
 
+test("when the changes cannot be read again nothing merges, and Try again reads them", async ({ page }) => {
+  const sheet = await openSheet(page, { agent: { swarmRole: undefined } })
+  await page.evaluate(() => void (window.reviewDesk.fail.refresh = "The folder is busy."))
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  const line = sheet.getByRole("alert")
+  await expect(line).toContainText("The folder is busy.")
+  expect(await calls(page)).toEqual([])
+  await page.evaluate(() => void (window.reviewDesk.fail.refresh = "Still busy."))
+  await line.getByRole("button", { name: "Try again" }).click()
+  await expect(line).toContainText("Still busy.")
+  await line.getByRole("button", { name: "Try again" }).click()
+  await expect(line).toHaveCount(0)
+  await expect(sheet).toBeVisible()
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-review]"))).toBe(true)
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect.poll(() => calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
 test("an agent that worked in the repository itself is only marked done", async ({ page }) => {
   const sheet = await openSheet(page, {
     agent: { swarmRole: undefined, isolatedPath: projects[0]!.directory, sourcePath: projects[0]!.directory },
