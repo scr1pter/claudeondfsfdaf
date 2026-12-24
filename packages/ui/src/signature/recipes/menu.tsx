@@ -205,12 +205,14 @@ function holdRow(surface: HTMLElement, first: HTMLElement) {
 export function VxsMenuContent(props: VxsMenuContentProps) {
   const [local, rest] = splitProps(props, ["width", "label", "portal", "start", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown", "onCloseAutoFocus"])
   // The surface goes when its animation ends, and Kobalte then gives the focus to the trigger whoever has it by now: a
-  // dialog, a field to rename in. It is handed back in the same turn.
+  // dialog, a field to rename in, a switch. Heard ahead of Kobalte, whose listener is added as the surface goes: given
+  // back only afterwards, the focus would have been away for a moment, and a Space held down in it presses nothing.
   const close = (event: Event) => {
     local.onCloseAutoFocus?.(event)
     const taken = document.activeElement
     if (!(taken instanceof HTMLElement) || taken === document.body) return
-    queueMicrotask(() => taken.isConnected && taken.focus({ preventScroll: true }))
+    event.preventDefault()
+    event.stopImmediatePropagation()
   }
   const drawn = () => {
     const open = useContext(OpenContext).open
@@ -244,10 +246,10 @@ export function VxsMenuContent(props: VxsMenuContentProps) {
           {...surface(local, nav)}
           // On its way out it takes no focus: the pointer leaving its row would bring it back here.
           inert={!open() || undefined}
-          onCloseAutoFocus={close}
           ref={(el: HTMLElement) => {
             panel = el
             nav.listen(el)
+            el.addEventListener("focusScope.autoFocusOnUnmount", close)
           }}
         >
           {local.children}
