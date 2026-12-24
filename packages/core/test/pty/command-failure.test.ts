@@ -228,6 +228,30 @@ describe("the output of a failed command", () => {
     expect(output(kept.join("\r\n")).output.split("\n")).toEqual(kept)
   })
 
+  test("masks a secret an address carries without a user name, alone, or in its query", () => {
+    const written = [
+      "redis-cli -u redis://:Zq81Hunter9@cache:6379 ping",
+      "git clone https://Zq81Hunter9@github.com/a/b.git",
+      "SENTRY_DSN=https://Zq81Hunter9@o1.example.com/1 node x",
+      "curl 'https://example.com/a?key=Zq81Hunter9&b=1'",
+      "curl 'https://example.com/a?b=1&sig=Zq81Hunter9'",
+      "curl 'https://example.com/cb?code=Zq81Hunter9'",
+    ]
+    expect(written.filter((text) => command(text, "", true).includes("Zq81Hunter9"))).toEqual([])
+    expect(output("fatal: unable to access 'https://Zq81Hunter9@github.com/a/b/': 403").output).toBe(
+      "fatal: unable to access 'https://[redacted]@github.com/a/b/': 403",
+    )
+    const same = [
+      "curl http://localhost:8080/health",
+      "git clone https://git@github.com/a/b.git",
+      "psql postgres://app@localhost:5432/shop",
+      "curl https://example.com/users/me2026@example.com/keys",
+      "curl 'https://example.com/a?key=value&code=404'",
+      "npm install left-pad@1.3.0 https://example.com/pkg@2.0.0.tgz",
+    ]
+    expect(same.map((text) => command(text, "", true))).toEqual(same)
+  })
+
   test("masks the headers curl -v prints", () => {
     const printed = output(
       [

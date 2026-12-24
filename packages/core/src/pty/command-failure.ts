@@ -187,6 +187,13 @@ const PASSED: readonly Rule[] = [
     secret: new RegExp(String.raw`(\s-p\s+)${VALUE}`, "g"),
   },
   { of: /\bredis-cli\b/, secret: new RegExp(String.raw`(\s-a\s+)${VALUE}`, "g") },
+  // An address: a password with no user name ("redis://:secret@host"), a token in the user name's place, and what signs
+  // or opens it in its query. "https://git@host" and "?key=value" give none.
+  { secret: /(\b[a-z][a-z0-9+.-]{0,31}:\/\/:)([^\s/@]+)(?=@)/gi },
+  { secret: /(\bhttps?:\/\/)(?=[^\s:/@?#]*(?:\d|[^\s:/@?#]{20}))([^\s:/@?#]{8,})(?=@)/gi },
+  {
+    secret: /([?&](?:[\w-]{0,64}[_-])?(?:key|sig|signature|auth|code|credential)=)(?=[^\s?&"'#]*\d)([^\s?&"'#]{6,})/gi,
+  },
   // Headers, in a command or in what `curl -v` prints: a token of any length, and every cookie of the line.
   { secret: /(\bauthorization["']?:(?:\s|\\ )*["']?(?:basic|bearer|digest|token|apikey)(?:\s|\\ )+)([^\s"']+)/gi },
   { secret: /(\bauthorization["']?:\s*["']?)([^\s"']*\d[^\s"']*)/gi },
