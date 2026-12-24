@@ -15,6 +15,19 @@ const codium = (plan?: { id: string; name: string }, founding?: number): ModelPl
 })
 
 describe("accountRow", () => {
+  test("says why a sign-in did not finish, until the next one starts", () => {
+    const error = "The link may have expired; start sign-in again."
+    expect(accountRow({ bridge: true, status: { authenticated: false, pending: false, error } })).toEqual({
+      kind: "signed-out",
+      pending: false,
+      error,
+    })
+    expect(accountRow({ bridge: true, status: { authenticated: false, pending: true, error } })).toEqual({
+      kind: "signed-out",
+      pending: true,
+    })
+  })
+
   test("a build without the account bridge shows the plain line", () => {
     expect(accountRow({ bridge: false, status: signedIn })).toEqual({ kind: "workspace" })
   })
@@ -67,7 +80,9 @@ test("the share left and the renewal come with a plan only", () => {
 
 describe("accountWords", () => {
   test("the words after Account: in the accessible name", () => {
-    expect(accountWords({ name: "You", plan: "Codium Max", founding: false }, "Founding member")).toBe("You, Codium Max")
+    expect(accountWords({ name: "You", plan: "Codium Max", founding: false }, "Founding member")).toBe(
+      "You, Codium Max",
+    )
     expect(accountWords({ name: "You", plan: "Codium Max", founding: true }, "Founding member")).toBe(
       "You, Codium Max, Founding member",
     )

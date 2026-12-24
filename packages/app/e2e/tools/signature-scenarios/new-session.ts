@@ -21,6 +21,12 @@ export type NewSessionOptions = ScenarioOptions & {
   home?: boolean
   /** The engine answers nothing about its health. */
   offline?: boolean
+  /** The engine has no research agent in vector-codium, so Deep research cannot run there. */
+  noResearch?: boolean
+  /** The engine cannot say which models vector-codium has. */
+  unread?: boolean
+  /** The second server of the startup fixture (127.0.0.1:4097): it refuses, or it never answers. */
+  other?: "down" | "silent"
   /** The open project has a very long name, and five more follow it. */
   long?: boolean
 }
@@ -105,6 +111,8 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
       })
       // The folder dialog's search: the engine answers a list, here an empty one.
       await page.route(/\/find\/file(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
+      // The same for one folder's list, which the Signature folder dialog asks for instead.
+      await page.route(/\/file(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       if (options.long) {
         const record = (worktree: string, id: string) => ({
           id,
@@ -128,8 +136,47 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       }
+      // The home folder is no repository: the engine keeps it in its "global" project, whose own folder is "/".
+      if (options.home) {
+        const record = (item: { id: string; directory: string }) => ({
+          id: item.id,
+          worktree: item.directory,
+          vcs: "git",
+          time: { created: NOW, updated: NOW },
+          sandboxes: [],
+        })
+        const all = [record({ id: "global", directory: "/" }), ...projects.map(record)].toSorted((a, b) =>
+          a.id.localeCompare(b.id),
+        )
+        await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, all) : route.fallback()))
+        await page.route(/\/project\/current(?:\?|$)/, (route) =>
+          data(route)
+            ? json(
+                route,
+                all.find((item) => item.worktree === folder(route)) ?? all.find((item) => item.id === "global"),
+              )
+            : route.fallback(),
+        )
+      }
+      if (options.unread)
+        await page.route(/\/provider(?:\?|$)/, (route) =>
+          data(route) && folder(route)?.endsWith("vector-codium")
+            ? json(route, { name: "UnknownError", data: { message: "No" } }, 500)
+            : route.fallback(),
+        )
+      if (options.noResearch)
+        await page.route(/\/agent(?:\?|$)/, (route) =>
+          data(route) && folder(route)?.endsWith("vector-codium")
+            ? json(route, [{ name: "build", mode: "primary" }])
+            : route.fallback(),
+        )
       if (options.offline)
         await page.route(/\/global\/health(?:\?|$)/, (route) => (data(route) ? json(route, {}, 503) : route.fallback()))
+      if (options.other) {
+        await page.route(/127\.0\.0\.1:4097\//, (route) => (options.other === "down" ? route.abort() : undefined))
+        // The start check asks for ten seconds and keeps an answer for a moment, so it needs a clock that runs.
+        await page.clock.setSystemTime(new Date(NOW))
+      }
     },
     paths: { ...inner.paths, home: "/", "new-session": options.first ? "/" : `/${base64Encode(directory)}/session` },
   }

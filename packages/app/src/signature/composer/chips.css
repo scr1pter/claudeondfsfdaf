@@ -361,6 +361,11 @@ html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="action"] {
   height: 28px;
   color: var(--vxs-text-row);
 }
+/* The row the arrow keys or the search chose, which Enter takes: filled as in the header's branch list. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-component="vxs-picker-row"][data-active] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
 /* Keyboard focus is the inset ring every Signature row has (`data-focus-ring="inset"` on the buttons). */
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"]:hover,
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="row"][aria-pressed="true"],
