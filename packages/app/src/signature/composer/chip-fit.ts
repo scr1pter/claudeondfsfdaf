@@ -6,7 +6,9 @@
 // Speed chevrons wait for hover, focus or open (16 px stays free so one can show); 4 Speed shows only its dot while
 // Normal; 5 the model shows only its glyph. The model name is 72 px wide at least for as long as it shows. The project
 // chip keeps its chevron through all five, as the Chat board draws it; when the row is still too long after them, that
-// chevron waits for hover too, as the Research board draws it.
+// chevron waits for hover too, as the Research board draws it. A pane beside the chat in a small window leaves less than
+// any board draws: then the row is `tight`, the Mode shows only its dot and the project's, the Effort's and the Speed's
+// names end in an ellipsis, so no chip lies over another.
 
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
 
@@ -46,6 +48,8 @@ export type ChipFit = {
   model?: number
   /** The row is still too long after every step: the project's chevron waits for hover, focus or open. */
   project?: "quiet"
+  /** Not even that is enough: the names give way (chips.css). */
+  tight?: true
 }
 
 const CHEVRON = 16
@@ -108,11 +112,13 @@ export function chipFit(input: ChipFitInput): ChipFit {
       fit.model = Math.min(name, Math.max(MODEL_MIN, name - (chipWidths(2, input.text, name).how - room)))
     if (fit.step >= 3) fit.model = Math.min(fit.model, MODEL_MIN)
   }
+  const quiet = input.project !== undefined && !fits()
   return {
     step: fit.step as ChipStep,
     branch,
     model: fit.step >= 2 && fit.step < 5 && fit.model < name ? fit.model : undefined,
-    project: input.project !== undefined && !fits() ? "quiet" : undefined,
+    project: quiet ? "quiet" : undefined,
+    tight: chipWidths(fit.step, input.text, fit.model).how > room + (quiet ? CHEVRON : 0) ? true : undefined,
   }
 }
 
@@ -187,7 +193,8 @@ export function createChipFit(
       current.step === next.step &&
       current.branch === next.branch &&
       current.model === next.model &&
-      current.project === next.project
+      current.project === next.project &&
+      current.tight === next.tight
         ? current
         : next,
     )

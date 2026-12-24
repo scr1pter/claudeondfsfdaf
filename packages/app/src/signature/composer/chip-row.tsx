@@ -84,6 +84,7 @@ export function SignatureChipRow(props: {
         ref={setRow}
         data-component="vxs-chip-row"
         data-step={fit().step}
+        data-tight={fit().tight ? "" : undefined}
         data-terminal={props.terminal ? "" : undefined}
         data-compact={props.compact ? "" : undefined}
       >
@@ -105,7 +106,7 @@ export function SignatureChipRow(props: {
               glyph={fit().step >= 5}
               onClose={props.model.onClose}
             />
-            <ModeChip mode={props.mode} quiet={fit().step >= 3} />
+            <ModeChip mode={props.mode} quiet={fit().step >= 3} dot={!!fit().tight} />
             <Show when={effort()}>
               <EffortChip effort={props.effort} quiet={fit().step >= 3} />
             </Show>

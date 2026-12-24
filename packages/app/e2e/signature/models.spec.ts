@@ -18,6 +18,8 @@ type Seed = {
   route?: "session" | "new-session"
   /** The primary agents, shown in the message box as Settings can have them. */
   agents?: unknown[]
+  /** What is left of this month's Codium, from 0 to 1. */
+  left?: number
 }
 
 async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
@@ -33,7 +35,13 @@ async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   await seedSignature(page, {
     on: seed.on,
     settings: seed.agents && { general: { showCustomAgents: true } },
-    storage: { ...scenario.storage, ...sidebar },
+    storage: {
+      ...scenario.storage,
+      ...sidebar,
+      ...(seed.left === undefined
+        ? {}
+        : { "vector.signature.fake.codium.v1": `${seed.left} ${Date.parse("2027-12-01T12:00:00.000Z")}` }),
+    },
   })
   await page.goto(scenario.paths[seed.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -294,6 +302,12 @@ test("flag on: the search finds a model in every section, Enter takes the first,
   expect(await active(picker)).toBe("vector-plan:claude-sonnet-5-5")
   await search.fill("zzzz")
   await expect(picker.locator('[data-slot="empty"]')).toHaveText("No model results")
+  // Nothing is highlighted, so Enter does not leave for "Connect a provider…"; the arrow keys still go there.
+  await expect(picker.locator("[data-active]")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  await expect(search).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(picker.locator("[data-active]")).toHaveText("Connect a provider…")
   // The clear button takes the shortcut's place while something is typed.
   await picker.getByRole("button", { name: "Clear search" }).click()
   await expect(search).toHaveValue("")
@@ -380,6 +394,11 @@ test("flag on: signed in without a plan, See plans stands for Codium and free mo
   await picker.getByRole("button", { name: "Show 2 more" }).click()
   await expect(picker.locator('[data-place="group"]')).toHaveCount(6)
   await expect(picker.locator('[data-place="group"] [data-tone="needs"]')).toHaveCount(3)
+  // Its name keeps the room the tag leaves: such a row says its size in its title and to a screen reader only.
+  const tagged = picker.getByRole("button", { name: /^Juniper Large, .*128k context/ })
+  await expect(tagged).toHaveAttribute("title", /128k context/)
+  await expect(tagged.locator('[data-slot="context"]')).toHaveCount(0)
+  await expect(picker.getByRole("button", { name: /^Harbor Code/ }).locator('[data-slot="context"]')).toHaveText("256k")
   await expect(page.locator('[data-component="free-model-training-notice"]')).toHaveText("May train on your prompts")
 
   await expectPlans(page, () => picker.getByRole("button", { name: "See Codium plans" }).click())
@@ -766,6 +785,55 @@ test("flag on: the Codium ring stays beside a local model", async ({ page }) => 
   await open(page, { local: true })
   await expect(chipOf(page)).toContainText("coder-medium")
   await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()
+})
+
+for (const { left, colour, title } of [
+  { left: 0.21, colour: "--vxs-text-3", title: "Codium · 21% of this month left · renews Dec 1" },
+  { left: 0.2, colour: "--vxs-needs", title: "Codium · 20% of this month left · renews Dec 1" },
+  { left: 0, colour: "--vxs-failed", title: "Codium · this month’s Codium is used · renews Dec 1" },
+])
+  test(`flag on: at ${left * 100}% left the Codium ring's number has its board colour and its words`, async ({
+    page,
+  }) => {
+    await open(page, {}, { left })
+    const ring = page.locator('[data-chip="ring"]')
+    const label = ring.locator('[data-slot="label"]')
+    await expect(label).toHaveText(`${left * 100}%`)
+    const [shown, wanted] = await label.evaluate((el, name) => {
+      const probe = document.createElement("i")
+      probe.style.color = `var(${name})`
+      el.after(probe)
+      const wanted = getComputedStyle(probe).color
+      probe.remove()
+      return [getComputedStyle(el).color, wanted]
+    }, colour)
+    expect(shown).toBe(wanted)
+    await ring.hover()
+    await expect(page.getByRole("tooltip")).toHaveText(title)
+  })
+
+test("flag on: beside a pane in a small window the chips' names give way, and no chip lies over another", async ({
+  page,
+}) => {
+  await open(page, {}, { width: 1100 })
+  const chips = page.locator('[data-component="vxs-chip-row"] [data-component="vxs-chip"]')
+  await expect(chips).toHaveCount(7)
+  await page.locator('[data-vxs-tool="changes"]').click()
+  const row = page.locator('[data-component="vxs-chip-row"]')
+  const boxes = () => chips.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
+  await expect.poll(() => row.evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(230)
+  await expect(row).toHaveAttribute("data-tight", "")
+  const all = await boxes()
+  const end = await row.evaluate((el) => el.getBoundingClientRect().right)
+  all.forEach((box, index) => {
+    expect(box.width).toBeGreaterThanOrEqual(24)
+    expect(box.right).toBeLessThanOrEqual((all[index + 1]?.left ?? end) + 0.5)
+  })
+  // The mode is a dot now. It still says what it is, and still opens its menu.
+  const mode = page.getByRole("button", { name: "Mode: Manual" })
+  await expect(mode).toHaveAttribute("title", "Mode: Manual")
+  await mode.click()
+  await expect(page.getByRole("menu", { name: "Mode" })).toBeVisible()
 })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {

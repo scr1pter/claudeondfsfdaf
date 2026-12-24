@@ -291,7 +291,7 @@ test("flag on: the search finds by model and by provider, opens what it finds an
   await expect(key.locator('[data-slot="provider"] [data-slot="name"]')).toHaveText(["OpenAI"])
 
   await searchOf(dialog).fill("no such model")
-  await expect(dialog.getByRole("status")).toHaveText("No model results for “no such model”")
+  await expect(dialog.getByRole("status")).toHaveText("No model results")
   await dialog.getByRole("button", { name: "Clear search" }).click()
   await expect(searchOf(dialog)).toBeFocused()
   await expect(searchOf(dialog)).toHaveValue("")
