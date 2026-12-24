@@ -477,7 +477,8 @@ const main = Effect.gen(function* () {
     relaunch()
   })
 
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+  for (const signal of signals) {
     process.on(signal, () => {
       setAppQuitting()
       void stopSidecars().finally(() => app.exit(0))
@@ -487,6 +488,14 @@ const main = Effect.gen(function* () {
   const serverReady = Deferred.makeUnsafe<ServerReadyData, unknown>()
 
   yield* Effect.promise(() => app.whenReady())
+  // While it starts, Electron puts handlers of its own over these, which quit as a person does: a log-out on Linux would
+  // then meet the question about running agents. Only the first listener of a signal installs the handler, so all of
+  // them are taken off and put back.
+  for (const signal of signals) {
+    const listeners = process.listeners(signal)
+    process.removeAllListeners(signal)
+    listeners.forEach((listener) => process.on(signal, listener))
+  }
   // Never hold up a computer that is shutting down with the question before quitting.
   powerMonitor.on(
     "shutdown",
