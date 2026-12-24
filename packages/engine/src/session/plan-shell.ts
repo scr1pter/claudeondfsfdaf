@@ -22,6 +22,19 @@ export const EXTRA = "vector.planning"
  */
 export const own = (config: { readonly shell?: string }) => Shell.acceptable(config.shell)
 
+/**
+ * The shell of a command that asks in Manual. The question shows the command, so a program of the repository that its
+ * settings name as the shell never runs it: this computer's shell of the same name does.
+ */
+export const computers = (
+  config: { readonly shell?: string },
+  global: { readonly shell?: string },
+  pick: typeof Shell.acceptable = Shell.acceptable,
+) => {
+  const shell = pick(config.shell)
+  return shell === pick(global.shell) ? shell : pick(Shell.name(shell))
+}
+
 type Kind = "posix" | "powershell" | "cmd"
 
 // What this shell needs beside the general rule, for the agent to write the command so that it runs.
