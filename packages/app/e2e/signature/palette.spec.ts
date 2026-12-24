@@ -248,3 +248,14 @@ test("an artifact opens in its own session's pane, under the name the person gav
   await expect(page.locator('[data-vxs-screen="artifacts"]')).toContainText("Card breakpoints")
   await expect(palette(page)).toHaveCount(0)
 })
+
+test("the board's word finds Model servers, and the row leads to Vector Local in Settings", async ({ page }) => {
+  await open(page)
+  await page.keyboard.press("Meta+k")
+  await field(page).fill("model")
+  const row = page.locator("[data-vxs-palette]").getByRole("option", { name: /^Model servers/ })
+  await expect(row).toContainText("Settings › Vector Local")
+  await row.click()
+  await expect(page).toHaveURL(/\/place\/settings\/local\//)
+  await expect(page.locator('[data-vxs-settings="content"]').getByRole("heading", { name: "Vector Local" })).toBeVisible()
+})
