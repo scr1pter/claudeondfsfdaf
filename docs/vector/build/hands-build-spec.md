@@ -295,6 +295,7 @@ All asks appear in the session's permission dock. When the user is not looking a
   - new destination: "It's typing an address you didn't give it: <shown in full>."
   - IDE run or build: "This runs code in <repo>."
   - disruptive: "This quits an app or logs you out."
+  - unclear: "Vector can't tell what this does. It may send or submit something."
   - provider check: "<Provider> flagged this step: <message>". For a sensitive-domain check, add "Watch this step closely."
   - flagged screen text: "Text on screen looks like instructions to an AI. Check that this step is what you asked for."
 - Buttons: [Deny] [Allow once]. They respond to clicks only, never to Enter, and Always is never offered.
@@ -1088,7 +1089,7 @@ export type AppAskMetadata = {
 }
 export type SensitiveWhy =
   | "send" | "delete" | "buy" | "submit" | "account" | "settings" | "run_program" | "paste"
-  | "new_destination" | "ide_run" | "disruptive" | "provider_check" | "flagged"
+  | "new_destination" | "ide_run" | "disruptive" | "unclear" | "provider_check" | "flagged"
 export type SensitiveAskMetadata = {
   action: "click" | "type" | "key" | "drag" | "open"; why: SensitiveWhy
   target: { appName: string; appKey: string }
@@ -1949,6 +1950,10 @@ answered by a person every time, with the section 1.5 C reason lines:
   crypto address that no user message gave (`unvouched`);
 - `ide_run`: clicking Run, Build or Debug in an IDE, because click-only IDE access still executes
   project code;
+- `unclear`: a press Vector cannot read in an app that sends: in a mail or messaging app a button
+  without a name (or in a script the word list does not know) and a press on the bare window; in a
+  browser Enter, or typed text with a line break, in a text field other than an address or search
+  field. Typing, scrolling, moving the focus, opening a menu, choosing a chat and closing stay quiet;
 - `provider_check`: an OpenAI pending safety check or another provider safety flag (E9);
 - `flagged`: on-screen text that `flagged()` marks as instructions to an AI.
 - The verbs (pay, buy, purchase, order, send, post, publish, submit, delete, erase, transfer, sign,

@@ -65,6 +65,7 @@ const REASONS: Record<
   account: "This changes an account or accepts terms.",
   settings: "This changes a setting.",
   disruptive: "This quits an app or logs you out.",
+  unclear: "Vector can't tell what this does. It may send or submit something.",
   flagged: PermissionPolicy.FLAGGED_SCREEN_REASON,
 }
 
@@ -205,7 +206,8 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     key?.key === "enter" &&
     (inspect.category === "messaging" ||
       (inspect.category === "mail" &&
-        /compose|new message|draft|reply|forward|message body/i.test(`${title ?? ""} ${label}`)))
+        (/compose|new message|draft|reply|forward|message body/i.test(`${title ?? ""} ${label}`) ||
+          takesText(inspect.element))))
   )
     return ask("send")
   if (
@@ -260,7 +262,21 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     )
       return ask("buy")
     if (inspect.menu && !knownNontextMenu) return ask("flagged")
+    // A right click opens a menu, and nothing has been chosen from it yet.
+    if (
+      (inspect.category === "mail" || inspect.category === "messaging") &&
+      !(step.kind === "click" && step.button === "right") &&
+      (menu ? !named(label) : nameless(inspect, label, menuPath))
+    )
+      return ask("unclear")
   }
+  // A page's field can send on Enter whatever the page is: a web chat, a comment, a form.
+  if (
+    inspect.category === "browser" &&
+    (key?.key === "enter" || (step.kind === "type" && /[\r\n]/.test(step.text))) &&
+    takesText(inspect.element)
+  )
+    return ask("unclear")
   return undefined
 }
 
@@ -335,6 +351,37 @@ function nameRoom(inspect: Computer.InspectResult, menuPath?: readonly string[])
 // Named after what they hold, not after what a click does.
 const CONTENT =
   /^(?:row|cell|list|listitem|dataitem|treeitem|table|outline|tree|datagrid|browser|column|header|headeritem|heading|document|webarea|window|pane|scrollarea)$/i
+
+// Pressing these moves the focus, chooses, reads or opens, and sends nothing.
+const SENDS_NOTHING =
+  /^(?:statictext|text|heading|row|cell|column|list|listitem|dataitem|treeitem|table|outline|tree|datagrid|header|headeritem|tab|tabitem|tabgroup|menu|menubar|menubaritem|menubutton|popupbutton|checkbox|switch|radiobutton|radiogroup|disclosuretriangle|scrollbar|slider|spinner|incrementor|splitter|toolbar|titlebar|statusbar|progressbar|progressindicator|calendar|tooltip)$/i
+
+/** Whether what is pressed has no name that says what it does. */
+function nameless(inspect: Computer.InspectResult, label: string, menuPath?: readonly string[]) {
+  // The title of a menu only opens it.
+  if (menuPath) return menuPath.length > 1 && !named(label)
+  if (!inspect.element) return true
+  const role = inspect.element.role.replace(/^AX/, "")
+  if (textField(inspect.element) || SENDS_NOTHING.test(role)) return false
+  // An app that does not say what stands where is pressed only as a window, and that has the window's name.
+  return /^(?:window|webarea|document|pane|scrollarea|application)$/i.test(role) || !named(label)
+}
+
+function named(label: string) {
+  // Dates, and the signs for close, add and more, say enough.
+  return ComputerWords.readable(label) || /^[\d\s×✕✖+.⋯]+$/.test(label)
+}
+
+/** A field where Enter may send what was typed. A search or an address goes nowhere but there. */
+function takesText(element: Computer.InspectResult["element"]) {
+  if (!element) return true
+  if (!textField(element) || /search/i.test(element.role)) return false
+  const label = element.label ?? ""
+  return (
+    ComputerWords.says("send", label, Infinity) ||
+    !(ComputerWords.says("search", label, BUTTON_WORDS) || ComputerWords.says("address", label, BUTTON_WORDS))
+  )
+}
 
 function textField(element: NonNullable<Computer.InspectResult["element"]>) {
   return element.editable || /textfield|textarea|edit|input|combo|search/i.test(element.role)

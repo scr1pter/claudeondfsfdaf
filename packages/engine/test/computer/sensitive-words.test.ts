@@ -35,7 +35,7 @@ function target(label: string | undefined, changes: Partial<WindowInspect> = {},
       ...(label === undefined ? {} : { label }),
       secure: false,
       enabled: true,
-      editable: /field|area|edit/i.test(role) && !/webarea/i.test(role),
+      editable: /field|textarea|edit/i.test(role),
     },
     clipboard: { agentOwned: true },
     ...changes,
@@ -448,5 +448,150 @@ describe("what else a translated name says", () => {
     expect(why(key("Delete"), target("Anna", { category: "mail" }, "AXRow"))).toBe("delete")
     expect(why(key("Backspace"), target("Anna", { category: "mail" }, "AXRow"))).toBe("delete")
     expect(why(key("Backspace"), target("Subject", { category: "mail" }, "AXTextField"))).toBeUndefined()
+  })
+})
+
+describe("when Vector cannot tell what a press does", () => {
+  const type = (text: string): Computer.Step => ({ kind: "type", text })
+  const press: Computer.Step[] = [click, key("Enter"), key("Space"), { kind: "up", button: "left" }]
+
+  for (const category of ["mail", "messaging"] as const)
+    test(`a button without a readable name asks in a ${category} app`, () => {
+      // No name, an icon font's glyph, an arrow, and scripts the word list does not know.
+      for (const name of [undefined, "", "  ", "\ue163", "➤", "▶︎", "Αποστολή", "שליחה", "भेजें"])
+        for (const role of [
+          "AXButton",
+          "Button",
+          "AXImage",
+          "AXGroup",
+          "Custom",
+          "SplitButton",
+          "AXMenuItem",
+          "AXLink",
+        ])
+          for (const step of press.filter(
+            (item) => category === "mail" || item.kind !== "key" || !item.combo.includes("Enter"),
+          ))
+            expect([name, role, step.kind, why(step, target(name, { category }, role))]).toEqual([
+              name,
+              role,
+              step.kind,
+              "unclear",
+            ])
+    })
+
+  test("a press on the bare window of a mail or messaging app asks, whatever the window is called", () => {
+    for (const category of ["mail", "messaging"] as const) {
+      for (const role of ["AXWindow", "AXWebArea", "Document", "Pane", "AXScrollArea"])
+        expect([role, why(click, target("general | Team", { category }, role))]).toEqual([role, "unclear"])
+      expect(why(click, { ...target("x", { category }), element: undefined })).toBe("unclear")
+    }
+  })
+
+  test("what plainly sends nothing stays quiet there", () => {
+    for (const category of ["mail", "messaging"] as const) {
+      const quiet = (step: Computer.Step, name: string | undefined, role: string) =>
+        expect([step.kind, name, role, why(step, target(name, { category }, role))]).toEqual([
+          step.kind,
+          name,
+          role,
+          undefined,
+        ])
+      // Typing, scrolling, and moving the pointer or the focus.
+      quiet(type("Hello Anna"), "Message", "AXTextArea")
+      quiet({ kind: "scroll", at: { x: 1, y: 1 }, dx: 0, dy: 4 }, undefined, "AXScrollArea")
+      quiet({ kind: "move", at: { x: 1, y: 1 } }, undefined, "AXButton")
+      for (const combo of [["Tab"], ["Shift", "Tab"], ["ArrowDown"], ["Escape"], ["Home"], ["PageDown"]])
+        quiet(key(...combo), undefined, "AXButton")
+      quiet(key("Space"), undefined, "AXTextArea")
+      // Going into a field, choosing a chat or a mail, and reading.
+      for (const role of ["AXTextField", "AXTextArea", "Edit", "ComboBox", "AXSearchField"])
+        quiet(click, undefined, role)
+      for (const role of ["AXRow", "AXCell", "ListItem", "DataItem", "TreeItem", "AXStaticText", "Text", "AXHeading"])
+        quiet(click, undefined, role)
+      // Opening a menu or a tab, ticking a box, and moving a scroll bar.
+      for (const role of ["AXPopUpButton", "AXMenuButton", "AXMenuBarItem", "TabItem", "AXCheckBox", "AXRadioButton"])
+        quiet(click, undefined, role)
+      for (const role of ["AXScrollBar", "Slider", "AXDisclosureTriangle", "AXToolbar"]) quiet(click, undefined, role)
+      quiet({ ...click, button: "right" }, undefined, "AXGroup")
+      // Closing, and buttons that have a name.
+      for (const name of ["Cancel", "Close", "×", "✕", "…", "+", "12", "Attach", "Emoji", "New message", "Reply"])
+        quiet(click, name, "AXButton")
+      expect(why(click, menu(["File"], category))).toBeUndefined()
+      expect(why(click, menu(["File", "New Message"], category))).toBeUndefined()
+    }
+    // The rule is for apps that send. Elsewhere an unnamed button is an ordinary icon.
+    for (const category of ["office", "creative", "files", "browser", "other"] as const)
+      expect(why(click, target(undefined, { category }))).toBeUndefined()
+  })
+
+  test("Enter in a mail's field asks in any language, and not in a search or on a chosen mail", () => {
+    const mail = { category: "mail", window: { id: "window-1", title: "Neue Nachricht" } } as const
+    for (const name of [undefined, "Betreff", "An:", "本文"])
+      expect(why(key("Enter"), target(name, mail, "AXTextArea"))).toBe("send")
+    expect(why(key("Enter"), { ...target("x", mail), element: undefined })).toBe("send")
+    expect(why(key("Enter"), target(undefined, { category: "mail" }, "AXSearchField"))).toBeUndefined()
+    expect(why(key("Enter"), target("Suchen", { category: "mail" }, "AXTextField"))).toBeUndefined()
+    expect(why(key("Enter"), target("Anna", { category: "mail" }, "AXRow"))).toBeUndefined()
+  })
+
+  test("Enter and a line break in a browser's text field ask", () => {
+    for (const name of [
+      undefined,
+      "",
+      "Message",
+      "Reply to Anna",
+      "Email address",
+      "Address",
+      "Name",
+      "Nachricht",
+      "メッセージ",
+    ])
+      for (const role of ["AXTextField", "AXTextArea", "Edit", "AXComboBox"]) {
+        expect([name, role, why(key("Enter"), target(name, {}, role))]).toEqual([name, role, "unclear"])
+        for (const text of ["Hello\n", "Hello\r\nAnna", "Yes\rNo"])
+          expect([name, role, why(type(text), target(name, {}, role))]).toEqual([name, role, "unclear"])
+        expect([name, role, why(type("Hello Anna"), target(name, {}, role))]).toEqual([name, role, undefined])
+      }
+    expect(why(key("Shift", "Enter"), target("Message", {}, "AXTextArea"))).toBe("unclear")
+    expect(why(key("Enter"), { ...target("x"), element: undefined })).toBe("unclear")
+    // A field that says it both searches and sends is no search field.
+    expect(why(key("Enter"), target("Search or send a message", {}, "AXTextField"))).toBe("unclear")
+  })
+
+  test("address and search fields of the browsers stay quiet in every language", () => {
+    for (const name of [
+      "Address and search bar",
+      "Search with Google or enter address",
+      "smart search field",
+      "Search",
+      "Search Wikipedia",
+      "Adress- und Suchleiste",
+      "Mit Google suchen oder Adresse eingeben",
+      "Barre d'adresse et de recherche",
+      "Rechercher avec Google ou saisir une adresse",
+      "Barra de direcciones y de búsqueda",
+      "Barra de endereço e de pesquisa",
+      "Traka za adresu i pretraživanje",
+      "Adresse- og søgelinje",
+      "Adresse- og søkefelt",
+      "Pasek adresu i wyszukiwania",
+      "Адресная строка и строка поиска",
+      "Адресний рядок і рядок пошуку",
+      "Adres ve arama çubuğu",
+      "شريط العناوين والبحث",
+      "アドレス検索バー",
+      "주소창 및 검색창",
+      "地址和搜索栏",
+      "網址與搜尋列",
+      "แถบที่อยู่และแถบค้นหา",
+    ]) {
+      expect([name, why(key("Enter"), target(name, {}, "AXTextField"))]).toEqual([name, undefined])
+      expect([name, why(type("https://example.com\n"), target(name, {}, "AXTextField"))]).toEqual([name, undefined])
+    }
+    expect(why(key("Enter"), target(undefined, {}, "AXSearchField"))).toBeUndefined()
+    // Enter elsewhere on a page presses what has the focus, which its own name speaks for.
+    expect(why(key("Enter"), target("Show more", {}, "AXButton"))).toBeUndefined()
+    expect(why(key("Enter"), target("Read the article", {}, "AXLink"))).toBeUndefined()
   })
 })

@@ -510,6 +510,33 @@ describe("live desktop step gate", () => {
     expect(await checkStep(CLICK, fake.ctx)).toEqual({ verdict: "refuse", code: "secure_field" })
   })
 
+  test("a nameless button in a chat app is asked about, and one answer lets it through once", async () => {
+    const chat: Computer.MacIdentity = { ...APP, bundleId: "com.tinyspeck.slackmacgap", name: "Slack" }
+    const fake = await fixture()
+    fake.state.hit = { ...fake.state.hit, owner: chat, name: undefined }
+    fake.ctx.allowedApps = [Computer.appKey(chat)]
+    await fake.appAsk("per_chat", chat)
+    expect(await checkStep(CLICK, fake.ctx)).toMatchObject({ verdict: "pending", kind: "sensitive", why: "unclear" })
+    await fake.sensitive("per_unclear", CLICK, "unclear")
+    fake.ctx.approvals = [{ index: 0, requestID: "per_unclear" }]
+    expect(await checkStep(CLICK, fake.ctx)).toMatchObject({ verdict: "ok" })
+    expect(await checkStep(CLICK, fake.ctx)).toEqual({ verdict: "refuse", code: "not_granted" })
+  })
+
+  test("Enter and a line break in a web page's field are asked about", async () => {
+    const browser: Computer.MacIdentity = { ...APP, bundleId: "com.google.Chrome", name: "Chrome" }
+    const fake = await fixture()
+    fake.state.hit = { ...fake.state.hit, owner: browser, role: "AXTextArea", name: "Message", editable: true }
+    fake.ctx.allowedApps = [Computer.appKey(browser)]
+    await fake.appAsk("per_browser", browser)
+    for (const step of [
+      { kind: "key", combo: ["Enter"], repeat: 1 },
+      { kind: "type", text: "I agree\n" },
+    ] satisfies Computer.Step[])
+      expect(await checkStep(step, fake.ctx)).toMatchObject({ verdict: "pending", kind: "sensitive", why: "unclear" })
+    expect(await checkStep({ kind: "type", text: "I agree" }, fake.ctx)).toMatchObject({ verdict: "ok" })
+  })
+
   test("a later unknown proof cannot burn an earlier valid proof", async () => {
     const fake = await fixture()
     await fake.sensitive("per_valid", CLICK, "provider_check")
