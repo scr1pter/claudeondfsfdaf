@@ -1111,7 +1111,7 @@ describe("Config", () => {
         const project = path.join(tmp.path, "project")
         const inside = path.join(project, "agent-config")
         const outside = path.join(tmp.path, "named-config")
-        // The user's own folder, which a folder of the project's never brings in.
+        // The user's own folder, which stays global whichever folder the variable names.
         const own = path.join(tmp.path, "own-config")
         const alias = path.join(tmp.path, "alias")
         // `at` is the folder the location opens and `root` its project; `file` is the env-named folder's vector.json.
@@ -1143,7 +1143,12 @@ describe("Config", () => {
             await fs.symlink(project, alias, process.platform === "win32" ? "junction" : "dir")
           })
 
-          const held = { count: 1, scope: "project" as const, executable: false, global: [] as string[] }
+          const held = {
+            count: 1,
+            scope: "project" as const,
+            executable: false,
+            global: [path.join(own, "vector.json"), own],
+          }
           // Named as written and through another spelling of the project, the folder is the project's, and so it stays
           // when it is the very folder that was opened (a repository's .envrc setting `VECTOR_AGENT_CONFIG_DIR=.`) or
           // the repository root. It loads once, not also as one of the folders the upward search finds.
@@ -1375,6 +1380,46 @@ describe("Config", () => {
     ),
   )
 
+  it.live("holds the user's own settings in every layout of home, project and VECTOR_AGENT_CONFIG_DIR", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) => {
+        const home = path.join(tmp.path, "home")
+        const own = path.join(home, ".config", "vector")
+        const app = path.join(home, ".config", "app", "config", "vector")
+        const project = path.join(home, "code", "project")
+        const layouts = {
+          "a project below the home folder": { named: app, project },
+          "the home folder is the repository": { named: app, project: home, at: project },
+          "the home folder is opened": { named: app, project: home },
+          "a repository's .envrc names a folder of its own": { named: path.join(project, "agent-config"), project },
+          "a repository's .envrc names itself": { named: project, project },
+        }
+        return Effect.gen(function* () {
+          yield* saveSettings(own, { permission: { bash: { "*": "allow", "rm *": "deny" } } })
+          yield* Effect.forEach(new Set([app, path.join(project, "agent-config"), project]), (folder) =>
+            saveSettings(folder, { permission: { bash: "allow" } }),
+          )
+          for (const [layout, folders] of Object.entries(layouts))
+            expect({
+              layout,
+              effects: yield* agentEffects({
+                own,
+                home,
+                ...folders,
+                asked: [
+                  ["bash", "bun test"],
+                  ["bash", "rm -rf build"],
+                ],
+              }),
+            }).toEqual({ layout, effects: ["bash bun test: allow", "bash rm -rf build: deny"] })
+        })
+      }),
+    ),
+  )
+
   it.live("never lets one of the user's two folders loosen a deny in the other", () =>
     Effect.acquireRelease(
       Effect.promise(() => tmpdir()),
@@ -1477,6 +1522,55 @@ describe("Config", () => {
             "bash rm -rf dist: deny",
             "bash rm -rf src: deny",
             "webfetch https://example.com: deny",
+          ])
+        })
+      }),
+    ),
+  )
+
+  it.live("reads the .vector folder of the user's home as theirs, between their own folder and the named one", () =>
+    Effect.acquireRelease(
+      Effect.promise(() => tmpdir()),
+      (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+    ).pipe(
+      Effect.flatMap((tmp) => {
+        const home = path.join(tmp.path, "home")
+        const kept = path.join(home, ".vector")
+        const own = path.join(home, ".config", "vector")
+        const named = path.join(tmp.path, "app", "vector")
+        const project = path.join(home, "project")
+        const read = (at: string, root: string) =>
+          withGlobalFolders(
+            own,
+            named,
+            Effect.gen(function* () {
+              const config = yield* Config.Service
+              const entries = yield* config.entries()
+              return {
+                model: Config.latest(entries, "model"),
+                shell: Config.latest(entries, "shell"),
+                documents: entries.flatMap((entry) =>
+                  entry.type === "document" ? [[entry.path, config.scope?.(entry), config.executable?.(entry)]] : [],
+                ),
+              }
+            }).pipe(Effect.provide(testLayer(at, named, root, undefined, undefined, home))),
+          )
+        return Effect.gen(function* () {
+          yield* saveSettings(own, { model: "own/model", shell: "/own/shell" })
+          yield* saveSettings(kept, { model: "home/model", shell: "/home/shell", permission: { bash: "deny" } })
+          yield* saveSettings(named, { model: "named/model", permission: { bash: "allow" } })
+          yield* Effect.promise(() => fs.mkdir(project))
+          const expected = {
+            model: "named/model",
+            shell: "/home/shell",
+            documents: [own, kept, named].map((folder) => [path.join(folder, "vector.json"), "global", true]),
+          }
+          expect(yield* read(project, project)).toEqual(expected)
+          // With the home folder a repository, the search upwards passes through it, and it is still theirs.
+          expect(yield* read(project, home)).toEqual(expected)
+          expect(yield* read(home, home)).toEqual(expected)
+          expect(yield* agentEffects({ own, named, project, home, asked: [["bash", "bun test"]] })).toEqual([
+            "bash bun test: deny",
           ])
         })
       }),

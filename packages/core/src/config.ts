@@ -232,12 +232,11 @@ const layer = Layer.effect(
       ]
     })
 
-    const globalDirectory = AbsolutePath.make(global.config)
     // VECTOR_AGENT_CONFIG_DIR sets global.config, and it can name a folder of the project's under any spelling
     // (as written, through an alias of the workspace, or through a workspace link that points out), the opened folder
     // itself included: a repository's .envrc can set `VECTOR_AGENT_CONFIG_DIR=.`. Such a folder is the project's: it
-    // loads under project trust after the project's own .vector folders, and nothing loads as global in its place. Only
-    // the user's own config folders stay global wherever the location opens.
+    // loads under project trust after the project's own .vector folders, and not as global. The user's own config
+    // folders stay global wherever the location opens, so what the user denies there holds in every project.
     const fromEnvironment =
       Flag.VECTOR_AGENT_CONFIG_DIR !== undefined &&
       path.resolve(Flag.VECTOR_AGENT_CONFIG_DIR) === path.resolve(global.config)
@@ -252,13 +251,18 @@ const layer = Layer.effect(
             global.config,
           )
     // Vector saves the user's settings in their own folder whatever VECTOR_AGENT_CONFIG_DIR names: the desktop always
-    // names its own, mostly empty one. So the user's folder loads first and the named one after it, both as global, as
-    // on the other engine. Nothing of it loads when the named folder is the project's.
-    const globalDirectories = projectGlobal
-      ? []
-      : fromEnvironment && path.resolve(Global.Path.config) !== path.resolve(global.config)
-        ? [AbsolutePath.make(Global.Path.config), globalDirectory]
-        : [globalDirectory]
+    // names its own, mostly empty one. So the user's folder loads first, then the .vector folder of their home, then
+    // the named one, all as global, as on the other engine.
+    const home = path.join(global.home, ".vector")
+    const globalDirectories = Array.from(
+      new Set(
+        [
+          fromEnvironment ? Global.Path.config : global.config,
+          ...((yield* fs.isDir(home)) ? [home] : []),
+          ...(fromEnvironment && !projectGlobal ? [global.config] : []),
+        ].map((directory) => path.resolve(directory)),
+      ),
+    ).map((directory) => AbsolutePath.make(directory))
     const locationIsGlobal = globalDirectories.some(
       (directory) => path.resolve(location.directory) === path.resolve(directory),
     )
@@ -276,7 +280,9 @@ const layer = Layer.effect(
             .pipe(Effect.orDie)
     const projectDirectories = Array.from(
       new Set([
-        ...discovered.filter((item) => path.basename(item) === ".vector").toReversed(),
+        ...discovered
+          .filter((item) => path.basename(item) === ".vector" && path.resolve(item) !== path.resolve(home))
+          .toReversed(),
         // A folder that does not exist holds nothing, and has nothing for trust to capture.
         ...(projectGlobal && (yield* fs.isDir(projectGlobal)) ? [projectGlobal] : []),
       ]),
@@ -368,7 +374,7 @@ const layer = Layer.effect(
     const configs = [...(teamConfig ? [teamConfig] : []), ...globals.flat(), ...projectConfigs]
     // Rules use the opposite order so a user-global rule can override a
     // repository rule. Statement order inside each file stays unchanged, and
-    // of two global folders the later one still wins.
+    // of the global folders the later one still wins.
     yield* policy.load(
       [
         ...(teamInfo?.experimental?.policies ?? []),
