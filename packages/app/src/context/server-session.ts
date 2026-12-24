@@ -222,6 +222,8 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     at: {} as Record<string, number | undefined>,
   })
 
+  // Sessions this app made itself: there is nothing in them that was not written here.
+  const made = new Set<string>()
   const remember = (session: Session) => {
     infoRevisions.set(session.id, {})
     setData("info", session.id, reconcile(session))
@@ -441,6 +443,7 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     sessionIDs.forEach((sessionID) => {
       generations.delete(sessionID)
       clearOptimistic(sessionID)
+      made.delete(sessionID)
       requests.delete(sessionID)
       inflight.delete(sessionID)
       older.delete(sessionID)
@@ -1162,6 +1165,11 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     get: (sessionID: string) => data.info[sessionID],
     peek: (sessionID: string) => data.info[sessionID],
     remember,
+    /** As remember, for a session this app has just made. */
+    begin(session: Session) {
+      made.add(session.id)
+      return remember(session)
+    },
     resolve,
     lineage: {
       peek: peekLineage,
@@ -1183,10 +1191,11 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     },
     /**
      * Whether the messages here are the conversation: they were read, or all of them were written here, as in a session
-     * that was just made. An event brings one of them without those before it.
+     * that was just made, also before its first message is there. An event brings one of them without those before it.
      */
     whole(sessionID: string) {
       const messages = data.message[sessionID]
+      if (!messages?.length && made.has(sessionID)) return true
       if (!messages) return false
       if (meta.limit[sessionID] !== undefined) return true
       return messages.length > 0 && messages.every((message) => optimistic.get(sessionID)?.has(message.id))
