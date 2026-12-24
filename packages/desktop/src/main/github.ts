@@ -54,6 +54,8 @@ export type AgentWork = {
 
 /** Remembers what Vector last pushed for an agent's branch. */
 export const publishedRef = (branch: string) => `refs/vector/published/${branch}`
+/** The commit of its base that the pull request includes since then. */
+export const publishedBaseRef = (branch: string) => `refs/vector/published-base/${branch}`
 
 export type GithubPullRequestResult = { ok: boolean; url?: string; error?: string; log: string }
 
@@ -362,6 +364,12 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
       `Someone else changed ${input.into.from} on GitHub since Vector pushed it, and pushing now would undo that. Nothing was pushed. Have the agent pull that branch first.`,
     )
 
+  const included = (await git(["rev-parse", "--verify", "--quiet", publishedBaseRef(input.into.from)])).stdout.trim()
+  if (existing && included && (await git(["merge-base", "--is-ancestor", included, "HEAD"])).failed)
+    return stop(
+      `This pull request already includes newer work from ${base} than the agent's folder does now, and pushing would undo that work. Nothing was pushed. Have the agent merge ${base} first.`,
+    )
+
   const tree = await input.into.tree()
   // The newest commit of the branch on GitHub that the work already includes.
   const shared = (await git(["merge-base", target, "HEAD"])).stdout.trim() || input.into.commit
@@ -387,6 +395,7 @@ async function publishAgentWork(input: Opening & { cwd: string; into: AgentWork 
     if (push.failed)
       return stop(lastLines(`${push.stdout}\n${push.stderr}`, 4) || "GitHub rejected the workspace branch push.")
     await git(["update-ref", publishedRef(input.into.from), commit])
+    await git(["update-ref", publishedBaseRef(input.into.from), shared])
   }
   return openPullRequest(input.cwd, input, {
     base,
@@ -402,7 +411,7 @@ function unpublished(commits: string[], base: string, branch: string) {
 }
 
 // A key the work adds, also one copied from a file of the person's that git ignores. One that is on GitHub already,
-// such as an example, is not published by this.
+// such as an example, is not published by this. All private keys begin alike, so no other excuses one.
 async function newSecrets(
   cwd: string,
   input: { parent: string; tree: string; target: string; heads: Map<string, string> },
@@ -430,7 +439,13 @@ async function newSecrets(
   const missing = await Promise.all(
     found.map((secret) => git(["grep", "-q", "--text", "-F", "-f", "-", ...trees], `${secret.text}\n`)),
   )
-  const kinds = [...new Set(found.filter((_, index) => missing[index]?.failed).map((secret) => secret.kind))]
+  const kinds = [
+    ...new Set(
+      found
+        .filter((secret, index) => secret.kind === "private key" || missing[index]?.failed)
+        .map((secret) => secret.kind),
+    ),
+  ]
   if (!kinds.length) return undefined
   return `This work holds what looks like a credential (${kinds.join(", ")}), and a pull request would publish it. Nothing was pushed. Take it out, then try again.`
 }

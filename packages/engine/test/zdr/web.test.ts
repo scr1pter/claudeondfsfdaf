@@ -200,6 +200,9 @@ mcpIt.instance(
       // With the owner's confirmation the remote server is asked again (this one answers nothing, so it fails).
       setZdr({ enabled: true, web: true })
       yield* mcp.connect("remote-docs")
+      // The status first: it says why, should the server ever not have been asked.
+      const asked = (yield* mcp.status())["remote-docs"]
+      expect(asked).toMatchObject({ status: "failed", error: expect.stringContaining("404") })
       expect(mcpHits.length).toBeGreaterThan(0)
       expect(guard.outside()).toEqual([])
     }),

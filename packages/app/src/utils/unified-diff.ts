@@ -49,10 +49,12 @@ function filePathFromBlock(lines: string[]) {
   return (paths?.[2] ?? paths?.[1] ?? "unknown").replace(/^b\//, "")
 }
 
+/**
+ * Splits on "\n" alone, as the desktop does (desktop main/unified-diff.ts): a carriage return before it belongs to the
+ * file, and a hunk hashed without it gets an id the desktop refuses when it merges. `reviewRows` leaves it out.
+ */
 export function parseReviewDiff(diff: string): ReviewDiffFile[] {
-  // The desktop finds an approved part by its id, which it makes from the lines as git wrote them.
-  const exact = diff.split("\n")
-  const lines = exact.map((line) => line.replace(/\r$/, ""))
+  const lines = diff.split("\n")
   const starts = lines.flatMap((line, index) => (/^diff --(?:git|vector) /.test(line) ? [index] : []))
 
   return starts.map((start, blockIndex) => {
@@ -62,9 +64,7 @@ export function parseReviewDiff(diff: string): ReviewDiffFile[] {
     const hunkStarts = block.flatMap((line, index) => (line.startsWith("@@") ? [index] : []))
     let invalid = false
     const hunks = hunkStarts.flatMap((hunkStart, hunkIndex) => {
-      const hunkEnd = hunkStarts[hunkIndex + 1] ?? block.length
-      const hunkLines = block.slice(hunkStart, hunkEnd)
-      const exactLines = exact.slice(start + hunkStart, start + hunkEnd)
+      const hunkLines = block.slice(hunkStart, hunkStarts[hunkIndex + 1] ?? block.length)
       const header = hunkLines[0] ?? ""
       const match = header.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
       if (!match) {
@@ -73,7 +73,7 @@ export function parseReviewDiff(diff: string): ReviewDiffFile[] {
       }
       return [
         {
-          id: stableId(`${path}\n${exactLines[0]}\n${exactLines.join("\n")}`),
+          id: stableId(`${path}\n${header}\n${hunkLines.join("\n")}`),
           filePath: path,
           header,
           lines: hunkLines,
@@ -107,7 +107,7 @@ export function reviewRows(hunk: ReviewDiffHunk): ReviewDiffRow[] {
   const rows: ReviewDiffRow[] = []
   let oldLine = hunk.oldStart
   let newLine = hunk.newStart
-  const lines = hunk.lines.slice(1)
+  const lines = hunk.lines.slice(1).map((line) => line.replace(/\r$/, ""))
 
   for (let index = 0; index < lines.length; ) {
     const line = lines[index] ?? ""

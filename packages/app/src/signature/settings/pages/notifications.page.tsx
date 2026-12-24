@@ -12,13 +12,13 @@ import {
 import { useSoundChoices } from "@/components/settings-v2/notifications"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
-import { onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
 import { usePlatform } from "@/context/platform"
 import { useFrameContext } from "../../frame/frame-context"
 import { defineSettingsPage } from "../../registry/settings-pages"
 import { SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
 import { settingsEntry } from "../search-index"
+import { usePlanStatus } from "./plan-status"
 import "./notifications.page.css"
 
 // Today's choices the board does not draw: they come last, so what the board draws stays where it is.
@@ -72,19 +72,17 @@ function NotificationsPage() {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const settings = useSettings()
-  const account = platform.vectorAccount
-  const [plan, { refetch }] = createResource(
-    () => (account?.codium ? true : false),
-    () => account?.codium?.().catch(() => undefined),
-  )
-  onCleanup(onCodiumChange(() => void refetch()))
+  const plan = usePlanStatus()
   const sample = () => signatureSample().settings?.pages?.phoneAlerts === true
   const offered = () => sample() || phoneAlertsOffered(plan())
   // Which events go to the phone is chosen only on a computer that can send them.
   const sends = () => sample() || !!platform.phoneAlerts
   // This computer sends alerts once a phone is paired with it, whether or not Vector Remote is on
   // (desktop main/remote-link.ts alertKey); only then does the sentence about open windows matter.
-  const [remote, { mutate }] = createResource(() => platform.remote?.status().catch(() => undefined))
+  // With a first value `latest` is read at once instead of holding the page back until the answer comes.
+  const [remote, { mutate }] = createResource(() => platform.remote?.status().catch(() => undefined), {
+    initialValue: undefined,
+  })
   onCleanup(platform.remote?.onChange((status) => mutate(status)) ?? (() => {}))
   const paired = () => (remote.latest?.phones.length ?? 0) > 0
   const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))

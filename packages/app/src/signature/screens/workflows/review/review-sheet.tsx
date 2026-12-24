@@ -2,7 +2,18 @@
 // work, and what can be done with it. NewLayout picks the agent and keeps its record fresh; the sheet stays on the
 // agent it was opened for, whatever that list does. The rules for merging are in actions.ts.
 import { Dialog } from "@kobalte/core/dialog"
-import { batch, createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js"
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  on,
+  onCleanup,
+  Show,
+} from "solid-js"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { agentReviewCopy, agentRuntimeLabel } from "@/features/agents/agent-runtime-copy"
 import { ExternalAgentTranscript } from "@/features/agents/external-agent-transcript"
@@ -17,14 +28,29 @@ import {
   pendingStep,
   report,
   reviewNote,
+  readTarget,
   reviewRecord,
   setReviewNote,
+  watchReview,
   type ReviewStep,
+  type Target,
 } from "./actions"
 import { Nothing, ReadOnlyDiff, SelectiveDiff } from "./diff"
 import { ApprovedGlyph, ChevronGlyph, NeedsGlyph } from "./glyphs"
 import { approvedLabel } from "./labels"
-import { comparable, costLabel, diffStats, elapsedSeconds, isClosed, isWorking, webLink } from "./model"
+import {
+  changesOf,
+  checksOf,
+  comparable,
+  costLabel,
+  diffStats,
+  elapsedSeconds,
+  isClosed,
+  isWorking,
+  sameChanges,
+  webLink,
+  type Changes,
+} from "./model"
 import { ActionButton, ReviewClose, ReviewModal, ReviewNoteLine } from "./parts"
 import { createApprovals } from "./selection"
 
@@ -96,16 +122,18 @@ function Review(props: {
     selective: createUniqueId(),
   }
   const id = createMemo(() => props.record.id)
-  const diff = createMemo(() => props.record.diff)
-  const stats = createMemo(() => diffStats(diff()))
+  const changes = createMemo(() => changesOf(props.record), undefined, { equals: sameChanges })
+  const stats = createMemo(() => diffStats(changes().diff))
+  const validation = () => checksOf(props.record)
   const working = createMemo(() => isWorking(props.record))
   const closed = createMemo(() => isClosed(props.record))
   const external = createMemo(() => props.record.runtime !== "vector")
   const copy = createMemo(() =>
     agentReviewCopy(props.record.runtime, { running: working(), resumable: !!props.record.externalSessionId }),
   )
-  const approvals = createApprovals(id, diff)
+  const approvals = createApprovals(id, changes)
   const step = () => pendingStep(id())
+  createRenderEffect(on(id, (shown) => onCleanup(watchReview(shown))))
   /** Nothing can be sent for this agent now. */
   const locked = () => props.missing || closed() || working() || !!step()
 
@@ -114,45 +142,89 @@ function Review(props: {
       .list()
       .find((item) => item.id === props.record.model && item.provider.id === props.record.provider)?.name ??
     props.record.model
+  // Where a merge goes, named before it happens. Read again for each question, as a checkout elsewhere changes it.
+  const [target, setTarget] = createSignal<Target & { id: string }>()
+  const readBranch = async () => {
+    const owner = id()
+    const read = await readTarget(ctx.bridge, owner)
+    if (owner === id()) setTarget({ id: owner, ...read })
+  }
+  createEffect(on(id, () => void readBranch()))
+  const named = () => (target()?.id === id() ? target() : undefined)
+  const goesTo = () => {
+    if (props.record.swarmRole === "worker") return t("vxs.review.intoRun")
+    const repository = props.record.sourcePath.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
+    const branch = named()?.branch
+    return branch ? t("vxs.review.into", { branch, repository }) : t("vxs.review.intoNoBranch", { repository })
+  }
+  const otherBranch = () => {
+    const note = reviewNote(id())
+    return !!note && "key" in note && note.key === "vxs.review.branchChanged"
+  }
   const files = (count: number) => t(count === 1 ? "vxs.review.fileOne" : "vxs.review.fileMany", { count })
 
   // Confirming: the second press counts only for the same action, agent and diff as the first.
-  const [armed, setArmed] = createSignal<{ step: Confirmed; id: string; diff: string }>()
+  const [armed, setArmed] = createSignal<{ step: Confirmed; id: string; shown: Changes }>()
   let ready = false
+  /** A question that new changes took away: the press on its way was meant for the old changes, so it does nothing. */
+  let withdrawn: Confirmed | undefined
   let timers: ReturnType<typeof setTimeout>[] = []
   const disarm = () => {
     timers.forEach(clearTimeout)
     timers = []
     ready = false
+    withdrawn = undefined
     setArmed(undefined)
   }
   onCleanup(disarm)
   createEffect(
-    on([id, diff], (_, before) => {
-      if (!before || !armed()) return
-      if (before[0] === id()) setReviewNote(id(), { key: "vxs.review.changed", tone: "warning" })
+    on([id, changes], (_, before) => {
+      const question = armed()
+      if (!before || !question) return
       disarm()
+      if (before[0] !== id()) return
+      setReviewNote(id(), { key: "vxs.review.changed", tone: "warning" })
+      withdrawn = question.step
+      timers = [setTimeout(disarm, CONFIRM_MS)]
     }),
   )
-  const act = { merge: mergeAll, pullRequest: openPullRequest, discard: discardAll }
+  const act = { pullRequest: openPullRequest, discard: discardAll }
   const confirm = (next: Confirmed) => {
+    if (withdrawn === next) return disarm()
     const current = armed()
     if (current?.step !== next) {
       disarm()
-      setReviewNote(id())
-      setArmed({ step: next, id: id(), diff: diff() })
-      timers = [setTimeout(() => (ready = true), SECOND_PRESS_MS), setTimeout(disarm, CONFIRM_MS)]
+      // That the changes are new stays on screen until something is done with them.
+      const note = reviewNote(id())
+      if (!note || !("key" in note) || note.key !== "vxs.review.changed") setReviewNote(id())
+      setArmed({ step: next, id: id(), shown: changes() })
+      const question = armed()
+      const wait = () => {
+        timers = [setTimeout(() => (ready = true), SECOND_PRESS_MS), setTimeout(disarm, CONFIRM_MS)]
+      }
+      if (next !== "merge") return wait()
+      // Its answer counts from when the branch is named.
+      setTarget(undefined)
+      void readBranch().then(() => armed() === question && wait())
       return
     }
     if (!ready) return
     disarm()
-    void act[next](ctx.bridge, current.id, current.diff).then(keepFocus)
+    const done =
+      next === "merge"
+        ? mergeAll(ctx.bridge, current.id, current.shown, named())
+        : act[next](ctx.bridge, current.id, current.shown)
+    void done.then(keepFocus)
   }
   const mergeSelected = async () => {
     const owner = id()
     const chosen = approvals.chosen()
     disarm()
-    if (await mergeApproved(ctx.bridge, owner, chosen.selection, chosen.keys)) approvals.forget(owner, chosen.keys)
+    if (await mergeApproved(ctx.bridge, owner, chosen.selection, chosen.keys, named()))
+      approvals.forget(owner, chosen.keys)
+    // Until it is read again the button is off: after a refusal the line below names the new branch first.
+    setTarget(undefined)
+    void readBranch()
     keepFocus()
   }
   // The pressed button may be gone: the keyboard then stays in the sheet, so Escape and Tab still work.
@@ -172,7 +244,9 @@ function Review(props: {
   let asked = 0
   const readMain = async () => {
     const turn = ++asked
-    setMain((value) => ({ state: value.diff ? "ready" : "loading", diff: value.diff }))
+    setMain((value) => ({ state: "loading", diff: value.diff }))
+    // Without the agent the bridge has no folder to read, and answers as if nothing had changed there.
+    if (props.missing) return setMain({ state: "failed", diff: "" })
     const next = await ctx.bridge.workspaces.mainDiff(id()).then(
       (value) => ({ state: "ready" as const, diff: value }),
       () => ({ state: "failed" as const, diff: "" }),
@@ -208,12 +282,14 @@ function Review(props: {
               ? "vxs.review.mainLoading"
               : main().state === "failed"
                 ? "vxs.review.mainFailed"
-                : "vxs.review.mainClean",
+                : props.record.isolation === "git-worktree"
+                  ? "vxs.review.mainNone"
+                  : "vxs.review.mainNoneCopy",
           )}
         </Nothing>
       }
     >
-      <ReadOnlyDiff diff={main().diff} label={t("vxs.review.mainTree")} />
+      <ReadOnlyDiff changes={{ diff: main().diff, changedFiles: [] }} label={t("vxs.review.mainTree")} />
     </Show>
   )
 
@@ -223,7 +299,7 @@ function Review(props: {
         <div>
           <div class="vxs-rv-title">
             <Dialog.Title title={props.record.name}>{t("vxs.review.title", { name: props.record.name })}</Dialog.Title>
-            <Status status={props.record.status} />
+            <Status status={closed() ? props.record.status : (props.record.live ?? props.record.status)} />
           </div>
           <Dialog.Description title={props.record.gitBranch}>
             {[
@@ -262,17 +338,15 @@ function Review(props: {
         </Show>
 
         <Show when={props.record.validationReport}>
-          {(validation) => (
+          {(report) => (
             <section class="vxs-rv-card vxs-rv-section" aria-labelledby={ids.checks}>
               <div class="vxs-rv-section-head">
                 <h3 id={ids.checks}>{t("vxs.review.validation")}</h3>
-                <span data-tone={validation().passed ? "passed" : "failed"}>
-                  {t(validation().passed ? "vxs.review.validation.passed" : "vxs.review.validation.failed")}
-                </span>
+                <span data-tone={validation()}>{t(`vxs.review.validation.${validation()}`)}</span>
               </div>
-              <Show when={validation().checks.length}>
+              <Show when={report().checks.length}>
                 <ul class="vxs-rv-checks" aria-label={t("vxs.review.validation.list")}>
-                  <For each={validation().checks}>
+                  <For each={report().checks}>
                     {(check) => (
                       <li>
                         <span class="vxs-rv-dot" data-tone={check.status} aria-hidden="true" />
@@ -338,7 +412,7 @@ function Review(props: {
           </div>
           <Show when={mode() !== "agent"}>
             <VxsButton kind="ghost" size={24} class="vxs-rv-refresh" onClick={() => void readMain()}>
-              {t("vxs.review.refreshMain")}
+              {t(main().state === "loading" ? "vxs.review.refreshingMain" : "vxs.review.refreshMain")}
             </VxsButton>
           </Show>
         </div>
@@ -354,7 +428,8 @@ function Review(props: {
               <ActionButton
                 size={24}
                 class="vxs-rv-merge-approved"
-                off={locked() || !approvals.count().approved}
+                title={named() && goesTo()}
+                off={locked() || !named() || !approvals.count().approved}
                 press={() => void mergeSelected()}
               >
                 {t(step() === "selection" ? "vxs.review.merging" : "vxs.review.mergeApproved")}
@@ -377,7 +452,7 @@ function Review(props: {
         </Show>
         <Show when={mode() === "split"}>
           <div class="vxs-rv-main" data-split="">
-            <ReadOnlyDiff diff={diff()} label={t("vxs.review.agentTree")} />
+            <ReadOnlyDiff changes={changes()} label={t("vxs.review.agentTree")} />
             <Main />
           </div>
         </Show>
@@ -390,7 +465,9 @@ function Review(props: {
       <ReviewNoteLine
         id={id()}
         fallback={
-          <Show when={props.missing}>
+          <Show
+            when={props.missing}
+          >
             <div class="vxs-rv-note" data-tone="warning" role="status">
               {t("vxs.review.missingNow")}
             </div>
@@ -398,33 +475,41 @@ function Review(props: {
         }
       />
 
+      <Show when={(armed()?.step === "merge" || otherBranch()) && named()}>
+        <div class="vxs-rv-note" role="status">
+          {goesTo()}
+        </div>
+      </Show>
+
       <footer class="vxs-rv-foot">
         <Show
           when={external()}
           fallback={
-            <VxsButton
+            <ActionButton
               kind="ghost"
               title={t("vxs.review.openVectorTip")}
-              onClick={() => ctx.bridge.open.workspace(id())}
+              off={props.missing}
+              press={() => ctx.bridge.open.workspace(id())}
             >
               {t("vxs.review.openVector")}
-            </VxsButton>
+            </ActionButton>
           }
         >
           <VxsButton
             kind="ghost"
-            onClick={() => void report(ctx.bridge, id(), () => ctx.bridge.workspaces.refresh(id()))}
+            onClick={() => void report(ctx.bridge, id(), async () => void (await ctx.bridge.workspaces.refresh(id())))}
           >
             {copy().refreshActivityLabel}
           </VxsButton>
         </Show>
         <Show when={working()}>
-          <VxsButton
+          <ActionButton
             kind="danger"
-            onClick={() => void report(ctx.bridge, id(), () => ctx.bridge.workspaces.stop(id()))}
+            off={props.missing}
+            press={() => void report(ctx.bridge, id(), () => ctx.bridge.workspaces.stop(id()))}
           >
             {copy().stopLabel}
-          </VxsButton>
+          </ActionButton>
         </Show>
         <Show when={webLink(props.record.pullRequestUrl)}>
           {(url) => (
@@ -494,10 +579,10 @@ const noteText = (id: string) => {
   return note && "text" in note ? note.text : undefined
 }
 
-function Status(props: { status: Agent["status"] }) {
+function Status(props: { status: Agent["status"] | NonNullable<Agent["live"]> }) {
   const ctx = useFrameContext()
   const tone = () => {
-    if (props.status === "needs review") return "needs"
+    if (props.status === "needs review" || props.status === "waiting for approval") return "needs"
     if (props.status === "merged" || props.status === "complete") return "ready"
     if (props.status === "failed") return "failed"
     return props.status === "discarded" || props.status === "stopped" ? "quiet" : "running"
@@ -551,8 +636,7 @@ function Compare(props: { id: string; current: Agent; pick: (id: string) => void
             {(id) => {
               const record = createMemo<Agent>((last) => results().find((item) => item.id === id) ?? last!)
               const stats = createMemo(() => diffStats(record().diff))
-              const checks = () =>
-                record().validationPassed === undefined ? "none" : record().validationPassed ? "passed" : "failed"
+              const checks = () => checksOf(record())
               const risk = () => ctx.t("vxs.review.riskOf", { level: ctx.t(`vxs.review.risk.${record().riskLevel}`) })
               const runtime = () => agentRuntimeLabel(record().runtime)
               return (

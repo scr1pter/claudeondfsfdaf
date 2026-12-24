@@ -3,6 +3,7 @@ import type { Session, Message } from "@vectordevai/sdk/v2/client"
 import { useSDK } from "@/context/sdk"
 import { delegatedSpend, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { held } from "@/utils/resource"
 
 // What a session delegated, named per Vector helper. Helper sessions are in no list, so they are read as the session's
 // children, again whenever its rolled-up spend moves while the breakdown is shown. Autocomplete moves it on nearly
@@ -44,7 +45,8 @@ export function createDelegatedSpend(
       )
   })
   return createMemo(() => {
-    const loaded = children.latest?.sessionID === info()?.id ? children.latest?.sessions : undefined
+    const answer = held(children)
+    const loaded = answer?.sessionID === info()?.id ? answer?.sessions : undefined
     // Until the children are read, what was delegated cannot be split between helpers and subagents.
     return {
       ...delegatedSpend(info(), loaded ?? [], messages()),

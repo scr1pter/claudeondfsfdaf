@@ -8744,6 +8744,7 @@ export type PublicSessionPublish = {
   previewHash?: string
   remember?: boolean
   includeScreenshots?: boolean
+  untilMessageID?: string
 }
 
 export type PublicSessionScreenshot =
@@ -21244,6 +21245,7 @@ export type SessionSharePreviewData = {
     directory?: string
     workspace?: string
     includeScreenshots?: "true" | "false"
+    untilMessageID?: string
   }
   url: "/session/{id}/share/preview"
 }
@@ -23058,6 +23060,7 @@ export type ServerSessionSessionSharePreviewData = {
   }
   query?: {
     includeScreenshots?: "true" | "false"
+    untilMessageID?: string
   }
   url: "/api/session/{sessionID}/share/preview"
 }
