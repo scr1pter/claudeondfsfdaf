@@ -13,6 +13,7 @@ import {
   readAgain,
   reviewNote,
   reviewRecord,
+  setReviewNote,
   watchReview,
 } from "./actions"
 import {
@@ -455,14 +456,18 @@ describe("Merge all, Open PR and Discard", () => {
   test("removing says when the list has lost the agent, and removes nothing", async () => {
     const agent = record({ status: "merged", mergeState: "merged" })
     const fake = fakeBridge(agent)
-    const removed: string[] = []
-    fake.bridge.workspaces.remove = async (id) => void removed.push(id)
+    const removed: (string | undefined)[] = []
+    fake.bridge.workspaces.remove = async (id, question) => void removed.push(id, question)
     fake.state.records = []
     expect(await finish(fake.bridge, agent.id)).toBe(false)
     expect([keyOf(agent.id), removed]).toEqual(["vxs.review.missing", []])
     fake.state.records = [agent]
     expect(await finish(fake.bridge, agent.id)).toBe(true)
-    expect(removed).toEqual([agent.id])
+    expect(removed).toEqual([agent.id, undefined])
+    // The desktop's question goes back with the press that answers it.
+    setReviewNote(agent.id, { text: "1 file goes too: a.db.", tone: "failed" })
+    expect(await finish(fake.bridge, agent.id)).toBe(true)
+    expect(removed.slice(2)).toEqual([agent.id, "1 file goes too: a.db."])
   })
 
   test("an older read that fails late does not speak over a newer one", async () => {

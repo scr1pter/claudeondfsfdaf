@@ -49,7 +49,8 @@ export type WorkspaceActions = {
   reviewing: Accessor<boolean>
   closeReview(): void
   /** Takes a finished workspace off the list and deletes its copy. */
-  remove(id: string): Promise<void>
+  /** `question`: what the desktop asked about files that would go, as it is on screen at this press. */
+  remove(id: string, question?: string): Promise<void>
   pullRequest(id: string, expected?: Pick<Expected, "diff">): Promise<void>
   /** The branch checked out now where a merge goes; undefined without Git. Rejects when it cannot be read. */
   branch(id: string): Promise<string | undefined>
