@@ -1457,8 +1457,15 @@ for (const kind of ["chat", "browser", undefined] as const)
     await expect.poll(() => told.count, { timeout: 15_000 }).toBeGreaterThan(0)
     const toasts = page.locator('[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]')
     if (!kind) {
-      for (const text of [/has a question/, "The fixture failed", "The tool said so"])
-        await expect(toasts.filter({ hasText: text }).first()).toBeVisible()
+      // One at a time: the two that go by themselves first, in either order, then the question, which stays.
+      const seen = toasts.filter({ visible: true })
+      const words = ["The fixture failed", "The tool said so"]
+      await expect(seen).toContainText(new RegExp(words.join("|")))
+      const first = (await seen.textContent())!
+      await seen.getByRole("button", { name: "Dismiss" }).click()
+      await expect(seen).toContainText(words.find((text) => !first.includes(text))!)
+      await seen.getByRole("button", { name: "Dismiss" }).click()
+      await expect(seen).toContainText("has a question")
       return
     }
     await page.waitForTimeout(2_000)
