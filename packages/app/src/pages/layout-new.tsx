@@ -178,6 +178,7 @@ import {
 } from "./layout-collaboration"
 import {
   editorWorkspacePreparation,
+  holdLaunch,
   materializeParallelWorkspaceParent,
   parallelWorkspaceComposerAvailable,
   parallelWorkspaceIDFromPath,
@@ -2612,11 +2613,36 @@ export default function NewLayout(props: ParentProps) {
     return Number.isFinite(parsed) ? Math.max(min, parsed) : min
   }
 
+  const launcherOpen = createMemo(() => surfaces.launcher.open())
+  let launcherOpenings = 0
+  createEffect(() => {
+    if (launcherOpen()) launcherOpenings++
+  })
+  const takeLaunch = () => {
+    const page = location.pathname
+    const draft = activeDraftID()
+    return {
+      ...holdLaunch({
+        name: parallelName,
+        setName: setParallelName,
+        prompt: parallelPrompt,
+        setPrompt: setParallelPrompt,
+        openings: () => launcherOpenings,
+        close: surfaces.launcher.hide,
+      }),
+      /** The person is still on the page they launched from. A draft's page has become the page of its session. */
+      here: (parentSessionID: string) =>
+        (location.pathname === page && (onPlace() || activeDraftID() === draft)) ||
+        (Boolean(draft) && !onPlace() && activeTaskSessionID() === parentSessionID),
+    }
+  }
+
   const createParallelWorkspace = async () => {
     const api = parallelApi()
+    const launch = takeLaunch()
     const unresolvedScope = await resolveTaskWorkspace()
     const sourcePath = unresolvedScope.sourcePath
-    const taskPrompt = parallelPrompt().trim()
+    const taskPrompt = launch.prompt.trim()
     if (!api) {
       reportDesktopOnlyParallel()
       return
@@ -2705,7 +2731,7 @@ export default function NewLayout(props: ParentProps) {
       if (existing) return existing
       return teamsApi
         .create({
-          name: parallelName().trim() || "Agent group",
+          name: launch.name.trim() || "Agent group",
           topology,
           sourcePath,
           parentSessionId: scope.parentSessionId,
@@ -2739,8 +2765,8 @@ export default function NewLayout(props: ParentProps) {
           sourcePath,
           parentSessionId: scope.parentSessionId,
           name: parallelCompareRuntimes()
-            ? `${parallelName().trim() || "Comparison"} · ${parallelRuntimeLabel(runtime)}`
-            : parallelName(),
+            ? `${launch.name.trim() || "Comparison"} · ${parallelRuntimeLabel(runtime)}`
+            : launch.name,
           taskPrompt,
           runtime,
           provider: runtime === "vector" ? parallelProvider() : undefined,
@@ -2805,19 +2831,40 @@ export default function NewLayout(props: ParentProps) {
 
     setParallelBusy(false)
     if (!records?.length) return
-    setParallelRecords((current) => {
-      const ids = new Set(records.map((record) => record.id))
-      const next = [...records, ...current.filter((item) => !ids.has(item.id))]
-      reconcileAgentTabOrder(next)
-      return next
-    })
-    setParallelSelectedID(records[0]!.id)
-    if (records.length === 1 && records[0]!.runtime === "vector") setPendingAgentOpenID(records[0]!.id)
-    if (records.length === 1 && records[0]!.runtime !== "vector") void openParallelWorkspace(records[0]!)
-    setParallelDetailTab("session")
-    setParallelName("")
-    setParallelPrompt("")
-    surfaces.launcher.hide()
+    const first = records[0]!
+    const here = launch.here(scope.parentSessionId)
+    const follows = launch.finish() && here
+    // Another page lists its own session's agents.
+    if (!here) void loadParallelWorkspaces()
+    if (here)
+      setParallelRecords((current) => {
+        const ids = new Set(records.map((record) => record.id))
+        const next = [...records, ...current.filter((item) => !ids.has(item.id))]
+        reconcileAgentTabOrder(next)
+        return next
+      })
+    if (follows) {
+      setParallelSelectedID(first.id)
+      if (records.length === 1 && first.runtime === "vector") setPendingAgentOpenID(first.id)
+      if (records.length === 1 && first.runtime !== "vector") void openParallelWorkspace(first)
+      setParallelDetailTab("session")
+    }
+    if (!follows)
+      showToast({
+        title: records.length > 1 ? `${records.length} agents started` : `${first.name} started`,
+        description: "You will find it in the session you launched it from.",
+        // Its own session can have been made since, so the record is read again.
+        actions: [
+          {
+            label: "Open agent",
+            onClick: () =>
+              void api
+                .refresh(first.id)
+                .catch(() => first)
+                .then((record) => openParallelWorkspace(record)),
+          },
+        ],
+      })
     logParallelTimeline(
       records.length > 1 ? "Cross-runtime comparison created" : "Isolated agent created",
       "success",
@@ -2831,9 +2878,10 @@ export default function NewLayout(props: ParentProps) {
 
   const createSwarm = async () => {
     const api = swarmApi()
+    const launch = takeLaunch()
     const unresolvedScope = await resolveTaskWorkspace()
     const sourcePath = unresolvedScope.sourcePath
-    const objective = parallelPrompt().trim()
+    const objective = launch.prompt.trim()
     if (!api) {
       reportDesktopOnlyParallel()
       return
@@ -2872,7 +2920,7 @@ export default function NewLayout(props: ParentProps) {
       .create({
         sourcePath,
         parentSessionId: scope.parentSessionId,
-        name: parallelName(),
+        name: launch.name,
         objective,
         primaryProvider: parallelProvider(),
         primaryModel: parallelModel(),
@@ -2898,13 +2946,20 @@ export default function NewLayout(props: ParentProps) {
       })
     setParallelBusy(false)
     if (!run) return
-    setSwarmRuns((current) => [run, ...current.filter((item) => item.id !== run.id)])
-    setSwarmSelectedID(run.id)
-    setParallelSelectedID(undefined)
-    setParallelName("")
-    setParallelPrompt("")
-    surfaces.launcher.hide()
-    surfaces.runs.show()
+    const here = launch.here(scope.parentSessionId)
+    const follows = launch.finish() && here
+    if (here) setSwarmRuns((current) => [run, ...current.filter((item) => item.id !== run.id)])
+    if (follows) {
+      setSwarmSelectedID(run.id)
+      setParallelSelectedID(undefined)
+      surfaces.runs.show()
+    }
+    if (!follows)
+      showToast({
+        title: `${run.name} started`,
+        description: "You will find it in the session you launched it from.",
+        actions: here ? [{ label: "Open run", onClick: () => openSwarmRun(run) }] : undefined,
+      })
     logParallelTimeline(
       "Multi-agent run launched",
       "running",
