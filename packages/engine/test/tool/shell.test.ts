@@ -3233,8 +3233,8 @@ describe("tool.shell what always-allow saves", () => {
           yield* run({ command, workdir: "src" }, { ...ctx, ask })
           const request = requests.pop()!
           expect(request.patterns).toEqual([command])
-          expect(request.always).toEqual([`${command} (in src)`])
-          expect(PermissionPolicy.asked(request)).toEqual([`${command} (in src)`])
+          expect(request.always).toEqual([`(in src) ${command}`])
+          expect(PermissionPolicy.asked(request)).toEqual([`(in src) ${command}`])
           expect(stops([request], saved)).toBe(true)
           yield* run({ command, workdir: directory }, { ...ctx, ask })
           expect(stops([requests.pop()!], saved)).toBe(false)

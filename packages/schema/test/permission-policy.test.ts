@@ -106,13 +106,19 @@ test("a command's question shows the whole line and where it runs, not only what
   expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: ` ${line}\n` } })).toEqual([line])
   expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { command: "" } })).toEqual(patterns)
   const metadata = { command: " cd src && touch g ", workdir: "app" }
-  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata })).toEqual(["cd src && touch g (in app)"])
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata })).toEqual(["(in app) cd src && touch g"])
+  // No line reads like another one in another folder.
+  const here = { command: "npm test # (in app)" }
+  const there = { command: "npm test #", workdir: "app" }
+  expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: here })).not.toEqual(
+    PermissionPolicy.asked({ permission: "bash", patterns, metadata: there }),
+  )
   expect(PermissionPolicy.asked({ permission: "edit", patterns, metadata })).toEqual(patterns)
   expect(PermissionPolicy.asked({ permission: "bash", patterns, metadata: { exact: line } })).toEqual([line])
   expect(PermissionPolicy.asked({ permission: "edit", patterns: ["g"], metadata: { exact: line } })).toEqual(["g"])
   expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata: { command: line } })).toBeUndefined()
   expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata: { command: line, exact: line } })).toBe(line)
-  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata })).toBe("cd src && touch g (in app)")
+  expect(PermissionPolicy.whole({ permission: "bash", patterns, metadata })).toBe("(in app) cd src && touch g")
   expect(PermissionPolicy.whole({ permission: "edit", patterns, metadata })).toBeUndefined()
   // The mark that makes the engine ask afresh is not part of a command. Another tool's own words stay as they are.
   const marked = [`${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git status`, "git status"]

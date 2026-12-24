@@ -2161,7 +2161,7 @@ export const ShellPermission = Effect.gen(function* () {
           if (shown && (scan.exact !== undefined || path.relative(instance.directory, input.cwd))) {
             scan.always.clear()
             // The mark of what the scan could not read is the scan's own, so a comment that starts with it is not saved.
-            if (!scan.fed && (input.unread || !shown.startsWith(UNREAD.trim()))) asWritten(scan, shown)
+            if (!scan.fed && (input.unread || !line.startsWith(UNREAD.trim()))) asWritten(scan, shown)
           }
           if (input.changed) {
             scan.fed = true

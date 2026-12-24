@@ -220,7 +220,8 @@ type Asked = {
  * What a question is about, for a person to read: its patterns or, for a command, the whole line and the folder it runs
  * in where that is not the conversation's own (metadata.workdir). The rules are asked about each command of a line, and
  * those alone would not say all that runs. The mark that makes the engine ask afresh is left out: metadata.reason says
- * it in words.
+ * it in words. The folder comes first: no shell runs a line that starts like that, so no line can pass for another one
+ * in another folder.
  */
 export function asked(request: Asked): readonly string[] {
   const text = request.metadata?.exact ?? request.metadata?.command
@@ -228,7 +229,7 @@ export function asked(request: Asked): readonly string[] {
   if (!SHELL_PERMISSIONS.has(request.permission) || line === "")
     return [...new Set(request.patterns.map((item) => commandPattern(request.permission, item)))]
   const folder = request.metadata?.workdir
-  return [typeof folder === "string" ? `${line} (in ${folder})` : line]
+  return [typeof folder === "string" ? `(in ${folder}) ${line}` : line]
 }
 
 /**
