@@ -325,8 +325,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       used: new Map<string, number>(),
     }
 
+    // Never "prompt", the words a session has not sent yet: they are stored nowhere else.
     const SESSION_STATE_KEYS = [
-      { key: "prompt", legacy: "prompt", version: "v2" },
       { key: "terminal", legacy: "terminal", version: "v1" },
       { key: "file-view", legacy: "file", version: "v1" },
     ] as const
@@ -340,6 +340,9 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         if (!dir) continue
 
         for (const entry of SESSION_STATE_KEYS) {
+          // A folder's own terminals serve every session in it, and may still run.
+          if (!session && entry.key === "terminal") continue
+
           const target = session
             ? Persist.serverSession(scope, dir, session, entry.key)
             : Persist.serverWorkspace(scope, dir, entry.key)
