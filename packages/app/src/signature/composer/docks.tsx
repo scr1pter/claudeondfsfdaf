@@ -2,6 +2,7 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { For, Show, createEffect, on, onCleanup, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -113,28 +114,48 @@ export function SignatureQueueDock(props: {
 
   // The rows are drawn anew whenever the queue changes, and Steer is off while a message goes out: either lets go of the
   // keyboard. It goes to the same button of the same row, else of the row now in its place, else to the message box,
-  // where it goes after Resume too.
+  // where it goes after Resume and in another session too. After a pointer press it stays free: what is typed next is
+  // for the message box, and not for the next row's button.
   let section!: HTMLElement
-  const held = { on: false, id: undefined as string | undefined, row: 0, button: 0 }
+  const params = useParams()
+  const held = { on: false, session: params.id, id: undefined as string | undefined, row: 0, button: 0 }
+  const press = { pointer: false }
   const rows = () => [...section.querySelectorAll<HTMLElement>('[data-slot="row"]')]
-  const hold = (event: FocusEvent & { target: Element }) => {
-    const row = rows().findIndex((row) => row.contains(event.target))
-    held.on = true
+  const hold = (event: Event) => {
+    const target = event.target instanceof Element && section.contains(event.target) ? event.target : undefined
+    // Someone who goes elsewhere is not fetched back.
+    held.on = !press.pointer && !!target
+    if (!target) return
+    const row = rows().findIndex((row) => row.contains(target))
+    held.session = params.id
     held.id = props.items[row]?.id
     held.row = row
-    held.button = row < 0 ? 0 : [...rows()[row].querySelectorAll("button")].findIndex((item) => item === event.target)
+    held.button = row < 0 ? 0 : [...rows()[row].querySelectorAll("button")].findIndex((item) => item === target)
   }
-  // Someone who goes elsewhere is not fetched back. The focus also leaves with the window, and comes back with it. A
-  // button that is taken away is heard of while it is still there, so it is looked at a moment later.
-  const release = (event: FocusEvent & { target: Element }) =>
-    queueMicrotask(() => {
-      if (event.target === document.activeElement || section.contains(document.activeElement)) return
-      if (event.target.isConnected && !event.target.matches(":disabled")) held.on = false
-    })
+  makeEventListener(document, "focusin", hold, { capture: true })
+  makeEventListener(
+    document,
+    "pointerdown",
+    () => {
+      press.pointer = true
+      held.on = false
+    },
+    { capture: true },
+  )
+  makeEventListener(
+    document,
+    "keydown",
+    (event) => {
+      press.pointer = false
+      // The button that was clicked is now used by keyboard.
+      if (event.target instanceof Element && section.contains(event.target)) hold(event)
+    },
+    { capture: true },
+  )
   createEffect(
     on([() => props.items, () => props.sending, () => props.paused], ([items, sending]) => {
       if (!held.on || sending) return
-      if (held.row < 0) return handFocus(() => {}, MESSAGE_BOX, true)
+      if (held.row < 0 || held.session !== params.id) return handFocus(() => {}, MESSAGE_BOX, true)
       const same = items.findIndex((item) => item.id === held.id)
       const row = same < 0 ? Math.min(held.row, items.length - 1) : same
       // By its place and not the button itself: the queue can change once more before the focus moves.
@@ -158,8 +179,6 @@ export function SignatureQueueDock(props: {
       data-vxs-composer="queue"
       data-vxs-dock=""
       aria-label={language.t("vxs.composer.queue.title")}
-      onFocusIn={hold}
-      onFocusOut={release}
       // A held Enter is one press: its repeats would go on to the next row.
       onKeyDown={(event) => event.repeat && event.key === "Enter" && event.preventDefault()}
     >

@@ -98,6 +98,45 @@ test("a message that goes out by itself leaves the keyboard on the row it was on
   await expect(mode).toBeFocused()
 })
 
+test("a mouse press on the queue leaves the keyboard free: what is typed next is for the message box", async ({
+  page,
+}) => {
+  const row = await waiting(page, ["First", "Second", "Third"])
+  await row("First").getByRole("button", { name: "Remove from queue" }).click()
+  await expect(row("First")).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await page.keyboard.press("Space")
+  await page.keyboard.type("Next")
+  await expect(box(page)).toContainText("Next")
+  await expect(row("")).toHaveCount(2)
+  await box(page).fill("")
+  await row("Second").getByRole("button", { name: "Steer" }).click()
+  await expect(row("Second")).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await page.keyboard.press("Space")
+  await page.waitForTimeout(300)
+  await expect(row("Third")).toHaveCount(1)
+})
+
+test("someone who leaves the queue while a message goes out is not brought back", async ({ page }) => {
+  const row = await waiting(page, ["First", "Second"])
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/prompt_async(?:\?|$)/, async (route) => {
+    await gate.promise
+    await route.fallback()
+  })
+  const steer = row("First").getByRole("button", { name: "Steer" })
+  await steer.focus()
+  await page.keyboard.press("Enter")
+  await expect(steer).toBeDisabled()
+  await box(page).click()
+  await box(page).blur()
+  gate.resolve()
+  await expect(row("First")).toHaveCount(0)
+  await page.waitForTimeout(400)
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
+})
+
 test("Resume on a paused queue gives the keyboard to the message box", async ({ page }) => {
   const row = await waiting(page, ["First"])
   await page.locator('[data-action="prompt-submit"]').click()
@@ -195,6 +234,24 @@ test("Show more in the sidebar gives the keyboard to the first row it brings", a
   await expect
     .poll(() => page.evaluate(() => document.activeElement?.closest("[data-vxs-key]")?.getAttribute("data-vxs-key")))
     .toBe(first)
+})
+
+test("Show more opens no session: not with a held Enter, and a mouse press moves no focus", async ({ page }) => {
+  await open(page)
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ })
+  const count = await more.count()
+  const address = page.url()
+  await more.first().focus()
+  for (const _ of [1, 2, 3, 4]) await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(more).toHaveCount(count - 1)
+  await page.waitForTimeout(300)
+  expect(page.url()).toBe(address)
+  await page.reload()
+  await more.first().click()
+  await expect(more).toHaveCount(count - 1)
+  await page.waitForTimeout(300)
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true)
 })
 
 test("an unread session opened from the rail gives the keyboard to its message box", async ({ page }) => {

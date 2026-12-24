@@ -248,11 +248,12 @@ export function VxsToastRegion(props: {
               })
             }}
             onClick={(event: MouseEvent) => {
-              if (event.target instanceof Element && event.target.closest('[data-vxs="toast-close"]')) closed = true
+              if (event.target instanceof Element && event.target.closest('[data-vxs="toast"] button')) closed = true
             }}
             // Heard after the toast itself, which Escape has closed: the key does not close the page under it too.
             onKeyDown={(event: KeyboardEvent) => {
-              if (event.key !== "Escape") return
+              if (event.key !== "Escape" || !(event.target instanceof Element)) return
+              if (!event.target.closest('[data-vxs="toast"]')) return
               closed = true
               event.preventDefault()
             }}

@@ -4,6 +4,7 @@
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
+import { dropRepeats } from "../../screens/codium/modal"
 import { FirstRunRows, useFirstRun } from "../../screens/onboarding/first-run"
 import { DiamondGlyph } from "../glyphs"
 import { HostAddMenu } from "../menus/host-add"
@@ -182,14 +183,17 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
   const [button, setButton] = createSignal<HTMLElement>()
   const list = createMemo(() => props.tree.list(props.group))
   const counts = createMemo(() => projectCounts(props.group.sessions))
-  // "Show N more" goes once it is pressed: the keyboard is then on the first row it brought, or on the last one while
-  // older sessions are read.
-  const showMore = (button: HTMLElement) => {
-    const sidebar = button.closest("[data-vxs-sidebar]")
+  // "Show N more" goes once it is pressed: the keyboard is then on the first row it brought, or while older sessions are
+  // read on the last one, or on the repository. A held Enter does not open that row. After a pointer press it stays
+  // free, and what is typed next is for the message box.
+  const showMore = (event: MouseEvent & { currentTarget: HTMLElement }) => {
+    const sidebar = event.detail === 0 && event.currentTarget.closest("[data-vxs-sidebar]")
     const before = new Set(list().rows.map((row) => row.id))
     void props.tree.unfold(props.group)
     const rows = list().rows.map((row) => row.id)
-    if (sidebar) focusRow(sidebar, [...rows.filter((id) => !before.has(id)), ...rows.toReversed()])
+    if (!sidebar) return
+    dropRepeats()
+    focusRow(sidebar, [...rows.filter((id) => !before.has(id)), ...rows.toReversed(), props.group.key])
   }
   // The server may have more than it said: then the line gives no number.
   const rest = () => {
@@ -278,7 +282,7 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
         </Show>
         <Show when={list().more || list().uncounted}>
           <div data-vxs-part="tree-more">
-            <button type="button" data-component="vxs-tree-more" onClick={(event) => showMore(event.currentTarget)}>
+            <button type="button" data-component="vxs-tree-more" onClick={showMore}>
               {rest()}
             </button>
           </div>
