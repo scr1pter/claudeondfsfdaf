@@ -3,12 +3,14 @@ import { Show } from "solid-js"
 import { Card } from "@vectordevai/ui/card"
 import { Button } from "@vectordevai/ui/button"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { useLocal } from "@/context/local"
 import { useSDK } from "@/context/sdk"
 import { usePlatform } from "@/context/platform"
 import { formatServerError } from "@/utils/server-errors"
 import { useSync } from "@/context/sync"
 import { useSettleMode } from "@/context/settle-mode"
 import { cachedSpendPolicy, promptRunBudget, spendLimitsApi } from "@/features/economics/spend-limits-api"
+import { askModel } from "@/features/zdr/ask"
 import { BUDGET_STOP_CONTINUE_PROMPT, budgetStopCopy, type BudgetStopNotice } from "./budget-stop-copy"
 
 // Shown in place of the plain error card when the run guard stopped a run.
@@ -24,6 +26,7 @@ export function BudgetStop(props: {
 }) {
   const sdk = useSDK()
   const sync = useSync()
+  const local = useLocal()
   const settle = useSettleMode()
   const platform = usePlatform()
   const dialog = useDialog()
@@ -47,14 +50,15 @@ export function BudgetStop(props: {
       policy: await cachedSpendPolicy(),
       capUsd,
     })
-    const sent = await client.session
-      .promptAsync({
+    const sent = await askModel(local.zdr, () =>
+      client.session.promptAsync({
         sessionID,
         agent: stop.agent,
         model: { providerID: stop.providerID, modelID: stop.modelID },
         parts: [{ type: "text", text: BUDGET_STOP_CONTINUE_PROMPT }],
         ...(budget ? { budget } : {}),
-      })
+      }),
+    )
       .then((result) => {
         if (result.error) throw result.error
         return true

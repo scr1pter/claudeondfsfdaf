@@ -7,24 +7,18 @@ import {
   engineCapabilitiesQuery,
   firstSteerNotice,
   parseCapabilities,
+  predatesCapabilities,
   readEngineCapabilities,
   steerSupported,
 } from "./engine-capabilities"
 
 type Answer = { data?: unknown; error?: unknown; response?: { ok: boolean; status: number } }
 
-/** `healthy` is what the engine says of itself, which a web server in front of one that is away cannot. */
-function client(answer: Answer | (() => Promise<Answer>), healthy = true) {
+function client(answer: Answer | (() => Promise<Answer>)) {
   const calls: unknown[] = []
   return {
     calls,
     client: {
-      global: {
-        health: (async () => {
-          if (!healthy) throw new Error(HTML)
-          return { data: { healthy, version: "1.99.90" }, response: ok }
-        }) as never,
-      },
       experimental: {
         capabilities: {
           get: (async (...args: unknown[]) => {
@@ -38,8 +32,6 @@ function client(answer: Answer | (() => Promise<Answer>), healthy = true) {
 }
 
 const ok = { ok: true, status: 200 }
-// The SDK throws this for a text/html answer before any body is read.
-const HTML = "Request is not supported by this version of Vector Server (Server responded with text/html)"
 
 describe("engine capabilities", () => {
   test("reads each flag as on only when the engine sent true", () => {
@@ -108,25 +100,23 @@ describe("engine capabilities", () => {
     expect(Object.values(NO_CAPABILITIES).every((value) => value === false)).toBe(true)
   })
 
-  test("an engine without the route, or one that sends its web page for it, reads as unsupported", async () => {
+  test("an engine without the route, an error status or an HTML page reads as unsupported", async () => {
     expect(
       await readEngineCapabilities(client({ error: "Not Found", response: { ok: false, status: 404 } }).client),
     ).toEqual(NO_CAPABILITIES)
+    expect(await readEngineCapabilities(client({ error: {}, response: { ok: false, status: 500 } }).client)).toEqual(
+      NO_CAPABILITIES,
+    )
     expect(await readEngineCapabilities(client({ data: "<html>Vector</html>", response: ok }).client)).toEqual(
       NO_CAPABILITIES,
     )
-    const html = client(() => Promise.reject(new Error(HTML)))
+    // The SDK throws this for a text/html answer before any body is read.
+    const html = client(() =>
+      Promise.reject(
+        new Error("Request is not supported by this version of Vector Server (Server responded with text/html)"),
+      ),
+    )
     expect(await readEngineCapabilities(html.client)).toEqual(NO_CAPABILITIES)
-  })
-
-  test("any other error status throws: what the engine can do is not known, so it does not read as off", async () => {
-    for (const status of [401, 403, 429, 500, 502, 503])
-      await expect(
-        readEngineCapabilities(client({ error: {}, response: { ok: false, status } }).client),
-      ).rejects.toThrow("Cannot reach the engine")
-    // The error page of a web server in front of an engine that is away.
-    const away = client(() => Promise.reject(new Error(HTML)), false)
-    await expect(readEngineCapabilities(away.client)).rejects.toThrow(HTML)
   })
 
   test("reads a current engine's flags without throwing on errors", async () => {
@@ -145,6 +135,37 @@ describe("engine capabilities", () => {
     await expect(readEngineCapabilities(offline.client)).rejects.toThrow("Failed to fetch")
     const refused = client(() => Promise.reject(new TypeError("NetworkError")))
     await expect(readEngineCapabilities(refused.client)).rejects.toThrow("NetworkError")
+  })
+
+  test("only an engine's own flags count as answered, so a flag that reads off may only be unread", async () => {
+    const answered = async (answer: Answer) => (await readEngineCapabilities(client(answer).client)).answered
+    expect(await answered({ data: { backgroundSubagents: false }, response: ok })).toBe(true)
+    expect(await answered({ data: { status: "ok" }, response: ok })).toBeUndefined()
+    expect(await answered({ data: "<html>Vector</html>", response: ok })).toBeUndefined()
+    for (const status of [401, 404, 500])
+      expect(await answered({ error: {}, response: { ok: false, status } })).toBeUndefined()
+  })
+
+  test("an engine that takes the request and never answers it reads as unanswered at the deadline", async () => {
+    const deadline = AbortSignal.timeout(20)
+    const silent = {
+      experimental: {
+        capabilities: {
+          get: ((_: unknown, options: { signal: AbortSignal }) =>
+            new Promise((_, reject) =>
+              options.signal.addEventListener("abort", () => reject(options.signal.reason)),
+            )) as never,
+        },
+      },
+    }
+    // With the signal the query gives, which only ends when the query is cancelled.
+    expect(await readEngineCapabilities(silent, new AbortController().signal, deadline)).toEqual(NO_CAPABILITIES)
+
+    const cancelled = AbortSignal.abort(new Error("cancelled"))
+    const listening = {
+      experimental: { capabilities: { get: (async () => ({ error: cancelled.reason })) as never } },
+    }
+    await expect(readEngineCapabilities(listening, cancelled)).rejects.toThrow("cancelled")
   })
 
   test("the query is cached per server and never goes stale on its own", () => {
@@ -174,6 +195,14 @@ describe("engine capabilities", () => {
     expect((await queries.fetchQuery(query)).workflows).toBe(true)
     if (capabilitiesChanged("global.disposed", true)) await queries.refetchQueries({ queryKey: query.queryKey })
     expect(queries.getQueryData<{ workflows: boolean }>(query.queryKey)?.workflows).toBe(false)
+  })
+})
+
+describe("predatesCapabilities", () => {
+  test("only a known release from before the route has none of what it reports", () => {
+    for (const version of ["1.0.0", "1.99.2", "v1.99.98"]) expect(predatesCapabilities(version)).toBe(true)
+    for (const version of ["1.99.99", "1.99.100", "2.0.0", "local", "", undefined])
+      expect(predatesCapabilities(version)).toBe(false)
   })
 })
 

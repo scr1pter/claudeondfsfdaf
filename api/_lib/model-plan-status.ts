@@ -151,9 +151,9 @@ function cachedBody(raw: unknown, version: number, listed: readonly PerkId[]) {
 }
 
 /**
- * The smallest fixed reservation of a model this plan may use now (served, unlocked, its plan variant qualified), in
- * micro-dollars: below it the gateway refuses every request. Undefined when no model is served, as in production
- * until route evidence is accepted.
+ * The smallest amount set aside for the largest request of a model this plan may use now (served, unlocked, its plan
+ * variant qualified), in micro-dollars: below it the gateway starts to refuse on every model. Undefined when no model is
+ * served, as in production until route evidence is accepted.
  */
 async function cheapestReservation(
   plan: CodiumPlan.PlanId,
@@ -208,8 +208,8 @@ export function modelPlanBalance(
   const spends = snapshot.state === "active" || snapshot.state === "renewing"
   const payment = snapshot.state === "paused" ? pausedPayment(snapshot) : undefined
   const idleMicro = status.idleAvailable === undefined ? undefined : usdToMicro(status.idleAvailable)
-  // ADMIT refuses a request unless what is available (M3) covers the model's fixed reservation, so below the cheapest
-  // such reservation every request is refused. Abandoned reservations and live nonmodel holds count, as there; live
+  // ADMIT refuses a request unless what is available (M3) covers its reservation, so below the cheapest model's largest
+  // one no model takes a full conversation any more. A short one may still start. Abandoned reservations and live nonmodel holds count, as there; live
   // model reservations do not, since they settle within minutes and ADMIT's refusal then says to wait for them. A
   // paused or frozen plan is not "empty": it shows its notice.
   const empty =

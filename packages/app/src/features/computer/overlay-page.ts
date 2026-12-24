@@ -294,6 +294,7 @@ const TONE = {
 const STOP: BannerButton = { action: "stop", label: labels.stop }
 
 // The banner never offers Always allow (INV-C4). Sensitive asks answer only to pointer clicks, as in the dock (D4).
+// Each button that lets Vector go on is inert at first: it can take the place of Take over under a hand on its way there.
 const ASK_BUTTONS = {
   app: (requestID) => [
     { action: "deny", label: labels.deny, requestID },
@@ -303,10 +304,10 @@ const ASK_BUTTONS = {
     { action: "deny", label: labels.deny, requestID, clickOnly: true },
     { action: "allow", label: labels.allowOnce, requestID, arm: true, clickOnly: true, primary: true },
   ],
-  handoff: (requestID) => [{ action: "continue", label: labels.continue, requestID, primary: true }],
-  check_in: (requestID) => [{ action: "keep-going", label: labels.keepGoing, requestID, primary: true }],
+  handoff: (requestID) => [{ action: "continue", label: labels.continue, requestID, arm: true, primary: true }],
+  check_in: (requestID) => [{ action: "keep-going", label: labels.keepGoing, requestID, arm: true, primary: true }],
   pointer: (requestID) => [
-    { action: "hand-over", label: labels.handOver, requestID, primary: true },
+    { action: "hand-over", label: labels.handOver, requestID, arm: true, primary: true },
     { action: "not-now", label: labels.notNow, requestID },
   ],
 } satisfies Record<Computer.AskKind, (requestID: string) => BannerButton[]>

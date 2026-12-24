@@ -4,8 +4,8 @@ import type { ServerScope } from "@/utils/server-scope"
 
 /*
  * What the connected engine can do, from `GET /experimental/capabilities` (I30). The desktop uses each feature only
- * behind its flag: a missing flag, a 404 or the engine's own web page (an engine older than the route) means
- * "unsupported", so a new desktop on an older engine hides what that engine lacks.
+ * behind its flag: a missing flag, a non-JSON answer or an HTML page (an engine older than the route, or a web server
+ * in front of it) means "unsupported", so a new desktop on an older engine hides what that engine lacks.
  */
 
 export const FLAGS = [
@@ -35,7 +35,11 @@ export const FLAGS = [
 ] as const
 
 export type EngineFlag = (typeof FLAGS)[number]
-export type EngineCapabilities = Readonly<Record<EngineFlag, boolean>>
+/**
+ * The flags, and `answered` when an engine reported them. Without it something else answered (an error status, a web
+ * page), so a flag that reads off only means that nothing is known of it.
+ */
+export type EngineCapabilities = Readonly<Record<EngineFlag, boolean>> & { readonly answered?: true }
 
 /** Every flag off: what an engine without the route, or one that answered with something else, reads as. */
 export const NO_CAPABILITIES: EngineCapabilities = Object.freeze(
@@ -53,28 +57,39 @@ export function parseCapabilities(data: unknown): EngineCapabilities {
 const HTML_ANSWER = /Server responded with text\/html/
 
 type CapabilitiesClient = {
-  global: Pick<VectorClient["global"], "health">
   experimental: { capabilities: Pick<VectorClient["experimental"]["capabilities"], "get"> }
 }
 
+const DEADLINE_MS = 30_000
+
 /**
- * Reads the flags once. An engine without the route answers 404, or its web page, and reads as every flag off, like a
- * 200 that is not an object. Any other status and a failure with no answer (the network) throw: what the engine can do
- * is not known then, so the query retries, and zero data retention counts as on until it is (use-zdr.ts).
+ * Reads the flags once. Any answer the engine gave (a 404, an error status, HTML, text or JSON that is not an object)
+ * is final and reads as every flag off, and so does silence until the deadline: a message waits for the flags. Only a
+ * failure with no answer at all (the network) throws, so the query retries it instead of hiding features until the next
+ * reconnect.
  */
-export async function readEngineCapabilities(client: CapabilitiesClient, signal?: AbortSignal) {
+export async function readEngineCapabilities(
+  client: CapabilitiesClient,
+  signal?: AbortSignal,
+  deadline = AbortSignal.timeout(DEADLINE_MS),
+): Promise<EngineCapabilities> {
   const result = await client.experimental.capabilities
-    .get(undefined, { throwOnError: false, signal: signal ?? AbortSignal.timeout(30_000) })
-    .catch(async (error: unknown) => {
-      if (!(error instanceof Error && HTML_ANSWER.test(error.message))) throw error
-      // It can also be the error page of a web server in front of an engine that is away; only the engine says this.
-      const health = await client.global.health({ throwOnError: false, signal })
-      if (health.data?.healthy !== true) throw error
-      return undefined
+    .get(undefined, { throwOnError: false, signal: signal ? AbortSignal.any([signal, deadline]) : deadline })
+    .catch((error: unknown) => {
+      if (deadline.aborted) return undefined
+      if (error instanceof Error && HTML_ANSWER.test(error.message)) return undefined
+      throw error
     })
-  if (!result || result.response?.status === 404) return NO_CAPABILITIES
-  if (!result.response?.ok) throw result.error instanceof Error ? result.error : new Error("Cannot reach the engine")
-  return parseCapabilities(result.data)
+  if (!result || (!result.response && deadline.aborted)) return NO_CAPABILITIES
+  if (!result.response) throw result.error instanceof Error ? result.error : new Error("Cannot reach the engine")
+  if (!result.response.ok) return NO_CAPABILITIES
+  const flags = parseCapabilities(result.data)
+  return reportsCapabilities(result.data) ? { ...flags, answered: true } : flags
+}
+
+/** Whether an answer is an engine's own: every engine with the route reports backgroundSubagents. */
+export function reportsCapabilities(data: unknown) {
+  return typeof (data as { backgroundSubagents?: unknown } | null | undefined)?.backgroundSubagents === "boolean"
 }
 
 /**
@@ -92,7 +107,12 @@ export const engineCapabilitiesQuery = (scope: ServerScope, client: Capabilities
     queryKey: [scope, "capabilities"] as const,
     queryFn: ({ signal }) => readEngineCapabilities(client, signal),
     staleTime: Infinity,
+    // Most engines run on this computer, so the network being down says nothing about reaching one.
+    networkMode: "always",
   })
+
+/** The first released engine with the capabilities route. */
+const ROUTE_SINCE = "1.99.99"
 
 /** The first engine that joins a message into the running turn (`prompt_async`) instead of refusing it. */
 export const STEER_SINCE = "1.99.100"
@@ -102,19 +122,26 @@ function versionParts(version: string) {
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : undefined
 }
 
+/** Whether `version` is known to be before `since`; an unknown or unreadable one is not. */
+function before(version: string | undefined, since: string) {
+  const parts = version ? versionParts(version) : undefined
+  if (!parts) return false
+  const first = versionParts(since)!
+  const index = parts.findIndex((part, position) => part !== first[position])
+  return index !== -1 && parts[index]! < first[index]!
+}
+
 /**
  * Whether the engine can take a follow-up while it works (5.I.1). Engines before 1.99.100, as `/global/health` reports
  * them, queue instead. An unknown or unreadable version steers: only a known older engine is held back.
  */
 export function steerSupported(version: string | undefined) {
-  if (!version) return true
-  const parts = versionParts(version)
-  if (!parts) return true
-  const since = versionParts(STEER_SINCE)!
-  for (const [index, part] of parts.entries()) {
-    if (part !== since[index]) return part > since[index]!
-  }
-  return true
+  return !before(version, STEER_SINCE)
+}
+
+/** Whether `/global/health` names a release from before the route, which so has none of what the route reports. */
+export function predatesCapabilities(version: string | undefined) {
+  return before(version, ROUTE_SINCE)
 }
 
 const steerNoticeShown = new Set<string>()

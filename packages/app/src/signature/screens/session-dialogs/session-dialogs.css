@@ -35,6 +35,14 @@ html[data-shell="signature"] [data-vxs-dialog-menu] {
   max-height: min(320px, calc(60vh / var(--vxs-zoom, 1)));
   overflow-y: auto;
 }
+/* The board's select menus have the check before the label. An attribute more than the recipe's rule, wherever the
+ * packer puts this file. */
+html[data-shell="signature"] [data-vxs-dialog-menu][data-vxs="menu"] [data-vxs="menu-item"] {
+  padding-right: 10px;
+}
+html[data-shell="signature"] [data-vxs-dialog-menu] [data-vxs="menu-item"] [data-part="check"] {
+  order: -1;
+}
 
 /* Bodies: a column with the board's gaps. */
 html[data-shell="signature"] [data-vxs-session-dialog] [data-vxs="dialog-body"] {
@@ -257,9 +265,8 @@ html[data-shell="signature"] [data-component="vxs-dialog-select"][data-wide] > s
 html[data-shell="signature"] [data-component="vxs-dialog-select"] svg {
   color: var(--vxs-text-3);
 }
-html[data-shell="signature"] [data-component="vxs-dialog-select"]:hover,
-html[data-shell="signature"] [data-component="vxs-dialog-select"][aria-expanded="true"] {
-  background: var(--vxs-row-selected);
+html[data-shell="signature"] [data-component="vxs-dialog-select"]:active {
+  background: var(--vxs-row-pressed);
 }
 html[data-shell="signature"] [data-component="vxs-dialog-select"]:focus-visible,
 html[data-shell="signature"] [data-component="vxs-dialog-row"]:focus-visible,
@@ -629,7 +636,7 @@ html[data-shell="signature"] [data-vxs-session-dialog] [data-part="commit-check"
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid rgba(226, 171, 87, 0.35);
+  border: 1px solid rgba(226, 171, 87, 0.55);
   border-radius: 10px;
 }
 html[data-shell="signature"] [data-part="commit-check"] > svg {
@@ -991,7 +998,7 @@ html[data-shell="signature"] [data-part="step"][data-state="running"] > svg {
 html[data-shell="signature"] [data-part="step"][data-state="failed"] > svg {
   color: var(--vxs-failed);
 }
-html[data-shell="signature"] [data-part="step"][data-state="stopped"] > svg {
+html[data-shell="signature"] [data-part="step"]:is([data-state="paused"], [data-state="stopped"]) > svg {
   color: var(--vxs-text-2);
 }
 html[data-shell="signature"] [data-part="step-shot"] {

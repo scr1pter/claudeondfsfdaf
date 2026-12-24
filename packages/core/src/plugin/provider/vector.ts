@@ -1,6 +1,7 @@
 import { Effect, Stream } from "effect"
 import { EventV2 } from "../../event"
 import { Integration } from "../../integration"
+import { Location } from "../../location"
 import { FreeModels } from "../../free-models"
 import { freeModelDataPolicy, sendsToOpenRouterFree } from "../../free-model-catalog"
 import { freeModelCatalogName } from "../../free-model-choice"
@@ -70,7 +71,7 @@ export const VectorPlugin = define({
         }
       }),
     )
-    yield* events.subscribe(Integration.Event.Updated).pipe(
+    yield* Integration.changes(events, yield* Location.Service).pipe(
       Stream.runForEach(() => ctx.catalog.reload()),
       Effect.forkScoped({ startImmediately: true }),
     )

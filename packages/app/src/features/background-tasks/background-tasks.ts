@@ -5,6 +5,8 @@ import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import type { Task } from "@vectordevai/schema/task"
 import type { Prompt } from "@/context/prompt"
 import type { DirectorySync } from "@/context/sync"
+import { askEngine } from "@/features/zdr/ask"
+import type { PolicyClient } from "@/features/zdr/zdr-hold"
 import { showToast } from "@/utils/toast"
 import { modelDisplayName } from "@/utils/provider-brand"
 import { isInternalSession } from "@/utils/internal-sessions"
@@ -39,7 +41,7 @@ import {
 // ---------------------------------------------------------------------------
 // Requests (5.I.3). Pure over a client, so the pane, the chips and their tests share one behaviour.
 
-export type TaskActionsClient = {
+export type TaskActionsClient = PolicyClient & {
   experimental: {
     session: Pick<VectorClient["experimental"]["session"], "background">
     task: Pick<VectorClient["experimental"]["task"], "background" | "resume" | "merge" | "discard" | "changes">
@@ -124,12 +126,12 @@ export async function resumeRequest(input: {
   const resumed: Task.Info[] = []
   let error: unknown
   for (const taskIDs of chunks(ids, RESUME_CHUNK)) {
-    const result = await input.client.experimental.task
-      .resume(
+    const result = await askEngine(input.client, () =>
+      input.client.experimental.task.resume(
         { sessionID: input.sessionID, taskIDs: [...taskIDs], ...(input.text ? { text: input.text } : {}) },
         { throwOnError: true },
-      )
-      .catch((cause: unknown) => {
+      ),
+    ).catch((cause: unknown) => {
         error = cause
         return undefined
       })
@@ -187,9 +189,11 @@ export function continueRequest(input: { client: TaskActionsClient; sessionID: s
 
 /** Route 12 (owner only): resumes a workflow run, reusing its finished agents and retrying failed ones. */
 export async function resumeRunRequest(input: { client: TaskActionsClient; sessionID: string; runID: string }) {
-  const result = await input.client.experimental.workflow.resume(
-    { sessionID: input.sessionID, runID: input.runID, workflowResumeInput: { retryFailed: true } },
-    { throwOnError: true },
+  const result = await askEngine(input.client, () =>
+    input.client.experimental.workflow.resume(
+      { sessionID: input.sessionID, runID: input.runID, workflowResumeInput: { retryFailed: true } },
+      { throwOnError: true },
+    ),
   )
   if (!result.data) throw new Error("The workflow run did not resume.")
   return result.data
@@ -741,9 +745,10 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
       await refreshBoard()
       return result
     }
-    const result = await input
-      .client()
-      .experimental.task.message({ sessionID, taskID, text, delivery: "steer" }, { throwOnError: true })
+    const client = input.client()
+    const result = await askEngine(client, () =>
+      client.experimental.task.message({ sessionID, taskID, text, delivery: "steer" }, { throwOnError: true }),
+    )
     if (!result.data) throw new Error("The message was not accepted. Your draft has been kept.")
     await refreshBoard()
     return result.data

@@ -131,6 +131,8 @@ test("Delete from the session menu, once confirmed, removes the session from the
   page,
   model,
 }) => {
+  // The session Home still lists once the other is gone.
+  await startSession(page, model, "Sketch the contributor guide")
   const id = await startSession(page, model, "Draft a release checklist")
   await sessionMenu(page, /^Delete(\.\.\.|…)$/)
   const dialog = deleteDialog(page)
@@ -146,7 +148,7 @@ test("Delete from the session menu, once confirmed, removes the session from the
   await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
 
   await openHome(page)
-  await expect(homeRows(page).first()).toBeVisible()
+  await expect(homeRows(page).filter({ hasText: "Sketch the contributor guide" }).first()).toBeVisible()
   await expect(homeRows(page).filter({ hasText: "Draft a release checklist" })).toHaveCount(0)
 })
 
@@ -195,6 +197,8 @@ test("/new in a session's composer opens a fresh session, and both sessions keep
 })
 
 test("an archived session leaves Home's recent work but stays in the engine", async ({ page, model }) => {
+  // The session Home still lists once the other is archived.
+  await startSession(page, model, "Compare the two readmes")
   const id = await startSession(page, model, "Plan the docs cleanup")
   // Archived from elsewhere, through the engine's own route; the next test archives from the session menu.
   const response = await fetch(`${harness().engine}/session/${id}`, {
@@ -206,7 +210,7 @@ test("an archived session leaves Home's recent work but stays in the engine", as
   expect((await sessionInfo(id)).time.archived).toEqual(expect.any(Number))
 
   await openHome(page)
-  await expect(homeRows(page).first()).toBeVisible()
+  await expect(homeRows(page).filter({ hasText: "Compare the two readmes" }).first()).toBeVisible()
   await expect(homeRows(page).filter({ hasText: "Plan the docs cleanup" })).toHaveCount(0)
 })
 

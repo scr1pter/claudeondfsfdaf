@@ -245,43 +245,36 @@ html[data-shell="signature"] [data-vxs-session-dialog="race"] [data-part="picker
   display: none;
 }
 
-/* "Workflow started": wider than the recipe's card and above the message box, with the running mark in front. */
-html[data-shell="signature"] [data-vxs="toast-region"]:has([data-vxs-workflow-started]) {
-  bottom: 124px;
-}
-html[data-shell="signature"] [data-vxs-workflow-started] {
+/* "Workflow started": wider than the recipe's card, the running mark in front and its button beside the words. */
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) {
+  flex-wrap: nowrap;
+  align-items: center;
   width: 440px;
-  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - var(--vxs-toast-left, 0px) - 32px);
   padding: 10px 10px 10px 14px;
   text-rendering: auto;
 }
-html[data-shell="signature"] [data-vxs-workflow-started] * {
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) * {
   text-rendering: auto;
 }
-html[data-shell="signature"] [data-vxs-workflow-started] [data-part="mark"] {
-  display: grid;
-  place-items: center;
-  flex: none;
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="icon"] {
   align-self: flex-start;
   height: 18px;
   color: var(--vxs-running);
 }
-html[data-shell="signature"] [data-vxs-workflow-started] [data-part="title"] {
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="title"] {
   font: 500 13px/18px var(--vxs-font-ui);
 }
-html[data-shell="signature"] [data-vxs-workflow-started] [data-part="description"] {
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
+  [data-part="description"] {
   font: 400 12px/16px var(--vxs-font-ui);
 }
-html[data-shell="signature"] [data-vxs-workflow-started] [data-vxs="toast-action"] {
+html[data-shell="signature"] [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started]) [data-part="actions"] {
+  order: 0;
   flex: none;
-  border-radius: 7px;
 }
-/* Beside an open sidebar a narrow window has no room left for it: it takes the whole width. */
-@media (max-width: 800px) {
-  html[data-shell="signature"] [data-vxs="toast-region"]:has([data-vxs-workflow-started]) {
-    left: 0;
-  }
-  html[data-shell="signature"] [data-vxs-workflow-started] {
-    max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 32px);
-  }
+html[data-shell="signature"]
+  [data-vxs="toast"][data-stacked]:has([data-vxs-workflow-started])
+  [data-vxs="toast-action"] {
+  border-radius: 7px;
 }

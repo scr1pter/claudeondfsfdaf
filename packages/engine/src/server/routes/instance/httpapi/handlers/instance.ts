@@ -16,7 +16,13 @@ import { HttpApiBuilder } from "effect/unstable/httpapi"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { InstanceHttpApi } from "../api"
-import { ApiVcsApplyError, ApiVcsCommitError, ApiVcsSwitchError, CommandQuery } from "../groups/instance"
+import {
+  ApiVcsApplyError,
+  ApiVcsCommitError,
+  ApiVcsReadError,
+  ApiVcsSwitchError,
+  CommandQuery,
+} from "../groups/instance"
 import { markInstanceForDisposal } from "../lifecycle"
 
 export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance", (handlers) =>
@@ -52,18 +58,23 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       return { branch, default_branch }
     })
 
+    const read = <A>(result: Effect.Effect<A, Vcs.ReadError>) =>
+      result.pipe(
+        Effect.mapError((error) => new ApiVcsReadError({ name: "VcsReadError", data: { message: error.message } })),
+      )
+
     const getVcsStatus = Effect.fn("InstanceHttpApi.vcsStatus")(function* () {
-      return yield* vcs.status()
+      return yield* read(vcs.status())
     })
 
     const getVcsDiff = Effect.fn("InstanceHttpApi.vcsDiff")(function* (ctx: {
       query: { mode: Vcs.Mode; context?: number }
     }) {
-      return yield* vcs.diff(ctx.query.mode, { context: ctx.query.context })
+      return yield* read(vcs.diff(ctx.query.mode, { context: ctx.query.context }))
     })
 
     const getVcsDiffRaw = Effect.fn("InstanceHttpApi.vcsDiffRaw")(function* () {
-      return yield* vcs.diffRaw()
+      return yield* read(vcs.diffRaw())
     })
 
     const applyVcs = Effect.fn("InstanceHttpApi.vcsApply")(function* (ctx: { payload: Vcs.ApplyInput }) {
@@ -127,7 +138,9 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
 
     const getCommand = Effect.fn("InstanceHttpApi.command")(function* (ctx: { query: typeof CommandQuery.Type }) {
       const session = (yield* RequestOwner.owner) ? ctx.query.sessionID : undefined
-      return yield* command.list().pipe(Effect.provideService(MCP.ForSession, session))
+      return yield* command
+        .list()
+        .pipe(Effect.provideService(MCP.ForSession, session), Effect.provideService(MCP.Running, session))
     })
 
     // Agent options come from config and can carry keys. Every client of the
@@ -155,9 +168,7 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       return path.resolve(directory, file)
     })
 
-    const lspDiagnostics = Effect.fn("InstanceHttpApi.lspDiagnostics")(function* (ctx: {
-      payload: { file: string }
-    }) {
+    const lspDiagnostics = Effect.fn("InstanceHttpApi.lspDiagnostics")(function* (ctx: { payload: { file: string } }) {
       const file = yield* resolveLspFile(ctx.payload.file)
       yield* lsp.touchFile(file, "document")
       const diagnostics = yield* lsp.diagnostics()
@@ -175,33 +186,25 @@ export const instanceHandlers = HttpApiBuilder.group(InstanceHttpApi, "instance"
       return normalizeHover(raw)
     })
 
-    const lspDefinition = Effect.fn("InstanceHttpApi.lspDefinition")(function* (ctx: {
-      payload: LSP.Request
-    }) {
+    const lspDefinition = Effect.fn("InstanceHttpApi.lspDefinition")(function* (ctx: { payload: LSP.Request }) {
       return normalizeLocations(
         yield* lsp.definition({ ...ctx.payload, file: yield* resolveLspFile(ctx.payload.file) }),
       )
     })
 
-    const lspReferences = Effect.fn("InstanceHttpApi.lspReferences")(function* (ctx: {
-      payload: LSP.Request
-    }) {
+    const lspReferences = Effect.fn("InstanceHttpApi.lspReferences")(function* (ctx: { payload: LSP.Request }) {
       return normalizeLocations(
         yield* lsp.references({ ...ctx.payload, file: yield* resolveLspFile(ctx.payload.file) }),
       )
     })
 
-    const lspSymbols = Effect.fn("InstanceHttpApi.lspSymbols")(function* (ctx: {
-      payload: { file: string }
-    }) {
+    const lspSymbols = Effect.fn("InstanceHttpApi.lspSymbols")(function* (ctx: { payload: { file: string } }) {
       const file = yield* resolveLspFile(ctx.payload.file)
       yield* lsp.touchFile(file)
       return yield* lsp.documentSymbol(pathToFileURL(file).href)
     })
 
-    const lspRename = Effect.fn("InstanceHttpApi.lspRename")(function* (ctx: {
-      payload: LSP.RenameRequest
-    }) {
+    const lspRename = Effect.fn("InstanceHttpApi.lspRename")(function* (ctx: { payload: LSP.RenameRequest }) {
       const result = lsp.rename
         ? yield* lsp.rename({
             ...ctx.payload,
@@ -290,7 +293,8 @@ function normalizeLocations(value: unknown): LSP.Location[] {
   return items.flatMap((entry) => {
     const item = record(entry)
     if (!item) return []
-    const uri = typeof item.uri === "string" ? item.uri : typeof item.targetUri === "string" ? item.targetUri : undefined
+    const uri =
+      typeof item.uri === "string" ? item.uri : typeof item.targetUri === "string" ? item.targetUri : undefined
     const targetRange = range(item.range) ?? range(item.targetSelectionRange) ?? range(item.targetRange)
     if (!uri || !targetRange) return []
     return [{ uri, range: targetRange }]

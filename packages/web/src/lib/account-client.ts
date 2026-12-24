@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js"
+import { createClient, isAuthRetryableFetchError, type SupabaseClient } from "@supabase/supabase-js"
 
 let client: Promise<SupabaseClient> | undefined
 const RETURN_PATH_KEY = "vector-account-return-path"
@@ -26,7 +26,7 @@ export function vectorAccountClient() {
   return client
 }
 
-/** Shown whatever the reset request answers, so the form never tells anyone which emails have an account. */
+/** Shown whatever the auth service answers, so the form never tells anyone which emails have an account. */
 export const PASSWORD_RESET_NOTICE =
   "If an account uses this email, a reset link is on its way. Open it in this browser to choose a new password."
 
@@ -34,14 +34,34 @@ export const PASSWORD_RESET_NOTICE =
  * Asks Supabase to email a password reset link. The link lands on /account, which already finishes sign-in links;
  * it stays exactly /account because a query string may not match the project's allowed redirect URLs. The answer is
  * not shown: an unknown email, or a per-address rate limit, would otherwise tell a stranger the address has an account.
+ *
+ * Only a request that never reached the service (no connection, or its gateway's 502 or 503) is an error, since that
+ * says nothing about the address. A 500 or a 504 stays behind the notice: the service sends mail only for an account it
+ * has, so its mail failing or timing out would.
  */
 export async function requestPasswordReset(
-  auth: { resetPasswordForEmail(email: string, options: { redirectTo: string }): Promise<unknown> },
+  auth: { resetPasswordForEmail(email: string, options: { redirectTo: string }): Promise<{ error: unknown }> },
   email: string,
   origin: string,
 ) {
-  await auth.resetPasswordForEmail(email, { redirectTo: `${origin}/account` })
+  const answer = await auth.resetPasswordForEmail(email, { redirectTo: `${origin}/account` })
+  if (isAuthRetryableFetchError(answer.error) && answer.error.status !== 504)
+    throw new Error("Vector could not ask for a reset link. Check your connection and try again.")
   return PASSWORD_RESET_NOTICE
+}
+
+/** Shown when an email link no longer works: a password reset, or the link that confirms a new account. */
+export const LINK_EXPIRED = "That email link has expired or was already used."
+
+/**
+ * Whether /account was opened by an email link that no longer works. The auth service then sends the browser here with
+ * `error_code=otp_expired`, in the query, the hash or both, and no code. Only that code is read: the address's own
+ * description is never shown, since anyone can write one.
+ */
+export function accountLinkExpired(address: { search: string; hash: string }) {
+  return [address.search, address.hash.replace(/^#/, "")].some(
+    (part) => new URLSearchParams(part).get("error_code") === "otp_expired",
+  )
 }
 
 /**
