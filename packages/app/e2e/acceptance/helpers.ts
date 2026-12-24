@@ -311,11 +311,16 @@ export async function openHome(page: Page) {
 export async function openProject(page: Page, directory = harness().project, input = { settle: true }) {
   await openHome(page)
   const engine = engineRequests(page)
-  // The first-run card of the new design offers the folder too.
-  await page
+  // The first-run card of the new design offers the folder too. Once a repository is open there, the box's repository
+  // menu does.
+  const add = page
     .getByRole("button", { name: "Add repository" })
     .or(newHome(page).getByRole("button", { name: "Open a folder…", exact: true }).first())
-    .click()
+  const chosen = newHome(page).getByRole("button", { name: /^Repository: / })
+  await expect(add.or(chosen).first()).toBeVisible()
+  const first = await add.isVisible()
+  if (!first) await chosen.click()
+  await (first ? add : page.getByRole("button", { name: "Open a folder…", exact: true })).click()
   const relative = path.relative(path.join(harness().root, "home"), directory)
   await pickFolder(page, relative)
   await expect(
