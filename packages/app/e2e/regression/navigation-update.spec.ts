@@ -307,6 +307,8 @@ test.describe("the new design", () => {
     busy?: boolean
     fail?: boolean
     events?: () => unknown[]
+    /** The sidebar as a person left it: the narrow one, or none. */
+    sidebar?: "rail" | "hidden"
   }
 
   const openApp = async (page: Page, input: Input = {}) => {
@@ -339,6 +341,11 @@ test.describe("the new design", () => {
             lastProject: { local: directory },
           }),
         )
+        if (input.sidebar)
+          localStorage.setItem(
+            "vector.global.dat:shell.sidebar",
+            JSON.stringify({ mode: input.sidebar, collapsed: input.sidebar, width: 383 }),
+          )
         const version = "1.99.110"
         const calls: string[] = []
         const state = { updater: input.updater ?? "ready", agents: input.agents ?? 0, plan: input.plan }
@@ -634,7 +641,7 @@ test.describe("the new design", () => {
     await openApp(page, { agents: 2 })
     await updateButton(page).click()
     await expect(question(page)).toBeVisible()
-    await expect(question(page)).toContainText("2 agents are still running and will stop.")
+    await expect(question(page)).toContainText("2 agents in the workspace are still running and will stop.")
     await expect(question(page).getByRole("button", { name: "Later" })).toBeFocused()
     await page.screenshot({ path: testInfo.outputPath("new-sidebar-update-confirm.png") })
     expect(await asked(page)).toEqual([])
@@ -655,13 +662,13 @@ test.describe("the new design", () => {
 
     await openApp(page, { agents: 1 })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("1 agent is still running and will stop.")
+    await expect(question(page)).toContainText("1 agent in the workspace is still running and will stop.")
   })
 
   test("your own busy task counts, with no parallel or background agents running", async ({ page }) => {
     await openApp(page, { busy: true })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("1 agent is still running and will stop.")
+    await expect(question(page)).toContainText("1 agent in the workspace is still running and will stop.")
     expect(await asked(page)).toEqual([])
 
     // Counted when Update is clicked, so a task that started after the page opened counts too.
@@ -675,17 +682,17 @@ test.describe("the new design", () => {
     ).toBeVisible()
     await change(page, { agents: 2 })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("3 agents are still running and will stop.")
+    await expect(question(page)).toContainText("3 agents in the workspace are still running and will stop.")
     expect(await asked(page)).toEqual([])
   })
 
   test("agents that finish while the question is open never make it say 0 agents", async ({ page }) => {
     await openApp(page, { agents: 2 })
     await updateButton(page).click()
-    await expect(question(page)).toContainText("2 agents are still running and will stop.")
+    await expect(question(page)).toContainText("2 agents in the workspace are still running and will stop.")
     await change(page, { agents: 0 })
     await page.waitForTimeout(100)
-    await expect(question(page)).toContainText("2 agents are still running and will stop.")
+    await expect(question(page)).toContainText("2 agents in the workspace are still running and will stop.")
     await question(page).getByRole("button", { name: "Restart now" }).click()
     await expect.poll(() => asked(page)).toEqual(["install"])
 
@@ -698,19 +705,125 @@ test.describe("the new design", () => {
   })
 
   test("nothing is announced at launch for an update that is already there", async ({ page }) => {
-    const footer = await openApp(page)
+    await openApp(page)
     await expect(updateButton(page)).toBeVisible()
-    await expect(footer.getByRole("status")).toHaveText("")
+    await expect(page.locator('[data-vxs-part="update-status"]')).toHaveText("")
+  })
+
+  const rail = (page: Page) => page.getByRole("navigation", { name: "Vector sidebar, collapsed", exact: true })
+  const icon = (page: Page) =>
+    rail(page).getByRole("button", { name: "Restart to update to Vector 1.99.110", exact: true })
+
+  test("the narrow sidebar has an icon for it above the account picture, which restarts at once", async ({
+    page,
+  }, testInfo) => {
+    await openApp(page, { sidebar: "rail" })
+    await expect(icon(page)).toHaveAttribute("title", "Restart to update to Vector 1.99.110")
+    await expect(icon(page)).not.toHaveAttribute("aria-busy")
+    const [update, account] = await Promise.all([
+      icon(page).boundingBox(),
+      rail(page).getByRole("button", { name: "Account: Ana", exact: true }).boundingBox(),
+    ])
+    expect(update!.y + update!.height).toBe(account!.y)
+    expect(update!.x + update!.width / 2).toBe(account!.x + account!.width / 2)
+    await rail(page).screenshot({ path: testInfo.outputPath("new-rail-update-ready.png") })
+    await icon(page).focus()
+    await page.keyboard.press("Tab")
+    await expect(rail(page).getByRole("button", { name: "Account: Ana", exact: true })).toBeFocused()
+    await page.keyboard.press("Shift+Tab")
+    await page.keyboard.press("Enter")
+    await expect.poll(() => asked(page)).toEqual(["install"])
+    await expect(question(page)).toHaveCount(0)
+  })
+
+  test("with agents running, the narrow sidebar's icon asks first, and has the focus again after Later or Escape", async ({
+    page,
+  }) => {
+    await openApp(page, { sidebar: "rail", agents: 2 })
+    await icon(page).click()
+    await expect(question(page)).toContainText("2 agents")
+    await question(page).getByRole("button", { name: "Later" }).click()
+    await expect(question(page)).toHaveCount(0)
+    await expect(icon(page)).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(question(page).getByRole("button", { name: "Later" })).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(question(page)).toHaveCount(0)
+    await expect(icon(page)).toBeFocused()
+    expect(await asked(page)).toEqual([])
+    await page.keyboard.press("Enter")
+    await question(page).getByRole("button", { name: "Restart now" }).click()
+    await expect.poll(() => asked(page)).toEqual(["install"])
+  })
+
+  test("the narrow sidebar's icon turns while the update installs, and a click then does nothing", async ({ page }) => {
+    await openApp(page, { sidebar: "rail", updater: "installing" })
+    const updating = rail(page).getByRole("button", { name: "Updating to Vector 1.99.110", exact: true })
+    await expect(updating).toHaveAttribute("aria-busy", "true")
+    await expect(updating.locator("[data-vector-update-spinner]")).toHaveCSS("animation-name", "vxs-orbit")
+    await updating.click()
+    await expect(question(page)).toHaveCount(0)
+    expect(await asked(page)).toEqual([])
+  })
+
+  const show = (page: Page) => page.locator('[data-vxs-part="hidden-chrome"]').getByRole("button").first()
+
+  test("with the sidebar hidden, a dot on Show sidebar says that an update is ready, and Update is behind it", async ({
+    page,
+  }, testInfo) => {
+    await openApp(page, { sidebar: "hidden" })
+    await expect(show(page)).toHaveAccessibleName("Show sidebar, an update is ready")
+    await expect(show(page)).toHaveAttribute("title", /^Show sidebar, an update is ready {2}(⌘B|Ctrl\+B)$/)
+    const dot = () => show(page).evaluate((element) => getComputedStyle(element, "::after").width)
+    expect(await dot()).toBe("6px")
+    await expect(page.locator('[data-vxs-part="hidden-chrome"]').getByRole("button")).toHaveCount(3)
+    await page
+      .locator('[data-vxs-part="hidden-chrome"]')
+      .screenshot({ path: testInfo.outputPath("new-hidden-update-ready.png") })
+    await show(page).click()
+    await expect(updateButton(page)).toBeVisible()
+    expect(await asked(page)).toEqual([])
+  })
+
+  test("with nothing to install, the narrow and the hidden sidebar show nothing of it", async ({ page }) => {
+    await openApp(page, { sidebar: "rail" })
+    const expand = () => page.getByRole("button", { name: /^Show sidebar/ }).click()
+    const collapse = () => page.getByRole("button", { name: "Hide sidebar", exact: true }).click()
+    for (const updater of ["idle", "checking", "downloading", "up-to-date", "error", "disabled"]) {
+      await change(page, { updater })
+      await expand()
+      await collapse()
+      await expect(rail(page).getByRole("button", { name: "Settings", exact: true }), updater).toBeVisible()
+      await expect(page.locator("[data-vector-update]"), updater).toHaveCount(0)
+    }
+    await openApp(page, { sidebar: "hidden" })
+    // While it installs there is nothing to press behind Show sidebar.
+    for (const updater of ["idle", "error", "installing"]) {
+      await change(page, { updater })
+      await expand()
+      await collapse()
+      await expect(show(page), updater).toHaveAccessibleName("Show sidebar")
+      await expect(show(page), updater).not.toHaveAttribute("data-update")
+    }
+    // A web build has no updater at all.
+    await openApp(page, { sidebar: "rail", updater: "none" })
+    await expect(rail(page).getByRole("button", { name: "Settings", exact: true })).toBeVisible()
+    await expect(page.locator("[data-vector-update]")).toHaveCount(0)
   })
 
   test("the updating spinner stops turning with reduced motion", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" })
-    const footer = await openApp(page, { updater: "installing" })
-    const spinner = footer.locator("[data-vector-update-spinner]")
+    await openApp(page, { updater: "installing" })
+    const spinner = page.locator("[data-vector-update-spinner]")
     await expect(spinner).toBeVisible()
     expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("none")
 
     await page.emulateMedia({ reducedMotion: "no-preference" })
     await expect.poll(() => spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("vxs-orbit")
+
+    // The narrow sidebar's too.
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    await openApp(page, { sidebar: "rail", updater: "installing" })
+    await expect(rail(page).locator("[data-vector-update-spinner]")).toHaveCSS("animation-name", "none")
   })
 })
