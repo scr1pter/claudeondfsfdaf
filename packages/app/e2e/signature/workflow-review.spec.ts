@@ -137,7 +137,9 @@ test("an agent whose helper still works in the background is not finished, and S
   await expect.poll(() => aborted).toContain("/session/ses_swarm2/abort")
 })
 
-test("the question before Merge all names the branch it goes into, and another checkout asks again", async ({ page }) => {
+test("the question before Merge all names the branch it goes into, and another checkout asks again", async ({
+  page,
+}) => {
   const sheet = await openSheet(page, { agent: { swarmRole: undefined } })
   const checkout = { current: "main", branches: [] }
   await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
@@ -171,6 +173,23 @@ test("Merge approved stops at another checkout too, and names it before it can b
   await merge.click()
   await expect(sheet.getByRole("alert")).toContainText("Another branch is checked out now")
   await expect(sheet.getByText("Merges into feature of vector, the branch checked out now.")).toBeVisible()
+  expect(await calls(page)).toEqual([])
+  await merge.click()
+  await expect.poll(async () => (await calls(page)).length).toBe(1)
+})
+
+test("a run's selective review names the branch too, and stops at another one", async ({ page }) => {
+  const checkout = { current: "main", branches: [] }
+  const dialog = await openDialog(page, { run: RUN })
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: checkout, headers: { "access-control-allow-origin": "*" } }),
+  )
+  await dialog.locator(".vxs-rv-approve").first().click()
+  const merge = button(dialog, "Merge approved")
+  await merge.click()
+  await expect(dialog.getByRole("alert")).toContainText("Another branch is checked out now")
+  await expect(dialog.getByText("Merges into main of vector, the branch checked out now.")).toBeVisible()
+  await expect(merge).toHaveAttribute("title", "Merges into main of vector, the branch checked out now.")
   expect(await calls(page)).toEqual([])
   await merge.click()
   await expect.poll(async () => (await calls(page)).length).toBe(1)

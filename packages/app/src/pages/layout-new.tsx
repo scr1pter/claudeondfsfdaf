@@ -116,7 +116,9 @@ import {
   ServerConnection,
   useServer,
   validatedRouteProjectPath,
+  serverName,
 } from "@/context/server"
+import { decode64 } from "@/utils/base64"
 import { useTabs } from "@/context/tabs"
 import { sessionHref } from "@/utils/session-route"
 import { OnboardingProgress } from "@/features/onboarding/onboarding"
@@ -1167,7 +1169,8 @@ export default function NewLayout(props: ParentProps) {
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const returnSessionID = () =>
     onPlace() && !coveredWorkspace()
-      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
+      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) ||
+        undefined
       : undefined
   // The task a place covers. For an agent it is the session the agent works for, also before that session is loaded.
   const coveredSessionID = () =>
@@ -1344,7 +1347,8 @@ export default function NewLayout(props: ParentProps) {
         routedWorkspace?.sourcePath ||
         // Over a place the recent project is not the covered task's: none until that one is known.
         (onPlace() && taskOpen() ? (taskRepository() ?? "") : activeProjectPath()),
-      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
+      taskId:
+        routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
   const activeWorkspaceScope = () => ({
@@ -1630,7 +1634,10 @@ export default function NewLayout(props: ParentProps) {
       "session_status",
       produce((draft) => {
         Object.keys(draft)
-          .filter((id) => !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath))
+          .filter(
+            (id) =>
+              !statuses[id] && !newer(id) && pathKey(session.get(id)?.directory ?? "") === pathKey(record.isolatedPath),
+          )
           .forEach((id) => delete draft[id])
         Object.assign(draft, Object.fromEntries(Object.entries(statuses).filter(([id]) => !newer(id))))
       }),
@@ -2710,12 +2717,17 @@ export default function NewLayout(props: ParentProps) {
   }
   // The desktop starts every agent on this computer, with its own engine and keys, whatever server this window shows.
   const launchElsewhere = () => {
+    // The session's own server, from its address or its draft: `server.current` is the window's default one.
+    const path = onPlace() ? fullscreenReturnPath() : location.pathname
+    const routed = decode64(/\/server\/([^/?#]+)/.exec(path)?.[1])
+    const draftID = activeDraftID()
+    const key = routed ?? (draftID ? tabs.draft(draftID).server : server.key)
+    const connection = server.list.find((item) => ServerConnection.key(item) === key)
     const local =
-      platform.platform === "desktop"
-        ? Boolean(server.current && ServerConnection.builtin(server.current))
-        : server.isLocal()
+      connection &&
+      (platform.platform === "desktop" ? ServerConnection.builtin(connection) : ServerConnection.local(connection))
     if (local) return
-    return `Separate agents run only on this computer; this session is on ${server.name || "another server"}.`
+    return `Separate agents run only on this computer; this session is on ${connection ? serverName(connection) : key}.`
   }
   let launchingAgents = false
   /** The redesign's Launch: once at a time, never for another server's session, and a late failure is still said. */
@@ -3925,11 +3937,7 @@ export default function NewLayout(props: ParentProps) {
                   : undefined
             }
             sessionDirectory={
-              options?.sessionDirectory === false
-                ? undefined
-                : onPlace()
-                  ? taskDirectory()
-                  : activeSessionDirectory()
+              options?.sessionDirectory === false ? undefined : onPlace() ? taskDirectory() : activeSessionDirectory()
             }
           />
         ))
@@ -4583,6 +4591,17 @@ export default function NewLayout(props: ParentProps) {
     setParallelError("A worker of this run is busy in its own chat. Stop it there first.")
   }
 
+  const checkedOutBranch = async (directory: string | undefined) => {
+    if (!directory) return undefined
+    return (
+      serverSDK()
+        .createClient({ directory, throwOnError: true })
+        // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
+        .vcs.branches()
+        .then((result) => result.data?.current || undefined)
+    )
+  }
+
   provideShellBridge({
     parallelRecords: bridgeRecords,
     swarmRuns,
@@ -4633,15 +4652,7 @@ export default function NewLayout(props: ParentProps) {
       discard: (id) => onWorkspace(id, discardParallelWorkspace),
       remove: (id) => onWorkspace(id, removeParallelWorkspace),
       pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
-      branch: async (id) => {
-        const record = parallelRecords().find((item) => item.id === id)
-        if (!record) return undefined
-        return serverSDK()
-          .createClient({ directory: record.sourcePath, throwOnError: true })
-          // Not `vcs.get()`: that one is remembered, and a checkout in a terminal can escape it.
-          .vcs.branches()
-          .then((result) => result.data?.current || undefined)
-      },
+      branch: (id) => checkedOutBranch(parallelRecords().find((record) => record.id === id)?.sourcePath),
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
         return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
@@ -4665,6 +4676,7 @@ export default function NewLayout(props: ParentProps) {
       merge: mergeSwarm,
       mergeSelection: mergeSwarmSelection,
       discard: (id) => unlessWorkerBusy(id, discardSwarm),
+      branch: (id) => checkedOutBranch(swarmRuns().find((run) => run.id === id)?.sourcePath),
     },
     launcher: {
       mode: {

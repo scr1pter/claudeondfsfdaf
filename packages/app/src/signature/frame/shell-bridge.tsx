@@ -69,6 +69,8 @@ export type RunActions = {
   merge(id: string): Promise<void>
   mergeSelection(id: string, selection: MergeSelection): Promise<void>
   discard(id: string): Promise<void>
+  /** As `workspaces.branch`: where the run's merge goes. */
+  branch(id: string): Promise<string | undefined>
 }
 
 /** The agent launcher's form. `error` and `busy` are the workspaces' own. */
@@ -233,6 +235,7 @@ const empty: ShellBridge = {
     selected: () => undefined,
     select: noop,
     stopping: () => false,
+    branch: async () => undefined,
     stop: idle,
     resume: idle,
     merge: idle,

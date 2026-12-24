@@ -37,7 +37,7 @@ import {
 } from "./actions"
 import { Nothing, ReadOnlyDiff, SelectiveDiff } from "./diff"
 import { ApprovedGlyph, ChevronGlyph, NeedsGlyph } from "./glyphs"
-import { approvedLabel } from "./labels"
+import { approvedLabel, intoLabel } from "./labels"
 import {
   changesOf,
   checksOf,
@@ -146,16 +146,14 @@ function Review(props: {
   const [target, setTarget] = createSignal<Target & { id: string }>()
   const readBranch = async () => {
     const owner = id()
-    const read = await readTarget(ctx.bridge, owner)
+    const read = await readTarget(() => ctx.bridge.workspaces.branch(owner))
     if (owner === id()) setTarget({ id: owner, ...read })
   }
   createEffect(on(id, () => void readBranch()))
   const named = () => (target()?.id === id() ? target() : undefined)
   const goesTo = () => {
     if (props.record.swarmRole === "worker") return t("vxs.review.intoRun")
-    const repository = props.record.sourcePath.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
-    const branch = named()?.branch
-    return branch ? t("vxs.review.into", { branch, repository }) : t("vxs.review.intoNoBranch", { repository })
+    return intoLabel(t, props.record.sourcePath, named()?.branch)
   }
   const otherBranch = () => {
     const note = reviewNote(id())
@@ -465,9 +463,7 @@ function Review(props: {
       <ReviewNoteLine
         id={id()}
         fallback={
-          <Show
-            when={props.missing}
-          >
+          <Show when={props.missing}>
             <div class="vxs-rv-note" data-tone="warning" role="status">
               {t("vxs.review.missingNow")}
             </div>

@@ -2,6 +2,7 @@
 // keyboard, against a fake desktop bridge that records its calls: nothing here starts an agent, merges or pushes.
 // Run: bunx playwright test e2e/signature/workflow-runs.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, NOW, projects } from "../tools/signature-scenarios/base"
 import scenario, {
   READY_AGENT,
@@ -160,6 +161,33 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
   await expect(drawer.getByRole("status")).toContainText("Merged · 4 of 4 tasks done")
   expect(await calls(page, "run.merge")).toEqual(["run_windows"])
   await expect(drawer.getByRole("button", { name: "Discard" })).toHaveCount(0)
+})
+
+test("Merge result names the branch first, and stops when another one is checked out by then", async ({ page }) => {
+  const drawer = await openRuns(page)
+  const checkout = { current: "main", branches: [] }
+  await page.route(/\/vcs\/branches(?:\?|$)/, (route) =>
+    route.fulfill({ json: checkout, headers: { "access-control-allow-origin": "*" } }),
+  )
+  const ask = async () => {
+    await drawer.getByRole("button", { name: "Merge result" }).click()
+    await expect(
+      drawer.getByText(`Merges into ${checkout.current} of vector, the branch checked out now.`),
+    ).toBeVisible()
+    // A press sooner than 0.4 s after the branch is named does not count.
+    await page.waitForTimeout(500)
+  }
+  await run(drawer, "Windows packaging limit").click()
+  await ask()
+  checkout.current = "feature"
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect(drawer.getByRole("alert")).toContainText("Another branch is checked out now")
+  expect(await calls(page, "run.merge")).toEqual([])
+
+  await ask()
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
+  await expect.poll(() => calls(page, "run.merge")).toEqual(["run_windows"])
+  await expect(drawer.getByRole("alert")).toHaveCount(0)
 })
 
 test("a double click or a held Enter key only asks, for Discard and for Merge result", async ({ page }) => {
@@ -418,8 +446,13 @@ test("a run says which other models it uses, and keeps to the chosen one when as
   const launcher = await openRunLauncher(page)
   const line = launcher.locator("[data-vxs-run-models]")
   await expect(line).toContainText("Codium Auto, or one of your other connected models, DeepSeek")
-  await expect(line).toContainText("Claude Haiku 5.5 (Vector Codium), GPT-6 Luna (Vector Codium) and 2 more from Vector Codium")
-  await expect(launcher.getByRole("button", { name: "Model: Codium Auto" })).toHaveAttribute("title", /another you have connected/)
+  await expect(line).toContainText(
+    "Claude Haiku 5.5 (Vector Codium), GPT-6 Luna (Vector Codium) and 2 more from Vector Codium",
+  )
+  await expect(launcher.getByRole("button", { name: "Model: Codium Auto" })).toHaveAttribute(
+    "title",
+    /another you have connected/,
+  )
   await launcher.getByRole("switch", { name: "Only this model" }).focus()
   await page.keyboard.press("Space")
   await expect(line).toContainText("Every agent of the run, and its planning, use Codium Auto.")
@@ -710,3 +743,56 @@ test("flag off: today's drawer and launcher show, and none of the new ones", asy
   await expect(page.locator("form[data-vector-agent-launcher]")).toBeVisible()
   await expect(page.locator(".vxs-runs, .vxs-launcher")).toHaveCount(0)
 })
+
+for (const kind of ["agent", "run"] as const)
+  test(`from another server's session an isolated ${kind} is refused, and named`, async ({ page }) => {
+    // https: the app's security policy allows plain http to this computer only.
+    const box = "https://build-box.test"
+    const session = {
+      id: "ses_box",
+      slug: "ses_box",
+      projectID: "proj_box",
+      directory: projects[0]!.directory,
+      title: "Sign the nightly build",
+      version: "dev",
+      time: { created: NOW, updated: NOW },
+    }
+    const created: string[] = []
+    const setup = scenario()
+    await page.setViewportSize({ width: 1520, height: 900 })
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await page.route(`${box}/**`, (route) => {
+      const path = new URL(route.request().url()).pathname
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+      if (route.request().method() === "POST") created.push(path)
+      if (path.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+      const answers: Record<string, unknown> = {
+        ...Object.fromEntries(
+          ["/session/status", "/global/config", "/config", "/provider/auth", "/mcp"].map((path) => [path, {}]),
+        ),
+        "/global/health": { healthy: true, version: "2.0.0" },
+        "/session": [session],
+        "/session/ses_box": session,
+        "/provider": setup.mock.provider,
+      }
+      return route.fulfill({ json: answers[path] ?? [], headers })
+    })
+    const saved = JSON.parse(setup.storage["vector.global.dat:server"]!) as object
+    await seedSignature(page, {
+      on: true,
+      storage: { ...setup.storage, "vector.global.dat:server": JSON.stringify({ ...saved, list: [box] }) },
+    })
+    await page.goto(`/server/${base64Encode(box)}/session/ses_box`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page.getByText("Sign the nightly build").first()).toBeVisible()
+    await page.keyboard.press("ControlOrMeta+Shift+W")
+    const launcher = page.getByRole("dialog", { name: /New isolated agent|Coordinate agents/ })
+    await expect(launcher).toBeVisible()
+    if (kind === "run") await launcher.getByRole("radio", { name: "Coordinated run" }).click()
+    await launcher.getByRole("textbox").last().fill("Fix the tests")
+    await launcher.getByRole("button", { name: /^(Launch agent|Start coordinated run)$/ }).click()
+    await expect(launcher.getByRole("alert")).toContainText("this session is on build-box.test")
+    await expect(launcher.getByRole("textbox").last()).toHaveValue("Fix the tests")
+    expect([...(await calls(page, "workspace.create")), ...(await calls(page, "run.create"))]).toEqual([])
+    expect(created.filter((path) => path === "/session")).toEqual([])
+  })
