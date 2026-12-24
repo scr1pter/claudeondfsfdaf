@@ -719,7 +719,7 @@ test("Vector's turn on the page has no picking, and its bar takes the page over"
   await bar.getByRole("button", { name: "Take over" }).press("Enter")
   await expect(browser(page)).toHaveAttribute("data-phase", "control")
   await expect(bar.getByRole("button", { name: "Give back" })).toBeFocused()
-  await expect(page.locator("#root")).toContainText("Paused while you have control")
+  await expect(page.locator("#root")).toContainText("You have control of the browser")
   await expect(button(page, "Pick an element")).toBeEnabled()
   await bar.getByRole("button", { name: "Give back" }).press("Enter")
   await expect.poll(() => prompts()).toMatchObject([[{ type: "text", text: "Continue from the page as it is now." }]])
