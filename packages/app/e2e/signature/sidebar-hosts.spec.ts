@@ -433,3 +433,29 @@ test("without the Remote page the Hosts menu has no Pair a phone", async ({ page
   await expect(page.getByRole("menuitem", { name: "Add server" })).toBeVisible()
   await expect(page.getByRole("menuitem", { name: "Pair a phone" })).toHaveCount(0)
 })
+
+test("Mark all read in a server's View menu reads that server's sessions and no others", async ({ page, box }) => {
+  const mark = (id: string, folder: string) => ({
+    type: "turn-complete",
+    directory: folder,
+    session: id,
+    time: Date.now(),
+    viewed: false,
+  })
+  await open(page, [box], {
+    "vector.global.dat:notification": JSON.stringify({ list: [mark("ses_installer", "/Users/you/vector")] }),
+    [`vector.global.dat:${box.url}\u0000notification`]: JSON.stringify({ list: [mark("ses_box", directory)] }),
+  })
+  const here = page.getByRole("button", { name: /^Shorten Windows installer progress copy.*unread$/ })
+  const there = page.getByRole("button", { name: /^Sign the nightly build.*unread$/ })
+  await expect(here).toHaveCount(1)
+  await expect(there).toHaveCount(1)
+  const head = host(page, box.name).locator('[data-vxs-part="tree-host-head"]')
+  await head.hover()
+  await head.locator('[data-component="vxs-tree-view"]').click()
+  await page.getByRole("menuitem", { name: "Mark all read" }).click()
+  // The rows behind an open menu are hidden from a look by role: wait until it is gone, then see both rows.
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Sign the nightly build, Done", exact: true })).toBeVisible()
+  await expect(here).toHaveCount(1)
+})
