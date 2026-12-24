@@ -23,11 +23,12 @@ type Entry = { git: "helper" | "command" | "inside"; asks: keyof typeof ASKS; st
 type Other = { git: "none"; starts: number; why: string }
 
 // The question each kind of start asks before it: git by the address it would really use, the GitHub CLI as GitHub, and
-// Brain Vault by the one address it has. `never` is for a program whose git connects nowhere. What
-// the Vercel CLI itself sends is named where every sender is (core local-mode/sources.ts, vector-cloud).
+// Brain Vault by the one address it has. The Vercel CLI asks as Vector Cloud. `never` is for a program that connects
+// nowhere.
 const ASKS = {
   connect: /\bconnectRefusal\(/,
   gh: /\bghRefusal\(/,
+  vercel: /\bEgress\.decide\(\{\s*source: "vector-cloud"/,
   vault: /\bEgress\.decide\(\{\s*source: "git-remote"/,
   never: /^/,
 }
@@ -71,7 +72,7 @@ const INVENTORY: Record<string, Entry | Other> = {
   "mac-update-installer.ts": { git: "none", starts: 1, why: "The macOS update installer script." },
   "publish.ts": {
     git: "inside",
-    asks: "never",
+    asks: "vercel",
     starts: 1,
     why: "The project's build, whose git is its own, and the Vercel CLI, which runs git status in the project: with Vector Local on it finds no repository.",
   },
