@@ -19,6 +19,8 @@ export function followHistory(
 }
 
 export const canBack = () => history.index > 0
+/** Where the person is, as Back and Forward see it: right after a step back it is already the page before. */
+export const historyPath = () => history.stack[history.index]
 export const canForward = () => history.index < history.stack.length - 1
 
 type Trigger = (commandId: string) => void

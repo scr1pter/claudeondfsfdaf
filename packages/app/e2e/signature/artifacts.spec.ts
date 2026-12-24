@@ -977,3 +977,57 @@ test("what listens to the whole document sees that a citation is already taken c
     .click()
   await expect(page).toHaveTitle("taken: true")
 })
+
+test("the full screen closes with the button and with Escape, and the focus goes back to its row", async ({ page }) => {
+  await open(page)
+  const from = page.url()
+  const verb = page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Artifacts" })
+  const close = page.getByRole("button", { name: "Close artifacts" })
+  // The pane beside the chat has none, as on the board.
+  await openPane(page)
+  await expect(close).toHaveCount(0)
+  await page.getByRole("button", { name: "Close panel" }).click()
+
+  for (const leave of [() => close.click(), () => page.keyboard.press("Escape")]) {
+    await toPlace(page)
+    await expect(close).toHaveAttribute("title", "Close artifacts  Esc")
+    await leave()
+    await expect(pane(page)).toHaveCount(0)
+    await expect(page).toHaveURL(from)
+    await expect(verb).toBeFocused()
+  }
+
+  // A picked repository is a step of its own for Back, not for Close. A menu and the search take Escape first.
+  await toPlace(page)
+  const project = pane(page).getByRole("button", { name: /^Repository: / })
+  await project.click()
+  await page.getByRole("menuitemradio", { name: "vectordev.ai" }).click()
+  await expect(page).toHaveURL(/\/place\/artifacts\/.+/)
+  await project.click()
+  await expect(page.getByRole("menuitemradio").first()).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menuitemradio")).toHaveCount(0)
+  await pane(page).getByRole("button", { name: "Filter artifacts" }).click()
+  const field = pane(page).getByRole("textbox", { name: "Filter artifacts" })
+  await field.fill("tablet")
+  await page.keyboard.press("Escape")
+  await expect(field).toHaveValue("")
+  await page.keyboard.press("Escape")
+  await expect(field).toHaveCount(0)
+  await expect(close).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(pane(page)).toHaveCount(0)
+  await expect(page).toHaveURL(from)
+})
+
+test("in a narrow window Escape leaves the open preview before the full screen", async ({ page }) => {
+  await open(page)
+  await toPlace(page)
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await row(page, /^Page: Plan cards/).click()
+  await expect(pane(page).getByRole("button", { name: "Back to Artifacts" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(row(page, /^Page: Plan cards/)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(pane(page)).toHaveCount(0)
+})

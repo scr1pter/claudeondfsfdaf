@@ -90,6 +90,7 @@ export const artifacts = {
   "vxs.artifacts.body.desktop": "Page previews need the Vector desktop app.",
   "vxs.artifacts.body.pdf": "Open this PDF to read it.",
   "vxs.artifacts.body.offline": "Vector is offline.",
+  "vxs.artifacts.place.close": "Close artifacts",
   "vxs.artifacts.place.project": "Repository: {{name}}",
   "vxs.artifacts.place.projects": "Repositories",
   "vxs.artifacts.place.all": "All repositories",
