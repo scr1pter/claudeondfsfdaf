@@ -7,7 +7,8 @@ the lead to merge.
 Manual asks, in both designs.
 
 **Line for the release notes:** Manual is the mode a new conversation starts in, so from this version on Vector asks
-before it edits a file or runs a command, until you choose Full access or Always allow.
+before it edits a file or runs a command, until you choose Full access or Always allow. Conversations started from your
+phone ask before edits and commands too.
 
 ## What was built
 
@@ -21,6 +22,10 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
 - **Helpers** follow the conversation they work for, and a mode chosen in a helper's own view is set there: the latest
   choice in the family wins, also over a mark a helper may still have of its own. A fork copies the mark. Vector's own runs
   (`internal`) have none. A planning step keeps the Plan rules as its last word.
+- **A conversation a paired phone starts** has no window. The desktop starts it in Manual with nobody's key before the phone
+  hears of it, and sees to that again before every message it lets through; the first window that says a mode takes it
+  over. If the engine cannot start it in Manual, the conversation is deleted and the phone says so. A conversation from
+  before, in which work already ran without a mode, goes on as it did.
 - **When the mode cannot be read** (the database fails), the edit or the command asks, as in Manual.
 - **Who sets it.** Only `POST /session/:id/mode`, for the server's owner. Manual can be loosened only with the key of the
   window that set it. Every other write of the metadata (PATCH, create, replay, a plugin) leaves the mark as it is; that is
