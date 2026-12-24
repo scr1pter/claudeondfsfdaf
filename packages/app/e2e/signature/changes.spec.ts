@@ -111,7 +111,7 @@ for (const sidebar of [228, 460]) {
     await page.locator('[data-vxs-tool="changes"]').click()
     await expect(row(page, "ai-review.ts")).toBeVisible()
     expect(await list(page).evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
-    await expect(page.getByRole("button", { name: "Commit to main" })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole("button", { name: "Commit to scope-evidence" })).toBeInViewport({ ratio: 1 })
     await row(page, "pull-requests.tsx").click()
     await expect(page.locator('[data-slot="session-review-v2-snippet"]')).toBeInViewport({ ratio: 1 })
   })
@@ -290,6 +290,8 @@ test("flag on: Review gives an open Changes pane the focus", async ({ page }) =>
   await page.locator('[data-vxs-tool="changes"]').click()
   const first = page.locator('[data-slot="session-review-v2-file-row"]').first()
   await expect(first).toBeVisible()
+  // A turn that edited one file shows its Review once the pointer is on the row.
+  await page.locator('[data-slot="vxs-edited-row"]').hover()
   await page.locator('[data-slot="vxs-edited-review"]').click()
   await expect(first).toBeFocused()
 })
@@ -328,6 +330,8 @@ test("flag on: Review on the Edited card shows Changes over another pane", async
   await page.locator('[data-vxs-tool="panels"]').click()
   await page.locator('[data-vxs-panels-menu] [role="menuitemradio"]', { hasText: "Context" }).click()
   await expect(list(page)).toBeHidden()
+  // A turn that edited one file shows its Review once the pointer is on the row.
+  await page.locator('[data-slot="vxs-edited-row"]').hover()
   await page.locator('[data-slot="vxs-edited-review"]').click()
   await expect(row(page, "ai-review.ts")).toBeVisible()
 })
