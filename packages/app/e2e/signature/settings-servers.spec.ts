@@ -185,6 +185,7 @@ test.describe("Environment & servers", () => {
     await reopen(page)
     await expect(root(page).getByText("Default", { exact: true })).toHaveCount(0)
     await pick(page, "This Mac", "Set as default")
+    await expect(row(page, "This Mac")).toContainText("Default")
     await reopen(page)
     await expect(row(page, "This Mac")).toContainText("Default")
     expect(await defaultServer(page)).toBe(THIS_COMPUTER)

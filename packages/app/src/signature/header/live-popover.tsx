@@ -10,6 +10,7 @@ import {
 import { useNavigate } from "@solidjs/router"
 import { createEffect, createSignal, on, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { showAsk } from "../composer/ask-on-screen"
 import { useLiveItems } from "../data/live-items"
 import { useFrameContext } from "../frame/frame-context"
 import { liveRequests } from "../frame/nav-order"
@@ -59,6 +60,8 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
   const navigate = useNavigate()
   const live = useLiveItems()
   const [open, setOpen] = createSignal(false)
+  // The ask of a session that is on screen takes the focus once the list has closed, or the pill would get it back.
+  let picked: string | undefined
   const counts = () => live.summary()
   const show = () => live.items().length > 0
   const aria = () =>
@@ -117,6 +120,10 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
           aria-label={language.t("vxs.header.live")}
           data-vxs-header-surface
           data-vxs-live-popover
+          onCloseAutoFocus={(event: Event) => {
+            if (showAsk(picked)) event.preventDefault()
+            picked = undefined
+          }}
         >
           <div data-vxs-part="live-head">
             <span data-vxs-part="live-title">{language.t("vxs.header.live")}</span>
@@ -159,9 +166,10 @@ function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
                       ),
                     )}
                     onClick={() => {
+                      const href = item().href
+                      picked = item().state === "needs" ? href : undefined
                       setOpen(false)
                       // A review or a cloud run has no page of its own yet: its row only closes the list.
-                      const href = item().href
                       if (href) navigate(href)
                     }}
                   >

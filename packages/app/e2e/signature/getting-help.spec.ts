@@ -1283,6 +1283,20 @@ test.describe("Send feedback", () => {
     expect(reports).toHaveLength(1)
   })
 
+  test("Cancel and Close give the focus back to Help, by mouse and by keyboard", async ({ page }) => {
+    await open(page)
+    for (const name of ["Cancel", "Close Report a bug"]) {
+      await fromHelp(page, "Send feedback")
+      await feedback(page).getByRole("button", { name, exact: true }).click()
+      await expect(feedback(page)).toHaveCount(0)
+      await expect(helpButton(page)).toBeFocused()
+      await fromHelp(page, "Send feedback")
+      await feedback(page).getByRole("button", { name, exact: true }).press("Enter")
+      await expect(feedback(page)).toHaveCount(0)
+      await expect(helpButton(page)).toBeFocused()
+    }
+  })
+
   test("keeps the text when the report could not go, and waits for the answer", async ({ page }) => {
     const gate = Promise.withResolvers<void>()
     const reports: unknown[] = []

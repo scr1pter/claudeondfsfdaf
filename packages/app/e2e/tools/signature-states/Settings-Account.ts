@@ -40,6 +40,7 @@ const states: BoardStates = {
     delete: "false",
     organization: "none",
   },
+  always: { shell: "takeover" },
   base: {
     ...open,
     scenario: "account",
