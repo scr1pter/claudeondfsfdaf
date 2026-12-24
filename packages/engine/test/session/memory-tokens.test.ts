@@ -463,7 +463,7 @@ it.instance(
 )
 
 it.instance(
-  "recalled personal memory reaches the model but never the saved transcript",
+  "recalled memory reaches the model but never the saved transcript",
   () =>
     Effect.gen(function* () {
       const dir = (yield* TestInstance).directory
@@ -505,8 +505,10 @@ it.instance(
         .flatMap((message) => message.parts)
         .flatMap((part) => (part.type === "text" && part.synthetic && part.metadata?.["vector.memory.recall"] ? [part] : []))
       expect(saved).toHaveLength(1)
-      expect(saved[0]?.text).toContain("release workflow in CI")
-      expect(saved[0]?.text).not.toContain("Fridays")
+      expect(saved[0]?.text).toBe("")
+      // The timeline names what kind of repository entry it was from the saved part.
+      expect(Object.values(Object(saved[0]?.metadata?.["vector.memory.recall"]).kinds)).toEqual(["decision"])
+      expect(JSON.stringify(saved[0])).not.toMatch(/release workflow|Fridays/)
     }),
   60_000,
 )
