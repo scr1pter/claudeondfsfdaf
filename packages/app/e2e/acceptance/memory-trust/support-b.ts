@@ -50,7 +50,8 @@ export async function memoryPage(page: Page, tab?: string) {
   await expect(
     panel
       .getByRole("heading", { name: "What Vector remembers" })
-      .or(panel.getByRole("tablist", { name: "Memory sections" })),
+      .or(panel.getByRole("tablist", { name: "Memory sections" }))
+      .first(),
   ).toBeVisible()
   if (tab) await sectionTab(panel, tab)
   return panel
