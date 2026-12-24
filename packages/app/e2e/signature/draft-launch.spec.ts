@@ -204,12 +204,14 @@ for (const on of [true, false]) {
     await page.waitForTimeout(300)
     await box(page).click()
     await page.keyboard.type(" release script")
-    // Still the draft's page. Editor again gets the same session.
-    await expect(page).toHaveURL(/new-session/)
+    // Still the draft's page; the new design shows the session before its chat is read. Editor again gets the same one.
+    const shown = on ? /ses_made/ : /new-session/
+    await expect(page).toHaveURL(shown)
     await mode(page).getByRole("button", { name: "Agent" }).click()
     await mode(page).getByRole("button", { name: "Editor" }).click()
     await page.waitForTimeout(300)
-    await expect(page).toHaveURL(/new-session/)
+    await expect(page).toHaveURL(shown)
+    await expect(box(page)).toHaveText(words)
     gate.resolve()
     await expect(page).toHaveURL(/ses_made/)
     expect(made).toEqual(["here"])

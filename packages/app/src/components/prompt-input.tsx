@@ -2573,7 +2573,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     /** Whether its session was deleted. */
     gone: () => boolean
   }>()
-  const beside = () => JSON.stringify(prompt.context.items().map((item) => item.key))
+  // A comment keeps its key when it is written anew.
+  const beside = () =>
+    JSON.stringify(prompt.context.items().map((item) => [item.key, item.type === "file" ? item.comment : undefined]))
   const unsent = (description: string, back?: () => void) =>
     void showToast({
       title: language.t("vxs.chatPlace.unsent"),
