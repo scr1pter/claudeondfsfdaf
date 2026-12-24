@@ -49,7 +49,7 @@ async function fakeServer() {
     permissions: [] as unknown[],
     /** The session list answers with an error. */
     broken: false,
-    /** Holds back the answers to the lists, statuses and requests until it resolves. */
+    /** Holds back the answers to the lists, statuses, requests and changes until it resolves. */
     held: undefined as Promise<void> | undefined,
     read: [] as string[],
   }
@@ -79,6 +79,7 @@ async function fakeServer() {
       return json(answer)
     }
     const found = state.sessions.find((item) => url.pathname === `/session/${item.id}`)
+    if (found && request.method === "PATCH") await state.held
     if (found) return json(found)
     if (url.pathname === "/provider") return json({ all: [], connected: [], default: {} })
     if (["/global/config", "/config", "/provider/auth", "/mcp"].includes(url.pathname)) return json({})
@@ -266,25 +267,55 @@ test("a row opens on its own server, and this computer's rows keep their marks, 
   await expect(page.locator('[data-vxs-part="tree-pinned"]').getByText(/installer/)).toBeVisible()
 })
 
+/** The open tabs, as "server session". */
+const tabs = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([key]) => key.endsWith("tabs"))
+      .flatMap(([, value]) => JSON.parse(value) as { server: string; sessionId?: string }[])
+      .flatMap((tab) => (tab.sessionId ? [`${tab.server} ${tab.sessionId}`] : [])),
+  )
+
 test("Archive in the header of another server's session closes its tab, not this computer's", async ({ page, box }) => {
   // The same session is open on both servers.
   box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
   await open(page, [box])
-  const tabs = () =>
-    page.evaluate(() =>
-      Object.entries(localStorage)
-        .filter(([key]) => key.endsWith("tabs"))
-        .flatMap(([, value]) => JSON.parse(value) as { server: string; sessionId?: string }[])
-        .flatMap((tab) => (tab.sessionId ? [`${tab.server} ${tab.sessionId}`] : [])),
-    )
-  await expect.poll(async () => (await tabs()).filter((tab) => tab.endsWith("ses_warn"))).toHaveLength(1)
-  const mine = await tabs()
+  await expect.poll(async () => (await tabs(page)).filter((tab) => tab.endsWith("ses_warn"))).toHaveLength(1)
+  const mine = await tabs(page)
   await row(page, box.name, /^Warn, on the box/).click()
-  await expect.poll(tabs).toContain(`${box.url} ses_warn`)
+  await expect.poll(() => tabs(page)).toContain(`${box.url} ses_warn`)
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()
   await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
-  await expect.poll(tabs).not.toContain(`${box.url} ses_warn`)
-  expect(await tabs()).toEqual(expect.arrayContaining(mine))
+  await expect.poll(() => tabs(page)).not.toContain(`${box.url} ses_warn`)
+  expect(await tabs(page)).toEqual(expect.arrayContaining(mine))
+})
+
+test("a server switched before Archive is answered: still the other server's tab, and nobody is moved", async ({
+  page,
+  box,
+}) => {
+  box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
+  await open(page, [box])
+  await expect.poll(async () => (await tabs(page)).filter((tab) => tab.endsWith("ses_warn"))).toHaveLength(1)
+  const mine = await tabs(page)
+  const home = new URL(page.url()).pathname
+  await row(page, box.name, /^Warn, on the box/).click()
+  await expect.poll(() => tabs(page)).toContain(`${box.url} ses_warn`)
+  let answer = () => {}
+  box.held = new Promise((done) => (answer = done))
+  const asked = page.waitForRequest((request) => request.method() === "PATCH" && request.url().startsWith(box.url))
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  await asked
+
+  // Back to the same session on this computer, and only then the answer.
+  await page.goBack()
+  await expect.poll(() => new URL(page.url()).pathname).toBe(home)
+  await expect(page.locator("[data-vector-session-title]").first()).not.toHaveText("Warn, on the box")
+  answer()
+  await expect.poll(() => tabs(page)).not.toContain(`${box.url} ses_warn`)
+  expect(await tabs(page)).toEqual(expect.arrayContaining(mine))
+  expect(new URL(page.url()).pathname).toBe(home)
 })
 
 test("another server's rows have no menus, which would act on the current one", async ({ page, box }) => {
