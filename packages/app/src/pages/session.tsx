@@ -942,7 +942,7 @@ export default function Page() {
   }
 
   // The commit goes to the branch that is checked out, which its button, dialog and notice name.
-  const target = () => commitTarget(sync().data.vcs?.branch)
+  const target = (from = sync()) => commitTarget(from.data.vcs?.branch)
   // Only for the git working-tree view, with actual changes.
   const canCommit = () => reviewCount() > 0 && sync().project?.vcs === "git" && vcsMode() === "git"
 
@@ -954,12 +954,16 @@ export default function Page() {
   }
 
   const commitMutation = useMutation(() => ({
-    mutationFn: async (message: string) => {
-      const res = await sdk().client.vcs.commit({ message })
+    mutationFn: async (input: {
+      client: ReturnType<typeof sdk>["client"]
+      from: ReturnType<typeof sync>
+      message: string
+    }) => {
+      const res = await input.client.vcs.commit({ message: input.message })
       if (res.error) throw res.error
       return res.data
     },
-    onSuccess: (data) => {
+    onSuccess: (data, input) => {
       refreshVcs()
       if (!data?.committed) {
         showToast({
@@ -972,7 +976,7 @@ export default function Page() {
       const sha = data.sha ? data.sha.slice(0, 7) : undefined
       showToast({
         variant: "success",
-        title: `Committed${target()}`,
+        title: `Committed${target(input.from)}`,
         description: sha
           ? `Commit ${sha} created. Reversible with git reset --soft HEAD~1.`
           : "Changes committed to the current branch.",
@@ -989,12 +993,15 @@ export default function Page() {
 
   const openCommitDialog = () => {
     if (!canCommit() || commitMutation.isPending) return
+    // Another repository can be behind the dialog by the time it is answered.
+    const client = sdk().client
+    const from = sync()
     dialog.show(() => (
       <CommitDialog
-        label={`Commit${target()}`}
+        label={`Commit${target(from)}`}
         defaultMessage={commitDefaultMessage()}
-        onConfirm={(message) => commitMutation.mutate(message)}
-        check={(message) => checkCommitMessage(message, (input) => sdk().client.memory.posting.check(input))}
+        onConfirm={(message) => commitMutation.mutate({ client, from, message })}
+        check={(message) => checkCommitMessage(message, (input) => client.memory.posting.check(input))}
       />
     ))
   }

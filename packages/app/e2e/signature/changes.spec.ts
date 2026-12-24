@@ -365,3 +365,22 @@ for (const on of [true, false]) {
     await expect.poll(() => at.commits).toEqual(["vector: This one"])
   })
 }
+
+test("flag on: the commit dialog commits the repository it was opened for, whichever is behind it by then", async ({
+  page,
+}) => {
+  await open(page, { on: true })
+  const here = page.url()
+  await page.getByText("Fix Codium P8 CI").filter({ visible: true }).first().click()
+  await expect(page).not.toHaveURL(here)
+  const there = page.url()
+  await page.goBack()
+  await expect(page).toHaveURL(here)
+  const at = await commitDialog(page, true)
+  at.answer()
+  await at.message.fill("Only the review")
+  await page.goForward()
+  await expect(page).toHaveURL(there)
+  await at.commit.click()
+  await expect.poll(() => at.commits).toEqual(["vector: Only the review"])
+})
