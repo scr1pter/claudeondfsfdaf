@@ -1,5 +1,5 @@
 // The person's cloud computer as a host of the sidebar: whether they have one, whether it can work, and how many jobs it
-// runs. Status only: no address, link, key or title. It needs no chat, and it joins the reading the composer and the
+// runs. For Live, also those runs with their titles. No address, link or key. It needs no chat, and it joins the reading the composer and the
 // pane already share, so it asks no more often than they do. Pure helpers are exported for tests.
 import { createMemo, createSignal, onCleanup } from "solid-js"
 import { useLanguage } from "@/context/language"
@@ -14,11 +14,14 @@ const LONGEST_WAIT_MS = 600_000
 
 export type CloudHostState = "ready" | "starting" | "off" | "unreached"
 
-/** The jobs at work. A computer that starts, saves its disk or only packs files for download does no job. */
-export const cloudJobs = (status: HostedStatus | undefined) =>
+/** The runs at work. A computer that starts, saves its disk or only packs files for download does no job. */
+const atWork = (status: HostedStatus | undefined) =>
   (status?.sessions ?? []).filter(
     (session) => session.mode !== "download" && ["running", "takeover", "wrapping"].includes(session.state),
-  ).length
+  )
+
+/** How many jobs are at work. */
+export const cloudJobs = (status: HostedStatus | undefined) => atWork(status).length
 
 /** The jobs among them that wait for the person: a password, a card field, a check that they are human. */
 export const cloudNeeds = (status: HostedStatus | undefined) =>
@@ -107,5 +110,7 @@ export function useCloudHost() {
     /** The jobs at work, without those that wait for the person. */
     running: createMemo(() => cloudJobs(status()) - cloudNeeds(status())),
     needs: createMemo(() => cloudNeeds(status())),
+    /** The runs at work, for Live. */
+    runs: () => atWork(status()),
   }
 }
