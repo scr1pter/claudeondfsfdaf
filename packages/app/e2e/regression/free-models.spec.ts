@@ -465,7 +465,7 @@ test("a selected free model that may train shows only its label, under the compo
   for (const key of ["vector:maker/coder:free", "openrouter:maker/coder:free"]) {
     const row = page.locator(`[data-option-key="${key}"]`)
     await expect(row.getByText("May train on your prompts", { exact: true })).toBeVisible()
-    await expect(row.getByText(/^128k$/i)).toBeVisible()
+    await expect(row.getByText((await signature(page)) ? "128k" : "128K", { exact: true })).toBeVisible()
     await expect(row).not.toContainText("Vector itself never trains")
   }
   await expect(page.locator('[data-slot="model-row-training-detail"]')).toHaveCount(0)
