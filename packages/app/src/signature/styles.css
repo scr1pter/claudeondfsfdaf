@@ -12,6 +12,11 @@
 @import "./composer/docks.css";
 @import "./screens/session-dialogs/session-dialogs.css";
 @import "./screens/workflows/dialogs/dialogs.css";
+@import "./screens/connections/connections.css";
+@import "./settings/settings.css";
+@import "./screens/browser/browser.css";
+@import "./screens/engine-stopped/engine-stopped.css";
+@import "./overlays/mcp-sign-in.css";
 @import "./screens/plan/plan-around.css";
 @import "./screens/plan/plan.css";
 @import "../features/research/signature.css";
@@ -28,11 +33,9 @@
 @import "./settings/settings.css";
 @import "./settings/permissions.css";
 @import "./settings/zdr.css";
-@import "./screens/browser/browser.css";
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";
-@import "./screens/commands/hands-setup.css";
 @import "./screens/workflows/review/review.css";
 @import "./screens/workflows/runs/runs.css";
 @import "./screens/palette/palette.css";
@@ -42,3 +45,4 @@
 @import "./screens/artifacts/artifacts.css";
 @import "./screens/startup/startup.css";
 @import "./screens/onboarding/onboarding.css";
+@import "./screens/commands/hands-setup.css";

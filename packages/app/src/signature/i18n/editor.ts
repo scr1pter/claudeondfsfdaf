@@ -7,6 +7,8 @@ export const editor = {
   "vxs.editor.followingFile": "Following {{name}}: editing {{file}}",
   "vxs.editor.followingWaiting": "Following {{name}}: waiting for approval",
   "vxs.editor.followingTip": "{{status}}. The editor opens and scrolls to what it edits.",
+  "vxs.editor.followingGo": "Go to {{name}} in {{file}}",
+  "vxs.editor.followingWaitTip": "You are writing here, so the editor stays. It goes there when you stop.",
   "vxs.editor.follow": "Follow the agent",
   "vxs.editor.followTip": "Follow the agent in the editor",
   "vxs.editor.unfollow": "Stop following the agent",

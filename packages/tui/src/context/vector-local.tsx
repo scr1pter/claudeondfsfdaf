@@ -126,7 +126,8 @@ export function notZdrTitle(count: number) {
 export function zdrRefusal(model: Pick<ZdrModel, "refusal" | "why" | "fix">) {
   if (model.why && model.fix)
     return `Not sent: zero data retention is on, and ${model.why} Nothing left this computer. ${model.fix}`
-  if (model.refusal) return ZdrCopy.message(model.refusal)
+  // A newer engine may name a refusal this app has no words for; it still counts as refused.
+  if (model.refusal && Object.hasOwn(ZdrCopy.COPY, model.refusal)) return ZdrCopy.message(model.refusal)
   return "Not sent: zero data retention is on, and Vector can't confirm this model keeps nothing. Nothing left this computer. Pick a model marked Ready."
 }
 

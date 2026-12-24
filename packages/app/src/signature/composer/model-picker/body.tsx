@@ -140,8 +140,16 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const catalog = createMemo(() => {
     const dir = directory()
     const child = dir ? serverSync().child(dir)[0] : undefined
-    return child?.provider_ready ? child.provider : serverSync().data.provider
+    return child ? child.provider : serverSync().data.provider
   })
+  const failed = () => {
+    const dir = directory()
+    return !props.fixed && !!dir && !serverSync().child(dir)[0].provider_loaded
+  }
+  const loading = () => {
+    const dir = directory()
+    return !props.fixed && !!dir && !serverSync().child(dir)[0].provider_ready
+  }
   const server = (model: PickerModel) => {
     if (props.fixed) return undefined
     return hostedServer(catalog().hosted, { providerID: model.provider.id, modelID: model.id })
@@ -698,10 +706,14 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
                   {(item) => (
                     <Show when={item().none} fallback={<div data-slot="empty">{language.t("dialog.model.empty")}</div>}>
                       <div data-slot="empty">
-                        {language.t("vxs.models.none")}
-                        <Show when={!props.fixed}>
-                          <br />
-                          {language.t("vxs.models.none.hint")}
+                        <Show when={!loading()} fallback={language.t("vxs.models.loading")}>
+                          <Show when={!failed()} fallback={language.t("vxs.models.failed")}>
+                            {language.t("vxs.models.none")}
+                            <Show when={!props.fixed}>
+                              <br />
+                              {language.t("vxs.models.none.hint")}
+                            </Show>
+                          </Show>
                         </Show>
                       </div>
                     </Show>
