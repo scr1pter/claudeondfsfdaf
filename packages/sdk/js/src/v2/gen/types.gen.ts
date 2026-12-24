@@ -269,6 +269,9 @@ export type Session = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -3187,6 +3190,9 @@ export type GlobalSession = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
   project: ProjectSummary | null
@@ -5139,6 +5145,9 @@ export type Session1 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5209,6 +5218,9 @@ export type Session2 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5354,6 +5366,9 @@ export type Session3 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5436,6 +5451,9 @@ export type Session4 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5506,6 +5524,9 @@ export type Session5 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5576,6 +5597,9 @@ export type Session6 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5650,6 +5674,9 @@ export type Session7 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -5768,8 +5795,22 @@ export type Session8 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
+}
+
+export type SessionRevertChanged = {
+  files: Array<{
+    file: string
+    removed: boolean
+  }>
+  /**
+   * The undo changed files Vector keeps no copy of: ones the repository ignores, or ones too large for a snapshot
+   */
+  uncovered: boolean
 }
 
 export type Session9 = {
@@ -5838,6 +5879,9 @@ export type Session9 = {
     messageID: string
     partID?: string
     snapshot?: string
+    after?: string
+    kept?: Array<string>
+    uncovered?: boolean
     diff?: string
   }
 }
@@ -6733,6 +6777,9 @@ export type RevertState = {
   messageID: string
   partID?: string
   snapshot?: string
+  after?: string
+  kept?: Array<string>
+  uncovered?: boolean
   diff?: string
   files?: Array<FileDiff>
 }
@@ -22033,6 +22080,7 @@ export type SessionRevertData = {
   body?: {
     messageID: string
     partID?: string
+    overwrite?: Array<string>
   }
   path: {
     sessionID: string
@@ -22074,8 +22122,53 @@ export type SessionRevertResponses = {
 
 export type SessionRevertResponse = SessionRevertResponses[keyof SessionRevertResponses]
 
-export type SessionUnrevertData = {
+export type SessionRevertChangedData = {
   body?: never
+  path: {
+    sessionID: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+    messageID?: string
+  }
+  url: "/session/{sessionID}/revert/changed"
+}
+
+export type SessionRevertChangedErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+  /**
+   * SessionBusyError | ConflictError
+   */
+  409: SessionBusyError | ConflictError
+}
+
+export type SessionRevertChangedError = SessionRevertChangedErrors[keyof SessionRevertChangedErrors]
+
+export type SessionRevertChangedResponses = {
+  /**
+   * Files that changed since the pending undo
+   */
+  200: SessionRevertChanged
+}
+
+export type SessionRevertChangedResponse = SessionRevertChangedResponses[keyof SessionRevertChangedResponses]
+
+export type SessionUnrevertData = {
+  body?: {
+    overwrite?: Array<string>
+  }
   path: {
     sessionID: string
   }

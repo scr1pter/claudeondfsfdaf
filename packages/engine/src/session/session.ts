@@ -95,6 +95,9 @@ export function fromRow(row: SessionRow): Info {
         messageID: MessageID.make(row.revert.messageID),
         partID: row.revert.partID ? PartID.make(row.revert.partID) : undefined,
         snapshot: row.revert.snapshot,
+        after: row.revert.after,
+        kept: row.revert.kept,
+        uncovered: row.revert.uncovered,
         diff: row.revert.diff,
       }
     : undefined
@@ -191,6 +194,9 @@ export function toRow(info: Info) {
           messageID: SessionMessage.ID.make(info.revert.messageID),
           partID: info.revert.partID,
           snapshot: info.revert.snapshot,
+          after: info.revert.after,
+          kept: info.revert.kept,
+          uncovered: info.revert.uncovered,
           diff: info.revert.diff,
         }
       : null,
@@ -254,6 +260,9 @@ const Revert = Schema.Struct({
   messageID: MessageID,
   partID: optional(PartID),
   snapshot: optional(Schema.String),
+  after: optional(Schema.String),
+  kept: optional(Schema.Array(Schema.String)),
+  uncovered: optional(Schema.Boolean),
   diff: optional(Schema.String),
 })
 
