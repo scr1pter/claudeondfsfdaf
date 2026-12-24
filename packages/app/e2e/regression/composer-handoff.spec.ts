@@ -5,6 +5,7 @@ import { expectSessionTitle } from "../utils/waits"
 
 const directory = "C:/Vector/ComposerHandoff"
 const sessionID = "ses_composer_handoff"
+const otherID = "ses_composer_other"
 const title = "Tidy the review panel"
 const ask = "Fix the finding in src/review.ts"
 
@@ -36,6 +37,58 @@ test("the new-task composer takes a handed-over prompt", async ({ page }) => {
 
   expect(await handOff(page, { text: ask, send: false })).toBe(true)
   await expect(composer).toContainText(ask)
+})
+
+// The app keeps the panes, tabs and scroll of fifty sessions and clears the rest at a start.
+test("clearing the panes of older sessions keeps their unsent words, and a folder's terminals", async ({ page }) => {
+  await setup(page)
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await expectSessionTitle(page, title)
+  const composer = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+  await composer.click()
+  await page.keyboard.type("half-written")
+  const stored = (text: string) =>
+    page.evaluate((text) => Object.values(localStorage).some((value) => String(value).includes(text)), text)
+  await expect.poll(() => stored("half-written")).toBe(true)
+
+  const folder = base64Encode("C:/Vector/Elsewhere")
+  const session = (id: string) => `local\0${base64Encode(directory)}/${id}`
+  const older = (name: string) => Array.from({ length: 60 }, (_, index) => session(`ses_${name}_${index}`))
+  await page.evaluate(async (dir) => {
+    const module = "/src/utils/persist.ts"
+    const persist: { Persist: { workspace: (dir: string, key: string) => { storage: string; key: string } } } =
+      await import(module)
+    const target = persist.Persist.workspace(dir, "terminal")
+    localStorage.setItem(
+      `${target.storage}:${target.key}`,
+      JSON.stringify({ active: "pty_dev", all: [{ id: "pty_dev", title: "dev server", titleNumber: 1 }] }),
+    )
+  }, folder)
+  // Written as the next page starts, once the one before has saved its own.
+  await page.addInitScript(
+    (keys) => {
+      if (sessionStorage.getItem("seeded")) return
+      sessionStorage.setItem("seeded", "1")
+      localStorage.setItem(
+        "vector.global.dat:layout",
+        JSON.stringify({ sessionView: Object.fromEntries(keys.map((key) => [key, { scroll: {} }])) }),
+      )
+    },
+    [...older("before"), `local\0${folder}`, session(sessionID), ...older("after")],
+  )
+
+  await page.goto(`/${base64Encode(directory)}/session/${otherID}`)
+  await expectSessionTitle(page, "Another task")
+  const kept = () =>
+    page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("vector.global.dat:layout")!).sessionView))
+  await expect.poll(async () => (await kept()).length).toBeLessThanOrEqual(50)
+  expect(await kept()).toContain(session("ses_after_59"))
+  expect(await kept()).not.toContain(session(sessionID))
+  expect(await stored("dev server")).toBe(true)
+
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await expectSessionTitle(page, title)
+  await expect(composer).toContainText("half-written")
 })
 
 // Calls the app's own hand-off module, served by the dev server, so the request is exactly what a caller sends.
@@ -85,6 +138,13 @@ async function setup(page: Page) {
       {
         id: sessionID,
         title,
+        directory,
+        projectID: "project-composer-handoff",
+        time: { created: 1, updated: 1 },
+      },
+      {
+        id: otherID,
+        title: "Another task",
         directory,
         projectID: "project-composer-handoff",
         time: { created: 1, updated: 1 },

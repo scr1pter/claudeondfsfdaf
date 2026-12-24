@@ -1059,10 +1059,25 @@ export function remoteRefusal(remote: string) {
 }
 
 /**
+ * Why Vector Local blocks a GitHub CLI command before gh starts, or undefined when it may run. gh is a child process
+ * too, so it is decided as github; one that also fetches or pushes with git is decided as git-remote as well.
+ */
+export function ghRefusal(args: readonly string[]) {
+  if (!Egress.recording() || args[0] === "--version") return undefined
+  const decided = Egress.decide({
+    source: "github",
+    url: "https://api.github.com/",
+    method: args[1] === "create" ? "POST" : "GET",
+  })
+  if (decided.decision !== "allow") return `Vector Local blocked the GitHub CLI. ${decided.reason}`
+  return args[1] === "checkout" || args.includes("--push") ? remoteRefusal("https://github.com/") : undefined
+}
+
+/**
  * Why Vector Local blocks one of Vector's own git commands before git starts, or undefined when it may run. A command
  * that connects (a fetch, pull, push, clone or ls-remote, a submodule update or add, and a remote update, prune, show
  * or set-head that asks the remote) is decided on every remote it would reach, each read as the URL git would use: a
- * configured remote's name, a slash in it or not, gives its fetch URLs and, for a push, its push URLs, and a URL goes
+ * configured remote's name, a slash in it or not, gives its fetch URLs or, for a push, its push URLs, and a URL goes
  * through `ls-remote --get-url`, so url.insteadOf (an alias such as `gh:org/repo`) applies. A command that names no
  * remote is decided on every remote the repository has, and a fetch or pull that may recurse into submodules on their
  * URLs too. `query` runs a git command that does not connect in the same directory and returns what it printed, or ""
@@ -1086,10 +1101,14 @@ export const refusal = Effect.fnUntraced(function* (
   const urls = (remote: string) =>
     Effect.gen(function* () {
       if (names.includes(remote)) {
-        const fetched = list(yield* git(["remote", "get-url", "--all", remote]))
-        const pushed = command.push ? list(yield* git(["remote", "get-url", "--push", "--all", remote])) : []
-        if (fetched.length + pushed.length > 0) return [...fetched, ...pushed]
+        const found = list(yield* git(["remote", "get-url", ...(command.push ? ["--push"] : []), "--all", remote]))
+        if (found.length > 0) return found
       }
+      // `ls-remote --get-url` answers where a URL is fetched from, and only a push applies url.pushInsteadOf.
+      const pushed = command.push
+        ? rewritten(remote, yield* git(["config", "-z", "--get-regexp", "^url\\..*\\.pushinsteadof$"]))
+        : undefined
+      if (pushed) return [pushed]
       return [(yield* git(["ls-remote", "--get-url", remote])).trim() || remote]
     })
   // A later word that is a remote's name or a URL is decided too, in case an option this does not know took a value.
@@ -1115,6 +1134,16 @@ export const refusal = Effect.fnUntraced(function* (
   const resolved = (yield* Effect.forEach([...new Set([...remotes, ...submodules])], urls)).flat()
   return [...new Set(resolved)].map(remoteRefusal).find((reason) => reason !== undefined)
 })
+
+/** The URL a push goes to after git's longest matching url.<base>.pushInsteadOf, read from `config -z --get-regexp`. */
+function rewritten(remote: string, config: string) {
+  const rule = config
+    .split("\0")
+    .map((entry) => ({ base: entry.split("\n")[0]!.slice(4, -14), prefix: entry.split("\n")[1] ?? "" }))
+    .filter((entry) => entry.prefix && remote.startsWith(entry.prefix))
+    .toSorted((a, b) => b.prefix.length - a.prefix.length)[0]
+  return rule && rule.base + remote.slice(rule.prefix.length)
+}
 
 const SUBMODULE_URL = "^submodule\\..*\\.url$"
 

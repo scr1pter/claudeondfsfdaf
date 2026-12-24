@@ -80,6 +80,11 @@ test("a denied read says so, is not counted, and the turn says that it stopped t
   await expect(app.ending).toHaveText("You denied a step · Vector stopped this turn")
 })
 
+test("a denied read of the root folder names it", async ({ page }) => {
+  const app = await open(page, [["read", { filePath: "/" }, denied]])
+  await expect(app.failed).toContainText(/you denied it\s*\/$/)
+})
+
 test("beside steps that went through, only those are counted and the denied one is named", async ({ page }) => {
   const app = await open(page, [
     ["read", { filePath: "packages/app/a.ts" }],

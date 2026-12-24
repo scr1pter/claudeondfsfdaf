@@ -10,6 +10,7 @@ import fs from "fs"
 import fsp from "fs/promises"
 import path from "path"
 import { Cause, Effect, Option, Schema } from "effect"
+import { ghRefusal } from "@vectordevai/core/git"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { ReviewCheckpointLock } from "@vectordevai/core/review/checkpoint-lock"
 import { Flock } from "@vectordevai/core/util/flock"
@@ -2312,10 +2313,9 @@ async function confirm(question: string) {
 
 // The pull request's title, body, author and base branch from the GitHub CLI, when it is installed and signed in.
 async function githubPullInfo(pr: number, directory: string): Promise<PullInfo | undefined> {
-  const result = await Process.text(["gh", "pr", "view", String(pr), "--json", "title,body,author,baseRefName"], {
-    cwd: directory,
-    nothrow: true,
-  }).catch(() => undefined)
+  const args = ["pr", "view", String(pr), "--json", "title,body,author,baseRefName"]
+  if (ghRefusal(args)) return undefined
+  const result = await Process.text(["gh", ...args], { cwd: directory, nothrow: true }).catch(() => undefined)
   if (!result || result.code !== 0) return undefined
   const data = parseJson(result.text)
   if (!data) return undefined

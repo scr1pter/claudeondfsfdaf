@@ -14,6 +14,7 @@ import {
   workflowPlanLines,
   type WorkflowAsk,
 } from "../../util/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { sanitizeTerminalText } from "../../util/presentation"
 import { useSDK } from "../../context/sdk"
 import { SplitBorder } from "../../ui/border"
@@ -348,8 +349,10 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
             }
 
             if (permission === "read") {
-              const raw = data.filePath
-              const filePath = typeof raw === "string" ? raw : ""
+              // A file the user attached has no tool call to take the path from.
+              const raw = data.filePath ?? props.request.patterns?.[0]
+              const filePath = typeof raw === "string" ? sanitizeTerminalText(raw) : ""
+              const link = PermissionPolicy.readLink(props.request)
               return {
                 icon: "→",
                 title: `Read ${pathFormatter.format(filePath)}`,
@@ -357,6 +360,13 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                   <Show when={filePath}>
                     <box paddingLeft={1}>
                       <text fg={theme.textMuted}>{"Path: " + pathFormatter.format(filePath)}</text>
+                      <Show when={link}>
+                        {(link) => (
+                          <text fg={theme.text}>
+                            {`${sanitizeTerminalText(link().name)} is a link to ${sanitizeTerminalText(link().target)}`}
+                          </text>
+                        )}
+                      </Show>
                     </box>
                   </Show>
                 ),

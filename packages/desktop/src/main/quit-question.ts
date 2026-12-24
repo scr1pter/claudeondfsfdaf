@@ -7,6 +7,8 @@ export function createQuitQuestion(input: {
   focus: () => void
   quit: () => void
   stay: () => void
+  /** The app leaves for another reason and the question went away: whoever asked to quit no longer does. */
+  dropped: () => void
 }) {
   const state: { open?: AbortController } = {}
   return {
@@ -17,10 +19,10 @@ export function createQuitQuestion(input: {
       }
       const controller = new AbortController()
       state.open = controller
-      const quit = await input.ask(controller.signal).finally(() => {
-        state.open = undefined
-      })
-      if (controller.signal.aborted) return
+      // A question that cannot be shown keeps the agents working.
+      const quit = await input.ask(controller.signal).catch(() => false)
+      state.open = undefined
+      if (controller.signal.aborted) return input.dropped()
       if (quit) return input.quit()
       input.stay()
     },
@@ -29,6 +31,28 @@ export function createQuitQuestion(input: {
       state.open?.abort()
     },
   }
+}
+
+/**
+ * Asks on a window. Electron never answers a question whose window closed under it, so that counts as `closed`, and
+ * the question goes away.
+ */
+export async function askOn<T>(
+  win: { once: (event: "closed", listener: () => void) => void; off: (event: "closed", listener: () => void) => void },
+  signal: AbortSignal,
+  ask: (signal: AbortSignal) => Promise<T>,
+  closed: T,
+) {
+  const gone = new AbortController()
+  const answer = Promise.withResolvers<T>()
+  const close = () => {
+    answer.resolve(closed)
+    gone.abort()
+  }
+  win.once("closed", close)
+  return Promise.race([ask(AbortSignal.any([signal, gone.signal])), answer.promise]).finally(() =>
+    win.off("closed", close),
+  )
 }
 
 /** Ends with `work`, or after `ms` when it never does, so that nothing keeps an app from quitting. */

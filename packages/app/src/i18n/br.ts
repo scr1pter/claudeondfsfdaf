@@ -804,6 +804,7 @@ export const dict = {
     "Executar um comando de shell fora do sandbox do shell. Permitir sempre deixa todo comando seguinte que não puder ir para o sandbox rodar fora dele sem perguntar",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Abrir um terminal fora do sandbox do shell. Pergunta todas as vezes",
+  "session.permission.read.link": "{{name}} é um link para {{target}}",
   "session.permission.unsandboxed.command": "Comando",
   "session.delete.failed.title": "Falha ao excluir sessão",
   "session.delete.title": "Excluir sessão",

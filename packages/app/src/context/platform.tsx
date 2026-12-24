@@ -371,6 +371,9 @@ type PlatformBase = {
   /** Webview zoom level (desktop only) */
   webviewZoom?: Accessor<number>
 
+  /** Makes the window's zoom the new design's UI scaling; undefined gives today's zoom back, at 100 % (desktop only) */
+  setWebviewZoom?(scale: number | undefined): void
+
   /** Get whether native pinch/Ctrl-scroll zoom gestures are enabled (desktop only) */
   getPinchZoomEnabled?(): Promise<boolean> | boolean
 

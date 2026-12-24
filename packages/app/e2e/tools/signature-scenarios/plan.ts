@@ -23,6 +23,8 @@ export type PlanOptions = ScenarioOptions & {
   drafted?: number
   /** Versions written before it, oldest first. */
   earlier?: SessionPlan.Plan[]
+  /** The person's own version, saved over a plan that is ready. */
+  edited?: SessionPlan.Plan
 }
 
 const root = projects[0]!.directory
@@ -243,6 +245,11 @@ export function planMessages(options: PlanOptions = {}): Message[] {
       wrote(plan, asked + 55_000),
     ]),
   ]
+  if (state === "ready" && options.edited)
+    return [
+      ...ready,
+      user("msg_1002_user", NOW - 300_000, "Edited the plan.", { op: "edit", base: plan.version, plan: options.edited }),
+    ]
   if (state === "ready") return ready
 
   const approve = user(

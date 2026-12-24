@@ -400,14 +400,16 @@ test.describe("the old design", () => {
 test.describe("the new design", () => {
   test.use({ design: "new" })
 
-  test("the setup wizard goes from Models I host to a first Local session on the model it set up", async ({ page }) => {
+  test("the setup wizard goes from Models you host to a first Local session on the model it set up", async ({
+    page,
+  }) => {
     const state = await setup(page, { onboarding: true })
     await page.goto("/")
-    const card = page.getByRole("region", { name: "Get set up" })
-    await expect(card).toBeVisible({ timeout: 30_000 })
-    await expect(card).toContainText("models you host")
-    // One click from the first screen, as in the old design.
-    await card.getByRole("button", { name: "Models I host", exact: true }).click()
+    // Getting started opens by itself on a first start: one click from the first screen, as in the old design.
+    const guide = page.getByRole("dialog", { name: "Getting started" })
+    await expect(guide).toBeVisible({ timeout: 30_000 })
+    await expect(guide).toContainText("Models you host")
+    await guide.getByRole("button", { name: "Set up" }).click()
     await finishWizard(page, state)
   })
 })

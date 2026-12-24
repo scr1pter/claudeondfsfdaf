@@ -874,6 +874,7 @@ export const dict = {
     "Выполнить команду оболочки вне песочницы оболочки. «Разрешить всегда» позволяет каждой следующей команде, которую нельзя запустить в песочнице, выполняться вне её без вопроса",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Открыть терминал вне песочницы оболочки. Спрашивает каждый раз",
+  "session.permission.read.link": "{{name}} — это ссылка на {{target}}",
   "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не удалось удалить сессию",
