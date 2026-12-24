@@ -301,6 +301,10 @@ function line(text: string) {
     .replace(/[\ud800-\udbff]$/, "")
 }
 
+function stoppedByPerson(error: unknown) {
+  return !!error && typeof error === "object" && "name" in error && error.name === "MessageAbortedError"
+}
+
 /**
  * Mirrors the holder's Hands asks into `state.ask` with fixed Vector-built titles (D18's transition seam), so the
  * banner shows them (INV-T6). Only exact Hands asks (`PermissionPolicy.handsAsk`) and Hands questions qualify; the
@@ -314,6 +318,8 @@ export function createAskMirror(input: {
 }) {
   const now = input.now ?? Date.now
   let pending: { phase: "asking" | "handoff"; ask: Ask; lease: number } | undefined
+  /** The one last handed to the banner. A pause takes it away there while it still waits in the conversation. */
+  let shown: typeof pending
 
   function ours(state: Computer.ComputerState, sessionID: string, directory: string | undefined) {
     return (
@@ -326,6 +332,7 @@ export function createAskMirror(input: {
   function show(phase: "asking" | "handoff", ask: Ask) {
     const lease = input.controller.state().lease
     pending = undefined
+    shown = { phase, ask, lease }
     void input.controller.transition(phase, ask).catch((error: unknown) => {
       // Paused: the ask waits in the dock and reaches the banner once the user resumes.
       if (error instanceof ComputerError && error.code === "paused") pending = { phase, ask, lease }
@@ -334,6 +341,7 @@ export function createAskMirror(input: {
 
   function answered(requestID: string) {
     if (pending?.ask.requestID === requestID) pending = undefined
+    if (shown?.ask.requestID === requestID) shown = undefined
     const state = input.controller.state()
     if (state.ask?.requestID !== requestID) return
     if (state.phase === "asking") void input.controller.transition("working").catch(() => {})
@@ -410,6 +418,10 @@ export function createAskMirror(input: {
     },
     /** A paused ask is shown once its run works again, unless it was answered meanwhile. */
     state(state: Computer.ComputerState) {
+      if (state.phase === "paused" && shown) {
+        pending = shown
+        shown = undefined
+      }
       if (!pending) return
       if (!state.holder || state.lease !== pending.lease) {
         pending = undefined
@@ -769,6 +781,7 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       if (!connection.engine) return
       await connection.engine.abort(scope).catch((error: unknown) => {
         deps.warn("Computer stop could not abort the conversation", error instanceof Error ? error.name : "Error")
+        throw error
       })
     },
     keepAwake,
@@ -1208,7 +1221,13 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       if (command === "stop-session") {
         if (!arg?.sessionID) throw new Error("That conversation is not waiting for the computer.")
-        await controller.stopSession(arg.sessionID)
+        if (!(await controller.stopSession(arg.sessionID)))
+          throw new Error("That conversation is not waiting for the computer.")
+        return
+      }
+      if (command === "stop") {
+        // Input has stopped. The Tasks card ends the turn itself when this fails.
+        if (!(await controller.stop())) throw new Error("The conversation could not be stopped.")
         return
       }
       if (command === "hand-over" || command === "not-now") {
@@ -1229,8 +1248,10 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       const next = { ...previous.prefs, ...checked }
       if ((checked.enabled === true || checked.stopChord !== undefined) && stopShortcut(next) === "taken")
         throw new ComputerError("unavailable", "Another app may be using that Stop shortcut. Choose another.")
-      if (checked.enabled === false) await controller.stop()
+      // Input stops here. Off is saved without waiting for the engine, so no other conversation gets the computer.
+      const stopping = checked.enabled === false ? controller.stop() : undefined
       const saved = await settings.setPrefs(checked)
+      await stopping
       alive()
       afterSettings(previous)
       return saved
@@ -1359,7 +1380,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
             event.payload.type === "session.error" &&
             state.holder &&
             event.directory === state.holder.directory &&
-            info?.sessionID === state.holder.sessionID
+            info?.sessionID === state.holder.sessionID &&
+            // How the engine reports a Stop from the message box: the person's own, and no error.
+            !stoppedByPerson(info.error)
           )
             notify.fail(state.holder, "error")
           await controller.observe(event)

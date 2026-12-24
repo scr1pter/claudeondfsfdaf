@@ -1179,7 +1179,8 @@ export const ActResponse = Schema.Struct({
 export const BridgeCommands = {
   status: { request: command("status", {}), response: StatusResponse },
   acquire: {
-    request: command("acquire", { title: Safe(256), wait: optional(Schema.Boolean) }),
+    /** `asked` is when the person last wrote in this conversation, so that a stopped one cannot take it back alone. */
+    request: command("acquire", { title: Safe(256), wait: optional(Schema.Boolean), asked: optional(NonNegativeInt) }),
     response: AcquireResponse,
   },
   release: { request: command("release", { lease: Lease }), response: Ok },
