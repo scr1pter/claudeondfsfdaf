@@ -9,6 +9,7 @@ import {
   holdsBack,
   isCoverageCommand,
   reviewPermissionRules,
+  reviewUnreadable,
   SECRET_FILES,
 } from "@vectordevai/core/review/permission"
 import { Wildcard } from "@vectordevai/core/util/wildcard"
@@ -54,6 +55,13 @@ const checks = reviewPermissionRules({ checks: true, truncateGlob })
 const all = (rules: Rule[]) => [...agent, ...rules]
 
 describe("reviewPermissionRules", () => {
+  test("a file is unreadable to a reviewer exactly where the rules of every review deny it", () => {
+    for (const file of [".env", "config/prod.env", ".env.local", "certs/server.pem", "id.key", ".ssh/config", "a/.aws/credentials"])
+      expect([file, reviewUnreadable(file), evaluate("read", file, agent, plain)]).toEqual([file, true, "deny"])
+    for (const file of [".env.example", "src/index.ts", "src/env.ts", ".netrc"])
+      expect([file, reviewUnreadable(file), evaluate("read", file, agent, plain)]).toEqual([file, false, "allow"])
+  })
+
   test("keeps requester read denials after every reviewer allow", () => {
     const restricted = reviewPermissionRules({ readDenies: ["private/*", "*.env.example"] })
     expect(evaluate("read", "private/key.ts", agent, restricted)).toBe("deny")

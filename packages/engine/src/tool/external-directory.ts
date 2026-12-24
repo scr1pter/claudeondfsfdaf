@@ -7,6 +7,7 @@ import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { containsPath, type InstanceContext } from "../project/instance-context"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
+import { heldReason } from "@vectordevai/core/review/holdback"
 
 type Kind = "file" | "directory"
 
@@ -93,6 +94,16 @@ export function readPatterns(worktree: string, target: string) {
   const requested = path.relative(worktree, target)
   const real = path.relative(FSUtil.realpath(worktree), FSUtil.realpath(target))
   return requested === real ? [requested] : [requested, real]
+}
+
+/**
+ * The link's own name and the file behind it, when that file holds secrets by its name and the link does not say so:
+ * whoever picked `notes.txt` did not pick `.env`.
+ */
+export function heldLink(worktree: string, target: string) {
+  const [name, real] = readPatterns(worktree, target)
+  if (real === undefined || heldReason(name) !== undefined || heldReason(real) === undefined) return undefined
+  return { name, target: real }
 }
 
 /** Whether `rules` let the read tool read the file without a question: neither its name nor its folder asks. */

@@ -19,6 +19,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { afterAll, expect, test } from "bun:test"
 import { $ } from "bun"
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Stream } from "effect"
+import { symlink } from "fs/promises"
 import path from "path"
 import { dynamicTool, jsonSchema, type Tool } from "ai"
 import { fileURLToPath, pathToFileURL } from "url"
@@ -4026,6 +4027,157 @@ noLLMServer.instance(
   30_000,
 )
 
+// A snippet prints other people's words: a commit message or a pull request may hold an @ in front of any name.
+unixNoLLMServer(
+  "a command attaches what its template and the typed arguments name, never what a snippet prints",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      yield* writeText(path.join(dir, ".env"), "SNIPPET_SECRET=made-up")
+      yield* writeText(path.join(dir, "typed.pem"), "typed-by-the-person")
+      yield* writeText(path.join(dir, "guide.md"), "named-by-the-template")
+      yield* writeText(path.join(dir, "docs", "main.md"), "completed-by-a-snippet")
+      yield* writeText(path.join(dir, "log.txt"), "thanks @.env, @plan and @guide.md, see @general")
+      const { prompt, chat, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+
+      yield* prompt.command({ sessionID: chat.id, command: "log", arguments: "@typed.pem" }).pipe(
+        Effect.raceFirst(
+          pollWithTimeout(
+            permission.list().pipe(Effect.map((items) => items[0])),
+            "the command neither finished nor asked",
+            "20 seconds",
+          ),
+        ),
+        Effect.exit,
+      )
+
+      const sent = (yield* sessions.messages({ sessionID: chat.id })).find((message) => message.info.role === "user")
+      const parts = sent?.parts ?? []
+      expect(parts.flatMap((part) => (part.type === "file" ? [part.filename] : [])).toSorted()).toEqual([
+        "guide.md",
+        "typed.pem",
+      ])
+      expect(parts.filter((part) => part.type === "agent")).toEqual([])
+      const text = JSON.stringify(parts)
+      expect(text).toContain("thanks @.env, @plan and @guide.md, see @general")
+      expect(text).toContain("typed-by-the-person")
+      expect(text).toContain("named-by-the-template")
+      expect(text).not.toContain("SNIPPET_SECRET")
+      expect(text).not.toContain("completed-by-a-snippet")
+    }),
+  {
+    trusted: true,
+    git: true,
+    config: {
+      ...cfg,
+      command: {
+        log: { template: "By @guide.md, for @docs/!`printf main`.md:\n!`cat log.txt`\nMind $ARGUMENTS" },
+      },
+    },
+  },
+  30_000,
+)
+
+unixNoLLMServer(
+  "a snippet's output stays text when it repeats an argument or names a file outside the folder",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      const outside = path.join(yield* tmpdirScoped(), "far.md")
+      yield* writeText(outside, "text-of-the-far-file")
+      yield* writeText(path.join(dir, "near.md"), "text-of-the-near-file")
+      yield* writeText(path.join(dir, "log.txt"), `see @${outside}`)
+      const { prompt, chat, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+
+      yield* prompt.command({ sessionID: chat.id, command: "log", arguments: "@near.md" }).pipe(
+        Effect.raceFirst(
+          pollWithTimeout(
+            permission.list().pipe(Effect.map((items) => items[0])),
+            "the command neither finished nor asked",
+            "20 seconds",
+          ),
+        ),
+        Effect.exit,
+      )
+
+      expect(yield* permission.list()).toEqual([])
+      const sent = (yield* sessions.messages({ sessionID: chat.id })).find((message) => message.info.role === "user")
+      expect(sent?.parts.filter((part) => part.type === "file")).toEqual([])
+      const text = JSON.stringify(sent?.parts)
+      expect(text).toContain(`You said @near.md. The log: see @${outside}`)
+      expect(text).not.toContain("text-of-the-far-file")
+      expect(text).not.toContain("text-of-the-near-file")
+    }),
+  {
+    trusted: true,
+    git: true,
+    config: {
+      ...cfg,
+      command: { log: { template: "You said !`printf %s $ARGUMENTS`. The log: !`cat log.txt`" } },
+    },
+  },
+  30_000,
+)
+
+// The fixture's config file is the repository's own, so its commands are too.
+noLLMServer.instance(
+  "a file named by a repository's command follows the read rules, one typed after it does not ask",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      yield* writeText(path.join(dir, ".env"), "TEMPLATE_VALUE=made-up")
+      yield* writeText(path.join(dir, "guide.md"), "ordinary-guide")
+      const { prompt, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+      const send = Effect.fnUntraced(function* (command: string, words: string) {
+        const chat = yield* sessions.create({})
+        const fiber = yield* prompt
+          .command({ sessionID: chat.id, command, arguments: words })
+          .pipe(Effect.exit, Effect.forkChild)
+        const stored = sessions
+          .messages({ sessionID: chat.id })
+          .pipe(Effect.map((messages) => messages.find((message) => message.info.role === "user")?.parts))
+        const asked = yield* pollWithTimeout(
+          Effect.gen(function* () {
+            const items = yield* permission.list()
+            if (items.length > 0) return items
+            return (yield* stored)?.length ? [] : undefined
+          }),
+          "the command neither asked nor was stored",
+          "20 seconds",
+        )
+        yield* Effect.forEach(asked, (item) => permission.reply({ requestID: item.id, reply: "reject" }))
+        const parts = yield* pollWithTimeout(
+          stored.pipe(Effect.map((items) => (items?.length ? items : undefined))),
+          "the command was not stored",
+          "20 seconds",
+        )
+        yield* Fiber.interrupt(fiber)
+        return { asked: asked.map((item) => [item.permission, item.patterns]), text: JSON.stringify(parts) }
+      })
+
+      const named = yield* send("look", "please")
+      expect(named.asked).toEqual([["read", [".env"]]])
+      expect(named.text).toContain("ordinary-guide")
+      expect(named.text).not.toContain("TEMPLATE_VALUE")
+
+      const typed = yield* send("say", "@.env")
+      expect(typed.asked).toEqual([])
+      expect(typed.text).toContain("TEMPLATE_VALUE")
+    }),
+  {
+    trusted: true,
+    git: true,
+    config: {
+      ...cfg,
+      command: { look: { template: "Look at @.env and @guide.md, $ARGUMENTS" }, say: { template: "Say $ARGUMENTS" } },
+    },
+  },
+  60_000,
+)
+
 // Missing file handling
 
 noLLMServer.instance(
@@ -4194,6 +4346,95 @@ noLLMServer.instance(
       expect(JSON.stringify(msg.parts)).toContain("user-notes")
     }),
   { trusted: true, config: cfg },
+)
+
+unixNoLLMServer(
+  "the user's attachment asks only when its name is a link to a file that holds secrets",
+  () =>
+    Effect.gen(function* () {
+      const { directory: dir } = yield* TestInstance
+      yield* writeText(path.join(dir, ".env"), "ATTACHED_VALUE=made-up")
+      yield* writeText(path.join(dir, "certs", "server.pem"), "attached-key-body")
+      yield* writeText(path.join(dir, "guide.md"), "ordinary-guide")
+      yield* Effect.promise(async () => {
+        await symlink(".env", path.join(dir, "notes.txt"))
+        await symlink(path.join("certs", "server.pem"), path.join(dir, "photo.bin"))
+        await symlink("guide.md", path.join(dir, "readme.txt"))
+      })
+      const { prompt, sessions } = yield* boot()
+      const permission = yield* Permission.Service
+      const send = Effect.fnUntraced(function* (part: { mime: string; filename: string; url: string }) {
+        const session = yield* sessions.create({})
+        const fiber = yield* prompt
+          .prompt(
+            {
+              sessionID: session.id,
+              agent: "build",
+              model: ref,
+              noReply: true,
+              parts: [{ id: PartID.ascending(), type: "file", ...part }],
+            },
+            { userFile: () => true },
+          )
+          .pipe(Effect.forkChild)
+        const asked = yield* pollWithTimeout(
+          Effect.gen(function* () {
+            const items = yield* permission.list()
+            if (items.length > 0) return items
+            return fiber.pollUnsafe() ? [] : undefined
+          }),
+          "the attachment neither asked nor was stored",
+          "20 seconds",
+        )
+        yield* Effect.forEach(asked, (item) => permission.reply({ requestID: item.id, reply: "reject" }))
+        const sent = yield* Fiber.join(fiber)
+        return {
+          asked: asked.map((item) => ({ permission: item.permission, patterns: item.patterns, link: item.metadata.link })),
+          text: JSON.stringify(sent.parts),
+        }
+      })
+      const mention = (name: string, mime = "text/plain") =>
+        send({ mime, filename: name, url: pathToFileURL(path.join(dir, name)).href })
+      const env = {
+        permission: "read",
+        patterns: ["notes.txt", ".env"],
+        link: { name: "notes.txt", target: ".env" },
+      }
+
+      const link = yield* mention("notes.txt")
+      expect(link.asked).toEqual([env])
+      expect(link.text).not.toContain("ATTACHED_VALUE")
+
+      // A file dropped on the message comes with its text already read, and its path as its name.
+      const body = Buffer.from("ATTACHED_VALUE=made-up").toString("base64")
+      const drop = (name: string) =>
+        send({ mime: "text/plain", filename: path.join(dir, name), url: `data:text/plain;base64,${body}` })
+      const dropped = yield* drop("notes.txt")
+      expect(dropped.asked).toEqual([env])
+      expect(dropped.text).not.toContain("ATTACHED_VALUE")
+      expect(dropped.text).not.toContain(body)
+
+      const binary = yield* mention("photo.bin", "application/octet-stream")
+      expect(binary.asked).toEqual([
+        {
+          permission: "read",
+          patterns: ["photo.bin", "certs/server.pem"],
+          link: { name: "photo.bin", target: "certs/server.pem" },
+        },
+      ])
+      expect(binary.text).not.toContain(Buffer.from("attached-key-body").toString("base64"))
+
+      // The user named this file, or a link to a file like any other.
+      for (const own of [yield* mention(".env"), yield* drop(".env")]) {
+        expect(own.asked).toEqual([])
+        expect(own.text).toContain("ATTACHED_VALUE")
+      }
+      const ordinary = yield* mention("readme.txt")
+      expect(ordinary.asked).toEqual([])
+      expect(ordinary.text).toContain("ordinary-guide")
+    }),
+  { trusted: true, git: true, config: cfg },
+  90_000,
 )
 
 noLLMServer.instance(

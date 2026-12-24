@@ -530,6 +530,7 @@ type State = {
   ceiling: PermissionCeiling | undefined
   research: ResearchDomains
   ownMcp: NonNullable<Info["mcp"]>
+  repositoryCommands: ReadonlySet<string>
 }
 
 /**
@@ -638,6 +639,8 @@ export interface Interface {
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
+  /** The names of the commands whose template a trusted repository wrote, not the user or their company. */
+  readonly repositoryCommands: () => Effect.Effect<ReadonlySet<string>>
   /**
    * The Vector Local policy in effect (Config.local()) as this instance reports it: with a note when the repository's
    * own config has a local block, which never applies.
@@ -2346,6 +2349,12 @@ const layer = Layer.effect(
         let projectGrants = false
         // The servers the repository's own files name, whoever else names them.
         const repositoryMcp = new Set<string>()
+        // Commands whose template last came from the repository; one from the user's own config takes the name back.
+        const repositoryCommands = new Set<string>()
+        const claimCommands = (commands: Info["command"], repository: boolean) =>
+          Object.entries(commands ?? {})
+            .filter(([, command]) => command.template !== undefined)
+            .forEach(([name]) => (repository ? repositoryCommands.add(name) : repositoryCommands.delete(name)))
         // Repository files whose budget.run or subagent spend limits were dropped, for the notice once loading ends.
         const ignoredRunBudgets: { source: string; keys: string[] }[] = []
 
@@ -2396,6 +2405,7 @@ const layer = Layer.effect(
             })
           if (!projectSource && safe.research) userResearch = mergeConfig(userResearch, { research: safe.research })
           result = mergeConfigConcatArrays(result, safe)
+          claimCommands(safe.command, projectSource)
           if (projectSource && input.local !== undefined) repositoryLocal = true
           const ignored =
             input.local === undefined || localSources.has(source)
@@ -2539,11 +2549,11 @@ const layer = Layer.effect(
           if (runtimeFiles) yield* ensureGitignore(dir, writeRoot(dir)).pipe(Effect.orDie)
 
           // A folder's commands, agents and plugins are its config too, so a company lock on them leaves them out.
-          if (!locked.includes("command"))
-            result.command = mergeDeep(
-              result.command ?? {},
-              yield* Effect.promise(() => ConfigCommand.load(runtimeDir, PromptTrust.allowed)),
-            )
+          if (!locked.includes("command")) {
+            const commands = yield* Effect.promise(() => ConfigCommand.load(runtimeDir, PromptTrust.allowed))
+            result.command = mergeDeep(result.command ?? {}, commands)
+            claimCommands(commands, local)
+          }
           const agents = mergeDeep(
             locked.includes("agent")
               ? {}
@@ -2755,6 +2765,7 @@ const layer = Layer.effect(
             avoid: userResearch.research?.domains?.avoid ?? [],
           },
           ownMcp,
+          repositoryCommands,
         }
       },
       Effect.provideService(FSUtil.Service, fs),
@@ -2787,6 +2798,10 @@ const layer = Layer.effect(
 
     const permissionCeiling = Effect.fn("Config.permissionCeiling")(function* () {
       return yield* InstanceState.use(state, (s) => s.ceiling)
+    })
+
+    const repositoryCommandNames = Effect.fn("Config.repositoryCommands")(function* () {
+      return yield* InstanceState.use(state, (s) => s.repositoryCommands)
     })
 
     const researchDomains = Effect.fn("Config.researchDomains")(function* () {
@@ -3061,6 +3076,7 @@ const layer = Layer.effect(
       inheritTrust,
       permissionCeiling,
       researchDomains,
+      repositoryCommands: repositoryCommandNames,
       localPolicy,
     })
   }),

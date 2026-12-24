@@ -3,7 +3,10 @@ import { Effect, Exit, Scope } from "effect"
 import { AgentV2 } from "@vectordevai/core/agent"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { Location } from "@vectordevai/core/location"
+import { PermissionV2 } from "@vectordevai/core/permission"
 import { AgentPlugin } from "@vectordevai/core/plugin/agent"
+import { heldReason } from "@vectordevai/core/review/holdback"
+import { CREDENTIAL_FILES, ENV_FILES, SECRET_FILES } from "@vectordevai/core/review/permission"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { location } from "./fixture/location"
 import { testEffect } from "./lib/effect"
@@ -127,6 +130,44 @@ describe("AgentV2", () => {
       for (const item of agents) {
         expect(item.permissions.some((rule) => rule.action === "bash" && rule.effect !== "deny")).toBe(false)
       }
+    }),
+  )
+
+  it.effect("every built-in agent that reads files asks before one that holds credentials", () =>
+    Effect.gen(function* () {
+      const agent = yield* AgentV2.Service
+      yield* AgentPlugin.Plugin.effect(host({ agent: agentHost(agent) })).pipe(
+        Effect.provideService(
+          Location.Service,
+          Location.Service.of(location({ directory: AbsolutePath.make("/project") })),
+        ),
+      )
+      const held = [...ENV_FILES, ...SECRET_FILES, ...CREDENTIAL_FILES]
+        .map((pattern) => pattern.replaceAll("*", "a"))
+        .flatMap((file) => [file, file.toUpperCase()])
+        .concat(".env", "config/server.pem", "deploy/tls.key", "/home/you/.ssh/config", "/home/you/.aws/credentials")
+      expect(held.filter((file) => !heldReason(file))).toEqual([])
+      const plain = ["src/key.ts", "docs/env.md", ".env.example", "keys/README.md", "src/credentials.ts", ".gitignore"]
+      const effects = (id: string, files: string[]) =>
+        agent
+          .get(AgentV2.ID.make(id))
+          .pipe(
+            Effect.map((info) =>
+              files.map((file) => `${id} ${file} ${PermissionV2.evaluate("read", file, info!.permissions).effect}`),
+            ),
+          )
+      for (const id of ["build", "plan", "general", "explore", "research"]) {
+        expect(yield* effects(id, held)).toEqual(held.map((file) => `${id} ${file} ask`))
+        expect(yield* effects(id, plain)).toEqual(plain.map((file) => `${id} ${file} allow`))
+      }
+
+      // The user's own rule answers for these files as it does for `.env`.
+      yield* agent.transform((editor) =>
+        editor.update(AgentV2.defaultID, (info) => {
+          info.permissions.push({ action: "read", resource: "*", effect: "allow" })
+        }),
+      )
+      expect(yield* effects("build", held)).toEqual(held.map((file) => `build ${file} allow`))
     }),
   )
 })

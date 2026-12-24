@@ -449,7 +449,7 @@ const layer = Layer.effect(
       }
       // Vector Local decides a remote MCP server by its host before connecting: one on this computer or on the list,
       // or a source the user allowed. Its requests, sign-in included, then go through the labelled fetch below.
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow")
         return {
           client: undefined as MCPClient | undefined,
@@ -1416,7 +1416,7 @@ const layer = Layer.effect(
         ZdrLog.refusedMcp(url)
         throw new Error(ZdrCopy.remoteMcp(mcpName))
       }
-      const decided = Egress.decide({ source: "mcp-remote", url })
+      const decided = Egress.ahead({ source: "mcp-remote", url })
       if (decided.decision !== "allow") throw new Error(`MCP server ${mcpName}: off in Vector Local. ${decided.reason}`)
 
       // OAuth config is optional - if not provided, we'll use auto-discovery

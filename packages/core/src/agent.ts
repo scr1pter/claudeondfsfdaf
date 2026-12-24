@@ -6,6 +6,7 @@ import { Array, Context, Effect, Layer, Types } from "effect"
 import { Agent } from "@vectordevai/schema/agent"
 import { Permission } from "@vectordevai/schema/permission"
 import { Global } from "./global"
+import { HELD_FILES } from "./review/permission"
 import { State } from "./state"
 import { Wildcard } from "./util/wildcard"
 
@@ -18,11 +19,12 @@ export const Color = Agent.Color
 export const Info = Agent.Info
 export type Info = Agent.Info
 
-/** The read rules every built-in agent starts from: secret files ask before they are read, the example file does not. */
+/** The read rules every built-in agent starts from: what a review holds back asks first, the example file does not. */
 export const readDefaults: Permission.Ruleset = [
   { action: "read", resource: "*", effect: "allow" },
-  { action: "read", resource: "*.env", effect: "ask" },
-  { action: "read", resource: "*.env.*", effect: "ask" },
+  ...HELD_FILES.flatMap((held) =>
+    held.patterns.map((resource): Permission.Rule => ({ action: "read", resource, effect: "ask" })),
+  ),
   { action: "read", resource: "*.env.example", effect: "allow" },
 ]
 

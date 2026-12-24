@@ -533,10 +533,15 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
             onChange={(name) => name !== props.branch && props.start?.onBranch?.(name)}
           >
             <VxsMenuHeading>{language.t("vxs.composer.branch.heading")}</VxsMenuHeading>
-            <For each={rows.branches()}>
-              {(item) => (
-                <ChipMenuRadioItem value={item.name} disabled={item.disabled} data-row="mono">
-                  {item.name}
+            {/* Keyed by the name: the branches come after the menu opened, and rows drawn anew would drop the focus. */}
+            <For each={rows.branches().map((item) => item.name)}>
+              {(name) => (
+                <ChipMenuRadioItem
+                  value={name}
+                  disabled={rows.branches().some((item) => item.name === name && item.disabled)}
+                  data-row="mono"
+                >
+                  {name}
                 </ChipMenuRadioItem>
               )}
             </For>

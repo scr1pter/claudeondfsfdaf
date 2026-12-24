@@ -35,6 +35,8 @@ type LocalOptions = {
   unread?: boolean
   /** The log also holds a request that zero data retention stopped while Vector Local was off. */
   shared?: boolean
+  /** The engine started again since: it holds no request in memory, and what it kept is on disk. */
+  restarted?: boolean
 }
 type Options = Parameters<typeof settingsScenario>[0] & { local?: LocalOptions; asked?: LocalRequest[] }
 
@@ -350,7 +352,8 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
   await answer("/local/egress", (route) => {
     if (route.request().method() !== "DELETE") {
       asked.push({ route: "log", body: {} })
-      if (!options.unread) return state.events
+      const kept = new URL(route.request().url()).searchParams.get("kept") === "true"
+      if (!options.unread) return options.restarted && !kept ? [] : state.events
       return Response.json({ name: "UnknownError", data: { message: "The log file is damaged." } }, { status: 500 })
     }
     asked.push({ route: "clear", body: {} })

@@ -1,0 +1,120 @@
+import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { createRequire } from "node:module"
+import type { BranchChip } from "./where-chips"
+
+// Bun does not run Vite's Solid JSX transform. Compile the real chip and its menu with the installed preset, then let
+// Bun strip TypeScript. Kobalte's menu itself is the installed browser build.
+const compiler = createRequire(createRequire(import.meta.url).resolve("vite-plugin-solid"))
+const babel = compiler("@babel/core") as {
+  transformSync(source: string, options: object): { code?: string | null } | null
+}
+const browserSolid = "solid-js/dist/solid.js"
+const solid: typeof import("solid-js") = await import(browserSolid)
+mock.module("solid-js", () => solid)
+const browserWeb = "solid-js/web/dist/web.js"
+const web: typeof import("solid-js/web") = await import(browserWeb)
+mock.module("solid-js/web", () => web)
+const browserStore = "solid-js/store/dist/store.js"
+const store: typeof import("solid-js/store") = await import(browserStore)
+mock.module("solid-js/store", () => store)
+
+let Chip: typeof BranchChip
+const cleanups: (() => void)[] = []
+
+beforeAll(async () => {
+  Bun.plugin({
+    name: "signature branch chip Solid DOM fixture",
+    setup(build) {
+      build.onLoad(
+        { filter: /(?:composer\/(?:where-chips|chip-menu)|signature\/icon|recipes\/[a-z-]+)\.tsx$/ },
+        async (args) => ({
+          contents:
+            babel.transformSync(await Bun.file(args.path).text(), {
+              filename: args.path,
+              babelrc: false,
+              configFile: false,
+              parserOpts: { plugins: ["typescript", "jsx"] },
+              presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
+            })?.code ?? "",
+          loader: "ts",
+        }),
+      )
+      build.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
+    },
+  })
+  // The chip itself reads the words alone; the rest belongs to the other chips of its file.
+  mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  mock.module("@/context/global", () => ({ useGlobal: () => ({}) }))
+  mock.module("@/context/platform", () => ({ usePlatform: () => ({}) }))
+  mock.module("@/context/sdk", () => ({ useSDK: () => () => ({}) }))
+  mock.module("@/context/server", () => ({
+    isLoopbackServerUrl: () => true,
+    serverName: () => "",
+    ServerConnection: {},
+    useServer: () => ({}),
+  }))
+  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({}) }))
+  mock.module("@/context/server-sync", () => ({ useServerSync: () => () => ({}) }))
+  mock.module("@/context/sync", () => ({ useSync: () => () => ({}) }))
+  // On its own, without the row that hides it where there is no room.
+  mock.module("./chip-row", () => ({ useChipRow: () => undefined }))
+  Chip = (await import("./where-chips")).BranchChip
+})
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  document.body.replaceChildren()
+})
+afterAll(() => {
+  Bun.plugin.clearAll()
+  mock.restore()
+})
+
+const settled = (time = 100) => new Promise((resolve) => setTimeout(resolve, time))
+const key = (name: string) =>
+  document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }))
+
+test("the branch menu keeps the focus on its row when the branches it asked for arrive", async () => {
+  const host = document.createElement("div")
+  document.body.append(host)
+  const [branches, setBranches] = solid.createSignal<{ name: string; disabled?: boolean }[]>([])
+  const asked: string[] = []
+  const chosen: string[] = []
+  cleanups.push(
+    web.render(
+      () =>
+        solid.createComponent(Chip, {
+          branch: "main",
+          start: {
+            value: "main",
+            onChange: () => undefined,
+            get branches() {
+              return branches()
+            },
+            onBranch: (name) => void chosen.push(name),
+            onOpen: () => void asked.push("branches"),
+          },
+        }),
+      host,
+    ),
+  )
+  const rows = () =>
+    [...document.querySelectorAll('[data-slot="branches"] [role="menuitemradio"]')].map((row) => row.textContent)
+  host.querySelector("button")!.focus()
+  key("Enter")
+  await settled()
+  expect(asked).toEqual(["branches"])
+  expect(rows()).toEqual(["main"])
+  expect(document.activeElement?.textContent).toBe("main")
+
+  setBranches([{ name: "main" }, { name: "feature" }])
+  await settled()
+  expect(rows()).toEqual(["main", "feature"])
+  expect(document.activeElement?.textContent).toBe("main")
+  key("ArrowDown")
+  await settled()
+  expect(document.activeElement?.textContent).toBe("feature")
+  key("Enter")
+  await settled(300)
+  expect(chosen).toEqual(["feature"])
+})
