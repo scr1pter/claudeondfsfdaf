@@ -1,7 +1,7 @@
 import { Billing } from "@vectordevai/schema/billing"
 import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { constants } from "node:fs"
+import { constants, existsSync } from "node:fs"
 import {
   access,
   appendFile,
@@ -135,6 +135,9 @@ export type ParallelWorkspaceRecord = {
   targetBranch?: string
   // The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it.
   skipsCommitCheck?: boolean
+  // A merge left the agent's own folder on the disk, as it holds files too large to copy: only Remove deletes it.
+  // Looked up when the list is read, never stored.
+  folderKept?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -421,6 +424,13 @@ function backgroundStatus(status: ParallelWorkspaceStatus): BackgroundTaskStatus
 function workspaceBilling(record: ParallelWorkspaceRecord): ParallelWorkspaceRecord {
   if (record.billing || record.runtime !== "vector" || !Billing.isCodium(record.provider)) return record
   return { ...record, billing: "codium" }
+}
+
+// A run's own members are left out: their folders go with the run.
+function withKeptFolder(record: ParallelWorkspaceRecord): ParallelWorkspaceRecord {
+  if (record.mergeState !== "merged" || record.cleanupPending || record.swarmRunId || inRepositoryItself(record))
+    return record
+  return existsSync(record.isolatedPath) ? { ...record, folderKept: true } : record
 }
 
 function syncBackgroundTask(record: ParallelWorkspaceRecord, log?: string) {
@@ -1742,7 +1752,7 @@ export async function refreshParallelWorkspace(id: string) {
   if (!record) throw new Error("Parallel workspace was not found.")
   // Merged/discarded workspaces had their isolated checkout cleaned up; a
   // refresh would re-diff a missing directory and wipe the recorded history.
-  if (record.mergeState !== "none") return record
+  if (record.mergeState !== "none") return withKeptFolder(record)
   if (!(await stat(record.isolatedPath).catch(() => undefined))) return record
   const { changedFiles, diff } =
     record.isolation === "git-worktree" ? await gitDiff(record) : await fallbackDiff(record)
@@ -1825,7 +1835,7 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
           .catch(() => undefined)
           .then(() => releaseSharedTeamMarker(record)),
     )
-  if (!scope) return next.map(workspaceBilling)
+  if (!scope) return next.map(workspaceBilling).map(withKeptFolder)
   return next
     .filter((record) => {
       if (scope.sourcePath && !inProject(record, scope.sourcePath)) return false
@@ -1833,6 +1843,7 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
       return true
     })
     .map(workspaceBilling)
+    .map(withKeptFolder)
 }
 
 // Cloud actions an agent takes from its isolated workspace belong to the
@@ -3314,6 +3325,13 @@ async function fileContentsEqual(a: string, b: string) {
   return hashA === hashB
 }
 
+/** Others that still work in this folder, or whose merge kept it: their record is what says where their files are. */
+function holdsFolder(record: ParallelWorkspaceRecord) {
+  return readRecords().filter(
+    (item) => item.id !== record.id && item.isolatedPath === record.isolatedPath && item.mergeState !== "discarded",
+  )
+}
+
 // After a completed merge or discard nothing runs in the isolated checkout
 // again, so remove the worktree, its branch, and the per-run directory. The
 // record keeps the diff text and logs as durable history.
@@ -4613,9 +4631,9 @@ async function discardWork(id: string) {
   // A merge Vector closed during left part of this work in the repository.
   if (record.mergeStartedAt)
     await serializeMerge(record.sourcePath, () => undoUnfinishedMerge(id, record.swarmRole !== "worker"))
-  await cleanupIsolation(record)
   // One member of a group cannot take only its own edits out of the folder they share, so it says that they stay.
-  const others = sharing(record)
+  const others = holdsFolder(record)
+  if (!others.length) await cleanupIsolation(record)
   const discarded = updateRecord(id, (current) => ({
     ...current,
     status: "discarded",
@@ -4631,13 +4649,17 @@ async function discardWork(id: string) {
   return discarded
 }
 
-// What Remove last said about a workspace. Removing it again is the answer, as long as nothing else is to be said.
-// What was asked, with what each file was then.
-const askedRemovals = new Map<string, string>()
+// What Remove last asked about a workspace, with what each file was then. Only a press made with that question on screen
+// answers it, and only for a minute.
+const askedRemovals = new Map<string, { text: string; seen: string; at: number }>()
+const REMOVAL_QUESTION_MS = 60_000
 
 async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
-  if (record.mergeState === "discarded" || inRepositoryItself(record) || sharing(record).length) return undefined
-  const merged = record.mergeState === "merged"
+  if (inRepositoryItself(record) || sharing(record).length) return undefined
+  // Its own folder went when it was discarded. One that is still there was its group's, and may keep the group's files.
+  const discarded = record.mergeState === "discarded"
+  if (discarded && !(await lstat(record.isolatedPath).catch(() => undefined))) return undefined
+  const merged = record.mergeState === "merged" || discarded
   const taken =
     "Vector could not read what this agent changed, so nothing was deleted. Remove it again to only take it off the list."
   const unread = { keep: true, seen: "", text: `${taken} Its files stay in ${record.isolatedPath}.` }
@@ -4654,6 +4676,8 @@ async function askBeforeRemoving(record: ParallelWorkspaceRecord) {
   if (!merged && (work.changedFilesCount > 0 || committed))
     throw new Error("This workspace still has unreviewed changes. Merge or discard it first.")
   if (there && committed === undefined) return unread
+  // The folder stays for the others, so there is nothing to ask.
+  if (holdsFolder(record).length) return undefined
   if (!there) return committed === undefined ? { keep: true, seen: "", text: taken } : undefined
   const rest = await leftBehind(work).catch(() => undefined)
   if (!rest) return unread
@@ -4673,20 +4697,26 @@ export function removeParallelWorkspaceRecord(...args: Parameters<typeof removeR
   return settle(args[0], "removed", () => removeRecord(...args))
 }
 
-async function removeRecord(id: string) {
+async function removeRecord(id: string, shown?: { question: string }) {
   const record = readRecords().find((item) => item.id === id)
   if (!record) return readRecords()
   if (activeRuns.has(id) || queuedRuns.has(id)) {
     throw new Error("Stop this workspace before removing it from the list.")
   }
   const question = await askBeforeRemoving(record)
-  const asked = question && `${question.text}\n${question.seen}`
-  if (question && asked && askedRemovals.get(id) !== asked) {
-    askedRemovals.set(id, asked)
+  const asked = askedRemovals.get(id)
+  askedRemovals.delete(id)
+  const answered =
+    question &&
+    shown?.question === question.text &&
+    asked?.text === question.text &&
+    asked.seen === question.seen &&
+    Date.now() - asked.at < REMOVAL_QUESTION_MS
+  if (question && !answered) {
+    askedRemovals.set(id, { text: question.text, seen: question.seen, at: Date.now() })
     throw new Error(question.text)
   }
-  askedRemovals.delete(id)
-  if (!question?.keep) await cleanupIsolation(record)
+  if (!question?.keep && !holdsFolder(record).length) await cleanupIsolation(record)
   const next = readRecords().filter((item) => item.id !== id)
   writeRecords(next)
   if (record.backgroundTaskId) {

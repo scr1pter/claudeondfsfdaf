@@ -58,7 +58,7 @@ export function StatusChip() {
         title={language.t(failed() ? "vxs.dialogs.status.mcpFailed" : "status.popover.ariaLabel")}
       >
         <Show
-          when={offline() || state.activity().status === "ready"}
+          when={offline() || state.activity().status === "ready" || state.activity().status === "waiting"}
           fallback={
             <span data-vxs-part="header-status-orbit" aria-hidden="true">
               <LiveOrbit size={10} spin />

@@ -395,6 +395,7 @@ test("under a question, a model that zero data retention refuses gets no message
         unreadable: [],
         legacy: [],
         review: { privacy: "standard", attested: [] },
+        log: { directory: "/home/someone/.local/share/vector/local", retain_days: 30 },
         models: [
           {
             providerID: "vector-plan",
@@ -1245,6 +1246,39 @@ test("the rolled back messages come back one at a time", async ({ page }) => {
     .toEqual([{ path: `/session/${WARN_ID}/revert`, body: { messageID: "msg_1021_user" } }])
   await expect(dock.getByRole("button", { name: "1 rolled back message" })).toBeVisible()
 })
+
+for (const fails of [true, false])
+  test(`a terminal command in the box ${fails ? "is still one after a message could not be restored" : "gives way to a restored message, which is no command"}`, async ({
+    page,
+  }) => {
+    await open(page, { header: true, revert: true })
+    const headers = { "access-control-allow-origin": "*" }
+    const ran: string[] = []
+    await page.route(/\/session\/[^/]+\/(?:shell|prompt_async)(?:\?|$)/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      ran.push(new URL(route.request().url()).pathname.split("/").at(-1)!)
+      return route.fulfill({ status: 204, headers })
+    })
+    if (fails)
+      await page.route(/\/session\/[^/]+\/unrevert(?:\?|$)/, (route) =>
+        route.fulfill({ status: 500, headers, json: { name: "UnknownError", data: { message: "No room" } } }),
+      )
+    const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+    await box.click()
+    await page.keyboard.type("!npm publish")
+    await expect(box).toHaveText("npm publish")
+    const dock = page.getByRole("region", { name: "Rolled back messages" })
+    const rows = dock.getByRole("button", { name: /^Restore message/ })
+    if (!(await rows.count())) await dock.getByRole("button").first().click()
+    // The last one brings nothing into the box; the one before it brings the message after it.
+    await (fails ? rows.last() : rows.first()).click()
+    if (fails) await expect(page.getByText("No room").first()).toBeVisible()
+    await expect(box).toHaveText(fails ? "npm publish" : /\S/)
+    if (!fails) await expect(box).not.toContainText("npm publish")
+    await box.click()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => ran).toEqual([fails ? "shell" : "prompt_async"])
+  })
 
 test("the stopped subagents: resume them all, or put the notice away", async ({ page }) => {
   const app = await open(page, { header: true, interrupted: true })

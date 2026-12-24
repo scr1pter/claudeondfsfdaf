@@ -262,6 +262,8 @@ export default function scenario(options: AgentDashboardOptions = {}): Scenario 
             records,
             calls: [] as { method: string; id: string }[],
             refuse: "",
+            // What it asks about files that would go: only a press that brings this back removes.
+            ask: "",
             // Files an agent left changed that the desktop has not counted: it does so only when a workspace is read.
             work: {} as Record<string, string[]>,
             unreadable: "",
@@ -282,9 +284,10 @@ export default function scenario(options: AgentDashboardOptions = {}): Scenario 
                     ),
                   ),
                 // As the desktop: a refusal throws, and what is removed is gone from the next list.
-                remove: async (id: string) => {
+                remove: async (id: string, shown?: { question: string }) => {
                   fake.calls.push({ method: "remove", id })
                   if (fake.refuse) throw new Error(fake.refuse)
+                  if (fake.ask && shown?.question !== fake.ask) throw new Error(fake.ask)
                   fake.records = fake.records.filter((item) => item.id !== id)
                   return fake.records
                 },

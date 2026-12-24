@@ -11,6 +11,7 @@ import { rehypeHeadingIds } from "@astrojs/markdown-remark"
 import rehypeAutolinkHeadings from "rehype-autolink-headings"
 import { spawnSync } from "child_process"
 import { fileURLToPath } from "node:url"
+import { boards } from "./scripts/boards/plugin.ts"
 import { phoneApp } from "./scripts/phone-app.mjs"
 
 // https://astro.build/config
@@ -38,10 +39,14 @@ export default defineConfig({
         process.env.VECTOR_OG_ENABLED === "true" ? "true" : "false",
       ),
     },
-    // Astro 5 carries Vite 6 while the workspace-wide Tailwind peer resolves
-    // against Vite 7. The plugin API is compatible, but the duplicated Vite
-    // type identities are not.
-    plugins: [/** @type {never} */ (tailwindcss())],
+    plugins: [
+      // Astro 5 carries Vite 6 while the workspace-wide Tailwind peer resolves
+      // against Vite 7. The plugin API is compatible, but the duplicated Vite
+      // type identities are not.
+      /** @type {never} */ (tailwindcss()),
+      // The design boards that BoardDemo.astro plays, compiled when the site is built.
+      /** @type {never} */ (boards()),
+    ],
   },
   integrations: [
     configSchema(),

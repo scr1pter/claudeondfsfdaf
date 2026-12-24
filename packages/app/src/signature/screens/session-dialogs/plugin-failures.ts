@@ -1,5 +1,5 @@
-// Plugins that did not start. The engine reports each as an error without a session (packages/engine/src/plugin). The
-// app's notifications say it in a toast and keep it (context/notification.tsx); the status popover lists it.
+// Plugins that did not start. The engine reports each as an error without a session (packages/engine/src/plugin), which
+// the notifications say in a toast and the status popover lists.
 import type { Notification } from "@/context/notification"
 
 export type PluginFailure = { plugin: string; message: string; time: number }
@@ -14,6 +14,9 @@ export const isPlugin = (failure: PluginFailure, name: string) => {
 }
 
 const FAILURE = /^(?:Failed to (?:install|load) plugin|Plugin) (.+?)(?: skipped)?: /
+
+/** Whether an error's text says that a plugin did not start. */
+export const isPluginFailure = (message: string) => FAILURE.test(message)
 
 /** The failures in this folder since `since`, the last one of each plugin, oldest first. */
 export function pluginFailures(list: readonly Notification[], directory: string, since: number): PluginFailure[] {

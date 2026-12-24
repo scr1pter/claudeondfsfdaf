@@ -222,7 +222,8 @@ const layer = Layer.effect(
         action: input.action,
         resources: input.resources,
         save: input.save,
-        metadata: input.metadata,
+        // The list of waiting requests is JSON, and one field a tool left undefined fails the whole answer.
+        metadata: input.metadata && JSON.parse(JSON.stringify(input.metadata)),
         source: input.source,
       }
     }

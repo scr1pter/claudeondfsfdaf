@@ -10,6 +10,8 @@ import { Session } from "@/session/session"
 import { BackgroundJob } from "@/background/job"
 
 import { SessionRevert } from "../../src/session/revert"
+import { SessionSummary } from "../../src/session/summary"
+import { EventV2Bridge } from "../../src/event-v2-bridge"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Snapshot } from "../../src/snapshot"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
@@ -23,6 +25,8 @@ const it = testEffect(
     LayerNode.group([
       Session.node,
       SessionRevert.node,
+      SessionSummary.node,
+      EventV2Bridge.node,
       Snapshot.node,
       SessionProjector.node,
       CrossSpawnSpawner.node,
@@ -723,6 +727,103 @@ describe("revert + compact workflow", () => {
           })
           expect((yield* session.get(sid)).revert).toBeUndefined()
           expect(yield* read(path.join(dir, "a.txt"))).toBe("a3")
+        }),
+      { git: true },
+    ),
+  )
+
+  it.live(
+    "the session's changes are what is left: after an edit, after an undo and after restoring",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          const summary = yield* SessionSummary.Service
+          const snapshot = yield* Snapshot.Service
+          const events = yield* EventV2Bridge.Service
+          const sid = (yield* session.create({})).id
+          const told: string[][] = []
+          const unsubscribe = yield* events.listen((event) =>
+            Effect.sync(() => {
+              if (event.type !== Session.Event.Diff.type) return
+              const data = event.data as { diff: { file: string; additions: number; deletions: number }[] }
+              told.push(data.diff.map((item) => `${item.file} +${item.additions} -${item.deletions}`))
+            }),
+          )
+          const files = { a: path.join(dir, "a.txt"), b: path.join(dir, "b.txt") }
+          yield* write(files.a, "one\n")
+          yield* write(files.b, "one\n")
+
+          const step = Effect.fn("test.step")(function* (messageID: MessageID, edits: [string, string][]) {
+            const base = { messageID, sessionID: sid }
+            const before = yield* snapshot.track()
+            yield* session.updatePart({ ...base, id: PartID.ascending(), type: "step-start", snapshot: before })
+            const part = yield* tool(sid, messageID)
+            for (const edit of edits) yield* write(edit[0], edit[1])
+            const after = yield* snapshot.track()
+            yield* session.updatePart({
+              ...base,
+              id: PartID.ascending(),
+              type: "step-finish",
+              reason: "stop",
+              snapshot: after,
+              cost: 0,
+              tokens,
+            })
+            const changed = yield* snapshot.patch(before!)
+            yield* session.updatePart({
+              ...base,
+              id: PartID.ascending(),
+              type: "patch",
+              hash: changed.hash,
+              files: changed.files,
+            })
+            return part
+          })
+
+          const u1 = yield* user(sid)
+          const a1 = yield* assistant(sid, u1.id, dir)
+          yield* step(a1.id, [[files.a, "two\n"]])
+          yield* summary.summarize({ sessionID: sid, messageID: u1.id })
+          const u2 = yield* user(sid)
+          yield* text(sid, u2.id, "Change both")
+          // The next request begins: what the session changed before stays.
+          yield* summary.summarize({ sessionID: sid, messageID: u2.id })
+          const a2 = yield* assistant(sid, u2.id, dir)
+          yield* step(a2.id, [
+            [files.a, "two\nthree\n"],
+            [files.b, "two\n"],
+          ])
+          const second = yield* step(a2.id, [[files.b, "two\nthree\n"]])
+          yield* summary.summarize({ sessionID: sid, messageID: u2.id })
+
+          const one = ["a.txt +1 -1"]
+          const both = ["a.txt +2 -1", "b.txt +2 -1"]
+          expect(told).toEqual([one, one, both])
+          expect((yield* session.get(sid)).summary).toEqual({ files: 2, additions: 4, deletions: 2 })
+          expect((yield* summary.diff({ sessionID: sid })).map((item) => item.file)).toEqual(["a.txt", "b.txt"])
+
+          yield* revert.revert({ sessionID: sid, messageID: u2.id })
+          expect(told.at(-1)).toEqual(one)
+          expect((yield* session.get(sid)).summary).toEqual({ files: 1, additions: 1, deletions: 1 })
+          expect((yield* summary.diff({ sessionID: sid })).map((item) => item.file)).toEqual(["a.txt"])
+          // A count that ends after the undo does not bring the undone files back.
+          yield* summary.summarize({ sessionID: sid, messageID: u2.id })
+          expect(told.at(-1)).toEqual(one)
+
+          yield* revert.unrevert({ sessionID: sid })
+          expect(told.at(-1)).toEqual(both)
+          expect((yield* session.get(sid)).summary).toEqual({ files: 2, additions: 4, deletions: 2 })
+
+          // Cut in the middle of the second request, and then kept that way.
+          const cut = ["a.txt +2 -1", "b.txt +1 -1"]
+          yield* revert.revert({ sessionID: sid, messageID: a2.id, partID: second.id })
+          expect(told.at(-1)).toEqual(cut)
+          yield* revert.cleanup(yield* session.get(sid))
+          expect(told.at(-1)).toEqual(cut)
+          expect((yield* session.get(sid)).summary).toEqual({ files: 2, additions: 3, deletions: 2 })
+          yield* unsubscribe
         }),
       { git: true },
     ),

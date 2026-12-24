@@ -882,6 +882,14 @@ test("status: the chip says when the server does not answer, and when it does ag
   expect(await color()).toBe(ready)
 })
 
+test("status: the chip says that the session waits for the person", async ({ page }) => {
+  await open(page, { permission: true })
+  const chip = page.locator('[data-vxs-part="header-status"]')
+  await expect(chip).toHaveText("Waiting for you")
+  await expect(chip.locator('[data-vxs-part="header-status-orbit"]')).toHaveCount(0)
+  await expect(chip.locator('[data-vxs-part="header-status-dot"]')).toBeVisible()
+})
+
 for (const issue of [
   { status: "failed", error: "Connection refused" },
   { status: "needs_client_registration", error: "Register a client first" },
