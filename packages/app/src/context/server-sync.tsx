@@ -47,7 +47,7 @@ import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
 import type { ProjectMeta } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
-import { formatServerError, isNotFoundAnswer } from "@/utils/server-errors"
+import { formatServerError, isPassingError } from "@/utils/server-errors"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
 import { directoryKey } from "./global-sync/utils"
@@ -348,7 +348,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   /** The session store's read of one session, tried twice more when the server is busy or away. */
   const resolveAgain: typeof session.resolve = (id, options) =>
-    retry(() => session.resolve(id, options), { retryIf: (error) => !isNotFoundAnswer(error) })
+    retry(() => session.resolve(id, options), { retryIf: isPassingError })
 
   // Sessions that this window only knows by their id, as the one above a helper.
   const lookedUp = new Set<string>()

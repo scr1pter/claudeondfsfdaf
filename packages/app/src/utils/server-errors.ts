@@ -73,12 +73,12 @@ export function sessionNotFoundError(sessionID: string) {
   return new Error(sessionNotFoundMessage(sessionID))
 }
 
-/** The server answered that it does not have it, so asking again is of no use. */
-export function isNotFoundAnswer(error: unknown) {
-  if (!(error instanceof Error)) return false
-  const cause = error.cause
-  if (typeof cause === "object" && cause !== null && "status" in cause) return cause.status === 404
-  return error.message.startsWith(sessionNotFoundMessage(""))
+/** The server was busy or away. Any other answer stays the same when it is asked again. */
+export function isPassingError(error: unknown) {
+  if (error instanceof Error && error.message.startsWith(sessionNotFoundMessage(""))) return false
+  const cause = error instanceof Error ? error.cause : undefined
+  if (typeof cause !== "object" || cause === null || !("status" in cause)) return true
+  return typeof cause.status !== "number" || cause.status >= 500 || cause.status === 408 || cause.status === 429
 }
 
 export function isLocalSessionNotFoundError(error: unknown, sessionID: string) {

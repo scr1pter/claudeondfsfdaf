@@ -1,7 +1,7 @@
 // What another window archives or unarchives while the connection is down is told by no event, and the app's list is not
 // read again. So once the connection is back every repository's root sessions are read, whether the sidebar is open,
 // a rail or hidden.
-import { createEffect, on, onCleanup } from "solid-js"
+import { createEffect, onCleanup, untrack } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
@@ -10,6 +10,9 @@ import { foldersOf, readRootSessions } from "./read-sessions"
 /** How long after a list could not be read it is asked for once more. */
 export const RETRY_MS = 5_000
 
+/** The reconnect after which each server's sessions were last read. One it had while another was selected counts too. */
+const caughtUp = new WeakMap<ReturnType<ReturnType<typeof useServerSync>>, number>()
+
 export function useCatchUp() {
   const layout = useLayout()
   const serverSDK = useServerSDK()
@@ -17,8 +20,15 @@ export function useCatchUp() {
   createEffect(() => {
     const client = serverSDK().client
     const sync = serverSync()
-    const read = (directories: string[]) =>
-      Promise.all(
+    const count = sync.reconnects()
+    if (count === (caughtUp.get(sync) ?? 0)) return
+    const state = { over: false, timer: undefined as ReturnType<typeof setTimeout> | undefined }
+    onCleanup(() => {
+      state.over = true
+      clearTimeout(state.timer)
+    })
+    const read = async (directories: string[], again: boolean) => {
+      const failed = await Promise.all(
         directories.map((directory) =>
           sync.project
             .readRoots(directory, () => readRootSessions(client, directory, true))
@@ -26,23 +36,11 @@ export function useCatchUp() {
             .catch(() => [directory]),
         ),
       )
-    createEffect(
-      on(
-        sync.reconnects,
-        () => {
-          let timer: ReturnType<typeof setTimeout> | undefined
-          let over = false
-          onCleanup(() => {
-            over = true
-            clearTimeout(timer)
-          })
-          void read(layout.projects.list().flatMap(foldersOf)).then((failed) => {
-            const left = failed.flat()
-            if (left.length && !over) timer = setTimeout(() => void read(left), RETRY_MS)
-          })
-        },
-        { defer: true },
-      ),
-    )
+      const left = failed.flat()
+      if (state.over) return
+      if (!left.length) return void caughtUp.set(sync, count)
+      if (again) state.timer = setTimeout(() => void read(left, false), RETRY_MS)
+    }
+    untrack(() => void read(layout.projects.list().flatMap(foldersOf), true))
   })
 }

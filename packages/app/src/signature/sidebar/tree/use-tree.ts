@@ -334,7 +334,11 @@ export function useTree(options: { archived?: boolean } = {}) {
       if (!showsArchived()) patch(dropArchived(read))
       setComplete([])
     })
-    unfolded().forEach((directory) => void readOlder(directory))
+    // Another host's repositories are in there too; server-hosts.ts reads those from their own server.
+    const own = folders()
+    unfolded()
+      .filter((directory) => own.includes(directory))
+      .forEach((directory) => void readOlder(directory))
     // With the switch off catch-up.ts reads them all the same; the two share one read.
     if (showsArchived()) void readArchived(folders(), "app")
   }

@@ -629,7 +629,8 @@ test("a helper's question that came before its repository was open is there once
     return [key, JSON.stringify({ ...state, projects: { local }, lastProject: { local: site } })]
   })
   server.setup.storage = Object.fromEntries(kept)
-  await open(page, server, {}, true, `/${base64Encode(site)}/session`)
+  // On a session of the other repository: from its New session page the question is found either way.
+  await open(page, server, {}, true, `/${base64Encode(site)}/session/ses_site_0`)
   await expect(page.locator(`[data-vxs-key="${site}"]`)).toHaveCount(1)
   await expect(page.locator(`[data-vxs-key="${projects[0]!.directory}"]`)).toHaveCount(0)
   server.tell("question.asked", ASKS)
@@ -899,6 +900,57 @@ test("an extra worktree folder that never answers is not complained about", asyn
   await expect.poll(() => server.reads.filter((folder) => folder === gone).length, { timeout: 8_000 }).toBe(2)
   await page.waitForTimeout(500)
   await expect(page.getByText(UNREAD)).toHaveCount(0)
+})
+
+test("a new connection never asks this server for a repository of another one", async ({ page }) => {
+  const other = "http://127.0.0.1:4997"
+  const folder = "/srv/packaging"
+  const server = archiveServer()
+  const saved = JSON.parse(server.setup.storage["vector.global.dat:server"]!) as { projects: Record<string, unknown> }
+  server.setup.storage["vector.global.dat:server"] = JSON.stringify({
+    ...saved,
+    list: [other],
+    projects: { ...saved.projects, [other]: [{ worktree: folder, expanded: true }] },
+  })
+  const old = Array.from({ length: 60 }, (_, index) => ({
+    id: `ses_build_${index}`,
+    slug: `ses_build_${index}`,
+    projectID: "prj_box",
+    directory: folder,
+    title: `Old build ${index}`,
+    version: "dev",
+    time: { created: minutes(index * 1_000), updated: minutes(index * 1_000) },
+  }))
+  const asked: string[] = []
+  page.on("request", (request) => {
+    if (!request.url().startsWith(other)) asked.push(decodeURIComponent(request.url()))
+  })
+  // After the scenario's own routes, which would answer for the other server too.
+  const install = server.install
+  server.install = async (window, baseURL) => {
+    await install(window, baseURL)
+    await window.route(`${other}/**`, (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname === "/global/event") return route.abort()
+      const json = url.pathname === "/global/health" ? { healthy: true, version: "2.0.0" } : {}
+      const list = url.pathname === "/session" ? old.slice(0, Number(url.searchParams.get("limit") ?? 100)) : []
+      return route.fulfill({
+        json: ["/session", "/project", "/permission", "/question"].includes(url.pathname) ? list : json,
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      })
+    })
+  }
+  await open(page, server, {})
+  const box = page.locator('[data-vxs-part="tree-host"]').filter({ hasText: "127.0.0.1:4997" })
+  await box.getByRole("button", { name: /^Show \d+ more$/ }).click()
+  await expect(box.getByText("Old build 59", { exact: true })).toBeVisible()
+  await page.clock.setFixedTime(new Date(minutes(0).valueOf() + 60_000))
+  asked.length = 0
+  server.reconnected()
+  await expect.poll(() => server.reads.length).toBeGreaterThanOrEqual(projects.length)
+  await page.waitForTimeout(500)
+  expect(asked.filter((url) => url.includes(folder) || url.includes("127.0.0.1:4997"))).toEqual([])
+  await expect(box.getByText("Old build 59", { exact: true })).toBeVisible()
 })
 
 test("a new connection reads an unfolded repository again; a failed read offers Show N more once more", async ({
