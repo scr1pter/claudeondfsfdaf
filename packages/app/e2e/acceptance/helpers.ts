@@ -412,9 +412,9 @@ export function answers(page: Page) {
  * Waits for `text` in the model's answer (a string matches part of it, ignoring case) and for the session to be idle
  * again. Text the prompt or the session's title also holds does not count.
  */
-export async function waitForReply(page: Page, text: string | RegExp) {
+export async function waitForReply(page: Page, text: string | RegExp, status?: "waiting") {
   await expect(answers(page).getByText(text).filter({ visible: true }).first()).toBeVisible()
-  await waitForIdle(page)
+  await waitForIdle(page, status)
 }
 
 /** The closed row of a tool call that failed: the old design says "Failed", the new one what went wrong. */
@@ -422,11 +422,14 @@ export async function failedTool(within: Locator, tool: string, error: string) {
   return within.getByRole("button", { name: `${tool} ${(await signature(within.page())) ? error : "Failed"}` })
 }
 
-/** Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. */
-export async function waitForIdle(page: Page) {
+/**
+ * Waits for the open session's header to read Ready: no turn running, nothing waiting on an answer. In the new design
+ * it reads "Waiting for you" while a plan waits for the person, and only once no turn runs: `waiting`.
+ */
+export async function waitForIdle(page: Page, status: "ready" | "waiting" = "ready") {
   await expect(page.locator('[data-vector-session-status], [data-vxs-part="header-status"]').first()).toHaveAttribute(
     "data-status",
-    "ready",
+    status,
   )
 }
 
