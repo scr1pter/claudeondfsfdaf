@@ -14,9 +14,10 @@ import type {
   ProviderListResponse,
 } from "@vectordevai/sdk/v2/client"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import type { LocalProbe } from "@vectordevai/core/local-mode/probe"
 import { LocalRecommend } from "@vectordevai/core/local-mode/recommend"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import { defaultOutput } from "../../components/dialog-custom-provider-form"
 
 // Vector Local in the app, as data: the composer's pill, the session popover's counters, the network log's rows, the
@@ -327,16 +328,21 @@ export function offInLocal(status: LocalStatus, options: { everywhere?: boolean 
     })
 }
 
-/** What an engine's answer to GET /local says about the cloud computer. Whatever cannot be read is "unread". */
-export function cloudInLocal(answer: { data?: unknown; status?: number }): "open" | "off" | "unread" {
-  // An engine from before the Local API, and a server that is not Vector's, have no Vector Local (use-local.ts).
-  if (answer.status === 404) return "open"
+/**
+ * What an engine's answer to GET /local says about the cloud computer, by the engine's own rule: an allowed service still
+ * stays off with Web access at None. "none" is an answer without a policy, as an engine from before Vector Local gives,
+ * and anything else that is not Vector's engine; whatever cannot be read is "unread".
+ */
+export function cloudInLocal(answer: { data?: unknown; status?: number }): "open" | "off" | "none" | "unread" {
+  if (answer.status === 404) return "none"
   if (answer.status !== 200) return "unread"
-  const status = answer.data as LocalStatus | undefined
-  if (!status?.policy) return "open"
-  if (!Schema.is(LocalMode.Policy)(status.policy)) return "unread"
-  if (!status.policy.enabled) return "open"
-  return offInLocal(status).find((item) => item.source.id === "cloud-computer")?.state === "allowed" ? "open" : "off"
+  const policy = Schema.decodeUnknownOption(Schema.Struct({ policy: Schema.Unknown }))(answer.data)
+  if (Option.isNone(policy)) return "none"
+  if (!Schema.is(LocalMode.Policy)(policy.value.policy)) return "unread"
+  const source = LocalSources.get("cloud-computer")!
+  const url = `https://${source.hosts[0]}`
+  const verdict = LocalPolicy.decide(policy.value.policy, { url, source: source.id, purpose: source.purpose })
+  return verdict.decision === "allow" ? "open" : "off"
 }
 
 /** What Vector Local says it does not reach, from the registry: Chromium's own traffic and the agent's programs. */

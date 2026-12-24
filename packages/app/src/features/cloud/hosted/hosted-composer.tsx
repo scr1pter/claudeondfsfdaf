@@ -134,10 +134,8 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     async (input) => input.client.experimental.hosted.jobs({ sessionID: input.sessionID }, { throwOnError: true })
       .then((answer) => answer.data).catch(() => undefined),
   )
-  const prepareReturn = async () => {
-    const id = sessionID()
+  const prepareReturn = async (id = sessionID(), client = sdk().client) => {
     if (!id) throw new Error("Start a conversation first so the hosted report can return here.")
-    const client = sdk().client
     await client.experimental.hosted.jobs({ sessionID: id }, { throwOnError: true })
     // Capture both conversation and directory-scoped client before the remote queue request. Navigation while it is
     // in flight must never redirect a finished job into another conversation.
@@ -156,6 +154,8 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     platform,
     /** The server this chat runs on. */
     sdk: serverSDK,
+    /** The engine's client for this chat's repository. */
+    client: () => sdk().client,
     shown,
     /** The plan was read, so `shown` is an answer and not only "not yet". */
     settled: () => plan.state === "ready" || plan.state === "errored",
@@ -622,6 +622,12 @@ export function useHostedStart(
   // The service has the job, or may have it: nobody is told later that it was not queued.
   let sent = false
 
+  const refused = (answer: Extract<Result, { ok: false }>) => {
+    sent = answer.status === undefined ? !answer.code : answer.status >= 500
+    setUnsure(sent)
+    setProblem(hostedErrorText(answer))
+  }
+
   const start = async () => {
     if (busy()) return
     const outcome = closed ? undefined : await send()
@@ -634,12 +640,16 @@ export function useHostedStart(
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
     setBusy(true)
+    // Of the chat it was pressed in, whatever is on screen once the engine has answered.
     const chat = computer.sessionID()
+    const client = computer.client()
     try {
       if (await shut()) return "shut"
       // Closed while it was asked: nothing starts.
       if (closed) return
       if (mode() === "now") {
+        setUnsure(false)
+        sent = true
         const answer = await computer.request({
           kind: "start",
           size: size(),
@@ -647,7 +657,7 @@ export function useHostedStart(
           prompt: text.slice(0, LIMITS.prompt),
           ...(title() ? { title: title() } : {}),
         })
-        if (!answer.ok) return setProblem(hostedErrorText(answer))
+        if (!answer.ok) return refused(answer)
         const run = decodeSessionAnswer(answer.body)
         if (!run) return setProblem("Vector could not read the cloud computer's answer.")
         computer.link(run, chat)
@@ -658,7 +668,7 @@ export function useHostedStart(
         const at = deliverBy()
         if (!at) return setProblem("Choose a time within the next day, at least half an hour away.")
         let returnReport: (jobID: string) => Promise<void>
-        try { returnReport = await computer.prepareReturn() }
+        try { returnReport = await computer.prepareReturn(chat, client) }
         catch { return setProblem("Open a conversation on a current Vector engine before queueing this job so its report can return here.") }
         // It may have been shut while the engine answered.
         if (await shut()) return "shut"
@@ -674,11 +684,7 @@ export function useHostedStart(
           jobMinutes: minutes(),
           ...(title() ? { title: title() } : {}),
         })
-        if (!answer.ok) {
-          sent = answer.status === undefined ? !answer.code : answer.status >= 500
-          setUnsure(sent)
-          return setProblem(hostedErrorText(answer))
-        }
+        if (!answer.ok) return refused(answer)
         const job = decodeJobAnswer(answer.body)?.job
         if (job) {
           try {
@@ -729,12 +735,22 @@ export function DialogRunOnCloudComputer(props: {
   onStarted?: (cut: boolean) => void
 }) {
   const dialog = useDialog()
+  const language = useLanguage()
+  const signature = useSignature()
   const status = () => props.computer.status()
   const job = useHostedStart(props.computer, {
     prompt: props.prompt,
     mode: "now",
     shut: async (again) => (await props.shut?.(again)) ?? false,
     onStarted: (cut) => props.onStarted?.(cut),
+    // Closed while the engine was asked, so nothing was sent; today's design has never said more than that.
+    onLate: () => {
+      if (!signature() && job.problem()) return
+      const morning = job.mode() === "morning"
+      const refused = morning ? "vxs.codium.morning.refused" : "vxs.commands.cloud.refused"
+      const unsure = morning ? "vxs.codium.morning.unsure" : "vxs.commands.cloud.unsure"
+      showToast({ variant: "error", title: language.t(job.unsure() ? unsure : refused), description: job.problem() })
+    },
     close: () => dialog.close(),
   })
   // Done by Morning has a form of its own in the Signature shell, which takes over what was typed here.

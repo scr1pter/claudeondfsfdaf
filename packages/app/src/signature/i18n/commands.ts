@@ -46,6 +46,8 @@ export const commands = {
   "vxs.commands.cloud.local.unread.server":
     "Vector could not read Vector Local on {{server}}, so nothing goes to your cloud computer.",
   "vxs.commands.cloud.again": "Try again",
+  "vxs.commands.cloud.refused": "The job was not started",
+  "vxs.commands.cloud.unsure": "Vector could not tell whether the job started",
   "vxs.commands.cloud.cut": "The job got only the start of your message. All of it is still in the message box.",
   "vxs.commands.stays.absent": "/{{command}} isn’t available here.",
 }

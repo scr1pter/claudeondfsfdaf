@@ -749,19 +749,22 @@ describe("cloudInLocal", () => {
     expect(said(status())).toBe("off")
     const allow = [{ source: "cloud-computer", reason: "Night builds", added_at: 1, added_by: "app" as const }]
     expect(said(status({ policy: { allow } }))).toBe("open")
-    // An engine whose registry does not name it says nothing that would let words out.
-    expect(said({ ...status(), sources: [] })).toBe("off")
+    // What the engine itself still keeps off: no web at all, an entry for another host, a policy not read yet.
+    expect(said(status({ policy: { allow, web: "none" } }))).toBe("off")
+    expect(said(status({ policy: { allow: [{ ...allow[0]!, hosts: ["example.com"] }] } }))).toBe("off")
+    expect(said(status({ policy: { allow, pending: true } }))).toBe("off")
   })
 
-  test("an engine without Vector Local has nothing off", () => {
-    expect(said(undefined, 404)).toBe("open")
-    expect(said({})).toBe("open")
+  test("an answer without a policy says that there is no Vector Local, and no more", () => {
+    expect(said(undefined, 404)).toBe("none")
+    expect(said({})).toBe("none")
+    expect(said(undefined)).toBe("none")
+    expect(said("<!doctype html>")).toBe("none")
   })
 
   test("what cannot be read is not taken for off", () => {
     expect(said(undefined, 500)).toBe("unread")
-    expect(said(undefined, 401)).toBe("unread")
-    expect(said(undefined, 403)).toBe("unread")
+    expect(said(undefined, 502)).toBe("unread")
     expect(cloudInLocal({})).toBe("unread")
     expect(said({ policy: { enabled: "perhaps" } })).toBe("unread")
   })
