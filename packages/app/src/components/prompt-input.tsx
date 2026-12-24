@@ -1364,7 +1364,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * Zero data retention keeps the words here, and says so. The engine keeps the agent off the cloud computer by the
    * same rule (ZdrState.webOff), but a job goes to it straight from the app, so what is not known counts as on.
    */
-  const cloudShut = async (again: () => void) => {
+  const cloudShut = async (again: () => void, sessionID = props.controls.session.id) => {
     const checking =
       zdr.known() === "read"
         ? undefined
@@ -1372,7 +1372,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const read = await zdr.ensure(5_000)
     if (checking !== undefined) toaster.dismiss(checking)
     // Whether this conversation began under it is not known until the conversation itself is read.
-    if (!read || (props.controls.session.id && !info())) {
+    const session = sessionID ? sync().session.get(sessionID) : undefined
+    if (!read || (sessionID && !session)) {
       showToast({
         title: language.t("vxs.commands.cloud.unread"),
         variant: "error",
@@ -1381,7 +1382,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       return true
     }
     const retention = zdr.status()
-    if (!(retention?.enabled || zdrSticky()) || retention?.web) return false
+    const sticky = session?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+    if (!(retention?.enabled || sticky) || retention?.web) return false
     showToast({
       title: language.t("vxs.commands.cloud.zdr"),
       variant: "error",
@@ -1408,18 +1410,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
    * Opens the box that starts a cloud job. It takes words of its own, so zero data retention is asked before it opens,
    * and again at Start. `started` runs once the job has started or is queued; closing the box, or a refusal, never does.
    */
-  const showCloud = (text: string, started?: (cut: boolean) => void) =>
-    dialog.show(() => (
+  const showCloud = (text: string, started?: (cut: boolean) => void) => {
+    const sessionID = props.controls.session.id
+    return dialog.show(() => (
       <DialogRunOnCloudComputer
         computer={cloudComputer}
         prompt={text}
-        shut={cloudShut}
+        // The box may be gone by then (a question takes its place): this is still about the conversation it was in.
+        shut={(again) => cloudShut(again, sessionID)}
         onStarted={(cut) => {
           if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
           started?.(cut)
         }}
       />
     ))
+  }
 
   const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud

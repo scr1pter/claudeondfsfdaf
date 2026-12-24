@@ -18,22 +18,24 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
   const [version, setVersion] = createSignal(0)
   const refresh = () => setVersion((value) => value + 1)
 
-  const [read, { mutate }] = createResource(
-    () => {
-      const current = sdk()
-      if (!current || !serverSync().capabilities().zeroDataRetention) return false
-      return { client: current.client, directory: options.directory?.(), version: version() }
-    },
-    (input) =>
-      input.client.zdr
-        .get(input.directory ? { directory: input.directory } : undefined, { throwOnError: false })
-        .then((result) => ({
-          data: isStatus(result.data) ? result.data : undefined,
-          status: result.response?.status,
-          error: result.error as unknown,
-        }))
-        .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
-  )
+  const ask = (input: { client: VectorClient; directory?: string }) =>
+    input.client.zdr
+      .get(input.directory ? { directory: input.directory } : undefined, { throwOnError: false })
+      .then((result) => ({
+        data: isStatus(result.data) ? result.data : undefined,
+        status: result.response?.status,
+        error: result.error as unknown,
+      }))
+      .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause }))
+  const [read, { mutate }] = createResource(() => {
+    const current = sdk()
+    if (!current || !serverSync().capabilities().zeroDataRetention) return false
+    return { client: current.client, directory: options.directory?.(), version: version() }
+  }, ask)
+  // A dialog opened here can outlive the component (a question takes the message box's place), and nothing above reads
+  // again after that. From then on `ensure` asks the engine itself, and `status` is what it said last.
+  const left: { gone: boolean; answer?: Awaited<ReturnType<typeof ask>> } = { gone: false }
+  onCleanup(() => (left.gone = true))
 
   createEffect(() => {
     const current = sdk()
@@ -46,13 +48,16 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
   })
 
   // `latest` holds the whole page back (Suspense) until the first answer, so it is not asked before there is one.
-  const latest = () => (read.state === "ready" || read.state === "refreshing" ? read.latest : undefined)
+  const latest = () => {
+    if (left.gone) return left.answer
+    return read.state === "ready" || read.state === "refreshing" ? read.latest : undefined
+  }
   /** "read" also for an engine that has none. While it is anything else, zero data retention counts as on. */
   const known = () => {
     const state = serverSync().capabilitiesState()
     if (state !== "read") return state
     if (!serverSync().capabilities().zeroDataRetention) return "read"
-    if (read.state !== "ready") return "unread"
+    if (left.gone ? !left.answer : read.state !== "ready") return "unread"
     return latest()?.data ? "read" : "failed"
   }
   // The last wait ran out, so the next one asks the engine again instead of waiting for the same answer.
@@ -76,10 +81,23 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
             })
           }),
         )
-      if (known() === "read") return true
       const limit = new Promise<void>((resolve) => setTimeout(resolve, ms))
+      const direct = async () => {
+        left.answer = undefined
+        const answer = async () => {
+          if (serverSync().capabilitiesState() !== "read") await serverSync().rereadCapabilities()
+          const current = sdk()
+          if (current && serverSync().capabilities().zeroDataRetention)
+            return ask({ client: current.client, directory: options.directory?.() })
+        }
+        left.answer = (await Promise.race([answer(), limit])) ?? undefined
+        return known() === "read"
+      }
+      if (left.gone) return direct()
+      if (known() === "read") return true
       if (late || known() === "failed") await Promise.race([reread(), limit])
       await settled()
+      if (left.gone) return direct()
       late = known() === "unread"
       return known() === "read"
     },

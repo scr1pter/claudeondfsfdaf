@@ -526,6 +526,60 @@ for (const on of [true, false]) {
       "run the slow tests",
     ])
   })
+
+  for (const enabled of [false, true])
+    test(`${design}, a question in the message box's place leaves Start its answer: retention ${enabled ? "on" : "off"}`, async ({
+      page,
+    }) => {
+      const engine = { fails: false, enabled: false, asked: false }
+      await open(
+        page,
+        { cloud: {}, zeroDataRetention: () => (engine.fails ? undefined : { ...RETENTION_OFF, enabled: engine.enabled }) },
+        {
+          on,
+          change: (setup) => {
+            const question = {
+              id: "que_place",
+              sessionID: setup.sessionID,
+              questions: [{ header: "Order", question: "Which one first?", options: [{ label: "The first", description: "" }] }],
+            }
+            return {
+              ...setup,
+              mock: {
+                ...setup.mock,
+                eventRetry: 200,
+                questions: () => (engine.asked ? [question] : []),
+                events: () =>
+                  engine.asked
+                    ? [{ directory: setup.directory, payload: { type: "question.asked", properties: question } }]
+                    : [],
+              },
+            }
+          },
+        },
+      )
+      await ask(page)
+      await page.getByRole("dialog").getByRole("textbox", { name: "What should Vector do?" }).fill("run the slow tests")
+      engine.asked = true
+      await expect(page.locator('[data-slot="question-text"]')).toHaveText("Which one first?")
+      await expect(editor(page)).toHaveCount(0)
+      const sent = async () => (await hostedCalls(page)).filter((call) => call.kind === "start").map((call) => call.prompt)
+      engine.fails = true
+      await start(page).click()
+      await expect(page.getByText(/could not read zero data retention/).first()).toBeVisible()
+      expect(await sent()).toEqual([])
+      engine.fails = false
+      engine.enabled = enabled
+      await start(page).click()
+      if (enabled) {
+        await expect(page.getByText(/so nothing goes to your cloud computer/)).toBeVisible()
+        await expect(page.getByRole("dialog")).toBeVisible()
+        expect(await sent()).toEqual([])
+        return
+      }
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      expect(await sent()).toEqual(["run the slow tests"])
+    })
 }
 
 test("a draft longer than a cloud job can hold stays after Start", async ({ page }) => {
