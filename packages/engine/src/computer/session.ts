@@ -232,6 +232,7 @@ export const layer = Layer.effect(
       for (const signal of task.signals) signal.removeEventListener("abort", task.abort)
       task.signals.clear()
       const wasStopped = task.state.signal.aborted
+      const stopped = wasStopped && (task.stopCode ?? "stopped") === "stopped"
       task.controller.abort()
       const envelope = { v: Computer.PROTOCOL, ...task.input } as const
       const cleanup = (lease?: number) =>
@@ -242,12 +243,14 @@ export const layer = Layer.effect(
             Effect.catchCause(() => Effect.void),
           )
           if (lease === undefined) return false
-          return yield* transport.request({ ...envelope, command: "release", lease }).pipe(
-            Effect.interruptible,
-            Effect.timeout("5 seconds"),
-            Effect.as(true),
-            Effect.catchCause(() => Effect.succeed(false)),
-          )
+          return yield* transport
+            .request({ ...envelope, command: "release", lease, ...(stopped ? { stopped } : {}) })
+            .pipe(
+              Effect.interruptible,
+              Effect.timeout("5 seconds"),
+              Effect.as(true),
+              Effect.catchCause(() => Effect.succeed(false)),
+            )
         })
       // A journal's native append may be uninterruptible. Release any known held input before joining its worker.
       const immediateLease = task.state.lease

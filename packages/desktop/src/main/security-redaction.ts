@@ -5,24 +5,33 @@ import { redactLogText, redactLogWhole, withoutCutEnd, withoutTerminalCodes } fr
 // match. They used to be written out twice and had already drifted: an object
 // key of `VERCEL_TOKEN` passed through untouched while `accessToken` was caught.
 const SECRET_KEY_SOURCE =
-  "api[-_]?key|api[-_]?token|access[-_]?token|auth(?:orization)?|bearer|client[-_]?secret|cookie|password|private[-_]?key|refresh[-_]?token|secret[-_]?key|secret|session[-_]?token|token"
+  "api[-_]?key|api[-_]?token|access[-_]?token|auth(?:orization)?|bearer|client[-_]?secret|cookie|passphrase|passwd|password|private[-_]?key|refresh[-_]?token|secret[-_]?key|secret|session[-_]?token|token"
 const SECRET_KEY = new RegExp(`(?:${SECRET_KEY_SOURCE})`, "i")
 // The optional quote before the separator is what makes JSON work: `"token":"x"`
 // puts a closing quote between the key and the colon, which defeated the older
 // pattern — and JSON is the shape every provider API and `--json` CLI emits.
-const SECRET_ASSIGNMENT = new RegExp(`((?:${SECRET_KEY_SOURCE})["']?\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;}]+)`, "gi")
+const SECRET_ASSIGNMENT = new RegExp(
+  `((?:${SECRET_KEY_SOURCE})["']?\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s,;}]+)`,
+  "gi",
+)
+// A signed link names its parts with a prefix ("X-Amz-Signature", "x-goog-credential"), and `vt` is a live view's token.
 const SENSITIVE_QUERY_KEY =
-  /^(access_token|api[-_]?key|auth|authorization|code|key|password|refresh_token|secret|signature|sig|token)$/i
+  /^(?:code|vt)$|(?:^|[-_.])(?:api[-_]?key|assertion|auth|authorization|credential|jwt|key|passphrase|passwd|password|secret|signature|sig|ticket|token)$/i
 
 export function redactText(input: string) {
   return input
     .replaceAll(homedir(), "~")
-    .replace(/https?:\/\/[^\s"'<>]+/gi, redactUrl)
+    // Every kind of address, not only a page's: a socket's or a database's carries a password as well.
+    .replace(/\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>]+/gi, redactUrl)
+    // The word before it says which kind it is ("token", "Bearer", "Basic"), and the secret is what follows.
+    .replace(/\b(authorization["']?\s*[:=]\s*["']?)(?:[a-z][\w-]*[ \t]+)?[^\s"',;]+/gi, "$1[REDACTED]")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9+/=_\-.:]+/gi, "$1 [REDACTED]")
     .replace(SECRET_ASSIGNMENT, (_match, prefix: string, value: string) =>
       // Keep a quoted value quoted so a redacted JSON log still parses.
       /^["']/.test(value) ? `${prefix}${value[0]}[REDACTED]${value[0]}` : `${prefix}[REDACTED]`,
     )
+    // "token 3f9c…" in a sentence: long, with letters and digits, so not a word.
+    .replace(/\b(token|password|secret)[ \t]+(?=[\w.-]*\d)(?=[\w.-]*[a-z])[\w.-]{16,}/gi, "$1 [REDACTED]")
     .replace(/\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, "[REDACTED]")
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[REDACTED]")
     .replace(/\b(?:glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{16,})\b/g, "[REDACTED]")
@@ -57,7 +66,7 @@ export const redactPageText = (input: string) =>
 
 /**
  * A page's address for the log: where it is, without the query and the part after `#`. A live view's link carries its
- * single-use token there, and `redactText` leaves that part as it is.
+ * single-use token there, and `redactText` hides only what has a telling name.
  */
 export const loggedAddress = (address: string) => address.replace(/[?#][^]*$/, "")
 
@@ -85,13 +94,21 @@ export function redactValue(value: unknown, seen = new WeakSet<object>()): unkno
 function redactUrl(raw: string) {
   try {
     const url = new URL(raw)
-    for (const key of Array.from(url.searchParams.keys())) {
-      if (SENSITIVE_QUERY_KEY.test(key)) url.searchParams.set(key, "[REDACTED]")
-    }
+    const query = redactParams(url.searchParams)
+    const after = new URLSearchParams(url.hash.slice(1))
+    const fragment = url.hash.includes("=") && redactParams(after)
+    if (!query && !fragment && !url.username && !url.password) return raw
+    if (fragment) url.hash = after.toString()
     if (url.username) url.username = "[REDACTED]"
     if (url.password) url.password = "[REDACTED]"
     return url.toString()
   } catch {
     return raw
   }
+}
+
+function redactParams(params: URLSearchParams) {
+  const secret = Array.from(params.keys()).filter((key) => SENSITIVE_QUERY_KEY.test(key))
+  for (const key of secret) params.set(key, "[REDACTED]")
+  return secret.length > 0
 }

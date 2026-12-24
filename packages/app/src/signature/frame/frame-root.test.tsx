@@ -37,8 +37,14 @@ beforeAll(async () => {
   mock.module("@/context/language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
   mock.module("@/context/settings", () => ({ useSettings: () => ({ current: { keybinds: {} } }) }))
   mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({ active: undefined }) }))
-  mock.module("@vectordevai/ui/signature/recipes/toast", () => ({ VxsToastRegion: part("toasts") }))
+  mock.module("@vectordevai/ui/signature/recipes/toast", () => ({
+    VxsToastRegion: part("toasts"),
+    forgetToastFocus: () => {},
+  }))
   mock.module("../registry/load.glob", () => ({ commands: { options: () => [], overrides: () => [] } }))
+  mock.module("../sidebar/footer/update", () => ({
+    SidebarUpdate: (props: { children: unknown }) => props.children,
+  }))
   mock.module("../sidebar/sidebar", () => ({ SignatureSidebar: part("sidebar") }))
   mock.module("./feeds", () => ({ SignatureFeeds: part("feeds") }))
   mock.module("./session-tabs", () => ({ SessionTabs: part("tabs") }))

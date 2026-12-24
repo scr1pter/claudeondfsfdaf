@@ -70,10 +70,12 @@ const shows = (element: Element) => {
   return box.width > 0 && box.height > 0 && getComputedStyle(element).visibility !== "hidden"
 }
 
-/** The message box, unless a place or a dialog covers it. */
+/** The message box, unless a place or a dialog covers it. The chat card over the browser's page has none for this: it
+    moves up for a toast, so a toast that stood on its message box would push it up without end. */
 function dockBox(region: HTMLElement) {
   return [...document.querySelectorAll('[data-component="session-prompt-dock"]')]
     .filter(shows)
+    .filter((dock) => !dock.closest("[data-vxs-run]"))
     .filter((dock) => {
       const box = dock.getBoundingClientRect()
       const top = document

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, mock, setSystemTime, test } from "bun:test"
 import { createRequire } from "node:module"
 import type { Component } from "solid-js"
 import { oneKey } from "./one-press"
@@ -106,12 +106,13 @@ test("Forget in a report card forgets once its question was answered, not at a d
   // The last button of the row is now the one that forgets, at the place of the first.
   click(button("vxs.research.report.forget"), 2)
   expect(forgotten).toEqual([])
-  // Two quick single presses, as on a touch screen, do not answer the question either.
+  // Nor at a press that comes too soon after it.
   click(button("vxs.research.report.forget"), 1)
   expect(forgotten).toEqual([])
-  await new Promise((resolve) => setTimeout(resolve, 450))
+  setSystemTime(Date.now() + 400)
   click(button("vxs.research.report.forget"), 1)
   expect(forgotten).toEqual(["run_1"])
+  setSystemTime()
 })
 
 test("Merge in Vectorscope merges once its question was answered, not at a double click", async () => {

@@ -14,9 +14,16 @@ mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "/server
 mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => ({}) }))
 mock.module("@/context/command", () => ({ useCommand: () => ({ trigger: nothing }) }))
 mock.module("@/context/permission", () => ({ usePermission: () => ({ autoResponds: () => false }) }))
-mock.module("@/context/platform", () => ({ usePlatform: () => ({ openLink: nothing }) }))
+const stops: unknown[] = []
+const computer = { supported: true, command: async (...command: unknown[]) => void stops.push(command) }
+mock.module("@/context/platform", () => ({ usePlatform: () => ({ openLink: nothing, computer }) }))
 mock.module("@/context/prompt", () => ({ usePrompt: () => ({}) }))
-mock.module("@/context/sdk", () => ({ useSDK: () => () => ({ directory: "/work", client: {} }) }))
+mock.module("@/context/sdk", () => ({
+  useSDK: () => () => ({
+    directory: "/work",
+    client: { session: { abort: async (input: unknown) => (stops.push(input), {}) } },
+  }),
+}))
 mock.module("@/context/sync", () => ({
   useSync: () => () => ({
     data: { message: {}, part: {}, permission: {}, question: {}, session_working: () => false },
@@ -128,4 +135,11 @@ test("a page another window takes leaves a blank tab here, and choosing its tab 
   await Bun.sleep(20)
   expect(browser.blank()).toBe(false)
   expect(desktop.commands).toContain("attach")
+})
+
+test("the pane's Stop stops this computer's mouse and keyboard before the engine is asked", async () => {
+  const browser = await shows()
+  stops.length = 0
+  browser.stop()
+  expect(stops).toEqual([["stop", { sessionID: "ses_a" }], { sessionID: "ses_a" }])
 })

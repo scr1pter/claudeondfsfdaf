@@ -1,9 +1,11 @@
+import type { Message, Part } from "@vectordevai/sdk/v2"
 import { describe, expect, test } from "bun:test"
 import {
   createNotificationEventGate,
   createRepeatGate,
   eventInView,
   sessionNotificationAllowed,
+  stoppedByPerson,
 } from "./notification-event-gate"
 
 describe("notification event gate", () => {
@@ -68,5 +70,27 @@ describe("session notification visibility", () => {
   test("known top-level session errors and global errors remain visible", () => {
     expect(sessionNotificationAllowed("ses_task", { title: "Fix the login page" })).toBe(true)
     expect(sessionNotificationAllowed(undefined, undefined)).toBe(true)
+  })
+})
+
+describe("a run the person stopped", () => {
+  const answer = (id: string, error?: string) =>
+    ({ id, role: "assistant", ...(error ? { error: { name: error, data: { message: "" } } } : {}) }) as Message
+  const user = { id: "msg_1", role: "user" } as Message
+  const tool = (metadata: Record<string, unknown>, name = "computer") =>
+    [{ type: "tool", tool: name, state: { status: "completed", metadata } }] as unknown as Part[]
+
+  test("is one cut off by Stop, or ended by Stop at a question of Vector Hands", () => {
+    expect(stoppedByPerson([user, answer("msg_2", "MessageAbortedError")], {})).toBe(true)
+    expect(stoppedByPerson([user, answer("msg_2")], { msg_2: tool({ code: "stopped", ended: true }) })).toBe(true)
+  })
+
+  test("is not one that ended by itself, failed, or came after a Stop", () => {
+    expect(stoppedByPerson(undefined, {})).toBe(false)
+    expect(stoppedByPerson([user], {})).toBe(false)
+    expect(stoppedByPerson([user, answer("msg_2")], { msg_2: tool({ executed: 1 }) })).toBe(false)
+    expect(stoppedByPerson([user, answer("msg_2")], { msg_2: tool({ ended: true }, "lookup") })).toBe(false)
+    expect(stoppedByPerson([user, answer("msg_2", "APIError")], {})).toBe(false)
+    expect(stoppedByPerson([user, answer("msg_2", "MessageAbortedError"), answer("msg_3")], {})).toBe(false)
   })
 })

@@ -443,6 +443,13 @@ export default function scenario(options: Options = {}): Scenario {
           remote.pairing = { state: "confirm", code, phone, expiresAt: open.expiresAt }
           emit()
         }
+        const pair = method("startPairing", () => {
+          const expiresAt = Date.now() + LEFT
+          remote.pairing = { state: "waiting", link: LINK, expiresAt }
+          settle()
+          if (input.scans) setTimeout(scan, 50)
+          return { link: LINK, expiresAt, status: status() }
+        })
         const bridge = {
           status: async () => {
             calls.push(["status"])
@@ -456,14 +463,11 @@ export default function scenario(options: Options = {}): Scenario {
             if (!enabled) remote.pairing = { state: "idle" }
             settle()
           }),
-          startPairing: method("startPairing", () => {
+          // As on the desktop, asking for a code turns Remote on at once; the code itself does not.
+          startPairing: () => {
             remote.enabled = true
-            const expiresAt = Date.now() + LEFT
-            remote.pairing = { state: "waiting", link: LINK, expiresAt }
-            settle()
-            if (input.scans) setTimeout(scan, 50)
-            return { link: LINK, expiresAt, status: status() }
-          }),
+            return pair()
+          },
           confirmPairing: method("confirmPairing", (code?: string) => {
             const open = remote.pairing
             if (open.state !== "confirm") throw new Error("There is no phone waiting to pair.")

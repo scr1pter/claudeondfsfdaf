@@ -1138,14 +1138,14 @@ html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"]
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 6px 0 2px 24px;
+  margin: 5px 0 1px 24px;
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] button {
   flex: none;
   box-sizing: border-box;
-  width: 72px;
-  height: 45px;
+  width: 96px;
+  height: 60px;
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--vxs-hairline);
@@ -1166,6 +1166,16 @@ html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"]
   height: 100%;
   object-fit: cover;
   object-position: top;
+}
+
+/* In the chat card over the page they are smaller (board Browser B). */
+html[data-shell="signature"]
+  :is([data-vxs-run], [data-vxs-surface="chat"] *)
+  [data-vxs-part="browser-group"]
+  [data-slot="shots"]
+  button {
+  width: 72px;
+  height: 45px;
 }
 
 /* A browser call opened in the chat: its picture, then what the page answered. */
