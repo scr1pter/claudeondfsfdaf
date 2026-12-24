@@ -5047,10 +5047,7 @@ export default function NewLayout(props: ParentProps) {
               }
             >
               <Show when={serverSync().capabilities().vectorscopeRuns}>
-                <LocalReviewPanel
-                  parentID={activeWorkspaceScope().parentSessionId}
-                  directory={reviewFolder()}
-                />
+                <LocalReviewPanel parentID={activeWorkspaceScope().parentSessionId} directory={reviewFolder()} />
               </Show>
               <Show
                 when={

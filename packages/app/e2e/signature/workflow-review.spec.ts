@@ -896,7 +896,10 @@ test("a narrow window keeps every action in view", async ({ page }) => {
 test("switch off: today's review sheet opens, not this one", async ({ page }) => {
   await open(page, {}, { on: false })
   await page.locator("[data-vector-nav-coordinated-runs]").click()
-  await page.locator("button:not([title])", { hasText: "Swarm worker 2" }).filter({ hasText: "3 files" }).hover({ position: { x: 24, y: 12 } })
+  await page
+    .locator("button:not([title])", { hasText: "Swarm worker 2" })
+    .filter({ hasText: "3 files" })
+    .hover({ position: { x: 24, y: 12 } })
   await page
     .getByRole("button", { name: /^Review (&|and) merge/ })
     .first()

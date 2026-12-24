@@ -1263,5 +1263,6 @@ test("the page's own commands are marked as the shell's, so today's Shortcuts le
       const saved = Object.entries(localStorage).find(([key]) => key.includes("command.catalog"))?.[1] ?? "{}"
       return (JSON.parse(saved) as Record<string, { shell?: boolean }>)[id]
     }, id)
-  for (const id of ["agentSession.browser", "panels.toggle"]) await expect.poll(() => kept(id)).toMatchObject({ shell: true })
+  for (const id of ["agentSession.browser", "panels.toggle"])
+    await expect.poll(() => kept(id)).toMatchObject({ shell: true })
 })

@@ -3,7 +3,9 @@ import { signatureToast } from "./toast"
 
 test("good news in one line is the boards' line; anything else is a card", () => {
   expect(signatureToast({ variant: "success", title: "Link copied" }).variant).toBe("line")
-  expect(signatureToast({ variant: "success", title: "Shared", description: "Anyone can read it" }).variant).toBe("card")
+  expect(signatureToast({ variant: "success", title: "Shared", description: "Anyone can read it" }).variant).toBe(
+    "card",
+  )
   expect(signatureToast({ variant: "error", title: "Request failed" }).variant).toBe("card")
   expect(signatureToast("Open a repository first")).toMatchObject({ variant: "card", title: "Open a repository first" })
 })

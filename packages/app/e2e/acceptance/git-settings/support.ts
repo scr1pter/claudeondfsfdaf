@@ -63,7 +63,10 @@ export function promptBodies(page: Page) {
 
 /** A notice the app shows, by its title (the app renders either toast style). */
 export function toast(page: Page, title: string | RegExp) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title }).first()
+  return page
+    .locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
+    .filter({ hasText: title })
+    .first()
 }
 
 /** The page's localStorage entry for the app's settings (context/settings.tsx persists them as settings.v3). */

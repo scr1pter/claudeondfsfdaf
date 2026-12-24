@@ -79,9 +79,9 @@ const readable = (page: Page) =>
     [
       document.documentElement.outerHTML,
       ...[...document.querySelectorAll<HTMLInputElement>("input, textarea")].map((field) => field.value),
-      ...[...document.querySelectorAll('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')].map(
-        (item) => item.textContent,
-      ),
+      ...[
+        ...document.querySelectorAll('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]'),
+      ].map((item) => item.textContent),
       JSON.stringify({ ...localStorage }),
       JSON.stringify({ ...sessionStorage }),
     ].join("\n"),
@@ -142,7 +142,10 @@ test.describe("sidebar", () => {
     expect(await saved()).toEqual(["C:\\Users\\you\\code\\vector"])
     await expect(tree(page).getByText("vector", { exact: true })).toHaveCount(1)
     const choose = async (path: string) => {
-      await tree(page).getByRole("button", { name: /^New session on / }).first().click()
+      await tree(page)
+        .getByRole("button", { name: /^New session on / })
+        .first()
+        .click()
       await page.getByRole("menuitem", { name: "Open a folder…" }).click()
       const picker = dialog(page, "Open a folder")
       await picker.getByLabel("Folder", { exact: true }).fill(path)
