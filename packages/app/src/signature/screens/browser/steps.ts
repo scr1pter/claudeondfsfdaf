@@ -157,12 +157,37 @@ export function browserCall(part: ToolPart, before: readonly ToolPart[]) {
   const target = targetOf(part, before)
   const where = whereOf(part)
   return {
-    verb: undone(part) ? undefined : PAST[actionOf(part)],
+    verb: undone(part)
+      ? undefined
+      : ((part.state.status === "running" ? PRESENT[actionOf(part)] : undefined) ?? PAST[actionOf(part)]),
     target,
     where: where === target ? "" : where,
     shot: shotOf(part),
     output: part.state.status === "completed" ? part.state.output : "",
   }
+}
+
+/**
+ * The call a row in the chat was handed the input of, looked for from the newest back: a long session has many of these
+ * rows, and the ones on screen are mostly its last.
+ */
+export function rowCall(
+  messages: readonly Pick<Message, "id">[],
+  partsOf: (messageID: string) => readonly Part[],
+  input: unknown,
+) {
+  const calls = (message: Pick<Message, "id">) =>
+    partsOf(message.id).filter((part): part is ToolPart => part.type === "tool" && isBrowserTool(part))
+  const at = messages.findLastIndex((message) => calls(message).some((part) => part.state.input === input))
+  const message = messages[at]
+  if (!message) return
+  const own = calls(message)
+  const index = own.findLastIndex((part) => part.state.input === input)
+  const part = own[index]
+  if (!part) return
+  // Only an element Vector knows by a handle has its name in an earlier call.
+  if (!field(part.state.input, "ref")) return browserCall(part, [])
+  return browserCall(part, [...messages.slice(0, at).flatMap(calls), ...own.slice(0, index)])
 }
 
 /** The drawer's rows. `asking` is the call that waits for the user's answer: it has not happened. */

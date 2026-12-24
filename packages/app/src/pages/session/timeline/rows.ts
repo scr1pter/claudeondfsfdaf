@@ -188,20 +188,22 @@ export namespace Timeline {
       }, [])
       .reverse()
     // Signature: a card inside the turn that already names every file is not repeated under it.
-    const shown =
-      !!signature &&
-      diffs.length > 0 &&
-      assistantItems.some((item) => {
+    const shown = () => {
+      if (!signature) return false
+      const parts = new Map(assistantPartRefs.map((ref) => [ref.part.id, ref.part] as const))
+      return assistantItems.some((item) => {
         if (item.type !== "part" || item.group.type !== "edits") return false
         const files = new Set(
           item.group.refs.flatMap((ref) => {
-            const part = assistantPartRefs.find((entry) => entry.part.id === ref.partID)?.part
+            const part = parts.get(ref.partID)
             return part?.type === "tool" ? editedFiles(part, signature.path).map((file) => file.file) : []
           }),
         )
         return diffs.every((diff) => files.has(diff.file))
       })
-    if (diffs.length > 0 && !shown && (status === "idle" || !isActive)) {
+    }
+    // The turn has to be over first: looking through its files is work that no streamed word may repeat.
+    if (diffs.length > 0 && (status === "idle" || !isActive) && !shown()) {
       rows.push(
         new TimelineRow.DiffSummary({
           userMessageID: userMessage.id,

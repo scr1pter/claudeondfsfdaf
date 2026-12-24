@@ -356,7 +356,9 @@ export function importNotice(result: { entries: readonly unknown[]; known: numbe
         ]
       : []),
     ...(result.over > 0
-      ? [`${result.over} past the 500 one import brings in ${result.over === 1 ? "was" : "were"} left out.`]
+      ? [
+          `${result.over} past the 500 one import brings in ${result.over === 1 ? "was" : "were"} left out. Approve these, then import the file again for the rest.`,
+        ]
       : []),
   ].join(" ")
 }

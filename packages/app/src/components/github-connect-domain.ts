@@ -21,3 +21,8 @@ export function filterGithubRepos<T extends { fullName: string }>(repos: T[], qu
   if (!needle) return repos
   return repos.filter((repo) => repo.fullName.toLowerCase().includes(needle))
 }
+
+/** What a search found, below the chosen repository when it hid that one: a push goes there, so it stays on show. */
+export function withChosen<T>(found: T[], chosen: T | undefined) {
+  return chosen && !found.includes(chosen) ? [chosen, ...found] : found
+}

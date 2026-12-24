@@ -50,18 +50,13 @@ export function findRanges(root: Element, query: string): Range[] {
   }
   return groups.flatMap((group) => {
     const text = group.nodes.map((node) => node.data).join("")
-    // Where a position in the joined text is: `end` takes the node that a match finishes in.
+    // Where a position in the joined text is: `end` takes the node that a match finishes in. Matches come in order, so
+    // the nodes are gone through once: a long code block is one group with thousands of them.
+    const place = { index: 0, before: 0 }
     const at = (position: number, end: boolean) => {
-      const place = group.nodes.reduce<{ node: Text; offset: number; left: number }>(
-        (found, node) => {
-          if (found.offset >= 0) return found
-          if (end ? found.left <= node.length : found.left < node.length)
-            return { node, offset: found.left, left: found.left }
-          return { ...found, left: found.left - node.length }
-        },
-        { node: group.nodes[0]!, offset: -1, left: position },
-      )
-      return place
+      while (place.before + group.nodes[place.index]!.length < (end ? position : position + 1))
+        place.before += group.nodes[place.index++]!.length
+      return { node: group.nodes[place.index]!, offset: position - place.before }
     }
     return [...text.matchAll(pattern)].map((match) => {
       const start = at(match.index, false)

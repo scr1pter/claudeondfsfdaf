@@ -244,9 +244,9 @@ test("a site that did not work opens in the session's browser to sign in", async
   await expect(page.locator('[data-vxs-settings="root"]')).toHaveCount(0)
   await expect
     .poll(async () =>
-      (await calls(page, "browser")).filter((call) => (call[1] as { command: string }).command === "openTab"),
+      (await calls(page, "browser")).filter((call) => (call[1] as { url?: string }).url === "https://vercel.com/"),
     )
-    .toMatchObject([["browser", { url: "https://vercel.com/", allowExternal: true }]])
+    .toMatchObject([["browser", { allowExternal: true }]])
 
   // Settings opens the list again with the sites that are left.
   await page.keyboard.press("F9")

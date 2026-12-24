@@ -5,6 +5,7 @@ import { isDeepEqual } from "remeda"
 import { Plan } from "@vectordevai/core/session/plan"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
+import { isRecord } from "@/util/record"
 import type { Session } from "./session"
 import type { SessionID } from "./schema"
 
@@ -48,6 +49,15 @@ export function sync(sessions: Sessions, sessionID: SessionID) {
 /** Whether these messages hold any plan marker. */
 export function marked(messages: readonly SessionV1.WithParts[]) {
   return messages.some((message) => message.info.role === "user" && Plan.opOf(message.parts) !== undefined)
+}
+
+/**
+ * Whether the summary says that the plan is carried out. `sync` renews it after every message and plan tool, so until
+ * then `offer` has nothing for an agent that carries plans out, and nobody needs to read the conversation to know.
+ */
+export function done(metadata: Record<string, unknown> | undefined) {
+  const plan = metadata?.[METADATA_KEY]
+  return isRecord(plan) && plan.state === "done"
 }
 
 /** Whether an agent of this name may carry a plan out: not the one that plans, nor one that builds nothing. */

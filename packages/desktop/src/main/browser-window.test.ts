@@ -52,21 +52,32 @@ class FakeView {
   visible = true
   keyboard = false
   readonly listeners = new Map<string, Listener[]>()
-  readonly webContents = {
+  /** As Electron does: a view has no page any more once the page is gone, whatever the types say. */
+  get webContents() {
+    return this.gone ? (undefined as unknown as typeof this.page) : this.page
+  }
+  gone = false
+  /** The page closed itself. */
+  leave() {
+    this.gone = true
+    this.page.emit("destroyed")
+  }
+  readonly page = {
     reloads: 0,
-    reload: () => void this.webContents.reloads++,
+    reload: () => void this.page.reloads++,
     on: (event: string, fn: Listener) => void this.listeners.set(event, [...(this.listeners.get(event) ?? []), fn]),
+    once: (event: string, fn: Listener) => this.page.on(event, fn),
     emit: (event: string, ...input: unknown[]) => (this.listeners.get(event) ?? []).forEach((fn) => fn(...input)),
     closed: false,
     focused: 0,
     isFocused: () => this.keyboard,
     scripts: [] as string[],
-    isDestroyed: () => false,
-    close: () => void (this.webContents.closed = true),
-    focus: () => void this.webContents.focused++,
+    isDestroyed: () => this.gone,
+    close: () => void (this.page.closed = true),
+    focus: () => void this.page.focused++,
     setWindowOpenHandler() {},
     loadURL: async () => {},
-    executeJavaScript: async (script: string) => void this.webContents.scripts.push(script),
+    executeJavaScript: async (script: string) => void this.page.scripts.push(script),
   }
   radius = 0
   setBorderRadius(radius: number) {
@@ -266,6 +277,30 @@ test("a chat card whose page crashes loads again, and one that keeps crashing go
   expect(from.window.children).toEqual([])
   // The window is told, so its page goes back beside the chat instead of floating with none.
   expect(from.window.sent.at(-1)).toEqual({ channel: "browser-window", payload: { contextId: "ses_1", open: false } })
+})
+
+test("a chat card or a step whose page closed itself is gone, and the next one is new", async () => {
+  const from = opener()
+  const bounds = { x: 0, y: 0, width: 380, height: 540 }
+  const pill = { bounds, tone: "driving", step: "1", text: "Reading" } as const
+  browser.placeChatCard(from.event, { route: ROUTE, bounds })
+  await browser.placeStepPill(from.event, pill)
+  const [step, card] = from.window.children
+  card!.leave()
+  step!.leave()
+  expect(from.window.children).toEqual([])
+  expect(browser.getChatCards()).toEqual([])
+  expect(from.window.sent.at(-1)).toEqual({ channel: "browser-window", payload: { contextId: "ses_1", open: false } })
+  await browser.placeStepPill(from.event, pill)
+  browser.placeChatCard(from.event, { route: ROUTE, bounds, focus: true })
+  expect(from.window.children).toHaveLength(2)
+  expect(from.window.children).not.toContain(card)
+  // With the page gone as its window closes, there is nobody to tell.
+  const told = from.window.sent.length
+  const last = from.window.children.at(-1)!
+  from.window.destroyed = true
+  last.leave()
+  expect(from.window.sent).toHaveLength(told)
 })
 
 test("the chat card is among the pages that hear what every window hears, while it is there", () => {

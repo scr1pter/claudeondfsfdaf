@@ -22,6 +22,7 @@ import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import type { PlaceProps } from "../../registry/places"
+import { useSettingsRepository } from "../../settings/page-data"
 import { canBack, canForward, historyBack } from "../../sidebar/top/history"
 import { createPlaceClose } from "./close-place"
 import {
@@ -58,8 +59,8 @@ const steps = { behind: false }
 const SEGMENTS = ["all", ...PLACES] as const
 
 export default function ConnectionsScreen(props: PlaceProps) {
-  const ctx = useFrameContext()
-  const directory = createMemo(() => ctx.bridge.repository() ?? ctx.bridge.lastRepository())
+  // The recent one stands in only when no task is open: what is switched here is never switched in another repository.
+  const directory = createMemo(useSettingsRepository())
   return (
     <Show when={directory()} keyed fallback={<Screen rest={props.rest} />}>
       {(path) => (
@@ -118,7 +119,8 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   const counts = createMemo(() => placeCounts(rows()))
   const name = () => {
     const path = directory()
-    return path && getFilename(path)
+    if (!path || server.key === server.windowKey) return path && getFilename(path)
+    return ctx.t("vxs.connections.repository.on", { repository: getFilename(path), server: server.name })
   }
   const subtitle = () => {
     const count = rows().length

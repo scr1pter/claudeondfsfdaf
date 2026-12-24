@@ -11,7 +11,7 @@ test.afterAll(async () => {
 })
 
 function toast(page: Page, title: string | RegExp) {
-  return page.locator('[data-component="toast"], [data-component="toast-v2"]').filter({ hasText: title }).first()
+  return page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]').filter({ hasText: title }).first()
 }
 
 async function allProviders(page: Page) {

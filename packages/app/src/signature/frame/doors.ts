@@ -3,6 +3,7 @@
 // its file, and always with the switch off, it opens today's surface instead. Nothing here loads the registries
 // (NewLayout hands them over), so any part of the app may import this file.
 import { createSignal, onCleanup, untrack, type Accessor } from "solid-js"
+import { parseSettingsRest } from "../settings/search-index"
 
 export type PlaceDoor =
   | "settings"
@@ -59,9 +60,9 @@ export function provideDoors(value: DoorHost) {
 function doorKind(value: DoorHost | undefined, id: DoorID, rest?: string) {
   if (!value?.on()) return
   // Settings is built page by page: a page nobody has added yet still opens in today's dialog. Without a page it is
-  // General, in both designs.
+  // General, in both designs. A caller may name the page as today's dialog does ("computer" for "hands").
   if (value.hasPlace(id))
-    return id === "settings" && !value.hasSettingsPage((rest || "general").split("/")[0]!) ? undefined : "place"
+    return id === "settings" && !value.hasSettingsPage(parseSettingsRest(rest ?? "").page) ? undefined : "place"
   return value.hasOverlay(id) ? "overlay" : undefined
 }
 
@@ -124,7 +125,7 @@ const TODAY_TAB: Record<string, string> = {
 }
 
 /** The tab of today's Settings dialog for a Settings page (`rest`). */
-export function settingsTab(rest = "general") {
-  const page = rest.split("/")[0]!
+export function settingsTab(rest = "") {
+  const page = parseSettingsRest(rest).page
   return TODAY_TAB[page] ?? page
 }

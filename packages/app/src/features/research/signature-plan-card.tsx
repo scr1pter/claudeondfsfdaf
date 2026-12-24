@@ -38,7 +38,10 @@ export function SignaturePlanCard(props: PlanCardProps) {
   const [adding, setAdding] = createSignal("")
   const [replying, setReplying] = createSignal(false)
   const [reply, setReply] = createSignal("")
-  const problem = createMemo(() => planProblem(draft))
+  // A typed reply answers the plan instead of Start, which would drop it.
+  const problem = createMemo(
+    () => planProblem(draft) ?? (reply().trim() ? language.t("vxs.research.plan.reply.unsent") : undefined),
+  )
   // The engine would cut a longer reply short. The message box can take it: there it waits in the queue whole.
   const tooLong = () => replying() && reply().trim().length > REPLY_LIMIT
   const answer = useMutation(() => ({

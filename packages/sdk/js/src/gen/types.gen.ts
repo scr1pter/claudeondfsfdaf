@@ -824,6 +824,10 @@ export type SessionStatus =
     }
   | {
       type: "busy"
+      waiting?: {
+        model: string
+        host?: string
+      }
     }
 
 export type CostKind = "free" | "priced" | "plan" | "local" | "unknown" | "codium"
@@ -20855,6 +20859,7 @@ export type SessionListData = {
     path?: string
     roots?: boolean | "true" | "false"
     internal?: boolean | "true" | "false"
+    archived?: boolean | "true" | "false"
     start?: number
     search?: string
     limit?: number

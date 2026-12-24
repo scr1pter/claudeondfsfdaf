@@ -17,6 +17,7 @@ import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
 import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue } from "./search-index"
+import { SettingsServerGate } from "./server-scope"
 
 export function SettingsShell(props: { rest: string }) {
   const ctx = useFrameContext()
@@ -103,6 +104,21 @@ export function SettingsShell(props: { rest: string }) {
     }),
   )
 
+  // A button that opens another page goes with its own page: the keyboard goes on in the new one.
+  createEffect(
+    on(
+      page,
+      () => {
+        const frame = requestAnimationFrame(() => {
+          if (document.activeElement && document.activeElement !== document.body) return
+          content()?.focus({ preventScroll: true })
+        })
+        onCleanup(() => cancelAnimationFrame(frame))
+      },
+      { defer: true },
+    ),
+  )
+
   return (
     <section
       data-vxs-settings="root"
@@ -130,7 +146,9 @@ export function SettingsShell(props: { rest: string }) {
           >
             {(def) => (
               <Suspense>
-                <Dynamic component={def.component} />
+                <SettingsServerGate page={def.id}>
+                  <Dynamic component={def.component} />
+                </SettingsServerGate>
               </Suspense>
             )}
           </Show>

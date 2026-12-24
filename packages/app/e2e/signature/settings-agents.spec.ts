@@ -227,6 +227,70 @@ test("a limit's menu keeps the focus while a slow save runs, and does not open",
   await expect(page.getByRole("menuitemradio", { name: /^4/ })).toBeFocused()
 })
 
+test("a switch whose question starts a slow save has the focus again when it is saved", async ({ page }) => {
+  await open(page, { settings: "subagents", idle: false })
+  const engine = Promise.withResolvers<void>()
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() === "PATCH") await engine.promise
+    return route.fallback()
+  })
+  const workflows = toggle(page, "Workflows")
+  await workflows.press("Space")
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save anyway" }).press("Enter")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(workflows).toBeDisabled()
+  // Longer than the frame looks for the place the keyboard goes back to.
+  await page.waitForTimeout(800)
+  engine.resolve()
+  await expect(workflows).toBeEnabled()
+  await expect(workflows).toBeFocused()
+})
+
+test("the end of a slow save takes the keyboard from nobody who reads on", async ({ page }) => {
+  await open(page, { settings: "subagents", idle: false })
+  const engine = Promise.withResolvers<void>()
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() === "PATCH") await engine.promise
+    return route.fallback()
+  })
+  const asked = toggle(page, "Workflows")
+  await asked.press("Space")
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save anyway" }).press("Enter")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(asked).toBeDisabled()
+  const content = page.locator('[data-vxs-settings="content"]')
+  await expect(content).toBeFocused()
+  await page.keyboard.press("End")
+  await page.waitForTimeout(800)
+  engine.resolve()
+  await expect(asked).toBeEnabled()
+  await page.waitForTimeout(300)
+  await expect(content).toBeFocused()
+})
+
+test("a button that is gone after its slow save leaves the keyboard on the page, not nowhere", async ({ page }) => {
+  await open(page, {
+    settings: "subagents",
+    idle: false,
+    config: { ...usageConfig, budget: { subagents: { running: 4 } } },
+  })
+  const engine = Promise.withResolvers<void>()
+  await page.route(/\/global\/config(?:\?|$)/, async (route) => {
+    if (route.request().method() === "PATCH") await engine.promise
+    return route.fallback()
+  })
+  const reset = button(page, "Reset to defaults")
+  await reset.press("Enter")
+  await page.getByRole("alertdialog").getByRole("button", { name: "Save anyway" }).press("Enter")
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(reset).toBeDisabled()
+  // Longer than the frame looks for the place the keyboard goes back to.
+  await page.waitForTimeout(800)
+  engine.resolve()
+  await expect(reset).toHaveCount(0)
+  await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
+})
+
 test("workflows and the question before a run are the same setting here and on the Playbooks page", async ({
   page,
 }) => {

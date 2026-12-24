@@ -1,5 +1,6 @@
 import { createEffect, createMemo, For, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
+import { oneClick, oneKey } from "@/utils/one-press"
 import { cloudApi, type CloudDeployment } from "../cloud-api"
 import { deployRepairPrompt } from "../cloud-handoff"
 import { vercelApi, vercelErrorText, type VercelDeployment, type VercelProjectStatus } from "./vercel-api"
@@ -204,7 +205,8 @@ export function VercelDeployments(props: {
                 data-variant="warning"
                 type="button"
                 disabled={Boolean(state.busy)}
-                onClick={() => confirm.request("rollback-previous", () => void rollbackPrevious(target()))}
+                onKeyDown={oneKey}
+                onClick={oneClick(() => confirm.request("rollback-previous", () => void rollbackPrevious(target())))}
               >
                 {confirm.armed("rollback-previous") ? `Confirm roll back to ${target().id}?` : "Roll back production"}
               </button>
@@ -374,9 +376,10 @@ export function VercelDeployments(props: {
                           }
                           type="button"
                           disabled={Boolean(state.busy)}
-                          onClick={() =>
-                            confirm.request(`${action}-${deployment.id}`, () => void act(deployment, action))
-                          }
+                          onKeyDown={oneKey}
+                          onClick={oneClick(() =>
+                            confirm.request(`${action}-${deployment.id}`, () => void act(deployment, action)),
+                          )}
                         >
                           {state.busy === `${action}-${deployment.id}` ? "Working…" : actionLabel(action, deployment)}
                         </button>

@@ -25,8 +25,8 @@ import { Worktree as WorktreeState } from "@/utils/worktree"
 import { buildRequestParts, withSyntheticText } from "./build-request-parts"
 import { setCursorPosition } from "./editor-dom"
 import { formatServerError } from "@/utils/server-errors"
-import { ScopedKey } from "@/utils/server-scope"
-import { createPromptSubmissionState, promptWords, same } from "./submission-state"
+import { ScopedKey, ServerScope } from "@/utils/server-scope"
+import { cameInFront, createPromptSubmissionState, promptWords, same } from "./submission-state"
 import { initialSessionTitle } from "./session-title"
 import {
   classifyTaskDifficulty,
@@ -171,6 +171,8 @@ export function queues(
 
 type FollowupSendInput = {
   client: DirectorySDK["client"]
+  /** The server `client` asks. Only this computer's own engine is told the full path of an attached file. */
+  scope?: ServerScope
   serverSync: ServerSync
   sync: DirectorySync
   draft: FollowupDraft
@@ -360,6 +362,7 @@ export async function sendFollowupDraft(input: FollowupSendInput) {
           sessionID: input.draft.sessionID,
           messageID,
           sessionDirectory: input.draft.sessionDirectory,
+          paths: input.scope === ServerScope.local,
           syntheticSlots: SYNTHETIC_SLOTS,
         }),
         agent === RESEARCH ? input.draft.research : undefined,
@@ -536,6 +539,12 @@ export function restorePastes(draft: object, text: string, marked: readonly stri
   if (found.length === 0) return
   const known = drafts.get(draft) ?? []
   drafts.set(draft, newest([...known, ...found.filter((item) => !known.includes(item))]))
+}
+
+/** What a draft held stands in another one now, and what was pasted into it with it. */
+export function movePastes(from: object, to: object) {
+  restorePastes(to, "", drafts.get(from))
+  drafts.delete(from)
 }
 
 /** What a sent text part says the user pasted into it (BrainSchema.PASTED), as text. */
@@ -806,8 +815,6 @@ const PLAN_CLOSE_MS = 3_000
 // First sends of a new session that are under way, by draft. Kept outside the composer: a draft that is left and opened
 // again while its worktree or its session is being made gets a new composer, and must not send a second time.
 const [firstSends, setFirstSends] = createSignal<ReadonlySet<string>>(new Set())
-/** The conversations whose engine is being told the mode before a message goes out. */
-const settling = new Set<string>()
 
 /** How many sends of each draft have ended. One that began before the last of them ended is the same send again. */
 const endedSends = new Map<string, number>()
@@ -839,7 +846,9 @@ const sessionSendKey = (scope: Parameters<typeof ScopedKey.from>[0], sessionID: 
 
 // The composers that show each box, by their mode: a draft can be left and opened again while its message is on its way.
 const shown = new WeakMap<object, readonly Accessor<"normal" | "shell">[]>()
-const terminalBox = (box: object) => !!shown.get(box)?.some((mode) => mode() === "shell")
+/** Whether what this box holds, or what is typed into it now, goes to the terminal. */
+export const terminalBox = (box: { shell: () => boolean }) =>
+  box.shell() || !!shown.get(box)?.some((mode) => mode() === "shell")
 // Boxes still shown after their first message went out, with what gives their session the words written there since.
 // `shell`: the box is a terminal's by now. Resolves false when there were no words.
 const started = new WeakMap<object, (shell: boolean) => boolean>()
@@ -916,6 +925,8 @@ type PromptSubmitInput = {
   zdr?: () => ZdrSend | undefined
   /** Whether `model` has no context size, so a message to it is refused; if so, asks for one. */
   unsized?: (model: { providerID: string; modelID: string }) => boolean
+  /** Whether the draft is by now for the cloud computer, so nothing may run here. */
+  elsewhere?: () => boolean
 }
 
 export function createPromptSubmit(input: PromptSubmitInput) {
@@ -1129,6 +1140,97 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     })
   }
 
+  /** The folder a new session starts in: the one that is open, the chosen worktree, or one made now. */
+  const startFolder = async (destination: ReturnType<typeof sdk>, selection: string) => {
+    if (selection === "main") return destination.directory
+    if (selection !== "create") return selection
+    const failed = (description: string) =>
+      void showToast({ title: language.t("prompt.toast.worktreeCreateFailed.title"), description })
+    const made = await destination.client.worktree
+      .create({ directory: destination.directory })
+      .then((answer) => answer.data)
+      .catch((error) => failed(errorMessage(error)))
+    if (!made?.directory) return failed(language.t("common.requestFailed"))
+    WorktreeState.pending(destination.scope, made.directory)
+    return made.directory
+  }
+
+  /** The page goes on to the session its draft has just made. */
+  const openSession = (
+    session: Session,
+    directory: string,
+    draft: { id: string; server: DraftTab["server"] } | undefined,
+    autoAccept: boolean,
+    model?: { providerID: string; modelID: string },
+  ) => {
+    seed(directory, session)
+    if (autoAccept) void permission.enableAutoAccept(session.id, directory)
+    if (input.askInSession?.()) void permission.disableAutoAccept(session.id, directory)
+    local.session.promote(directory, session.id, model)
+    layout.handoff.setTabs(base64Encode(directory), session.id)
+    if (draft) return tabs.promoteDraft(draft.id, { server: draft.server, sessionId: session.id })
+    navigate(`/${base64Encode(directory)}/session/${session.id}`)
+  }
+
+  /**
+   * Makes a draft's session with the draft's words in its box, and sends nothing: a job for the cloud computer starts
+   * from an open conversation. `made` is told the session before its page opens.
+   */
+  const openUnsent = async (made: (sessionID: string) => void) => {
+    const key = firstSendKey()
+    if (!key || firstSending() || started.has(prompt.capture())) return
+    const first = firstSend(key)
+    if (!first.take()) return
+    const destination = sdk()
+    const box = prompt.capture()
+    const draftID = search.draftId
+    const draft = draftID ? { id: draftID, server: tabs.draft(draftID).server } : undefined
+    const from = { ...(draft ? { draft } : {}), directory: destination.directory }
+    const selection = input.newSessionWorktree?.() || "main"
+    // As the box shows it now: it can change, and leaving the page ends Plan mode, while the session is being made.
+    const autoAccept = !planMode.enabled() && input.autoAccept()
+    const directory = await startFolder(destination, selection)
+    if (!directory) return first.release()
+    const client =
+      directory === destination.directory
+        ? destination.client
+        : destination.createClient({ directory, throwOnError: true })
+    const session = await client.session
+      .create({ title: initialSessionTitle(promptWords(box.current()), []) })
+      .then((answer) => answer.data ?? undefined)
+      .catch((error) => {
+        showToast({ title: language.t("prompt.toast.sessionCreateFailed.title"), description: errorMessage(error) })
+        return undefined
+      })
+      .finally(first.release)
+    if (!session) {
+      if (selection === "create") input.onNewSessionWorktreeMade?.(directory, from)
+      return
+    }
+    input.onNewSessionWorktreeReset?.(draftID)
+    made(session.id)
+    const next = prompt.capture({ dir: base64Encode(directory), id: session.id })
+    // The box stays on screen until the session's page is drawn, so its words go over then.
+    const pass = (terminal: boolean) => {
+      started.delete(box)
+      // The session's box would send a terminal command as a message.
+      const command = terminal || box.shell()
+      if (command) input.addToHistory(box.current(), "shell")
+      if (!command) {
+        next.set(box.current(), promptWords(box.current()).length)
+        box.context.items().forEach(next.context.add)
+        restorePastes(next, "", drafts.get(box))
+      }
+      drafts.delete(box)
+      box.reset()
+      return !command
+    }
+    const open = !!shown.get(box)?.length
+    if (open) started.set(box, pass)
+    openSession(session, directory, draft, autoAccept)
+    if (!open) pass(false)
+  }
+
   const isCustomCommand = (text: string) => {
     const [head] = text.split(" ")
     return head.startsWith("/") && sync().data.command.some((command) => command.name === head.slice(1))
@@ -1270,7 +1372,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // The session route keeps this composer when only the session changes, so a send that outlasts a switch would
     // otherwise go to the session now open. A draft tab has no session id: its draft id names it instead, and the tab
     // the send started on is the one promoted to the new session.
-    const sessionID = params.id
+    const sessionID = prepared?.sessionID ?? params.id
     const draftID = search.draftId
     const from = {
       ...(draftID ? { draft: { id: draftID, server: tabs.draft(draftID).server } } : {}),
@@ -1278,6 +1380,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     const draftTab = () => tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === draftID)
     const elsewhere = () => sdk().client !== destination.client || params.id !== sessionID || search.draftId !== draftID
+    // "Use {model}" can be clicked after another session was opened: it is not that one's model to change.
+    const zdrNow = () => {
+      const zdr = input.zdr?.()
+      return zdr && { ...zdr, use: (model: ZdrChoice) => (elsewhere() ? undefined : zdr.use(model)) }
+    }
     // A draft moved to another repository keeps its id, and this composer, built again there, cannot see it.
     const rebased = () =>
       !!from.draft && !sameRepository(draftTab(), { server: from.draft.server, directory: from.directory })
@@ -1348,10 +1455,19 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       setModelWaits((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== waiting)))
       // Of a composer that left and came back, the words stand in the box.
       if (strayed() || left.gone) return
-      // Edited while it waited: the composer now holds a newer draft than this message.
-      if (!same(target.current(), currentPrompt)) return
-      // Escape or "!" made a message of a command, or the other way round: it must not run as what it was not.
-      if ((planMode.enabled() || prepared ? "normal" : input.mode()) !== mode) return
+      // Edited while it waited: the composer now holds a newer draft than this message. Or Escape or "!" made a message
+      // of a command, or the other way round: it must not run as what it was not.
+      if (
+        !same(target.current(), currentPrompt) ||
+        (planMode.enabled() || prepared ? "normal" : input.mode()) !== mode
+      ) {
+        if (input.signature?.())
+          showToast({
+            title: language.t("vxs.new.waiting.title"),
+            description: language.t("vxs.new.waiting.changed"),
+          })
+        return
+      }
       // The mode, the comments and the worktree may have changed meanwhile, so everything is read again.
       return submit(options, first, slot, true)
     }
@@ -1360,7 +1476,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const selectedVariant = local.model.variant.current()
     // Under zero data retention the picker lists only Ready models, so a choice none of them resolves (an old
     // conversation's free model, or nothing Ready yet) gets the composer's reason, not the connect flow.
-    const unresolved = currentModel || mode === "shell" ? undefined : input.zdr?.()
+    const unresolved = currentModel || mode === "shell" ? undefined : zdrNow()
     const unresolvedHeld = unresolved?.refusal()
     if (unresolved && unresolvedHeld) {
       showZdrRefusal(unresolvedHeld, unresolved)
@@ -1481,7 +1597,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const researchScope = agent === RESEARCH ? input.researchScope?.() : undefined
 
     // A shell command asks no model. Anything else to a model zero data retention refuses stays in the composer.
-    const zdr = mode === "shell" ? undefined : input.zdr?.()
+    const zdr = mode === "shell" ? undefined : zdrNow()
     const held = zdr?.refusal(model)
     if (held) {
       showZdrRefusal(held, zdr, model)
@@ -1512,6 +1628,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     // Slow answers and a dialog came between: what is open now may be another session, and it never gets this message.
     if (strayed(true)) return
+    if (first && input.elsewhere?.()) {
+      showToast({ title: language.t("vxs.new.waiting.title"), description: language.t("vxs.new.waiting.changed") })
+      return
+    }
     if (first && !first.take()) return
 
     if (!prepared) {
@@ -1528,32 +1648,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     let client = destination.client
 
     if (isNewSession) {
-      if (worktreeSelection === "create") {
-        const createdWorktree = await client.worktree
-          .create({ directory: projectDirectory })
-          .then((x) => x.data)
-          .catch((err) => {
-            showToast({
-              title: language.t("prompt.toast.worktreeCreateFailed.title"),
-              description: errorMessage(err),
-            })
-            return undefined
-          })
-
-        if (!createdWorktree?.directory) {
-          showToast({
-            title: language.t("prompt.toast.worktreeCreateFailed.title"),
-            description: language.t("common.requestFailed"),
-          })
-          return
-        }
-        WorktreeState.pending(destination.scope, createdWorktree.directory)
-        sessionDirectory = createdWorktree.directory
-      }
-
-      if (worktreeSelection !== "main" && worktreeSelection !== "create") {
-        sessionDirectory = worktreeSelection
-      }
+      const folder = await startFolder(destination, worktreeSelection)
+      if (!folder) return
+      sessionDirectory = folder
 
       if (sessionDirectory !== projectDirectory) {
         client = destination.createClient({
@@ -1595,16 +1692,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (!created && worktreeSelection === "create") input.onNewSessionWorktreeMade?.(sessionDirectory, from)
       if (created) {
         input.onNewSessionWorktreeReset?.(draftID)
-        seed(sessionDirectory, created)
         session = created
-        if (shouldAutoAccept) void permission.enableAutoAccept(session.id, sessionDirectory)
-        if (input.askInSession?.()) void permission.disableAutoAccept(session.id, sessionDirectory)
-        local.session.promote(sessionDirectory, session.id, upgraded)
-        layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
         // Read before the page changes, which starts the new session's box as a message box.
         shellBox = input.mode() === "shell"
-        if (from.draft) tabs.promoteDraft(from.draft.id, { server: from.draft.server, sessionId: session.id })
-        else navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
+        openSession(created, sessionDirectory, from.draft, shouldAutoAccept, upgraded)
         submission.retarget(prompt.capture({ dir: base64Encode(sessionDirectory), id: session.id }))
       }
     }
@@ -1662,8 +1753,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     // This box has started its session: what is in it now, or written there later, belongs to that one.
     const follow = (terminal = false) => {
       if (!first) return
-      const pass = (shell: boolean) => {
+      const pass = (left: boolean) => {
         started.delete(target)
+        const shell = left || target.shell()
         const words = target.current()
         const there = submission.target()
         const command =
@@ -1674,8 +1766,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           target.reset()
         }
         if (!submission.carry()) return false
-        restorePastes(there, "", drafts.get(target))
-        drafts.delete(target)
+        movePastes(target, there)
         return true
       }
       if (!shown.get(target)?.length) return void pass(false)
@@ -1719,6 +1810,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       if (restored.joined && command) return false
       if (mode === "shell" && !open) return false
       if (mode !== "shell" && terminal && !open) return false
+      if (restored.joined) cameInFront(restored.target, restored.target.current(), restored.prompt)
       restored.target.set(restored.prompt, input.promptLength(restored.prompt))
       restorePastes(restored.target, text)
       if (prepared) return true
@@ -1735,38 +1827,35 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return true
     }
 
-    // Queued or sent, now or later: from here on the engine asks as the mode on the box says. The words are still in the
-    // box meanwhile, so a second Enter is the same message again.
-    if (settling.has(session.id)) {
-      restorePastes(target, "", marks)
-      return
-    }
-    const conversation = session.id
-    settling.add(conversation)
-    const taken = await permission
-      .settle(conversation, sessionDirectory, client)
-      .finally(() => settling.delete(conversation))
+    // Queued or sent, now or later: from here on the engine asks as the mode on the box says. A plan's button and a typed
+    // message can both be here: the engine is told for one after the other, and they go out in that order.
+    const taken = await permission.settle(session.id, sessionDirectory, client)
+    // What follows asks the page for its queue, its plan and its comments, and they are those of the session open now: a
+    // message whose page is gone stays in its box. A first message left its page itself, and goes to its own session.
+    const astray = () => !isNewSession && strayed(true)
     // The words never left their box. Those of a first message go on to the session that was made for it.
-    if (!taken) {
+    if (!taken || astray()) {
       restorePastes(target, "", marks)
       follow(mode === "shell")
       return
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
-    // The engine refuses a shell command while a plan waits, so one typed there waits in the queue as well.
-    const blockedQueue = (mode === "normal" || input.plan?.waiting()) && input.queueWhileBlocked?.()
+    // The engine refuses a shell command during a run and while a plan waits, so one typed there waits in the queue too.
+    const blockedQueue = (mode === "normal" || busy || input.plan?.waiting()) && input.queueWhileBlocked?.()
     // A plan's button never waits in the queue: the plan would still offer it, and a second press would add another.
     if (
       !prepared &&
       !isNewSession &&
       (blockedQueue || (!isPlanMode && queues(input.shouldQueue, { alternate, command: mode === "shell" || slash })))
     ) {
-      if (input.onQueue?.(mode === "shell" ? { ...draft, shell: true } : draft) === false) {
+      // A command carries no comments and no files from the box: they stay there, as when it is sent at once.
+      const queued = mode === "shell" || slash ? { ...draft, context: [] } : draft
+      if (input.onQueue?.(mode === "shell" ? { ...queued, shell: true } : queued) === false) {
         restorePastes(target, "", marks)
         return
       }
-      for (const item of context) submission.target().context.remove(item.key)
+      for (const item of queued.context) submission.target().context.remove(item.key)
       clearInput()
       return true
     }
@@ -1783,6 +1872,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
         restorePastes(target, "", marks)
         follow(mode === "shell")
+        return
+      }
+      if (astray()) {
+        restorePastes(target, "", marks)
         return
       }
     }
@@ -1923,6 +2016,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const sending = sendFollowupDraft({
       client,
+      scope: destination.scope,
       sync: sync(),
       serverSync: serverSync(),
       draft,
@@ -1952,7 +2046,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         const refused = zdrRefusal(err)
         if (err instanceof ComputerSendGate.Refusal) refuseComputer(err)
         // Zero data retention refused it before anything was saved or sent.
-        else if (refused) showZdrRefusal(refused, input.zdr?.(), model)
+        else if (refused) showZdrRefusal(refused, zdrNow(), model)
         // A prompt the engine refused is also the session's error, which the notifications show.
         else if (showSessionErrorOnce("reply", session.id, errorMessage(err)))
           showToast({
@@ -1984,6 +2078,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   return {
     abort,
     handleSubmit,
+    openUnsent,
     sending,
   }
 }

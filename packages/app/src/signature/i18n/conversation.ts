@@ -6,6 +6,8 @@ export const conversation = {
   "vxs.chatPlace.unsent": "Your message was not sent",
   "vxs.chatPlace.unsent.changed": "You changed it while its conversation was loading. Send it again.",
   "vxs.chatPlace.unsent.left": "Its conversation was still loading. It is still in its message box.",
+  "vxs.work.waiting": "Waiting for {{model}} on this computer: it answers another request first",
+  "vxs.work.waiting.host": "Waiting for {{model}} on {{host}}: it answers another request first",
   "vxs.work.editing": "Editing {{target}}",
   "vxs.work.writing": "Writing {{target}}",
   "vxs.work.reading": "Reading {{target}}",

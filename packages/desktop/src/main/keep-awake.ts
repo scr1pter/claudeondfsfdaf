@@ -27,6 +27,10 @@ import type { Computer } from "@vectordevai/schema/computer"
  * Except while a paired phone watches (Vector Remote, WP A41: `watching`): the person can answer from the phone, so
  * every busy session holds the blocker, one waiting on a prompt included, for as long as the phone stays. The relay
  * closes a phone that sends nothing for 30 minutes, which ends the watch.
+ *
+ * The same sessions tell background mode whether closing the last window would stop work (`sessions()`). There a wrong
+ * "nothing runs" loses work, so it leans the other way: a session waiting on the user counts, silence ends nothing
+ * (after the computer slept everything is old news), and a session whose status could not be read again keeps counting.
  */
 
 const SILENCE_MS = 5 * 60_000
@@ -36,6 +40,8 @@ const RETRY_MS = 1_000
 const RETRY_MAX_MS = 30_000
 const WATCHDOG_MAX_MS = 15_000
 const SEED_TIMEOUT_MS = 10_000
+// Failed connections in a row, a few minutes with the growing delay, after which the engine counts as gone.
+const GONE_AFTER = 10
 const BUSY = new Set(["busy", "retry"])
 const ASKED = new Set(["permission.asked", "question.asked", "permission.v2.asked", "question.v2.asked"])
 const ANSWERED = new Set([
@@ -95,6 +101,8 @@ export function startKeepAwake(input: {
   retryMs?: number
   /** Whether a paired phone is attached and watching (Remote); call `refresh()` when it changes. */
   watching?: () => boolean
+  /** `sessions()` would answer differently now. */
+  changed?: () => void
   log?: (message: string, meta?: Record<string, unknown>) => void
 }) {
   const silenceMs = input.silenceMs ?? SILENCE_MS
@@ -111,6 +119,8 @@ export function startKeepAwake(input: {
   const unlisted = new Map<string, number>()
   // Each prompt waiting on the user, with the session that asked it.
   const waiting = new Map<string, string>()
+  // Sessions that ran when last read and that a later read could not ask about, with the location they ran in.
+  const doubted = new Map<string, string | undefined>()
   const locations = new Map<string, KeepAwakeLocation>()
   let held: number | undefined
   // When a seeded connection was last heard from; only that keeps the blocker held.
@@ -125,11 +135,28 @@ export function startKeepAwake(input: {
   // The seeded connection the drains are read for; a read that outlives it says nothing about the next one.
   let live: AbortSignal | undefined
   let polling = false
+  let doubting = false
+  // Prompts answered while the sessions in doubt are asked about, which that read may still list.
+  const answeredMeanwhile = new Set<string>()
   let again = false
   // A read put off until `pollMs` after a read that did not list a session asking again.
   let deferred: ReturnType<typeof setTimeout> | undefined
+  let failures = 0
+  let told = "0/0"
+
+  const running = () => {
+    if (stopped || failures >= GONE_AFTER) return { working: 0, waiting: 0 }
+    const sessions = new Set([...busy.keys(), ...drains, ...doubted.keys()])
+    const blocked = new Set(waiting.values())
+    return { working: sessions.size, waiting: [...sessions].filter((sessionID) => blocked.has(sessionID)).length }
+  }
 
   const apply = () => {
+    const now = running()
+    if (told !== `${now.working}/${now.waiting}`) {
+      told = `${now.working}/${now.waiting}`
+      input.changed?.()
+    }
     const sessions = new Set([...busy.keys(), ...drains])
     const blocked = new Set(waiting.values())
     const watched = input.watching?.() === true
@@ -153,10 +180,12 @@ export function startKeepAwake(input: {
 
   // A drain that ended has nothing left to ask, like a session that went idle.
   const setDrains = (ids: readonly string[]) => {
-    const ended = [...drains].filter((sessionID) => !ids.includes(sessionID))
+    const known = [...drains, ...[...doubted].flatMap((entry) => (entry[1] === undefined ? [entry[0]] : []))]
+    const ended = known.filter((sessionID) => !ids.includes(sessionID))
     for (const entry of waiting) if (ended.includes(entry[1])) waiting.delete(entry[0])
     drains.clear()
     ids.forEach((sessionID) => drains.add(sessionID))
+    for (const entry of doubted) if (entry[1] === undefined) doubted.delete(entry[0])
   }
 
   // A read that fails forgets the drains rather than holding the blocker on old news; the next read counts them again.
@@ -183,7 +212,14 @@ export function startKeepAwake(input: {
     }
     void input.source
       .drains(AbortSignal.any([signal, AbortSignal.timeout(SEED_TIMEOUT_MS)]))
-      .then(settle, () => settle([]))
+      .then(settle, () => {
+        if (live !== signal) return
+        // Those known, with the prompts they wait on, and those whose activity asked for this read: a later read tells.
+        const at = Date.now()
+        ;[...drains, ...asked].forEach((sessionID) => doubted.set(sessionID, undefined))
+        drains.clear()
+        asked.forEach((sessionID) => unlisted.set(sessionID, at))
+      })
       .finally(() => {
         polling = false
         apply()
@@ -191,6 +227,38 @@ export function startKeepAwake(input: {
         again = false
         poll()
       })
+  }
+
+  // Asks the locations of the doubted sessions again, so that one that ended unheard does not count for ever. Only what
+  // is still in doubt when the answer comes is settled by it: an event since then knows better.
+  const askDoubted = () => {
+    const signal = live
+    const keys = new Set([...doubted.values()].filter((key) => key !== undefined))
+    if (!signal || doubting || keys.size === 0) return
+    doubting = true
+    const limit = () => AbortSignal.any([signal, AbortSignal.timeout(SEED_TIMEOUT_MS)])
+    void Promise.allSettled(
+      [...keys].map(async (key) => {
+        const location = locations.get(key)
+        const both = location
+          ? await Promise.all([input.source.statuses(location, limit()), input.source.requests(location, limit())])
+          : undefined
+        if (live !== signal) return
+        const settled = [...doubted].flatMap((entry) => (entry[1] === key ? [entry[0]] : []))
+        settled.forEach((sessionID) => {
+          doubted.delete(sessionID)
+          if (BUSY.has(both?.[0][sessionID]?.type ?? "")) busy.set(sessionID, key)
+        })
+        both?.[1]
+          .filter((request) => settled.includes(request.sessionID) && busy.has(request.sessionID))
+          .filter((request) => !answeredMeanwhile.has(request.id))
+          .forEach((request) => waiting.set(request.id, request.sessionID))
+      }),
+    ).finally(() => {
+      doubting = false
+      answeredMeanwhile.clear()
+      apply()
+    })
   }
 
   const handle = (event: KeepAwakeEvent) => {
@@ -225,6 +293,7 @@ export function startKeepAwake(input: {
       const key = locationKey(location)
       locations.set(key, location)
       busy.delete(change.sessionID)
+      doubted.delete(change.sessionID)
       if (BUSY.has(change.status.type)) {
         busy.set(change.sessionID, key)
         return
@@ -241,7 +310,9 @@ export function startKeepAwake(input: {
     }
     if (ANSWERED.has(type)) {
       const answered = Option.getOrUndefined(Schema.decodeUnknownOption(AnsweredProperties)(event.payload.properties))
-      if (answered) waiting.delete(answered.requestID)
+      if (!answered) return
+      waiting.delete(answered.requestID)
+      if (doubting) answeredMeanwhile.add(answered.requestID)
       return
     }
     if (type !== "server.instance.disposed") return
@@ -251,6 +322,7 @@ export function startKeepAwake(input: {
     // ends its own sessions' prompts, never those of a V2 drain: the runner is process-global and keeps waiting.
     for (const entry of locations) if (entry[1].directory === disposed.directory) locations.delete(entry[0])
     for (const entry of busy) if (!locations.has(entry[1])) busy.delete(entry[0])
+    for (const entry of doubted) if (entry[1] && !locations.has(entry[1])) doubted.delete(entry[0])
     for (const entry of waiting) if (!busy.has(entry[1]) && !drains.has(entry[1])) waiting.delete(entry[0])
   }
 
@@ -290,6 +362,12 @@ export function startKeepAwake(input: {
         sources: failed.length,
         error: String(failed[0]),
       })
+    const answered = new Set(answers.flatMap((answer) => (answer.status === "fulfilled" ? [answer.value.key] : [])))
+    const before = new Map([...doubted, ...busy, ...[...drains].map((sessionID) => [sessionID, undefined] as const)])
+    doubted.clear()
+    for (const entry of before)
+      if (entry[1] === undefined ? drained.status === "rejected" : !answered.has(entry[1]))
+        doubted.set(entry[0], entry[1])
     busy.clear()
     drains.clear()
     waiting.clear()
@@ -334,7 +412,6 @@ export function startKeepAwake(input: {
   }
 
   const run = async () => {
-    let failures = 0
     while (!stopped) {
       const before = seeded
       await connect().catch((error: unknown) => {
@@ -358,9 +435,10 @@ export function startKeepAwake(input: {
     Math.min(silenceMs / 4, stalledMs / 4, WATCHDOG_MAX_MS),
   )
   watchdog.unref()
-  // Only a read of the drains says one ended.
+  // Only a read says that a drain, or a session in doubt, ended.
   const poller = setInterval(() => {
-    if (drains.size > 0) poll()
+    if (drains.size > 0 || [...doubted.values()].includes(undefined)) poll()
+    askDoubted()
   }, pollMs)
   poller.unref()
   void run()
@@ -370,6 +448,8 @@ export function startKeepAwake(input: {
     refresh() {
       apply()
     },
+    /** The sessions at work in this engine, and how many of them wait for the user. */
+    sessions: running,
     stop() {
       stopped = true
       clearInterval(watchdog)
@@ -389,6 +469,8 @@ export function startKeepAwake(input: {
  * the user opted in, the computer takes jobs and it is on AC power, and released by its caller (everywhere-awake.ts).
  */
 const desktopWork = new Set<symbol>()
+const desktopRuns = new Set<symbol>()
+let desktopRunsChanged: (() => void) | undefined
 let desktopBlocker: PowerBlocker | undefined
 let desktopHeld: number | undefined
 
@@ -455,13 +537,26 @@ export function createComputerKeepAwake(input: {
 export function whileDesktopWorks<T>(work: () => Promise<T>) {
   const token = Symbol()
   desktopWork.add(token)
+  desktopRuns.add(token)
   syncDesktopWork()
+  desktopRunsChanged?.()
   return Promise.resolve()
     .then(work)
     .finally(() => {
       desktopWork.delete(token)
+      desktopRuns.delete(token)
       syncDesktopWork()
+      desktopRunsChanged?.()
     })
+}
+
+/** How many pieces of work whileDesktopWorks runs now. They live in this process, so quitting ends them. */
+export function desktopRunCount() {
+  return desktopRuns.size
+}
+
+export function onDesktopRunsChanged(changed: (() => void) | undefined) {
+  desktopRunsChanged = changed
 }
 
 /**

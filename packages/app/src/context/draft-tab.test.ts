@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { sameRepository, updatedDraft } from "./draft-tab"
+import { localCheckout, sameRepository, updatedDraft } from "./draft-tab"
 
 const draft = { server: "local", directory: "/repo/a", worktree: "/worktrees/a-1" as string | undefined }
 
@@ -21,5 +21,19 @@ describe("a draft's worktree", () => {
     expect(sameRepository({ ...draft, directory: "/repo/b" }, draft)).toBe(false)
     expect(sameRepository({ ...draft, server: "cloud" }, draft)).toBe(false)
     expect(sameRepository(undefined, draft)).toBe(false)
+  })
+})
+
+describe("Local checkout", () => {
+  const root = "/repo"
+
+  test("is the repository's own folder when that or one of its worktrees was opened", () => {
+    expect(localCheckout({ opened: root, root, worktrees: [] })).toBe("main")
+    expect(localCheckout({ opened: "/trees/one", root, worktrees: ["/trees/one"] })).toBe(root)
+  })
+
+  test("is the opened folder when that is inside the repository, or in none", () => {
+    expect(localCheckout({ opened: "/repo/packages/app", root, worktrees: ["/trees/one"] })).toBeUndefined()
+    expect(localCheckout({ opened: "/plain", root: undefined, worktrees: [] })).toBeUndefined()
   })
 })

@@ -5,6 +5,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { McpStatus } from "@vectordevai/sdk/v2/client"
 import type { JSX } from "solid-js"
 import { dict } from "../i18n/en"
+import type { ServerConnection } from "@/context/server"
 import { ServerScope } from "../utils/server-scope"
 import type { DialogSelectPlugins } from "./dialog-select-plugins"
 
@@ -40,6 +41,9 @@ const cleanups: (() => void)[] = []
 // What useMcpAdd resolves with: the status the engine reported for the server once it tried to start it.
 const installs: unknown[] = []
 const installed: { status: McpStatus | undefined } = { status: undefined }
+// The engine the app is connected to. Its first tests run on the one the desktop starts itself.
+const engine = { scope: ServerScope.local }
+const toasts: { title?: string; description?: string }[] = []
 
 beforeAll(async () => {
   Bun.plugin({
@@ -63,7 +67,10 @@ beforeAll(async () => {
   mock.module("@/context/platform", () => ({
     usePlatform: () => ({ platform: "desktop", storage: desktop.storage, computer: { supported: true } }),
   }))
-  mock.module("@/context/server-sdk", () => ({ useServerSDK: () => () => ({ scope: ServerScope.local }) }))
+  mock.module("@/context/server-sdk", () => ({
+    useServerSDK: () => () => ({ scope: engine.scope }),
+  }))
+  mock.module("@/utils/toast", () => ({ showToast: (options: (typeof toasts)[number]) => toasts.push(options) }))
   mock.module("@/context/sync", () => ({
     useSync: () => () => ({
       data: { config: {}, mcp: { "computer-use": { status: "connected" } } },
@@ -203,5 +210,52 @@ describe("plugins dialog token form", () => {
     const view = await submitToken("ghp_example")
     expect(installs).toMatchObject([{ name: "github", secrets: { token: "ghp_example" } }])
     expect(view.form()).toBeNull()
+  })
+})
+
+describe("a plugin that runs through npx", () => {
+  const PATH = "/opt/node/bin/npx"
+  const connect = async (scope: ServerScope, available = true) => {
+    installs.length = 0
+    toasts.length = 0
+    installed.status = { status: "connected" }
+    engine.scope = scope
+    const window = globalThis.window as unknown as { api?: object }
+    // The desktop resolves the runner on this computer.
+    window.api = {
+      runtime: {
+        preparePluginCommand: async (command: string[]) => ({
+          command: available ? [PATH, ...command.slice(1)] : command,
+          status: { name: "npx", available, error: available ? undefined : "npx was not found." },
+        }),
+      },
+    }
+    cleanups.push(() => delete window.api)
+    mount({})
+    desktop.release()
+    const row = document.querySelector('[data-plugin="chrome-devtools"]')!
+    ;[...row.querySelectorAll("button")].find((button) => button.textContent!.startsWith("Connect"))!.click()
+    await settle()
+    return installs as { config: { command: string[] } }[]
+  }
+  const elsewhere = ["https://build-box.example.com", "wsl:Ubuntu"].map((key) =>
+    ServerScope.fromServerKey(key as ServerConnection.Key),
+  )
+
+  test("gets this computer's path of the runner only on an engine that runs on this computer", async () => {
+    expect((await connect(ServerScope.local))[0]!.config.command[0]).toBe(PATH)
+    for (const cleanup of cleanups.splice(0)) cleanup()
+    for (const scope of elsewhere) {
+      expect((await connect(scope))[0]!.config.command[0]).toBe("npx")
+      for (const cleanup of cleanups.splice(0)) cleanup()
+      // What this computer has says nothing about that one.
+      expect(await connect(scope, false)).toHaveLength(1)
+      for (const cleanup of cleanups.splice(0)) cleanup()
+    }
+  })
+
+  test("says that the runner is missing on this computer", async () => {
+    expect(await connect(ServerScope.local, false)).toHaveLength(0)
+    expect(toasts).toMatchObject([{ description: "npx was not found." }])
   })
 })

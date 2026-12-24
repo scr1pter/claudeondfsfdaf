@@ -27,7 +27,8 @@ export async function setupSecureRuntimeSecrets() {
     // that the Mac lacks a secure store.
     throw new Error(
       process.platform === "darwin"
-        ? "Vector could not open its credential vault because macOS did not allow access to “Vector Safe Storage”. " +
+        ? "Vector could not open its credential vault because macOS did not allow access to " +
+          `“${app.getName()} Safe Storage”. ` +
           "Quit and reopen Vector, then choose Always Allow when macOS asks."
         : "Vector cannot open its credential vault because this system has no OS-backed secure storage. " +
           "Enable Credential Manager, libsecret, or KWallet and restart Vector.",
@@ -60,7 +61,10 @@ function encryptKey(key: Buffer) {
 }
 
 function decryptKey(ciphertext: Buffer) {
-  const key = Buffer.from(useSecureStorage(() => safeStorage.decryptString(ciphertext)), "base64")
+  const key = Buffer.from(
+    useSecureStorage(() => safeStorage.decryptString(ciphertext)),
+    "base64",
+  )
   if (key.byteLength !== 32) throw new Error("Vector's secure runtime key is invalid.")
   return key
 }
@@ -76,7 +80,7 @@ function useSecureStorage<T>(operation: () => T) {
 function secureStorageAccessError(cause: unknown) {
   const detail =
     process.platform === "darwin"
-      ? "Restart Vector and allow access to “Vector Safe Storage” when macOS Keychain asks. If access was previously denied, update that item in Keychain Access."
+      ? `Restart Vector and allow access to “${app.getName()} Safe Storage” when macOS Keychain asks. If access was previously denied, update that item in Keychain Access.`
       : "Unlock Credential Manager, libsecret, or KWallet, then restart Vector."
   return new Error(`Vector could not access the operating system's secure credential store. ${detail}`, { cause })
 }

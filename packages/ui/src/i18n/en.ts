@@ -208,6 +208,7 @@ export const dict: Record<string, string> = {
   "ui.tool.computer.blocked.user": "{{app}} is blocked in Settings › {{name}}.",
   "ui.tool.computer.blocked.company": "Your company doesn't allow {{name}} to use {{app}}.",
   "ui.tool.computer.blocked.denied": "The user said no to {{app}} for this conversation.",
+  "ui.tool.computer.blocked.unknown": "Vector can't tell which app this is, so {{name}} can't use it.",
   "ui.tool.computer.theApp": "the app",
   "ui.tool.computer.theScreen": "the screen",
   "ui.tool.computer.clickedIn": "Clicked in {{app}}",

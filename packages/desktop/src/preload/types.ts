@@ -335,7 +335,8 @@ export type VectorLocalAPI = {
 
 export type LocalMemoryAPI = {
   read: () => Promise<LocalMemoryState>
-  write: (content: string) => Promise<LocalMemoryState>
+  /** `expected` is the text the editor opened; a file that changed since is left alone (`conflict`). */
+  write: (content: string, expected?: string) => Promise<LocalMemoryState>
   clear: () => Promise<LocalMemoryState>
 }
 
@@ -472,7 +473,8 @@ export type BrowserAgentPageEvent = {
 
 /**
  * What the agent's browser for one task is doing, sent to every main window whether or not a Preview shows it: its
- * active page, its tab count, whether a command runs, whether a Preview shows it, and `closed` once it is gone.
+ * active page, its tab count, whether a command runs, whether a Preview shows it, `here` when that is this window's, and
+ * `closed` once it is gone.
  */
 export type BrowserAgentActivity = {
   contextId: string
@@ -481,6 +483,7 @@ export type BrowserAgentActivity = {
   tabs: number
   busy: boolean
   shown: boolean
+  here: boolean
   closed: boolean
 }
 
@@ -585,6 +588,8 @@ export type BrowserAgentTab = {
   loading: boolean
   /** The user keeps this page from Vector (setShared). */
   private?: boolean
+  /** Who opened the page's site here: the agent only after its asks. Absent once an import took that back. */
+  by?: "agent" | "user"
 }
 
 export type BrowserAgentDialog = {
@@ -776,6 +781,8 @@ export type ParallelWorkspaceRecord = {
   targetBranch?: string
   /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
   skipsCommitCheck?: boolean
+  /** A merge left the agent's own folder on the disk. Only Remove deletes it. */
+  folderKept?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -1036,6 +1043,8 @@ export type ElectronAPI = {
   ci: CiAPI
   spendLimits: SpendLimitsAPI
   failureMemory: FailureMemoryAPI
+  /** What this build calls itself: the start screen names its keychain item with it. */
+  appName?: string
   consumeInitialDeepLinks: () => Promise<string[]>
   /** The page handled these deep links, so a relaunch no longer passes the launch's copies on. */
   deepLinksHandled: (urls: string[]) => void
@@ -1167,7 +1176,8 @@ export type ElectronAPI = {
       expected?: { diff?: string; branch?: string },
     ) => Promise<ParallelWorkspaceRecord>
     discard: (id: string) => Promise<ParallelWorkspaceRecord>
-    remove: (id: string) => Promise<ParallelWorkspaceRecord[]>
+    /** `shown`: the question about files that would go, as it was on screen at this press. */
+    remove: (id: string, shown?: { question: string }) => Promise<ParallelWorkspaceRecord[]>
   }
   agentTasks: {
     list: (input: {

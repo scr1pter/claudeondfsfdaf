@@ -44,7 +44,7 @@ const legend: { mark: string; label: VxsKey; glyph: () => JSX.Element }[] = [
   { mark: "unread", label: "vxs.tree.view.legend.unread", glyph: () => <span data-slot="dot" /> },
 ]
 
-export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTMLElement | undefined }) {
+export function ViewMenu(props: { tree: Tree; host: string; remote: boolean; anchor: () => HTMLElement | undefined }) {
   const ctx = useFrameContext()
   const dialog = useDialog()
   const legendId = createUniqueId()
@@ -88,7 +88,7 @@ export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTM
         >
           {ctx.t("vxs.tree.view.archived")}
         </VxsMenuCheckboxItem>
-        <VxsMenuItem onSelect={() => props.tree.markAllRead()}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
+        <VxsMenuItem onSelect={() => props.tree.markAllRead(props.host)}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
         <VxsMenuSub>
           <VxsMenuSubTrigger>{ctx.t("vxs.tree.view.legend")}</VxsMenuSubTrigger>
           <VxsMenuSubContent
@@ -113,7 +113,7 @@ export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTM
           </VxsMenuSubContent>
         </VxsMenuSub>
         <VxsMenuSeparator />
-        <VxsMenuItem title={ctx.t("vxs.tree.view.settingsTitle")} onSelect={() => ctx.bridge.open.settings()}>
+        <VxsMenuItem title={ctx.t("vxs.tree.view.settingsTitle")} onSelect={() => ctx.bridge.open.settings("servers")}>
           {ctx.t("vxs.tree.view.settings")}
         </VxsMenuItem>
         <Show when={props.remote}>

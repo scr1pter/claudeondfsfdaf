@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync } from "node:fs"
 import path from "node:path"
 import { EffectDrizzleSqlite } from "@vectordevai/effect-drizzle-sqlite"
 import { layer } from "#sqlite"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Schedule } from "effect"
 import { DatabaseMigration } from "../database/migration"
 import { makeGlobalNode } from "../effect/app-node"
 import { Flag } from "../flag/flag"
@@ -59,6 +59,11 @@ export const migrations: readonly DatabaseMigration.Migration[] = [
   reviewMemorySource,
 ]
 
+/** Milliseconds a statement waits for another process that holds brain.db. */
+const BUSY = 5_000
+/** The same for one try at emptying the write-ahead log, and between tries. Five tries stay under a second in all. */
+const SCRUB_BUSY = 100
+
 const makeDatabase = EffectDrizzleSqlite.makeWithDefaults()
 export type Database = Effect.Success<typeof makeDatabase>
 
@@ -77,7 +82,7 @@ export const layerFor = (file: string) =>
       const db = yield* makeDatabase
       yield* db.run("PRAGMA journal_mode = WAL")
       yield* db.run("PRAGMA synchronous = NORMAL")
-      yield* db.run("PRAGMA busy_timeout = 5000")
+      yield* db.run(`PRAGMA busy_timeout = ${BUSY}`)
       yield* db.run("PRAGMA foreign_keys = ON")
       // Forgotten memory is overwritten on disk, not just unlinked from the b-tree.
       yield* db.run("PRAGMA secure_delete = ON")
@@ -100,6 +105,23 @@ export const layerFor = (file: string) =>
       }),
     ),
   )
+
+/**
+ * Empties the write-ahead log, after something the user erased or forgot. `secure_delete` overwrites the words in
+ * brain.db, but the log keeps every page as it was written, the erased words with them, for as long as Vector runs and
+ * after one that was killed. Another process reading at that moment can keep the log for later; the erase itself stands.
+ * SQLite waits for that process on the thread every session runs on, so each try is short, with a pause after it.
+ */
+export const scrub = Effect.fn("BrainDatabase.scrub")(function* (db: Database) {
+  const emptied = yield* db.run(`PRAGMA busy_timeout = ${SCRUB_BUSY}`).pipe(
+    Effect.andThen(db.get<{ busy: number }>("PRAGMA wal_checkpoint(TRUNCATE)")),
+    Effect.map((result) => !result?.busy),
+    Effect.orElseSucceed(() => false),
+    Effect.ensuring(db.run(`PRAGMA busy_timeout = ${BUSY}`).pipe(Effect.ignore)),
+    Effect.repeat({ until: (done) => done, times: 4, schedule: Schedule.spaced(SCRUB_BUSY) }),
+  )
+  if (!emptied) yield* Effect.logWarning("brain write-ahead log is in use and was not emptied after an erase")
+})
 
 /**
  * brain.db beside vector.db: latest, beta and prod share one; a development channel gets its own, so a dev build never

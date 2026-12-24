@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { AgentV2 } from "@vectordevai/core/agent"
 import { Database } from "@vectordevai/core/database/database"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -146,6 +146,19 @@ describe("PermissionV2", () => {
           .pipe(Effect.orDie)
         expect(yield* effects).toEqual([expected, expected])
       }
+    }),
+  )
+
+  it.effect("a waiting request can be listed when a tool left a metadata field undefined", () =>
+    Effect.gen(function* () {
+      yield* setup()
+      const service = yield* PermissionV2.Service
+      // As glob asks when the agent names no folder and no limit.
+      yield* service.ask(assertion({ action: "glob", metadata: { root: ".", path: undefined, limit: undefined } }))
+      const listed = yield* Schema.encodeUnknownEffect(Schema.toCodecJson(Schema.Array(PermissionV2.Request)))(
+        yield* service.list(),
+      )
+      expect(listed).toMatchObject([{ action: "glob", metadata: { root: "." } }])
     }),
   )
 

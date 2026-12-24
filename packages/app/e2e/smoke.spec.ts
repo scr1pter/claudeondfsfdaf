@@ -66,6 +66,7 @@ test.describe("the new design", () => {
     await page.reload()
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("What should we build?")
     await staysAway(page)
+    await expect(checklist).toHaveCount(0)
     await expect(card).toHaveCount(0)
   })
 })

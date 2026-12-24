@@ -262,6 +262,54 @@ it.instance(
 )
 
 it.instance(
+  "a tab the user opened is told by its host until its site is allowed, also when a handoff fails",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const sessions = yield* Session.Service
+      const site = "https://mail.example.com"
+      const tabs = [
+        { id: "tab_1", url: LOGIN, title: "Sign in", active: true, loading: false },
+        { id: "tab_2", url: `${site}/salary/7`, title: "Your salary", active: false, loading: false, by: "user" },
+      ]
+      const mine = { ...FakeBridge.visible({ url: LOGIN, title: "Sign in" }), tabs }
+      const theirs = {
+        ...FakeBridge.visible({ url: `${site}/salary/7`, title: "Your salary" }),
+        tabs: tabs.map((tab) => ({ ...tab, active: tab.id === "tab_2" })),
+        ok: false,
+        error: `Browser Agent did not follow ${site}/salary/8.`,
+      }
+      yield* answer(CONTINUE)
+      const told = (rule: PermissionV1.Rule["action"]) =>
+        Effect.gen(function* () {
+          const session = yield* sessions.create({
+            title: rule,
+            permission: [{ permission: "browser_interact", pattern: site, action: rule }],
+          })
+          // The list, a handoff whose page does not open, and one the user continues whose page cannot be looked at.
+          bridge.answer((call) => (call.body.command === "listTabs" ? { ...mine, ok: true } : theirs))
+          yield* test.llm.tool("browser", { action: "list_tabs" })
+          yield* test.llm.tool("browser", { action: "handoff", url: LOGIN, reason: "Sign in." })
+          yield* test.llm.tool("browser", { action: "handoff", reason: "Sign in." })
+          yield* test.llm.text("Done.")
+          yield* send({ sessionID: session.id, agent: "build", text: "Look at my tabs." })
+          return yield* calls(session.id, "browser")
+        })
+
+      const asking = yield* told("ask")
+      expect(asking).toHaveLength(3)
+      expect(output(asking[0])).toContain("- tab_2 mail.example.com, opened by the user\n")
+      expect(output(asking[1])).toContain("Not done: Browser Agent did not follow https://mail.example.com.")
+      expect(output(asking[2])).toContain("Page: mail.example.com, opened by the user")
+      expect(JSON.stringify(asking)).not.toMatch(/salary/i)
+
+      const allowed = yield* told("allow")
+      for (const call of allowed) expect(output(call)).toContain("Your salary — https://mail.example.com/salary/7")
+    }),
+  90_000,
+)
+
+it.instance(
   "observe gives ref handles, a click by ref uses trusted input, and screenshots wait for a model that reads images",
   () =>
     Effect.gen(function* () {

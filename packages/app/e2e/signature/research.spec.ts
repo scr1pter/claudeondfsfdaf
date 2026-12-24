@@ -134,6 +134,8 @@ test.describe("the plan", () => {
     // The card says it, so neither a tool row nor "Thinking" says it again.
     await expect(page.locator('[data-timeline-row="Thinking"]')).toBeHidden()
     await expect(page.locator('[data-vxs-research="row"]')).toHaveCount(0)
+    // No press counts in an ask's first moment, so that none is given by accident.
+    await expect(page.locator("[data-vxs-ask][data-armed]")).toHaveCount(1)
     await plan(page).getByRole("button", { name: "Start research" }).click()
     await expect.poll(() => sent).toEqual(reply("Start"))
   })
@@ -579,6 +581,8 @@ test.describe("the report", () => {
         : route.fallback(),
     )
     await card(page).getByRole("button", { name: "Forget" }).click()
+    // A press sooner than 0.4 s after the first is a double click (the test below).
+    await page.waitForTimeout(500)
     await card(page).getByRole("button", { name: "Forget" }).click()
     await expect(artifacts(page).getByText("Nothing to look at yet")).toBeVisible()
     await expect(tab).toBeVisible()
@@ -685,10 +689,44 @@ test.describe("the report", () => {
         : route.fallback(),
     )
     await card(page).getByRole("button", { name: "Forget" }).click()
+    // A press sooner than 0.4 s after the first is a double click (the test below).
+    await page.waitForTimeout(500)
     await card(page).getByRole("button", { name: "Forget" }).click()
     await expect.poll(() => sent.map((item) => item.path)).toEqual([`DELETE /memory/research/${RUN_ID}`])
     await expect(page.getByText("You forgot this research. Its report, sources and notes are gone.")).toBeVisible()
     await expect(page.locator('[data-slot="gone"]')).toBeFocused()
+  })
+
+  test("a double click on Forget and a held Enter only ask", async ({ page }) => {
+    const sent = await open(page, { phase: "report" })
+    const question = card(page).getByText("Forget the report, its sources and notes?")
+    const forget = card(page).getByRole("button", { name: "Forget" })
+    const box = (await forget.boundingBox())!
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(question).toBeVisible()
+    // The second press may land on the question's own Forget, wherever this window puts it.
+    await card(page).getByRole("button", { name: "Keep it" }).click()
+    // Two presses at once, which the browser does not call a double click.
+    const again = await forget.elementHandle()
+    await page.evaluate(
+      ([button, root]) => {
+        ;(button as HTMLElement).click()
+        ;[...root!.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Forget")!.click()
+      },
+      [again!, (await card(page).elementHandle())!] as const,
+    )
+    await expect(question).toBeVisible()
+    await card(page).getByRole("button", { name: "Keep it" }).click()
+
+    await forget.focus()
+    await page.keyboard.down("Enter")
+    await page.keyboard.down("Enter")
+    await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    await expect(question).toBeVisible()
+    await expect(card(page).getByRole("button", { name: "Keep it" })).toBeFocused()
+    await page.waitForTimeout(500)
+    expect(sent).toEqual([])
   })
 
   test("with no room beside the chat the report opens inside its card", async ({ page }) => {

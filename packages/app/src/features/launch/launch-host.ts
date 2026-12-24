@@ -39,7 +39,7 @@ export type LaunchApi = {
   dispose(): void
 }
 
-type DesktopApi = { relaunch?: () => void; killSidecar?: () => Promise<unknown> }
+type DesktopApi = { appName?: string; relaunch?: () => void; killSidecar?: () => Promise<unknown> }
 
 export type LaunchWindow = Window & { api?: DesktopApi; __vectorLaunch?: LaunchApi }
 
@@ -53,7 +53,7 @@ export type LaunchOptions = {
 export const LAUNCH_TEXT = {
   startingStatus: "Starting Vector",
   // Same wording as the vault error in desktop secure-runtime.ts (c918fa0f4).
-  keychainHint: "Still starting. If macOS asks about “Vector Safe Storage”, choose Always Allow.",
+  keychainHint: (app: string) => `Still starting. If macOS asks about “${app} Safe Storage”, choose Always Allow.`,
   slowStatus: "Vector is still starting",
   failedStatus: "Vector didn’t finish starting",
 } as const
@@ -176,7 +176,7 @@ export function startLaunchScreen(options: LaunchOptions = {}): LaunchApi {
   function slow() {
     const hint = node()?.querySelector("[data-vector-launch-hint]")
     // On a Mac desktop the usual cause is an unanswered Keychain prompt.
-    if (hint && desktop && mac) hint.textContent = LAUNCH_TEXT.keychainHint
+    if (hint && desktop && mac) hint.textContent = LAUNCH_TEXT.keychainHint(win.api?.appName ?? "Vector")
     say(LAUNCH_TEXT.slowStatus)
     stamp("slow")
   }

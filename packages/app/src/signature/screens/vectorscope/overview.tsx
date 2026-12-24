@@ -577,9 +577,7 @@ function RunRow(props: { state: VectorscopeState; run: VectorscopeRun; now: numb
       data-focus-ring="inset"
       title={opens() ? (wait() ?? language.t("vxs.vectorscope.pulls.open.tip")) : undefined}
       aria-disabled={opens() && wait() ? "true" : undefined}
-      onClick={() => {
-        if (opens() && !wait()) void props.state.openRun(run())
-      }}
+      onClick={opens() ? () => !wait() && void props.state.openRun(run()) : undefined}
     >
       <span data-vxs-part="vs-run-verdict">
         <VerdictChip verdict={run().verdict} />
