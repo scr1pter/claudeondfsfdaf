@@ -28,8 +28,23 @@ import { HEAD_SHA_PATTERN, JOB_ID_PATTERN } from "@vectordevai/schema/everywhere
 import { Git } from "@/git"
 import type { MessageID } from "./schema"
 
-/** Memory entries attached to a read result are recorded in its `loaded` metadata as `memory:<id>,<id>`. */
+/**
+ * Memory entries attached to a read result are recorded in its `loaded` metadata as `memory:<id>,<id>`. The output holds
+ * a placeholder for each (`entry`), which every request fills in, so a forgotten entry is gone from old results too.
+ */
 export const MEMORY_LOADED = "memory:"
+
+/** The placeholder one of the repository's memory entries is saved as. */
+export function entry(id: string) {
+  return `[${id}] (repository memory)`
+}
+
+/** The memory entries a read result's `loaded` metadata names. */
+export function loadedMemory(loaded: unknown) {
+  return (Array.isArray(loaded) ? (loaded as unknown[]) : []).flatMap((item) =>
+    typeof item === "string" && item.startsWith(MEMORY_LOADED) ? item.slice(MEMORY_LOADED.length).split(",") : [],
+  )
+}
 
 /** Document cards a read pointed at are recorded in its `loaded` metadata as `knowledge:<id>,<id>`. */
 export const KNOWLEDGE_LOADED = "knowledge:"
@@ -617,7 +632,10 @@ const layer: Layer.Layer<
       if (attached?.text) {
         attached.ids.forEach((id) => claimed.add(`${MEMORY_LOADED}${id}`))
         s.claims.set(messageID, claimed)
-        results.push({ filepath: `${MEMORY_LOADED}${attached.ids.join(",")}`, content: attached.text })
+        results.push({
+          filepath: `${MEMORY_LOADED}${attached.ids.join(",")}`,
+          content: [attached.text.split("\n", 1)[0], ...attached.ids.map((id) => `- ${entry(id)}`)].join("\n"),
+        })
       }
 
       // Documents linked to the file, in one line, once per file per request (T4).

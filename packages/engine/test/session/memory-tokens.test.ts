@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
+import { pathToFileURL } from "node:url"
 import path from "path"
 import { afterAll, expect } from "bun:test"
 import { Effect, Layer } from "effect"
@@ -628,6 +629,78 @@ it.instance(
       const summary = yield* last
       expect(summary).toContain("Look around, please")
       expect(summary).not.toMatch(/kestrel|plover|Mondays|Thursdays/)
+    }),
+  60_000,
+)
+
+it.instance(
+  "memory that comes with a file, read by the agent or attached by the user, is saved as ids and gone once forgotten",
+  () =>
+    Effect.gen(function* () {
+      const dir = (yield* TestInstance).directory
+      const llm = yield* TestLLMServer
+      const fs = yield* FSUtil.Service
+      yield* fs.writeWithDirs(path.join(dir, "vector.json"), JSON.stringify(providerConfig(llm.url)))
+      yield* fs.writeWithDirs(path.join(dir, "src/retry.ts"), "export const attempts = 3\n")
+      const snapshot = yield* Effect.promise(() => WorkspaceTrust.snapshot(dir, [path.join(dir, "vector.json")]))
+      yield* Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, snapshot))
+      const brain = yield* Brain.Service
+      const place = yield* (yield* Instruction.Service).place()
+      const kept = yield* brain.propose(place, {
+        kind: "lesson",
+        text: "Back off with kestrel jitter.",
+        scope: "repository",
+        origin: "user",
+        paths: ["src/retry.ts"],
+      })
+      if (kept.type === "refused") return yield* Effect.die(kept.reason)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const filePath = path.join(dir, "src/retry.ts")
+      const last = Effect.map(llm.hits, (hits) => JSON.stringify(hits.at(-1)?.body ?? {}))
+      const begin = Effect.fnUntraced(function* (attached: boolean) {
+        const chat = yield* sessions.create({
+          title: "Pinned",
+          permission: [{ permission: "*", pattern: "*", action: "allow" }],
+        })
+        if (!attached) yield* llm.tool("read", { filePath })
+        yield* llm.text("ok")
+        yield* prompt.prompt({
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          parts: [
+            { type: "text", text: "Look around, please" },
+            ...(attached
+              ? [{ type: "file" as const, mime: "text/plain", filename: "retry.ts", url: pathToFileURL(filePath).href }]
+              : []),
+          ],
+        })
+        const body = yield* last
+        expect(body).toContain("Vector's memory for src/retry.ts (rules bind; the rest is advisory):")
+        expect(body).toContain("Back off with kestrel jitter.")
+        const saved = JSON.stringify(yield* sessions.messages({ sessionID: chat.id }))
+        expect(saved).toContain(kept.entry.id)
+        expect(saved).not.toContain("kestrel")
+        return chat.id
+      })
+      const chats = [yield* begin(false), yield* begin(true)]
+      yield* brain.forget(place, kept.entry.id)
+      yield* Effect.forEach(chats, (sessionID) =>
+        Effect.gen(function* () {
+          yield* llm.text("ok")
+          yield* prompt.prompt({
+            sessionID,
+            agent: "build",
+            model: ref,
+            parts: [{ type: "text", text: "Thanks, anything else?" }],
+          })
+          const body = yield* last
+          expect(body).toContain("export const attempts = 3")
+          expect(body).toContain(`[${kept.entry.id}] is no longer in memory.`)
+          expect(body).not.toContain("kestrel")
+        }),
+      )
     }),
   60_000,
 )

@@ -2369,6 +2369,10 @@ const layer = Layer.effect(
                                 ? { fingerprint: result.metadata.fingerprint, display: result.metadata.display }
                                 : {}),
                               ...(result.metadata.fileState ? { fileState: result.metadata.fileState } : {}),
+                              // The memory that came with the file, which each request fills in.
+                              ...(Instruction.loadedMemory(result.metadata.loaded).length
+                                ? { loaded: result.metadata.loaded }
+                                : {}),
                             },
                           },
                         }
@@ -5057,6 +5061,11 @@ const layer = Layer.effect(
           const value = SessionMemory.knowledge(part)
           if (part.type === "text" && value?.document && value.part)
             return [{ ...part, text: outlines.get(value.document) ?? part.text }]
+          const shared = SessionMemory.entries(part).map((item) => {
+            const text = shownText(item, details.get(item.id)) ?? `[${item.id}] is no longer in memory.`
+            return [SessionMemory.entry(item.id), holdback ? holdbackText(text) : text] as const
+          })
+          if (part.type === "text" && shared.length > 0) return [{ ...part, text: fill(part.text, shared) }]
           if (part.type !== "tool" || part.state.status !== "completed") return [part]
           const load = SessionMemory.skill(part)
           if (load)
@@ -5070,7 +5079,6 @@ const layer = Layer.effect(
               },
             ]
           const withheld = found ? SessionMemory.personal(part) : []
-          const shared = SessionMemory.entries(part)
           const own = Instruction.links(part)
           if (withheld.length === 0 && shared.length === 0 && !value && own.length === 0) return [part]
           const filled = withheld.reduce(
@@ -5082,10 +5090,7 @@ const layer = Layer.effect(
             part.state.output,
           )
           const output = fill(filled, [
-            ...shared.map((item) => {
-              const text = shownText(item, details.get(item.id)) ?? `[${item.id}] is no longer in memory.`
-              return [SessionMemory.entry(item.id), holdback ? holdbackText(text) : text] as const
-            }),
+            ...shared,
             ...(value?.cards ?? []).map(
               (id) =>
                 [

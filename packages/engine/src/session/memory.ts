@@ -11,7 +11,7 @@ import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { LocalCommand } from "@vectordevai/core/local-mode/command"
-import { attachedMemory, links, type Asking } from "./instruction"
+import { attachedMemory, links, loadedMemory, type Asking } from "./instruction"
 import { MessageV2 } from "./message-v2"
 import { SessionTaskSize } from "./task-size"
 
@@ -46,9 +46,7 @@ export function withheld(id: string) {
 export const ENTRIES = "vector.memory.entries"
 
 /** How a tool result stands in for one of the repository's entries. */
-export function entry(id: string) {
-  return `[${id}] (repository memory)`
-}
+export { entry } from "./instruction"
 
 /**
  * Metadata key of the text part that marks an attachment for Vector to keep as a document: `{ mode, part }`, where
@@ -553,8 +551,14 @@ export function personal(part: SessionV1.Part) {
   return Array.isArray(ids) ? ids.filter((id: unknown): id is string => typeof id === "string") : []
 }
 
-/** The repository's entries a tool result stands in for. */
+/** The repository's entries a tool result stands in for, or a file the user attached, whose memory came with it. */
 export function entries(part: SessionV1.Part) {
+  const read = part.type === "text" && part.synthetic ? part.metadata?.read : undefined
+  const loaded =
+    part.type === "tool" && part.tool === "read" && part.state.status === "completed"
+      ? part.state.metadata?.loaded
+      : read?.loaded
+  if (loaded !== undefined) return loadedMemory(loaded).map((id) => ({ id, status: "active", detail: false }))
   if (part.type !== "tool" || part.state.status !== "completed") return []
   const shown = part.state.metadata?.[ENTRIES]
   return (Array.isArray(shown) ? (shown as unknown[]) : []).flatMap((item) =>

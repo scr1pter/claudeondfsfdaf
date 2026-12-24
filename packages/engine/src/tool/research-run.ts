@@ -381,9 +381,11 @@ const layer = Layer.effect(
           ...SessionMemory.entries(part).map((item) => item.id),
         ]),
       )
-      // What a tool showed of the repository's entries, their evidence with it: private, as other tools' output is.
-      const read = yield* Effect.forEach(parts.flatMap(SessionMemory.entries), (item) =>
-        brain.get(where, item.id, { personal: false }).pipe(Effect.map((detail) => shownText(item, detail) ?? "")),
+      // What the memory tool showed of the repository's entries, their evidence with it: private, as its output is.
+      const read = yield* Effect.forEach(
+        parts.filter((part) => part.type === "tool" && part.tool === "memory").flatMap(SessionMemory.entries),
+        (item) =>
+          brain.get(where, item.id, { personal: false }).pipe(Effect.map((detail) => shownText(item, detail) ?? "")),
       )
       const entries = (yield* brain.list(where, {})).filter(
         (entry) =>
