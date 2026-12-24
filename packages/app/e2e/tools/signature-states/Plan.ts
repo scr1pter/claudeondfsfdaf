@@ -83,7 +83,7 @@ export const controls: WantedControl[] = [
     name: "Earlier versions",
     reason: "Off while the plan has only one version; with an earlier one it lists them.",
   },
-  ...[1, 2, 3, 4, 5].flatMap((step) =>
+  ...[1, 2, 3, 4, 5, 6].flatMap((step) =>
     (["extra", "dead"] as const).map((problem) => ({
       problem,
       role: "button",

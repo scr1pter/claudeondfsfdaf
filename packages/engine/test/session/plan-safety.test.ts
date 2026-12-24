@@ -187,6 +187,9 @@ const attempt = Effect.fnUntraced(function* (input: { hostile: boolean }) {
       name: item.name,
       ran: false,
     })
+    // The agent reads why, and not that the answer itself is unavailable.
+    if (item.name === "write")
+      expect(JSON.stringify(calls)).toContain("The write tool is not offered for this request.")
     expect({ name: item.name, questions: questions.map((question) => question.permission) }).toEqual({
       name: item.name,
       questions: [],
