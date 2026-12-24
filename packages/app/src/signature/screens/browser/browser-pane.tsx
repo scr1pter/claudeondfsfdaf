@@ -1,13 +1,7 @@
 // The Browser beside the chat (board Browser A): its tabs, the address, who is using the page, the page and the steps.
 // The rows here are the panel's own top rows: the side panel's strip steps aside while this pane is up (browser.css).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import {
-  VxsMenu,
-  VxsMenuContent,
-  VxsMenuItem,
-  VxsMenuSeparator,
-  VxsMenuTrigger,
-} from "@vectordevai/ui/signature/recipes/menu"
+import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuSeparator, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLocation } from "@solidjs/router"
@@ -194,10 +188,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
         .map((node) => node.getBoundingClientRect())
         .some((box) => lies(box, page))
       browser.cover("other", over)
-      browser.cover(
-        "toast",
-        [...document.querySelectorAll(TOASTS)].some((node) => lies(node.getBoundingClientRect(), page)),
-      )
+      browser.cover("toast", [...document.querySelectorAll(TOASTS)].some((node) => lies(node.getBoundingClientRect(), page)))
     }
     // Toasts come and go inside a region that stays. It may be drawn after this panel, so it is looked for each time.
     const regions = () =>
@@ -408,7 +399,12 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
       <div ref={list} role="tablist" aria-label={t("vxs.browser.pages")} onKeyDown={rove}>
         <For each={props.browser.tabs()}>
           {(tab) => (
-            <PageTab browser={props.browser} tab={tab} selected={props.browser.front() === tab} several={several()} />
+            <PageTab
+              browser={props.browser}
+              tab={tab}
+              selected={props.browser.front() === tab}
+              several={several()}
+            />
           )}
         </For>
         <Show when={props.browser.showBlank()}>
@@ -448,12 +444,7 @@ function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: Pane
           >
             <ServersGlyph />
           </VxsPopoverTrigger>
-          <VxsPopoverContent
-            width={300}
-            aria-label={t("vxs.browser.servers")}
-            aria-labelledby=""
-            data-vxs-browser-servers
-          >
+          <VxsPopoverContent width={300} aria-label={t("vxs.browser.servers")} aria-labelledby="" data-vxs-browser-servers>
             <div data-slot="heading">{t("vxs.browser.servers.in", { project: props.browser.project() })}</div>
             <For
               each={props.browser.servers.rows()}
@@ -629,9 +620,7 @@ function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: Pa
       <VxsMenuItem disabled={!browserDataApi()} onSelect={() => (next = props.onData)}>
         {t("vxs.browser.menu.data")}
       </VxsMenuItem>
-      <VxsMenuItem onSelect={() => openDoor("settings", { rest: "browser" }, props.ctx.bridge.open.settings)}>
-        {t("vxs.browser.menu.settings")}
-      </VxsMenuItem>
+      <VxsMenuItem onSelect={() => openDoor("settings", { rest: "browser" }, props.ctx.bridge.open.settings)}>{t("vxs.browser.menu.settings")}</VxsMenuItem>
     </VxsMenuContent>
   )
 }
@@ -642,12 +631,7 @@ function ControlRow(props: { browser: BrowserController; inspect: Inspect }) {
   const t = props.browser.t
   const none = () => props.browser.blank()
   const phase = () => props.browser.phase()
-  const line = () =>
-    phase() === "driving" && !props.browser.held()
-      ? "drive"
-      : ["driving", "control", "waiting"].includes(phase())
-        ? "control"
-        : undefined
+  const line = () => (phase() === "driving" && !props.browser.held() ? "drive" : ["driving", "control", "waiting"].includes(phase()) ? "control" : undefined)
   return (
     <div
       role="toolbar"
@@ -702,10 +686,7 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
   // A blank tab opens ready to type into, unless the user is typing somewhere else.
   const ready = () => {
     const active = document.activeElement
-    if (
-      active instanceof HTMLElement &&
-      active.matches("input, textarea, [contenteditable]:not([contenteditable=false])")
-    )
+    if (active instanceof HTMLElement && active.matches("input, textarea, [contenteditable]:not([contenteditable=false])"))
       return
     field?.focus()
   }
@@ -847,12 +828,7 @@ function RunPill(props: { browser: BrowserController }) {
       </span>
       <Switch>
         <Match when={phase() === "waiting"}>
-          <button
-            type="button"
-            data-slot="bordered"
-            title={t("vxs.browser.review.title")}
-            onClick={() => review(props.browser)}
-          >
+          <button type="button" data-slot="bordered" title={t("vxs.browser.review.title")} onClick={() => review(props.browser)}>
             {t("vxs.browser.review")}
           </button>
         </Match>
@@ -868,12 +844,7 @@ function RunPill(props: { browser: BrowserController }) {
           </button>
         </Match>
         <Match when={phase() === "driving"}>
-          <button
-            type="button"
-            data-slot="filled"
-            title={t("vxs.browser.takeOver.title")}
-            onClick={props.browser.takeOver}
-          >
+          <button type="button" data-slot="filled" title={t("vxs.browser.takeOver.title")} onClick={props.browser.takeOver}>
             {t("vxs.browser.takeOver")}
           </button>
         </Match>
@@ -897,13 +868,7 @@ function RunControls(props: { browser: BrowserController }) {
       </span>
       <Switch>
         <Match when={phase() === "waiting"}>
-          <button
-            type="button"
-            data-slot="bordered"
-            data-hover
-            title={t("vxs.browser.review.title")}
-            onClick={() => review(props.browser)}
-          >
+          <button type="button" data-slot="bordered" data-hover title={t("vxs.browser.review.title")} onClick={() => review(props.browser)}>
             <span data-slot="needs">
               <NeedsGlyph />
             </span>
