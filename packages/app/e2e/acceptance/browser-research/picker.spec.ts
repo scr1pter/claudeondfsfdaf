@@ -431,6 +431,35 @@ test("a picture has nothing typed in a document that is an editor, nor in text w
   expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
 })
 
+test("a picture has nothing of what a component keeps in a closed shadow root", async ({ page }) => {
+  const picker = await open(page, `<section id="box"><sealed-field></sealed-field><b id="seen">Seen</b></section>`, {
+    head: "sealed-field{display:block}",
+  })
+  await page.evaluate(() =>
+    customElements.define(
+      "sealed-field",
+      class extends HTMLElement {
+        connectedCallback() {
+          const field = document.createElement("input")
+          field.value = "MMMM"
+          field.style.cssText = "color:#00f;font:900 40px sans-serif"
+          this.attachShadow({ mode: "closed" }).append(field)
+        }
+      },
+    ),
+  )
+  const before = await page.locator("#box").evaluate((element) => element.outerHTML)
+  await picker.at(...(await centre(page, "#seen")))
+  expect((await picker.move("parent"))?.label).toBe("section#box")
+  const clip = (await picker.run<Clip>(coverFields))!
+  const shot = await page.screenshot({ clip, caret: "initial" })
+  await picker.run(stopPicker)
+  expect((await painted(page, shot, [0, 0, 255])).count).toBe(0)
+  expect((await painted(page, shot, [0, 0, 0])).count).toBeGreaterThan(0)
+  expect((await painted(page, await page.screenshot({ clip, caret: "initial" }), [0, 0, 255])).count).toBeGreaterThan(0)
+  expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
+})
+
 test("a selector finds its element alone, by names people gave it before its place in the page", async ({ page }) => {
   const picker = await open(
     page,

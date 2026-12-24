@@ -867,6 +867,9 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         if (tag === "input")
           return !BUTTONS.has((attribute(node, "type") ?? "text").toLowerCase()) && get<string>(node, "value") !== ""
         if (tag === "textarea") return get<string>(node, "value") !== ""
+        // A component that is rendered, has nothing in it and shows no shadow root keeps one closed: whether a field is in
+        // there cannot be seen, so none of its text is in the picture.
+        if (tag.includes("-") && call<boolean>(node, "matches", ":defined:empty")) return !get(node, "shadowRoot")
         return (
           tag === "select" ||
           (editable(node) &&
