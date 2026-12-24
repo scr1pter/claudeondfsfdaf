@@ -1,7 +1,8 @@
 import { onCleanup, onMount, Show } from "solid-js"
 import { createLocalMemoryEditor, type LocalMemoryApi } from "./local-memory-editor"
 
-function api(): LocalMemoryApi | undefined {
+/** The desktop app's bridge to this computer's memory file; undefined on the web. */
+export function localMemoryApi(): LocalMemoryApi | undefined {
   return (globalThis.window as unknown as { api?: { localMemory?: LocalMemoryApi } } | undefined)?.api?.localMemory
 }
 
@@ -15,7 +16,7 @@ export function formatBytes(bytes: number) {
 // shows exactly what is stored, where it lives on disk, and offers a real
 // delete rather than a toggle that merely stops reading it.
 export function LocalMemoryPanel() {
-  const editor = createLocalMemoryEditor(api)
+  const editor = createLocalMemoryEditor(localMemoryApi)
 
   onMount(() => void editor.refresh())
   onCleanup(editor.cancelEdit)

@@ -3,9 +3,15 @@
 // starts, and every request that is not to this machine is refused.
 // Run: bunx playwright test e2e/signature/agent-session.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
-import scenario, { boardRecord, WORKTREE, type AgentSessionOptions } from "../tools/signature-scenarios/agent-session"
+import scenario, {
+  boardRecord,
+  PARENT_ID,
+  WORKTREE,
+  type AgentSessionOptions,
+} from "../tools/signature-scenarios/agent-session"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
@@ -512,6 +518,8 @@ for (const [button, confirm, method] of [
     await secondThought(page)
     await pane(page).getByRole("button", { name: confirm }).click()
     await expect.poll(async () => (await asked(page, method)).map((args) => args[0])).toEqual([boardRecord.id])
+    // A merge says which diff was on the screen, so that nothing newer goes in unseen.
+    if (method === "merge") expect((await asked(page, method))[0]!.at(-1)).toEqual({ diff: boardRecord.diff })
     await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
     await expect(page.locator('[data-vxs-agents="root"]')).toBeVisible()
     await page.waitForTimeout(500)
@@ -858,6 +866,51 @@ test.describe("one thing at a time with an agent's work", () => {
     await expect.poll(async () => (await asked(page, "merge")).length).toBe(1)
   })
 
+  test("a message sent while it is merged is refused, and stays in the box", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    await readOnOpen(page)
+    await hold(page, "merge")
+    await foot(page, "Merge all").click()
+    await secondThought(page)
+    await foot(page, "Confirm merge").click()
+    await expect(foot(page, "Merging…")).toBeDisabled()
+    await box(page).fill("Go on")
+    await box(page).press("Enter")
+    await expect(session(page).locator('[data-slot="chat"]').getByRole("alert")).toHaveText(
+      "This agent's work is being merged right now. Wait until that is done, then try again.",
+    )
+    await expect(box(page)).toHaveValue("Go on")
+    expect(await asked(page, "followUp")).toEqual([])
+    await letGo(page)
+  })
+
+  test("while its edits are rewound nothing else starts, and a message says why", async ({ page }) => {
+    await open(page, {}, { view: "changes" })
+    const answer = Promise.withResolvers<void>()
+    await page.route(/\/vcs\/apply/, async (route) => {
+      if (route.request().method() !== "OPTIONS") await answer.promise
+      return route.fulfill({
+        json: { applied: true },
+        headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" },
+      })
+    })
+    await readOnOpen(page)
+    await page.getByRole("button", { name: "Rewind", exact: true }).click()
+    await secondThought(page)
+    await page.getByRole("button", { name: "Confirm rewind" }).click()
+    for (const name of ["Merge all", "Open PR", "Discard"]) await expect(foot(page, name)).toBeDisabled()
+    await box(page).fill("Go on")
+    await box(page).press("Enter")
+    await expect(session(page).locator('[data-slot="chat"]').getByRole("alert")).toHaveText(
+      "This agent's work is being rewound right now. Wait until that is done, then try again.",
+    )
+    await expect(box(page)).toHaveValue("Go on")
+    expect(await asked(page, "followUp")).toEqual([])
+    answer.resolve()
+    await expect(page.getByText("Edits rewound")).toBeVisible()
+    for (const name of ["Merge all", "Open PR", "Discard"]) await expect(foot(page, name)).toBeEnabled()
+  })
+
   test("while a pull request is opened, nothing says that it is merged", async ({ page }) => {
     await open(page, {}, { view: "changes" })
     await readOnOpen(page)
@@ -958,47 +1011,60 @@ test.describe("one thing at a time with an agent's work", () => {
   })
 })
 
+// https: the app's security policy allows plain http to this computer only.
+const otherBox = "https://build-box.test"
+
+/** Another server is the open one. What it is asked goes into `asked`. */
+const otherServer = (asked: string[]) => async (page: Page) => {
+  await page.route(`${otherBox}/**`, (route) => {
+    const url = new URL(route.request().url())
+    asked.push(
+      `${url.pathname} ${url.searchParams.get("directory") ?? route.request().headers()["x-vector-directory"] ?? ""}`,
+    )
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
+    if (url.pathname.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
+    const answers: Record<string, unknown> = {
+      "/global/health": { healthy: true, version: "2.0.0" },
+      "/global/config": {},
+      "/config": {},
+      "/session/status": {},
+      "/provider/auth": {},
+      "/mcp": {},
+      "/provider": { all: [], connected: [], default: {} },
+    }
+    return route.fulfill({ json: answers[url.pathname] ?? [], headers })
+  })
+  await page.addInitScript((box) => {
+    const key = "vector.global.dat:server"
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), list: [box] }))
+    localStorage.setItem("vector.settings.dat:defaultServerUrl", box)
+  }, otherBox)
+}
+
 test("with another server open, the agent's page asks this computer about its files", async ({ page }) => {
-  // https: the app's security policy allows plain http to this computer only.
-  const box = "https://build-box.test"
   const asked: string[] = []
-  const serve = async (page: Page) => {
-    await page.route(`${box}/**`, (route) => {
-      const url = new URL(route.request().url())
-      asked.push(
-        `${url.pathname} ${url.searchParams.get("directory") ?? route.request().headers()["x-vector-directory"] ?? ""}`,
-      )
-      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" }
-      if (url.pathname.endsWith("/event")) return route.fulfill({ contentType: "text/event-stream", body: "", headers })
-      const answers: Record<string, unknown> = {
-        "/global/health": { healthy: true, version: "2.0.0" },
-        "/global/config": {},
-        "/config": {},
-        "/session/status": {},
-        "/provider/auth": {},
-        "/mcp": {},
-        "/provider": { all: [], connected: [], default: {} },
-      }
-      return route.fulfill({ json: answers[url.pathname] ?? [], headers })
-    })
-    await page.addInitScript((box) => {
-      const key = "vector.global.dat:server"
-      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), list: [box] }))
-      localStorage.setItem("vector.settings.dat:defaultServerUrl", box)
-    }, box)
-  }
   const local: string[] = []
   page.on("request", (request) => {
     const said = decodeURIComponent(request.url() + (request.headers()["x-vector-directory"] ?? ""))
-    if (!request.url().startsWith(box) && said.includes(WORKTREE)) local.push(said)
+    if (!request.url().startsWith(otherBox) && said.includes(WORKTREE)) local.push(said)
   })
-  await open(page, {}, { path: PLACE, route: serve })
+  await open(page, {}, { path: PLACE, route: otherServer(asked) })
   await expect(session(page)).toBeVisible({ timeout: 30_000 })
   await expect(session(page).locator('[data-vxs-part="header-status"]')).toBeVisible()
   await expect.poll(() => local.length).toBeGreaterThan(0)
   // The other server is really the one that is open.
   await expect.poll(() => asked.length).toBeGreaterThan(0)
   expect(asked.map(decodeURIComponent).filter((path) => path.includes(WORKTREE))).toEqual([])
+})
+
+test("with another server open, a merged agent leads back to its task on this computer", async ({ page }) => {
+  await open(page, {}, { view: "changes", route: otherServer([]) })
+  await pane(page).getByRole("button", { name: "Merge all" }).click()
+  await secondThought(page)
+  await pane(page).getByRole("button", { name: "Confirm merge" }).click()
+  await expect(page).toHaveURL(new RegExp(`/session/${PARENT_ID}`))
+  await expect(page).not.toHaveURL(new RegExp(base64Encode(otherBox)))
+  await expect(page.getByText("Main agent unavailable")).toHaveCount(0)
 })
 
 test.describe("the main working tree in Changes", () => {
