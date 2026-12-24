@@ -261,6 +261,10 @@ describe("the review names everything a merge brings over (188)", () => {
     await runGit(["-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "first"], sourcePath)
     await runGit(["switch", "-q", "--orphan", "empty"], sourcePath)
     expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const fresh = 1")
+    // Also when the names of other branches begin with its own.
+    await mkdir(join(sourcePath, ".git", "refs", "heads", "empty"))
+    expect(await mainWorkingTreeDiff(sourcePath)).toContain("+export const fresh = 1")
+    await rm(join(sourcePath, ".git", "refs", "heads", "empty"), { recursive: true })
     await writeFile(join(sourcePath, ".git", "refs", "heads", "empty"), "broken")
     await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow()
   })
@@ -269,6 +273,12 @@ describe("the review names everything a merge brings over (188)", () => {
     await mkdir(join(sourcePath, ".git"), { recursive: true })
     await mkdir(join(sourcePath, "web"))
     expect(await mainWorkingTreeDiff(join(sourcePath, "web"))).toBe("")
+  })
+
+  test("a .git link to a folder that is away is a repository git cannot read", async () => {
+    await mkdir(sourcePath, { recursive: true })
+    await symlink(join(sourcePath, "away"), join(sourcePath, ".git"), "junction")
+    await expect(mainWorkingTreeDiff(sourcePath)).rejects.toThrow("Git could not read this repository.")
   })
 
   const checked = (script: string) =>

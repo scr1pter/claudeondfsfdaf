@@ -1739,16 +1739,19 @@ async function inRepository(sourcePath: string) {
   const folder = await realpath(sourcePath).catch(() => undefined)
   if (!folder) return true
   const above = (path: string): string[] => (dirname(path) === path ? [path] : [path, ...above(dirname(path))])
+  // What may not be read is there all the same.
+  const there = (path: string) =>
+    lstat(path).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => error.code !== "ENOENT" && error.code !== "ENOTDIR",
+    )
   const found = await Promise.all(
     above(folder).map(async (path) => {
       const git = join(path, ".git")
-      if ((await stat(git).catch(() => undefined))?.isFile()) return true
+      const entry = await lstat(git).catch(() => undefined)
+      if (entry && !entry.isDirectory()) return true
       // Git goes past an empty folder of that name, and so does this.
-      return Boolean(
-        await lstat(join(git, "HEAD"))
-          .catch(() => lstat(join(git, "objects")))
-          .catch(() => undefined),
-      )
+      return (await there(join(git, "HEAD"))) || (await there(join(git, "objects")))
     }),
   )
   return found.includes(true)
@@ -1763,7 +1766,9 @@ async function mainBase(root: string) {
   if (!branch) return "HEAD"
   const inside = async (name: string) =>
     resolve(root, (await runGit(["rev-parse", "--git-path", name], root)).stdout.trim())
-  if (await lstat(await inside(branch)).catch(() => undefined)) return "HEAD"
+  // A folder there holds other branches, whose names begin with this one's.
+  const ref = await lstat(await inside(branch)).catch(() => undefined)
+  if (ref && !ref.isDirectory()) return "HEAD"
   const packed = await readFile(await inside("packed-refs"), "utf8").catch(() => "")
   if (packed.split("\n").some((line) => line.endsWith(` ${branch}`))) return "HEAD"
   return (await runGit(["hash-object", "-t", "tree", "--stdin"], root, { input: "" })).stdout.trim()
@@ -3051,6 +3056,10 @@ async function admitParallelWorkspace(
     syncBackgroundTask(refused, ExternalAgent.RUN_LIMIT_MESSAGE)
     throw new Error(ExternalAgent.RUN_LIMIT_MESSAGE)
   }
+  // Asked again: it can have been merged or discarded while the running agents were counted.
+  requireUnsettled(id)
+  if (readRecords().find((record) => record.id === id)?.mergeState !== "none")
+    throw new Error("Merged or discarded workspaces cannot be run again.")
 
   // Only an explicit concurrency choice may retune the shared pool; an
   // undefined value must not stomp a swarm that is already draining.
