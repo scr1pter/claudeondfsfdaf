@@ -48,8 +48,9 @@ const json = (route: Route, body: unknown, status = 200) =>
   })
 
 /**
- * What waits and what runs in the sample, without its sessions of this repository. Its list is served without them, and
- * an engine has every session that asks in the list too: "Show N more" would count one that is not there.
+ * What waits and what runs in the sample, without its sessions of this repository: its list is served without them. In a
+ * list that an engine sent whole, a session that is not archived is there also when it asks, and "Show N more" counts on
+ * that.
  */
 function withoutOwn(setup: Scenario, directory: string) {
   const own = new Set(setup.mock.sessions.flatMap((row) => (row.directory === directory ? [row.id] : [])))
