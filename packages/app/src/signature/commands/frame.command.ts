@@ -1,9 +1,33 @@
 // Frame commands (U07): the sidebar toggle, new session, previous and next session and project, Agent | Editor and
 // Live (⌘⇧E and ⌘⇧L go to the redesign, B12 and D14), and the dev toggle for the flag.
+import { createSignal } from "solid-js"
 import { defineCommand } from "../registry/commands"
 
 const general = "vxs.frame.group.general" as const
 const navigation = "vxs.frame.group.navigation" as const
+
+const FIELD =
+  'textarea, input:not([type="checkbox"], [type="radio"], [type="range"]), [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+
+/** ⌥↑ or ⌥↓, with ⇧ or without, pressed in a field that holds text. */
+function paragraphKey(event: KeyboardEvent) {
+  if (!event.altKey || event.ctrlKey || event.metaKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return false
+  const field = event.target instanceof Element ? event.target.closest(FIELD) : null
+  if (!field) return false
+  // The code editor moves lines with them, and its text is not in its field.
+  if (field.closest(".monaco-editor")) return true
+  // The empty message box holds a zero-width space.
+  return ("value" in field ? String(field.value) : (field.textContent ?? "")).replace(/\u200B/g, "") !== ""
+}
+
+// In a text these keys move the caret and select by paragraph, so there the four commands bound to them stand aside.
+// The window hears a key first, and the command list is only read after that.
+const [paragraph, setParagraph] = createSignal(false)
+if (typeof window !== "undefined") {
+  window.addEventListener("keydown", (event) => setParagraph(paragraphKey(event)), true)
+  window.addEventListener("keyup", () => setParagraph(false), true)
+}
+const when = () => !paragraph()
 
 export default [
   defineCommand({
@@ -27,6 +51,7 @@ export default [
     title: "vxs.frame.command.sessionPrevious",
     group: navigation,
     keybind: "alt+arrowup",
+    when,
     run: (ctx) => ctx.cycle("session", -1),
   }),
   defineCommand({
@@ -34,6 +59,7 @@ export default [
     title: "vxs.frame.command.sessionNext",
     group: navigation,
     keybind: "alt+arrowdown",
+    when,
     run: (ctx) => ctx.cycle("session", 1),
   }),
   defineCommand({
@@ -41,6 +67,7 @@ export default [
     title: "vxs.frame.command.projectPrevious",
     group: navigation,
     keybind: "alt+shift+arrowup",
+    when,
     run: (ctx) => ctx.cycle("project", -1),
   }),
   defineCommand({
@@ -48,6 +75,7 @@ export default [
     title: "vxs.frame.command.projectNext",
     group: navigation,
     keybind: "alt+shift+arrowdown",
+    when,
     run: (ctx) => ctx.cycle("project", 1),
   }),
   defineCommand({
@@ -64,7 +92,13 @@ export default [
     group: navigation,
     keybind: "mod+shift+l",
     override: true,
-    run: (ctx) => ctx.requestLive(),
+    run: (ctx) => {
+      // The full sidebar, the rail and the header's pill answer. A hidden sidebar over a page without that header
+      // (Settings) has none of them.
+      if (ctx.sidebar.mode() === "hidden" && !document.querySelector("[data-vxs-header]"))
+        ctx.sidebar.setMode("expanded")
+      ctx.requestLive()
+    },
   }),
   defineCommand({
     id: "vector.signature.toggle",
