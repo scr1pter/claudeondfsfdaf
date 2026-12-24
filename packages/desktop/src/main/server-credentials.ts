@@ -20,9 +20,11 @@ export function saveServerCredential(url: string, credential: ServerCredential) 
   return true
 }
 
+/** Throws when a password is saved and cannot be read, so the app does not take it for a server without one. */
 export function readServerCredential(url: string): ServerCredential | undefined {
   const sealed = getStore(STORE).get(key(url))
-  if (typeof sealed !== "string" || !vaultSecrets.available()) return
+  if (typeof sealed !== "string") return
+  if (!vaultSecrets.available()) throw new Error("The saved password could not be read.")
   const opened = vaultSecrets.openSync(sealed, purpose(url))
   if (opened.resealed) getStore(STORE).set(key(url), opened.resealed)
   const value: unknown = JSON.parse(opened.text)

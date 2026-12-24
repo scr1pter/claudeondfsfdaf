@@ -2,6 +2,7 @@ import { createSimpleContext } from "@vectordevai/ui/context"
 import { type Accessor, batch, createEffect, createMemo, createSignal } from "solid-js"
 import { createStore, type SetStoreFunction, type Store } from "solid-js/store"
 import { usePlatform } from "@/context/platform"
+import { createServerCredentials } from "@/context/server-credentials"
 import { Persist, persisted } from "@/utils/persist"
 import { pathKey } from "@/utils/path-key"
 import { ServerScope } from "@/utils/server-scope"
@@ -377,9 +378,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
     const password = (x: StoredServer) => credential(x)?.password
     const platform = usePlatform()
     const keychain = platform.serverCredentials
-    const [credentials, setCredentials] = createStore<
-      Record<string, { username?: string; password: string } | undefined>
-    >({})
+    const credentials = createServerCredentials(keychain)
 
     // Saved passwords live in the OS keychain on the desktop. One still in the saved list, from before, or from a
     // platform without a keychain, is moved there; it stays where it is until the keychain has it, so it is never lost.
@@ -389,9 +388,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
         const key = url(item)
         const secret = password(item)
         if (!secret) {
-          void keychain.get(key).then((saved) => {
-            if (saved) setCredentials(key, saved)
-          })
+          void credentials.read(key)
           continue
         }
         const username = credential(item)?.username
@@ -400,7 +397,7 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
           const index = store.list.findIndex((entry) => url(entry) === key && password(entry) === secret)
           if (index === -1) return
           batch(() => {
-            setCredentials(key, { username, password: secret })
+            credentials.set(key, { username, password: secret })
             setStore("list", index, redactStoredServer(store.list[index]!))
           })
         })
@@ -410,9 +407,10 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
     const allServers = createMemo((): Array<ServerConnection.Any> => {
       return resolveServerList({ stored: store.list, props: props.servers }).map((conn) => {
         if (conn.type !== "http") return conn
-        const credential = credentials[conn.http.url]
+        const credential = credentials.known[conn.http.url]
         if (!credential) return conn
-        return { ...conn, http: { ...conn.http, ...credential } }
+        // The list's own user name is the newer one when it was changed while the password could not be read.
+        return { ...conn, http: { ...conn.http, ...credential, username: conn.http.username ?? credential.username } }
       })
     })
 
@@ -457,17 +455,17 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       if (state.active !== input) setState("active", input)
     }
 
-    function add(input: ServerConnection.Http) {
+    /** `keepPassword`: `input` has no password because the saved one is not read, so the saved one stays. */
+    function add(input: ServerConnection.Http, options?: { keepPassword?: boolean }) {
       const url_ = normalizeServerUrl(input.http.url)
       if (!url_) return
       if (insecurePasswordReason({ ...input.http, url: url_ })) return
       const conn: ServerConnection.Http = { ...input, http: { ...input.http, url: url_ } }
       // Saved with its password until the keychain effect above moves the password out of the list.
-      if (!conn.http.password) void keychain?.delete(url_)
       return batch(() => {
         if (conn.http.password)
-          setCredentials(conn.http.url, { username: conn.http.username, password: conn.http.password })
-        else setCredentials(conn.http.url, undefined)
+          credentials.set(conn.http.url, { username: conn.http.username, password: conn.http.password })
+        if (!conn.http.password && !options?.keepPassword) credentials.remove(conn.http.url)
         const existing = store.list.findIndex((x) => url(x) === url_)
         if (existing !== -1) {
           setStore("list", existing, conn)
@@ -479,12 +477,12 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       })
     }
 
-    function remove(key: ServerConnection.Key) {
+    /** `keepPassword`: the server only changed its address, and its saved password was never read. */
+    function remove(key: ServerConnection.Key, options?: { keepPassword?: boolean }) {
       const next = nextServerAfterRemoval(allServers(), key, props.defaultServer)
       const list = store.list.filter((x) => url(x) !== key)
-      void keychain?.delete(key)
       batch(() => {
-        setCredentials(key, undefined)
+        if (!options?.keepPassword) credentials.remove(key)
         setStore("list", list)
         if (state.active === key) setState("active", next)
       })
@@ -525,6 +523,11 @@ export const { use: useServer, provider: ServerProvider } = createSimpleContext(
       setActive,
       add,
       remove,
+      /** The keychain has not given out this server's password: it is being read, or that failed. */
+      unreadPassword: credentials.unread,
+      readPassword: credentials.read,
+      /** The app itself lists this server, whatever is saved. */
+      supplied: (key: ServerConnection.Key) => !!props.servers?.some((conn) => ServerConnection.key(conn) === key),
       scope,
       projects: {
         ...projects,

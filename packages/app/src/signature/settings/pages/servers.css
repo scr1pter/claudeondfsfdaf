@@ -175,6 +175,11 @@ html[data-shell="signature"] .vxs-server-dialog input[aria-invalid="true"] {
   border-color: rgba(238, 131, 136, 0.45);
 }
 
+/* While the server is checked: disabled in all but the focus. */
+html[data-shell="signature"] .vxs-server-dialog :is(input, [data-component="vxs-button"])[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
 html[data-shell="signature"] .vxs-server-dialog input:focus {
   border-color: rgba(182, 159, 247, 0.45);
 }

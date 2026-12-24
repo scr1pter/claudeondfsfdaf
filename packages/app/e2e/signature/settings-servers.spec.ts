@@ -95,6 +95,10 @@ const stored = (page: Page) =>
 const server = async (page: Page, url: string) => (await stored(page)).find((item) => item.http.url === url)
 const defaultServer = (page: Page) => page.evaluate(() => localStorage.getItem("vector.settings.dat:defaultServerUrl"))
 
+const column = (page: Page, name: "While you watch" | "Left alone") => root(page).getByRole("group", { name })
+const cap = (page: Page, name: "While you watch" | "Left alone", label: string) =>
+  column(page, name).getByRole("textbox", { name: label, exact: true })
+
 /** Everything a person, a screen reader or a log could read. The words of a field count, whatever its type. */
 function watchSecrets(page: Page) {
   const seen: string[] = []
@@ -509,17 +513,13 @@ test.describe("Repository trust", () => {
     await expect(root(page).getByText("This session’s folder")).toBeVisible()
     await expect(root(page).getByText(AGENT_WORKSPACE.replace("/Users/you", "~"), { exact: true })).toBeVisible()
     await expect(root(page).getByText(TRUST_WORKSPACE.replace("/Users/you", "~"), { exact: true })).toBeVisible()
-    await button(page, "Trust this repository").click()
+    await button(page, "Trust this repository, workspace").click()
     await expect(root(page).getByText("Trusted", { exact: true })).toHaveCount(2)
     expect(sent).toEqual([AGENT_WORKSPACE])
   })
 })
 
 test.describe("Spend limits", () => {
-  const column = (page: Page, name: "While you watch" | "Left alone") => root(page).getByRole("group", { name })
-  const cap = (page: Page, name: "While you watch" | "Left alone", label: string) =>
-    column(page, name).getByRole("textbox", { name: label, exact: true })
-
   test("saves one column at a time, and the limits outlive a reload", async ({ page }) => {
     await open(page, { settings: "spend" })
     await expect(cap(page, "While you watch", "Per run")).toHaveValue("$2.00")
@@ -642,10 +642,359 @@ test.describe("Spend limits", () => {
     await expect(cap(page, "While you watch", "Per run")).toBeDisabled()
   })
 
-  test("without the desktop's ledger the page says so", async ({ page }) => {
+  test("without the desktop's ledger there is no such page", async ({ page }) => {
     await open(page, { settings: "spend", spend: "web" })
-    await expect(root(page).getByText("Spend limits are kept by the Vector desktop app.")).toBeVisible()
-    await expect(root(page).getByRole("textbox")).toHaveCount(0)
+    await expect(root(page).getByRole("heading", { level: 1 })).toHaveText("General")
+    await expect(page.getByRole("button", { name: "Environment & servers", exact: true })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Spend limits", exact: true })).toHaveCount(0)
+  })
+})
+
+test.describe("what the review found", () => {
+  const save = (page: Page, name: "Add server" | "Edit server") =>
+    dialog(page, name).getByRole("button", { name: name === "Add server" ? name : "Save", exact: true })
+  /** The passwords the fake servers were sent, with the address each went to. */
+  const watchPasswords = (page: Page) => {
+    const sent: string[] = []
+    page.on("request", (request) => {
+      const url = new URL(request.url())
+      const token = request.headers().authorization?.replace("Basic ", "")
+      const password = token && Buffer.from(token, "base64").toString().split(":").slice(1).join(":")
+      if (url.host.includes("spare-box.local") && password) sent.push(`${url.host} ${password}`)
+    })
+    return sent
+  }
+  /** From now on a server's health takes `delay` to come. */
+  const slowHealth = (page: Page, delay = 1500) =>
+    page.route(/-box\.local.*\/global\/health/, async (route) => {
+      await new Promise((done) => setTimeout(done, delay))
+      await route.fallback()
+    })
+  const names = (page: Page) =>
+    // Not by role: an open menu hides the page behind it from assistive technology.
+    root(page)
+      .locator('[data-vxs-settings="card-row"]')
+      .evaluateAll((rows) => rows.map((item) => (item.textContent?.includes("build-box") ? "build-box" : "This Mac")))
+
+  for (const first of ["Trust this repository", "Stop trusting"] as const)
+    test(`the second click of a double click on ${first} does not undo it`, async ({ page }) => {
+      const posts: string[] = []
+      page.on("request", (request) => {
+        if (request.method() === "POST" && request.url().includes("/config/trust")) posts.push(request.url())
+      })
+      await open(page, { settings: "trust", trust: first === "Stop trusting" ? "trusted" : "untrusted" })
+      const other = first === "Stop trusting" ? "Trust this repository" : "Stop trusting"
+      // The text above the button changes its height, so this is a point both buttons cover.
+      const box = (await button(page, first).boundingBox())!
+      const at = [box.x + 20, box.y + (first === "Stop trusting" ? 22 : 6)] as const
+      await page.mouse.click(...at)
+      await expect(button(page, other)).toBeVisible()
+      await page.mouse.click(...at)
+      await page.waitForTimeout(700)
+      expect(posts).toHaveLength(1)
+      await page.mouse.click(...at)
+      await expect(button(page, first)).toBeVisible()
+      // The keyboard is not made to wait.
+      await button(page, first).press("Enter")
+      await expect(button(page, other)).toBeVisible()
+      await button(page, other).press("Enter")
+      await expect(button(page, first)).toBeVisible()
+      expect(posts).toHaveLength(4)
+    })
+
+  test("while it stops trusting it says so, once, without a question", async ({ page }) => {
+    const sent: string[] = []
+    await open(page, { settings: "trust", trust: "trusted" })
+    await page.route(/\/config\/trust\/revoke/, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      sent.push(route.request().url())
+      await new Promise((done) => setTimeout(done, 800))
+      await route.fallback()
+    })
+    await button(page, "Stop trusting").press("Enter")
+    await expect(button(page, "Stopping…")).toBeFocused()
+    await button(page, "Stopping…").press("Enter")
+    await button(page, "Stopping…").click({ force: true })
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(root(page).getByText("Not trusted", { exact: true })).toBeVisible()
+    await expect(button(page, "Trust this repository")).toBeFocused()
+    expect(sent).toHaveLength(1)
+  })
+
+  test("a failed Stop trusting can be tried again", async ({ page }) => {
+    await open(page, { settings: "trust", trust: "trusted" })
+    const failing = { on: true }
+    await page.route(/\/config\/trust\/revoke/, (route) =>
+      failing.on && route.request().method() === "POST" ? route.fulfill({ status: 500, body: "{}" }) : route.fallback(),
+    )
+    await button(page, "Stop trusting").press("Enter")
+    await expect(root(page).getByRole("alert")).toHaveText(
+      "Vector could not stop trusting vector. Try again in a moment.",
+    )
+    await expect(root(page).getByText("Trusted", { exact: true })).toBeVisible()
+    await expect(button(page, "Stop trusting")).toBeFocused()
+    failing.on = false
+    await button(page, "Stop trusting").press("Enter")
+    await expect(root(page).getByText("Not trusted", { exact: true })).toBeVisible()
+    await expect(root(page).getByRole("alert")).toHaveCount(0)
+  })
+
+  test("a guest is not offered Stop trusting", async ({ page }) => {
+    await open(page, { settings: "trust", trust: "trusted-guest" })
+    await expect(root(page).getByText("Trusted", { exact: true })).toBeVisible()
+    await expect(root(page).getByRole("button")).toHaveCount(0)
+  })
+
+  test("with two folders each button names its own", async ({ page }) => {
+    await open(page, { settings: "trust", trust: "two-folders" })
+    await expect(button(page, "Trust this repository, workspace")).toBeVisible()
+    await expect(button(page, "Stop trusting, vector")).toBeVisible()
+  })
+
+  for (const keychain of ["fails", "waits"] as const)
+    test(`a saved password the keychain does not give (${keychain}) survives a new name`, async ({ page }) => {
+      await open(page, { servers: "lenient", keychain })
+      await pick(page, "build-box", "Edit")
+      await expect(
+        dialog(page, "Edit server").getByRole("button", { name: "Password set", exact: true }),
+      ).toHaveAttribute("aria-pressed", "true")
+      await expect(field(page, "Password (optional)")).toHaveAccessibleDescription(
+        keychain === "fails" ? /could not be read/ : /has not been read yet/,
+      )
+      await field(page, "Server name (optional)").fill("Build machine")
+      await save(page, "Edit server").click()
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      expect((await server(page, BUILD_BOX_ONLINE))?.displayName).toBe("Build machine")
+      expect(await calls(page, "keychain.delete")).toEqual([])
+      // Taking it away on purpose still does.
+      await pick(page, "Build machine", "Edit")
+      await dialog(page, "Edit server").getByRole("button", { name: "No password", exact: true }).click()
+      await save(page, "Edit server").click()
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      expect(await calls(page, "keychain.delete")).toEqual([[BUILD_BOX_ONLINE]])
+    })
+
+  test("today's form keeps a password that could not be read, too", async ({ page }) => {
+    await start(page, { on: false, servers: "lenient", keychain: "fails" })
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click()
+    await page.getByRole("dialog").getByRole("tab", { name: "Environment & servers" }).click()
+    await page.getByRole("dialog").getByRole("button", { name: "More options" }).last().click()
+    await page.getByRole("menuitem", { name: "Edit", exact: true }).click()
+    const form = page.getByRole("dialog").last()
+    await expect(form.locator("input").first()).toHaveValue(BUILD_BOX_ONLINE)
+    await form.locator("input").nth(1).fill("Build machine")
+    await form.locator("input").nth(1).press("Enter")
+    await expect.poll(async () => (await server(page, BUILD_BOX_ONLINE))?.displayName).toBe("Build machine")
+    expect(await calls(page, "keychain.delete")).toEqual([])
+  })
+
+  for (const way of ["Cancel", "Escape"] as const)
+    test(`${way} while a save checks the server saves nothing`, async ({ page }) => {
+      test.slow()
+      await open(page, { servers: "lenient" })
+      await slowHealth(page)
+      const leave = async (name: "Add server" | "Edit server") => {
+        if (way === "Escape") return page.keyboard.press("Escape")
+        await dialog(page, name).getByRole("button", { name: "Cancel", exact: true }).click()
+      }
+      await button(page, "Add server").click()
+      await field(page, "Server address").fill(SPARE_BOX)
+      await save(page, "Add server").click()
+      await leave("Add server")
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      await pick(page, "build-box", "Edit")
+      await field(page, "Server name (optional)").fill("Renamed")
+      await save(page, "Edit server").click()
+      await leave("Edit server")
+      await expect(page.getByRole("dialog")).toHaveCount(0)
+      await page.waitForTimeout(3500)
+      expect(await server(page, SPARE_BOX)).toBeUndefined()
+      expect((await server(page, BUILD_BOX_ONLINE))?.displayName).toBe("build-box")
+    })
+
+  test("an address that is in the list already is refused", async ({ page }) => {
+    await open(page, { servers: "lenient" })
+    const before = await stored(page)
+    await button(page, "Add server").click()
+    await field(page, "Server address").fill(`${BUILD_BOX_ONLINE}/`)
+    await field(page, "Server name (optional)").fill("Another")
+    await save(page, "Add server").click()
+    await expect(field(page, "Server address")).toHaveAccessibleDescription("This server is already in the list.")
+    await page.keyboard.press("Escape")
+    await pick(page, "build-box", "Edit")
+    await field(page, "Server address").fill(THIS_COMPUTER)
+    await dialog(page, "Edit server").getByRole("button", { name: "No password", exact: true }).click()
+    await save(page, "Edit server").click()
+    await expect(field(page, "Server address")).toHaveAccessibleDescription("This server is already in the list.")
+    expect(await stored(page)).toEqual(before)
+  })
+
+  test("rows keep their places under an open menu and while one has the focus", async ({ page }) => {
+    await open(page, { servers: "online" })
+    await expect(row(page, "build-box")).toContainText("v2.0.0")
+    expect(await names(page)).toEqual(["This Mac", "build-box"])
+    await button(page, "Options for build-box").click()
+    await page.route(`${THIS_COMPUTER}/global/health`, (route) => route.fulfill({ status: 503, body: "{}" }))
+    const other = root(page).locator('[data-vxs-settings="card-row"]').filter({ hasText: "This Mac" })
+    await expect(other).toContainText("Offline", { timeout: 25_000 })
+    expect(await names(page)).toEqual(["This Mac", "build-box"])
+    await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(button(page, "Options for build-box")).toBeFocused()
+    expect(await names(page)).toEqual(["This Mac", "build-box"])
+    await button(page, "Add server").focus()
+    await expect.poll(() => names(page)).toEqual(["build-box", "This Mac"])
+  })
+
+  test("a double click on Set as default sets it", async ({ page }) => {
+    await open(page)
+    await button(page, "Options for build-box").click()
+    await page.getByRole("menuitem", { name: "Set as default", exact: true }).dblclick()
+    await expect(row(page, "build-box")).toContainText("Default")
+    await page.waitForTimeout(500)
+    expect(await defaultServer(page)).toBe(BUILD_BOX)
+  })
+
+  test("the server in use can change its address and go, and the page stays", async ({ page }) => {
+    await open(page, { servers: "lenient" })
+    // An added server is the one in use.
+    await button(page, "Add server").click()
+    await field(page, "Server address").fill(SPARE_BOX)
+    await field(page, "Server name (optional)").fill("spare")
+    await save(page, "Add server").click()
+    await expect(row(page, "spare")).toBeVisible()
+    await pick(page, "spare", "Set as default")
+    await pick(page, "spare", "Edit")
+    const next = SPARE_BOX.replace("4096", "4097")
+    await field(page, "Server address").fill(next)
+    await save(page, "Edit server").click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(page).toHaveURL(/\/place\/settings\/servers/)
+    await expect(button(page, "Options for spare")).toBeFocused()
+    // The default goes with it.
+    await expect(row(page, "spare")).toContainText("Default")
+    expect(await defaultServer(page)).toBe(next)
+    await pick(page, "spare", "Delete")
+    await expect(row(page, "spare")).toHaveCount(0)
+    await expect(page).toHaveURL(/\/place\/settings\/servers/)
+    await expect(page.locator("[data-server]:focus")).toHaveCount(1)
+  })
+
+  test("a typed password waits for the whole address", async ({ page }) => {
+    const sent = watchPasswords(page)
+    await open(page, { servers: "online" })
+    await button(page, "Add server").click()
+    await dialog(page, "Add server").getByRole("button", { name: "Password set", exact: true }).click()
+    await field(page, "Password (optional)").fill("typed-Pa55")
+    for (const address of ["https://spare-box.local", "https://spare-box.local:40", SPARE_BOX]) {
+      await field(page, "Server address").fill(address)
+      await page.waitForTimeout(600)
+    }
+    expect(sent).toEqual([])
+    await field(page, "Server address").press("Tab")
+    await expect.poll(() => sent).toEqual([`${new URL(SPARE_BOX).host} typed-Pa55`])
+    // The same while a server is edited.
+    await page.keyboard.press("Escape")
+    sent.length = 0
+    await pick(page, "build-box", "Edit")
+    await expect(field(page, "Server address")).toBeFocused()
+    await field(page, "Password (optional)").fill("other-Pa55")
+    await field(page, "Server address").fill("https://spare-box.local:40")
+    await page.waitForTimeout(600)
+    expect(sent).toEqual([])
+  })
+
+  test("today's form does not send it to a half-typed address either", async ({ page }) => {
+    const sent = watchPasswords(page)
+    await start(page, { on: false, servers: "online" })
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click()
+    await page.getByRole("dialog").getByRole("tab", { name: "Environment & servers" }).click()
+    await page.getByRole("dialog").getByRole("button", { name: "Add server" }).click()
+    const form = page.getByRole("dialog").last()
+    await form.locator('[data-slot="server-form-auth-toggle"]').click()
+    await form.locator('input[type="password"]').fill("typed-Pa55")
+    const address = form.locator("input").first()
+    for (const text of ["https://spare-box.local:40", SPARE_BOX]) {
+      await address.fill(text)
+      await page.waitForTimeout(600)
+    }
+    expect(sent).toEqual([])
+    await address.press("Tab")
+    await expect.poll(() => sent).toEqual([`${new URL(SPARE_BOX).host} typed-Pa55`])
+  })
+
+  test("a limit typed on while the last one is saved stays as it is", async ({ page }) => {
+    await open(page, { settings: "spend", spend: "slow" })
+    const field = cap(page, "While you watch", "Per run")
+    await field.fill("5")
+    await field.press("Enter")
+    await field.fill("50")
+    await page.waitForTimeout(1400)
+    await expect(field).toHaveValue("50")
+    await field.press("Tab")
+    await expect(field).toHaveValue("$50.00")
+    expect((await calls(page, "spend.setLimits")).at(-1)).toMatchObject([{ interactive: { perRun: { usd: 50 } } }])
+  })
+
+  test("limits saved one over the other are all kept", async ({ page }) => {
+    await open(page, { settings: "spend", spend: "slow" })
+    await cap(page, "While you watch", "Per run").fill("3")
+    await page.keyboard.press("Tab")
+    await cap(page, "While you watch", "Per day").fill("12")
+    await page.keyboard.press("Tab")
+    await cap(page, "While you watch", "Per month").fill("90")
+    await page.keyboard.press("Tab")
+    await expect.poll(async () => (await calls(page, "spend.setLimits")).length).toBe(3)
+    await page.waitForTimeout(300)
+    await reopen(page)
+    await expect(cap(page, "While you watch", "Per run")).toHaveValue("$3.00")
+    await expect(cap(page, "While you watch", "Per day")).toHaveValue("$12.00")
+    await expect(cap(page, "While you watch", "Per month")).toHaveValue("$90.00")
+  })
+
+  test("a comma that could mean two amounts, and a share under 1%, are refused", async ({ page }) => {
+    await open(page, { settings: "spend" })
+    const day = cap(page, "While you watch", "Per day")
+    for (const text of ["1,5", "1.234,50"]) {
+      await day.fill(text)
+      await day.press("Enter")
+      await expect(root(page).getByRole("alert")).toContainText("Use a point for cents")
+      await expect(day).toHaveAttribute("aria-invalid", "true")
+    }
+    await cap(page, "Left alone", "Warn at").fill("0.4")
+    await page.keyboard.press("Enter")
+    await expect(root(page).getByRole("alert")).toContainText("between 1 and 100")
+    expect(await calls(page, "spend.setLimits")).toEqual([])
+    await day.fill("1,000.50")
+    await day.press("Enter")
+    await expect(day).toHaveValue("$1,000.50")
+  })
+
+  test("the app's own server has no Delete", async ({ page }) => {
+    await open(page)
+    await button(page, "Options for This Mac").click()
+    await expect(page.getByRole("menuitem", { name: "Delete", exact: true })).toBeDisabled()
+  })
+
+  test("the fields wait for a save, and a failed one leaves the focus where it was", async ({ page }) => {
+    await open(page, { servers: "lenient" })
+    await slowHealth(page, 1000)
+    await pick(page, "build-box", "Edit")
+    await field(page, "Server name (optional)").fill("Renamed")
+    await field(page, "Server name (optional)").press("Enter")
+    for (const name of ["Server address", "Server name (optional)", "Username (optional)", "Password (optional)"])
+      await expect(field(page, name)).toBeDisabled()
+    await page.keyboard.type("lost")
+    await expect(field(page, "Server name (optional)")).toHaveValue("Renamed")
+    await expect(field(page, "Server name (optional)")).toBeFocused()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await page.route(/-box\.local.*\/global\/health/, (route) => route.fulfill({ status: 503, body: "{}" }))
+    await pick(page, "Renamed", "Edit")
+    await field(page, "Server name (optional)").fill("Again")
+    await save(page, "Edit server").click()
+    await expect(field(page, "Server address")).toHaveAttribute("aria-invalid", "true")
+    await expect(save(page, "Edit server")).toBeFocused()
+    await expect(field(page, "Server name (optional)")).toBeEnabled()
   })
 })
 

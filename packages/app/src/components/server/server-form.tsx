@@ -34,6 +34,7 @@ export type ServerFormController = Pick<
   | "formChecking"
   | "submitForm"
   | "handleFormChange"
+  | "handleFormAddressLeft"
   | "handleFormNameChange"
   | "handleFormUsernameChange"
   | "handleFormPasswordChange"
@@ -195,6 +196,7 @@ export function ServerFormFields(props: {
             autocorrect="off"
             spellcheck={false}
             onInput={(event) => controller.handleFormChange()(event.currentTarget.value)}
+            onBlur={(event) => controller.handleFormAddressLeft(event.currentTarget)}
             onKeyDown={keyDown}
           />
           {/* Describes the address (FieldV2 wires aria-describedby); announcements go through the region below. */}

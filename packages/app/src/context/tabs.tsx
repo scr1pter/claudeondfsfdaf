@@ -233,7 +233,8 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         )
         if (index !== -1) removeTab(index)
       },
-      removeServer(key: ServerConnection.Key) {
+      /** `stay`: the page that asks is not one of the server's own, so it stays when the server in use goes. */
+      removeServer(key: ServerConnection.Key, options?: { stay?: boolean }) {
         const drafts = store.flatMap((tab) => (tab.type === "draft" && tab.server === key ? [tab.draftID] : []))
         const removed = store.filter((tab) => tab.server === key).map(tabKey)
         setStore((tabs) => tabs.filter((tab) => tab.server !== key))
@@ -241,7 +242,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         if (recent.key && removed.includes(recent.key)) setRecentKey(undefined)
         for (const draftID of drafts) removeDraftPersisted(draftID)
         for (const [draftID, session] of promoted) if (session.server === key) promoted.delete(draftID)
-        if (server.key === key) navigate("/")
+        if (server.key === key && !options?.stay) navigate("/")
       },
       removeSessions: (input: SessionTabsRemovedDetail) => {
         const targetServer = input.server ?? server.key
