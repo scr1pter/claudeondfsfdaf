@@ -2228,10 +2228,11 @@ describe("A17 admission and chat", () => {
   })
 
   // The most Google could charge for a request to Gemini, from the captured prices alone: every byte of the messages'
-  // JSON as a token, and the whole reply that was allowed.
+  // JSON as a token, written to the cache (0.1875 on top of the prompt price of 2), and the whole reply that was allowed.
   const gemini = CODIUM_MODELS.find((item) => item.id === "google/gemini-4-argon")!
   const worst = (body: Record<string, unknown>) =>
-    (Math.min(1_048_576, Buffer.byteLength(JSON.stringify(body.messages)) + 1_000) * 2 + Number(body.max_tokens) * 10) /
+    (Math.min(1_048_576, Buffer.byteLength(JSON.stringify(body.messages)) + 1_000) * 2.1875 +
+      Number(body.max_tokens) * 10) /
     1_000_000
   const conversation = (bytes: number, reply: number) => ({
     model: gemini.id,

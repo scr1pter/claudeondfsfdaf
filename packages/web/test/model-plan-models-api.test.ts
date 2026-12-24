@@ -308,7 +308,7 @@ test("Auto, judges and review keep only served models: with Sol staged, Max's ce
 })
 
 test("a model whose largest request is more than the plan's day is chosen by name only, on that plan alone", async () => {
-  // 4 on Plus: 1 a day, and Gemini's largest request sets aside 1.14.
+  // 4 on Plus: 1 a day, and Gemini's largest request sets aside 1.24.
   allowances(4)
   service({ plan: "vector-10" }, { qualify: everything })
   const plus = (await models()).body
@@ -326,7 +326,7 @@ test("a model whose largest request is more than the plan's day is chosen by nam
 const DEEP = "openai/gpt-6.1-sol:deep"
 const DEEPEST = "openai/gpt-6.1-sol:deepest"
 // Only Gemini has a captured price among the advanced models, so it stands in for the strongest one on every plan. The
-// largest request then sets aside 2.31 for Deep and 4.59 for Deepest, both attempts together.
+// largest request then sets aside 2.49 for Deep and 4.96 for Deepest, both attempts together.
 const strongest: ModelPlanCatalogOptions = {
   models: [
     ...configuredPlanModels(),
@@ -458,7 +458,7 @@ describe("the day an account has now", () => {
   }
 
   test("Max without 3-D Secure: the strongest model is chosen by name only until the pool ramp ends", async () => {
-    // 12 on Max: 1.44 a day for the first 72 hours, 4.80 after. The largest request sets aside 2.31.
+    // 12 on Max: 1.44 a day for the first 72 hours, 4.80 after. The largest request sets aside 2.49.
     allowances(1)
     current.options = strongest
     const max = await paid(100, "attempt_acknowledged", "12")
@@ -480,7 +480,7 @@ describe("the day an account has now", () => {
     expect(find(await (await paid(100, "authenticated", "12")).list(), DEEP)).toMatchObject({ role: "ceiling" })
   })
 
-  // The largest request sets aside 4.59. A normal Ultra has no daily limit; its first period without 3-D Secure has 40% of
+  // The largest request sets aside 4.96. A normal Ultra has no daily limit; its first period without 3-D Secure has 40% of
   // the month a day, and 40% of 30% for the first 72 hours.
   test.each([
     { ultra: 25, days: "3.00 then 10.00", after: { role: "ceiling" } },
@@ -501,7 +501,7 @@ describe("the day an account has now", () => {
   })
 
   test("the credits a subscription was sold decide, not today's allowance", async () => {
-    // Gemini's largest request sets aside 1.14. Today's Plus has 4, or 1 a day; this one was sold with 10, or 2.50 a day.
+    // Gemini's largest request sets aside 1.24. Today's Plus has 4, or 1 a day; this one was sold with 10, or 2.50 a day.
     current.options = { qualify: everything }
     expect(find(await (await paid(10, "authenticated", "10")).list(), ARGON)?.manualOnly).toBeUndefined()
     expect(find(await (await paid(10, "authenticated")).list(), ARGON)).toMatchObject({ manualOnly: true })

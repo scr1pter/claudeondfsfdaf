@@ -138,8 +138,8 @@ describe("subscription configuration", () => {
   test("a premium model reserves the most its largest request can cost, twice where a second attempt may follow", () => {
     delete process.env.MODEL_PLAN_MODELS_JSON
     const model = configuredPlanModels().find((model) => model.id === "google/gemini-4-argon")!
-    expect(modelPlanRequestCredits(model, "vector-10")).toBe(1.14023)
-    expect(modelPlanRequestCredits(model, "vector-100")).toBe(2.28046)
+    expect(modelPlanRequestCredits(model, "vector-10")).toBe(1.239447)
+    expect(modelPlanRequestCredits(model, "vector-100")).toBe(2.478894)
     expect(model.description).toContain("Uses credits faster")
   })
   test("markup is configurable and never rounds credits above the purchased allowance", () => {

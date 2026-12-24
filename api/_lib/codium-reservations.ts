@@ -44,7 +44,8 @@ export const CAPTURED_RESERVATIONS: Readonly<Record<string, CapturedReservation>
     tag: "google-vertex/global",
     contextLength: 1048576,
     maxOutputTokens: 943718,
-    inputPrice: 2,
+    // Google's cache write is the storage alone, so it comes on top of the prompt price: 2 and 0.1875.
+    inputPrice: 2.1875,
     outputPrice: 10,
   },
 }

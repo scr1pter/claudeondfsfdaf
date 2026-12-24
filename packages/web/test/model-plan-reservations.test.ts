@@ -37,43 +37,56 @@ test("reservation bounds match the pinned historical bytes and every captured na
     expect(bound.contextLength).toBe(Math.min(model.context_length, endpoint.context_length))
     expect(bound.maxOutputTokens).toBe(endpoint.max_completion_tokens)
     const pricing: Record<string, unknown> = endpoint.pricing
-    const tiers: Record<string, unknown>[] = [pricing, ...(Array.isArray(pricing.overrides) ? pricing.overrides : [])]
-    const input = tiers.flatMap((tier) =>
-      Object.entries(tier)
-        .filter(([key]) => key === "prompt" || key.startsWith("input_cache_"))
-        .map(([, price]) => Number(price) * 1_000_000),
-    )
-    const output = tiers.flatMap((tier) =>
-      Object.entries(tier)
-        .filter(([key]) => key === "completion" || key === "internal_reasoning")
-        .map(([, price]) => Number(price) * 1_000_000),
-    )
-    expect(bound.inputPrice).toBe(Math.max(...input))
-    expect(bound.outputPrice).toBe(Math.max(...output))
     // A route with a higher price for long prompts also gives the rates below its threshold; every other has one tier.
-    const override = tiers.length > 1 ? tiers[1]! : undefined
-    const rate = (match: (key: string) => boolean) =>
-      Math.max(
-        ...Object.entries(pricing)
-          .filter(([key]) => match(key))
-          .map(([, price]) => Number((Number(price) * 1_000_000).toFixed(6))),
-      )
-    expect(tiers.length).toBeLessThanOrEqual(2)
+    const overrides: Record<string, unknown>[] = Array.isArray(pricing.overrides) ? pricing.overrides : []
+    const override = overrides.at(0)
+    expect(overrides.length).toBeLessThanOrEqual(1)
+    const highest = { ...pricing, ...override }
+    expect(bound.inputPrice).toBe(Math.max(inputRate(pricing), inputRate(highest)))
+    expect(bound.outputPrice).toBe(Math.max(outputRate(pricing), outputRate(highest)))
     expect(bound.below).toEqual(
       override && {
         promptTokens: Number(override.min_prompt_tokens),
-        inputPrice: rate((key) => key === "prompt" || key.startsWith("input_cache_")),
-        outputPrice: rate((key) => key === "completion" || key === "internal_reasoning"),
+        inputPrice: inputRate(pricing),
+        outputPrice: outputRate(pricing),
       },
     )
   }
 })
 
+const perMillion = (price: unknown) => Number((Number(price) * 1_000_000).toFixed(6))
+
+/**
+ * The most one input token costs. A cache write above the prompt price is billed in its place. Google's is lower: it is
+ * the storage alone, which OpenRouter documents as billed on top of the prompt price.
+ */
+function inputRate(pricing: Record<string, unknown>) {
+  const prompt = perMillion(pricing.prompt)
+  return Math.max(
+    prompt,
+    ...Object.entries(pricing)
+      .filter(([key]) => key.startsWith("input_cache_"))
+      .map(([key, price]) =>
+        key.startsWith("input_cache_write") && perMillion(price) < prompt
+          ? prompt + perMillion(price)
+          : perMillion(price),
+      ),
+  )
+}
+
+function outputRate(pricing: Record<string, unknown>) {
+  return Math.max(
+    ...Object.entries(pricing)
+      .filter(([key]) => key === "completion" || key === "internal_reasoning")
+      .map(([, price]) => perMillion(price)),
+  )
+}
+
 test.each([
   { index: 0, micro: 334234 },
   { index: 1, micro: 253200 },
   { index: 2, micro: 138433 },
-  { index: 3, micro: 1140230 },
+  { index: 3, micro: 1239447 },
 ])("active model $index sets aside $micro micro-dollars at most for one attempt", ({ index, micro }) => {
   const model = CODIUM_MODELS[index]!
   expect(capturedReservationMicro(model)).toBe(micro)
@@ -87,21 +100,22 @@ test.each([
 test("a model outside the table of largest requests sets aside its whole native window, whatever the request", () => {
   // What emptying the table gives every model back.
   const model = { ...CODIUM_MODELS[3]!, id: "fixture/argon", upstream: "google/gemini-4-argon" }
-  expect(capturedReservationMicro(model)).toBe(2_179_072)
-  expect(capturedReservationMicro(model, { prompt: 3_000, output: 1 })).toBe(2_179_072)
+  expect(capturedReservationMicro(model)).toBe(2_375_680)
+  expect(capturedReservationMicro(model, { prompt: 3_000, output: 1 })).toBe(2_375_680)
   expect(largestRequest(model)).toEqual({ output: 8192, window: 128000 })
 })
 
 // The price table of every tier model. Four routes are captured. The others are priced here at the catalog's ceilings,
 // and at twice those from the length at which the vendor's price rises, which is more than any of them publishes. A
 // route is served only once its own prices are captured, so these rows are for this test and never set anything aside.
+// The ceilings cover the cache writes of the other labs, which replace the prompt price; Google's storage comes on top.
 const tiered = () => configuredPlanModels({ tiered: true })
 const prices = (model: ModelPlanModel): CapturedReservation =>
   (model.id.endsWith(":fast") ? undefined : CAPTURED_RESERVATIONS[model.upstream ?? model.id]) ?? {
     tag: "planned",
     contextLength: model.lab === "xai" ? 2_000_000 : model.lab === "openai" ? 1_050_000 : 1_048_576,
     maxOutputTokens: 128_000,
-    inputPrice: model.inputPrice * (model.promptTokenLimit ? 2 : 1),
+    inputPrice: model.inputPrice * (model.promptTokenLimit ? 2 : model.lab === "google" ? 2.1875 / 2 : 1),
     outputPrice: model.outputPrice * (model.promptTokenLimit ? 2 : 1),
     ...(model.promptTokenLimit
       ? {

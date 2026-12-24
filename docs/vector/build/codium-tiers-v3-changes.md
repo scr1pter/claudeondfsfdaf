@@ -98,11 +98,11 @@ The owner, 23 Dec, for the page: "make sure the first two plans get Terra, DeepS
 | DeepSeek V4.1 Flash           | 245,760 / 16,384                | 0.33 (captured)         | Plus: 1.50                                    |
 | Claude Haiku 5.5              | 48,000 / 16,000                 | 0.25 (captured)         | Plus: 1.50                                    |
 | GPT-6 Luna                    | 247,808 / 8,192                 | 0.14 to 0.27 (captured) | Plus: 1.50                                    |
-| Gemini 4 Argon                | 119,808 / 8,192                 | 1.14 (captured)         | Plus: 1.50                                    |
+| Gemini 4 Argon                | 119,808 / 8,192                 | 1.24 (captured)         | Plus: 1.50                                    |
 | GPT-6.1 Terra                 | 100,000 / 8,192                 | 1.42                    | Plus: 1.50                                    |
 | Grok 4.7                      | 70,000 / 8,192                  | 1.47                    | Plus: 1.50                                    |
-| Argon Long                    | 759,808 / 8,192                 | 2.18 (captured)         | Pro: 8.25                                     |
-| Argon Fast                    | 119,808 / 8,192                 | 2.05                    | Max, first 72 hours: 8.64 for two attempts    |
+| Argon Long                    | 759,808 / 8,192                 | 2.38 (captured)         | Pro: 8.25                                     |
+| Argon Fast                    | 119,808 / 8,192                 | 2.23                    | Max, first 72 hours: 8.64 for two attempts    |
 | DeepSeek Long                 | 751,616 / 16,384                | 0.33 (captured)         | Max, first 72 hours: 8.64 for two attempts    |
 | Claude Sonnet 5.5             | 183,616 / 16,384                | 2.41                    | Max, first 72 hours: 8.64 for two attempts    |
 | GPT-6.1 Sol                   | 119,808 / 8,192                 | 3.09                    | Max, first 72 hours: 8.64 for two attempts    |
