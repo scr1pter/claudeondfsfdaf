@@ -252,6 +252,49 @@ describe("the output of a failed command", () => {
     expect(same.map((text) => command(text, "", true))).toEqual(same)
   })
 
+  test("masks a secret where the program at hand takes one", () => {
+    const written = [
+      "docker login -u me -pZq81Hunter9 ghcr.io",
+      "aws configure set aws_secret_access_key Zq81Hunter9",
+      "npm config set //registry.npmjs.org/:_authToken Zq81Hunter9",
+      "set -gx GITHUB_TOKEN Zq81Hunter9; deploy",
+      "setenv API_KEY Zq81Hunter9",
+      "zip -P Zq81Hunter9 a.zip b",
+      "7z x -pZq81Hunter9 a.7z",
+      "sqlcmd -S db -U sa -P Zq81Hunter9",
+      "mongosh -u me -p Zq81Hunter9",
+      "ldapsearch -D cn=x -w Zq81Hunter9",
+      "smbclient //host/share -U me%Zq81Hunter9",
+      "az login --service-principal -u app -p Zq81Hunter9 --tenant t",
+      "ssh-keygen -N Zq81Hunter9 -f key",
+      "http -a me:Zq81Hunter9 example.com",
+      "vercel -t Zq81Hunter9 deploy",
+      "gh secret set FOO --body Zq81Hunter9",
+      "echo Zq81Hunter9 | sudo -S make install",
+      "echo Zq81Hunter9 | docker login -u me --password-stdin",
+      "echo 'me:Zq81Hunter9' | chpasswd",
+      "docker login -u me --password-stdin <<< Zq81Hunter9",
+      "printf 'machine a login me password Zq81Hunter9' > ~/.netrc; false",
+      "curl -H 'X-Auth: Zq81Hunter9' https://example.com",
+      "curl -H 'authorization: hunterabcdef' https://example.com",
+    ]
+    expect(written.filter((text) => /Zq81Hunter9|hunterabcdef/.test(command(text, "", true)))).toEqual([])
+    const same = [
+      "scp -P 2222 a.zip build: && unzip a.zip",
+      "zip -r a.zip b",
+      "docker run -p 8080:80 nginx",
+      "docker compose -p shop up",
+      "echo done | tee log.txt",
+      "npm config set registry https://registry.npmjs.org",
+      "git config user.name me",
+      "az group list -o table",
+      "http example.com -v",
+      "curl -H 'Content-Type: application/json' https://example.com",
+      "vitest -t 'signs in'",
+    ]
+    expect(same.map((text) => command(text, "", true))).toEqual(same)
+  })
+
   test("masks the headers curl -v prints", () => {
     const printed = output(
       [

@@ -157,7 +157,8 @@ const VARIABLE_KEY = String.raw`(?!(?:[A-Z0-9_]*_)?(?:PRIMARY|FOREIGN|PUBLIC|UNI
 const NOT_COUNTED = String.raw`(?!["']?\d{1,9}\b)`
 const OPTION = String.raw`--?[\w-]{0,64}?(?:${NAME}|(?<!by|com)pass)`
 const CURL = /\bcurl\b/
-type Rule = { readonly of?: RegExp; readonly secret: RegExp }
+// `typed` reads only what the user typed: in what a program printed, the same words are as often a sentence.
+type Rule = { readonly of?: RegExp; readonly typed?: boolean; readonly secret: RegExp }
 
 // `-u name:secret`, quoted whole, in parts or not at all.
 const account = (option: string): readonly RegExp[] => [
@@ -184,9 +185,44 @@ const PASSED: readonly Rule[] = [
   { of: /\bsshpass\b/, secret: new RegExp(String.raw`(\bsshpass\s+-p\s*)${VALUE}`, "g") },
   {
     of: /^(?=.*\b(?:docker|podman|nerdctl|helm|oras)\b).*\slogin\b/s,
-    secret: new RegExp(String.raw`(\s-p\s+)${VALUE}`, "g"),
+    secret: new RegExp(String.raw`(\s-p(?:\s*|=))${VALUE}`, "g"),
   },
   { of: /\bredis-cli\b/, secret: new RegExp(String.raw`(\s-a\s+)${VALUE}`, "g") },
+  { of: /\b(?:mongo\w*|az\s+login)\b/, secret: new RegExp(String.raw`(\s-p(?:\s+|=))${VALUE}`, "g") },
+  { of: /\b7z[arz]?\s/, secret: new RegExp(String.raw`(\s-p)${VALUE}`, "g") },
+  // Never the port of an scp on the same line.
+  { of: /\b(?:zip|unzip|sqlcmd|bcp)\s/, secret: new RegExp(String.raw`(\s-P\s*)(?!\d{1,5}(?:\s|$))${VALUE}`, "g") },
+  { of: /\bssh-keygen\b/, secret: new RegExp(String.raw`(\s-[NP]\s+)${VALUE}`, "g") },
+  { of: /\bldap[a-z]+\s/, secret: new RegExp(String.raw`(\s-w\s*)${VALUE}`, "g") },
+  { of: /\bsmbclient\b/, secret: /(\s-U\s*["']?[^\s%"']+%)([^\s"']+)/g },
+  { of: /\bvercel\s/, secret: new RegExp(String.raw`(\s-t\s+)${VALUE}`, "g") },
+  { of: /\bgh\s+secret\s+set\b/, secret: new RegExp(String.raw`(\s(?:-b|--body)(?:\s+|=)?)${VALUE}`, "g") },
+  ...account(String.raw`(?:-a|--auth)`).map((secret) => ({ of: /\b(?:https?|xh)\s/, secret })),
+  // A setting named after a secret, with its value as the next word.
+  {
+    typed: true,
+    secret: new RegExp(
+      String.raw`((?:^|[\s;&|])(?:(?:config|configure)(?::set|[^\S\n]+set)?|set|setenv)[^\S\n]+(?:-[\w-]+[^\S\n]+)*[\w./:@-]{0,128}?${NAME}[^\S\n]+)${VALUE}`,
+      "gi",
+    ),
+  },
+  { secret: new RegExp(String.raw`(\blogin\s+\S{1,256}\s+password\s+)${VALUE}`, "g") },
+  // Written into a program that reads its password there.
+  {
+    typed: true,
+    secret: new RegExp(
+      String.raw`(\b(?:echo|printf)\s+(?:-\w+\s+)*)${ASSIGNED}(?=\s*\|[^\n]{0,256}(?:\ssudo\s[^\n|]{0,64}-S\b|-stdin\b|--with-token\b|\bchpasswd\b))`,
+      "g",
+    ),
+  },
+  { typed: true, secret: new RegExp(String.raw`((?:-stdin|--with-token|-S)\b[^\n;|<]{0,256}<<<\s*)${VALUE}`, "g") },
+  // Any header of a request that is named after a secret.
+  {
+    of: /\s(?:-H|--header)/,
+    typed: true,
+    secret:
+      /((?<![\w-])[\w-]{0,64}?(?:auth|authorization|key|token|secret|session|signature):(?!(?:\s|\\ )*(?:basic|bearer|digest|token|apikey)\b)(?:\s|\\ )*)([^\s"'\\](?:\\ |[^\s"'])*)/gi,
+  },
   // An address: a password with no user name ("redis://:secret@host"), a token in the user name's place, and what signs
   // or opens it in its query. "https://git@host" and "?key=value" give none.
   { secret: /(\b[a-z][a-z0-9+.-]{0,31}:\/\/:)([^\s/@]+)(?=@)/gi },
@@ -220,7 +256,7 @@ const OUTPUT_LINES = /(?:\\\n|[^\n])+/g
 
 function passed(text: string, typed: boolean) {
   return text.replace(typed ? COMMAND_LINES : OUTPUT_LINES, (line) =>
-    PASSED.filter((item) => !item.of || item.of.test(line)).reduce(
+    PASSED.filter((item) => (typed || !item.typed) && (!item.of || item.of.test(line))).reduce(
       (out, item) =>
         out.replace(item.secret, (match, before: string, secret: string) =>
           NOT_GIVEN.some((pattern) => pattern.test(secret)) ? match : `${before}${REDACTED}`,
