@@ -186,7 +186,9 @@ for (const { from, takes, focus } of arrivals)
       await page.keyboard.press("Escape")
     }
     // It is said once the card has looked at the focus, so nothing takes it later.
-    await expect(page.getByRole("status").filter({ hasText: "Should the list include" })).toHaveCount(1)
+    await expect(page.locator('[data-component="session-question-dock"] [role="status"].sr-only')).toContainText(
+      "Should the list include",
+    )
     await expect(from === "an open menu" ? page.getByRole("button", { name: "More options" }) : place).toBeFocused()
   })
 
