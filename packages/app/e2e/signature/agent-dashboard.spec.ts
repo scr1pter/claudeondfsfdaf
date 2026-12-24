@@ -209,6 +209,7 @@ type Fake = {
   records: ({ id: string; revision: number; status: string } & Record<string, unknown>)[]
   calls: { method: string; id: string }[]
   refuse: string
+  ask: string
   work: Record<string, string[]>
   unreadable: string
   hold: boolean
@@ -324,10 +325,29 @@ test.describe("the menu of an agent", () => {
     await page.getByRole("menuitem", { name: "Remove…" }).click()
     await question(page).getByRole("button", { name: "Remove", exact: true }).click()
     await expect(page.getByText("Cannot remove workspace")).toBeVisible()
-    await expect(page.getByText("Stop this workspace before removing it from the list.")).toBeVisible()
+    await expect(question(page).getByText("Stop this workspace before removing it from the list.")).toBeVisible()
     await page.waitForTimeout(2_000)
+    await question(page).getByRole("button", { name: "Cancel" }).click()
     await expect(card(page, "pw_packaging")).toBeVisible()
     expect(await removed(page)).toEqual(["pw_packaging"])
+  })
+
+  test("files that would go are named in the dialog, and only a new press after that removes", async ({ page }) => {
+    await open(page)
+    await setFake(page, { ask: "1 file that git ignores is deleted too: run.log. Remove it again to go on." })
+    await askRemove(page, "pw_packaging")
+    const remove = question(page).getByRole("button", { name: "Remove", exact: true })
+    await expect(remove).toBeEnabled()
+    await remove.dblclick()
+    await expect(question(page)).toContainText("deleted too: run.log.")
+    expect(await removed(page)).toEqual(["pw_packaging"])
+    await expect(card(page, "pw_packaging")).toHaveCount(1)
+    await page.waitForTimeout(500)
+    await remove.click()
+    await expect(question(page)).toHaveCount(0)
+    await expect(card(page, "pw_packaging")).toHaveCount(0)
+    expect(await removed(page)).toEqual(["pw_packaging", "pw_packaging"])
+    await expect(dashboard(page)).toBeFocused()
   })
 
   test("an agent that starts to work while the question stands can't be removed any more", async ({ page }) => {
