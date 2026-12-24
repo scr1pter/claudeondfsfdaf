@@ -947,6 +947,55 @@ test("switching between Agent and Editor leaves the keyboard where it was, termi
   await expect.poll(() => terminals(page).evaluate((node) => node.contains(document.activeElement))).toBe(true)
 })
 
+for (const on of [true, false])
+  test(`flag ${on ? "on" : "off"}: a second Enter on Send to agent under a failed command does not send the message`, async ({
+    page,
+  }) => {
+    const failure = { id: 1, command: "sh check.sh", cwd: "/", exitCode: 3 }
+    const sent: string[] = []
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname
+      if (request.method() === "POST" && /\/(prompt_async|message|command|shell)$/.test(path)) sent.push(path)
+    })
+    await open(page, { on, busy: false, terminals: true })
+    await page.route(/\/pty(?:\/pty_zsh(?:\/failure)?)?(?:\?|$)/, async (route) => {
+      const request = route.request()
+      if (request.method() !== "GET" || !["fetch", "xhr"].includes(request.resourceType())) return route.fallback()
+      const headers = { "access-control-allow-origin": "*" }
+      const path = new URL(request.url()).pathname
+      if (path.endsWith("/failure"))
+        return route.fulfill({ headers, json: { ...failure, output: "cart total is wrong", truncated: false } })
+      const zsh = {
+        id: "pty_zsh",
+        title: "zsh",
+        command: "/bin/zsh",
+        args: [],
+        cwd: "/",
+        status: "running",
+        pid: 1,
+        failure,
+      }
+      return route.fulfill({ headers, json: path.endsWith("/pty") ? [zsh] : zsh })
+    })
+    await page.reload()
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await page.keyboard.press("Control+Backquote")
+    const send = page.getByRole("button", { name: "Send to agent" })
+    await expect(send).toBeVisible()
+    // The terminal takes the focus once it is drawn.
+    await expect(page.locator('[data-component="terminal"] textarea').first()).toBeFocused()
+    const box = page.locator('[data-component="prompt-input"]').first()
+    await box.click()
+    await page.keyboard.type("Half a thought")
+    await send.press("Enter")
+    await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
+    await page.keyboard.press("Enter")
+    await page.waitForTimeout(300)
+    await expect(page.getByRole("button", { name: /^Failed command: sh check\.sh, exit code 3/ })).toBeVisible()
+    await expect(box).toHaveText("Half a thought")
+    expect(sent).toEqual([])
+  })
+
 test("flag off: today's editor and terminal strip are drawn as before", async ({ page }) => {
   await open(page, { on: false, terminals: true })
   await page.locator('button:has-text("Editor")').first().click()

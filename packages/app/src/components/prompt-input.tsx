@@ -127,6 +127,7 @@ import {
 import { SignatureDocuments } from "@/signature/screens/brain/in-session"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureDelegatePill, SignatureModelPill } from "@/signature/composer/suggestion-pill"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { useSearchParams } from "@solidjs/router"
 import { same } from "@/components/prompt-input/submission-state"
@@ -1137,11 +1138,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  /** Takes a tile or a chip out of the box, with the button that was pressed: by keyboard, the words have it next. */
+  /**
+   * Takes a tile or a chip out of the box, with the button that was pressed: by keyboard, the words have it next. A
+   * second Enter was meant for the button, so it does not send them.
+   */
   const removing = (run: () => void) => {
     const keyboard = document.activeElement?.matches(":focus-visible")
     run()
-    if (keyboard) restoreFocus()
+    if (!keyboard) return
+    restoreFocus()
+    requestAnimationFrame(() => giveToBox(editorRef))
   }
   const removeItem = (item: ReturnType<typeof contextItems>[number]) =>
     removing(() => {

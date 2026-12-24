@@ -1055,12 +1055,25 @@ test("flag on: a comment's chip opens its file by keyboard, and Remove stays bes
   await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
   await page.keyboard.press("Enter")
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+  const box = page.locator('[data-component="prompt-input"]')
+  await box.click()
+  await page.keyboard.type("Half a thought")
+  const sent: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/(prompt_async|message|command|shell)$/.test(path)) sent.push(path)
+  })
   await chip.getByRole("button", { name: "Go to comment in model-evidence.ts" }).focus()
   await page.keyboard.press("Tab")
   await expect(chip.getByRole("button", { name: "Remove" })).toBeFocused()
   await page.keyboard.press("Enter")
+  await page.waitForFunction(() => document.activeElement?.matches('[data-component="prompt-input"]'))
   await expect(chip).toHaveCount(0)
-  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+  // The second press of a double one was meant for Remove.
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(box).toHaveText("Half a thought")
+  expect(sent).toEqual([])
 })
 
 test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {

@@ -9,6 +9,7 @@ import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
 import { useTerminal } from "@/context/terminal"
 import { focusTerminalById } from "@/pages/session/helpers"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { commandLabel, failureAttachment, isTerminalGone, SEND_FAILURE_ID } from "./terminal-failure-model"
@@ -113,7 +114,8 @@ export function TerminalFailureBar() {
       .catch((error: unknown) => console.error("Failed to dismiss a failed command", error))
   }
 
-  const send = async () => {
+  /** `pressed`: by the bar's button, which goes with it. */
+  const send = async (pressed = false) => {
     const item = current()
     if (!item || sending()) return
     // The message being written now is the one it is for, wherever the user goes while the output is read.
@@ -138,6 +140,9 @@ export function TerminalFailureBar() {
     // Shell mode runs a line and carries no attachments, so the message box goes back to writing a message.
     command.trigger("prompt.mode.normal")
     command.trigger("input.focus")
+    // A second Enter was meant for the button. In the message box it would send what is half written there.
+    const box = document.activeElement
+    if (pressed && box instanceof HTMLElement && box.matches('[data-component="prompt-input"]')) giveToBox(box)
   }
 
   command.register("terminal-failure", () => [
@@ -183,7 +188,7 @@ export function TerminalFailureBar() {
               data-action="terminal-failure-send"
               disabled={sending()}
               aria-busy={sending()}
-              onClick={() => void send()}
+              onClick={() => void send(true)}
             >
               {language.t("terminal.failure.send")}
               <Show when={command.keybind(SEND_FAILURE_ID)}>

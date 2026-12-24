@@ -48,6 +48,7 @@ import {
 } from "@/features/background-tasks/workflow-model"
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
 import { contextPopup } from "@/components/session/session-context-popup-state"
+import { giveToBox } from "@/signature/composer/keep-keyboard"
 
 export type SessionCommandContext = {
   navigateMessageByOffset: (offset: number) => void
@@ -822,7 +823,8 @@ export const useSessionTaskCommands = () => {
           next,
           next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
         )
-        requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
+        // A second Enter was meant for the button: here it would send the message.
+        requestAnimationFrame(() => giveToBox(document.querySelector<HTMLElement>('[data-component="prompt-input"]')))
       },
     }
     openDoor("workflow", props, () => {
