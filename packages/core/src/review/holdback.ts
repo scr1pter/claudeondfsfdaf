@@ -32,7 +32,7 @@ import { Wildcard } from "../util/wildcard"
 import type { RulePart } from "./config"
 import { matchPostImage, parseUnifiedDiff, type DiffFile, type DiffHunk, type DiffLine } from "./diff"
 import { isCodePath } from "./ignore"
-import { CREDENTIAL_FILES, ENV_FILES, SECRET_FILES } from "./permission"
+import { HELD_FILES } from "./permission"
 import type { HeadFile, PromptInput } from "./prompt"
 import { REDACTED } from "./redact"
 import type { HeldFile, HoldbackReason, ReviewConfig } from "./types"
@@ -223,7 +223,9 @@ export function safeRulePrompt(
       ...input,
       ...(input.instructions ? { instructions: holdbackText(input.instructions) } : {}),
       ...(input.rules ? { rules: holdbackText(input.rules) } : {}),
-      ...(input.ruleParts ? { ruleParts: input.ruleParts.map((part) => ({ ...part, text: holdbackText(part.text) })) } : {}),
+      ...(input.ruleParts
+        ? { ruleParts: input.ruleParts.map((part) => ({ ...part, text: holdbackText(part.text) })) }
+        : {}),
     }
   return {
     ...input,
@@ -253,15 +255,8 @@ function reader(input: { env?: Record<string, string | undefined>; reading?: Bra
 export function heldReason(path: string): HoldbackReason | undefined {
   const lower = path.toLowerCase()
   const matches = (patterns: readonly string[]) => patterns.some((pattern) => Wildcard.match(lower, pattern))
-  if (matches(SECRET_FILES)) return "secret-file"
-  if (
-    matches(ENV_FILES) &&
-    !matches(ENV_TEMPLATES) &&
-    (matches(ENV_DOTFILES) || matches(ENV_SCRIPTS) || !isCodePath(lower))
-  )
-    return "env-file"
-  if (matches(CREDENTIAL_FILES)) return "credential-file"
-  return undefined
+  const setsValues = !matches(ENV_TEMPLATES) && (matches(ENV_DOTFILES) || matches(ENV_SCRIPTS) || !isCodePath(lower))
+  return HELD_FILES.find((held) => matches(held.patterns) && (held.reason !== "env-file" || setsValues))?.reason
 }
 
 // A changed file's hunks and its head file's text, redacted as one text so that a key's header or an AWS key ID on

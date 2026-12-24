@@ -5,7 +5,7 @@
 
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Wildcard } from "../util/wildcard"
-import type { ReviewConfig } from "./types"
+import type { HoldbackReason, ReviewConfig } from "./types"
 
 const READ_ONLY_TOOLS = ["read", "grep", "glob", "list"]
 
@@ -53,6 +53,14 @@ export const CREDENTIAL_FILES = Object.freeze([
   "*.jks",
   "*.keystore",
 ])
+
+// Every file heldReason (holdback.ts) holds, by its reason, in the order it looks. The second engine's agents ask
+// before they read one of these (AgentV2.readDefaults).
+export const HELD_FILES: readonly { reason: HoldbackReason; patterns: readonly string[] }[] = [
+  { reason: "secret-file", patterns: SECRET_FILES },
+  { reason: "env-file", patterns: ENV_FILES },
+  { reason: "credential-file", patterns: CREDENTIAL_FILES },
+]
 
 // Only for the opt-in local `--checks`: the project's test and typecheck commands, bare or with paths and test names,
 // but never with a flag, because flags such as `go test -exec`, `npm test --script-shell`, `cargo test --config`,
