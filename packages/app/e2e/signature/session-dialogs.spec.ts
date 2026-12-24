@@ -3,7 +3,7 @@
 // deletes in routed requests. Run: bunx playwright test e2e/signature/session-dialogs.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { KNOWN, OLD_LINKS, SHARE_URL } from "../tools/signature-scenarios/session-dialogs"
+import scenario, { KNOWN, OLD_LINKS, SHARE_URL, type GitlabSignIn } from "../tools/signature-scenarios/session-dialogs"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
@@ -704,6 +704,52 @@ test("push: both hosts are in the palette, and GitLab gets the choice made", asy
   await push.getByRole("button", { name: "Commit & push" }).click()
   await expect(push.getByRole("button", { name: "Open on GitLab" })).toBeVisible()
   expect((await seen(page)).pushed).toMatchObject([{ repo: { pathWithNamespace: "you/vector-hands" } }])
+})
+
+test("push: a GitLab code that ran out leaves at once, and a dialog closed before its code waits for nothing", async ({
+  page,
+}) => {
+  await open(page, { github: { state: "repos" }, gitlab: "signed-out" })
+  await page.route(/\/find\/file(\?.*)?$/, (route) => route.fulfill({ json: [] }))
+  const asked = () =>
+    page.evaluate(() => {
+      const seen = (window as unknown as { __gitlab: GitlabSignIn }).__gitlab
+      return { starts: seen.codes.length, waits: seen.answers.length, cancelled: seen.cancelled }
+    })
+  const code = (index: number, value: string) =>
+    page.evaluate(([index, value]) => (window as unknown as { __gitlab: GitlabSignIn }).__gitlab.codes[index]!(value), [
+      index,
+      value,
+    ] as const)
+  const push = dialog(page, "push")
+  const start = async () => {
+    await page.keyboard.press("Meta+k")
+    const palette = page.getByRole("dialog", { name: "Search" })
+    await palette.getByRole("combobox").fill("Push to GitLab…")
+    await palette.getByRole("option", { name: "Push to GitLab…" }).click()
+    await push.getByRole("button", { name: "Connect GitLab" }).click()
+  }
+  await start()
+  await code(0, "OLD-CODE")
+  await expect(push).toContainText("OLD-CODE")
+  await page.evaluate(() =>
+    (window as unknown as { __gitlab: GitlabSignIn }).__gitlab.answers[0]!({ ok: false, error: "The code expired." }),
+  )
+  await push.getByRole("button", { name: "Try again" }).click()
+  await expect(push).not.toContainText("OLD-CODE")
+  await expect(push.getByRole("button", { name: "Contacting GitLab…" })).toBeVisible()
+  // Closed before the new code came: nothing waits for it, and a sign-in begun elsewhere meanwhile is left alone.
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  await code(1, "UNSEEN")
+  await start()
+  await code(2, "NEW-CODE")
+  await expect(push).toContainText("NEW-CODE")
+  expect(await asked()).toEqual({ starts: 3, waits: 2, cancelled: 0 })
+  // Closed while a code is on show, its wait ends.
+  await page.keyboard.press("Escape")
+  await expect(push).toHaveCount(0)
+  expect(await asked()).toEqual({ starts: 3, waits: 2, cancelled: 1 })
 })
 
 test("push: the chosen repository stays on show, above the others, while a search hides it", async ({ page }) => {
