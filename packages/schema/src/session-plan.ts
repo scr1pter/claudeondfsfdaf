@@ -49,6 +49,19 @@ export const Plan = Schema.Struct({
 }).annotate({ identifier: "SessionPlan.Plan" })
 export interface Plan extends Schema.Schema.Type<typeof Plan> {}
 
+/**
+ * What is finished of a plan that is still being written. The engine sends it to whoever watches, each time a title, a
+ * goal or a step is complete, as one line of JSON in a `message.part.delta` of the field DRAFT_FIELD: the newest line
+ * says everything so far. It is never stored, and nothing can be approved from it.
+ */
+export const Draft = Schema.Struct({
+  title: Schema.optional(Title),
+  goal: Schema.optional(Text),
+  steps: Schema.Array(Step).check(Schema.isMaxLength(LIMITS.steps)),
+}).annotate({ identifier: "SessionPlan.Draft" })
+export interface Draft extends Schema.Schema.Type<typeof Draft> {}
+export const DRAFT_FIELD = "draft"
+
 export const StepStatus = Schema.Literals(["pending", "running", "done", "skipped", "failed"])
 export type StepStatus = typeof StepStatus.Type
 
@@ -103,6 +116,7 @@ export const Summary = Schema.Struct({
 export interface Summary extends Schema.Schema.Type<typeof Summary> {}
 
 export const decodePlan = Schema.decodeUnknownOption(Plan)
+export const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Draft))
 export const decodeOp = Schema.decodeUnknownOption(Op)
 export const decodeWritten = Schema.decodeUnknownOption(Written)
 export const decodeProgress = Schema.decodeUnknownOption(Progress)

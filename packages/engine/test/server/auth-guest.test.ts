@@ -1,3 +1,4 @@
+import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { NodeHttpServer } from "@effect/platform-node"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import fs from "fs/promises"
@@ -19,6 +20,7 @@ import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 import { testProviderConfig } from "../lib/test-provider"
 import { Server } from "../../src/server/server"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
 import { SessionV2 } from "@vectordevai/core/session"
 import { ProjectV2 } from "@vectordevai/core/project"
@@ -95,6 +97,53 @@ describe("ServerAuth guest credentials", () => {
     expect(ServerAuth.required(config)).toBe(true)
     expect(ServerAuth.required({ ...config, password: Option.none(), guestPassword: Option.none() })).toBe(false)
     expect(ServerAuth.required({ ...config, password: Option.none(), guestPassword: Option.some("") })).toBe(false)
+  })
+
+  test("a guest's directory is spelled as its sessions' is, however the claim spells it", async () => {
+    await using tmp = await tmpdir()
+    const directory = path.join(tmp.path, "A long folder name")
+    await fs.mkdir(directory)
+    await fs.mkdir(path.join(tmp.path, "Another"))
+    const link = path.join(tmp.path, "link")
+    await fs.symlink(directory, link, "junction")
+    const claim = (given: string) => {
+      const principal = ServerAuth.principal("guest", {
+        ...config,
+        guestWorkspaceIDs: ["wrk_allowed"],
+        guestWorkspaceDirectories: { wrk_allowed: given },
+      })
+      return principal.kind === "guest" ? principal.workspaceDirectories.get("wrk_allowed") : undefined
+    }
+    const windows = process.platform === "win32"
+    const short = windows
+      ? Bun.spawnSync(["cmd", "/d", "/c", `for %I in ("${directory}") do @echo %~sI`], {
+          windowsVerbatimArguments: true,
+        })
+          .stdout.toString()
+          .trim()
+      : directory
+    const spellings = windows
+      ? [
+          short,
+          short.toLowerCase(),
+          directory.toUpperCase(),
+          directory.replaceAll("\\", "/"),
+          directory[0]!.toLowerCase() + directory.slice(1),
+          directory[0]!.toUpperCase() + directory.slice(1),
+        ]
+      : []
+    for (const given of [
+      directory,
+      directory + path.sep,
+      path.join(directory, "..", "A long folder name"),
+      link,
+      ...spellings,
+    ])
+      expect(claim(given)).toBe(FSUtil.resolve(directory))
+    // Still one folder and no other.
+    expect(claim(path.join(tmp.path, "Another"))).not.toBe(FSUtil.resolve(directory))
+    expect(claim(tmp.path)).not.toBe(FSUtil.resolve(directory))
+    expect(claim(path.join(tmp.path, "gone"))).toBeUndefined()
   })
 
   test("guest principals carry only configured workspace and session claims", () => {
@@ -2114,6 +2163,54 @@ describe("event stream presence", () => {
         const left = yield* next(owner.events, "client.left")
         expect(left.properties.clientID).toBe(joined.properties.clientID)
         expect(left.properties.username).toBe("vector")
+      }),
+    { trusted: true, git: true, config: { formatter: false, lsp: false } },
+    20_000,
+  )
+
+  it.instance(
+    "one person's windows are not announced to each other, another profile with the same name is",
+    () =>
+      Effect.gen(function* () {
+        const { directory } = yield* TestInstance
+        const window = (profile?: string) =>
+          openAbortableEventStream(directory, {
+            authorization: basic("vector", "anything"),
+            ...(profile ? { "x-vector-profile": profile } : {}),
+          })
+        const first = yield* window("ada")
+        yield* next(first.events, "server.connected")
+        const second = yield* window("ada")
+        yield* next(second.events, "server.connected")
+        second.close()
+
+        // The first presence either window hears of is the other profile's, before and after the second one closed.
+        const other = yield* window("grace")
+        const joined = yield* next(first.events, "client.joined")
+        yield* next(other.events, "server.connected")
+        const seen = yield* next(other.events, "client.joined")
+        expect(seen.properties.clientID).not.toBe(joined.properties.clientID)
+        expect(JSON.stringify([joined, seen])).not.toMatch(/ada|grace/)
+
+        // A guest who learned the mark does not pass for the owner's window: relayed guests have the owner's name.
+        const guest = yield* openAbortableEventStream(directory, {
+          authorization: basic("vector", "anything"),
+          "x-vector-profile": "ada",
+          [GUEST_REQUEST_HEADER]: "1",
+        })
+        const unmasked = yield* next(first.events, "client.joined")
+        expect(unmasked.properties.clientID).not.toBe(joined.properties.clientID)
+        guest.close()
+        yield* next(first.events, "client.left")
+
+        // An older app sends no mark and counts as before.
+        const old = yield* window()
+        const another = yield* window()
+        yield* next(old.events, "client.joined")
+        yield* next(another.events, "client.joined")
+        other.close()
+        const left = yield* next(first.events, "client.left")
+        expect(left.properties.clientID).toBe(joined.properties.clientID)
       }),
     { trusted: true, git: true, config: { formatter: false, lsp: false } },
     20_000,

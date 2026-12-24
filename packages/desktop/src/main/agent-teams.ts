@@ -3,6 +3,7 @@ import { TaskMailbox } from "@vectordevai/core/task-mailbox"
 
 import { getStore } from "./store"
 import { taskBoardChanged } from "./task-board-events"
+import { sameProject } from "./project-path"
 import {
   appendMessage,
   effectiveCollaborationGraph,
@@ -82,7 +83,7 @@ function updateTeam(id: string, mutate: (team: AgentTeam) => AgentTeam) {
 
 export function listAgentTeams(scope?: { sourcePath?: string; parentSessionId?: string }) {
   return readTeams().filter((team) => {
-    if (scope?.sourcePath && team.sourcePath !== scope.sourcePath) return false
+    if (scope?.sourcePath && !sameProject(team.sourcePath, scope.sourcePath)) return false
     if (scope?.parentSessionId && team.parentSessionId !== scope.parentSessionId) return false
     return true
   })
@@ -105,7 +106,7 @@ export function createAgentTeam(input: {
 }): AgentTeam {
   const team: AgentTeam = {
     id: randomUUID(),
-    name: input.name.trim() || "Agent team",
+    name: input.name.trim() || "Agent group",
     topology: input.topology,
     sourcePath: input.sourcePath,
     parentSessionId: input.parentSessionId,

@@ -14,8 +14,7 @@ import {
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createSignal, For, onCleanup, Show } from "solid-js"
-import { registerModelPickerOpener } from "@/components/model-picker-state"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { pickAttachmentFiles } from "@/components/prompt-input/files"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
@@ -308,6 +307,9 @@ function RepositoryChip(props: { path: string }) {
   )
 }
 
+/** How long the menu's search waits for the next letter (Kobalte's own time). */
+const SEARCH_MS = 500
+
 /**
  * The agent's own models, in the small menu of the board; typing jumps to a model, as in every menu. It stays usable
  * while a turn runs, which keeps its model.
@@ -315,7 +317,18 @@ function RepositoryChip(props: { path: string }) {
 function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; name: string }) {
   const language = useLanguage()
   const [open, setOpen] = createSignal(false)
-  onCleanup(registerModelPickerOpener(() => setOpen(true)))
+  const command = useCommand()
+  // "Choose model" of a chat is not registered on this page.
+  command.register("vector-signature-agent-model", () => [
+    {
+      id: "model.choose",
+      title: language.t("command.model.choose"),
+      description: language.t("command.model.choose.description"),
+      category: language.t("command.category.model"),
+      keybind: "mod+'",
+      onSelect: () => setOpen(true),
+    },
+  ])
   const runtime = () => props.record.runtime as ExternalRuntime
   const model = () => externalRuntimeModelName(runtime(), props.record.runtimeModel)
   const listed = externalRuntimeModelState({
@@ -324,6 +337,25 @@ function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; 
     recent: () => props.host.recentModels(runtime()),
     set: (value) => props.host.setModel(props.record.id, value),
   })
+  // An agent at work changes its record all the time; rows that are made anew would lose the focus.
+  const models = createMemo(listed.list, undefined, {
+    equals: (a, b) => a.length === b.length && a.every((item, i) => item.id === b[i]!.id && item.name === b[i]!.name),
+  })
+  // The menu's search takes letters, but a row takes Space as a pick. While a name is typed Space is part of it: the
+  // rows are searched by their names without spaces.
+  let typed = 0
+  const keepTyping = (event: KeyboardEvent) => {
+    if (event.key === " " && event.timeStamp - typed < SEARCH_MS) {
+      event.preventDefault()
+      event.stopPropagation()
+      typed = event.timeStamp
+      return
+    }
+    if (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey) typed = event.timeStamp
+  }
+  // The menu has just opened: no key and no pointer has been in it.
+  let fresh = false
+  const currentRow = (list: Element) => list.querySelector<HTMLElement>('[aria-checked="true"]')
   const [custom, setCustom] = createSignal(false)
   const closeCustom = () => {
     setCustom(false)
@@ -343,9 +375,12 @@ function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; 
       </Show>
       <VxsMenu open={open()} onOpenChange={setOpen} placement="top-end" modal={false}>
         <VxsTooltip
-          label={language.t(props.host.running(props.record) ? "vxs.agentSession.model.next" : "vxs.agentSession.model", {
-            model: model(),
-          })}
+          label={language.t(
+            props.host.running(props.record) ? "vxs.agentSession.model.next" : "vxs.agentSession.model",
+            {
+              model: model(),
+            },
+          )}
           placement="top"
         >
           <VxsMenuTrigger
@@ -377,9 +412,40 @@ function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; 
             onChange={(id) => listed.set({ providerID: runtime(), modelID: id })}
           >
             <VxsMenuHeading>{language.t("vxs.agentSession.models")}</VxsMenuHeading>
-            <div data-slot="list" role="presentation">
-              <For each={listed.list()}>
-                {(item) => <VxsMenuRadioItem value={item.id}>{item.name}</VxsMenuRadioItem>}
+            <div
+              data-slot="list"
+              role="presentation"
+              ref={(el) => {
+                // On the way down, so before the row hears the key.
+                el.addEventListener("keydown", keepTyping, true)
+                fresh = true
+                // The menu scrolls itself to its rows, not this list in it.
+                requestAnimationFrame(() => {
+                  currentRow(el)?.scrollIntoView({ block: "nearest" })
+                  const menu = el.closest('[data-vxs="menu"]')
+                  for (const type of ["keydown", "pointermove"])
+                    menu?.addEventListener(type, () => (fresh = false), { capture: true, once: true })
+                })
+              }}
+              onFocusIn={(event) => {
+                const list = event.currentTarget
+                // Opened by key, the menu takes its first row. The current model is where the person is.
+                if (fresh) {
+                  fresh = false
+                  queueMicrotask(() => currentRow(list)?.focus())
+                  return
+                }
+                // Only by key: a row under the pointer that scrolls would bring the next one under it.
+                if (list.closest("[data-nav]")?.getAttribute("data-nav") === "key")
+                  event.target.scrollIntoView({ block: "nearest" })
+              }}
+            >
+              <For each={models()}>
+                {(item) => (
+                  <VxsMenuRadioItem value={item.id} textValue={item.name.replace(/\s+/g, "")}>
+                    {item.name}
+                  </VxsMenuRadioItem>
+                )}
               </For>
             </div>
           </VxsMenuRadioGroup>

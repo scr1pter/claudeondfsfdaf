@@ -144,6 +144,29 @@ test("Settings: pages by name, then by subject, then their sections, each with i
   expect(search("spend").some((row) => row[2] === "spend")).toBe(false)
 })
 
+test("Settings: a row inside a section is found by its own name, and its way has the section", () => {
+  const section = "vxs.settings.general.verified" as const
+  const general: SettingsPageDefinition = {
+    ...settingsEntry("general"),
+    component: () => null,
+    search: [
+      { section, keywords: ["opinion"] },
+      { section, row: "vxs.settings.general.routing", keywords: ["judge"] },
+    ],
+  }
+  const search = (query: string) => findSettings(settingsRows([general]), [general], query, t)
+  const row = {
+    id: "setting:general:vxs.settings.general.routing",
+    title: "Automatic model routing",
+    crumb: "Settings › General › Verified completion",
+    rest: `general/${section}`,
+  }
+  expect(search("model")).toEqual([expect.objectContaining(row)])
+  expect(search("automatic judge")).toEqual([expect.objectContaining(row)])
+  // The section's name finds the section, not every row in it.
+  expect(search("completion").map((item) => item.title)).toEqual(["Verified completion"])
+})
+
 test("the match is marked where it stands", () => {
   expect(titleParts("Default models", "MODEL")).toEqual([
     { text: "Default ", match: false },

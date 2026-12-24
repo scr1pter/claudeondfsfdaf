@@ -4,7 +4,12 @@
 // Run: bunx playwright test e2e/signature/browser.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { REDIRECTS, TABLET_ID, type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import scenario, {
+  REDIRECTS,
+  TABLET_ID,
+  type BrowserOptions,
+  type FakeCommand,
+} from "../tools/signature-scenarios/browser"
 import workflowReview from "../tools/signature-scenarios/workflow-review"
 import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
@@ -14,6 +19,7 @@ type FakeDesktop = {
   agent(command: FakeCommand): void
   activity(tabs: number): void
   crash(): void
+  elsewhere(url: string, busy: boolean): void
   view(): { shown: boolean; x: number; y: number; width: number; height: number }
 }
 
@@ -145,6 +151,39 @@ test("the desktop is told that the user has the page, and that they have not whe
   await expect.poll(() => sent(page, "setHeld")).toMatchObject([{ held: true }, { held: false }])
 })
 
+test("the page the user took over stays in front while another session's Vector types in its own browser", async ({
+  page,
+}) => {
+  await open(page, { browser: "driving" })
+  await run(page).getByRole("button", { name: "Take over" }).click()
+  await expect.poll(() => sent(page, "setHeld")).toMatchObject([{ held: true }])
+  await browser(page).getByRole("button", { name: "Give back" }).focus()
+  const before = {
+    view: await view(page),
+    address: await browser(page).getByRole("textbox").first().inputValue(),
+    tabs: await browser(page).getByRole("tab").allTextContents(),
+    commands: await page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.sent.length),
+  }
+  await page.evaluate(() => {
+    const desktop = (window as unknown as { __browser: FakeDesktop }).__browser
+    Array.from({ length: 20 }).forEach((_, index) =>
+      desktop.elsewhere(`http://localhost:4400/form?step=${index}`, index % 2 === 0),
+    )
+  })
+  await page.waitForTimeout(500)
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await expect(browser(page).getByRole("button", { name: "Give back" })).toBeFocused()
+  expect(await view(page)).toEqual(before.view)
+  expect(await browser(page).getByRole("textbox").first().inputValue()).toBe(before.address)
+  expect(await browser(page).getByRole("tab").allTextContents()).toEqual(before.tabs)
+  // Nothing was asked of the desktop for it, so the hold on the keyboard stands (the desktop's part: "no other task's
+  // agent takes the keyboard while the user has a page", browser-agent-tabs.test.ts).
+  const sentNow = await page.evaluate(() =>
+    (window as unknown as { __browser: FakeDesktop }).__browser.sent.map((item) => item.command),
+  )
+  expect(sentNow.slice(before.commands).filter((command) => command !== "setBounds")).toEqual([])
+})
+
 test("Private pressed while a new tab loads is for the page on screen, not for the one before it", async ({ page }) => {
   await open(page, { browser: "idle" })
   await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
@@ -191,6 +230,63 @@ test("when only a private page is left, a blank tab is in front until the user p
   await expect.poll(async () => (await sent(page, "switchTab")).at(-1)).toMatchObject({ tabId: "tab_1" })
   await expect.poll(async () => (await view(page)).shown).toBe(true)
   await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
+})
+
+// The desktop with two private pages and none in front, as Vector leaves it when it closes its own.
+async function onlyPrivate(page: Page, state: "idle" | "driving") {
+  const opened = await open(page, { browser: state })
+  await agent(page, { command: "setShared", tabId: "tab_1", shared: false })
+  await agent(page, { command: "openTab", url: "http://localhost:4321/vectors" })
+  await agent(page, { command: "setShared", tabId: "tab_2", shared: false })
+  await agent(page, { command: "closeTab", tabId: "tab_10" })
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  return opened
+}
+
+test("an address entered with only private pages left opens in the panel", async ({ page }) => {
+  await onlyPrivate(page, "idle")
+  await browser(page).getByRole("textbox").first().fill("http://localhost:4321/codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent(page, "openTab")).toHaveLength(1)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.waitForTimeout(300)
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveCount(0)
+  await expect(browser(page).getByRole("textbox").first()).toHaveValue("http://localhost:4321/codium")
+})
+
+test("a page picked with none in front shows at once, and a later pick stays", async ({ page }) => {
+  await onlyPrivate(page, "idle")
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: FakeCommand): Promise<unknown> } }).api
+    const real = api.runBrowserAgent
+    // The first page answers late.
+    api.runBrowserAgent = (input) => {
+      const report = real(input)
+      if (input.command !== "switchTab" || input.tabId !== "tab_1") return report
+      return new Promise((resolve) => setTimeout(() => resolve(real({ command: "listTabs" })), 1_500))
+    }
+  })
+  await browser(page)
+    .getByRole("tab", { name: /Codium/ })
+    .click()
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true", {
+    timeout: 1_200,
+  })
+  const other = browser(page)
+    .getByRole("tab", { name: /vectordev.ai|Browser/ })
+    .last()
+  await other.click()
+  await page.waitForTimeout(2_000)
+  await expect(other).toHaveAttribute("aria-selected", "true")
+  expect((await sent(page, "switchTab")).map((item) => item.tabId)).toEqual(["tab_1", "tab_2"])
+})
+
+test("with no page of Vector's there is none to show, and its run goes on", async ({ page }) => {
+  const { posts } = await onlyPrivate(page, "driving")
+  await expect(browser(page)).toHaveAttribute("data-phase", "driving")
+  await expect(run(page).getByRole("button", { name: "Show" })).toHaveCount(0)
+  expect(posts(/\/abort$/)).toHaveLength(0)
 })
 
 test("a page that crashed is said to have", async ({ page }) => {
@@ -591,6 +687,8 @@ test("a step's picture goes into the chat", async ({ page }) => {
 
 test("the drawer keeps its height and stays closed", async ({ page }) => {
   await open(page, { browser: "idle" })
+  // The menu that opened the panel gives the keyboard back to its button as it goes: a key before that lands there.
+  await expect(page.locator('button[data-vxs-tool="panels"], [data-vxs-tool="panels"] button')).toBeFocused()
   await steps(page).getByRole("separator").press("ArrowUp")
   await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(236)
   await steps(page)
@@ -633,7 +731,9 @@ test("a dev server that could not be stopped keeps its Stop button", async ({ pa
   await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
   // It answers: Stop is in the Dev servers list of the pane's bar.
   await expect(card).toHaveCount(0)
-  await browser(page).getByRole("button", { name: /^Dev servers/ }).click()
+  await browser(page)
+    .getByRole("button", { name: /^Dev servers/ })
+    .click()
   const stop = page.getByRole("button", { name: "Stop vector-web" })
   await stop.click()
   await expect.poll(() => removals.length).toBeGreaterThan(0)
@@ -1204,36 +1304,45 @@ test("a step is not read out; who has the page is", async ({ page }) => {
   await expect(browser(page).locator('[data-vxs-part="step-pill"] [role="status"]')).toHaveAttribute("aria-live", "off")
 })
 
-test("Review and Sources asked for in the chat card open in the window it floats in", async ({ page }) => {
-  await open(page, { browser: "driving" })
-  const contextId = (await sent(page, "attach"))[0]!.contextId!
-  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
-  // The card's own copy says which session it means by the key both share; any other key is not this window's.
-  const ask = (pane: string) =>
-    page.evaluate((pane) => {
-      const channel = new BroadcastChannel("vector.browser")
-      return new Promise<void>((resolve) => {
-        channel.onmessage = (event: MessageEvent<{ type: string; snapshot?: { shared: Record<string, unknown> } }>) => {
-          if (event.data.type !== "snapshot") return
-          Object.keys(event.data.snapshot!.shared).forEach((key) =>
-            channel.postMessage({ type: "act", key, act: { do: "pane", pane } }),
-          )
-          channel.close()
-          resolve()
-        }
-        channel.postMessage({ type: "hello" })
-      })
-    }, pane)
-  expect(contextId).toBeTruthy()
-  // Beside the chat there is no card, so nobody asked this window.
-  await ask("review")
-  await page.waitForTimeout(300)
-  await expect(browser(page)).toBeVisible()
-  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
-  await ask("review")
-  await expect(browser(page)).toHaveCount(0)
-  await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
-})
+for (const file of [undefined, "src/plans.ts"])
+  test(`${file ? "Open diff" : "Review"} asked for in the chat card opens in the window it floats in`, async ({
+    page,
+  }) => {
+    await open(page, { browser: "driving", edited: true })
+    const contextId = (await sent(page, "attach"))[0]!.contextId!
+    const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+    // The card's own copy says which session it means by the key both share; any other key is not this window's.
+    const ask = (pane: string, file?: string) =>
+      page.evaluate(
+        ([pane, file]) => {
+          const channel = new BroadcastChannel("vector.browser")
+          return new Promise<void>((resolve) => {
+            channel.onmessage = (
+              event: MessageEvent<{ type: string; snapshot?: { shared: Record<string, unknown> } }>,
+            ) => {
+              if (event.data.type !== "snapshot") return
+              Object.keys(event.data.snapshot!.shared).forEach((key) =>
+                channel.postMessage({ type: "act", key, act: { do: "pane", pane, file } }),
+              )
+              channel.close()
+              resolve()
+            }
+            channel.postMessage({ type: "hello" })
+          })
+        },
+        [pane, file] as const,
+      )
+    expect(contextId).toBeTruthy()
+    // Beside the chat there is no card, so nobody asked this window.
+    await ask("review")
+    await page.waitForTimeout(300)
+    await expect(browser(page)).toBeVisible()
+    await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+    await ask("review", file)
+    await expect(browser(page)).toHaveCount(0)
+    await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
+    await expect(strip.getByRole("tab", { name: "plans.ts" })).toHaveCount(file ? 1 : 0)
+  })
 
 test("the chat card's copy hands Review and Sources on, and its toasts stand in its own page", async ({ page }) => {
   const setup = scenario({ browser: "idle", edited: true })
@@ -1257,6 +1366,10 @@ test("the chat card's copy hands Review and Sources on, and its toasts stand in 
     .first()
     .click()
   await expect.poll(heard).toContainEqual({ do: "pane", pane: "review" })
+  const diff = page.getByRole("button", { name: /^Open diff for / }).first()
+  const file = (await diff.getAttribute("aria-label"))!.replace("Open diff for ", "")
+  await diff.click()
+  await expect.poll(heard).toContainEqual({ do: "pane", pane: "review", file })
   const sources = { sessionID: setup.sessionID, runID: "run_1", view: "report" }
   await page.evaluate(
     (detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })),
@@ -1265,6 +1378,71 @@ test("the chat card's copy hands Review and Sources on, and its toasts stand in 
   await expect.poll(heard).toContainEqual({ do: "pane", pane: "sources", sources })
   expect(await page.evaluate(() => document.documentElement.style.getPropertyValue("--vxs-toast-left"))).toBe("0px")
 })
+
+for (const kind of ["chat", "browser", undefined] as const)
+  test(`questions, failures and tools' words are told ${kind ? `by no toast in the ${kind} copy of the app` : "by the main window"}`, async ({
+    page,
+  }) => {
+    const setup = scenario({ browser: "idle" })
+    await page.addInitScript((kind) => {
+      if (!kind) return
+      Object.assign(window, { __vectorE2E: { computer: {}, surface: kind } })
+      new MutationObserver(() => {
+        if (document.documentElement) document.documentElement.dataset.vxsSurface = kind
+      }).observe(document, { childList: true })
+    }, kind)
+    const sessions = setup.mock.sessions as { id: string; directory: string }[]
+    const other = sessions.find((item) => item.id !== setup.sessionID)!
+    const event = (directory: string, id: string, type: string, properties: object) => ({
+      directory,
+      payload: { id: `evt_${id}`, type, properties },
+    })
+    const log = [
+      event(other.directory, "ask", "question.asked", {
+        id: "que_other",
+        sessionID: other.id,
+        questions: [{ header: "Port", question: "Which port?", options: [] }],
+      }),
+      event(setup.directory, "failed", "session.error", {
+        sessionID: setup.sessionID,
+        error: { name: "UnknownError", data: { message: "The fixture failed" } },
+      }),
+      event(setup.directory, "tool", "tui.toast.show", {
+        message: "The tool said so",
+        variant: "info",
+        duration: 60_000,
+      }),
+    ]
+    // Told once the session is on screen: a failure of a session nobody looks at is no toast anywhere.
+    const told = { ready: false, count: 0 }
+    const events = setup.mock.events
+    await installScenario(
+      page,
+      {
+        ...setup,
+        mock: {
+          ...setup.mock,
+          events: () => [...(events?.() ?? []), ...(told.ready && !told.count++ ? log : [])],
+        },
+      },
+      test.info().project.use.baseURL ?? "http://127.0.0.1:3000",
+    )
+    await seedSignature(page, { on: true, storage: { ...setup.storage } })
+    await page.goto(setup.paths.session)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page.locator('[data-component="prompt-input"]').first()).toBeAttached()
+    told.ready = true
+    await expect.poll(() => told.count, { timeout: 15_000 }).toBeGreaterThan(0)
+    const toasts = page.locator('[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]')
+    if (!kind) {
+      for (const text of [/has a question/, "The fixture failed", "The tool said so"])
+        await expect(toasts.filter({ hasText: text }).first()).toBeVisible()
+      return
+    }
+    await page.waitForTimeout(2_000)
+    // Counted once: a toast goes by itself, so waiting for none would find none in the end.
+    expect(await toasts.allTextContents()).toEqual([])
+  })
 
 for (const kind of ["chat", "browser", undefined] as const)
   test(`${kind ? `the ${kind} copy of the app has` : "only the main window has"} ${kind ? "no" : "the"} hidden sidebar's buttons and session tabs`, async ({

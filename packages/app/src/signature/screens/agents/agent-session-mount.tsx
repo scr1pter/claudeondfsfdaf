@@ -17,9 +17,9 @@ export function AgentSessionMount(props: { workspaceID: string }) {
   )
 }
 
-/** An installed agent has a page here. Vector's own opens as its chat, and one that is merged or discarded says so. */
+/** An installed agent has a page here, also to be read once it is merged or discarded. Vector's own opens as its chat. */
 export function openAgentSession(ctx: FrameContext, id: string) {
   const record = ctx.bridge.parallelRecords().find((item) => item.id === id)
-  if (!record || record.runtime === "vector" || record.mergeState !== "none") return ctx.bridge.open.workspace(id)
+  if (!record || record.runtime === "vector") return ctx.bridge.open.workspace(id)
   ctx.openPlace("agent-dashboard", encodeURIComponent(id))
 }
