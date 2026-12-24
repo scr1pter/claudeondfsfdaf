@@ -236,9 +236,9 @@ function textWidth(text: string) {
   return [...text].reduce((total, char) => total + charWidth(char), 0)
 }
 
-// Everyday signs, Greek, Cyrillic, Hebrew, Devanagari, Thai, Vietnamese, Chinese, Japanese and Korean.
+// Everyday signs, a Mac's keys, Greek, Cyrillic, Hebrew, Devanagari, Thai, Vietnamese, Chinese, Japanese and Korean.
 const EVERYDAY =
-  /[\u00a1-\u00bf\u0370-\u03ff\u0400-\u045f\u05d0-\u05ea\u0900-\u097f\u0e00-\u0e59\u1e00-\u1eff\u2010-\u2027€\u3001-\u301f\u3041-\u31ff\u3400-\u9fff\uac00-\ud7a3\uff00-\uffef]/
+  /[\u00a1-\u00bf\u0370-\u03ff\u0400-\u045f\u05d0-\u05ea\u0900-\u097f\u0e00-\u0e59\u1e00-\u1eff\u2010-\u2027‹›€←-↓⇧⌃⌘⌥\u3001-\u301f\u3041-\u31ff\u3400-\u9fff\uac00-\ud7a3\uff00-\uffef]/
 
 /** At least as wide as the character is at 12 px in the system fonts of macOS and Windows. */
 function charWidth(char: string) {

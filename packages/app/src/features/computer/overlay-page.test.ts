@@ -498,6 +498,11 @@ test("a question of wide characters gets the lines it needs", () => {
   // The words people do read are not blown up.
   expect(lines("設定を保存")).toBeLessThanOrEqual(2)
   expect(lines("Größe übernehmen")).toBeLessThanOrEqual(2)
+  // Nor are a Mac's own keys in the shortcut beside them: an everyday question keeps its one line.
+  const title = "Allow Vector Hands to use “Microsoft Edge”?"
+  const allow = state({ phase: "asking", ask: ask("app", { title }) })
+  expect(ComputerOverlayPage.bannerView(allow, "signature")!.key).toBe("⌘⇧Esc")
+  expect(ComputerOverlayPage.bannerHeight(allow, 640, "signature")).toBe(40)
 })
 
 test("a question that is still too tall loses its end, never its start", () => {
