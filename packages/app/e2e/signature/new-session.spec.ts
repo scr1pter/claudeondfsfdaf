@@ -756,7 +756,26 @@ test("the waiting message goes out after the project's trust question, not befor
 test("the keyboard moves through every level of Effort, and the branches' menu keeps it when the list arrives", async ({
   page,
 }) => {
-  await open(page)
+  // The list comes when the menu is open and its first row has the focus, with another branch before the current one.
+  const list = Promise.withResolvers<void>()
+  await open(
+    page,
+    {},
+    {
+      before: () =>
+        page.route(/\/vcs\/branches(?:\?|$)/, async (route) => {
+          await list.promise
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify({
+              branches: ["scope-evidence", "main", "codium"].map((name) => ({ name, current: name === "main" })),
+            }),
+          })
+        }),
+    },
+  )
   await expect(editor(page)).toBeFocused()
   await chip(page, "effort").focus()
   await page.keyboard.press("Enter")
@@ -780,6 +799,9 @@ test("the keyboard moves through every level of Effort, and the branches' menu k
   await chip(page, "branch").focus()
   await page.keyboard.press("Enter")
   const rows = page.getByRole("menuitemradio")
+  await expect(rows.and(page.locator(":focus"))).toHaveText("main")
+  await expect(rows.filter({ hasText: "scope-evidence" })).toHaveCount(0)
+  list.resolve()
   await expect(rows.filter({ hasText: "scope-evidence" })).toBeVisible()
   await expect(rows.and(page.locator(":focus"))).toHaveText("main")
 })

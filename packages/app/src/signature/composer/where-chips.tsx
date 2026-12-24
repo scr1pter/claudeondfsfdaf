@@ -487,11 +487,12 @@ export type StartFrom = {
 
 /** The rows both the branch chip's menu and the project picker show: the branches, then the folder to work in. */
 function startRows(props: { branch: string; start?: StartFrom }) {
-  // By name, so a row stays the same one, and keeps the focus, when the list arrives after the menu has opened.
-  const branches = () => {
-    const names = (props.start?.branches ?? []).map((item) => item.name)
-    return names.includes(props.branch) ? names : [props.branch, ...names]
-  }
+  // By name and with the current one first, so its row is the same one in the same place, and keeps the focus, when the
+  // list arrives after the menu has opened.
+  const branches = () => [
+    props.branch,
+    ...(props.start?.branches ?? []).map((item) => item.name).filter((name) => name !== props.branch),
+  ]
   const disabled = (name: string) => props.start?.branches?.find((item) => item.name === name)?.disabled
   const places = () => props.start?.worktrees ?? []
   const place = () => {

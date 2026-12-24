@@ -816,3 +816,30 @@ test("flag on: Deep research puts its Depth and Sources chips in the box, each a
   await expect(menu).toHaveCount(0)
   await expect(depth).toBeFocused()
 })
+
+test("a word still being composed stays with its own session when the page goes to another", async ({ page }) => {
+  // Two sessions of one folder, which one message box shows in turn.
+  const setup = scenario()
+  const own = setup.mock.sessions.find((row) => row.id === setup.sessionID)!
+  const other = setup.mock.sessions.find(
+    (row) => row.directory === own.directory && row.id !== own.id && !row.parentID,
+  )!
+  await open(page, {}, setup)
+  const editor = page.locator('[data-component="prompt-input"]')
+  await page.getByText("Show 11 more").click()
+  await page.getByText(String(other.title), { exact: true }).first().click()
+  await expect(page).toHaveURL(new RegExp(`/session/${other.id}$`))
+  await editor.click()
+  await page.keyboard.type("Words of the second")
+  await page.evaluate(() => history.back())
+  await expect(page).toHaveURL(new RegExp(`/session/${own.id}$`))
+  await expect(editor).toHaveText("")
+  await editor.click()
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Input.imeSetComposition", { text: "かな", selectionStart: 2, selectionEnd: 2 })
+  await expect(editor).toHaveText("かな")
+  // The keys for back and forward leave the focus, and the open word, in the box.
+  await page.evaluate(() => history.forward())
+  await expect(page).toHaveURL(new RegExp(`/session/${other.id}$`))
+  await expect(editor).toHaveText("Words of the second")
+})
