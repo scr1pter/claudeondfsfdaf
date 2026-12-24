@@ -493,8 +493,11 @@ test("a question of wide characters gets the lines it needs", () => {
     ["\u0bf5", 27],
     ["😀", 16],
     ["漢", 12],
-  ] as const)
+  ] as const) {
     expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(Math.ceil((40 * width) / 380))
+    // And no fewer than a label of W, which is 12 px wide, that takes the same room.
+    expect(lines(char.repeat(40)), char).toBeGreaterThanOrEqual(lines("W".repeat((40 * width) / 12)))
+  }
   // The words people do read are not blown up.
   expect(lines("設定を保存")).toBeLessThanOrEqual(2)
   expect(lines("Größe übernehmen")).toBeLessThanOrEqual(2)
