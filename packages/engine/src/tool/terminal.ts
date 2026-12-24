@@ -255,7 +255,8 @@ const pending = new Map<PtyID, Line>()
 // Terminals whose shell the agent gave a hook (HOOKS): every line it types there after asks every time.
 const tainted = new Set<PtyID>()
 // Terminals whose shell a line the agent typed may have left in another folder, or with other variables, names or
-// options (Scan.lasting): no saved "always" answers a line typed there after.
+// options (Scan.lasting): no saved "always" answers a line typed there after. Nor does one in a terminal the agent did
+// not open, or in which someone else typed (Pty.typed): nobody read those lines.
 const changed = new Set<PtyID>()
 // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
 // required, or since (askOutside).
@@ -556,7 +557,7 @@ export const TerminalTool = Tool.define<
                 command: line.text,
                 cwd: info.cwd,
                 shell,
-                changed: changed.has(info.id),
+                changed: changed.has(info.id) || !own(info, ctx) || (yield* pty.typed(info.id)),
                 unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).

@@ -167,6 +167,7 @@ const syntheticPty = (
           writes.push(data)
           onWrite?.(data)
         }),
+      typed: () => Effect.succeed(false),
       create: (input, owner, beforeSpawn) =>
         Effect.gen(function* () {
           if (beforeSpawn) yield* beforeSpawn
@@ -1800,6 +1801,38 @@ describe("tool.terminal input safety", () => {
         }),
       ),
     )
+
+  ptyTest('a saved "always" answers no line typed into a shell a person has used', () =>
+    project(({ directory, pty }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const shell = shellLike(directory, IDLE)
+        const answer = Effect.fnUntraced(function* (id: string) {
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id, text: "npm test", enter: true }, context(asked))
+          const last = asked.findLast((ask) => ask.permission === "bash")
+          return [last?.always, last?.metadata.fed]
+        })
+        const kept = [["npm test"], undefined]
+        const asks = [[], true]
+        const user = yield* pty.create(shell)
+        const other = yield* pty.create(shell, { kind: "agent", sessionID: "ses_other" })
+        expect(yield* answer(user.id)).toEqual(asks)
+        expect(yield* answer(other.id)).toEqual(asks)
+
+        const opened = yield* tool.execute({ action: "open", ...shell }, context())
+        const id = PtyID.make(opened.metadata.id!)
+        const person = yield* pty.attach(id, { onData: () => {}, onEnd: () => {} })
+        expect(yield* answer(id)).toEqual(kept)
+        // What a terminal's view answers a program by itself: its cursor, its kind, its focus and its colors.
+        for (const reply of ["\x1b[24;80R", "\x1b[?1;2c", "\x1b[I", "\x1b[O", "\x1b]11;rgb:0/0/0\x1b\\\x1b[?0u"])
+          person.write(reply)
+        expect(yield* answer(id)).toEqual(kept)
+        person.write("cd sub\r")
+        expect(yield* answer(id)).toEqual(asks)
+      }),
+    ),
+  )
 
   ptyTest("in a shell whose grammar Vector does not read, any line of more than plain words may change it", () =>
     project(({ directory }) =>
