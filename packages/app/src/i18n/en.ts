@@ -1895,6 +1895,7 @@ export const dict = {
   "computer.blocked.user": "{{app}} is blocked in Settings › {{name}}.",
   "computer.blocked.company": "Your company doesn't allow {{name}} to use {{app}}.",
   "computer.blocked.denied": "The user said no to {{app}} for this conversation.",
+  "computer.blocked.unknown": "Vector can't tell which app this is, so {{name}} can't use it.",
 
   "computer.action.notNow": "Not now",
   "computer.action.setUp": "Set up",

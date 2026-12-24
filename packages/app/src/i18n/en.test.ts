@@ -75,6 +75,7 @@ const featureNames = [
   "computer.blocked.remote",
   "computer.blocked.user",
   "computer.blocked.company",
+  "computer.blocked.unknown",
 ] as const satisfies readonly (keyof typeof dict)[]
 
 const parameterless = [

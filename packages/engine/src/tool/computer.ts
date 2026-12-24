@@ -2082,6 +2082,8 @@ function blockedMessage(reason: ComputerApps.BlockReason, name: string) {
       return `Your company doesn't allow ${Hands.NAME} to use ${name}.`
     case "denied":
       return deniedMessage(name)
+    case "unknown":
+      return `Vector can't tell which app this is, so ${Hands.NAME} can't use it.`
   }
 }
 
