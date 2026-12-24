@@ -1,3 +1,5 @@
+import { signatureAttached } from "../signature/flag"
+import { workLine } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Hands } from "@vectordevai/schema/hands"
@@ -152,13 +154,14 @@ test("an app ask is answered on the card once, after Allow arms", async ({ page 
     }),
   )
   const ask = fixture.card.locator(`[data-computer-ask="${appAsk.id}"]`)
-  const allow = ask.getByRole("button", { name: "Allow", exact: true })
+  const allow = ask.getByRole("button", { name: /^Allow( once)?$/ })
   await expect(ask.getByRole("button", { name: "Always allow", exact: true })).toHaveCount(0)
   await expect(allow).toBeDisabled()
   await page.clock.runFor(699)
   await allow.click({ force: true })
   expect(fixture.replies).toEqual([])
-  await page.clock.runFor(1)
+  // The new design counts from the first frame that shows the ask, which is one frame later on this held clock.
+  await page.clock.runFor((await signatureAttached(page)) ? 17 : 1)
   await expect(allow).toBeEnabled()
   await allow.click()
   await expect.poll(() => fixture.replies.length).toBe(1)
@@ -203,9 +206,11 @@ test("Watch opens the run live from the screenshot or the button", async ({ page
   const fixture = await openRun(page, { messages: runMessages() })
   await pushState(page, state())
   await fixture.launch.click()
-  const thumb = fixture.card.locator(".vector-bg-tasks-computer-thumb")
+  const thumb = fixture.card.locator(".vector-bg-tasks-computer-thumb, .vxs-tasks-computer-shot")
   await expect(thumb.locator("img")).toHaveAttribute("src", PNG)
-  const button = fixture.card.locator(".vector-bg-tasks-computer-actions").getByRole("button", { name: "Watch" })
+  const button = fixture.card
+    .locator(".vector-bg-tasks-computer-actions, .vxs-tasks-computer-actions")
+    .getByRole("button", { name: "Watch" })
   const dialog = page.getByRole("dialog").filter({ has: page.locator('[data-computer-card="holder"]') })
   for (const open of [thumb, button]) {
     await open.click()
@@ -493,6 +498,6 @@ async function openRun(
     dot: launch.locator("[data-computer-dot]"),
     card: page.locator('#vector-bg-tasks [data-computer-card="holder"]'),
     queued: page.locator('#vector-bg-tasks [data-computer-card="queued"]'),
-    status: page.locator('[data-component="session-composer-region"] [role="status"]'),
+    status: workLine(page),
   }
 }
