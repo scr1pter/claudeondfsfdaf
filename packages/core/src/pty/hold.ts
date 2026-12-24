@@ -1,4 +1,4 @@
-import { Effect, Exit, Option, RcMap, Scope } from "effect"
+import { Effect, Exit, MutableHashMap, Option, RcMap, Scope } from "effect"
 import type { Location } from "../location"
 import type { LocationServiceMap } from "../location-service-map"
 import { Pty } from "../pty"
@@ -105,12 +105,17 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
       Effect.logWarning("a terminal's location could not be held; it ends with the location", { id, cause }),
     ),
   )
+  const entry = find(locations, ref)
   let released = false
   const release = () => {
     if (released) return
     released = true
     held.delete(id)
-    run(Scope.close(scope, Exit.void))
+    const now = find(locations, ref)
+    if (!entry || !now || now === entry) return void run(Scope.close(scope, Exit.void))
+    // The folder was reloaded and has been used since. Closing our scope would let go by folder, which drops the new
+    // services from the map (effect 4.0.0-beta.83, RcMap), so the earlier ones are ended here and ours is left alone.
+    if (--entry.refCount <= 0) run(Scope.close(entry.scope, Exit.void))
   }
   const attached = yield* pty
     .attach(id, {
@@ -133,3 +138,9 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
   attached.value.activate()
   return true
 })
+
+/** The map's own record of a folder's services, or none once the folder has been dropped from it. */
+function find(locations: LocationServiceMap.Service["Service"], ref: Location.Ref) {
+  const state = locations.rcMap.state
+  return state._tag === "Open" ? Option.getOrUndefined(MutableHashMap.get(state.map, ref)) : undefined
+}
