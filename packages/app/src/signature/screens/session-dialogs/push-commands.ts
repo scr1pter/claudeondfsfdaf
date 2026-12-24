@@ -16,6 +16,7 @@ export function usePushCommands(actions: () => ReturnType<typeof useSessionActio
       description: language.t("vxs.dialogs.push.menu.description"),
       category: language.t("command.category.session"),
       disabled: !api?.github || !actions().canPush(),
+      shell: true,
       onSelect: () => void actions().pushToGitHub(),
     },
     {
@@ -24,6 +25,7 @@ export function usePushCommands(actions: () => ReturnType<typeof useSessionActio
       description: language.t("vxs.dialogs.push.menu.description"),
       category: language.t("command.category.session"),
       disabled: !api?.gitlab || !actions().canPush(),
+      shell: true,
       onSelect: () => void actions().pushToGitLab(),
     },
   ])

@@ -279,9 +279,11 @@ for (const name of ["Vector Local", "Add server"]) {
 
 test("Providers & keys opens its page", async ({ page }) => {
   await open(page)
-  await button(page, "Providers & keys").click()
+  await button(page, "Providers & keys").press("Enter")
   await expect(page).toHaveURL(/\/place\/settings\/providers$/)
   await expect(page.locator('[data-vxs-settings="content"] h1')).toHaveText("Providers")
+  // The button went with its page: the keyboard goes on in the new one.
+  await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
 })
 
 test("Check beside a cloud model says why it cannot be checked, and sends nothing", async ({ page }) => {

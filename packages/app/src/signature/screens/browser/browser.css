@@ -56,7 +56,16 @@ html[data-shell="signature"] [data-vxs-browser] {
   font-family:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--vxs-text);
-  container: vxsbrowser / inline-size;
+  /* Also the name the element picker and the page's errors go by (features/preview-inspect). */
+  container: vxsbrowser vector-browser / inline-size;
+  --vx-surface: var(--vxs-browser-panel);
+  --vx-control: var(--vxs-row-hover);
+  --vx-line: var(--vxs-hairline);
+  --vx-line-strong: var(--vxs-hairline-strong);
+  --vx-text: var(--vxs-text);
+  --vx-text-muted: var(--vxs-text-2);
+  --vx-purple: var(--vxs-accent-text);
+  --vx-red: var(--vxs-failed);
 }
 
 html[data-shell="signature"] [data-vxs-browser] button,
@@ -288,6 +297,40 @@ html[data-shell="signature"] [data-vxs-part="browser-controls"] > button:not(:di
 
 html[data-shell="signature"] [data-vxs-part="browser-controls"] > button:disabled {
   color: var(--vxs-browser-off);
+}
+
+/* The page's errors and "Pick an element", drawn by features/preview-inspect, look as the buttons beside them. */
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] {
+  display: contents;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button {
+  flex: none;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] [data-action="preview-pick"] {
+  width: 28px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button:not(:disabled):hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-controls"] [data-slot="inspect"] button:disabled {
+  color: var(--vxs-browser-off);
+  opacity: 1;
+}
+
+/* As tall as the row it lies over. */
+html[data-shell="signature"] [data-vxs-browser] [data-slot="preview-pick-strip"] {
+  height: 44px;
 }
 
 html[data-shell="signature"] [data-vxs-browser] [data-slot="loading"] svg {
@@ -1092,6 +1135,46 @@ html[data-shell="signature"]
   [data-slot="basic-tool-tool-info"]
   .vxs-browser-said.vxs-browser-said {
   font: var(--vxs-type-tool-detail);
+}
+
+/* Several calls in a row: their first pictures under the row (boards Browser A and B). */
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="count"] {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px 24px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] button {
+  flex: none;
+  box-sizing: border-box;
+  width: 72px;
+  height: 45px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: var(--vxs-row-hover);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+  cursor: pointer;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] button:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-group"] [data-slot="shots"] img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
 }
 
 /* A browser call opened in the chat: its picture, then what the page answered. */

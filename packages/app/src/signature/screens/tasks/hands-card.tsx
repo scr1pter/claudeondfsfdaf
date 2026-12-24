@@ -266,7 +266,7 @@ export function From(props: { title: string; onOpen?: () => void }) {
   )
 }
 
-/** Deny and Allow once for the app ask the holder waits on; the rules are createAppAsk's. */
+/** Deny and Allow once for the app ask the holder waits on. The rules are today's (createAppAsk). */
 function AppAsk(
   props: HandsCardProps & {
     card: HolderCard
@@ -277,7 +277,7 @@ function AppAsk(
     stop: () => void
   },
 ) {
-  const { model, state, decide } = createAppAsk(mergeProps(props, { painted: true }))
+  const { model, state, decide } = createAppAsk(props)
   // The app asked for, not the ones the run already uses.
   const target = () => {
     const value = props.request.metadata?.target

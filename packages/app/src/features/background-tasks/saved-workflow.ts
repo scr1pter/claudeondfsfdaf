@@ -59,10 +59,10 @@ export function createSavedWorkflow(
     error?: string
   }>({ checking: false, starting: false, issues: [], warnings: [] })
 
-  // Counts the workflows and values the form has held: a check answers for the one it was asked with.
-  const form = { held: 0 }
+  // Raised by every change of the workflow or its values, so that the answer to an older check changes nothing.
+  let revision = 0
   const reset = () => {
-    form.held++
+    revision += 1
     setState({ checking: false, plan: undefined, issues: [], warnings: [], error: undefined })
   }
   const pick = (item: Saved) => {
@@ -90,17 +90,17 @@ export function createSavedWorkflow(
     const parsed = inputs()
     if (!item || !parsed || state.checking) return
     if (!parsed.ok) return setState({ issues: parsed.issues, plan: undefined })
-    const held = form.held
+    const asked = revision
     setState({ checking: true, error: undefined })
     const result = await validateRequest({ client: props.client, name: item.name, inputs: parsed.inputs }).catch(
       (error: unknown) => {
-        if (held !== form.held) return undefined
+        if (asked !== revision) return undefined
         const failure = workflowFailure(error)
         setState({ error: failure.message, issues: failure.issues ?? [] })
         return undefined
       },
     )
-    if (held !== form.held) return
+    if (asked !== revision) return
     setState({
       checking: false,
       ...(result

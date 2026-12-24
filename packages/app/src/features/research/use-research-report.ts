@@ -61,12 +61,6 @@ export function useResearchReport(props: ToolProps) {
     setVersion((value) => value + 1)
   }
 
-  const exported = async (id: string, format: "markdown" | "json") => {
-    const result = await sdk().client.memory.research.export({ runID: id, format })
-    const body = result.data as unknown
-    return typeof body === "string" ? body : JSON.stringify(body, null, 2)
-  }
-
   const download = (format: ReportFormat) =>
     act(async () => {
       const id = runID()
@@ -93,7 +87,9 @@ export function useResearchReport(props: ToolProps) {
     // Another repository can be opened before the export answers.
     const from = sdk()
     void act(async () => {
-      const content = await exported(run.id, "markdown")
+      const result = await from.client.memory.research.export({ runID: run.id, format: "markdown" })
+      const body: unknown = result.data
+      const content = typeof body === "string" ? body : JSON.stringify(body, null, 2)
       await from.client.file.write({ directory: from.directory, path, content })
     }, `Saved to ${path}`)
   }

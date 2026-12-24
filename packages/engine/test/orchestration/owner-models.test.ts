@@ -18,6 +18,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { LLM } from "@/session/llm"
+import { TaskManager } from "@/task/manager"
 import { disposeAllInstances } from "../fixture/fixture"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { testProviderConfig } from "../lib/test-provider"
@@ -43,8 +44,9 @@ const auto = { providerID: ProviderV2.ID.make(ModelPlans.PROVIDER_ID), modelID: 
 const selectedFree = FREE_MODEL_FALLBACKS[0]!
 const free = { providerID: ProviderV2.ID.make("vector"), modelID: ModelV2.ID.make(selectedFree.id) }
 const calls: { agent: string; provider: string; model: string }[] = []
+const nodes = LayerNode.group([WorkflowOwner.node, WorkflowRuns.node, Session.node, Config.node, TaskManager.node])
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([WorkflowOwner.node, WorkflowRuns.node, Session.node, Config.node]), [
+  AppNodeBuilder.build(nodes, [
     [RuntimeFlags.node, RuntimeFlags.layer({ backgroundSubagents: true, noteQuietMs: 10, noteHoldMs: 30 })],
     [
       FreeModels.credentialsNode,
@@ -130,6 +132,11 @@ it.instance(
       expect(detail.task.status, detail.report).toBe("completed")
       expect(calls).toEqual([{ agent: "explore", provider: ModelPlans.PROVIDER_ID, model: model.id }])
       expect(String((yield* sessions.get(parent.id)).model?.id)).toBe(ModelPlans.AUTO_ID)
+      // Its limits name no dollars.
+      const manager = yield* TaskManager.Service
+      const listed = yield* manager.list({ sessionID: parent.id })
+      expect("limits" in listed ? listed.limits : undefined).toMatchObject({ launched: 1, maxPerRequest: 32 })
+      expect("limits" in listed ? listed.limits?.spend : undefined).toBeUndefined()
     }),
   options,
 )

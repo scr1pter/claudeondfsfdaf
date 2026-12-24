@@ -96,7 +96,7 @@ export function createHolder(props: {
 /**
  * Deny and Allow (once) for the app ask the holder is waiting on, above the same access line and warnings the dock
  * shows (observe or control; not verified, category, built by Vector, local network), so Allow is never offered
- * without them. Allow is inert for 700 ms from when the card shows this request, nothing takes focus, and each
+ * without them. Allow is inert for 700 ms from the first frame that shows this request, nothing takes focus, and each
  * request is answered once; a failed reply can be tried again. Keyed by request ID, so a new ask starts over and an
  * old reply can never answer it.
  */
@@ -105,8 +105,6 @@ export function createAppAsk(props: {
   requestID: string
   /** The folder whose agent waits for the answer: the engine keeps its asks per folder, and it can be another one. */
   directory: string
-  /** Counts the wait from the first frame that shows the ask: a busy page can build the card long before it paints it. */
-  painted?: boolean
 }) {
   const language = useLanguage()
   const sdk = useSDK()
@@ -116,11 +114,10 @@ export function createAppAsk(props: {
   let frame = 0
   let disposed = false
   onMount(() => {
-    const arm = () => {
+    // Counted from the first frame that shows the ask: a busy page can build the card long before it paints it.
+    frame = requestAnimationFrame(() => {
       timer = setTimeout(() => setState("armed", true), Computer.LIMITS.askArmMs)
-    }
-    if (!props.painted) return arm()
-    frame = requestAnimationFrame(arm)
+    })
   })
   onCleanup(() => {
     disposed = true

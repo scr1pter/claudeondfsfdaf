@@ -39,7 +39,7 @@ import {
 } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
-import { SettingsServerNote } from "./server-scope"
+import { SettingsServerNote } from "./server-note"
 
 type IconName = ComponentProps<typeof VxsIcon>["name"]
 

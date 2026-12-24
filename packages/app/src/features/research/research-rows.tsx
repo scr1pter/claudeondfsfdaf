@@ -1,8 +1,8 @@
-import { For, Show, Suspense, createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, type JSX } from "solid-js"
+import { For, Show, Suspense, createComputed, createEffect, createMemo, createRoot, createSignal, createUniqueId, on, onCleanup, type Accessor, type JSX } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { Part, ToolPart } from "@vectordevai/sdk/v2/client"
 import { useLanguage } from "@/context/language"
-import { useSync } from "@/context/sync"
+import { useSync, type DirectorySync } from "@/context/sync"
 import { useSignature } from "@/signature/flag"
 import { planCard } from "./research-model"
 import {
@@ -44,13 +44,38 @@ export function ResearchRow(props: { part: Part; children: JSX.Element }) {
   )
 }
 
-/** The runs of one session, read from its messages. */
+// The runs of the chats on screen, by the store they are read from: every row of a chat asks for the same ones.
+type SharedRuns = { groups: Accessor<RunGroup[]>; users: number; dispose: () => void }
+const shared = new WeakMap<object, Map<string, SharedRuns>>()
+
+/** The runs of one session, read from its messages once for every row that asks, until the last of them is gone. */
 export function useRunGroups(sessionID: () => string) {
   const sync = useSync()
+  const groups = createMemo(() => {
+    const id = sessionID()
+    // `useSync` gives every row an accessor of its own; the repository's store behind them is one.
+    const store = sync()
+    const sessions = shared.get(store) ?? new Map<string, SharedRuns>()
+    shared.set(store, sessions)
+    const held = sessions.get(id) ?? createRoot((dispose) => ({ groups: readRunGroups(store, id), users: 0, dispose }))
+    sessions.set(id, held)
+    held.users++
+    onCleanup(() => {
+      held.users--
+      if (held.users > 0) return
+      sessions.delete(id)
+      held.dispose()
+    })
+    return held.groups
+  })
+  return () => groups()()
+}
+
+function readRunGroups(store: DirectorySync, sessionID: string) {
   return createMemo(() =>
     runGroups(
-      (sync().data.message[sessionID()] ?? []).map((message) => ({
-        parts: sync().data.part[message.id] ?? [],
+      (store.data.message[sessionID] ?? []).map((message) => ({
+        parts: store.data.part[message.id] ?? [],
         ...(message.role === "assistant" ? { turn: message.parentID } : {}),
         ...(message.role === "assistant" && message.error
           ? { ending: message.error.name === "MessageAbortedError" ? ("stopped" as const) : ("failed" as const) }
