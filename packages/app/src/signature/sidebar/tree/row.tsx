@@ -55,9 +55,10 @@ export function SessionRow(props: { tree: Tree; row: TreeRow; strip?: boolean })
         data-level={props.row.level}
         data-lines={props.row.line2 ? 2 : 1}
         data-emphasis={props.row.emphasis ? "" : undefined}
+        data-archived={props.row.archived ? "" : undefined}
         aria-current={props.row.selected ? "page" : undefined}
-        aria-label={rowLabel(props.row, word(), ctx.t("vxs.tree.row.unread"))}
-        title={rowTip(props.row, word())}
+        aria-label={rowLabel(props.row, word(), ctx.t("vxs.tree.row.unread"), props.tree.word("archived"))}
+        title={rowTip(props.row, word(), props.tree.word("archived"))}
         onClick={pick}
       >
         <span data-slot="glyph">

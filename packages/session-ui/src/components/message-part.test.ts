@@ -17,6 +17,7 @@ beforeAll(async () => {
   // Bun loads Solid's server build, where the router and the tooltips' popper cannot load, and the markdown worker URL
   // is a Vite import. getToolInfo uses none of them.
   mock.module("./markdown-shiki.worker.ts?worker&url", () => ({ default: "" }))
+  mock.module("./markdown-trial.worker.ts?worker&url", () => ({ default: "" }))
   mock.module("@solidjs/router", () => ({ useLocation: () => ({ pathname: "" }) }))
   mock.module("@vectordevai/ui/tooltip", () => ({ Tooltip: () => undefined, TooltipKeybind: () => undefined }))
   mock.module("@vectordevai/ui/v2/tooltip-v2", () => ({ TooltipV2: () => undefined }))

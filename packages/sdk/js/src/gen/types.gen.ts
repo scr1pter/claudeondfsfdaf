@@ -3828,6 +3828,15 @@ export type LocalCheckResult = {
   model?: LocalModelCheck
 }
 
+export type LocalRequirement = {
+  model: string
+  tokens: number
+  context: number
+  output: number
+  hosted: boolean
+  tools: boolean
+}
+
 export type LocalSuggestion = {
   key: string
   name: string
@@ -8744,6 +8753,7 @@ export type PublicSessionPublish = {
   previewHash?: string
   remember?: boolean
   includeScreenshots?: boolean
+  untilMessageID?: string
 }
 
 export type PublicSessionScreenshot =
@@ -16201,6 +16211,40 @@ export type LocalStartupReleaseResponses = {
 
 export type LocalStartupReleaseResponse = LocalStartupReleaseResponses[keyof LocalStartupReleaseResponses]
 
+export type LocalRequirementData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+    model?: string
+    role?: "agent" | "subagent" | "review" | "judge" | "research"
+  }
+  url: "/local/requirement"
+}
+
+export type LocalRequirementErrors = {
+  /**
+   * LocalError | InvalidRequestError
+   */
+  400: LocalError | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type LocalRequirementError = LocalRequirementErrors[keyof LocalRequirementErrors]
+
+export type LocalRequirementResponses = {
+  /**
+   * The context the role needs
+   */
+  200: LocalRequirement
+}
+
+export type LocalRequirementResponse = LocalRequirementResponses[keyof LocalRequirementResponses]
+
 export type LocalRecommendData = {
   body?: never
   path?: never
@@ -21245,6 +21289,7 @@ export type SessionSharePreviewData = {
     directory?: string
     workspace?: string
     includeScreenshots?: "true" | "false"
+    untilMessageID?: string
   }
   url: "/session/{id}/share/preview"
 }
@@ -23059,6 +23104,7 @@ export type ServerSessionSessionSharePreviewData = {
   }
   query?: {
     includeScreenshots?: "true" | "false"
+    untilMessageID?: string
   }
   url: "/api/session/{sessionID}/share/preview"
 }

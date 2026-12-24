@@ -44,11 +44,23 @@ mock.module("./store", () => ({
   removeStoreFileIfEmpty: () => undefined,
 }))
 
-const { discardSwarmRun, getSwarmRun, listSwarmRuns, resumeSwarmRun, stopSwarmRun, stopSwarmTask } = await import(
-  "./swarm-orchestrator"
-)
-const { createParallelWorkspace, getParallelWorkspace, mergeParallelWorkspace, refreshParallelWorkspace, runGit } =
-  await import("./parallel-workspaces")
+const {
+  discardSwarmRun,
+  getSwarmRun,
+  listSwarmRuns,
+  mergeSwarmRunSelection,
+  resumeSwarmRun,
+  stopSwarmRun,
+  stopSwarmTask,
+} = await import("./swarm-orchestrator")
+const {
+  createParallelWorkspace,
+  getParallelWorkspace,
+  mergeParallelWorkspace,
+  refreshParallelWorkspace,
+  runGit,
+  useWorkspaceEngine,
+} = await import("./parallel-workspaces")
 // These tests stop a merge part-way by making a folder read-only. That stops a write only on POSIX, and not for root.
 const writeCanFail = process.platform !== "win32" && process.getuid?.() !== 0
 const inspectTask = {
@@ -105,6 +117,7 @@ describe("swarm lifecycle", () => {
         return new Response("Unexpected request", { status: 404 })
       },
     })
+    useWorkspaceEngine(async () => ({ url: server.url.href, username: null, password: null }))
   })
 
   afterEach(async () => {
@@ -839,6 +852,29 @@ describe("swarm lifecycle", () => {
     expect(getParallelWorkspace(second.id)?.mergeState).toBe("discarded")
   })
 
+  test("a selective merge that was blocked is not reported as merged", async () => {
+    const run = await seed("needs review")
+    const staging = join(directory, "staging", "repo")
+    await writeFile(join(staging, "f.txt"), "one\n")
+    await runGit(["init", "-q"], staging)
+    await runGit(["add", "."], staging)
+    await runGit(["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "base"], staging)
+    const aggregate = await stagingWorker("aggregate")
+    await writeFile(join(aggregate.isolatedPath, "f.txt"), "two\n")
+    patchRun({ coordinatorWorkspaceId: aggregate.id, diff: (await refreshParallelWorkspace(aggregate.id)).diff })
+    const blocked = await mergeSwarmRunSelection(run.id, { hunkIds: ["hunk-of-an-older-diff"] })
+
+    expect(blocked.status).toBe("needs review")
+    expect(blocked.currentStep).toBe("Selective merge blocked")
+    expect(blocked.error).toContain("no longer match")
+    expect(await Bun.file(join(staging, "f.txt")).text()).toBe("one\n")
+
+    const merged = await mergeSwarmRunSelection(run.id, { files: ["f.txt"] })
+    expect(merged.status).toBe("merged")
+    expect(merged.error).toBeUndefined()
+    expect(await Bun.file(join(staging, "f.txt")).text()).toBe("two\n")
+  })
+
   test("Discard clicked while Resume is still checking the run leaves the run discarded", async () => {
     const run = await seed("canceled", [{ ...inspectTask, status: "canceled" }])
     workers()
@@ -902,6 +938,20 @@ describe("swarm lifecycle", () => {
     expect(resumed.tasks[0]?.status).toBe("complete")
     expect(resumed.tasks[0]?.summary).toBe("Mapped the API")
   })
+
+  test("a finished worker whose run is still letting go is merged, not refused as still working", async () => {
+    const run = await seed("interrupted", [inspectTask])
+    workers()
+    const answer = route
+    // A slow engine keeps the run busy with its last requests after it has written its result.
+    route = async (url) => {
+      await Bun.sleep(400)
+      return answer(url)
+    }
+    await resumeSwarmRun(run.id, { url: server.url.toString(), directory })
+    const done = await settled(run.id)
+    expect(done.tasks.map((task) => [task.status, task.error])).toEqual([["complete", undefined]])
+  }, 30_000)
 
   test("stopping an executing worker interrupts its session before the scheduler finishes", async () => {
     const run = await seed("interrupted", [inspectTask])

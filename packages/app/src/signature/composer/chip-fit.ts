@@ -4,8 +4,9 @@
 //
 // Steps: 1 the Codium ring drops its percentage; 2 the model name truncates (72 px minimum); 3 the Mode, Effort and
 // Speed chevrons wait for hover, focus or open (16 px stays free so one can show); 4 Speed shows only its dot while
-// Normal; 5 the model shows only its glyph. The project chip keeps its chevron through all five, as the Chat board draws
-// it; when the row is still too long after them, that chevron waits for hover too, as the Research board draws it.
+// Normal; 5 the model shows only its glyph. The model name is 72 px wide at least for as long as it shows. The project
+// chip keeps its chevron through all five, as the Chat board draws it; when the row is still too long after them, that
+// chevron waits for hover too, as the Research board draws it.
 
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js"
 
@@ -55,12 +56,15 @@ export const MODEL_MAX_COMPACT = 96
 export const PROJECT_MAX = 200
 export const BRANCH_MAX = 160
 
-/** Chip widths at a step: 6 px sides, 5 px gaps, a 14 px glyph or 6 px dot, a 12 px chevron pulled in by 1. */
+/**
+ * Chip widths at a step: 6 px sides, 5 px gaps, a 14 px glyph or 6 px dot, a 12 px chevron pulled in by 1. A model name
+ * shorter than MODEL_MIN still takes that much (chips.css draws the same minimum).
+ */
 export function chipWidths(step: number, text: ChipText, model: number) {
   const chevron = step >= 3 ? 0 : CHEVRON
   const speed = text.speed
   const widths = {
-    model: step >= 5 ? 26 : 47 + model,
+    model: step >= 5 ? 26 : 47 + Math.max(MODEL_MIN, model),
     mode: 23 + text.mode + chevron,
     effort: text.effort === undefined ? 0 : 12 + text.effort + chevron,
     speed: !speed

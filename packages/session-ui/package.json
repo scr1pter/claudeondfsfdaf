@@ -16,6 +16,7 @@
     "./computer-labels": "./src/components/computer-labels.ts",
     "./knowledge-citations": "./src/components/knowledge-citations.ts",
     "./markdown-stream": "./src/components/markdown-stream.ts",
+    "./markdown-trial": "./src/components/markdown-trial.ts",
     "./markdown-cache": "./src/components/markdown-cache.tsx",
     "./line-comment-styles": "./src/components/line-comment-styles.ts",
     "./pierre": "./src/pierre/index.ts",

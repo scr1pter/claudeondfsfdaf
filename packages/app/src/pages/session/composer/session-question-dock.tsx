@@ -69,6 +69,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
   const signature = useSignature()
   // The question a screen reader hears, when the focus stays where it was.
   const [heard, setHeard] = createSignal("")
+  let announceTimer: ReturnType<typeof setTimeout> | undefined
   const cacheKey = ScopedKey.from(serverSDK().scope, props.request.id)
 
   const questions = createMemo(() => props.request.questions)
@@ -165,6 +166,13 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
     )
   }
 
+  // An open menu or dialog hides the page from a screen reader, so the question is said once that is over.
+  const announce = () => {
+    if (!root?.closest('[aria-hidden="true"]')) return setHeard(question()?.question ?? "")
+    announceTimer = setTimeout(announce, 250)
+  }
+  onCleanup(() => clearTimeout(announceTimer))
+
   // A question that arrives takes the place of the message box, and its focus. In the Signature shell it never takes the
   // focus from a control outside it that the person is using (the Tasks button after Escape, a menu, the terminal); a
   // screen reader hears the question instead. The transcript itself is no such control: only reading happens there.
@@ -181,7 +189,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
         active === document.body ||
         active.closest('[data-component="session-prompt-dock"]') ||
         active.matches("[data-vector-session-conversation] .scroll-view__viewport")
-      if (arriving && !free) return setHeard(question()?.question ?? "")
+      if (arriving && !free) return announce()
       const el = next === options().length ? customRef : optsRef[next]
       el?.focus()
     })
@@ -474,7 +482,7 @@ export const SessionQuestionDock: Component<{ request: QuestionRequest; onSubmit
           <>
             <Show when={signature()}>
               <span class="sr-only" role="status">
-                {heard()}
+                {heard() === question()?.question ? heard() : ""}
               </span>
             </Show>
             <div data-slot="question-header-title">{summary()}</div>

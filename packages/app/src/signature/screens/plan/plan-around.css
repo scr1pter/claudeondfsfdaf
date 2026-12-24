@@ -57,7 +57,8 @@ html[data-shell="signature"] [data-vxs-plan="dock"] [data-slot="done"] {
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-plan="dock"] [data-component="vxs-button"] {
+/* A name given twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-plan="dock"][data-vxs-plan] [data-component="vxs-button"] {
   flex: none;
   border-radius: 7px;
 }
@@ -206,14 +207,22 @@ html[data-shell="signature"] [data-vxs-plan="changes"] {
 /* ---- The pane's badge ---- */
 
 /* A dot waits for the person, in the colour that says so everywhere. Its word is in the menu, not on the chip. */
-html[data-shell="signature"] [data-vxs-part="pane-badge"] [data-slot="dot"] {
+html[data-shell="signature"] [data-vxs-part="pane-badge"][data-vxs-part] [data-slot="dot"] {
   background: var(--vxs-needs);
 }
 
-html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="dot"] ~ [data-slot="count"] {
+html[data-shell="signature"]
+  [data-vxs-part="panel-chip"]
+  [data-vxs-part="pane-badge"]
+  [data-slot="dot"]
+  ~ [data-slot="count"] {
   display: none;
 }
 
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] [data-slot="dot"] ~ [data-slot="count"] {
+html[data-shell="signature"]
+  [data-vxs-panels-menu]
+  [data-vxs-part="pane-badge"]
+  [data-slot="dot"]
+  ~ [data-slot="count"] {
   color: var(--vxs-text-2);
 }

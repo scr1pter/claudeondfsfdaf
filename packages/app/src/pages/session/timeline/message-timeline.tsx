@@ -68,6 +68,7 @@ import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
 import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
+import { CodiumTurnError } from "@/signature/screens/codium/turn-error"
 import { EditedFilesCard, TimelineDiffSummaryRow } from "./diff-summary-row"
 import { editedFiles, mergeEditedFiles } from "./edited-files"
 import { TimelineReviewRow } from "./review-row"
@@ -1147,7 +1148,11 @@ export function MessageTimeline(props: {
                       </Show>
                     }
                   >
-                    {(action) => <CodiumError text={errorRow().text} action={action()} />}
+                    {(action) => (
+                      <Show when={vxs()} fallback={<CodiumError text={errorRow().text} action={action()} />}>
+                        <CodiumTurnError text={errorRow().text} action={action()} />
+                      </Show>
+                    )}
                   </Show>
                 }
               >

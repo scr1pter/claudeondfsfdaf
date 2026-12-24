@@ -78,6 +78,7 @@ const it = testEffect(
       Layer.succeed(
         Skill.Service,
         Skill.Service.of({
+          loaded: () => Effect.succeed(true),
           get: (name) => Effect.succeed(skills.find((skill) => skill.name === name)),
           require: (name) => {
             const info = skills.find((skill) => skill.name === name)

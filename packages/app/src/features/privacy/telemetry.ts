@@ -1,3 +1,5 @@
+import { withoutSecretsDeep } from "@/utils/without-secrets"
+
 export const telemetryPreferenceChanged = "vector:telemetry-preference-changed"
 
 const key = "vector.privacy.crash-diagnostics"
@@ -71,11 +73,42 @@ export function diagnosticReportingAvailable(preferenceEnabled: boolean, sentryE
   return preferenceEnabled && sentryEnabled
 }
 
+/** Vector's own values and the SDK's: nothing of the error is in them. The SDK drops its processing data before sending. */
+const OWN_FIELDS = new Set([
+  "event_id",
+  "timestamp",
+  "level",
+  "platform",
+  "release",
+  "environment",
+  "sdk",
+  "sdkProcessingMetadata",
+])
+
+/**
+ * What a crash report may hold. Everything else in it can carry the error's own words, so all of its text loses keys,
+ * tokens, passwords, email addresses and home folder names. Text that cannot be cleaned is left out.
+ */
 export function scrubDiagnosticEvent<T extends DiagnosticEvent>(event: T): Omit<T, keyof DiagnosticEvent> {
-  const scrubbed = { ...event }
+  const scrubbed = copyEvent(event)
   Reflect.deleteProperty(scrubbed, "request")
   Reflect.deleteProperty(scrubbed, "user")
   Reflect.deleteProperty(scrubbed, "breadcrumbs")
   Reflect.deleteProperty(scrubbed, "extra")
+  for (const key of Object.keys(scrubbed)) {
+    if (OWN_FIELDS.has(key)) continue
+    const cleaned = withoutSecretsDeep(Reflect.get(scrubbed, key))
+    if (cleaned === undefined) Reflect.deleteProperty(scrubbed, key)
+    else Reflect.set(scrubbed, key, cleaned)
+  }
   return scrubbed
+}
+
+// An event that cannot even be copied is sent empty rather than as it is.
+function copyEvent<T extends object>(event: T) {
+  try {
+    return { ...event }
+  } catch {
+    return {} as T
+  }
 }

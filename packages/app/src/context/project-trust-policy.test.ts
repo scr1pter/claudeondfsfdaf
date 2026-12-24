@@ -70,7 +70,7 @@ describe("who may trust a repository", () => {
     ).toEqual([
       "components/project-trust-prompt.tsx",
       "components/settings-v2/everywhere.tsx",
-      "components/settings-v2/project-trust.tsx",
+      "components/settings-v2/use-repository-trust.ts",
       "context/project-trust.tsx",
     ])
     // The engine's approval itself is called in one place, which the dialog and Settings go through.

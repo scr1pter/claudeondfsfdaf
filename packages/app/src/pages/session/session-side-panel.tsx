@@ -14,7 +14,6 @@ import {
   onCleanup,
   onMount,
   untrack,
-  type ComponentProps,
   type JSX,
 } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
@@ -1864,6 +1863,7 @@ function previewAssetRefs(htmlPath: string, html: string) {
   return [...out]
 }
 
+/** How the code editor's message box queues for the open session, and what waits there: the editor covers the chat's. */
 export function CodespaceWorkbench(props: {
   modified: () => readonly string[]
   kinds: () => ReadonlyMap<string, Kind>
@@ -1871,8 +1871,6 @@ export function CodespaceWorkbench(props: {
   diffs: () => readonly RenderDiff[]
   focusReviewDiff: (path: string) => void
   sessionId?: () => string | undefined
-  /** How a message for the open session waits in its queue, for the code editor's message box. */
-  queueing?: Pick<ComponentProps<typeof PromptInput>, "shouldQueue" | "queueWhileBlocked" | "onQueue" | "onAbort">
   onClose: () => void
   embedded?: boolean
   portalMount?: Node
@@ -3576,7 +3574,6 @@ export function CodespaceWorkbench(props: {
                                     }
                                   >
                                     <PromptInput
-                                      {...props.queueing}
                                       controls={editorInputController()}
                                       class="vector-editor-agent-composer !min-h-[104px] !rounded-[10px] !border-[#343434] !bg-[#181818] shadow-[0_8px_24px_rgba(0,0,0,0.2)]"
                                     />
@@ -4113,8 +4110,6 @@ export function SessionSidePanel(props: {
   focusReviewDiff: (path: string) => void
   reviewSnap: boolean
   size: Sizing
-  /** How a message for the open session waits in its queue, for the code editor's message box. */
-  queueing?: Pick<ComponentProps<typeof PromptInput>, "shouldQueue" | "queueWhileBlocked" | "onQueue" | "onAbort">
 }) {
   const layout = useLayout()
   const settings = useSettings()
@@ -4872,7 +4867,6 @@ export function SessionSidePanel(props: {
             diffs={diffs}
             focusReviewDiff={props.focusReviewDiff}
             sessionId={() => params.id}
-            queueing={props.queueing}
             onClose={closePanel}
             follow={agentFollow}
           />

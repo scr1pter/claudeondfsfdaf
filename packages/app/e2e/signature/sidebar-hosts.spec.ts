@@ -22,6 +22,7 @@ const session = (id: string, title: string, ago = 9 * MINUTE) => ({
   version: "dev",
   time: { created: Date.now() - ago, updated: Date.now() - ago },
 })
+const shelve = (item: ReturnType<typeof session>) => ({ ...item, time: { ...item.time, archived: Date.now() } })
 const nightly = () => session("ses_box", "Sign the nightly build")
 /** Sessions from weeks ago, more than the first read brings. */
 const old = () =>
@@ -49,7 +50,7 @@ async function fakeServer() {
     permissions: [] as unknown[],
     /** The session list answers with an error. */
     broken: false,
-    /** Holds back the answers to the lists, statuses and requests until it resolves. */
+    /** Holds back the answers to the lists, statuses, requests and changes until it resolves. */
     held: undefined as Promise<void> | undefined,
     read: [] as string[],
   }
@@ -79,6 +80,7 @@ async function fakeServer() {
       return json(answer)
     }
     const found = state.sessions.find((item) => url.pathname === `/session/${item.id}`)
+    if (found && request.method === "PATCH") await state.held
     if (found) return json(found)
     if (url.pathname === "/provider") return json({ all: [], connected: [], default: {} })
     if (["/global/config", "/config", "/provider/auth", "/mcp"].includes(url.pathname)) return json({})
@@ -184,6 +186,51 @@ test("its rows follow its events", async ({ page, box }) => {
   await expect(row(page, box.name, /^Sign the nightly build/)).toHaveCount(0)
 })
 
+test("an archived session is listed there while it works or waits, and its helpers leave with it", async ({
+  page,
+  box,
+}) => {
+  const works = shelve(session("ses_run", "Build the installer"))
+  box.sessions = [
+    nightly(),
+    works,
+    shelve(session("ses_ask", "Sign the disk image")),
+    shelve(session("ses_idle", "Idle")),
+  ]
+  box.status = { ses_run: { type: "busy" } }
+  box.permissions = [ask]
+  await open(page, [box])
+  await expect(row(page, box.name, "Build the installer, Running, Archived")).toBeVisible()
+  await expect(row(page, box.name, /^Sign the disk image, Needs you.*, Archived$/)).toBeVisible()
+  await expect(row(page, box.name, /^Idle/)).toHaveCount(0)
+  const helper = { ...session("ses_help", "Check the icons", 0), parentID: "ses_run" }
+  const tell = (status: "busy" | "idle", sessionID: string) =>
+    box.emit("session.status", { sessionID, status: { type: status } })
+  tell("busy", helper.id)
+  box.emit("session.created", { sessionID: helper.id, info: helper })
+  await expect(row(page, box.name, "Check the icons, Running")).toBeVisible()
+  tell("idle", helper.id)
+  await expect(row(page, box.name, /^Check the icons/)).toHaveCount(0)
+  tell("idle", works.id)
+  await expect(row(page, box.name, /^Build the installer/)).toHaveCount(0)
+  tell("busy", works.id)
+  await expect(row(page, box.name, "Build the installer, Running, Archived")).toBeVisible()
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+})
+
+test("a helper is no row there when its archived session is too old to be in the list", async ({ page, box }) => {
+  const parent = shelve(session("ses_far", "Far back", 300 * DAY))
+  box.sessions = [nightly(), ...old(), parent]
+  await open(page, [box])
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+  const helper = { ...session("ses_help", "Check the icons", 0), parentID: parent.id }
+  box.emit("session.created", { sessionID: helper.id, info: helper })
+  await expect.poll(() => box.read.filter((url) => url.startsWith(`/session/${parent.id}`)).length).toBe(1)
+  await expect(row(page, box.name, /^Check the icons/)).toHaveCount(0)
+  box.emit("session.status", { sessionID: helper.id, status: { type: "busy" } })
+  await expect(row(page, box.name, "Check the icons, Running")).toBeVisible()
+})
+
 test("what happens while a server is read is not undone by its older answers", async ({ page, box }) => {
   box.sessions = [nightly(), session("ses_ask", "Sign the disk image")]
   box.status = { ses_box: { type: "busy" }, ses_ask: { type: "busy" } }
@@ -266,25 +313,55 @@ test("a row opens on its own server, and this computer's rows keep their marks, 
   await expect(page.locator('[data-vxs-part="tree-pinned"]').getByText(/installer/)).toBeVisible()
 })
 
+/** The open tabs, as "server session". */
+const tabs = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage)
+      .filter(([key]) => key.endsWith("tabs"))
+      .flatMap(([, value]) => JSON.parse(value) as { server: string; sessionId?: string }[])
+      .flatMap((tab) => (tab.sessionId ? [`${tab.server} ${tab.sessionId}`] : [])),
+  )
+
 test("Archive in the header of another server's session closes its tab, not this computer's", async ({ page, box }) => {
   // The same session is open on both servers.
   box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
   await open(page, [box])
-  const tabs = () =>
-    page.evaluate(() =>
-      Object.entries(localStorage)
-        .filter(([key]) => key.endsWith("tabs"))
-        .flatMap(([, value]) => JSON.parse(value) as { server: string; sessionId?: string }[])
-        .flatMap((tab) => (tab.sessionId ? [`${tab.server} ${tab.sessionId}`] : [])),
-    )
-  await expect.poll(async () => (await tabs()).filter((tab) => tab.endsWith("ses_warn"))).toHaveLength(1)
-  const mine = await tabs()
+  await expect.poll(async () => (await tabs(page)).filter((tab) => tab.endsWith("ses_warn"))).toHaveLength(1)
+  const mine = await tabs(page)
   await row(page, box.name, /^Warn, on the box/).click()
-  await expect.poll(tabs).toContain(`${box.url} ses_warn`)
+  await expect.poll(() => tabs(page)).toContain(`${box.url} ses_warn`)
   await page.locator('[data-vxs-part="session-menu-trigger"]').click()
   await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
-  await expect.poll(tabs).not.toContain(`${box.url} ses_warn`)
-  expect(await tabs()).toEqual(expect.arrayContaining(mine))
+  await expect.poll(() => tabs(page)).not.toContain(`${box.url} ses_warn`)
+  expect(await tabs(page)).toEqual(expect.arrayContaining(mine))
+})
+
+test("a server switched before Archive is answered: still the other server's tab, and nobody is moved", async ({
+  page,
+  box,
+}) => {
+  box.sessions = [nightly(), session("ses_warn", "Warn, on the box")]
+  await open(page, [box])
+  await expect.poll(async () => (await tabs(page)).filter((tab) => tab.endsWith("ses_warn"))).toHaveLength(1)
+  const mine = await tabs(page)
+  const home = new URL(page.url()).pathname
+  await row(page, box.name, /^Warn, on the box/).click()
+  await expect.poll(() => tabs(page)).toContain(`${box.url} ses_warn`)
+  let answer = () => {}
+  box.held = new Promise((done) => (answer = done))
+  const asked = page.waitForRequest((request) => request.method() === "PATCH" && request.url().startsWith(box.url))
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  await asked
+
+  // Back to the same session on this computer, and only then the answer.
+  await page.goBack()
+  await expect.poll(() => new URL(page.url()).pathname).toBe(home)
+  await expect(page.locator("[data-vector-session-title]").first()).not.toHaveText("Warn, on the box")
+  answer()
+  await expect.poll(() => tabs(page)).not.toContain(`${box.url} ses_warn`)
+  expect(await tabs(page)).toEqual(expect.arrayContaining(mine))
+  expect(new URL(page.url()).pathname).toBe(home)
 })
 
 test("another server's rows have no menus, which would act on the current one", async ({ page, box }) => {
@@ -334,16 +411,25 @@ test("older sessions are read when Show more is pressed, not before, and a faile
 })
 
 test("Add server and Pair a phone open where servers and phones are set up", async ({ page, box, second }) => {
-  await open(page, [box, second])
+  // The desktop app, on an account that may use Remote.
+  await open(page, [box, second], {
+    "vector.signature.sample.v1": JSON.stringify({ settings: { pages: { remote: true } } }),
+  })
+  const settings = page.locator('[data-vxs-settings="root"]')
   await hostsMenu(page).click()
   await page.getByRole("menuitem", { name: "Add server" }).click()
-  const place = page.locator('[data-vxs-settings="root"], [role="dialog"]')
-  await expect(place.getByText(box.name).first()).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(place).toHaveCount(0)
+  await expect(settings.getByRole("heading", { level: 1, name: "Servers", exact: true })).toBeVisible()
+  await expect(settings.getByText(box.name).first()).toBeVisible()
   await hostsMenu(page).focus()
   await page.keyboard.press("Enter")
   await page.getByRole("menuitem", { name: "Pair a phone" }).focus()
   await page.keyboard.press("Enter")
-  await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
+  await expect(settings.getByRole("heading", { level: 1, name: "Remote", exact: true })).toBeVisible()
+})
+
+test("without the Remote page the Hosts menu has no Pair a phone", async ({ page, box, second }) => {
+  await open(page, [box, second])
+  await hostsMenu(page).click()
+  await expect(page.getByRole("menuitem", { name: "Add server" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Pair a phone" })).toHaveCount(0)
 })

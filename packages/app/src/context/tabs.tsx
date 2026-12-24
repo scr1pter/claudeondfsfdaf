@@ -9,7 +9,7 @@ import { usePlatform } from "./platform"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
-import { updatedDraft } from "./draft-tab"
+import { sameRepository, updatedDraft } from "./draft-tab"
 import { createTabMemory } from "./tab-memory"
 
 export type SessionTab = {
@@ -194,11 +194,19 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         })
         return draftID
       },
-      updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
+      /** `at`: only while the draft is still in that repository, asked when the change is made. */
+      updateDraft(
+        draftID: string,
+        draft: Partial<Omit<DraftTab, "type" | "draftID">>,
+        at?: Pick<DraftTab, "server" | "directory">,
+      ) {
         void startTransition(() => {
           setStore(
             (tab) => tab.type === "draft" && tab.draftID === draftID,
-            produce((tab) => tab.type === "draft" && Object.assign(tab, updatedDraft({ ...tab }, draft))),
+            produce((tab) => {
+              if (tab.type !== "draft" || (at && !sameRepository(tab, at))) return
+              Object.assign(tab, updatedDraft({ ...tab }, draft))
+            }),
           )
         })
       },
@@ -233,7 +241,8 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         )
         if (index !== -1) removeTab(index)
       },
-      removeServer(key: ServerConnection.Key) {
+      /** `stay`: the page that asks is not one of the server's own, so it stays when the server in use goes. */
+      removeServer(key: ServerConnection.Key, options?: { stay?: boolean }) {
         const drafts = store.flatMap((tab) => (tab.type === "draft" && tab.server === key ? [tab.draftID] : []))
         const removed = store.filter((tab) => tab.server === key).map(tabKey)
         setStore((tabs) => tabs.filter((tab) => tab.server !== key))
@@ -241,7 +250,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         if (recent.key && removed.includes(recent.key)) setRecentKey(undefined)
         for (const draftID of drafts) removeDraftPersisted(draftID)
         for (const [draftID, session] of promoted) if (session.server === key) promoted.delete(draftID)
-        if (server.key === key) navigate("/")
+        if (server.key === key && !options?.stay) navigate("/")
       },
       removeSessions: (input: SessionTabsRemovedDetail) => {
         const targetServer = input.server ?? server.key

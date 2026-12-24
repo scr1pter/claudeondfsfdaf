@@ -1,0 +1,137 @@
+// The /workflow form's state and requests, shared by today's dialog and the Signature one: the trusted saved workflows,
+// the chosen one's inputs, the checked plan, and the start. What the person is told afterwards is the dialog's own.
+import { createResource, createSignal } from "solid-js"
+import { createStore } from "solid-js/store"
+import { useDialog } from "@vectordevai/ui/context/dialog"
+import {
+  busyMessage,
+  parseInputs,
+  savedEntries,
+  savedRequest,
+  startRequest,
+  validateRequest,
+  workflowFailure,
+  type Issue,
+  type Plan,
+  type Saved,
+  type WorkflowClient,
+} from "./workflow-model"
+
+export type SavedWorkflowProps = {
+  client: WorkflowClient
+  sessionID: string
+  /** A saved workflow to open the form for, from `/workflow <name>`. */
+  name?: string
+  busy: () => boolean
+  compose: (text: string) => void
+}
+
+/**
+ * The dialog these requests were made from. With it, an answer that comes after the person closed the dialog leaves
+ * the next dialog and the message box alone. Today's dialogs pass none: they close whichever dialog is on top.
+ */
+export type OwnPanel = { isOpen: () => boolean; close: () => void }
+
+export function createSavedWorkflow(
+  props: SavedWorkflowProps,
+  tell: {
+    started: (title: string) => void
+    /** The session works, so the request went to the composer. */
+    composed: () => void
+    /** The start failed after its own panel was closed. Without a reason, the session was working. */
+    missed?: (reason?: string) => void
+  },
+  panel?: OwnPanel,
+) {
+  const dialog = useDialog()
+  const close = () => (panel ?? dialog).close()
+  const [list, { refetch }] = createResource(async () => savedEntries(await savedRequest(props.client)))
+  const [picked, setPicked] = createSignal<string | undefined>(props.name)
+  // Throws while the list has failed: a view reads it only once `list.error` is ruled out.
+  const selected = () => list()?.find((item) => item.name === picked())
+  const [values, setValues] = createStore<Record<string, string>>({})
+  const [state, setState] = createStore<{
+    checking: boolean
+    starting: boolean
+    plan?: Plan
+    issues: readonly Issue[]
+    warnings: readonly Issue[]
+    error?: string
+  }>({ checking: false, starting: false, issues: [], warnings: [] })
+
+  const reset = () => setState({ plan: undefined, issues: [], warnings: [], error: undefined })
+  const pick = (item: Saved) => {
+    setPicked(item.name)
+    setValues({})
+    reset()
+  }
+  const back = () => {
+    setPicked(undefined)
+    reset()
+  }
+  const change = (name: string, value: string) => {
+    setValues(name, value)
+    // A plan checked for other values no longer describes what Run would start.
+    setState({ plan: undefined, issues: [], warnings: [], error: undefined })
+  }
+
+  const inputs = () => {
+    const item = selected()
+    return item ? parseInputs(item, values) : undefined
+  }
+
+  const check = async () => {
+    const item = selected()
+    const parsed = inputs()
+    if (!item || !parsed || state.checking) return
+    if (!parsed.ok) return setState({ issues: parsed.issues, plan: undefined })
+    setState({ checking: true, error: undefined })
+    const result = await validateRequest({ client: props.client, name: item.name, inputs: parsed.inputs }).catch(
+      (error: unknown) => {
+        const failure = workflowFailure(error)
+        setState({ error: failure.message, issues: failure.issues ?? [] })
+        return undefined
+      },
+    )
+    setState({
+      checking: false,
+      ...(result
+        ? { plan: result.ok ? result.plan : undefined, issues: result.issues, warnings: result.warnings }
+        : {}),
+    })
+  }
+
+  const compose = (name: string, values: Record<string, unknown>) => {
+    if (panel && !panel.isOpen()) return
+    props.compose(busyMessage(name, values))
+    close()
+    tell.composed()
+  }
+
+  const run = async () => {
+    const item = selected()
+    const parsed = inputs()
+    if (!item || !parsed?.ok || !state.plan || state.starting) return
+    if (props.busy()) return compose(item.name, parsed.inputs as Record<string, unknown>)
+    setState({ starting: true, error: undefined })
+    const result = await startRequest({
+      client: props.client,
+      sessionID: props.sessionID,
+      name: item.name,
+      inputs: parsed.inputs,
+    })
+    if (!result.ok && panel && !panel.isOpen())
+      return tell.missed?.(result.kind === "busy" ? undefined : result.message)
+    // A panel that closes on this answer stays at "Starting…" while it fades out.
+    if (!panel || !(result.ok || result.kind === "busy")) setState("starting", false)
+    if (result.ok) {
+      close()
+      tell.started(result.title)
+      return
+    }
+    if (result.kind === "busy") return compose(item.name, parsed.inputs as Record<string, unknown>)
+    setState({ error: result.message, issues: result.issues ?? state.issues })
+  }
+
+  return { list, refetch, picked, selected, values, state, pick, back, change, check, run }
+}

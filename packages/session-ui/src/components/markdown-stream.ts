@@ -4,7 +4,8 @@ import remend from "remend"
 export type Block = {
   raw: string
   src: string
-  mode: "full" | "live" | "code"
+  /** `plain` is text shown as it is: nothing reads it as Markdown. */
+  mode: "full" | "live" | "code" | "plain"
   language?: string
   complete?: boolean
 }

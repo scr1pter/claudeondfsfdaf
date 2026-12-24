@@ -33,15 +33,28 @@ function stableId(value: string) {
 }
 
 function filePathFromBlock(lines: string[]) {
-  const target = lines.find((line) => line.startsWith("+++ "))?.slice(4).trim()
+  const target = lines
+    .find((line) => line.startsWith("+++ "))
+    ?.slice(4)
+    .trim()
   if (target && target !== "/dev/null") return target.replace(/^b\//, "")
+  const renamed = lines.find((line) => line.startsWith("rename to "))
+  if (renamed) return renamed.slice("rename to ".length).replace(/\r$/, "")
   const declaration = lines[0] ?? ""
+  // Both halves name the same file, unless it was renamed. Only so can a name with spaces be told apart.
+  const pair = declaration.replace(/^diff --(?:git|vector) /, "")
+  const half = (pair.length - 1) / 2
+  if (pair[half] === " " && pair.slice(2, half) === pair.slice(half + 3)) return pair.slice(2, half)
   const paths = declaration.match(/^diff --(?:git|vector)\s+(?:"?a\/)?(.+?)"?\s+(?:"?b\/)?(.+?)"?$/)
   return (paths?.[2] ?? paths?.[1] ?? "unknown").replace(/^b\//, "")
 }
 
+/**
+ * Splits on "\n" alone, as the desktop does (desktop main/unified-diff.ts): a carriage return before it belongs to the
+ * file, and a hunk hashed without it gets an id the desktop refuses when it merges. `reviewRows` leaves it out.
+ */
 export function parseReviewDiff(diff: string): ReviewDiffFile[] {
-  const lines = diff.replace(/\r\n/g, "\n").split("\n")
+  const lines = diff.split("\n")
   const starts = lines.flatMap((line, index) => (/^diff --(?:git|vector) /.test(line) ? [index] : []))
 
   return starts.map((start, blockIndex) => {
@@ -71,6 +84,8 @@ export function parseReviewDiff(diff: string): ReviewDiffFile[] {
     })
     const wholeFileOnly = block.some(
       (line) =>
+        // A managed copy has no git to merge a part of a file with.
+        line.startsWith("diff --vector ") ||
         line.startsWith("new file mode ") ||
         line.startsWith("deleted file mode ") ||
         line === "--- /dev/null" ||
@@ -92,7 +107,7 @@ export function reviewRows(hunk: ReviewDiffHunk): ReviewDiffRow[] {
   const rows: ReviewDiffRow[] = []
   let oldLine = hunk.oldStart
   let newLine = hunk.newStart
-  const lines = hunk.lines.slice(1)
+  const lines = hunk.lines.slice(1).map((line) => line.replace(/\r$/, ""))
 
   for (let index = 0; index < lines.length; ) {
     const line = lines[index] ?? ""

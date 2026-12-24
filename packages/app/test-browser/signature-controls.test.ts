@@ -160,6 +160,8 @@ describe("judging a use", () => {
     expect(verdict([], { errors: ["no such thing"] })).toBe("dead")
     expect(verdict([effect("dom")], { errors: ["no such thing"] })).toBe("unsure")
     expect(verdict([effect("dom")], { crashed: true })).toBe("dead")
+    // The test server's own empty answer can be the reason: then nobody can tell.
+    expect(verdict([effect("dom")], { crashed: true, empty: ["/find/file"] })).toBe("unsure")
   })
 
   test("asks for a copy where something else could have done it", () => {

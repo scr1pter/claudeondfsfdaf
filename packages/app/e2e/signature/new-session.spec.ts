@@ -4,7 +4,7 @@
 // terminal, a small window and a long project name.
 // Run: bunx playwright test e2e/signature/new-session.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import base, { installScenario } from "../tools/signature-scenarios/base"
 import scenario, { HOME, LONG, type NewSessionOptions } from "../tools/signature-scenarios/new-session"
 import { seedSignature } from "./flag"
 
@@ -13,13 +13,20 @@ type Sent = { created: string[]; prompts: { url: string; body: string }[] }
 async function open(
   page: Page,
   options: NewSessionOptions = {},
-  input: { path?: string; size?: [number, number]; storage?: Record<string, string> } = {},
+  input: {
+    path?: string
+    size?: [number, number]
+    storage?: Record<string, string>
+    /** Routes that come before the scenario's own. */
+    before?: () => Promise<unknown>
+  } = {},
 ): Promise<Sent> {
   const setup = scenario(options)
   const sent: Sent = { created: [], prompts: [] }
   await page.setViewportSize({ width: input.size?.[0] ?? 1360, height: input.size?.[1] ?? 860 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await input.before?.()
   // The two requests that start a session.
   await page.route(/\/session(?:\?|$)/, (route) => {
     if (route.request().method() !== "POST") return route.fallback()
@@ -142,13 +149,20 @@ test("the project picker works from the keyboard: search, arrow keys, Enter, Esc
   await open(page)
   await chip(page, "project").focus()
   await page.keyboard.press("Enter")
-  const search = picker(page).getByRole("searchbox")
+  const search = picker(page).getByRole("combobox")
+  const marked = picker(page).locator("[data-active]")
   await expect(search).toBeFocused()
   await expect(picker(page).getByText("~/vector-hands")).toBeVisible()
+  // The keyboard stays in the field, which names the row Enter takes; the arrow keys mark another one and go round.
+  await expect(marked).toHaveCount(0)
   await page.keyboard.press("ArrowDown")
-  await expect(picker(page).getByRole("button", { name: /^vector ~/ })).toBeFocused()
-  await page.keyboard.press("ArrowUp")
+  await expect(marked).toHaveText(/^vector-codium/)
+  await expect(search).toHaveAttribute("aria-activedescendant", (await marked.getAttribute("id")) ?? "")
   await expect(search).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await expect(marked).toHaveText(/^vector\W*~/)
+  await page.keyboard.press("ArrowUp")
+  await expect(marked).toHaveText(/Clone from GitHub/)
   await page.keyboard.type("hands")
   await expect(picker(page).locator('[data-slot="row"]')).toHaveCount(1)
   await page.keyboard.press("Enter")
@@ -162,6 +176,434 @@ test("the project picker works from the keyboard: search, arrow keys, Enter, Esc
   await expect(picker(page)).toHaveCount(0)
   await expect(chip(page, "project")).toBeFocused()
 })
+
+test("Enter in the picker keeps the repository that is chosen", async ({ page }) => {
+  await open(page)
+  await pills(page).filter({ hasText: "vector-hands" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-hands")
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(picker(page)).toHaveCount(0)
+  await expect(chip(page, "project")).toHaveText("vector-hands")
+  // Also after a search that was taken back.
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("v")
+  await page.keyboard.press("Backspace")
+  await expect(picker(page).locator("[data-active]")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  await expect(picker(page)).toHaveCount(0)
+  await expect(chip(page, "project")).toHaveText("vector-hands")
+})
+
+test("with no repository chosen Enter in the picker takes only a marked row", async ({ page }) => {
+  await open(page, { home: true })
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(picker(page)).toBeVisible()
+  await expect(chip(page, "project")).toHaveText("Choose a repository")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(chip(page, "project")).toHaveText("vector")
+})
+
+test("a message that waited and is a command runs as one, with the access its chips showed", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  const shells: string[] = []
+  await page.route(/\/session\/[^/]+\/shell(?:\?|$)/, (route) => {
+    shells.push(route.request().postData() ?? "")
+    return route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  const more = (name: string) =>
+    page.locator(`[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="${name}"]`)
+  await more("mode").click()
+  await page.getByRole("menuitemradio", { name: /Full access/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("!")
+  await page.keyboard.type("git status")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => shells.length).toBe(1)
+  expect(shells[0]).toContain("git status")
+  expect(sent.prompts).toEqual([])
+  expect(sent.created).toEqual([`${HOME}/vector-codium`])
+  await expect(page.locator('[data-chip="mode"]')).toHaveText(/Full access/)
+  // For its own session only: another one in that repository still asks.
+  const folders = await page.evaluate(() =>
+    Object.entries(localStorage).flatMap(([key, value]) => (key.includes("permission") ? [value] : [])),
+  )
+  expect(folders.join()).toContain("autoAccept")
+  expect(
+    folders.flatMap((value) => Object.keys(JSON.parse(value).autoAccept ?? {})).filter((key) => /\*$/.test(key)),
+  ).toHaveLength(1)
+})
+
+test("a second Enter before the waiting command goes out does not send it as a message", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  const shells: string[] = []
+  await page.route(/\/session\/[^/]+\/shell(?:\?|$)/, (route) => {
+    shells.push(route.request().postData() ?? "")
+    return route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/config\/trust(?:\?|$)/, async (route) => {
+    await gate.promise
+    return route.fallback()
+  })
+  await page.keyboard.type("!")
+  await page.keyboard.type("git status")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  gate.resolve()
+  await expect.poll(() => shells.length).toBe(1)
+  await page.waitForTimeout(500)
+  expect(shells).toHaveLength(1)
+  expect(sent.prompts).toEqual([])
+  expect(sent.created).toEqual([`${HOME}/vector-codium`])
+})
+
+test("where the models cannot be read, the waiting command stays as one and Send works again", async ({ page }) => {
+  const sent = await open(page, { home: true, unread: true })
+  await page.keyboard.type("!")
+  await page.keyboard.type("git status")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect(toast(page).filter({ hasText: "Your message was not sent" })).toBeVisible({ timeout: 30_000 })
+  await expect(editor(page)).toHaveText("git status")
+  const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+  await expect(button).toBeEnabled()
+  await expect(button).toHaveAccessibleName(/Run/)
+  expect(sent.prompts).toEqual([])
+})
+
+/** Holds what the engine says about one repository's agents and models, as a slow disk does. */
+async function slow(page: Page, name: string, status = 200) {
+  const gate = Promise.withResolvers<void>()
+  const asked = { count: 0 }
+  const state = { status }
+  await page.route(/\/(agent|provider)(?:\?|$)/, async (route) => {
+    const url = new URL(route.request().url())
+    if (!url.searchParams.get("directory")?.endsWith(name)) return route.fallback()
+    asked.count++
+    await gate.promise
+    if (state.status === 200 || !url.pathname.endsWith("/agent")) return route.fallback()
+    return route.fulfill({ status: state.status, json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  return { release: () => gate.resolve(), recover: () => (state.status = 200), asked }
+}
+// Not the model the app starts with.
+const OWN_MODEL = "vector-plan/claude-sonnet-5-5"
+const sendButton = (page: Page) => page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+
+test("a folder that is no repository never opens the whole disk as one", async ({ page }) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    const header = request.headers()["x-vector-directory"]
+    if (url.searchParams.get("directory") === "/" || (header && decodeURIComponent(header) === "/"))
+      asked.push(url.pathname)
+  })
+  await open(page, { home: true })
+  await expect(chip(page, "project")).toHaveText("Choose a repository")
+  await page.waitForTimeout(1000)
+  expect(asked).toEqual([])
+})
+
+for (const path of [undefined, "/"])
+  test(`a repository picked while its agents are still read shows at once, and Enter sends once when they are there${path ? ", from Home" : ""}`, async ({
+    page,
+  }) => {
+    const sent = await open(page, {}, { path })
+    const engine = await slow(page, "vector-codium")
+    await editor(page).click()
+    await page.keyboard.type("Explain the script")
+    for (const _ of "script") await page.keyboard.press("ArrowLeft")
+    await pills(page).filter({ hasText: "vector-codium" }).click()
+    await expect(chip(page, "project")).toHaveText("vector-codium", { timeout: 1500 })
+    await expect(editor(page)).toBeFocused()
+    // The caret is where it was.
+    await page.keyboard.type("release ")
+    await expect(editor(page)).toHaveText("Explain the release script")
+    await page.keyboard.press("Enter")
+    await page.keyboard.press("Enter")
+    await expect(sendButton(page)).toBeDisabled()
+    expect(engine.asked.count).toBeGreaterThan(0)
+    await page.waitForTimeout(500)
+    await expect(toast(page)).toHaveCount(0)
+    expect(sent.created).toEqual([])
+    engine.release()
+    await expect.poll(() => sent.prompts.length).toBe(1)
+    await page.waitForTimeout(500)
+    expect(sent.prompts).toHaveLength(1)
+    expect(sent.created).toEqual([`${HOME}/vector-codium`])
+    expect(sent.prompts[0]!.body).toContain("Explain the release script")
+  })
+
+test("a fresh start: open a folder, type at once, Enter, and it goes to that folder once", async ({ page }) => {
+  const sent = await open(page, { home: true, setup: true })
+  const engine = await slow(page, "/fresh")
+  await expect(card(page)).toBeVisible()
+  await card(page).getByRole("button", { name: "Open a folder…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Open a folder" })
+  await dialog.getByLabel("Folder", { exact: true }).fill("~/fresh")
+  await dialog.getByRole("button", { name: "Open", exact: true }).click()
+  await expect(chip(page, "project")).toHaveText("fresh", { timeout: 1500 })
+  await expect(card(page)).toContainText("fresh · ~/fresh")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("What is in here?")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  expect(sent.created).toEqual([])
+  engine.release()
+  // The card's own step is done now; a second Enter must not press its button.
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(sent.created).toEqual([`${HOME}/fresh`])
+  expect(sent.prompts[0]!.body).toContain("What is in here?")
+})
+
+test("the setup card leaves the keyboard in the message box when a step is done", async ({ page }) => {
+  await open(page, { home: true, setup: true })
+  const engine = await slow(page, "vector-codium")
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await editor(page).evaluate((element) => (element as HTMLElement).blur())
+  engine.release()
+  await expect(card(page).getByRole("button", { name: "Try it" })).toBeEnabled()
+  await page.waitForTimeout(300)
+  await expect(card(page).getByRole("button", { name: "Try it" })).not.toBeFocused()
+})
+
+for (const change of ["words", "repository"] as const)
+  test(`a message that waits for the agents stays when the ${change} change`, async ({ page }) => {
+    const sent = await open(page)
+    const engine = await slow(page, "vector-codium")
+    await pills(page).filter({ hasText: "vector-codium" }).click()
+    await expect(chip(page, "project")).toHaveText("vector-codium")
+    await expect(editor(page)).toBeFocused()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(sendButton(page)).toBeDisabled()
+    if (change === "words") {
+      await page.keyboard.type(" and more")
+      await expect(toast(page).filter({ hasText: "Your message was not sent" })).toBeVisible()
+      await expect(sendButton(page)).toBeEnabled()
+    }
+    if (change === "repository") {
+      await pills(page).filter({ hasText: "vector-hands" }).click()
+      await expect(chip(page, "project")).toHaveText("vector-hands")
+    }
+    engine.release()
+    await expect(sendButton(page)).toBeEnabled()
+    await page.waitForTimeout(700)
+    expect(sent.created).toEqual([])
+    await expect(editor(page)).toContainText("Explain the release script")
+  })
+
+test("a message corrected while it waits goes out once with a second Enter, as it is then", async ({ page }) => {
+  const sent = await open(page)
+  const engine = await slow(page, "vector-codium")
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the relese")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  await page.keyboard.press("Backspace")
+  await page.keyboard.press("Backspace")
+  await page.keyboard.type("ase script")
+  await page.keyboard.press("Enter")
+  await expect(sendButton(page)).toBeDisabled()
+  engine.release()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  await page.waitForTimeout(500)
+  expect(sent.prompts).toHaveLength(1)
+  expect(sent.prompts[0]!.body).toContain("Explain the release script")
+})
+
+test("a message sent at once waits for the model the repository's own config names", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  const engine = await slow(page, "/fresh")
+  const config = Promise.withResolvers<void>()
+  await page.route(/\/config(?:\?|$)/, async (route) => {
+    if (!new URL(route.request().url()).searchParams.get("directory")?.endsWith("/fresh")) return route.fallback()
+    await config.promise
+    return route.fulfill({ json: { model: OWN_MODEL }, headers: { "access-control-allow-origin": "*" } })
+  })
+  // A folder nothing on the page has read before.
+  await page.getByRole("button", { name: "Open a folder…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Open a folder" })
+  await dialog.getByLabel("Folder", { exact: true }).fill("~/fresh")
+  await dialog.getByRole("button", { name: "Open", exact: true }).click()
+  await expect(chip(page, "project")).toHaveText("fresh")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  // Longer than the config alone is waited for: that time starts when the agents and models are there.
+  await page.waitForTimeout(5_500)
+  engine.release()
+  await page.waitForTimeout(700)
+  await expect(sendButton(page)).toBeDisabled()
+  expect(sent.created).toEqual([])
+  config.resolve()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  const model = JSON.parse(sent.prompts[0]!.body).model
+  expect(`${model.providerID}/${model.modelID}`).toBe(OWN_MODEL)
+})
+
+test("a handed-over message says why it stayed when the agents cannot be read, and does not leave later by itself", async ({
+  page,
+}) => {
+  const sent = await open(page)
+  await expect(page).toHaveURL(/draftId=/)
+  const engine = await slow(page, "/vector", 500)
+  engine.release()
+  await page.goto(`${page.url()}&prompt=${encodeURIComponent("Fix this deploy")}&send=1`)
+  await expect(toast(page).filter({ hasText: "could not read this repository’s agents" })).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(editor(page)).toHaveText("Fix this deploy")
+  engine.recover()
+  await page.waitForTimeout(1_500)
+  expect(sent.created).toEqual([])
+})
+
+test("agents that could not be read are read again by the next Send", async ({ page }) => {
+  const sent = await open(page)
+  const engine = await slow(page, "vector-codium", 500)
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  engine.release()
+  await expect(toast(page).filter({ hasText: "could not read this repository’s agents" })).toBeVisible({
+    timeout: 40_000,
+  })
+  engine.recover()
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(sent.created).toEqual([`${HOME}/vector-codium`])
+})
+
+test("agents that cannot be read keep the message and say so", async ({ page }) => {
+  const sent = await open(page)
+  const engine = await slow(page, "vector-codium", 500)
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect(editor(page)).toBeFocused()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  engine.release()
+  await expect(toast(page).filter({ hasText: "could not read this repository’s agents" })).toBeVisible({
+    timeout: 40_000,
+  })
+  await expect(sendButton(page)).toBeEnabled()
+  await expect(editor(page)).toHaveText("Explain the release script")
+  expect(sent.created).toEqual([])
+})
+
+test("access taken back after a send that failed stays taken back on the way back to the draft", async ({ page }) => {
+  await open(page, { home: true })
+  let tries = 0
+  await page.route(/\/session(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    tries++
+    return route.fulfill({
+      status: 500,
+      json: { name: "UnknownError", data: { message: "No" } },
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
+  const mode = page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="mode"]')
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => tries).toBe(1)
+  await expect(mode).toHaveText(/Full access/)
+  await expect(editor(page)).toHaveText("Explain the release script")
+  await mode.click()
+  await page.getByRole("menuitemradio", { name: /^Manual/ }).click()
+  await expect(mode).toHaveText(/Manual/)
+  await page.getByRole("button", { name: /^Review Fix Codium P8 CI/ }).click()
+  await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+  await page.goBack()
+  await expect(editor(page)).toHaveText("Explain the release script")
+  await expect(mode).toHaveText(/Manual/)
+  await page.waitForTimeout(500)
+  await expect(mode).toHaveText(/Manual/)
+  expect(tries).toBe(1)
+})
+
+test("a message that waited keeps its model, effort and speed", async ({ page }) => {
+  const sent = await open(page, { home: true })
+  await chip(page, "model").click()
+  const models = page.getByRole("dialog", { name: "Choose model" })
+  await models.getByRole("textbox", { name: "Search models" }).fill("Sonnet 5.5")
+  await models.getByRole("button", { name: /^Claude Sonnet 5\.5/ }).click()
+  await expect(chip(page, "model")).toHaveText(/Sonnet 5\.5/)
+  await chip(page, "effort").click()
+  await page.getByRole("radio", { name: "Extra" }).click()
+  await page.keyboard.press("Escape")
+  await page.locator('[data-vxs-part="new-dock"] [data-chip="speed"]').click()
+  await page.getByRole("menuitemradio", { name: /^Fast/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("Explain the release script")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  const body = JSON.parse(sent.prompts[0]!.body)
+  expect(body.model.modelID).toContain("claude-sonnet-5-5")
+  expect(body.variant).toBe("high")
+  expect(body.executionMode).toBe("fast")
+})
+
+for (const noResearch of [false, true])
+  test(`a message that waited ${noResearch ? "stays in the box where Deep research cannot run" : "keeps Deep research"}`, async ({
+    page,
+  }) => {
+    const sent = await open(page, { home: true, noResearch })
+    await page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="speed"]').click()
+    await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(picker(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type("codium")
+    await page.keyboard.press("Enter")
+    if (!noResearch) {
+      await expect.poll(() => sent.prompts.length).toBe(1)
+      expect(sent.prompts[0]!.body).toContain('"agent":"research"')
+      return
+    }
+    await expect(toast(page).filter({ hasText: "Your message was not sent" })).toBeVisible()
+    await expect(editor(page)).toHaveText("Explain the release script")
+    expect(sent.prompts).toEqual([])
+  })
 
 test("Enter sends the first message and the draft becomes the session", async ({ page }) => {
   const sent = await open(page)
@@ -191,7 +633,7 @@ test("a message written before there is a project waits in the picker and goes o
   await expect(editor(page)).toHaveText("Explain the release script")
   await editor(page).click()
   await page.keyboard.press("Enter")
-  await expect(picker(page)).toBeVisible()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
   await page.keyboard.type("codium")
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.prompts.length).toBe(1)
@@ -217,7 +659,7 @@ test("the waiting message goes out after the project's trust question, not befor
   )
   await page.keyboard.type("Explain the release script")
   await page.keyboard.press("Enter")
-  await expect(picker(page)).toBeVisible()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
   await page.keyboard.type("codium")
   await page.keyboard.press("Enter")
   const later = page.getByRole("dialog").getByRole("button", { name: "Not now" })
@@ -281,6 +723,49 @@ test("the first run shows the card, and every button in it leads somewhere", asy
   await expect(page.locator(".vprogress")).toHaveCount(0)
   await expect(card(page)).toBeVisible()
   await expect(editor(page)).toBeVisible()
+})
+
+test("a sign-in that fails in the browser says why; an account without models leads to a key", async ({ page }) => {
+  await page.addInitScript(() => {
+    const listeners = new Set<(status: unknown) => void>()
+    const state = { now: { authenticated: false, pending: false } as unknown }
+    const change = (next: unknown) => {
+      state.now = next
+      listeners.forEach((listener) => listener(next))
+      return next
+    }
+    const account = {
+      status: async () => state.now,
+      start: async () => change({ authenticated: false, pending: true }),
+      cancel: async () => change({ authenticated: false, pending: false }),
+      onChange: (listener: (status: unknown) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    Object.defineProperty(Object.prototype, "vectorAccount", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? account : undefined
+      },
+      set(value) {
+        Object.defineProperty(this, "vectorAccount", { configurable: true, enumerable: true, writable: true, value })
+      },
+    })
+    Object.assign(window, { signInEnds: change })
+  })
+  const ends = (status: object) =>
+    page.evaluate((next) => (window as unknown as { signInEnds: (status: object) => void }).signInEnds(next), status)
+  await open(page, { first: true })
+  await step(page, 1).getByRole("button", { name: "Sign in to Vector" }).click()
+  await expect(step(page, 1)).toContainText("Finish signing in in your browser")
+  await ends({ authenticated: false, pending: false, error: "The link may have expired; start sign-in again." })
+  await expect(step(page, 1)).toContainText("The link may have expired; start sign-in again.")
+  await expect(step(page, 1).getByRole("button").first()).toHaveText("Sign in to Vector")
+
+  await ends({ authenticated: true, pending: false, name: "You" })
+  await expect(step(page, 1)).toContainText("your account has no models to use here yet")
+  await expect(step(page, 1).getByRole("button")).toHaveText(["Use my own API key", "Models I host"])
 })
 
 test("with a model and a project the card offers the safe first task and puts it in the composer", async ({ page }) => {
@@ -362,6 +847,67 @@ test("the branch menu switches the branch or starts in a new worktree", async ({
   await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
   await expect.poll(() => switched).toEqual(["scope-evidence"])
   await expect(toast(page).filter({ hasText: "scope-evidence" })).toBeVisible()
+})
+
+test("a message waits for the branch that is being switched to, and stays when the switch fails", async ({ page }) => {
+  const sent = await open(page)
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const asked: string[] = []
+  await page.route(/\/vcs\/switch(?:\?|$)/, async (route) => {
+    const turn = asked.push(route.request().postDataJSON().branch) - 1
+    await gates[turn]!.promise
+    const headers = { "access-control-allow-origin": "*" }
+    if (turn === 0) return route.fulfill({ status: 409, json: { name: "Conflict", data: { message: "No" } }, headers })
+    return route.fulfill({ json: { branch: "scope-evidence" }, headers })
+  })
+  const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+  await page.keyboard.type("Rename the sync helpers")
+  const pick = async () => {
+    await chip(page, "branch").click()
+    await page.getByRole("menu").getByRole("menuitemradio", { name: "scope-evidence" }).click()
+    await editor(page).click()
+    await page.keyboard.press("Enter")
+    await expect(button).toHaveAttribute("aria-busy", "true")
+  }
+  await pick()
+  gates[0]!.resolve()
+  await expect(button).toBeEnabled()
+  await page.waitForTimeout(300)
+  expect(sent.created).toEqual([])
+  await expect(editor(page)).toHaveText("Rename the sync helpers")
+  await pick()
+  await page.waitForTimeout(300)
+  expect(sent.created).toEqual([])
+  gates[1]!.resolve()
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vector`])
+  expect(asked).toEqual(["scope-evidence", "scope-evidence"])
+})
+
+test("a message waits for the last of two branch switches, each in the folder it was picked for", async ({ page }) => {
+  const sent = await open(page)
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const asked: string[] = []
+  await page.route(/\/vcs\/switch(?:\?|$)/, async (route) => {
+    const branch = route.request().postDataJSON().branch
+    const turn = asked.push(branch) - 1
+    await gates[turn]!.promise
+    return route.fulfill({ json: { branch }, headers: { "access-control-allow-origin": "*" } })
+  })
+  const pick = async (name: string) => {
+    await chip(page, "branch").click()
+    await page.getByRole("menu").getByRole("menuitemradio", { name }).click()
+  }
+  await page.keyboard.type("Rename the sync helpers")
+  await pick("scope-evidence")
+  await editor(page).click()
+  await page.keyboard.press("Enter")
+  await pick("hands")
+  gates[0]!.resolve()
+  await expect.poll(() => asked).toEqual(["scope-evidence", "hands"])
+  await page.waitForTimeout(300)
+  expect(sent.created).toEqual([])
+  gates[1]!.resolve()
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vector`])
 })
 
 test("a draft that asks for a new worktree starts with it chosen", async ({ page }) => {
@@ -476,6 +1022,28 @@ test("a draft moved to another repository during a failed start does not take th
   await expect.poll(() => sent.created).toEqual([`${HOME}/vector-codium`])
 })
 
+test("a draft whose worktree is gone says which one, and Local checkout can be picked", async ({ page }) => {
+  const draft = { type: "draft", draftID: "left-behind", server: "http://127.0.0.1:4096", directory: `${HOME}/vector` }
+  const sent = await open(
+    page,
+    {},
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: {
+        "vector.window.browser.dat:tabs": JSON.stringify([{ ...draft, worktree: `${HOME}/vector-worktrees/gone` }]),
+      },
+    },
+  )
+  await chip(page, "branch").click()
+  const place = (name: string) => page.getByRole("menu").getByRole("menuitemradio", { name })
+  await expect(place("gone")).toHaveAttribute("aria-checked", "true")
+  await place("Local checkout").click()
+  await editor(page).click()
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vector`])
+})
+
 test("the choice of a new worktree is still there after another page", async ({ page }) => {
   await open(page, {}, { path: "/" })
   await chip(page, "branch").click()
@@ -542,4 +1110,249 @@ test("flag off: Home and the old new session view are unchanged", async ({ page 
   await page.goto(setup.paths["new-session"])
   await expect(page.locator('[data-component="session-new-composer"]')).toBeVisible()
   await expect(page.locator("[data-vxs-new-session]")).toHaveCount(0)
+})
+
+// A project's own settings can close a provider, so the app's list never stands in for the project's while it loads.
+test("a project that closes a provider never offers it, not for one frame, and a message waits for its models", async ({
+  page,
+}) => {
+  const asked: string[] = []
+  const held = Promise.withResolvers<void>()
+  const sent = await open(
+    page,
+    {},
+    {
+      before: () =>
+        page.route(/\/provider(?:\?|$)/, async (route) => {
+          const directory = new URL(route.request().url()).searchParams.get("directory") ?? ""
+          asked.push(directory)
+          if (!directory.endsWith("vector-codium")) return route.fallback()
+          await held.promise
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: { "access-control-allow-origin": "*" },
+            body: JSON.stringify({
+              all: [
+                {
+                  id: "anthropic",
+                  name: "Anthropic",
+                  source: "api",
+                  env: [],
+                  options: {},
+                  models: {
+                    own: {
+                      id: "own",
+                      providerID: "anthropic",
+                      name: "Own Model",
+                      limit: { context: 200_000, output: 32_000 },
+                      cost: { input: 1, output: 2 },
+                      capabilities: { reasoning: false, toolcall: true },
+                      variants: {},
+                    },
+                  },
+                },
+              ],
+              connected: ["anthropic"],
+              default: { anthropic: "own" },
+            }),
+          })
+        }),
+    },
+  )
+  await expect(chip(page, "model")).toContainText("Codium Auto")
+  const own = () => asked.filter((directory) => directory.endsWith("vector-codium")).length
+  // A project that is only a row in the sidebar is not asked for its models.
+  expect(own()).toBe(0)
+
+  // From the moment the project is chosen, every frame is read for the provider it closes.
+  await page.evaluate(() => {
+    const seen: string[] = []
+    Object.assign(window, { closedSeen: seen })
+    const read = () => {
+      const dock = document.querySelector<HTMLElement>('[data-vxs-part="new-dock"]')
+      const chosen = dock?.querySelector<HTMLElement>('[data-chip="project"]')?.innerText.trim()
+      const text = [...document.querySelectorAll<HTMLElement>('[data-chip="model"], [data-slot="picker"]')]
+        .map((item) => item.innerText)
+        .join(" ")
+      if (chosen === "vector-codium" && /Codium Auto/.test(text)) seen.push(text)
+      requestAnimationFrame(read)
+    }
+    read()
+  })
+  await pills(page).filter({ hasText: "vector-codium" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-codium")
+  await expect.poll(own).toBe(1)
+  await expect(chip(page, "model")).toHaveCount(0)
+
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(500)
+  expect(sent.created).toEqual([])
+  await expect(editor(page)).toHaveText("Rename the sync helpers")
+  await expect(page.locator('[data-vxs-part="new-dock"] [aria-busy="true"]')).toBeVisible()
+  // Corrected while it waits: Send is free again, and only the corrected words go out.
+  await page.keyboard.type(" today")
+  await expect(page.locator('[data-vxs-part="new-dock"] [aria-busy="true"]')).toHaveCount(0)
+  await page.keyboard.press("Enter")
+
+  held.resolve()
+  await expect.poll(() => sent.prompts.length).toBe(1)
+  expect(JSON.parse(sent.prompts[0]!.body)).toMatchObject({ model: { providerID: "anthropic", modelID: "own" } })
+  expect(sent.prompts[0]!.body).toContain("Rename the sync helpers today")
+  expect(sent.created).toHaveLength(1)
+  expect(await page.evaluate(() => (window as unknown as { closedSeen: string[] }).closedSeen)).toEqual([])
+})
+
+test("switching the agent while the models load keeps the session's saved model", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  await page.setViewportSize({ width: 1360, height: 860 })
+  const setup = base()
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(/\/provider(?:\?|$)/, async (route) => {
+    if (new URL(route.request().url()).searchParams.get("directory") === setup.directory) await held.promise
+    return route.fallback()
+  })
+  await page.route(/\/agent(?:\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "access-control-allow-origin": "*" },
+      body: JSON.stringify([
+        { name: "build", mode: "primary" },
+        { name: "review", mode: "primary" },
+      ]),
+    }),
+  )
+  // The model used last is a free one, which is kept as a choice even when no list names it.
+  const model = JSON.stringify({
+    user: [],
+    recent: [{ providerID: "vector", modelID: "maker/coder:free" }],
+    variant: {},
+  })
+  await seedSignature(page, {
+    settings: { general: { showCustomAgents: true } },
+    storage: { ...setup.storage, "vector.global.dat:model": model },
+  })
+  await page.goto(setup.paths.session!)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+  await box.click()
+  await page.waitForTimeout(500)
+  await page.keyboard.press("ControlOrMeta+.")
+  await expect
+    .poll(() => page.evaluate(() => Object.values(localStorage).some((value) => value.includes('"agent":"review"'))))
+    .toBe(true)
+  held.resolve()
+  await expect(page.locator('[data-chip="model"]').filter({ visible: true }).first()).toContainText("Codium Auto")
+})
+
+for (const on of [true, false]) {
+  test(`${on ? "flag on" : "flag off"}: a project whose models could not be read says so, and keeps the saved model`, async ({
+    page,
+  }) => {
+    const state = { broken: true }
+    await page.setViewportSize({ width: 1360, height: 860 })
+    const setup = base()
+    await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+    await page.route(/\/provider(?:\?|$)/, async (route) => {
+      const own = new URL(route.request().url()).searchParams.get("directory") === setup.directory
+      if (!own || !state.broken) return route.fallback()
+      return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, body: "{}" })
+    })
+    await page.route(/\/agent(?:\?|$)/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify([
+          { name: "build", mode: "primary" },
+          { name: "review", mode: "primary" },
+        ]),
+      }),
+    )
+    const recent = [{ providerID: "vector", modelID: "maker/coder:free" }]
+    await seedSignature(page, {
+      on,
+      settings: { general: { showCustomAgents: true } },
+      storage: { ...setup.storage, "vector.global.dat:model": JSON.stringify({ user: [], recent, variant: {} }) },
+    })
+    await page.goto(setup.paths.session!)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    const model = page
+      .locator(on ? '[data-chip="model"]' : '[data-action="prompt-model"]')
+      .filter({ visible: true })
+      .first()
+    await expect(model).toBeVisible({ timeout: 20_000 })
+    await page.locator('[data-component="prompt-input"]').filter({ visible: true }).first().click()
+    await page.keyboard.press("ControlOrMeta+.")
+    await expect
+      .poll(() => page.evaluate(() => Object.values(localStorage).some((value) => value.includes('"agent":"review"'))))
+      .toBe(true)
+    // Opening the list reads it again. That must not take the list, and what it says, away.
+    await model.click()
+    const said = page.getByText("Vector could not read this repository’s models.")
+    await expect(said).toBeVisible({ timeout: 20_000 })
+    await page.waitForTimeout(1000)
+    await expect(said).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(said).toHaveCount(0)
+    state.broken = false
+    await model.click()
+    await expect(model).toContainText("Codium Auto")
+  })
+}
+
+test("a message waiting for its models is sent once after switching session and back", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  const prompts: string[] = []
+  await page.setViewportSize({ width: 1360, height: 860 })
+  const setup = base()
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await page.route(/\/provider(?:\?|$)/, async (route) => {
+    if (new URL(route.request().url()).searchParams.get("directory") === setup.directory) await held.promise
+    return route.fallback()
+  })
+  await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) => {
+    prompts.push(`${new URL(route.request().url()).pathname} ${route.request().postData()}`)
+    return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } })
+  })
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const box = page.locator('[data-component="prompt-input"]').filter({ visible: true }).first()
+  const row = (title: string) => page.locator("[data-vxs-sidebar]").getByText(title, { exact: true }).first()
+  await box.click()
+  await page.keyboard.type("Say it once")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await page
+    .locator("[data-vxs-sidebar]")
+    .getByText(/^Show \d+ more$/)
+    .first()
+    .click()
+  await row("Shorten Windows installer progress copy").click()
+  await expect(page).toHaveURL(/ses_installer/)
+  await expect(box).toHaveText("")
+  await box.click()
+  await page.keyboard.type("And this once")
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await row("Warn on review model evidence").click()
+  await expect(page).toHaveURL(/ses_warn/)
+  await expect(box).toHaveText("Say it once")
+  await box.click()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  expect(prompts).toEqual([])
+  held.resolve()
+  await expect.poll(() => prompts.length).toBeGreaterThan(0)
+  await page.waitForTimeout(1500)
+  // The message of the session that was left stays in its box.
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain("/session/ses_warn/")
+  expect(prompts[0]).toContain("Say it once")
+  await row("Shorten Windows installer progress copy").click()
+  await expect(box).toHaveText("And this once")
 })

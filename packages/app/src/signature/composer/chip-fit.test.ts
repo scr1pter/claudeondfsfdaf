@@ -51,6 +51,16 @@ describe("chip widths", () => {
     expect(chipWidths(5, text(), 72).model).toBe(26)
   })
 
+  test("a model name shorter than 72 px still takes 72, until only the glyph shows", () => {
+    expect(chipWidths(0, text(), 40).model).toBe(47 + 72)
+    expect(chipWidths(4, text(), 40).model).toBe(47 + 72)
+    expect(chipWidths(5, text(), 40).model).toBe(26)
+    const short = { text: { ...text(), model: 40 }, project: TW.vector }
+    // It is never cut, and the row steps as it does for a name of 72.
+    expect(chipFit({ ...short, composer: 465 }).model).toBeUndefined()
+    expect(steps(short)).toEqual(steps({ ...short, text: { ...text(), model: 72 } }))
+  })
+
   test("speed keeps its label while it is not Normal, and Deep research is capped at 184", () => {
     const fast = { ...text(), speed: { width: TW.Fast, normal: false, research: false } }
     expect(chipWidths(4, fast, 72).speed).toBeCloseTo(23 + TW.Fast, 5)
