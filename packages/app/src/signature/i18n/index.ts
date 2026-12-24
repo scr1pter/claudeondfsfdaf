@@ -12,6 +12,7 @@ import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { agents } from "./agents"
+import { plan } from "./plan"
 import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
 import { models } from "./models"
@@ -22,6 +23,8 @@ import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
+import { settingsHands } from "./settings-hands"
+import { settingsLocal } from "./settings-local"
 import { settingsPlaybooks } from "./settings-playbooks"
 import { settingsUsage } from "./settings-usage"
 import { settingsSubagents } from "./settings-subagents"
@@ -52,6 +55,7 @@ export const signature = {
   ...research,
   ...agentSession,
   ...agents,
+  ...plan,
   ...commands,
   ...cloud,
   ...automations,
@@ -80,6 +84,8 @@ export const signature = {
   ...research,
   ...newSession,
   ...artifacts,
+  ...settingsHands,
+  ...settingsLocal,
   ...settingsAbout,
   ...settingsAccessibility,
   ...settingsNotifications,

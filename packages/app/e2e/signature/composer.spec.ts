@@ -434,6 +434,42 @@ test("flag on: the @ list tells a screen reader which row is active, and that no
   expect(await editor.getAttribute("aria-activedescendant")).toBeNull()
 })
 
+test("turning the new design off and on keeps the unsent words and their file", async ({ page }) => {
+  await open(page, {}, searchScenario())
+  const editor = page.locator('[data-component="prompt-input"]')
+  const chip = editor.locator('[data-type="file"]')
+  await editor.click()
+  await page.keyboard.type("first line")
+  await page.keyboard.press("Shift+Enter")
+  await page.keyboard.type("see @model")
+  await expect(page.getByRole("listbox", { name: "Agents and files" }).getByRole("option")).toHaveCount(3)
+  await page.keyboard.press("Enter")
+  await expect(chip).toHaveCount(1)
+  const file = await chip.innerText()
+  const toggle = async (on: boolean) => {
+    await page.keyboard.press("Meta+Shift+p")
+    await page.getByRole("dialog").locator("input").first().fill("Signature")
+    await page.getByRole("dialog").getByText(/Signature/).first().click()
+    await expect(page.locator('html[data-shell="signature"]')).toHaveCount(on ? 1 : 0)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+  }
+  const kept = async (more: string) => {
+    await expect(chip).toHaveText(file)
+    await expect(editor).toContainText("first line")
+    await editor.click()
+    await page.keyboard.press("ControlOrMeta+End")
+    await page.keyboard.type(more)
+    await expect(editor).toContainText(more)
+    await expect(editor).toContainText("first line")
+    await expect(chip).toHaveText(file)
+  }
+  await toggle(false)
+  await kept("x1")
+  await toggle(true)
+  await kept("x2")
+  await expect(editor).toContainText("x1")
+})
+
 test("flag on: a comment's chip opens its file by keyboard, and Remove stays beside it", async ({ page }) => {
   const setup = searchScenario()
   const path = "packages/core/src/review/model-evidence.ts"

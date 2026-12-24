@@ -23,6 +23,8 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { Hands } from "@vectordevai/schema/hands"
 import { useLanguage } from "@/context/language"
+import { useServer } from "@/context/server"
+import { useTabs } from "@/context/tabs"
 import { ComputerInputSetup } from "@/features/computer/input-setup"
 import type { ComputerOnboardingOptions } from "@/features/computer/onboarding"
 import { createComputerOnboarding } from "@/features/computer/onboarding-controller"
@@ -65,12 +67,13 @@ const STATUS = {
 function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller }) {
   const language = useLanguage()
   const dialog = useDialog()
+  const server = useServer()
+  const tabs = useTabs()
   let content: HTMLElement | undefined
   const [store, setStore] = createStore({
     state: props.controller.state,
     // The first example is picked, as drawn. Without a handler there is nothing to insert, so none is.
     example: props.onTry ? 0 : -1,
-    insertionFailed: false,
     finishing: false,
   })
   const t = (key: Key, params?: Record<string, string>) =>
@@ -131,7 +134,7 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
   }
   const finish = async () => {
     if (store.finishing) return
-    setStore({ finishing: true, insertionFailed: false })
+    setStore("finishing", true)
     const saved = await props.controller.finish()
     if (!props.controller.active()) return
     if (!saved) return setStore("finishing", false)
@@ -142,10 +145,15 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
         .then(() => props.onTry!(example))
         .catch(() => false)
       if (!props.controller.active()) return
-      // The feature is on by now; with no example picked, a second Finish closes the dialog.
-      if (!inserted) return setStore({ finishing: false, insertionFailed: true, example: -1 })
+      if (!inserted) draftExample(example)
     }
     close()
+  }
+  // No message box took the example (Settings has none, and one with unsent words declines): a new session's draft
+  // holds it, to be read and sent. With no repository there is nowhere to put it, and Finish still closes.
+  const draftExample = (example: string) => {
+    const directory = server.projects.last() ?? server.projects.list()[0]?.worktree
+    if (directory) tabs.newDraft({ server: server.key, directory }, example, { mention: "computer" })
   }
 
   return (
@@ -240,18 +248,13 @@ function HandsSetup(props: ComputerOnboardingOptions & { controller: Controller 
                     type="button"
                     aria-pressed={store.example === index()}
                     disabled={busy() || !props.onTry}
-                    onClick={() =>
-                      setStore({ example: store.example === index() ? -1 : index(), insertionFailed: false })
-                    }
+                    onClick={() => setStore("example", store.example === index() ? -1 : index())}
                   >
                     {example}
                   </button>
                 )}
               </For>
             </div>
-            <Show when={store.insertionFailed}>
-              <Alert>{t("computer.onboarding.exampleNeedsComposer")}</Alert>
-            </Show>
           </Show>
         </VxsDialogBody>
         <VxsDialogFooter>
