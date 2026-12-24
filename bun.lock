@@ -727,6 +727,7 @@
         "@solidjs/meta": "catalog:",
         "@solidjs/router": "catalog:",
         "@vectordevai/core": "workspace:*",
+        "@vectordevai/schema": "workspace:*",
         "@vectordevai/sdk": "workspace:*",
         "@vectordevai/ui": "workspace:*",
         "diff": "catalog:",

@@ -1,5 +1,6 @@
 import { For, Show, createMemo } from "solid-js"
 import { useLocation } from "@solidjs/router"
+import { Billing } from "@vectordevai/schema/billing"
 import { useData } from "../context"
 import { BasicTool } from "./basic-tool"
 import type { ToolProps } from "./message-part"
@@ -61,7 +62,15 @@ export function workflowPartPlan(value: unknown): WorkflowPartPlan | undefined {
   const agents = count(plan.maxAgents)
   const concurrency = count(plan.concurrency)
   const minutes = count(plan.minutes)
-  const usd = count(plan.usd)
+  // Codium's usage is a share of the month: a plan that runs on it alone names no dollars.
+  const codium = Billing.onlyCodium(
+    plan.stages.map((item) => ({
+      kind: text(record(item)?.kind),
+      model: text(record(item)?.model),
+      verify: { model: text(record(record(item)?.verify)?.model) },
+    })),
+  )
+  const usd = codium ? undefined : count(plan.usd)
   return {
     title,
     stages,
