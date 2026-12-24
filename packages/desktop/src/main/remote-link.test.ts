@@ -1490,6 +1490,11 @@ describe("paired phones", () => {
     // Events of other folders and of other kinds stay on this computer.
     env.fake.push({ directory: "/elsewhere", payload: { type: "session.status", properties: { sessionID: "x" } } })
     env.fake.push({ directory: "/repo", payload: { type: "pty.created", properties: {} } })
+    // So does a plan while it is written: the phone has nothing to draw it with.
+    env.fake.push({
+      directory: "/repo",
+      payload: { type: "message.part.delta", properties: { sessionID: "ses_1", field: "draft", delta: "{}" } },
+    })
     // A Connect run's updates reach the phone too, so a review started there refreshes without its own part.
     env.fake.push({ directory: "/repo", payload: { type: "connect.run.updated", properties: { sessionID: "ses_1" } } })
     await until(

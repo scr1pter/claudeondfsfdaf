@@ -620,6 +620,9 @@ html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] :is([
 html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"] {
   flex: 1;
   min-width: 0;
+}
+/* Only where the words count: the tabular figures also space a full stop differently. */
+html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"]:not([data-tone="quiet"]) {
   font-variant-numeric: tabular-nums;
 }
 html[data-shell="signature"] [data-vxs-screen="plan"] [data-part="footer"] [data-slot="say"][data-tone="plain"] {
@@ -637,7 +640,9 @@ html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="run-in"] {
 html[data-shell="signature"] [data-vxs-screen="plan"] [data-slot="space"] {
   flex: 1;
 }
-html[data-shell="signature"] [data-vxs-screen="plan"] [data-component="vxs-button"][aria-disabled="true"] {
+html[data-shell="signature"]
+  [data-vxs-screen="plan"]
+  :is([data-component="vxs-button"], [data-component="vxs-icon-button"])[aria-disabled="true"] {
   opacity: 0.4;
 }
 html[data-shell="signature"] [data-component="vxs-plan-mode"] {

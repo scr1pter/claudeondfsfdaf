@@ -363,11 +363,11 @@ function PickerEmpty(props: { term: string; loading?: boolean; failed?: boolean 
       when={props.term.trim()}
       fallback={
         <div data-slot="model-picker-empty">
-          <Show when={!props.loading} fallback={<span>Loading this project’s models…</span>}>
+          <Show when={!props.loading} fallback={<span>Loading this repository’s models…</span>}>
             <Show
               when={!props.failed}
               fallback={
-                <span>Vector could not read this project’s models. Close this list and open it to try again.</span>
+                <span>Vector could not read this repository’s models. Close this list and open it to try again.</span>
               }
             >
               <span>No models to show</span>

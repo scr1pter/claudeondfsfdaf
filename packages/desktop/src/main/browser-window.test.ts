@@ -42,12 +42,14 @@ class FakeWindow {
   }
   isDestroyed = () => this.destroyed
   isMinimized = () => false
+  isFocused = () => true
   focus = () => void this.focused++
 }
 class FakeView {
   constructor(readonly options: { webPreferences: Record<string, unknown> }) {}
   bounds?: unknown
   visible = true
+  keyboard = false
   readonly listeners = new Map<string, Listener[]>()
   readonly webContents = {
     reloads: 0,
@@ -56,6 +58,7 @@ class FakeView {
     emit: (event: string, ...input: unknown[]) => (this.listeners.get(event) ?? []).forEach((fn) => fn(...input)),
     closed: false,
     focused: 0,
+    isFocused: () => this.keyboard,
     scripts: [] as string[],
     isDestroyed: () => false,
     close: () => void (this.webContents.closed = true),
@@ -287,4 +290,18 @@ test("neither the chat card nor the step over the page takes the keyboard when i
   browser.placeChatCard(from.event, { route: ROUTE, bounds })
   await browser.placeStepPill(from.event, { tone: "driving", step: "", text: "Clicking", bounds })
   expect(from.window.children.map((view) => view.options.webPreferences.focusOnNavigation)).toEqual([false, false])
+})
+
+test("the keyboard goes back to the chat card that had it when it shows again", () => {
+  const from = opener()
+  browser.placeChatCard(from.event, { route: ROUTE, bounds: { x: 0, y: 0, width: 380, height: 540 } })
+  const card = from.window.children[0]!
+  browser.coverViews(from.event, false)
+  browser.coverViews(from.event, true)
+  expect(card.webContents.focused).toBe(0)
+  card.keyboard = true
+  browser.coverViews(from.event, false)
+  card.keyboard = false
+  browser.coverViews(from.event, true)
+  expect(card.webContents.focused).toBe(1)
 })

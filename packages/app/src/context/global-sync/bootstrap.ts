@@ -304,7 +304,9 @@ export async function bootstrapDirectory(input: {
           input.setStore("agent", data),
         ),
       () =>
-        retry(() => input.sdk.config.get().then((x) => input.setStore("config", reconcile(x.data!, { merge: false })))),
+        retry(() =>
+          input.sdk.config.get().then((x) => input.setStore("config", reconcile(x.data!, { merge: false }))),
+        ).finally(() => input.setStore("config_read", true)),
       () =>
         retry(() =>
           input.sdk.session.status().then(async (x) => {

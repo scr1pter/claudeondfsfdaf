@@ -62,7 +62,7 @@ function BrowserPage() {
 /** Saving reloads the engine, which stops what is running, so ask first as the Agents and Playbooks pages do. */
 function useAskedSave() {
   const language = useLanguage()
-  const work = useRunningWork()
+  const work = useRunningWork({ settled: true })
   const question = useStopWorkQuestion()
   return {
     confirm: (title: string, apply: () => void) => {

@@ -1024,15 +1024,28 @@ jobs:
   e2e:
     needs: validate-dispatch
     if: github.event_name != 'workflow_dispatch' || (!inputs.desktop_engine_node && !inputs.computer_helper && !inputs.hands_ui && !inputs.hands_benchmark && !inputs.release_evidence && !inputs.production_benchmark && !inputs.offline_footprint)
-    name: e2e (${{ matrix.settings.name }})
+    name: e2e (${{ matrix.settings.name }}, shard ${{ matrix.settings.shard }}/${{ matrix.settings.of }})
     strategy:
       fail-fast: false
       matrix:
+        # 2,255 tests on one worker. In run 51471792342 whole jobs reached test 613 (Linux) and 442 (Windows) in their 45
+        # minutes, so all of them take about 165 and 230 minutes: 25 to 28 minutes a shard, with room for a slow runner.
         settings:
-          - name: linux
-            host: ubuntu-24.04
-          - name: windows
-            host: windows-latest
+          - { name: linux, host: ubuntu-24.04, shard: 1, of: 6 }
+          - { name: linux, host: ubuntu-24.04, shard: 2, of: 6 }
+          - { name: linux, host: ubuntu-24.04, shard: 3, of: 6 }
+          - { name: linux, host: ubuntu-24.04, shard: 4, of: 6 }
+          - { name: linux, host: ubuntu-24.04, shard: 5, of: 6 }
+          - { name: linux, host: ubuntu-24.04, shard: 6, of: 6 }
+          - { name: windows, host: windows-latest, shard: 1, of: 9 }
+          - { name: windows, host: windows-latest, shard: 2, of: 9 }
+          - { name: windows, host: windows-latest, shard: 3, of: 9 }
+          - { name: windows, host: windows-latest, shard: 4, of: 9 }
+          - { name: windows, host: windows-latest, shard: 5, of: 9 }
+          - { name: windows, host: windows-latest, shard: 6, of: 9 }
+          - { name: windows, host: windows-latest, shard: 7, of: 9 }
+          - { name: windows, host: windows-latest, shard: 8, of: 9 }
+          - { name: windows, host: windows-latest, shard: 9, of: 9 }
     runs-on: ${{ matrix.settings.host }}
     env:
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
@@ -1078,17 +1091,16 @@ jobs:
         run: bunx playwright install chromium
 
       - name: Run app e2e tests
-        run: bun --cwd packages/app test:e2e
+        run: bun --cwd packages/app test:e2e --shard=${{ matrix.settings.shard }}/${{ matrix.settings.of }}
         env:
           CI: true
           # Five browser workers stalled asset loading on both hosted platforms; keep test deadlines intact.
           PLAYWRIGHT_WORKERS: "1"
-        # 474 tests on one worker: Linux 22-27 min; a slow runner projected 33.5 min (4.19 s x 474; job 133204672092 hit 30 at test 431).
-        # Windows 28-40 min; it got 45 after its 304-test suite reached test 303 at the 30-minute cap (run 41263948181).
-        # 45 leaves about 35% over the slowest Linux projection. Individual test deadlines stay intact.
+        # The limit stays as it was for the whole suite: a shard that grows past it needs another shard, not more time.
         timeout-minutes: 45
 
       - name: Build and test the public share viewer
+        if: matrix.settings.shard == 1
         run: bun --cwd packages/app test:e2e:viewer
         env:
           CI: true
@@ -1099,7 +1111,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-${{ matrix.settings.name }}-${{ github.run_attempt }}
+          name: playwright-${{ matrix.settings.name }}-${{ matrix.settings.shard }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           retention-days: 7
           path: |

@@ -135,6 +135,7 @@ export async function fakeScheduler(page: Page, records: AutomationRecord[]) {
             const record = store.records.find((item) => item.id === id)!
             const again = record.recurrence && record.recurrence.kind !== "once"
             if (paused) return edit(id, { paused, status: record.status === "scheduled" ? "canceled" : record.status })
+            if (record.status === "running") return edit(id, { paused })
             return edit(id, { paused, status: again || record.status === "canceled" ? "scheduled" : record.status })
           }),
         cancel: (id: string) => answer("cancel", [id], () => edit(id, { paused: true, status: "canceled" })),

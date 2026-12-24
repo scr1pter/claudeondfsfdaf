@@ -68,8 +68,8 @@ export function useAutomations(input: {
     if (!project.provider_loaded) {
       showToast({
         variant: "error",
-        title: "Vector could not read this project’s models",
-        description: "Nothing was scheduled. Check that the project’s folder is still there, then try again.",
+        title: "Vector could not read this repository’s models",
+        description: "Nothing was scheduled. Check that the repository’s folder is still there, then try again.",
       })
       return false
     }
