@@ -293,3 +293,26 @@ test("an import in another encoding is refused with the reason, and one the engi
   expect(sent).toEqual(["- café"])
   expect(await pick(new Uint8Array())).toBe("Vector could not read that file, or it is empty.")
 })
+
+test("a save refused because the file changed shows what the file says now, and Save again replaces it", async () => {
+  const file = disk("- Use Bun")
+  open(loaded.tools!.MemoryFile)
+  await settle()
+  button("Edit local memory").click()
+  type("- Use pnpm")
+  file.content = "- Written by another window"
+  button("Save").click()
+  await settle()
+  expect(alert()).toContain("What it says now is shown below.")
+  const shown = document.querySelector("pre")
+  expect(shown?.textContent).toBe("- Written by another window")
+  // Below is where it says it is.
+  expect(
+    document.querySelector('[role="alert"]')!.compareDocumentPosition(shown!) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy()
+  button("Save").click()
+  await settle()
+  expect(file.content).toBe("- Use pnpm")
+  expect(alert()).toBe("")
+  expect(document.querySelector("pre")).toBeNull()
+})
