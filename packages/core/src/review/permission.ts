@@ -1,8 +1,10 @@
 // Session permission rules for review sessions (section 3.6). Session rules come after the agent's own and the last
 // matching rule wins, so the leading "*" deny removes every tool and every question, and the rules after it allow
-// back only what a reviewer needs. Browser-safe: the imports are type-only.
+// back only what a reviewer needs. Browser-safe: the imports are type-only but for Wildcard, which holdback.ts loads in
+// the renderer too.
 
 import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { Wildcard } from "../util/wildcard"
 import type { ReviewConfig } from "./types"
 
 const READ_ONLY_TOOLS = ["read", "grep", "glob", "list"]
@@ -164,6 +166,18 @@ export function reviewPermissionRules(input: {
     rule("StructuredOutput", "*", "allow"),
     ...(input.readDenies ?? []).map((pattern) => rule("read", pattern, "deny")),
   ]
+}
+
+const EVERY_REVIEW = reviewPermissionRules({})
+
+// Whether every review's rules deny the reviewer the file, whatever the settings. What Vector itself quotes from the
+// checkout for the reviewer, such as a call site, is held to it: a line of a `.env` must not come in unasked where the
+// read tool would refuse the file.
+export function reviewUnreadable(file: string) {
+  return (
+    EVERY_REVIEW.findLast((rule) => Wildcard.match("read", rule.permission) && Wildcard.match(file, rule.pattern))
+      ?.action === "deny"
+  )
 }
 
 // How holdback's rules and the read and grep tools' second check spell a path: forward slashes, NFC, lowercased. The
