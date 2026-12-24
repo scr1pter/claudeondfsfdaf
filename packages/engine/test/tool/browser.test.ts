@@ -740,8 +740,14 @@ describe("browser tool", () => {
         expect(driven.sent.at(-1)).not.toHaveProperty("expectNames")
         expect(driven.sent.at(-1)).not.toHaveProperty("expectCookieBanner")
       }
-      // A target the page no longer has gives no name to hold the click to; reading the page holds nothing.
-      expect((yield* run({ action: "click", selector: "#gone" })).sent.at(-1)).not.toHaveProperty("expectLabel")
+      // A target the page did not have is held to being absent, so a button that comes meanwhile is not pressed unasked.
+      expect((yield* run({ action: "click", selector: "#gone" })).sent.at(-1)).toMatchObject({
+        expectOrigin: "https://shop.example.com",
+        expectLabel: "",
+        expectNames: [],
+        expectCookieBanner: false,
+      })
+      // Reading the page holds nothing.
       for (const action of ["read_console", "current_url"] as const)
         expect((yield* run({ action })).sent.at(-1)).not.toHaveProperty("expectOrigin")
       // This computer's pages are held to their origin too.

@@ -761,8 +761,9 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
                 expectForgotten: current?.forgotten,
                 // The sensitive check read the element's names apart and the page's cookie banner mark too, and
                 // another element with the same name can take a selector's first match in between.
-                ...(params.action === "click" && current?.target?.found
+                ...(params.action === "click" && current?.target
                   ? {
+                      // One that was not there has no name (""), so what comes in its place meanwhile is refused.
                       expectLabel: current.target.label,
                       expectNames: current.target.names ?? [],
                       expectCookieBanner: current.target.cookieBanner === true,
