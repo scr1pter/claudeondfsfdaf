@@ -1033,9 +1033,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       const keep = local.session.keep()
       const client = sdk().client
       return (session: Made) => {
-        if (accept) void permission.enableAutoAccept(session.id, session.directory)
+        if (accept) permission.startWith(session.id, session.directory, true)
         // Manual chosen since then wins, as in a send.
-        if (ask || input.askInSession?.()) void permission.disableAutoAccept(session.id, session.directory)
+        if (ask || input.askInSession?.()) permission.startWith(session.id, session.directory, false)
         if (cloud)
           showToast({
             title: language.t("vxs.composer.host.cloud.left"),
@@ -1256,10 +1256,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     model?: { providerID: string; modelID: string },
   ) => {
     seed(directory, session)
-    if (autoAccept) void permission.enableAutoAccept(session.id, directory)
+    if (autoAccept) permission.startWith(session.id, directory, true)
     // The folder it starts in may be another one than the box spoke for, with Full access of its own.
     if (input.askInSession?.() || (!input.autoAccept() && permission.wantsAutoAccept(session.id, directory)))
-      void permission.disableAutoAccept(session.id, directory)
+      permission.startWith(session.id, directory, false)
     local.session.promote(directory, session.id, model)
     input.onBegin?.(session.id)
     layout.handoff.setTabs(base64Encode(directory), session.id)

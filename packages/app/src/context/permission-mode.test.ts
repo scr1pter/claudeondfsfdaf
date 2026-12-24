@@ -3,18 +3,24 @@ import type { PermissionConfig } from "@vectordevai/sdk/v2/client"
 import { ServerScope } from "@/utils/server-scope"
 import { modeKey, ownSettingsAllow } from "./permission-mode"
 
-describe("whether the person's own settings leave Manual nothing to ask", () => {
-  test.each<[string, PermissionConfig | undefined, boolean]>([
-    ["no rules", undefined, false],
-    ["allow, for everything", "allow", true],
-    ["the same as the engine sends it back", { "*": "allow" }, true],
-    ["ask, for everything", "ask", false],
-    ["edits and commands", { edit: "allow", bash: "allow" }, true],
-    ["edits alone", { edit: "allow" }, false],
-    ["one command", { bash: { "git status*": "allow" }, edit: "allow" }, false],
-    ["everything but one command", { "*": "allow", bash: { "*": "allow", "rm *": "ask" } }, false],
-    ["a deny that a later allow lifts", { bash: { "rm *": "deny", "*": "allow" }, edit: "allow" }, true],
-    ["everything, with an ask for other tools", { "*": "allow", webfetch: "ask" }, true],
+describe("what the person's own settings let run without a question", () => {
+  test.each<[string, PermissionConfig | undefined, ReturnType<typeof ownSettingsAllow>]>([
+    ["no rules", undefined, "nothing"],
+    ["allow, for everything", "allow", "everything"],
+    ["the same as the engine sends it back", { "*": "allow" }, "everything"],
+    ["ask, for everything", "ask", "nothing"],
+    ["edits and commands", { edit: "allow", bash: "allow" }, "everything"],
+    ["edits alone", { edit: "allow" }, "some"],
+    ["commands alone", { bash: "allow" }, "some"],
+    ["one command", { bash: { "git status*": "allow" } }, "some"],
+    ["one command and every edit", { bash: { "git status*": "allow" }, edit: "allow" }, "some"],
+    ["a deny", { bash: { "rm *": "deny" }, edit: "deny" }, "nothing"],
+    ["one command, which a later ask takes back", { bash: { "git status*": "allow", "*": "ask" } }, "nothing"],
+    ["everything but edits and commands", { "*": "allow", edit: "ask", bash: "ask" }, "nothing"],
+    ["everything but one command", { "*": "allow", bash: { "*": "allow", "rm *": "ask" } }, "some"],
+    ["a deny that a later allow lifts", { bash: { "rm *": "deny", "*": "allow" }, edit: "allow" }, "everything"],
+    ["everything, with an ask for other tools", { "*": "allow", webfetch: "ask" }, "everything"],
+    ["another tool alone", { webfetch: "allow" }, "nothing"],
   ])("%s", (_name, permission, expected) => {
     expect(ownSettingsAllow(permission)).toBe(expected)
   })

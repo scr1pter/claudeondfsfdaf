@@ -400,6 +400,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "تم إيقاف قبول الأذونات تلقائيًا",
   "toast.permissions.autoaccept.off.description": "ستتطلب طلبات الأذونات موافقة",
   "toast.permissions.mode.failed.title": "تعذر على Vector تغيير الوضع",
+  "toast.permissions.mode.unknown.description":
+    "تعذّر على Vector التحقق مما إذا كان يُسأل هنا قبل التعديلات والأوامر. لم يُرسل أو يتغيّر أي شيء. حاول مرة أخرى.",
   "toast.permissions.mode.refused.description":
     "ضُبطت هذه المحادثة على Manual في نافذة أخرى أو على كمبيوتر آخر. غيّر الوضع هناك، أو ابدأ محادثة جديدة.",
   "toast.model.none.title": "لم يتم تحديد نموذج",

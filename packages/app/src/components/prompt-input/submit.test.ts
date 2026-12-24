@@ -262,12 +262,8 @@ beforeAll(async () => {
   mock.module("@/context/permission", () => ({
     usePermission: () => ({
       wantsAutoAccept: (_sessionID: string, directory: string) => fullAccess.has(directory),
-      disableAutoAccept(sessionID: string, directory: string) {
-        disabledAutoAccept.push({ sessionID, directory })
-      },
-      enableAutoAccept(sessionID: string, directory: string) {
-        enabledAutoAccept.push({ sessionID, directory })
-        return Promise.resolve(true)
+      startWith(sessionID: string, directory: string, accept: boolean) {
+        ;(accept ? enabledAutoAccept : disabledAutoAccept).push({ sessionID, directory })
       },
       settle(sessionID: string, directory: string) {
         settled.push({ sessionID, directory, sent: sentPrompts.length + sentShell.length + sentCommands.length })

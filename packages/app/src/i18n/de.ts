@@ -417,6 +417,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Automatische Akzeptanz von Berechtigungen gestoppt",
   "toast.permissions.autoaccept.off.description": "Berechtigungsanfragen erfordern eine Genehmigung",
   "toast.permissions.mode.failed.title": "Vector konnte den Modus nicht ändern",
+  "toast.permissions.mode.unknown.description":
+    "Vector konnte nicht prüfen, ob hier vor Änderungen und Befehlen gefragt wird. Es wurde nichts gesendet oder geändert. Versuche es erneut.",
   "toast.permissions.mode.refused.description":
     "Diese Unterhaltung wurde in einem anderen Fenster oder auf einem anderen Computer auf Manual gestellt. Ändere den Modus dort oder beginne eine neue Unterhaltung.",
   "toast.model.none.title": "Kein Modell ausgewählt",

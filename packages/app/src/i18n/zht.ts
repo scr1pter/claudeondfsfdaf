@@ -431,6 +431,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "已停止自動接受權限",
   "toast.permissions.autoaccept.off.description": "權限請求將需要批准",
   "toast.permissions.mode.failed.title": "Vector 無法變更模式",
+  "toast.permissions.mode.unknown.description":
+    "Vector 無法確認此處在編輯和執行命令前是否會先詢問。未傳送或變更任何內容。請再試一次。",
   "toast.permissions.mode.refused.description":
     "此對話已在另一個視窗或另一台電腦上設為 Manual。請在該處變更，或開始新的對話。",
 

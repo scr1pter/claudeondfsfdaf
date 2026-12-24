@@ -104,11 +104,41 @@ describe("access mode", () => {
     expect(set).toEqual([true])
   })
 
-  test("Manual turns both off and never toggles what is already off", () => {
-    const { state, mode } = switches({ plan: false, accepting: false })
-    mode.set("manual")
-    expect(state.calls).toEqual(["plan false"])
-    expect(state).toMatchObject({ plan: false, accepting: false })
+  test("a pick of the mode on screen is passed on as well: nobody may have told the engine", () => {
+    for (const picked of ["manual", "full"] as const) {
+      const set: boolean[] = []
+      const mode = createComposerMode({
+        plan: () => false,
+        setPlan: () => undefined,
+        accepting: () => picked === "full",
+        toggleAccepting: (enabled) => void set.push(enabled),
+      })
+      expect(mode.value()).toBe(picked)
+      mode.set(picked)
+      expect(set).toEqual([picked === "full"])
+    }
+  })
+
+  test("the box keeps its mode and says what it waits for, except where the engine has no say", () => {
+    const mode = (
+      pending: "manual" | "full" | "reading" | undefined,
+      plan = false,
+      asks: "mode" | "nothing" = "mode",
+    ) =>
+      createComposerMode({
+        plan: () => plan,
+        setPlan: () => undefined,
+        accepting: () => pending === "manual",
+        toggleAccepting: () => undefined,
+        asks: () => asks,
+        pending: () => pending,
+      })
+    expect([mode("manual").value(), mode("manual").busy()]).toEqual(["full", "Switching to Manual…"])
+    expect([mode("full").value(), mode("full").busy()]).toEqual(["manual", "Switching to Full access…"])
+    expect(mode("reading").busy()).toBe("Checking the mode…")
+    expect(mode(undefined).busy()).toBeUndefined()
+    expect(mode("manual", true).busy()).toBeUndefined()
+    expect(mode("manual", false, "nothing").busy()).toBeUndefined()
   })
 })
 

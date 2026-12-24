@@ -440,6 +440,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Zaustavljeno automatsko prihvatanje dozvola",
   "toast.permissions.autoaccept.off.description": "Zahtjevi za dozvole će zahtijevati odobrenje",
   "toast.permissions.mode.failed.title": "Vector nije mogao promijeniti način rada",
+  "toast.permissions.mode.unknown.description":
+    "Vector nije mogao provjeriti pita li se ovdje prije izmjena i naredbi. Ništa nije poslano ni promijenjeno. Pokušajte ponovo.",
   "toast.permissions.mode.refused.description":
     "Ovaj razgovor je postavljen na Manual u drugom prozoru ili na drugom računaru. Promijenite ga tamo ili započnite novi razgovor.",
 

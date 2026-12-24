@@ -435,6 +435,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "หยุดยอมรับสิทธิ์โดยอัตโนมัติแล้ว",
   "toast.permissions.autoaccept.off.description": "คำขอสิทธิ์จะต้องได้รับการอนุมัติ",
   "toast.permissions.mode.failed.title": "Vector เปลี่ยนโหมดไม่ได้",
+  "toast.permissions.mode.unknown.description":
+    "Vector ตรวจสอบไม่ได้ว่าที่นี่จะถามก่อนแก้ไขและรันคำสั่งหรือไม่ ไม่มีการส่งหรือเปลี่ยนแปลงใด ๆ โปรดลองอีกครั้ง",
   "toast.permissions.mode.refused.description":
     "การสนทนานี้ถูกตั้งเป็น Manual ในหน้าต่างอื่นหรือคอมพิวเตอร์เครื่องอื่น เปลี่ยนโหมดที่นั่น หรือเริ่มการสนทนาใหม่",
 

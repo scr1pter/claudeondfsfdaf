@@ -18,17 +18,20 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
   sent from a message box: automations, `vector run`, the terminal agent, the SDK, reviews, old conversations. They run as
   before.
 - **When it is read.** At every question, from the database. A change counts from the next edit or command, also mid-turn.
-- **Helpers** have no mark and follow the nearest conversation above them. A mode chosen in a helper's own view is set on
-  the conversation it works for, so nothing can come between the two. A fork copies the mark. Vector's own runs
+- **Helpers** follow the conversation they work for, and a mode chosen in a helper's own view is set there: the latest
+  choice in the family wins, also over a mark a helper may still have of its own. A fork copies the mark. Vector's own runs
   (`internal`) have none. A planning step keeps the Plan rules as its last word.
+- **When the mode cannot be read** (the database fails), the edit or the command asks, as in Manual.
 - **Who sets it.** Only `POST /session/:id/mode`, for the server's owner. Manual can be loosened only with the key of the
   window that set it. Every other write of the metadata (PATCH, create, replay, a plugin) leaves the mark as it is; that is
   enforced where events are stored (`packages/core/src/session/mode.ts`).
 - **The window** tells the engine before every message it sends, whatever it believes the engine holds, and at once when
-  the mode changes in a conversation that has one or in which something works. If the engine does not take it, nothing is
-  sent and the text stays.
-- **The box says Manual only where the engine asks.** While the engine has yet to take the choice, and while something
-  works in a conversation that has no mode (an automation, a phone), it says Full access.
+  the person picks a mode in a conversation, whether or not it has one or something works in it. If the engine does not
+  take it within 10 seconds, nothing is sent, the text stays and the box keeps its old mode.
+- **The box says what holds in the engine.** From a pick until the engine's answer it shows the old mode with a busy mark
+  ("Switching to Manual…"); the app itself stops answering questions at once. While something works in a conversation that
+  has no mode (an automation), it says Full access. Until the conversation, or what the engine can do, is read, it shows
+  the busy mark too ("Checking the mode…").
 
 | File | What it holds |
 | --- | --- |
@@ -51,7 +54,9 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
    its row says why.
 5. **An engine that does not know the mode** (an older server, or one where this person is a guest): the message is sent,
    and Manual says "Ask only where your permission settings say so". This was the smaller change; refusing to send would
-   have locked people out of older servers.
+   have locked people out of older servers. Only a 404, or an answer that does not name the mode, means that. After any
+   other failure nobody knows: the window asks the engine again every 10 seconds, and nothing is sent in Manual until it
+   has answered. The same sentence stands where the person's own settings allow some edits or commands.
 6. **Another window or computer cannot loosen Manual.** It gets a message that says so. This is the price of the key that
    keeps agents and other programs out: any of them may hold the server's password.
 7. **The V2 runner** refuses edits and commands in a conversation that is in Manual instead of asking, because no window
@@ -77,7 +82,8 @@ The rule is in one file, `packages/engine/src/session/manual.ts`; its first comm
     command "Auto-accept permissions" (Ctrl or ⌘, Shift, A) or after the answer. The new design keeps the box.
 15. **What the agent types into a running program asks at once,** without waiting for Enter: an editor or lazygit acts on
     a single key. A line at a shell's prompt still asks when it is submitted, and ctrl-c, which only stops a program, does
-    not ask. On Windows Vector cannot tell who reads the keys, so there everything the agent types without Enter asks.
+    not ask. On Windows Vector cannot tell who reads the keys, so there everything the agent types without Enter asks,
+    and so does Enter alone. Opening a terminal with no command asks nothing.
 
 Not changed: a line the person runs with `!`, formatters after an allowed edit, start scripts of worktrees, commands that
 already run in the background, agents of other makers started from Host locally, and the language server a repository's

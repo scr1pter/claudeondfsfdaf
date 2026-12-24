@@ -433,6 +433,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Stoppet med at acceptere tilladelser automatisk",
   "toast.permissions.autoaccept.off.description": "Anmodninger om tilladelse vil kræve godkendelse",
   "toast.permissions.mode.failed.title": "Vector kunne ikke ændre tilstanden",
+  "toast.permissions.mode.unknown.description":
+    "Vector kunne ikke kontrollere, om der spørges før ændringer og kommandoer her. Intet blev sendt eller ændret. Prøv igen.",
   "toast.permissions.mode.refused.description":
     "Denne samtale blev sat til Manual i et andet vindue eller på en anden computer. Skift den der, eller start en ny samtale.",
 

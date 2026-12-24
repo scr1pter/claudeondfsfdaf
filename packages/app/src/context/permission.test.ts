@@ -37,6 +37,7 @@ const [info, setInfo] = store.createStore<Record<string, Session | undefined>>({
 const [held, setHeld] = store.createStore<Record<string, PermissionRequest[]>>({})
 /** The conversations and helpers something works in. */
 const [status, setStatus] = store.createStore<Record<string, { type: "busy" | "idle" }>>({})
+const [folder, setFolder] = store.createStore({ session: [], config: {}, status_read: true })
 const listeners = new Set<(event: unknown) => void>()
 
 const client = {
@@ -103,11 +104,12 @@ beforeAll(async () => {
   }))
   mock.module("./server-sync", () => ({
     useServerSync: () => () => ({
-      child: () => [{ session: [], config: {} }],
+      child: () => [folder],
       globalConfig: config,
       capabilities: () => engine.capabilities ?? { permissionMode: false },
-      capabilitiesState: () => (engine.read ? "read" : "unread"),
-      rereadCapabilities: async () => ({ data: engine.capabilities }),
+      capabilitiesRead: () => engine.read,
+      capabilitiesState: () => (engine.read ? "read" : "failed"),
+      rereadCapabilities: async () => ({ data: engine.capabilities, isSuccess: engine.capabilities !== undefined }),
       session: {
         data: { permission: held, session_status: status },
         peek: (id: string) => info[id],
@@ -158,6 +160,7 @@ beforeEach(() => {
   engine.gate = undefined
   engine.lost = 0
   setStatus(store.reconcile({}))
+  setFolder("status_read", true)
   setConfig({})
   setInfo(store.reconcile({}))
   setHeld(store.reconcile({}))
@@ -165,13 +168,25 @@ beforeEach(() => {
 afterEach(() => disposers.splice(0).forEach((dispose) => dispose()))
 
 describe("the mode of the message box", () => {
-  test("is told with the first message, then with every change, and by one key", async () => {
+  test("is told with every choice, before the first message too, then with every message, and by one key", async () => {
     seed(marked(CHAT))
     const permission = mount()
-    // A choice before the first message is this window's own: nobody has sent into the conversation here.
+    // Nobody has sent into the conversation here, and nothing works in it. The next message may come from a phone.
     expect(await permission.toggleAutoAccept(CHAT, DIRECTORY)).toBe(true)
     expect(await permission.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
-    expect(engine.told).toEqual([])
+    // The mode the box says already is told as well.
+    expect(await permission.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(await permission.enableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(await permission.enableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(await permission.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+    expect(engine.told.splice(0).map((item) => item.mode)).toEqual([
+      "full",
+      "manual",
+      "manual",
+      "full",
+      "full",
+      "manual",
+    ])
 
     expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
     expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
@@ -221,12 +236,15 @@ describe("the mode of the message box", () => {
     const gate = Promise.withResolvers<void>()
     engine.gate = gate.promise
     const full = permission.enableAutoAccept(CHAT, DIRECTORY)
-    // The box shows the choice; the question still waits.
-    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    // The box says Manual, and that it changes; the question still waits.
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBe("full")
     await ask(request("per_early"))
     expect(engine.answered).toEqual([])
     gate.resolve()
     expect(await full).toBe(true)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBeUndefined()
     await Bun.sleep(5)
     expect(engine.answered).toEqual(["per_waits"])
 
@@ -247,6 +265,7 @@ describe("the mode of the message box", () => {
     const manual = permission.disableAutoAccept(CHAT, DIRECTORY)
     expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
     expect(permission.wantsAutoAccept(CHAT, DIRECTORY)).toBe(false)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBe("manual")
     // A message sent meanwhile goes out in Manual, and Full access chosen meanwhile is the last word.
     const sent = permission.settle(CHAT, DIRECTORY, target)
     gate.resolve()
@@ -259,6 +278,51 @@ describe("the mode of the message box", () => {
     await permission.enableAutoAccept(CHAT, DIRECTORY)
     expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
     expect(PermissionMode.read(engine.sessions[CHAT])?.mode).toBe("full")
+  })
+
+  test("a choice the engine does not take leaves the old mode, also in a conversation without one", async () => {
+    seed(marked(CHAT))
+    remembered({ [directoryAcceptKey(DIRECTORY)]: true })
+    const permission = mount()
+    engine.gate = Promise.reject(new Error("the line dropped"))
+    engine.gate.catch(() => undefined)
+    expect(await permission.disableAutoAccept(CHAT, DIRECTORY)).toBe(false)
+    expect(toasts).toHaveLength(1)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(true)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBeUndefined()
+    engine.gate = undefined
+    // The choice of the message box a conversation was made in is its own, and the first message tells it.
+    permission.startWith(CHAT, DIRECTORY, false)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+    expect(engine.told).toEqual([])
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
+    expect(engine.told.map((item) => item.mode)).toEqual(["manual"])
+  })
+
+  test("the box says that it does not know yet, until the conversation and what runs in it are read", () => {
+    const permission = mount()
+    expect(permission.modePending(CHAT, DIRECTORY)).toBe("reading")
+    seed(marked(CHAT), marked("ses_manual", "manual"))
+    expect(permission.modePending(CHAT, DIRECTORY)).toBeUndefined()
+    setFolder("status_read", false)
+    expect(permission.modePending(CHAT, DIRECTORY)).toBe("reading")
+    expect(permission.modePending("ses_manual", DIRECTORY)).toBeUndefined()
+    setFolder("status_read", true)
+    engine.read = false
+    expect(permission.modePending(CHAT, DIRECTORY)).toBe("reading")
+  })
+
+  test("a choice in a helper's view is the conversation's, there and in every other helper", async () => {
+    seed(marked(CHAT, "full"), marked("ses_one", undefined, "", CHAT), marked("ses_two", undefined, "", CHAT))
+    const permission = mount()
+    const gate = Promise.withResolvers<void>()
+    engine.gate = gate.promise
+    const manual = permission.disableAutoAccept("ses_one", DIRECTORY)
+    for (const id of [CHAT, "ses_one", "ses_two"]) expect(permission.modePending(id, DIRECTORY)).toBe("manual")
+    await ask(request("per_two", "ses_two"))
+    expect(engine.answered).toEqual([])
+    gate.resolve()
+    expect(await manual).toBe(true)
   })
 
   test("work somebody else started runs without questions: the box says so, and Manual is told at once", async () => {
@@ -376,16 +440,46 @@ describe("the mode of the message box", () => {
     expect(permission.manualAsks()).toBe("mode")
     expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
     expect(toasts).toEqual([])
+    // Nobody knows whether it asks: nothing goes out in Manual, and no choice counts.
     engine.capabilities = undefined
     expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(false)
+    expect(await permission.enableAutoAccept(CHAT, DIRECTORY)).toBe(false)
+    expect(permission.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
     expect(engine.told).toEqual([])
-    expect(toasts).toHaveLength(1)
+    expect(toasts.map((toast) => toast.description)).toEqual([
+      "toast.permissions.mode.unknown.description",
+      "toast.permissions.mode.unknown.description",
+    ])
+    // Full access asks nothing either way.
+    permission.startWith(CHAT, DIRECTORY, true)
+    expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
   })
+
+  for (const modes of [false, true])
+    test(`Manual chosen in one provider holds in one mounted before it (the engine knows modes: ${modes})`, async () => {
+      seed(marked(CHAT))
+      engine.capabilities = { permissionMode: modes }
+      remembered({ [directoryAcceptKey(DIRECTORY)]: true })
+      const layout = mount()
+      const page = mount()
+      expect(layout.isAutoAcceptingDirectory(DIRECTORY)).toBe(true)
+      expect(await page.disableAutoAccept(CHAT, DIRECTORY)).toBe(true)
+      expect(await page.settle(CHAT, DIRECTORY, target)).toBe(true)
+      expect(page.isAutoAccepting(CHAT, DIRECTORY)).toBe(false)
+      await ask(request("per_chat"))
+      // So does a folder's Full access that one of them turned off.
+      seed(marked("ses_other"))
+      page.toggleAutoAcceptDirectory(DIRECTORY)
+      await ask(request("per_other", "ses_other"))
+      expect(engine.answered).toEqual([])
+    })
 
   test("own settings that allow everything are Full access already, and nothing is told", async () => {
     seed(marked(CHAT))
     const permission = mount()
     expect(permission.manualAsks()).toBe("mode")
+    setConfig({ permission: { bash: { "git status*": "allow" } } })
+    expect(permission.manualAsks()).toBe("rules")
     setConfig({ permission: { "*": "allow" } })
     expect(permission.manualAsks()).toBe("nothing")
     expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
@@ -393,6 +487,6 @@ describe("the mode of the message box", () => {
     // Full access the person chose is told all the same.
     await permission.enableAutoAccept(CHAT, DIRECTORY)
     expect(await permission.settle(CHAT, DIRECTORY, target)).toBe(true)
-    expect(engine.told.map((item) => item.mode)).toEqual(["full"])
+    expect(engine.told.map((item) => item.mode)).toEqual(["full", "full"])
   })
 })

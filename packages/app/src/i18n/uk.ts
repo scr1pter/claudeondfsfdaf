@@ -461,6 +461,8 @@ export const dict = {
   "toast.permissions.autoaccept.off.title": "Автоматичне прийняття дозволів зупинено",
   "toast.permissions.autoaccept.off.description": "Запити дозволів вимагатимуть схвалення",
   "toast.permissions.mode.failed.title": "Vector не вдалося змінити режим",
+  "toast.permissions.mode.unknown.description":
+    "Vector не вдалося перевірити, чи запитують тут перед змінами й командами. Нічого не надіслано й не змінено. Спробуйте ще раз.",
   "toast.permissions.mode.refused.description":
     "Цю розмову переведено в режим Manual в іншому вікні або на іншому комп'ютері. Змініть режим там або почніть нову розмову.",
 
