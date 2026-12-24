@@ -958,6 +958,35 @@ test("an ask nobody can see, as with the editor's agent column closed, leaves th
   expect(app.answers()).toEqual([])
 })
 
+// Help lies over the right of the chat and is no dialog, so Tab goes on to the answers under it.
+for (const key of ["Enter", "Space"])
+  for (const [name, ask, response] of [
+    ["a command", commandAsk, "always"],
+    ["a tool", fetchAsk, "always"],
+  ] as const)
+    test(`${key} on an answer to ${name} that Help covers shows the button and answers nothing`, async ({ page }) => {
+      const app = await open(page, { ...busy, ask })
+      await armed(page, ask.patterns[0]!)
+      await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
+      await page.getByRole("menuitem", { name: "Docs", exact: true }).click()
+      const help = page.getByRole("complementary", { name: "Help", exact: true })
+      await expect(help.getByRole("textbox", { name: "Ask about Vector" })).toBeFocused()
+      const allow = page.getByRole("button", { name: "Allow always" })
+      await page.getByRole("button", { name: "Deny" }).focus()
+      await page.keyboard.press("Tab")
+      await expect(allow).toBeFocused()
+      await page.keyboard.press(key)
+      await expect(help).toHaveCount(0)
+      await expect(allow).toBeFocused()
+      // A second press right after it was for the same thing.
+      await page.keyboard.press(key)
+      await page.waitForTimeout(300)
+      expect(app.answers()).toEqual([])
+      await armed(page, ask.patterns[0]!)
+      await page.keyboard.press(key)
+      await expect.poll(() => app.answers().map((item) => item.body)).toEqual([{ response }])
+    })
+
 for (const off of [
   { name: "mouse button let go beside it", type: "pointerup" },
   { name: "finger that slid away", type: "pointercancel" },

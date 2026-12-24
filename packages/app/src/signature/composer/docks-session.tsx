@@ -27,6 +27,7 @@ import { SessionPermissionDock } from "@/pages/session/composer/session-permissi
 import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/composer/session-question-dock"
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { createTodoSummary, type SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
+import { closeSignatureOverlay } from "@/signature/frame/overlays"
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
@@ -111,6 +112,14 @@ export function SignatureAsk(props: {
     if (press && event.repeat) return stop(event)
     // Space turns the page for someone who reads. On a button that got the focus by itself it was meant for that.
     if (press && answers(event)) early = !keys() || (event.key === " " && event.target === given)
+    // The Help drawer lies over the right of the chat and leaves it in use, so Tab reaches an answer under it. The first
+    // press brings the button into sight, and the wait keeps a second one from following it unread.
+    if (press && answers(event) && event.target instanceof Element && !seen(event.target)) {
+      early = true
+      closeSignatureOverlay("help-drawer")
+      event.target.scrollIntoView({ block: "nearest" })
+      wait()
+    }
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
       return
@@ -208,6 +217,13 @@ export function SignatureAsk(props: {
   )
 }
 
+/** Whether the middle of a button is in sight. While the app starts, its splash screen lies over everything. */
+function seen(button: Element) {
+  const rect = button.getBoundingClientRect()
+  const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  return button.contains(top) || !!top?.closest("#vector-launch")
+}
+
 /**
  * Whether an ask that comes up may take the focus to `button`, its first one. Never from anything in use: a control,
  * code, the terminal, a page. And not while that button is out of sight, as it is with the editor's agent column
@@ -216,11 +232,7 @@ export function SignatureAsk(props: {
  * the transcript and from an empty message box. The region around the docks says every ask to a screen reader.
  */
 export function focusFree(button: Element | null | undefined) {
-  const rect = button?.getBoundingClientRect()
-  if (!button || !rect) return false
-  const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-  // While the app starts, its splash screen lies over everything.
-  if (!button.contains(top) && !top?.closest("#vector-launch")) return false
+  if (!button || !seen(button)) return false
   const active = document.activeElement
   if (!active || active === document.body) return true
   if (button.matches(ANSWERS.permission)) return false
