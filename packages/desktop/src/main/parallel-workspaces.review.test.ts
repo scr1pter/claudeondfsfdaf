@@ -385,6 +385,28 @@ describe("an agent that works again in its own chat (191)", () => {
     expect(getParallelWorkspace(record.id)!.mergeState).toBe("none")
   })
 
+  test("sent on while a selected merge copies what git ignores, it keeps its folder", async () => {
+    await repository({ ".gitignore": "notes/\n", "ok.ts": "export {}\n" })
+    const created = await agent()
+    const folder = created.isolatedPath
+    await writeFile(join(folder, "ok.ts"), "export const half = 1\n")
+    await mkdir(join(folder, "notes"))
+    for (let index = 0; index < 400; index++) await writeFile(join(folder, "notes", `${index}.md`), "by hand\n")
+    patchRecord(created.id, { status: "needs review", agentSessionId: "ses_agent", runOwnerID: undefined })
+    const sessions: Record<string, string> = {}
+    await withEngine(sessions, async () => {
+      const merging = mergeParallelWorkspaceSelection(created.id, { files: ["ok.ts"] })
+      const copied = () => {
+        const checkpoint = getParallelWorkspace(created.id)?.mergeCheckpointPath
+        return checkpoint ? join(checkpoint, "..", "left-behind", "notes") : undefined
+      }
+      while (!copied() || !(await exists(copied()!))) await Bun.sleep(1)
+      sessions.ses_agent = folder
+      expect((await merging).mergeState).toBe("none")
+      expect(await exists(folder)).toBe(true)
+    })
+  })
+
   test("a second session or a subagent in its folder counts too, one elsewhere does not", async () => {
     const record = await finished()
     await withEngine({ ses_other: record.isolatedPath }, async () => {
@@ -1535,6 +1557,62 @@ describe("a merge that stops half-way", () => {
     expect(await text(join(sourcePath, "b.txt"))).toBe("before\n")
     expect((await runGit(["status", "--porcelain"], sourcePath)).stdout).toBe("")
   })
+
+  for (const way of ["whole", "selected"] as const)
+    test(`an edit made while a ${way} merge copies what git ignores is not deleted with the folder`, async () => {
+      await repository({ ".gitignore": "notes/\n", "b.txt": "before\n" })
+      const record = await agent()
+      const folder = record.isolatedPath
+      await writeFile(join(folder, "b.txt"), "agent\n")
+      await mkdir(join(folder, "notes"))
+      for (let index = 0; index < 400; index++) await writeFile(join(folder, "notes", `${index}.md`), "by hand\n")
+      const merging =
+        way === "whole"
+          ? mergeParallelWorkspace(record.id, true)
+          : mergeParallelWorkspaceSelection(record.id, { files: ["b.txt"] })
+      const copies = () => {
+        const checkpoint = getParallelWorkspace(record.id)?.mergeCheckpointPath
+        return checkpoint ? join(checkpoint, "..", "left-behind", "notes") : undefined
+      }
+      while (!copies() || !(await exists(copies()!))) await Bun.sleep(1)
+      await writeFile(join(folder, "b.txt"), "late\n")
+      const merged = await merging
+      expect(merged.mergeState).toBe("none")
+      expect(await text(join(folder, "b.txt"))).toBe("late\n")
+      // A whole merge is taken back; a selected one keeps what was approved.
+      expect(await text(join(sourcePath, "b.txt"))).toBe(way === "whole" ? "before\n" : "agent\n")
+    })
+
+  for (const way of ["whole", "selected"] as const)
+    for (const [what, path] of [
+      ["a new file", "new.ts"],
+      ["a new file that git ignores", "notes/late.md"],
+      ["an edit to a file already copied", "notes/0.md"],
+    ] as const)
+      test(`${what} during the copying keeps the folder after a ${way} merge`, async () => {
+        await repository({ ".gitignore": "notes/\n", "b.txt": "before\n" })
+        const record = await agent()
+        const folder = record.isolatedPath
+        await writeFile(join(folder, "b.txt"), "agent\n")
+        await mkdir(join(folder, "notes"))
+        for (let index = 0; index < 400; index++) await writeFile(join(folder, "notes", `${index}.md`), "by hand\n")
+        const merging =
+          way === "whole"
+            ? mergeParallelWorkspace(record.id, true)
+            : mergeParallelWorkspaceSelection(record.id, { files: ["b.txt"] })
+        const copied = () => {
+          const checkpoint = getParallelWorkspace(record.id)?.mergeCheckpointPath
+          return checkpoint ? join(checkpoint, "..", "left-behind", "notes", "0.md") : undefined
+        }
+        while (!copied() || !(await exists(copied()!))) await Bun.sleep(1)
+        await writeFile(join(folder, path), "made or edited late\n")
+        const merged = await merging
+        expect(merged.mergeState).toBe("merged")
+        expect(merged.finalSummary).toContain("made or edited in the agent's folder during the merge")
+        expect(await text(join(folder, path))).toBe("made or edited late\n")
+        expect(await text(join(sourcePath, "b.txt"))).toBe("agent\n")
+        expect(listParallelWorkspaces().find((item) => item.id === record.id)?.folderKept).toBe(true)
+      })
 
   test("git that is stopped at the limit writes nothing afterwards", async () => {
     await repository({ "ok.ts": "export {}\n" })
