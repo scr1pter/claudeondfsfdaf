@@ -210,6 +210,17 @@ function Review(props: {
                 ? "vxs.review.mainFailed"
                 : "vxs.review.mainClean",
           )}
+          <Show when={main().state === "failed"}>
+            <VxsButton
+              size={24}
+              onClick={() => {
+                void readMain()
+                keepFocus()
+              }}
+            >
+              {t("vxs.review.mainAgain")}
+            </VxsButton>
+          </Show>
         </Nothing>
       }
     >

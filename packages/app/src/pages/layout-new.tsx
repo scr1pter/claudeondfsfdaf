@@ -1980,8 +1980,9 @@ export default function NewLayout(props: ParentProps) {
     },
     async (key) => {
       const api = parallelApi()
-      if (!api?.mainDiff) return ""
-      return api.mainDiff(key.sourcePath).catch(() => "")
+      // Nothing at all, unlike "", stands for a read that failed.
+      if (!api?.mainDiff) return undefined
+      return api.mainDiff(key.sourcePath).catch(() => undefined)
     },
   )
 
@@ -2016,7 +2017,23 @@ export default function NewLayout(props: ParentProps) {
   const renderDiffReview = (recordAccessor: () => ParallelWorkspaceRecord) => {
     const mainEmptyFallback = (
       <div class="rounded-2xl border border-[color:var(--vx-line)] bg-[#1d1d1f] px-5 py-8 text-center text-sm text-white/45">
-        {mainWorkingTreeDiffResource.loading ? "Loading main working tree…" : "Main working tree is clean."}
+        <Show
+          when={mainWorkingTreeDiffResource.loading || mainWorkingTreeDiffResource() !== undefined}
+          fallback={
+            <div role="status">
+              Vector could not read the main working tree.{" "}
+              <button
+                type="button"
+                class="font-medium text-white/80 underline underline-offset-2 hover:text-white"
+                onClick={() => setMainDiffTick((tick) => tick + 1)}
+              >
+                Try again
+              </button>
+            </div>
+          }
+        >
+          {mainWorkingTreeDiffResource.loading ? "Loading main working tree…" : "Main working tree is clean."}
+        </Show>
       </div>
     )
     return (
@@ -4483,7 +4500,9 @@ export default function NewLayout(props: ParentProps) {
       pullRequest: (id) => onWorkspace(id, openWorkspacePullRequest),
       mainDiff: async (id) => {
         const record = parallelRecords().find((item) => item.id === id)
-        return (record && (await parallelApi()?.mainDiff?.(record.sourcePath))) ?? ""
+        const read = parallelApi()?.mainDiff
+        if (!record || !read) throw new Error("The main working tree cannot be read here.")
+        return read(record.sourcePath)
       },
       draft: (id) => externalAgentFollowUpDraft(followUpDrafts(), id),
       setDraft: (id, text) => setFollowUpDrafts((drafts) => withExternalAgentFollowUpDraft(drafts, id, text)),

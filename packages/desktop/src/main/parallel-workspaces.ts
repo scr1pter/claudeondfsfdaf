@@ -1448,24 +1448,32 @@ async function gitDiff(record: ParallelWorkspaceRecord) {
 // same header format ParallelDiffReview/parseUnifiedDiff already parse. Mirrors
 // gitDiff() but runs against sourcePath with base HEAD so the review UI can show
 // "Main" and "Side-by-side" columns. Returns "" when sourcePath is not a git
-// repository (read-only; never mutates the tree).
+// repository (read-only; never mutates the tree). Any other git failure is an
+// error: an empty answer would read as "nothing changed".
 export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
-  if (!(await gitRoot(sourcePath))) return ""
+  const root = await runGit(["rev-parse", "--show-toplevel"], sourcePath, { allowFailure: true, env: { LC_ALL: "C" } })
+  // Git says the same of a damaged repository and of a folder that never was one.
+  if (root.failed && /not a git repository/i.test(root.stderr) && !(await gitEntryAbove(sourcePath))) return ""
+  if (root.failed) throw new Error(root.stderr.trim() || "Git could not read the repository.")
   // -uall for the same reason as gitDiff: a collapsed "dir/" entry cannot be
   // read by textPreview, so new directories would silently show no changes.
-  const status = await runGit(["status", "--porcelain", "-uall"], sourcePath, { allowFailure: true })
+  const status = await runGit(["status", "--porcelain", "-uall"], sourcePath)
   const untrackedFiles = status.stdout
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.startsWith("??"))
     .map(normalizeStatusLine)
     .filter(Boolean)
-  const diff = await runGit(["diff", "--no-ext-diff", "--binary", "HEAD", "--"], sourcePath, {
-    allowFailure: true,
-  })
+  // A repository without a commit has no HEAD yet: everything in it is new.
+  const head = await runGit(["rev-parse", "--verify", "--quiet", "HEAD"], sourcePath, { allowFailure: true })
+  const base = head.failed
+    ? (await runGit(["hash-object", "-t", "tree", "--stdin"], sourcePath, { input: "" })).stdout.trim()
+    : "HEAD"
+  const diff = await runGit(["diff", "--no-ext-diff", "--binary", base, "--"], sourcePath)
   const blocks = [diff.stdout.trim()]
   for (const file of untrackedFiles) {
-    const fullPath = join(sourcePath, file)
+    // Git names files from the top of the repository, also when a folder inside it is open.
+    const fullPath = join(root.stdout.trim(), file)
     if (!TEXT_EXTENSIONS.has(extension(file))) continue
     const text = await textPreview(fullPath)
     if (!text) continue
@@ -1483,6 +1491,11 @@ export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
     )
   }
   return blocks.filter(Boolean).join("\n")
+}
+
+async function gitEntryAbove(folder: string): Promise<boolean> {
+  if (await lstat(join(folder, ".git")).catch(() => undefined)) return true
+  return dirname(folder) !== folder && gitEntryAbove(dirname(folder))
 }
 
 export async function refreshParallelWorkspace(id: string) {
