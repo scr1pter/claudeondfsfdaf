@@ -26,7 +26,8 @@ html[data-shell="signature"] [data-vxs-run] [data-vector-review-panel] {
   }
 }
 
-html[data-shell="signature"] [data-vxs-run] [data-vector-session-conversation] {
+/* An attribute named twice makes the rule stronger than panel-host.css, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-run][data-vxs-run] [data-vector-session-conversation] {
   position: absolute !important;
   z-index: 10;
   top: var(--vxs-card-y, 0);
@@ -69,7 +70,10 @@ html[data-shell="signature"] [data-vxs-browser][data-run] [data-vxs-part="browse
   right: var(--vxs-card-room, 0px);
 }
 
-html[data-shell="signature"] [data-vxs-browser][data-run] [data-vxs-part="browser-page"][data-card-left] [data-slot="blank"],
+html[data-shell="signature"]
+  [data-vxs-browser][data-run]
+  [data-vxs-part="browser-page"][data-card-left]
+  [data-slot="blank"],
 html[data-shell="signature"] [data-vxs-browser][data-run] [data-card-left] [data-slot="blank"] {
   right: 0;
   left: var(--vxs-card-room, 0px);
@@ -86,7 +90,10 @@ html[data-shell="signature"] [data-vxs-browser] [data-vxs-part="browser-tabs"] [
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-browser][data-run] [data-vxs-part="browser-tabs"] :is([role="tab"], [data-slot="page"]) {
+html[data-shell="signature"]
+  [data-vxs-browser][data-run]
+  [data-vxs-part="browser-tabs"]
+  :is([role="tab"], [data-slot="page"]) {
   max-width: 260px;
 }
 
@@ -141,7 +148,9 @@ html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] [data-slot
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-run"][data-pill] :is([data-slot="filled"], [data-slot="primary"], [data-slot="bordered"]) {
+html[data-shell="signature"]
+  [data-vxs-part="browser-run"][data-pill]
+  :is([data-slot="filled"], [data-slot="primary"], [data-slot="bordered"]) {
   position: relative;
   height: 20px;
   padding: 0 8px;
@@ -258,7 +267,8 @@ html[data-shell="signature"] [data-vxs-browser-card] {
   flex: none;
   display: flex;
   flex-direction: column;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   text-rendering: auto;
   color: var(--vxs-text);
 }
@@ -310,7 +320,10 @@ html[data-shell="signature"] [data-vxs-part="card-header"] [data-component="vxs-
   font-weight: 500;
 }
 
-html[data-shell="signature"] [data-vxs-part="card-header"] [data-component="vxs-segmented"] [data-slot="item"]:has([data-slot="count"]) {
+html[data-shell="signature"]
+  [data-vxs-part="card-header"]
+  [data-component="vxs-segmented"]
+  [data-slot="item"]:has([data-slot="count"]) {
   padding-right: 8px;
 }
 
@@ -349,14 +362,18 @@ html[data-shell="signature"] [data-vxs-card] :is([data-component="markdown"], [d
   line-height: 20px;
 }
 
-html[data-shell="signature"] [data-vxs-card] [data-vxs-transcript] [data-component="user-message"] [data-slot="user-message-text"] {
+html[data-shell="signature"]
+  [data-vxs-card]
+  [data-vxs-transcript]
+  [data-component="user-message"]
+  [data-slot="user-message-text"] {
   padding: 8px 12px;
   border-radius: 10px;
   font-size: 13px;
   line-height: 20px;
 }
 
-html[data-shell="signature"] [data-vxs-card] [data-component="vxs-chip-row"]  [data-part="how"] {
+html[data-shell="signature"] [data-vxs-card] [data-component="vxs-chip-row"] [data-part="how"] {
   margin-left: 0;
 }
 
@@ -484,7 +501,10 @@ html[data-shell="signature"] [data-vxs-part="card-steps"] button[data-slot="send
   opacity: 0;
 }
 
-html[data-shell="signature"] [data-vxs-part="card-steps"] [data-shot]:is(:hover, :focus-within) button[data-slot="send"] {
+html[data-shell="signature"]
+  [data-vxs-part="card-steps"]
+  [data-shot]:is(:hover, :focus-within)
+  button[data-slot="send"] {
   opacity: 1;
 }
 
@@ -593,7 +613,8 @@ html[data-shell="signature"] [data-away] [data-slot="actions"] {
 }
 
 /* A second copy of the app draws its one part of the session and nothing around it. */
-html[data-shell="signature"][data-vxs-surface] :is([data-vxs-sidebar], [data-vxs-header], [data-vxs-part="chat-resize"], [data-vector-bg-tasks-pane]) {
+html[data-shell="signature"][data-vxs-surface]
+  :is([data-vxs-sidebar], [data-vxs-header], [data-vxs-part="chat-resize"], [data-vector-bg-tasks-pane]) {
   display: none !important;
 }
 
@@ -623,7 +644,8 @@ html[data-shell="signature"][data-vxs-surface="chat"] [data-vector-session-conve
 }
 
 /* ---- What the browser keeps ---- */
-html[data-shell="signature"] [data-vxs-browser-data] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-browser-data][data-vxs-browser-data] {
   font-size: 12px;
   line-height: 16px;
   color: var(--vxs-text-2);

@@ -247,6 +247,8 @@ describe("repositoryPath", () => {
     expect(repositoryPath("C:\\repo", "c:\\repo\\src\\a.ts")).toBe("src/a.ts")
     expect(repositoryPath("c:/repo/", "C:/repo/src/a.ts")).toBe("src/a.ts")
     expect(repositoryPath("C:/repo", "D:/repo/src/a.ts")).toBe("D:/repo/src/a.ts")
+    expect(repositoryPath("C:\\Repo", "c:\\repo\\src\\a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("C:\\repo", "src\\a.ts")).toBe("src/a.ts")
   })
 
   test("keeps paths outside the repository, and relative ones, as they are", () => {
@@ -254,5 +256,6 @@ describe("repositoryPath", () => {
     expect(repositoryPath("/repo", "/repo")).toBe("")
     expect(repositoryPath("/repo", "/repository/a.ts")).toBe("/repository/a.ts")
     expect(repositoryPath("/repo", "src/a.ts")).toBe("src/a.ts")
+    expect(repositoryPath("/repo", "/repo/a\\b.ts")).toBe("a\\b.ts")
   })
 })

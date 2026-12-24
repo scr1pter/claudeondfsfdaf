@@ -53,3 +53,26 @@ for (const [name, reload] of Object.entries(reloads))
     const gone = await app.request(PtyPaths.get.replace(":ptyID", info.id), { headers })
     expect(gone.status).toBe(404)
   })
+
+// The canonical routes (/api/pty) keep their terminals in services of their own.
+testPty("/api/pty finds, lists and stops its terminal after a settings reload, and /pty does not get it", async () => {
+  await using tmp = await tmpdir({ trusted: true, git: true, config: { formatter: false, lsp: false } })
+  const headers = { "x-vector-directory": tmp.path }
+  const app = Server.Default().app
+  const created = await app.request("/api/pty", {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ command: "/usr/bin/env", args: ["sh", "-c", "sleep 30"] }),
+  })
+  expect(created.status).toBe(200)
+  const id = (await created.json()).data.id as string
+
+  await AppRuntime.runPromise(disposeAllInstancesAndEmitGlobalDisposed().pipe(Effect.orDie))
+
+  const list = await app.request("/api/pty", { headers })
+  expect((await list.json()).data.map((item: { id: string }) => item.id)).toEqual([id])
+  expect((await app.request(`/api/pty/${id}`, { headers })).status).toBe(200)
+  expect(await (await app.request(PtyPaths.list, { headers })).json()).toEqual([])
+  expect((await app.request(`/api/pty/${id}`, { method: "DELETE", headers })).status).toBe(204)
+  expect((await app.request(`/api/pty/${id}`, { headers })).status).toBe(404)
+})
