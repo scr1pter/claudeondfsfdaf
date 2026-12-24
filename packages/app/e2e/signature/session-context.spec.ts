@@ -672,18 +672,13 @@ test("the note in a subagent's session opens Background tasks and goes back to t
   await expect.poll(() => page.url()).toContain("ses_recheck")
 })
 
-for (const way of ["the keyboard", "the mouse"])
-  test(`back in the main session with ${way}, its message box has the keyboard`, async ({ page }) => {
-    await load(page, { route: CHILD_ROUTE })
-    const back = page.getByRole("button", { name: "Back to main session" })
-    if (way === "the mouse") await back.click()
-    if (way === "the keyboard") {
-      await back.focus()
-      await page.keyboard.press("Enter")
-    }
-    await expect.poll(() => page.url()).toContain("ses_recheck")
-    await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
-  })
+test("back in the main session with a key, its message box has the keyboard", async ({ page }) => {
+  await load(page, { route: CHILD_ROUTE })
+  await page.getByRole("button", { name: "Back to main session" }).focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => page.url()).toContain("ses_recheck")
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+})
 
 test("flag off: today's Context tab and today's not-found block", async ({ page }) => {
   await load(page, { on: false })

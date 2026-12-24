@@ -2,7 +2,7 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js"
+import { For, Show, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
@@ -12,6 +12,7 @@ import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
 import { stripSubagentSuffix } from "@/features/background-tasks/subagent-model"
 import { giveFocus } from "./docks-session"
+import { keepKeyboard } from "./keep-keyboard"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
 const NAME = "\u0001"
@@ -109,7 +110,12 @@ export function SignatureQueueDock(props: {
       ? language.t("vxs.composer.queue.paused")
       : language.t("session.followupDock.paused", { reason })
   return (
-    <section data-vxs-composer="queue" data-vxs-dock="" aria-label={language.t("vxs.composer.queue.title")}>
+    <section
+      ref={keepKeyboard}
+      data-vxs-composer="queue"
+      data-vxs-dock=""
+      aria-label={language.t("vxs.composer.queue.title")}
+    >
       <For each={props.items}>
         {(item) => (
           <div data-slot="row" data-failed={item.failed ? "" : undefined}>
@@ -232,22 +238,10 @@ export function SignatureChildNotice(props: {
     const id = child()?.parentID
     return stripSubagentSuffix(id ? sync().session.get(id)?.title : undefined)
   }
-  let root!: HTMLDivElement
-  // Back in the main session this notice is gone, and the focus with it: that session's message box takes it. An ask
-  // that waits there has taken it by then.
-  onCleanup(() => {
-    if (!root.contains(document.activeElement)) return
-    requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return
-      document
-        .querySelector<HTMLElement>('[data-component="session-composer-region"] [data-component="prompt-input"]')
-        ?.focus({ preventScroll: true })
-    })
-  })
   return (
     <div
       ref={(el) => {
-        root = el
+        keepKeyboard(el)
         props.ref(el)
       }}
       role="note"

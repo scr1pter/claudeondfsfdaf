@@ -28,6 +28,7 @@ import { createQuestionDock, type SessionQuestionDock } from "@/pages/session/co
 import type { SessionRevertDock } from "@/pages/session/composer/session-revert-dock"
 import { createTodoSummary, type SessionTodoDock } from "@/pages/session/composer/session-todo-dock"
 import { closeSignatureOverlay, openSignatureOverlays } from "@/signature/frame/overlays"
+import { keepKeyboard } from "./keep-keyboard"
 import { DiamondGlyph, OrbitGlyph } from "@/signature/sidebar/glyphs"
 import { ReadyGlyph, SwitchGlyph } from "@/signature/sidebar/tree/glyphs"
 import { useLanguage } from "@/context/language"
@@ -606,6 +607,7 @@ export function SignatureRevertDock(props: ComponentProps<typeof SessionRevertDo
   const tip = () => language.t(open() ? "session.revertDock.collapse" : "session.revertDock.expand")
   return (
     <section
+      ref={keepKeyboard}
       data-component="session-revert-dock"
       data-vxs-composer="revert"
       data-vxs-dock=""
@@ -659,6 +661,7 @@ export function SignatureInterruptedDock(props: ComponentProps<typeof SessionInt
   const language = useLanguage()
   return (
     <section
+      ref={keepKeyboard}
       data-component="session-interrupted-dock"
       data-vxs-composer="interrupted"
       data-vxs-dock=""

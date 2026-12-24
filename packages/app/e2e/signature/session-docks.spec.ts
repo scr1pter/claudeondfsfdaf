@@ -1384,6 +1384,45 @@ test("the stopped subagents: resume them all, or put the notice away", async ({ 
   await expect(dock).toHaveCount(0)
 })
 
+for (const item of [
+  { button: "Resume all", options: { header: true, interrupted: true } },
+  { button: "Dismiss", options: { header: true, interrupted: true } },
+  { button: /^Restore message: Rename/, options: { header: true, revert: true } },
+  { button: /^Restore message: Then/, options: { header: true, revert: true } },
+  { button: "Steer", options: { ...busy, queue: "waiting" as const } },
+  { button: "Remove from queue", options: { ...busy, queue: "waiting" as const } },
+  { button: "Resume", options: { header: true, queue: "paused" as const } },
+  { button: "Not now", options: { header: true }, words: SPLIT },
+  { button: "Not now", options: { header: true, tried: true }, words: "Fix the crash on start" },
+  { button: "Use", options: { header: true, tried: true }, words: "Fix the crash on start" },
+])
+  test(`${item.button} pressed ${item.words ? `over "${item.words}" ` : ""}with a key leaves the keyboard in the message box`, async ({
+    page,
+  }) => {
+    const app = await open(page, item.options)
+    if (item.words) {
+      await app.editor.click()
+      await page.keyboard.type(item.words)
+    }
+    const button = page
+      .locator('[data-component="session-composer-region"]')
+      .getByRole("button", { name: item.button, exact: true })
+      .first()
+    await button.focus()
+    await expect(button).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(app.editor).toBeFocused()
+  })
+
+test("a click on a dock's button leaves the message box alone, so a phone's keyboard stays away", async ({ page }) => {
+  const app = await open(page, { header: true, interrupted: true })
+  const dock = page.getByRole("region", { name: "Stopped subagents" })
+  await dock.getByRole("button", { name: "Dismiss" }).click()
+  await expect(dock).toHaveCount(0)
+  await page.waitForTimeout(200)
+  await expect(app.editor).not.toBeFocused()
+})
+
 test("the suggestion to delegate hands over the tasks, and Not now puts it away until the text changes", async ({
   page,
 }) => {
