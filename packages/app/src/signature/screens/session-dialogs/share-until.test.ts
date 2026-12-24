@@ -184,6 +184,91 @@ test("an answer that goes on with a command is not taken for a command line of t
   expect(ends(list).end("m1")).toBe("m7")
 })
 
+// A question that no longer fit: the engine writes a summary and asks it once more itself.
+const overflow = { type: "compaction", auto: true, overflow: true } as Partial<Part>
+const summarized = (id: string, parentID: string, error?: string) => ({
+  ...answer(id, parentID, words("What was said so far")),
+  summary: true,
+  ...(error ? { error: { name: error, data: {} } } : {}),
+})
+
+test("a question the engine asked again after an overflow is listed once, and its answer is the later one", () => {
+  const list = [
+    user("m1", words("First question")),
+    answer("m2", "m1"),
+    user("m3", words("Look at this"), picture),
+    answer("m4", "m3"),
+    user("m5", overflow),
+    summarized("m6", "m5"),
+    user("m7", words("Look at this"), words("[Attached image/png: a.png]")),
+    answer("m8", "m7"),
+    user("m9", words("Look at this")),
+    answer("n1", "m9"),
+  ]
+  const found = ends(list)
+  expect(found.questions.map((message) => message.id)).toEqual(["m1", "m3", "m9"])
+  expect(found.end("m1")).toBe("m2")
+  expect(found.end("m3")).toBe("m8")
+  expect(found.end("m9")).toBe("n1")
+  expect(found.reading("m7")?.id).toBe("m3")
+  // It can overflow again: the second repeat is the same question too.
+  const twice = [
+    ...list.slice(0, 7),
+    user("m8", overflow),
+    summarized("m9", "m8"),
+    user("n1", words("Look at this"), words("[Attached image/png: a.png]")),
+    answer("n2", "n1"),
+  ]
+  expect(ends(twice).questions.map((message) => message.id)).toEqual(["m1", "m3"])
+  expect(ends(twice).end("m3")).toBe("n2")
+})
+
+test("a question sent while the engine made room stays one of its own, and never comes along", () => {
+  const list = [
+    user("m1", words("First question")),
+    answer("m2", "m1"),
+    user("m3", words("Long question")),
+    answer("m4", "m3"),
+    user("m5", overflow),
+    user("m6", words("And one more thing")),
+    summarized("m7", "m5"),
+    user("m8", words("Long question")),
+    answer("m9", "m8"),
+  ]
+  const found = ends(list)
+  expect(found.questions.map((message) => message.id)).toEqual(["m1", "m3", "m6"])
+  expect(found.end("m3") < "m6").toBe(true)
+  expect(found.end("m6")).toBe("m9")
+})
+
+test("the same words from the person are a question of their own when the engine did not ask again", () => {
+  const until = (...rest: Parameters<typeof ends>[0]) =>
+    ends([
+      user("m1", words("First question")),
+      answer("m2", "m1"),
+      user("m3", words("Go on")),
+      answer("m4", "m3"),
+      ...rest,
+    ]).questions.map((message) => message.id)
+  const again = [user("m9", words("Go on")), answer("n1", "m9")]
+  // The summary failed, the engine only said to continue, or the summary was not for an overflow.
+  expect(until(user("m5", overflow), summarized("m6", "m5", "ContextOverflowError"), ...again)).toEqual([
+    "m1",
+    "m3",
+    "m9",
+  ])
+  expect(
+    until(
+      user("m5", overflow),
+      summarized("m6", "m5"),
+      user("m7", { ...GO_ON, metadata: { compaction_continue: true } } as Partial<Part>),
+      answer("m8", "m7"),
+      ...again,
+    ),
+  ).toEqual(["m1", "m3", "m9"])
+  expect(until(user("m5", summary), summarized("m6", "m5"), ...again)).toEqual(["m1", "m3", "m9"])
+})
+
 test("a question with only a picture, asked again after an overflow, is offered with its answer", () => {
   const list = [
     user("m1", words(""), picture),

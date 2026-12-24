@@ -4,6 +4,9 @@ import type { Message, Part, UserMessage } from "@vectordevai/sdk/v2/client"
 // What the engine writes for the person when they run a command line (packages/engine/src/session/prompt.ts).
 const SHELL = "The following tool was executed by the user"
 
+// The files the engine takes out of a question it asks again (its util/media.ts).
+const isMedia = (mime: string) => mime.startsWith("image/") || mime === "application/pdf"
+
 type Place = { id: string; created: number }
 const place = (message: Message): Place => ({ id: message.id, created: message.time.created })
 
@@ -21,6 +24,8 @@ export function shareEnds(input: {
   const parts = (id: string) => input.data.part[id] ?? []
   const line = (text: string) => text.replace(/\n/g, " ").slice(0, 200)
   const shell = (part: Part) => part.type === "text" && !!part.synthetic && part.text === SHELL
+  // The engine's own word to continue after a summary, when it does not ask the question again.
+  const goesOn = (id: string) => parts(id).some((part) => part.type === "text" && !!part.metadata?.compaction_continue)
   const name = (message: UserMessage) => {
     // The first text can be empty: a question with a picture, asked again after an overflow, says so in the next one.
     const text = parts(message.id)
@@ -38,20 +43,52 @@ export function shareEnds(input: {
     const command = run.flatMap((part) => (part.type === "tool" ? [part.state.input.command] : []))[0]
     return typeof command === "string" ? `$ ${line(command)}` : undefined
   }
+  // What the person put into a message, as the engine writes it down when it asks again: a picture becomes a line.
+  const written = (id: string) =>
+    parts(id).flatMap((part) => {
+      if (part.type === "text") return part.synthetic ? [] : [part.text]
+      if (part.type === "subtask") return [part.prompt]
+      if (part.type !== "file") return []
+      return [isMedia(part.mime) ? `[Attached ${part.mime}: ${part.filename ?? "file"}]` : part.url]
+    })
+  const summary = (id: string) => parts(id).find((part) => part.type === "compaction")
+  // A question too long to answer is asked once more by the engine, behind the summary that made room for it
+  // (packages/engine/src/session/compaction.ts). The person asked it once, so it is listed once, with that answer.
+  const repeated = new Set(
+    kept.flatMap((message, index) => {
+      if (!summary(message.id)?.overflow) return []
+      const made = kept.some(
+        (reply) => reply.role === "assistant" && reply.parentID === message.id && reply.summary && !reply.error,
+      )
+      const asked = kept.slice(0, index).findLast((other) => other.role === "user" && !summary(other.id))
+      const question = made && asked ? written(asked.id) : []
+      if (!question.length) return []
+      const again = kept
+        .slice(index + 1)
+        .find(
+          (other) =>
+            other.role === "user" &&
+            (summary(other.id) || written(other.id).join("\0") === question.join("\0") || goesOn(other.id)),
+        )
+      return again && !summary(again.id) && !goesOn(again.id) ? [again.id] : []
+    }),
+  )
   const questions = kept.flatMap((message) => {
-    const text = message.role === "user" && name(message)
+    const text = message.role === "user" && !repeated.has(message.id) && name(message)
     return text ? [{ id: message.id, text, created: message.time.created }] : []
   })
   const named = new Set(questions.map((question) => question.id))
-  // Written by the engine to go on with the same answer: an automatic summary and its word to continue, a judge's
-  // verdict, a background agent's report. A summary the person asked for is theirs. Any other message without a name is
+  // Written by the engine to go on with the same answer: an automatic summary, its word to continue or the question once
+  // more, a judge's verdict, a background agent's report. A summary the person asked for is theirs. Any other message without a name is
   // not known to be the engine's, so an answer stops before it.
   const automatic = (message: Message) =>
-    !named.has(message.id) &&
-    parts(message.id).length > 0 &&
-    parts(message.id).every(
-      (part) => (part.type === "compaction" && part.auto) || (part.type === "text" && !!part.synthetic && !shell(part)),
-    )
+    repeated.has(message.id) ||
+    (!named.has(message.id) &&
+      parts(message.id).length > 0 &&
+      parts(message.id).every(
+        (part) =>
+          (part.type === "compaction" && part.auto) || (part.type === "text" && !!part.synthetic && !shell(part)),
+      ))
   // Read out of the store once: the search below goes through them for every answer.
   const own = kept.flatMap((message) => (message.role === "user" && !automatic(message) ? [place(message)] : []))
   // The sender's clock makes the id of the person's messages, the engine's clock their time. A question can reach the
