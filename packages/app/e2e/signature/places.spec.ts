@@ -10,6 +10,7 @@ import { active, answer, crash, dismiss, list, open, review } from "./vectorscop
 const place = (page: Page, id: string) => page.locator(`[data-vxs-place="${id}"]`)
 const verb = (page: Page, name: string) =>
   page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: new RegExp(`^${name}`) })
+const close = (page: Page, name: string) => page.getByRole("button", { name: `Close ${name}` })
 const composer = (page: Page) => page.locator('[data-component="prompt-input"]')
 const row = (page: Page) => list(page).getByRole("button", { name: /Warn on review/ })
 
@@ -25,7 +26,8 @@ for (const [id, name] of [
 
     // From the sidebar, whose button is still there.
     await verb(page, name).click()
-    await expect(place(page, id)).toBeVisible()
+    // The page is there: before that there is nothing yet that the key could close.
+    await expect(close(page, name)).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(place(page, id)).toHaveCount(0)
     expect(page.url()).toBe(from)
@@ -33,6 +35,34 @@ for (const [id, name] of [
     // The key closed the place, and did nothing more.
     await expect(composer(page)).toBeVisible()
   })
+
+test("Agent Dashboard, opened from More: Escape goes back, also from the sidebar", async ({ page }) => {
+  const { from } = await open(page, { review: true })
+  await page.keyboard.press("Escape")
+  await expect(place(page, "vectorscope")).toHaveCount(0)
+  for (const where of ["the page", "the sidebar"]) {
+    await verb(page, "More").click()
+    await page.getByRole("menuitem", { name: /^Agent Dashboard/ }).click()
+    await expect(close(page, "Agent Dashboard")).toBeVisible()
+    if (where === "the sidebar") await verb(page, "Search").focus()
+    await page.keyboard.press("Escape")
+    await expect(place(page, "agent-dashboard")).toHaveCount(0)
+    expect(page.url()).toBe(from)
+    // The menu's row is gone: the keyboard goes on from the sidebar or the message box, not from nowhere.
+    await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true)
+  }
+})
+
+test("Connected tools, opened by its address: Escape goes Home", async ({ page }) => {
+  const setup = artifacts()
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto("/place/connections")
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await expect(close(page, "Connected tools")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(place(page, "connections")).toHaveCount(0)
+})
 
 test("Escape gives the focus back also when it was on something in the place", async ({ page }) => {
   await open(page, { review: true })
