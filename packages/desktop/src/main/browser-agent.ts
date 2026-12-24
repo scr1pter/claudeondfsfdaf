@@ -2295,12 +2295,16 @@ export async function runBrowserAgent(
   // not run when its turn comes: what was asked for it was asked for a turn the user has since stopped.
   const report = immediate
     ? run()
-    : queueTurn(context, () => refused() ?? run(), (reason) => {
-        // The command given up stops at its next step, and its hold on the browser ends with its turn, so the user's own
-        // clicks count again.
-        ended.end?.()
-        return reason === "closed" ? closedReport(command) : timedOutReport(context, command)
-      })
+    : queueTurn(
+        context,
+        () => refused() ?? run(),
+        (reason) => {
+          // The command given up stops at its next step, and its hold on the browser ends with its turn, so the user's
+          // own clicks count again.
+          ended.end?.()
+          return reason === "closed" ? closedReport(command) : timedOutReport(context, command)
+        },
+      )
   const told = agent
     ? report.then((result) => (stale() ? staleReport() : withoutPrivate(context, command, started.tab, result)))
     : report
