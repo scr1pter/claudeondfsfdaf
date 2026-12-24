@@ -9,7 +9,8 @@ import { cmp } from "./utils"
 const ENGINE_LIMIT = 100
 
 export async function loadRootSessionsWithFallback(input: RootLoadArgs) {
-  const query = { directory: input.directory, roots: true, ...(input.active ? { archived: false } : {}) } as const
+  const active = { archived: false } as const
+  const query = { directory: input.directory, roots: true, ...(input.active ? active : {}) } as const
   try {
     const result = await input.list({ ...query, limit: input.limit })
     return {
