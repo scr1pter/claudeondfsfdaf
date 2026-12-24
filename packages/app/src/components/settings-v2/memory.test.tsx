@@ -123,22 +123,31 @@ const entry = (fields: Partial<MemoryEntryView> = {}): MemoryEntryView => ({
 })
 
 /** The page against a memory client that answers each create and update with the next of the test's answers. */
-function mount(input: { entries?: MemoryEntryView[]; answers?: Answer[]; server?: object; tab?: "about" } = {}) {
+function mount(
+  input: {
+    entries?: MemoryEntryView[]
+    /** What the engine lists each time it is asked, instead of the same entries. */
+    list?: () => MemoryEntryView[]
+    answers?: Answer[]
+    server?: object
+    tab?: "about"
+  } = {},
+) {
   const answers = [...(input.answers ?? [])]
   const calls: { name: string; input: unknown }[] = []
   const answer = (name: string) => async (value: unknown) => {
     calls.push({ name, input: value })
     return answers.shift() ?? { error: new Error(`unexpected ${name}`) }
   }
-  const listed = {
-    entries: input.entries ?? [],
+  const listed = () => ({
+    entries: input.list?.() ?? input.entries ?? [],
     files: FILES,
     stats: { active: 1, review: 0, archived: 0, digestTokens: 0 },
-  }
+  })
   contexts.server = { current: input.server ?? BUILTIN, key: "server" }
   contexts.client = {
     memory: {
-      list: async () => ({ data: listed, response: { status: 200 } }),
+      list: async () => ({ data: listed(), response: { status: 200 } }),
       get: async () => ({ data: { evidence: [] } }),
       settings: { get: async () => ({ data: { learning: true, facets: {} } }), update: answer("settings") },
       create: answer("create"),
@@ -232,5 +241,59 @@ describe("Settings → Memory", () => {
     await until(() => remote.host.textContent?.includes(FILES.memory) === true)
     expect(remote.host.querySelector('[data-testid="local-memory-panel"]')).toBeNull()
     expect(remote.host.textContent).toContain("connected server")
+  })
+
+  test("an edit in one entry outlives a change to another, on the list and on About you", async () => {
+    for (const tab of [undefined, "about" as const]) {
+      const uses = { count: 0 }
+      const page = mount({
+        ...(tab ? { tab } : {}),
+        // As an engine answers: new objects each time, one of them changed.
+        list: () => [entry({ uses: uses.count++ }), entry({ id: "mem_2", text: "Write plain English." })],
+        answers: [{ data: entry({ id: "mem_2" }) }],
+      })
+      const rows = () => [
+        ...page.host.querySelectorAll(
+          '[data-component="settings-memory-entry"], [data-component="settings-memory-about-entry"]',
+        ),
+      ]
+      const button = (row: Element, text: string) =>
+        [...row.querySelectorAll("button")].find((item) => item.textContent?.trim() === text)
+      await until(() => rows().some((row) => Boolean(button(row, "Edit"))))
+      const first = () => rows().find((row) => row.textContent?.includes("mem_1"))!
+      const second = () => rows().find((row) => row.textContent?.includes("mem_2"))!
+      button(first(), "Edit")!.click()
+      page.type(first().querySelector("textarea")!, "Keep answers short and")
+      button(second(), "Forget")!.click()
+      const before = uses.count
+      window.dispatchEvent(new Event("focus"))
+      await until(() => uses.count > before)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(first().querySelector("textarea")?.value).toBe("Keep answers short and")
+      expect(second().textContent).toContain("Forget this for good?")
+      cleanups.pop()!()
+      document.body.replaceChildren()
+    }
+  })
+
+  test("returning to the window lists what changed meanwhile, and an engine that is gone leaves the page", async () => {
+    const answers: (() => MemoryEntryView[])[] = []
+    const kept = [entry(), entry({ id: "mem_2", text: "Write plain English." })]
+    const page = mount({ list: () => (answers.shift() ?? (() => kept))() })
+    const texts = () =>
+      [...page.host.querySelectorAll('[data-component="settings-memory-entry"]')].map((row) => row.textContent)
+    await until(() => texts().length > 1)
+    const gone = () => {
+      throw new Error("The engine is not running")
+    }
+    answers.push(gone, gone)
+    window.dispatchEvent(new Event("focus"))
+    await until(() => answers.length === 0 && page.host.textContent!.includes("Memory is not available."))
+    expect(texts().some((text) => text?.includes("Write plain English."))).toBe(true)
+    kept.pop()
+    window.dispatchEvent(new Event("focus"))
+    await until(() => !texts().some((text) => text?.includes("Write plain English.")))
+    expect(texts().some((text) => text?.includes("Keep answers short."))).toBe(true)
+    expect(page.host.textContent).not.toContain("Memory is not available.")
   })
 })
