@@ -314,6 +314,97 @@ test("ready: an approval that fails in the dock keeps the focus, the comment and
   await expect(chips(page)).toContainText("Plan · Step 3")
 })
 
+for (const where of ["dock", "pane"] as const)
+  for (const answer of ["sent", "refused"] as const)
+    test(`ready: an approval from the ${where} that is ${answer} after another session was opened stays with its own`, async ({
+      page,
+    }) => {
+      const gate = Promise.withResolvers<void>()
+      const sent = await open(page, {
+        intercept: (page) =>
+          page.route(new RegExp(`/session/${WARN_ID}/prompt_async(?:\\?|$)`), async (route) => {
+            await gate.promise
+            if (answer === "sent") return route.fallback()
+            return route.fulfill({
+              status: 500,
+              headers: { "access-control-allow-origin": "*" },
+              json: { name: "UnknownError", data: { message: "no" } },
+            })
+          }),
+      })
+      const go = (title: string) => page.getByText(title, { exact: true }).first().click()
+      const other = "Release 1.99.114 checklist"
+      await expect(readyDock(page)).toBeVisible()
+      // The other session accepts everything on its own already, and has to go on doing so.
+      await go(other)
+      await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+      await mode(page).click()
+      await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+      await expect(mode(page)).toHaveAccessibleName("Mode: Full access")
+      await page.goBack()
+      await openPane(page)
+      await footer(page).getByRole("button", { name: "Run in Manual", exact: true }).click()
+      await page.getByRole("menuitemradio", { name: /^Full access/ }).click()
+      await (where === "dock" ? readyDock(page) : footer(page))
+        .getByRole("button", { name: "Approve and run", exact: true })
+        .click()
+      await only(sent)
+      await go(other)
+      await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+      const answered = page.waitForResponse((response) => posts(response.request()))
+      gate.resolve()
+      await answered
+      // Time for what follows the answer: nothing of it may show here.
+      await page.waitForTimeout(500)
+      await expect(mode(page)).toHaveAccessibleName("Mode: Full access")
+      const accepted = await page.evaluate((id) => {
+        const stored = Object.values({ ...localStorage }).filter((value) => /autoAccept/i.test(value))
+        return stored
+          .flatMap((value) => Object.entries(JSON.parse(value).autoAccept ?? {}))
+          .filter(([key]) => key.includes(id))
+      }, WARN_ID)
+      expect(accepted.map(([, value]) => value)).toEqual([answer === "sent"])
+      await page.goBack()
+      await expect(chips(page)).toHaveCount(answer === "sent" ? 0 : 1)
+    })
+
+test("drafting: Discard while Vector asks a question stops the run too, in its own session", async ({ page }) => {
+  const calls: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && /\/session\/[^/]+\/(abort|message)$/.test(path))
+      calls.push(path.split("/session/")[1]!)
+  })
+  const gate = Promise.withResolvers<void>()
+  await open(page, {
+    state: "drafting",
+    tune: (mock) => {
+      mock.questions = [
+        {
+          id: "que_plan",
+          sessionID: WARN_ID,
+          questions: [
+            { header: "Scope", question: "Which cards?", options: [{ label: "All", description: "Every card" }] },
+          ],
+        },
+      ]
+    },
+    intercept: (page) =>
+      page.route(new RegExp(`/session/${WARN_ID}/abort`), async (route) => {
+        await gate.promise
+        return route.fallback()
+      }),
+  })
+  await expect(page.getByText("Which cards?")).toBeVisible()
+  await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
+  await expect.poll(() => calls).toEqual([`${WARN_ID}/abort`])
+  await page.getByText("Release 1.99.114 checklist", { exact: true }).first().click()
+  await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+  gate.resolve()
+  await expect.poll(() => calls).toEqual([`${WARN_ID}/abort`, `${WARN_ID}/message`])
+})
+
 test("ready: without a connection the dock cannot approve", async ({ page }) => {
   const sent = await open(page)
   const approve = readyDock(page).getByRole("button", { name: "Approve and run", exact: true })
