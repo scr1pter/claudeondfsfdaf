@@ -154,6 +154,26 @@ const plan = (version: string): Plan => ({
   minutes: 30,
 })
 
+/** The board's plans of the two workflows that ask for nothing. */
+const others: Record<string, Partial<Plan>> = {
+  deps: {
+    stages: [
+      stage("find", "Find outdated packages in every workspace", 1),
+      stage("open", "Open one pull request per package group", 2),
+    ],
+    maxAgents: 3,
+    concurrency: 3,
+  },
+  "vector-docs": {
+    stages: [
+      stage("compare", "Compare the docs with pull requests merged since the last release", 1),
+      stage("draft", "Draft fixes for the pages that drifted", 1),
+    ],
+    maxAgents: 2,
+    concurrency: 1,
+  },
+}
+
 const enginePlan = (version: string): Plan => {
   const base = plan(version)
   const [bump, dryRun, notes] = base.stages
@@ -226,7 +246,7 @@ function validate(options: Options, body: { name?: string; spec?: string; inputs
     ok: true,
     issues: [],
     warnings: options.engine ? [WARNING] : [],
-    plan: version ? answer : { ...answer, title: title ?? answer.title },
+    plan: version ? answer : { ...answer, ...others[body.name ?? ""], title: title ?? answer.title },
   }
 }
 
