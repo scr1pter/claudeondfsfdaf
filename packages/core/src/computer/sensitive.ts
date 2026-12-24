@@ -297,11 +297,13 @@ export function classify(step: Step, inspect: Computer.InspectResult, ctx: Conte
     /\t[^]*[^\S\t]/.test(step.text)
   )
     return ask("unclear")
-  // A page's field can send on Enter whatever the page is: a web chat, a comment, a form.
+  // A page's field can send on Enter whatever the page is: a web chat, a comment, a form. An app that Vector does not
+  // know can be a chat too, and then only the name of the field says so.
   if (
-    inspect.category === "browser" &&
     (key?.key === "enter" || (step.kind === "type" && /[\r\n]/.test(step.text))) &&
-    takesText(inspect.element)
+    takesText(inspect.element) &&
+    (inspect.category === "browser" ||
+      (inspect.category === "general" && ComputerWords.says("message", inspect.element?.label ?? "", Infinity)))
   )
     return ask("unclear")
   return undefined
