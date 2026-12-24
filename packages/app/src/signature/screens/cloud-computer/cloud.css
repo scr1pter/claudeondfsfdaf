@@ -88,7 +88,8 @@ html[data-shell="signature"] [data-vxs-cloud="bar"] [data-slot="actions"] {
   max-width: 100%;
 }
 
-html[data-shell="signature"] [data-vxs-cloud="bar"] [data-component="vxs-button"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-cloud="bar"][data-vxs-cloud] [data-component="vxs-button"] {
   border-radius: 7px;
 }
 

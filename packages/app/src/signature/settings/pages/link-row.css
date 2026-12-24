@@ -33,6 +33,6 @@ html[data-shell="signature"] [data-vxs-link-row] [data-part="meta"] {
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-link-row] [data-component="vxs-button"][data-kind="ghost"] {
+html[data-shell="signature"] [data-vxs-link-row] [data-component="vxs-button"][data-kind="ghost"]:not(:hover) {
   color: var(--vxs-text-2);
 }
