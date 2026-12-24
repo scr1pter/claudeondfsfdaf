@@ -1,7 +1,7 @@
 // One host group (FRAME 3.7; Chat 216-231, More 205-296): the host row with its glyph, name and state, "View" and "+",
 // then its repositories (or label groups), each with its rows and "Show N more". The host row collapses its group
 // (Chat) and then shows the host's counts; with three hosts or more it opens the Hosts menu instead (More).
-import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
+import { createComputed, createEffect, createMemo, createSignal, Match, on, Show, Switch } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { FirstRunRows, useFirstRun } from "../../screens/onboarding/first-run"
@@ -197,6 +197,23 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
         : ctx.t("vxs.tree.project.active", { count: counts().active }),
     ].join(" · ")
 
+  // "Show N more" goes with the rows it brings, and the keyboard goes on at the first of them. A computed runs before
+  // the line is taken away, an effect after the rows are drawn (focus.ts).
+  let line: HTMLButtonElement | undefined
+  let host: Element | null = null
+  createComputed(() => {
+    list()
+    host = line && line === document.activeElement ? line.closest('[data-vxs-part="tree-host"]') : null
+  })
+  createEffect(
+    on(list, (now, before) => {
+      if (!host || document.activeElement !== document.body) return
+      const had = before?.rows.map((row) => row.id)
+      const first = now.rows.find((row) => !had?.includes(row.id))
+      focusRow(host, [...(first ? [first.id] : []), props.group.key])
+    }),
+  )
+
   return (
     <>
       <Switch>
@@ -269,7 +286,12 @@ function Group(props: { tree: Tree; group: TreeGroup }) {
         </Show>
         <Show when={list().more || list().uncounted}>
           <div data-vxs-part="tree-more">
-            <button type="button" data-component="vxs-tree-more" onClick={() => void props.tree.unfold(props.group)}>
+            <button
+              ref={line}
+              type="button"
+              data-component="vxs-tree-more"
+              onClick={() => void props.tree.unfold(props.group)}
+            >
               {rest()}
             </button>
           </div>

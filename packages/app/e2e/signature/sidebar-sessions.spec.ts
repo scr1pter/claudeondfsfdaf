@@ -125,7 +125,9 @@ function serve(
           if (asked(route, "PATCH")) return json(route, update(id, route.request().postDataJSON()))
           if (!asked(route)) return route.fallback()
           const row = find(id)
-          return row ? json(route, row) : json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
+          return row
+            ? json(route, row)
+            : json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
         })
         await page.route(/\/project(?:\?|$)/, async (route) => {
           if (!asked(route)) return route.fallback()
@@ -164,7 +166,10 @@ function serve(
         await page.route(/\/session\/status(?:\?|$)/, (route) => {
           const directory = folder(route)
           if (!directory) return route.fallback()
-          return json(route, Object.fromEntries((options.running?.[directory] ?? []).map((id) => [id, { type: "busy" }])))
+          return json(
+            route,
+            Object.fromEntries((options.running?.[directory] ?? []).map((id) => [id, { type: "busy" }])),
+          )
         })
       },
     }),
@@ -207,7 +212,8 @@ const names = (page: Page, selector: string) =>
 /** This repository's own rows: its sessions' ids start with ses_x_. */
 const listed = (page: Page) =>
   names(page, '[data-vxs-part="tree-host"] [data-vxs-key^="ses_x_"] [data-component="vxs-tree-row"]')
-const inLive = (page: Page) => names(page, '[data-vxs-part="live"] [data-vxs-key^="ses_x_"] [data-component="vxs-tree-row"]')
+const inLive = (page: Page) =>
+  names(page, '[data-vxs-part="live"] [data-vxs-key^="ses_x_"] [data-component="vxs-tree-row"]')
 const pinned = (page: Page) => names(page, '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]')
 const row = (page: Page, id: string) => page.locator(`[data-vxs-part="tree-host"] [data-vxs-key="${id}"]`)
 /** The line under a repository's rows that opens the rest. */
@@ -254,7 +260,28 @@ test("Show more reads every folder of the repository", async ({ page }) => {
   await expect(more(page)).toHaveText("Show 16 more")
   await more(page).getByRole("button").click()
   await expect.poll(() => listed(page)).toHaveLength(17)
-  await expect(page.getByRole("button", { name: /^Show \d+ (more|sessions)$/ }).filter({ hasText: "16" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /^Show \d+ (more|sessions)$/ }).filter({ hasText: "16" })).toHaveCount(
+    0,
+  )
+})
+
+test("Show more hands the keyboard to the first row it brought", async ({ page }) => {
+  const server = serve([
+    ...many(3, "ses_x_new_", "New", 30),
+    ...many(8, "ses_x_old_", "Older", 3000),
+    ...many(2, "ses_x_tree_", "Worktree", 5000, { directory: WORKTREE }),
+  ])
+  await open(page, server)
+  await expect.poll(() => listed(page)).not.toHaveLength(0)
+  const before = await listed(page)
+  await more(page).getByRole("button").focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(async () => (await listed(page)).length).toBeGreaterThan(before.length)
+  const first = (await listed(page)).find((name) => !before.includes(name))!
+  await expect(page.locator('[data-vxs-part="tree-host"]').getByRole("button", { name: first })).toBeFocused()
+  // The next Tab goes on from there, not from the top of the window.
+  await page.keyboard.press("Tab")
+  await expect(page.locator('[data-vxs-part="tree-host"] :focus')).toHaveCount(1)
 })
 
 test("a row that Show more brought can be renamed and archived", async ({ page }) => {
@@ -382,12 +409,11 @@ test("Show more reaches every one of 250 sessions and gives no number it does no
 })
 
 for (const old of [false, true])
-  test(`archived sessions hide no older one${old ? ", also on a server that cannot leave them out" : ""}`, async ({ page }) => {
+  test(`archived sessions hide no older one${old ? ", also on a server that cannot leave them out" : ""}`, async ({
+    page,
+  }) => {
     const server = serve(
-      [
-        ...many(80, "ses_x_gone_", "Archived", 30).map(archived),
-        ...many(8, "ses_x_old_", "Older", 9000),
-      ],
+      [...many(80, "ses_x_gone_", "Archived", 30).map(archived), ...many(8, "ses_x_old_", "Older", 9000)],
       { old },
     )
     await open(page, server)
