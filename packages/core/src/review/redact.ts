@@ -77,10 +77,11 @@ const ADDRESS_PASSWORD = /(:\/\/)[^\s/@:"'<>[]{0,200}:(?!\d{1,5}(?:[/?#\s"'<>]|$
 const ADDRESS_USER = /\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>]+@/gi
 const SCHEME = /\b(Bearer|Basic|Digest)(\s+)(?!realm\b)[A-Za-z0-9+/=_\-.:~]{4,}/gi
 // "password hunter2": no separator, and a word that is not plain prose.
-const SPOKEN = /\b(pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)(\s+(?:is\s+)?)(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
+const SPOKEN =
+  /\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+(?:is\s+)?)(?!\(\d{1,3}\))(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
 // `password "x"` and "password is: x": what is quoted, or stands after the colon, is a value whatever it looks like.
 const SPOKEN_VALUE =
-  /(?<!\bunexpected[ \t])\b(pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)(\s+is\s*:\s*|\s+(?:is\s+)?(?=["'`]))("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|[^\s"'`,;]+)/gi
+  /(?<!\bunexpected[ \t])\b((?:pass(?:word|wd|phrase|code)|pwd|token|jwt|secret)\d{0,3})(\s+is\s*:\s*|\s+(?:is\s+)?(?=["'`]))("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|[^\s"'`,;]+)/gi
 const SPOKEN_CODE = /\b((?:otp|pin)\s+(?:is:?\s+)?|code\s+is:?\s+|code\s+(?=\d{6}))\d{4,10}\b/gi
 // "accessToken X": a name of several words, which prose has only before the words of NOT_GIVEN.
 const SPOKEN_NAME = /(?<![\w.-])([\w.-]+)([ \t]+)([^\s"'`,;:=()[\]{}<>]{6,})/g
@@ -96,7 +97,8 @@ const COOKIE_PAIR =
 const COOKIE_ROW = /\b((?:TRUE|FALSE)[ \t]+\/\S{0,200}[ \t]+(?:TRUE|FALSE)[ \t]+\d+[ \t]+\S{1,200}[ \t]+)\S[^\n]*/g
 
 // A name and its separator, at the start of the name alone, so a long run of letters is read once.
-const NAMED = /(?<![\w.-])([\w.-]+)((?:\[[\w.-]{0,40}\]){0,8}[\\"'`\]]*[ \t]*(?:=>|[:=]{1,3})\s*)/g
+const NAMED =
+  /(?<![\w.-])([\w.-]+)((?:\[[\w.-]{0,40}\]){0,8}[\\"'`\]]*[ \t]*(?:\(\d{1,3}\)[ \t]*)?(?:=>|[:=]{1,3})\s*)/g
 // Words that make a name a secret's wherever they stand in it, whole or run together with another (`authtoken`), and
 // those that do so only at its end. `author`, `keyboard` and `passed` are other words.
 const PASSWORD_WORD = /^(?:pass|pw|passkeys?)$|(?:pass(?:word|wd|phrase|code)s?|pwd)$/

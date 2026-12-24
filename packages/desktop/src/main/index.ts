@@ -67,7 +67,7 @@ import { readDesktopLocal, readDesktopZdr } from "./local-policy"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { cleanupStoreFiles, removeLegacyAccessFiles } from "./store-cleanup"
 import { startBrowserBridge, stopBrowserBridge } from "./browser-bridge"
-import { endFrames, setActivityTargets } from "./browser-agent"
+import { setActivityTargets } from "./browser-agent"
 import { forgetSignIns, watchOrigins } from "./browser-data"
 import { SPLIT_CACHE } from "./cookie-import/own-pages"
 import { getBrowserWatchers } from "./browser-window"
@@ -341,7 +341,6 @@ const main = Effect.gen(function* () {
   let quitPending = false
   app.on("before-quit", (event) => {
     quitting = true
-    endFrames()
     // Quitting through the app menu, Cmd+Q, or the updater is just as explicit
     // as the tray's own item, and window-all-closed still fires on the way out.
     requestQuit()

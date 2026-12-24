@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, jest, mock, spyOn, test } from "bun:test"
+import { describe, expect, jest, mock, spyOn, test } from "bun:test"
 import type { BrowserAgentInput } from "../preload/types"
 import { parseBrowserAgentInput } from "./browser-bridge-input"
 import { hasNativeView } from "./native-views"
@@ -67,6 +67,9 @@ const zooms = new Map<string, number>()
 // The debugger a tab's file chooser interception drives: it records what it was sent and can deliver an event.
 class FakeDebugger extends Emitter {
   attached = false
+  constructor(private readonly hasPage: () => boolean) {
+    super()
+  }
   readonly sent: { method: string; params?: unknown }[] = []
   attach() {
     if (debuggers.refuse) throw new Error("Another debugger is already attached")
@@ -79,6 +82,8 @@ class FakeDebugger extends Emitter {
     return this.attached
   }
   async sendCommand(method: string, params?: unknown) {
+    // As measured in Electron: asked before a tab's first page, this is never answered and does nothing.
+    if (method.startsWith("Emulation.setDevice") && !this.hasPage()) return new Promise<never>(() => undefined)
     this.sent.push({ method, ...(params === undefined ? {} : { params }) })
     return {}
   }
@@ -86,7 +91,7 @@ class FakeDebugger extends Emitter {
 
 class FakeContents extends Emitter {
   readonly id = ++ids.contents
-  readonly debugger = new FakeDebugger()
+  readonly debugger = new FakeDebugger(() => this.url !== "")
   url = ""
   title = ""
   loading = false
@@ -1689,29 +1694,41 @@ describe("the request log", () => {
 })
 
 describe("the device Inspect shows the page as", () => {
-  // Where typing by selector fails above, its page stays open, and is another session's on the same site.
-  beforeAll(() => run({ contextId: "ses_after_key", command: "closeBrowser" }, panel().event))
-  const device = { zoom: 0.5, radius: 12 }
+  const device = { width: 768, height: 1024, zoom: 0.5, radius: 12 }
+  const full = { deviceScaleFactor: 0, mobile: false, dontSetVisibleSize: true }
   const show = async (contextId: string) => {
-    const { event } = panel()
+    const { event, window } = panel()
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
-    return (input: Partial<BrowserAgentInput>) =>
+    const measure = (input: Partial<BrowserAgentInput>) =>
       run({ contextId, command: "setBounds", bounds: BOUNDS, ...input }, event)
+    return Object.assign(measure, { window })
   }
+  /** What the debugger was asked of a page's size, in order. */
+  const asked = (contents: FakeContents) =>
+    contents.debugger.sent.flatMap((item) =>
+      item.method === "Emulation.setDeviceMetricsOverride"
+        ? [item.params]
+        : item.method === "Emulation.clearDeviceMetricsOverride"
+          ? ["off"]
+          : [],
+    )
 
-  test("the page is scaled and its corners are round only while it is in the frame", async () => {
+  test("the page is laid out at its size, scaled and in round corners only while it is in the frame", async () => {
     await run({ contextId: "ses_device", command: "openUrl", url: "http://localhost:3000/" })
     const view = latest()
     const measure = await show("ses_device")
+    expect(asked(view.webContents)).toEqual([])
     await measure({ device })
-    expect([view.webContents.zoom, view.radius]).toEqual([0.5, 12])
-    // Another page on the same host waits behind it, and does not take the scale away.
+    // Measured again as it was, nothing is asked twice.
+    await measure({ device })
+    const on = { ...full, width: 768, height: 1024, scale: 0.5 }
+    expect([asked(view.webContents), view.radius]).toEqual([[on], 12])
     await run({ contextId: "ses_device", command: "openTab", url: "http://localhost:3000/two" })
-    await measure({ device })
-    expect([latest().webContents.zoom, latest().radius]).toEqual([0.5, 12])
-    expect(view.radius).toBe(0)
+    expect([asked(view.webContents), view.radius]).toEqual([[on, "off"], 0])
+    // The new tab has it once it has a page: before that, the debugger forgets it.
+    expect([asked(latest().webContents), latest().radius]).toEqual([[on], 12])
     await measure({})
-    expect([latest().webContents.zoom, latest().radius]).toEqual([1, 0])
+    expect([asked(latest().webContents), latest().radius]).toEqual([[on, "off"], 0])
     await run({ contextId: "ses_device", command: "closeBrowser" })
   })
 
@@ -1719,156 +1736,74 @@ describe("the device Inspect shows the page as", () => {
     await run({ contextId: "ses_undevice", command: "openUrl", url: "http://localhost:3000/" })
     const view = latest()
     const measure = await show("ses_undevice")
-    await measure({ device: { zoom: 0.01, radius: 6 } })
-    expect(view.webContents.zoom).toBe(0.25)
+    await measure({ device })
     await run({ contextId: "ses_undevice", command: "detach" })
-    expect([view.webContents.zoom, view.radius]).toEqual([1, 0])
+    expect([asked(view.webContents).at(-1), view.radius]).toEqual(["off", 0])
     await run({ contextId: "ses_undevice", command: "closeBrowser" })
   })
 
-  test("two tasks on one site never change each other's page: neither is scaled, and Inspect is told", async () => {
-    await run({ contextId: "ses_one", command: "openUrl", url: "http://localhost:3000/" })
-    const one = latest().webContents
-    const measure = await show("ses_one")
-    await measure({ device })
-    expect(one.zoom).toBe(0.5)
-    expect(agent.readBrowserAgentLogs("ses_one").zoom).toEqual({ least: 0.25, most: 5 })
-    // Vector opens the site for another task, in a page nobody sees.
-    await run({ contextId: "ses_two", command: "openUrl", url: "http://localhost:4000/hidden" })
-    const two = latest().webContents
-    expect([one.zoom, two.zoom]).toEqual([1, 1])
-    expect(agent.readBrowserAgentLogs("ses_one").zoom).toEqual({ least: 1, most: 1 })
-    expect(agent.readBrowserAgentLogs("ses_two").zoom).toBeUndefined()
-    await measure({ device })
-    expect([one.zoom, two.zoom]).toEqual([1, 1])
-    // It is behind another page of its task: it takes the frame's zoom, and loses it before Vector is back on it.
-    await run({ contextId: "ses_two", command: "openTab", url: "http://127.0.0.1:4000/" })
-    expect(one.zoom).toBe(0.5)
-    expect(latest().webContents.zoom).toBe(1)
-    await run({ contextId: "ses_two", command: "switchTab", tabId: "tab_1" })
-    expect([one.zoom, two.zoom]).toEqual([1, 1])
-    // Gone, the frame has the site for itself again.
-    await run({ contextId: "ses_two", command: "closeBrowser" })
-    await measure({ device })
-    expect(one.zoom).toBe(0.5)
-    await run({ contextId: "ses_one", command: "closeBrowser" })
-  })
-
-  test("a task that closes its browser leaves its frame's zoom on no other page of the site", async () => {
-    await run({ contextId: "ses_behind", command: "openUrl", url: "http://localhost:5000/" })
-    const behind = latest().webContents
-    await run({ contextId: "ses_behind", command: "openTab", url: "http://127.0.0.1:5000/" })
+  test("another page of the site, and the zoom a person set for it, are never touched", async () => {
+    zooms.set("localhost", 1.25)
+    await run({ contextId: "ses_other", command: "openUrl", url: "http://localhost:4000/" })
+    const other = latest().webContents
     await run({ contextId: "ses_framed", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
     const measure = await show("ses_framed")
     await measure({ device })
-    expect(behind.zoom).toBe(0.5)
-    await run({ contextId: "ses_framed", command: "closeBrowser" })
-    expect(behind.zoom).toBe(1)
-    await run({ contextId: "ses_behind", command: "closeBrowser" })
-  })
-
-  test("two tabs of one task on one site: the one in front always has its own frame, over a switch and a navigation", async () => {
-    const { event } = panel()
-    const id = { contextId: "ses_two_tabs" }
-    const show = (zoom?: number) =>
-      run({ ...id, command: "setBounds", bounds: BOUNDS, ...(zoom ? { device: { zoom, radius: 6 } } : {}) }, event)
-    await run({ ...id, command: "attach", bounds: BOUNDS }, event)
-    await run({ ...id, command: "openUrl", url: "http://localhost:3000/one" })
-    const one = latest().webContents
-    await show(0.5)
-    await run({ ...id, command: "openTab", url: "http://localhost:3000/two" })
-    const two = latest().webContents
-    await show(0.75)
-    expect(two.zoom).toBe(0.75)
-    await run({ ...id, command: "switchTab", tabId: "tab_1" })
-    await show(0.5)
-    expect(one.zoom).toBe(0.5)
-    // On another host it takes the frame along, and the host it left gives the other tab no zoom of it.
-    await run({ ...id, command: "openUrl", url: "http://127.0.0.1:3000/one" })
-    expect([one.zoom, two.zoom]).toEqual([0.5, 1])
-    await show()
-    expect([one.zoom, two.zoom]).toEqual([1, 1])
-    await run({ ...id, command: "closeBrowser" })
-  })
-
-  test("the limits of the zoom are told for the window's own zoom", async () => {
-    await run({ contextId: "ses_small", command: "openUrl", url: "http://localhost:3000/" })
-    const { event, window } = panel()
-    window.zoom = 0.5
-    await run({ contextId: "ses_small", command: "attach", bounds: BOUNDS }, event)
-    await run({ contextId: "ses_small", command: "setBounds", bounds: BOUNDS, device: { zoom: 0.3, radius: 6 } }, event)
-    expect(latest().webContents.zoom).toBe(0.25)
-    expect(agent.readBrowserAgentLogs("ses_small").zoom).toEqual({ least: 0.5, most: 10 })
-    await run({ contextId: "ses_small", command: "closeBrowser" })
-  })
-
-  test("a person's own zoom is touched only while a frame has the site, and is there again after it", async () => {
-    const own = { contextId: "ses_zoomed" }
-    await run({ ...own, command: "openUrl", url: "http://localhost:3000/" })
-    const page = latest().webContents
-    page.zoom = 1.25
-    const measure = await show(own.contextId)
-    await measure({})
-    await run({ ...own, command: "openUrl", url: "http://localhost:3000/again" })
-    await run({ ...own, command: "openTab", url: "http://localhost:3000/two" })
-    expect(page.zoom).toBe(1.25)
-    await measure({ device })
-    expect(page.zoom).toBe(0.5)
-    // Another task on the site: neither is scaled, and the frame is told what the page's zoom is.
-    await run({ contextId: "ses_same_site", command: "openUrl", url: "http://localhost:4000/" })
-    expect(page.zoom).toBe(1.25)
-    expect(agent.readBrowserAgentLogs(own.contextId).zoom).toEqual({ least: 1.25, most: 1.25 })
-    await run({ contextId: "ses_same_site", command: "closeBrowser" })
-    expect(page.zoom).toBe(0.5)
-    await measure({})
-    expect(page.zoom).toBe(1.25)
-    zooms.delete("localhost")
-    await run({ ...own, command: "closeBrowser" })
-  })
-
-  test("a site a frame left, or closed on, has its own zoom again", async () => {
-    const own = { contextId: "ses_zoom_left" }
-    await run({ ...own, command: "openUrl", url: "http://localhost:3000/" })
+    // Their zoom is taken out, so the page still has the device's size in its own pixels.
+    expect(asked(page)).toEqual([{ ...full, width: 960, height: 1280, scale: 0.4 }])
+    expect(agent.readBrowserAgentLogs("ses_framed").zoom).toBeUndefined()
+    // A site without a zoom, and a load that fails there, whose page has none either.
+    await run({ contextId: "ses_framed", command: "openUrl", url: "http://127.0.0.1:3000/" })
+    expect(asked(page).at(-1)).toEqual({ ...full, width: 768, height: 1024, scale: 0.5 })
+    await run({ contextId: "ses_framed", command: "openUrl", url: "http://localhost:3000/" })
+    zooms.set("localhost", 1)
+    page.emit("did-fail-provisional-load", {}, -102, "ERR_CONNECTION_REFUSED", "http://localhost:3000/", true)
+    expect(asked(page).at(-1)).toEqual({ ...full, width: 768, height: 1024, scale: 0.5 })
     zooms.set("localhost", 1.25)
-    const measure = await show(own.contextId)
-    await measure({ device })
-    // As soon as a page is there.
-    await run({ ...own, command: "openUrl", url: "http://127.0.0.1:3000/" })
-    await run({ contextId: "ses_same_site", command: "openUrl", url: "http://localhost:3000/" })
-    expect(latest().webContents.zoom).toBe(1.25)
-    // The browser closes, or Vector quits, in a frame.
-    await run({ contextId: "ses_same_site", command: "closeBrowser" })
-    await run({ ...own, command: "openUrl", url: "http://localhost:3000/" })
-    await measure({ device })
-    expect(zooms.get("localhost")).toBe(0.5)
-    await run({ ...own, command: "closeBrowser" })
-    expect(zooms.get("localhost")).toBe(1.25)
-    zooms.delete("localhost")
+    await run({ contextId: "ses_framed", command: "closeBrowser" })
+    expect(asked(other)).toEqual([])
+    expect(Object.fromEntries(zooms)).toEqual({ localhost: 1.25 })
+    zooms.clear()
+    await run({ contextId: "ses_other", command: "closeBrowser" })
   })
 
-  test("a frame on a page that goes to another site takes its scale along", async () => {
-    await run({ contextId: "ses_left", command: "openUrl", url: "http://localhost:3000/" })
+  test("Vector's clicks and pointer land where the page is drawn", async () => {
+    await run({ contextId: "ses_clicks", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
-    // In a frame a page on another host takes the device's zoom, not the one kept for its host.
-    const measure = await show("ses_left")
+    const measure = await show("ses_clicks")
     await measure({ device })
-    await run({ contextId: "ses_left", command: "openUrl", url: "http://127.0.0.1:3000/" })
-    expect(page.zoom).toBe(0.5)
-    await run({ contextId: "ses_left", command: "closeBrowser" })
+    page.executeJavaScriptInIsolatedWorld = (async () => ({ ok: true, hit: true, x: 600, y: 900 })) as never
+    await run({ contextId: "ses_clicks", command: "click", selector: "#pay" })
+    await run({ contextId: "ses_clicks", command: "hover", ref: "e1" })
+    expect(page.inputs).toMatchObject(
+      ["mouseMove", "mouseDown", "mouseUp", "mouseMove"].map((type) => ({ type, x: 300, y: 450 })),
+    )
+    await run({ contextId: "ses_clicks", command: "closeBrowser" })
   })
 
-  // Last here: nothing is framed after it.
-  test("Vector quitting in a frame puts the zoom back, and frames nothing more", async () => {
-    await run({ contextId: "ses_quits", command: "openUrl", url: "http://localhost:3000/" })
+  test("the window's own zoom counts, and a page that cannot be scaled says so till it can", async () => {
+    await run({ contextId: "ses_small", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
-    const measure = await show("ses_quits")
+    const measure = await show("ses_small")
+    measure.window.zoom = 0.5
+    const send = page.debugger.sendCommand.bind(page.debugger)
+    page.debugger.sendCommand = async () => {
+      throw new Error("No target available")
+    }
     await measure({ device })
-    expect(page.zoom).toBe(0.5)
-    agent.endFrames()
-    expect(page.zoom).toBe(1)
+    await Bun.sleep(0)
+    expect(agent.readBrowserAgentLogs("ses_small").zoom).toEqual({ least: 2, most: 2 })
+    page.debugger.sendCommand = send
     await measure({ device })
-    expect(page.zoom).toBe(1)
-    await run({ contextId: "ses_quits", command: "closeBrowser" })
+    expect(asked(page)).toEqual([{ ...full, width: 768, height: 1024, scale: 0.25 }])
+    expect(agent.readBrowserAgentLogs("ses_small").zoom).toBeUndefined()
+    // Something else took the debugger, and the page is at full size again.
+    page.debugger.emit("detach", {}, "canceled_by_user")
+    expect(agent.readBrowserAgentLogs("ses_small").zoom).toEqual({ least: 2, most: 2 })
+    await measure({ device })
+    expect(asked(page)).toHaveLength(2)
+    await run({ contextId: "ses_small", command: "closeBrowser" })
   })
 })
 

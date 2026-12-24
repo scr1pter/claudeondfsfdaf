@@ -68,8 +68,12 @@ const textPart = (filename: string, text: string): ImageAttachmentPart => ({
 })
 
 /** An address without what a sign-in puts after its path, and masked as the logs are: a path can hold a secret too. */
-const pageAddress = (url: string) =>
-  URL.canParse(url) ? redactLogText(`${new URL(url).origin}${new URL(url).pathname}`) : ""
+const pageAddress = (url: string) => {
+  if (!URL.canParse(url)) return ""
+  if (/^https?:/i.test(url)) return redactLogText(`${new URL(url).origin}${new URL(url).pathname}`)
+  // A file, about:blank and the like are nothing without the rest of it. A home folder is named after its owner.
+  return redactLogText(url.replace(/^file:\/\/\/(?:[a-z]:\/)?(?:users|home)\/[^/]+/i, "file:///~"))
+}
 
 /** A row of the drawer, for the chat. */
 export function logPart(row: LogRow, page: string) {

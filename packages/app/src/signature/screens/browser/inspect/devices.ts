@@ -25,7 +25,7 @@ export type Frame = {
   radius: number
 }
 
-/** How far a page can be zoomed: what Chromium allows, unless the desktop says otherwise. */
+/** How far a page is scaled to fit, unless the desktop says it cannot be. */
 export type Zoom = { least: number; most: number }
 const ZOOM: Zoom = { least: 0.25, most: 5 }
 

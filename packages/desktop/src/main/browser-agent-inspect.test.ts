@@ -141,6 +141,7 @@ class FakeView {
   getBounds() {
     return this.bounds
   }
+  setBorderRadius() {}
   setVisible(visible: boolean) {
     this.visible = visible
   }
@@ -381,6 +382,20 @@ describe("picking an element in Preview", () => {
     // Fields are covered for the picture and shown again after it.
     const names = worlds.get(1293)!.map((item) => item.name)
     expect(names.indexOf("coverFields")).toBeLessThan(names.indexOf("uncoverFields"))
+  })
+
+  test("on a page drawn as a device, the pointer and the picture are where the page is drawn", async () => {
+    const view = await preview()
+    view.contents.zoom = 1.25
+    const device = { width: 768, height: 1024, zoom: 0.5, radius: 12 }
+    await view.run({ command: "setBounds", bounds: { x: 0, y: 0, width: 384, height: 512 }, device })
+    await view.inspect({ command: "pick" })
+    view.mouse("mouseMove", 100, 60)
+    await settle()
+    expect(view.contents.asked.findLast((item) => item.name === "pointAt")?.args).toBe("200, 120")
+    view.click(100, 60)
+    await settle()
+    expect(view.contents.shots).toEqual([{ x: 1, y: 6, width: 68, height: 28 }])
   })
 
   test("arrow keys move, Enter picks, Shift keeps picking and Escape stops; the page keeps its scroll keys", async () => {

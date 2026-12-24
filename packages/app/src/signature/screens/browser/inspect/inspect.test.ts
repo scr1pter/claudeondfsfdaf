@@ -459,6 +459,11 @@ describe("what goes into the message", () => {
     const [reset] = areaParts({ ...at, page: `http://localhost:3000/reset/${secret}?a=1` })
     expect(text(reset!)).toContain("Page: http://localhost:3000/reset/[REDACTED]\n")
     expect(text(logPart(consoleRows(logs)[0]!, `http://localhost:3000/reset/${secret}`))).not.toContain(secret)
+    const page = (address: string) => /^Page: (.*)$/m.exec(text(areaParts({ ...at, page: address })[0]!))?.[1]
+    expect(page("about:blank")).toBe("about:blank")
+    expect(page("blob:http://localhost:3000/0f3a")).toBe("blob:http://localhost:3000/0f3a")
+    expect(page("file:///Users/ada/shop/index.html")).toBe("file:///~/shop/index.html")
+    expect(page("file:///C:/Users/ada/shop/index.html?token=leaked")).toBe("file:///~/shop/index.html?token=[REDACTED]")
     const split = splitAttachments([...elementParts(PICKED, shot), other, log, ...area])
     expect(split.chips.map((chip) => [chip.number, chip.report.label, !!chip.picture])).toEqual([
       [1, "div.plan-card", true],

@@ -87,6 +87,10 @@ describe("text of a page's or a server's log", () => {
     ["TOKEN2=s3cret"],
     ["apiKey1: s3cret"],
     ["pwd2: s3cret"],
+    ["password1 s3cret"],
+    ["password1 is: s3cret"],
+    ["token2 s3cretabc"],
+    ["Password (1): s3cret"],
     // What an object is stands before it.
     ["session: Session { id: 's3cret' }"],
     ["cookies: [Object: null prototype] { a: 's3cret' }"],
@@ -137,6 +141,9 @@ describe("text of a page's or a server's log", () => {
     expect(redactLogText(line)).toContain("REDACTED")
     expect(redactLogText(redactLogText(line))).toBe(redactLogText(line))
   })
+
+  test("a number in brackets after a name stays, and what it is given goes", () =>
+    expect(redactLogText("Password (1): hunter9")).toBe("Password (1): [REDACTED]"))
 
   test("the id of a session's own access key is masked", () =>
     expect(redactLogText("using ASIAIOSFODNN7EXAMPLE now")).toBe("using [REDACTED] now"))
@@ -260,6 +267,9 @@ describe("text of a page's or a server's log", () => {
       'token "',
       "token is: ",
       "password:\n",
+      "password (1",
+      "a (1)",
+      "token1 ",
       "a[b][",
       "a1",
       "password1",

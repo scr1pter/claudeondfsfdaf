@@ -59,7 +59,7 @@ export type FakeCommand = {
   focus?: boolean
   route?: string
   bounds?: { x: number; y: number; width: number; height: number }
-  device?: { zoom: number; radius: number }
+  device?: { width: number; height: number; zoom: number; radius: number }
 }
 
 // ---- The board's drawings ----
@@ -437,7 +437,7 @@ function fakeDesktop(seed: { logs?: typeof inspectLogs; picker: boolean; parts: 
     if (input.command === "setVisible") now.visible = input.visible !== false
     if (input.command === "setBounds" && input.bounds && now.attached) {
       const { width, height } = input.bounds
-      // As the desktop's page zoom: the page is laid out at the device's size and drawn smaller.
+      // As the desktop: the page is laid out at the device's size and drawn smaller.
       now.zoom = input.device?.zoom ?? 1
       view().style.borderRadius = `${input.device?.radius ?? 0}px`
       size(width, height)

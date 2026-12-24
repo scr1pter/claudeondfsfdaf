@@ -117,6 +117,8 @@ export type BrowserTab = {
   driven?: boolean
   /** Whether the page is told it is shown and focused while no Preview shows it (ensureDrawn). */
   emulated: boolean
+  /** How the debugger lays out and draws the page while it is shown as a device (scaleTab). */
+  scaled?: { width: number; height: number; scale: number }
   /** The page's errors since it loaded, for Preview's own list (preview-issues.ts). */
   issues: IssueLog
   /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
@@ -145,8 +147,8 @@ export type BrowserContext = {
   /** Commands on their way to this page, queued or running; a page with any is never retired to make room. */
   busy: number
   lastBounds?: BrowserAgentBounds
-  /** The device Inspect shows the page as: how far it is scaled down, and how round its frame is, in window DIPs. */
-  device?: { zoom: number; radius: number }
+  /** The device Inspect shows the page as: its size, how far it is scaled down, and how round its frame is, in window DIPs. */
+  device?: NonNullable<BrowserAgentInput["device"]>
   actionTimeline: BrowserAgentActionLog[]
   lastUsedAt: number
   /** The sites the agent was allowed to open here. */
@@ -225,8 +227,6 @@ const requestCount = { value: 0 }
 
 const roundViews = new WeakMap<WebContentsView, number>()
 /** What Chromium allows a page. */
-const LEAST_ZOOM = 0.25
-const MOST_ZOOM = 5
 
 const PAGE_CHANGED =
   "Another page came in front while Vector was pressing keys, so it stopped. List the tabs before going on."
@@ -810,6 +810,7 @@ export async function runPreviewInspect(
   context.picking = startPicking({
     contents,
     root: input.root,
+    scale: () => drawnScale(contents),
     origin: () => {
       const shown = window.getContentBounds()
       const page = tab.view.getBounds()
@@ -1139,93 +1140,59 @@ function place(context: BrowserContext) {
     const radius = shown ? (context.device?.radius ?? 0) : 0
     if (radius !== (roundViews.get(tab.view) ?? 0)) tab.view.setBorderRadius(radius)
     roundViews.set(tab.view, radius)
+    scaleTab(tab, shown ? context.device : undefined)
     tab.view.setVisible(shown ? context.shown && !context.covered : true)
     if (!page) setNativeView(tab.view, undefined)
     // In the Preview the page is on screen, and hears the truth about its focus again.
     if (shown && tab.emulated) void emulateShown(tab, false)
   })
-  zoomPages()
   focusPlaced(context)
   releasePark()
 }
 
 /**
- * Shows pages as the device Inspect chose: a view has the frame's size, and its page's zoom makes that the device's
- * width in the page's own pixels, so its media queries answer as on that device.
- *
- * Electron keeps a page's zoom by its host, for every page of this partition on it and over a restart. So this decides
- * for all of them at once: a host has a frame's zoom only while that frame's page is the only one in front on it. Two
- * sessions on one site would change each other's page, one of them perhaps hidden with Vector at work in it, so then
- * neither is scaled, and Inspect is told (deviceZoom). No other page's zoom is touched: it is the person's own, and a
- * host gets that back when its frame ends, or when a page is on it again.
+ * Shows a tab as the device Inspect chose, or as it is. Its view has the frame's size, and the page is laid out at the
+ * device's and drawn smaller into it, so its media queries answer as on that device. This is the page's alone, through a
+ * reload, another site, a failed load and a crash, and nothing of it is kept on disk. The page's own zoom, which
+ * Electron keeps by host, stays as it is and is taken out of the scale.
  */
-const zoomsBefore = new Map<string, number>()
-const frames = { over: false }
-/** Vector quits: Electron keeps a zoom over a restart, so no page is left with a frame's. */
-export function endFrames() {
-  frames.over = true
-  zoomPages()
-}
-
-function zoomPages() {
-  const fronts = frontPages()
-  const zooms = new Map(
-    fronts.flatMap((page) =>
-      page.device && !sharesHost(page, fronts) ? [[page.host, page.device.zoom] as const] : [],
-    ),
-  )
-  if (zooms.size === 0 && zoomsBefore.size === 0) return
-  const back = Array.from(contexts.values())
-    .flatMap((context) => context.tabs)
-    .map((tab) => tab.view.webContents)
-    .filter((contents) => !contents.isDestroyed())
-    .flatMap((contents) => {
-      const host = zoomHost(contents)
-      const framed = zooms.get(host)
-      if (framed !== undefined && !zoomsBefore.has(host)) zoomsBefore.set(host, contents.getZoomFactor())
-      const zoom = framed ?? zoomsBefore.get(host)
-      if (zoom === undefined) return []
-      if (Math.abs(contents.getZoomFactor() - zoom) > 0.001) contents.setZoomFactor(zoom)
-      return framed === undefined ? [host] : []
-    })
-  back.forEach((host) => zoomsBefore.delete(host))
-}
-
-/** The page each task has in front, with the device it is shown as. */
-function frontPages() {
-  return Array.from(contexts.values()).flatMap((context) => {
-    const contents = activeTab(context)?.view.webContents
-    if (!contents || contents.isDestroyed()) return []
-    return [
-      {
-        context,
-        contents,
-        host: zoomHost(contents),
-        device: context.hostWindow && !frames.over ? context.device : undefined,
-      },
-    ]
+function scaleTab(tab: BrowserTab, device: BrowserContext["device"]) {
+  const contents = tab.view.webContents
+  // Before its first page the debugger loses what it is asked, and takes the same request again for one it has done.
+  if (contents.isDestroyed() || contents.getURL() === "") return
+  const own = contents.getZoomFactor()
+  const next = device && {
+    width: Math.round(device.width * own),
+    height: Math.round(device.height * own),
+    scale: device.zoom / own,
+  }
+  const now = tab.scaled
+  if (now?.width === next?.width && now?.height === next?.height && now?.scale === next?.scale) return
+  tab.scaled = next
+  const asked = next
+    ? contents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+        ...next,
+        deviceScaleFactor: 0,
+        mobile: false,
+        dontSetVisibleSize: true,
+      })
+    : contents.debugger.sendCommand("Emulation.clearDeviceMetricsOverride")
+  void asked.catch(() => {
+    if (tab.scaled === next) tab.scaled = undefined
   })
 }
 
-function sharesHost(page: { context: BrowserContext; host: string }, fronts: ReturnType<typeof frontPages>) {
-  return fronts.some((other) => other.context !== page.context && other.host === page.host)
-}
+/** How many of its view's pixels one of a page's own takes. */
+const drawnScale = (contents: WebContents) =>
+  contents.getZoomFactor() * (tabsByContents.get(contents.id)?.tab.scaled?.scale ?? 1)
 
-/** What Chromium keeps a page's zoom by. */
-function zoomHost(contents: WebContents) {
-  const url = contents.getURL()
-  return URL.canParse(url) ? new URL(url).hostname || url : url
-}
-
-/** How far a device can be zoomed now, in the panel's own pixels: what Chromium allows, or the page's own zoom alone. */
-function deviceZoom(context: BrowserContext) {
+/** The one size a page is shown at while it cannot be scaled, such as with developer tools on it. */
+function heldZoom(context: BrowserContext, tab: BrowserTab) {
+  const contents = tab.view.webContents
+  if (!context.device || tab.scaled || contents.getURL() === "") return undefined
   if (!context.hostWindow || context.hostWindow.isDestroyed()) return undefined
-  const app = context.hostWindow.webContents.getZoomFactor()
-  const fronts = frontPages()
-  const page = fronts.find((item) => item.context === context)
-  const own = page && sharesHost(page, fronts) ? page.contents.getZoomFactor() / app : undefined
-  if (own !== undefined) return { least: own, most: own }
-  return { least: LEAST_ZOOM / app, most: MOST_ZOOM / app }
+  const own = contents.getZoomFactor() / context.hostWindow.webContents.getZoomFactor()
+  return { least: own, most: own }
 }
 
 // Tells a page it is shown and focused, whatever the window that holds it (DevTools focus emulation, as research
@@ -1345,8 +1312,10 @@ function createTab(context: BrowserContext) {
     contents.on("destroyed", stop)
   }
   wireTab(context, tab)
-  // A page on another host comes with the zoom kept for that host.
-  contents.on("did-navigate", zoomPages)
+  // A page on another host, or the one that says a load failed, comes with a zoom of its own.
+  const rescale = () => scaleTab(tab, context.hostWindow && tab.id === context.active ? context.device : undefined)
+  contents.on("did-navigate", rescale)
+  contents.on("did-fail-provisional-load", rescale)
   interceptFileChoosers(context, tab)
   place(context)
   return tab
@@ -1369,6 +1338,7 @@ function interceptFileChoosers(context: BrowserContext, tab: BrowserTab) {
   tools.on("detach", () => {
     tab.chooser = false
     tab.emulated = false
+    tab.scaled = undefined
   })
   tools.on("message", (_event, method, params) => {
     // With the Page domain on, a dialog can wait for the debugger to answer it: answered as disableDialogs answers it
@@ -1560,9 +1530,6 @@ const sameSite = (from: string, to: string) => {
 
 function destroyContext(context: BrowserContext) {
   context.picking?.stop("closed")
-  // While its pages are still there to have their zoom put back.
-  context.device = undefined
-  zoomPages()
   const tabs = context.tabs
   context.tabs = []
   context.active = undefined
@@ -1581,8 +1548,6 @@ function destroyContext(context: BrowserContext) {
     },
   ]
   contexts.delete(context.id)
-  // Another task's frame may now have a site for itself.
-  zoomPages()
   releasePark()
   emitActivity(context, true)
 }
@@ -2088,7 +2053,7 @@ async function clickTarget(ref: string, label: string, kind: ClickKind = {}) {
       `Something covers ${label} where Vector would click it, so it did not ${describeClick(count, button)} it.`,
     )
   // The page measures in CSS pixels; input goes to the view in its own coordinates.
-  const zoom = contents.getZoomFactor()
+  const zoom = drawnScale(contents)
   const at = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
   if (point.hit) {
     if (count === 2) await runPageScript(watchPress, ref)
@@ -2127,7 +2092,7 @@ export async function hover(ref: string, label = ref) {
   const contents = ensureView()
   const point = await runPageScript<ClickPoint>(clickPoint, ref, { hover: true })
   if (!point.ok) throw new Error(point.reason)
-  const zoom = contents.getZoomFactor()
+  const zoom = drawnScale(contents)
   ensureView()
   contents.sendInputEvent({ type: "mouseMove", x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) })
   pushAction(`Hovered over ${label}`)
@@ -2351,7 +2316,7 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
     contextId: id,
     tabId: tab.id,
     url: redactPageLog(tab.view.webContents.getURL()),
-    zoom: deviceZoom(context),
+    zoom: heldZoom(context, tab),
     console: tab.consoleLogs.map((entry) => ({
       id: logId(entry),
       level: entry.level,
@@ -2770,7 +2735,9 @@ async function runBrowserAgentInContext(
             context.lastBounds = scaledBounds(event.sender, input.bounds)
             const app = event.sender.getZoomFactor()
             context.device = input.device && {
-              zoom: Math.min(MOST_ZOOM, Math.max(LEAST_ZOOM, input.device.zoom * app)),
+              width: input.device.width,
+              height: input.device.height,
+              zoom: input.device.zoom * app,
               radius: Math.round(input.device.radius * app),
             }
             place(context)

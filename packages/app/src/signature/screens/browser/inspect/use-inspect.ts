@@ -107,7 +107,9 @@ export function createInspect(browser: BrowserController) {
     return { page, ...page, scale: 1, radius: 0 }
   })
   const framed = () => active() && !browser.blank() && room.width > 0
-  createEffect(() => browser.setDevice(framed() ? { zoom: frame().scale, radius: frame().radius } : undefined))
+  createEffect(() =>
+    browser.setDevice(framed() ? { ...frame().page, zoom: frame().scale, radius: frame().radius } : undefined),
+  )
 
   // ---- Picking ----
   // Each start, stop and change of picking is a turn: what an earlier one was waiting for no longer counts.
@@ -292,7 +294,7 @@ export function createInspect(browser: BrowserController) {
       { defer: true },
     ),
   )
-  // The desktop holds the page at full size, or no longer does, while it is shown as a picture of the old layout: a mark
+  // The desktop cannot scale the page, or can again, while it is shown as a picture of the old layout: a mark
   // or an area on that picture would be at another place of the page.
   createEffect(
     on(

@@ -628,8 +628,7 @@ export type BrowserAgentLogs = {
   tabId?: string
   url: string
   /**
-   * While a panel shows the page: how far a device can be zoomed there now. Both are full size while another task's page
-   * is on the same site, since the two would share one zoom.
+   * How far a device can be zoomed while the page cannot be scaled, such as with developer tools on it: not at all.
    */
   zoom?: { least: number; most: number }
   console: BrowserAgentConsoleEntry[]
@@ -690,8 +689,8 @@ export type BrowserAgentInput = {
   milliseconds?: number
   deltaY?: number
   bounds?: BrowserAgentBounds
-  /** setBounds: the page is shown as a device, scaled by `zoom`, in corners this round. */
-  device?: { zoom: number; radius: number }
+  /** setBounds: the page is laid out at a device's size and drawn scaled by `zoom`, in corners this round. */
+  device?: { width: number; height: number; zoom: number; radius: number }
   visible?: boolean
   /** A tab handle from listTabs (tab_N), for switchTab and closeTab, and for setShared (the active tab without one). */
   tabId?: string

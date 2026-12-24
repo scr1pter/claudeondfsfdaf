@@ -111,6 +111,7 @@ for (const [sidebar, chat] of [[228], [383], [460], [383, 757], [383, 9_999]]) {
       })
       .toEqual([0, 0, 0, 0])
     expect(Math.round((await native(page)).width / (await device(page))!.zoom / 4)).toBe(768 / 4)
+    expect(await device(page)).toMatchObject({ width: 768, height: 1024 })
   })
 }
 
@@ -123,7 +124,14 @@ test("a device keeps its size, turns, and is gone with Inspect", async ({ page }
   await expect(browser(page).getByRole("region", { name: /at 812 × 375$/ })).toBeVisible()
   await button(page, "Fit to the panel").press("Enter")
   await expect(button(page, "Rotate")).toBeDisabled()
-  await expect.poll(() => device(page)).toEqual({ zoom: 1, radius: 6 })
+  await expect.poll(() => device(page)).toMatchObject({ zoom: 1, radius: 6 })
+  // Fit is the view's own size.
+  await expect
+    .poll(async () => {
+      const [view, shown] = [await native(page), (await device(page))!]
+      return [view.width - shown.width, view.height - shown.height].map(Math.round)
+    })
+    .toEqual([0, 0])
   await button(page, "Desktop 1280").click()
   await expect.poll(async () => (await device(page))!.zoom).toBeLessThan(0.5)
   // Full view and back keeps Inspect and its device.
@@ -495,9 +503,7 @@ test("no way into the chat works on a private tab, by button or by keys", async 
   await expect(inChat).toHaveCount(1)
 })
 
-test("while another session has the site open the page stays at full size, and the readout says so", async ({
-  page,
-}) => {
+test("a page that cannot be scaled stays at full size, and the readout says so", async ({ page }) => {
   await open(page)
   const readout = browser(page).locator('[data-slot="readout"]')
   await expect(readout).toHaveText(/^375 × 812 · \d\d%$/)
@@ -505,11 +511,11 @@ test("while another session has the site open the page stays at full size, and t
     ;(window as unknown as { __browser: FakeDesktop }).__browser.logs.zoom = { least: 1, most: 1 }
   })
   await expect(readout).toHaveText(/^375 × \d{3} · 100%$/)
-  await expect(readout).toHaveAttribute("title", /^Another session has a page of this site open/)
+  await expect(readout).toHaveAttribute("title", /^This page can’t be scaled now/)
   await expect.poll(async () => (await device(page))?.zoom).toBe(1)
 })
 
-test("picking ends when another session's page puts this one back to full size", async ({ page }) => {
+test("picking ends when the page can no longer be scaled", async ({ page }) => {
   await open(page)
   await pickPro(page)
   await expect.poll(async () => (await native(page)).shown).toBe(false)

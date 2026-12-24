@@ -72,6 +72,8 @@ const PAGE_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "Shift", "Contro
 
 export function startPicking(options: {
   contents: WebContents
+  /** How many of the view's pixels one of the page's own takes. */
+  scale: () => number
   /** The project's folder: a source file in it is given by its path there. */
   root?: string
   /** Where on the screen the page's top left corner is. */
@@ -133,7 +135,7 @@ export function startPicking(options: {
     })
   }
   const css = (point: { x: number; y: number }) => {
-    const zoom = contents.getZoomFactor() || 1
+    const zoom = options.scale()
     return [point.x / zoom, point.y / zoom] as const
   }
   // The pointer moves faster than a page answers, so only the place it is at now is asked about.
@@ -167,7 +169,7 @@ export function startPicking(options: {
         COMPONENT_MS,
       )
       const picked = describe({ read, component, page: contents.getURL(), root: options.root })
-      const shot = await takeShot(contents, run)
+      const shot = await takeShot(contents, options.scale(), run)
       if (state.over) return
       options.tell({
         type: "picked",
@@ -340,10 +342,10 @@ function inProject(file: string, root: string | undefined) {
 /** A picture of the outlined element, without the outline and without anything typed into the page's fields. */
 async function takeShot(
   contents: WebContents,
+  zoom: number,
   run: <T>(fn: (win: Window, ...rest: never[]) => unknown, ...args: unknown[]) => Promise<T | undefined>,
 ): Promise<PreviewReport.Shot | undefined> {
   const clip = await run<Clip>(coverFields)
-  const zoom = contents.getZoomFactor() || 1
   const image = clip
     ? await answer<Electron.NativeImage>(
         contents.capturePage({

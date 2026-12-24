@@ -16,7 +16,7 @@ export const browserInspect = {
   "vxs.inspect.readout": "{{width}} × {{height}} · {{zoom}}%",
   "vxs.inspect.readout.title": "Device size and zoom",
   "vxs.inspect.readout.held":
-    "Another session has a page of this site open, so this one stays at full size. Close that page to scale this one.",
+    "This page can’t be scaled now, so it stays at full size. Close any developer tools that are open on it.",
   "vxs.inspect.private": "This tab is private, so Vector does not see it. Share it to use this.",
   "vxs.inspect.rotate": "Rotate",
   "vxs.inspect.shot": "Add a screenshot of this device to the chat",
