@@ -1833,8 +1833,11 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const taken = await permission
       .settle(conversation, sessionDirectory, client)
       .finally(() => settling.delete(conversation))
+    // What follows asks the page for its queue, its plan and its comments, and they are those of the session open now: a
+    // message whose page is gone stays in its box. A first message left its page itself, and goes to its own session.
+    const astray = () => !isNewSession && strayed(true)
     // The words never left their box. Those of a first message go on to the session that was made for it.
-    if (!taken) {
+    if (!taken || astray()) {
       restorePastes(target, "", marks)
       follow(mode === "shell")
       return
@@ -1870,6 +1873,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         showToast({ title: "This engine cannot run this request", description: errorMessage(error) })
         restorePastes(target, "", marks)
         follow(mode === "shell")
+        return
+      }
+      if (astray()) {
+        restorePastes(target, "", marks)
         return
       }
     }
