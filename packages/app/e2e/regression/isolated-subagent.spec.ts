@@ -2,6 +2,7 @@ import { expect, test, type Page } from "../utils/test"
 import type { Task } from "@vectordevai/schema/task"
 import {
   assistantMessage,
+  card,
   child,
   directory,
   openFinished,
@@ -9,6 +10,7 @@ import {
   posts,
   rootID,
   setup,
+  showAgents,
   task,
   userMessage,
   type Setup,
@@ -217,6 +219,7 @@ test("an isolated child's permission shows in the parent's dock and its parts st
 
   // Its own page streams the parts as they arrive.
   const panel = await openTasks(page)
+  await showAgents(card(panel, "Rewrite the tokenizer"))
   await panel.getByRole("button", { name: /^Open Rewrite the tokenizer/ }).click()
   await expect(page).toHaveURL(new RegExp(`/session/${isolatedID}$`))
   const part = page.locator(`[data-timeline-part-id="${textPart}"]`)

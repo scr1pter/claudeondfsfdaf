@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { expect, harness, openHome, openSettings, test } from "../helpers"
+import { expect, harness, openHome, openSettings, settingsPanel, test } from "../helpers"
 import { startSecondEngine, stopSecondEngine, type SecondEngine } from "./support"
 
 // Feature 79: Settings > Environment & servers. Add server checks the address answers before it lists it; a row's menu
@@ -23,7 +23,7 @@ function second() {
 }
 
 async function serversPanel(page: Page) {
-  return (await openSettings(page, "Environment & servers")).getByRole("tabpanel", { name: "Environment & servers" })
+  return settingsPanel(await openSettings(page, "Environment & servers"), "Environment & servers")
 }
 
 function serverRow(panel: Locator, name: string) {

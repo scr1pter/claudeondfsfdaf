@@ -425,12 +425,14 @@ function Cards(props: { call: OpsCall; merge: OpsMerge; busy: boolean }) {
                 id={id()}
                 busy={props.busy}
                 onBack={() => setOpen(undefined)}
-                merge={(target) =>
+                merge={(target) => {
+                  const merged = id()
                   void props.merge(target, () => {
-                    setOpen(undefined)
+                    // The answer can come after another card was opened, which stays.
+                    if (open() === merged) setOpen(undefined)
                     void refetch()
                   })
-                }
+                }}
               />
             )}
           </Show>

@@ -1,5 +1,5 @@
 import { base64Encode } from "@vectordevai/core/util/encode"
-import { expect, test, type Page } from "../utils/test"
+import { expect, test, type Locator, type Page } from "../utils/test"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -70,40 +70,81 @@ test("shows a pending question dock", async ({ page }) => {
 })
 
 for (const always of [[], ["git status", "git diff"]]) {
-  test(`shows a pending permission dock ${always.length ? "with" : "without"} persistent approval`, async ({
-    page,
-  }) => {
-    await mockServer(page, {
-      permissions: [
-        {
-          id: "permission-request",
-          sessionID,
-          permission: "bash",
-          patterns: ["git status", "git diff"],
-          metadata: {},
-          always,
-        },
-      ],
+  const name = `shows a pending permission dock ${always.length ? "with" : "without"} persistent approval`
+
+  test.describe("the old design", () => {
+    test.use({ design: "old" })
+
+    test(name, async ({ page }) => {
+      await openPermission(page, always)
+
+      const permission = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
+      await expect(permission).toBeVisible()
+      await expect(permission.getByText("git status")).toBeVisible()
+      await expect(permission.getByText("git diff")).toBeVisible()
+      await expect(permission.locator('[data-slot="permission-footer-actions"] button')).toHaveCount(
+        always.length ? 3 : 2,
+      )
+      await expect(page.locator('[data-component="session-composer"]')).toHaveCount(0)
+      await allowOnce(page, permission)
     })
-
-    await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
-    await expectSessionTitle(page, title)
-
-    const permission = page.locator('[data-component="dock-prompt"][data-kind="permission"]')
-    await expect(permission).toBeVisible()
-    await expect(permission.getByText("git status")).toBeVisible()
-    await expect(permission.getByText("git diff")).toBeVisible()
-    await expect(permission.locator('[data-slot="permission-footer-actions"] button')).toHaveCount(
-      always.length ? 3 : 2,
-    )
-    await expect(page.locator('[data-component="session-composer"]')).toHaveCount(0)
-
-    const reply = page.waitForRequest((request) => request.method() === "POST")
-    await permission.getByRole("button", { name: "Allow once" }).click()
-    const request = await reply
-    expect(new URL(request.url()).pathname).toBe(`/session/${sessionID}/permissions/permission-request`)
-    expect(request.postDataJSON()).toEqual({ response: "once" })
   })
+
+  test.describe("the new design", () => {
+    test.use({ design: "new" })
+
+    test(name, async ({ page }) => {
+      await openPermission(page, always)
+
+      const permission = page.getByRole("region", { name: "Permission required" })
+      await expect(permission).toBeVisible()
+      await expect(permission.getByText("git status", { exact: true })).toBeVisible()
+      await expect(permission.getByText("git diff", { exact: true })).toBeVisible()
+      await expect(permission.getByRole("button")).toHaveText(
+        always.length ? ["Deny", "Allow always", "Allow once"] : ["Deny", "Allow once"],
+      )
+
+      // The box stays under the dock, but a message cannot get past the ask: it waits in the queue.
+      const prompts: string[] = []
+      page.on("request", (request) => {
+        if (request.method() === "POST" && /\/(prompt_async|message|command)$/.test(new URL(request.url()).pathname))
+          prompts.push(request.url())
+      })
+      const composer = page.locator('[data-component="session-composer"]')
+      await composer.getByRole("textbox", { name: "Message Vector" }).fill("Then check the labels")
+      await page.keyboard.press("Enter")
+      const queue = page.getByRole("region", { name: "Follow-up queue" })
+      await expect(queue.getByText("Then check the labels", { exact: true })).toBeVisible()
+      await expect(permission).toBeVisible()
+      expect(prompts).toEqual([])
+      await allowOnce(page, permission)
+    })
+  })
+}
+
+async function openPermission(page: Page, always: string[]) {
+  await mockServer(page, {
+    permissions: [
+      {
+        id: "permission-request",
+        sessionID,
+        permission: "bash",
+        patterns: ["git status", "git diff"],
+        metadata: {},
+        always,
+      },
+    ],
+  })
+  await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
+  await expectSessionTitle(page, title)
+}
+
+async function allowOnce(page: Page, permission: Locator) {
+  const reply = page.waitForRequest((request) => request.method() === "POST")
+  await permission.getByRole("button", { name: "Allow once" }).click()
+  const request = await reply
+  expect(new URL(request.url()).pathname).toBe(`/session/${sessionID}/permissions/permission-request`)
+  expect(request.postDataJSON()).toEqual({ response: "once" })
 }
 
 async function mockServer(

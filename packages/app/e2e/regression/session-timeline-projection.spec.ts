@@ -159,7 +159,9 @@ test.describe("session timeline projection", () => {
     await expect(page.locator('[data-timeline-row="CommentStrip"]')).toBeVisible()
     await expect(page.getByText("Keep this stable", { exact: true })).toBeVisible()
     const summary = page.locator('[data-timeline-row="DiffSummary"]')
-    const files = summary.locator('[data-slot="session-turn-diff-trigger"]')
+    const files = summary
+      .locator('[data-slot="session-turn-diff-trigger"]')
+      .or(summary.getByRole("button", { name: /^Open diff for src\/diff-\d+\.ts$/ }))
     await expect(summary).toBeVisible()
     await expect(files).toHaveCount(3)
     await summary.getByRole("button", { name: "Show 8 more files", exact: true }).click()

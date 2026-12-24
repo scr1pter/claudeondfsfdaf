@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
+import { openLauncher } from "../utils/app"
 import { mockVectorServer } from "../utils/mock-server"
 
 // Choosing the model a Claude Code, Codex or Cursor workspace runs, from its own composer. The desktop bridge is a
@@ -206,9 +207,7 @@ test("the agent launcher picks the model a new Claude Code agent starts on", asy
   }, directory)
 
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
-  await page.getByRole("button", { name: "New workspace", exact: true }).click()
-  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  await expect(launcher).toBeVisible()
+  const launcher = await openLauncher(page)
   // Vector's own runtime picks its model from the providers; the CLI model control is for the external runtimes.
   await expect(launcher.getByRole("button", { name: /model: Agent default$/ })).toHaveCount(0)
 
@@ -339,9 +338,7 @@ test("a model Claude Code refused is not a new agent's start model until it is p
   )
 
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
-  await page.getByRole("button", { name: "New workspace", exact: true }).click()
-  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  await expect(launcher).toBeVisible()
+  const launcher = await openLauncher(page)
   await chooseInHostLocally(page, "Claude Code")
 
   // The refused model left Recently used, so the launcher starts on the pick before it.
