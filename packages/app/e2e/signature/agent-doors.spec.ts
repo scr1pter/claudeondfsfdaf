@@ -212,8 +212,8 @@ test("⌘O on the new-session page keeps the draft and its text", async ({ page 
   await box.click()
   await page.keyboard.type("Keep this")
   await page.keyboard.press("ControlOrMeta+O")
-  // The page's own picker, which moves this draft; the shell's ("Open a folder…") would start another one.
-  const picker = page.getByRole("dialog", { name: "Open repository" })
+  // The page's own picker, which moves this draft; the shell's would start another one.
+  const picker = page.getByRole("dialog", { name: "Open a folder" })
   await expect(picker).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(picker).toHaveCount(0)

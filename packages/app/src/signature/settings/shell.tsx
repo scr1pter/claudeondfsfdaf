@@ -15,7 +15,6 @@ import { visibleSettingsPages } from "../registry/settings-pages"
 import { canBack, historyBack } from "../sidebar/top/history"
 import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
-import { keepFocus } from "./pages/keep-focus"
 import { SettingsPage } from "./parts"
 import { parseSettingsRest, settingsCatalogue } from "./search-index"
 
@@ -165,6 +164,21 @@ export function SettingsShell(props: { rest: string }) {
     }),
   )
 
+  // A button that opens another page goes with its own page: the keyboard goes on in the new one.
+  createEffect(
+    on(
+      page,
+      () => {
+        const frame = requestAnimationFrame(() => {
+          if (document.activeElement && document.activeElement !== document.body) return
+          content()?.focus({ preventScroll: true })
+        })
+        onCleanup(() => cancelAnimationFrame(frame))
+      },
+      { defer: true },
+    ),
+  )
+
   return (
     <section
       data-vxs-settings="root"
@@ -187,11 +201,7 @@ export function SettingsShell(props: { rest: string }) {
           data-vxs-settings="content"
           data-page={page()}
           tabIndex={-1}
-          ref={(element) => {
-            setContent(element)
-            // Sign out, and a button that opens another page, take themselves away: the keyboard stays on the page.
-            keepFocus(element)
-          }}
+          ref={setContent}
           onScroll={hairline.onScroll}
         >
           {/* A page nobody has built yet shows its title (development builds only: elsewhere its row opens today's dialog). */}

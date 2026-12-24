@@ -8,11 +8,34 @@ import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, input: { on: boolean; sidebar?: number; empty?: boolean; committed?: string; later?: boolean }) {
+async function open(page: Page, input: { on: boolean; sidebar?: number; empty?: boolean; committed?: string; later?: boolean; two?: boolean }) {
   const setup = scenario({ empty: input.empty })
   const diff = setup.mock.vcsDiff
   if (input.committed && Array.isArray(diff))
     setup.mock.vcsDiff = diff.filter((item) => (item as { file: string }).file !== input.committed)
+  if (input.two) {
+    // The edit again on a second file: one file alone has a row and no Review.
+    const read = setup.mock.pageMessages
+    setup.mock.pageMessages = (id, limit, before) => {
+      const page = read(id, limit, before) as { items: { parts: { id: string; tool?: string }[] }[] }
+      const items = page.items.map((item) => ({
+        ...item,
+        parts: item.parts.flatMap((part) =>
+          part.tool === "edit" || part.tool === "apply_patch"
+            ? [
+                part,
+                {
+                  ...JSON.parse(JSON.stringify(part).replaceAll("ai-review.ts", "pull-requests.tsx")),
+                  id: `${part.id}_two`,
+                  callID: `${part.id}_two`,
+                },
+              ]
+            : [part],
+        ),
+      }))
+      return { ...page, items }
+    }
+  }
   if (input.later) {
     // One more turn after the one that edited ai-review.ts.
     const read = setup.mock.pageMessages
@@ -201,7 +224,7 @@ test("flag on: Open diff on a file that is committed shows it in the last turn's
 })
 
 test("flag on: Review gives an open Changes pane the focus", async ({ page }) => {
-  await open(page, { on: true })
+  await open(page, { on: true, two: true })
   await page.locator('[data-vxs-tool="changes"]').click()
   const first = page.locator('[data-slot="session-review-v2-file-row"]').first()
   await expect(first).toBeVisible()

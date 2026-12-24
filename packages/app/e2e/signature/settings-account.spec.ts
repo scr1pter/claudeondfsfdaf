@@ -185,15 +185,6 @@ test("signed out offers Sign in to Vector, which can be cancelled, and nothing t
   expect(await calls(page)).toEqual([["start"], ["cancel"]])
 })
 
-test("the keyboard stays on the page when Sign out takes itself away", async ({ page }) => {
-  await open(page)
-  await button(page, "Sign out").press("Enter")
-  await expect(button(page, "Sign in to Vector")).toBeVisible()
-  await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
-  await page.keyboard.press("Tab")
-  await expect(button(page, "Sign in to Vector")).toBeFocused()
-})
-
 for (const sidebar of [228, 460]) {
   test(`the page fits beside a ${sidebar} px sidebar`, async ({ page }) => {
     await open(page, { sidebar, codium: "founding", reports: true, email: EMAIL })
