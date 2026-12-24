@@ -9,6 +9,7 @@ import { createUpdaterController, startPlatformInstall, type UpdaterReadyRecord 
 import { createUpdateGate, duringUpdateCheck } from "./local-mode"
 import { getLogger } from "./logging"
 import { getStore } from "./store"
+import { confirmLeaving, leavingStops } from "./quit-question"
 import { setAppQuitting } from "./windows"
 import { prepareMacUpdateInstaller, recordUpdateFailure, takeUpdateFailure } from "./mac-update-installer"
 import { updateFeed, VECTOR_DOWNLOADS } from "./update-feed"
@@ -160,7 +161,12 @@ export function setupAutoUpdater(input: { stop: () => Promise<void>; relaunch: (
   }
 }
 
-export async function showUpdaterDialog(controller: ReturnType<typeof setupAutoUpdater>, alertOnFail: boolean) {
+export async function showUpdaterDialog(
+  controller: ReturnType<typeof setupAutoUpdater>,
+  alertOnFail: boolean,
+  // What restarting would stop, in one line, or undefined when nothing runs.
+  work: () => string | undefined,
+) {
   // A check the person cancelled shows nothing, not the state an earlier check left.
   const state = await controller.checked()
   if (!state) return
@@ -181,15 +187,19 @@ export async function showUpdaterDialog(controller: ReturnType<typeof setupAutoU
   }
   if (state.status !== "ready") return
 
-  const response = await dialog.showMessageBox({
-    type: "info",
-    message: `Update ${state.version} downloaded. Restart now?`,
-    title: "Update Ready",
-    buttons: ["Restart", "Later"],
-    defaultId: 0,
-    cancelId: 1,
+  const restart = await confirmLeaving(work, async (running) => {
+    const answer = await dialog.showMessageBox({
+      type: "info",
+      message: `Update ${state.version} downloaded. Restart now?`,
+      ...(running ? { detail: leavingStops("Restart", running) } : {}),
+      title: "Update Ready",
+      buttons: ["Restart", "Later"],
+      defaultId: running ? 1 : 0,
+      cancelId: 1,
+    })
+    return answer.response === 0
   })
-  if (response.response !== 0) return
+  if (!restart) return
   await controller.install().catch((error) =>
     dialog.showMessageBox({
       type: "error",
