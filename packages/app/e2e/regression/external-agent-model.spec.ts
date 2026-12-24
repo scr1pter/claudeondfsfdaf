@@ -135,6 +135,7 @@ for (const runtime of runtimes) {
       await expect(picker.locator('[data-slot="caption"]')).toHaveText(["Current", runtime.label])
       await expect(modelRow(page, `Agent default, ${runtime.label}, current model`)).toBeVisible()
     } else {
+      await expect(page.locator(".vector-model-popover")).toBeVisible()
       await expect(picker.locator('[data-model-section="recent"]')).toContainText("Current model")
       await expect(picker.locator('[data-model-section="provider"]')).toContainText(runtime.label)
     }

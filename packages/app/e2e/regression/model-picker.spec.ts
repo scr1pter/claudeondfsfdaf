@@ -536,6 +536,7 @@ test("an external agent's own models in the popover", async ({ page }, testInfo)
     await expect(modelRow(page, "Opus (latest), Claude Code")).toHaveAttribute("data-active", "")
     return
   }
+  await expect(page.locator(".vector-model-popover")).toBeVisible()
   await expect(picker.locator('[data-model-section="recent"]')).toContainText("Sonnet (latest)")
   // The runtime's own list never closes, so its name is a caption, and there is no provider to connect.
   await expect(picker.locator('[data-model-section="provider"] [data-slot="menu-v2-group-label"]')).toHaveText(

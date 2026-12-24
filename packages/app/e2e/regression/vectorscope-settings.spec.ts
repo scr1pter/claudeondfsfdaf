@@ -108,6 +108,7 @@ async function pickMakerText(page: Page) {
     // No model is chosen here, so the new design opens the first section, which is the one with the model.
     await expect(modelSections(page, "Your API key")).toHaveAttribute("aria-expanded", "true")
   } else {
+    await expect(page.locator(".vector-model-popover")).toBeVisible()
     const anthropic = modelPicker(page).getByRole("button", { name: "Anthropic, 1 model", exact: true })
     await expect(anthropic).toHaveAttribute("aria-expanded", "false")
     await anthropic.click()
