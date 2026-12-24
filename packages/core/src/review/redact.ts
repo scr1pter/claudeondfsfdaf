@@ -72,6 +72,8 @@ const LOG_SHAPES = [
 /** Addresses whose path is the secret. */
 const SECRET_PATH = /\b(hooks\.slack\.com\/(?:services|workflows|triggers)\/)[^\s"'<>]+/gi
 // A user and password in any scheme's address (https, wss, postgres). The password may hold an "@" itself.
+// The same with a `/`, `?` or `#` left as it is in the password. A port is no password.
+const ADDRESS_PASSWORD = /(:\/\/)[^\s/@:"'<>[]{0,200}:(?!\d{1,5}(?:[/?#\s"'<>]|$))[^\s"'<>@]{1,200}@/g
 const ADDRESS_USER = /\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>]+@/gi
 const SCHEME = /\b(Bearer|Basic|Digest)(\s+)(?!realm\b)[A-Za-z0-9+/=_\-.:~]{4,}/gi
 // "password hunter2": no separator, and a word that is not plain prose.
@@ -110,12 +112,14 @@ const ABSENT = /\b(?:no|missing|without)[ \t]+$/i
 /** "Unexpected token: {" is a parser's word for a character. */
 const UNEXPECTED = /\bunexpected[ \t]+$/i
 /** `src/token.ts:41`: a place in a file. */
-const FILE_END = /^\.(?:chunk\.|min\.|module\.)?(?:[cm]?[jt]sx?|s?css|html?|json|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|mp4|webm|wasm|txt|xml)\b/i
+const FILE_END =
+  /^\.(?:chunk\.|min\.|module\.)?(?:[cm]?[jt]sx?|s?css|html?|json|map|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|mp4|webm|wasm|txt|xml)\b/i
 const FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|s?css|html?|json|mdx?|py|rb|go|rs|java|kt|swift|php|cs)$/i
 
 // Values, read where a name's separator ends. An earlier mask may stand at the start of one with the rest behind it.
 const TRIPLE = /("""|''')[^]*?(?:\1|$)/y
-const QUOTED = /"(?:[^"\\\n]|\\.)*"(?:[^\s,;}\])&"'][^"\n]*"?)?|'(?:[^'\\\n]|\\.)*'(?:[^\s,;}\])&"'][^'\n]*'?)?|`[^`]*`/y
+const QUOTED =
+  /"(?:[^"\\\n]|\\.)*"(?:[^\s,;}\])&"'][^"\n]*"?)?|'(?:[^'\\\n]|\\.)*'(?:[^\s,;}\])&"'][^'\n]*'?)?|`[^`]*`/y
 const ESCAPED = /(\\+["'])[^\n]*?\1/y
 const MASKED_LIST = /\[REDACTED\]\s*["'][^\]]*\]?/y
 // `password: |` and the lines set in under it.
@@ -143,24 +147,29 @@ export function redactLogText(text: string, more = false) {
 function maskText(text: string) {
   return maskRuns(
     maskNamed(
-    LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
-      .replace(SECRET_PATH, `$1${MASK}`)
-      .replace(ADDRESS_USER, `$1${MASK}@`)
-      .replace(SCHEME, `$1$2${MASK}`)
-      .replace(COOKIE_ROW, `$1${MASK}`)
-      .replace(FLAG_USER, `$1$2${MASK}`)
-      .replace(FLAG, (whole, dash: string, name: string, space: string) =>
-        kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
-      ),
-  )
-    .replace(COOKIE_PAIR, `$1${MASK}`)
-    .replace(SPOKEN_NAME, (whole, name: string, space: string, value: string) =>
-      value.startsWith(MASK) || NOT_GIVEN.test(value) || FILE.test(name) || !/[a-z][A-Z]|[\w][-_.][\w]/.test(name) || !endsSecret(name)
-        ? whole
-        : `${name}${space}${MASK}`,
+      LOG_SHAPES.reduce((out, shape) => out.replace(shape, MASK), text)
+        .replace(SECRET_PATH, `$1${MASK}`)
+        .replace(ADDRESS_USER, `$1${MASK}@`)
+        .replace(ADDRESS_PASSWORD, `$1${MASK}@`)
+        .replace(SCHEME, `$1$2${MASK}`)
+        .replace(COOKIE_ROW, `$1${MASK}`)
+        .replace(FLAG_USER, `$1$2${MASK}`)
+        .replace(FLAG, (whole, dash: string, name: string, space: string) =>
+          kindOf(name) ? `${dash}${name}${space}${MASK}` : whole,
+        ),
     )
-    .replace(SPOKEN, `$1$2${MASK}`)
-    .replace(SPOKEN_CODE, `$1${MASK}`),
+      .replace(COOKIE_PAIR, `$1${MASK}`)
+      .replace(SPOKEN_NAME, (whole, name: string, space: string, value: string) =>
+        value.startsWith(MASK) ||
+        NOT_GIVEN.test(value) ||
+        FILE.test(name) ||
+        !/[a-z][A-Z]|[\w][-_.][\w]/.test(name) ||
+        !endsSecret(name)
+          ? whole
+          : `${name}${space}${MASK}`,
+      )
+      .replace(SPOKEN, `$1$2${MASK}`)
+      .replace(SPOKEN_CODE, `$1${MASK}`),
   )
 }
 
@@ -228,7 +237,8 @@ const endsSecret = (name: string) => {
 const LONG_RUN = /[\w+/=-]{24,}/g
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 // What a run is when this stands before it: a commit, a checksum.
-const KNOWN_RUN = /(?:\b(?:commits?|git|rev(?:ision)?|HEAD|merge[ds]?|tree|parent|object|checkout|checksum|digest|integrity)|_?sha-?(?:1|256|384|512)?)["']?[\s:=/(-]{1,3}["']?$/i
+const KNOWN_RUN =
+  /(?:\b(?:commits?|git|rev(?:ision)?|HEAD|merge[ds]?|tree|parent|object|checkout|checksum|digest|integrity)|_?sha-?(?:1|256|384|512)?)["']?[\s:=/(-]{1,3}["']?$/i
 const maskRuns = (text: string) =>
   text.replace(LONG_RUN, (run, at: number) => {
     // `logo.6ce24c58023cc2f8fd88fe9d219db6c6.svg`: a file that a build named.
@@ -237,7 +247,9 @@ const maskRuns = (text: string) =>
     if (!run.includes("/")) return isRandom(run) ? MASK : run
     const parts = run.split("/")
     const masked = parts
-      .map((part, index) => (part.length >= 24 && isRandom(part) && !KNOWN_RUN.test(`${parts[index - 1] ?? ""}/`) ? MASK : part))
+      .map((part, index) =>
+        part.length >= 24 && isRandom(part) && !KNOWN_RUN.test(`${parts[index - 1] ?? ""}/`) ? MASK : part,
+      )
       .join("/")
     if (masked !== run) return masked
     // Base64 has slashes of its own.
@@ -248,7 +260,9 @@ const maskRuns = (text: string) =>
 /** Whether letters, capitals and digits change places as often as chance would have it. */
 function isRandom(run: string) {
   if (UUID.test(run)) return false
-  const kinds = Array.from(run.replace(/[^A-Za-z0-9]/g, ""), (char) => (/\d/.test(char) ? "0" : /[a-z]/.test(char) ? "a" : "A"))
+  const kinds = Array.from(run.replace(/[^A-Za-z0-9]/g, ""), (char) =>
+    /\d/.test(char) ? "0" : /[a-z]/.test(char) ? "a" : "A",
+  )
   const changes = kinds.filter((kind, index) => index > 0 && kind !== kinds[index - 1]).length / kinds.length
   const has = (wanted: string) => kinds.some((kind) => kind === wanted)
   if (has("a") && has("A")) return changes >= 0.38
@@ -276,7 +290,9 @@ function secretValue(text: string, match: RegExpExecArray, from: number) {
     const start = Math.max(0, match.index - 120)
     const beside = `${text.slice(Math.max(start, text.lastIndexOf("{", match.index)), match.index)}${text.slice(from + (found?.length ?? 0), from + (found?.length ?? 0) + 120).split("}")[0]}`
     const called = /\b(?:name|key)["']?\s{0,9}[:=]\s{0,9}["']?([\w.-]{1,100})/.exec(beside)?.[1]
-    const cookie = /cookie\s{0,9}[({]?\s{0,9}$/i.test(text.slice(start, Math.max(start, text.lastIndexOf("{", match.index))))
+    const cookie = /cookie\s{0,9}[({]?\s{0,9}$/i.test(
+      text.slice(start, Math.max(start, text.lastIndexOf("{", match.index))),
+    )
     return found && called && (cookie || kindOf(called)) ? masked(found) : undefined
   }
   if (!kind)

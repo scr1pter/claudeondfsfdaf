@@ -26,7 +26,7 @@ describe("text of a page's or a server's log", () => {
     ["cookie: theme=dark; sid=s3cret; other=s3cret"],
     ["'set-cookie': ['a=s3cret; Path=/',\n 's3cret=b']"],
     ["  'remember_me=s3cret; Path=/',"],
-    ["Authorization: Digest username=\"me\", response=\"s3cret\""],
+    ['Authorization: Digest username="me", response="s3cret"'],
     ["password: my s3cret phrase"],
     ["password: ab,s3cret"],
     ['{"password":"a\\"b s3cret"}'],
@@ -36,6 +36,7 @@ describe("text of a page's or a server's log", () => {
     ["session: s3cret"],
     ["sess=s3cret"],
     ["postgres://u:p@s3cret@h/db"],
+    ["postgres://u:p/s3cret?#@h/db"],
     ["-----BEGIN RSA PRIVATE KEY-----\ns3cret\n-----END RSA PRIVATE KEY-----"],
     // A secret's word anywhere in the name, and a name that ends in KEY.
     ["STRIPE_KEY=s3cret"],
@@ -131,6 +132,7 @@ describe("text of a page's or a server's log", () => {
     ['key: value, key=3, <Item key={index} key="todo-list-item-with-a-long-name-2">'],
     ["GET /src/signature/screens/browser/inspect/use-inspect.ts?v=2 200 in 4ms"],
     ["/home/me/projects/vector2/packages/app/node_modules/.vite/deps/chunk-EZWYHVNM.js:481:34"],
+    ["GET http://localhost:3000/@vite/client 200, http://[::1]:4321/@fs/a"],
     ["HEAD is now at 1a2b3c4d5 fix(app): keep the focus"],
     ["commit 7f3a9c1e5b2d8f6a4c0e9b7d5f3a1c8e6b4d2f0a"],
     ["https://github.com/a/b/commit/7f3a9c1e5b2d8f6a4c0e9b7d5f3a1c8e6b4d2f0a"],
@@ -167,7 +169,19 @@ describe("text of a page's or a server's log", () => {
   test("a page cannot make it slow", () => {
     const parts = ["csrf", "x-amz-", "?token", "&", `password${" ".repeat(50)}`, "token ", "a.", "a://", "credential"]
     const more = ["\\", "signature.", "a=", "eyJ", "sk-", "[", '"', 'password:\\"', "a@", "-----BEGIN PRIVATE KEY-----"]
-    const wide = ["token={", "%3D", "%253D", "\u001b[", "\u001b]a", "--token ", "accessToken ", "aB", "value:\"", "\\\"", "TRUE / "]
+    const wide = [
+      "token={",
+      "%3D",
+      "%253D",
+      "\u001b[",
+      "\u001b]a",
+      "--token ",
+      "accessToken ",
+      "aB",
+      'value:"',
+      '\\"',
+      "TRUE / ",
+    ]
     const started = performance.now()
     ;[...parts, ...more, ...wide].forEach((part) => redactLogText(part.repeat(1_000_000 / part.length)))
     expect(performance.now() - started).toBeLessThan(1_000)
