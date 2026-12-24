@@ -944,7 +944,7 @@ async function otherModels(page: Page, none = false) {
   const provider = scenario().mock.provider as { all: { id: string; models: Record<string, object> }[] }
   const own = provider.all[0]!
   const only = { ...Object.values(own.models)[0], id: "vector/box-one", name: "Box One" }
-  const answers = {
+  const answers: Record<string, object> = {
     [box]: {
       all: [{ ...own, models: { [only.id]: only } }],
       connected: [own.id],
