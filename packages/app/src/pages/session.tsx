@@ -53,6 +53,7 @@ import { useOpeningWidth } from "@/signature/session/panel-width"
 import { TasksPane } from "@/signature/screens/tasks"
 import { GitOffer } from "@/signature/panels/git-offer"
 import { SessionContextPopup } from "@/components/session/session-context-popup"
+import { useUndoFiles } from "@/components/session/undo-files-dialog"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -2220,32 +2221,51 @@ export default function Page() {
     void followups.remove(followupServer(), sessionID, id)
   }
 
-  const halt = (sessionID: string) => {
-    if (!busy(sessionID)) return Promise.resolve()
+  // Where an undo or a restore was asked for. A question about changed files may come first, and the page may show
+  // another session by the time it is answered.
+  const askUndoFiles = useUndoFiles()
+  const origin = (message: string | undefined, again: boolean) => {
+    const target = sync()
+    const value = message === undefined ? undefined : back(message)
+    const parts = message === undefined ? undefined : target.data.part[message]
+    // The messages an undo before this one can have put into the box.
+    const held = again ? userMessages().map((item) => back(item.id)) : []
+    return {
+      client: sdk().client,
+      target,
+      box: prompt.capture(),
+      server: followupServer(),
+      put: (box: Parameters<typeof putBack>[0]) => putBack(box, value, held, parts),
+    }
+  }
+  // Handed to a mutation behind a function: a mutation keeps its input in a store, which would swap the live state in
+  // it for the bare copy underneath.
+  type Origin = ReturnType<typeof origin> & { files: { overwrite?: string[] } }
+
+  const halt = (sessionID: string, from: Origin) => {
+    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
     // As Stop does: a queued message sent now would make the undo final.
-    void followups.pause(followupServer(), sessionID, "aborted")
+    void followups.pause(from.server, sessionID, "aborted")
     stopComputer(platform, sessionID)
-    return sdk()
-      .client.session.abort({ sessionID })
-      .catch(() => {})
+    return from.client.session.abort({ sessionID }).catch(() => {})
   }
 
   const revertMutation = useMutation(() => ({
-    mutationFn: async (input: { sessionID: string; messageID: string }) => {
-      const client = sdk().client
-      const target = sync()
+    mutationFn: async (input: { sessionID: string; messageID: string; from: () => Origin }) => {
+      const from = input.from()
+      const { client, target, box, files } = from
       // A copy: the store writes the next mark into the same object.
       const last = structuredClone(unwrap(target.session.get(input.sessionID)?.revert))
-      const value = back(input.messageID)
-      const parts = target.data.part[input.messageID]
-      const held = last ? userMessages().map((item) => back(item.id)) : []
       await runPromptRollbackMutation({
-        capturePrompt: prompt.capture,
+        capturePrompt: () => box,
         optimistic: (prompt) => {
           roll(input.sessionID, { messageID: input.messageID }, target)
-          putBack(prompt, value, held, parts)
+          from.put(prompt)
         },
-        request: () => halt(input.sessionID).then(() => client.session.revert(input)),
+        request: () =>
+          halt(input.sessionID, from).then(() =>
+            client.session.revert({ sessionID: input.sessionID, messageID: input.messageID, ...files }),
+          ),
         complete: (result) => {
           if (result.data) merge(result.data, target)
         },
@@ -2256,26 +2276,22 @@ export default function Page() {
   }))
 
   const restoreMutation = useMutation(() => ({
-    mutationFn: async (id: string) => {
-      const sessionID = params.id
-      if (!sessionID) return
-
-      const client = sdk().client
-      const target = sync()
-      const next = userMessages().find((item) => item.id > id)
+    mutationFn: async (input: { id: string; sessionID: string; next?: string; from: () => Origin }) => {
+      const from = input.from()
+      const { client, target, box, files } = from
+      const { sessionID, next } = input
       const last = structuredClone(unwrap(target.session.get(sessionID)?.revert))
-      const held = userMessages().map((item) => back(item.id))
 
       await runPromptRollbackMutation({
-        capturePrompt: prompt.capture,
+        capturePrompt: () => box,
         optimistic: (promptSession) => {
-          roll(sessionID, next ? { messageID: next.id } : undefined, target)
-          putBack(promptSession, next && back(next.id), held, next && target.data.part[next.id])
+          roll(sessionID, next ? { messageID: next } : undefined, target)
+          from.put(promptSession)
         },
         request: () =>
           !next
-            ? halt(sessionID).then(() => client.session.unrevert({ sessionID }))
-            : halt(sessionID).then(() => client.session.revert({ sessionID, messageID: next.id })),
+            ? halt(sessionID, from).then(() => client.session.unrevert({ sessionID, ...files }))
+            : halt(sessionID, from).then(() => client.session.revert({ sessionID, messageID: next, ...files })),
         complete: (result) => {
           if (result.data) merge(result.data, target)
         },
@@ -2286,12 +2302,16 @@ export default function Page() {
   }))
 
   const reverting = createMemo(() => revertMutation.isPending || restoreMutation.isPending)
-  const restoring = createMemo(() => (restoreMutation.isPending ? restoreMutation.variables : undefined))
+  const restoring = createMemo(() => (restoreMutation.isPending ? restoreMutation.variables.id : undefined))
 
-  const revert = (input: { sessionID: string; messageID: string }) => {
+  const revert = async (input: { sessionID: string; messageID: string }) => {
     if (reverting()) return
     const focused = document.activeElement !== document.body
-    return revertMutation.mutateAsync(input).finally(() => {
+    const pending = !!sync().session.get(input.sessionID)?.revert
+    const from = origin(input.messageID, pending)
+    const files = await askUndoFiles({ client: from.client, ...input, pending, undo: true })
+    if (!files) return
+    return revertMutation.mutateAsync({ ...input, from: () => ({ ...from, files }) }).finally(() => {
       if (!signature() || !focused) return
       // The button goes with the turn it took back; the keyboard follows the message into the box. A second Enter was
       // meant for the button: sent from the box, the message would make the undo final.
@@ -2301,9 +2321,20 @@ export default function Page() {
     })
   }
 
-  const restore = (id: string) => {
-    if (!params.id || reverting()) return
-    return restoreMutation.mutateAsync(id)
+  const restore = async (id: string) => {
+    const sessionID = params.id
+    if (!sessionID || reverting()) return
+    const next = userMessages().find((item) => item.id > id)?.id
+    const from = origin(next, true)
+    const files = await askUndoFiles({
+      client: from.client,
+      sessionID,
+      messageID: next,
+      pending: true,
+      undo: false,
+    })
+    if (!files) return
+    return restoreMutation.mutateAsync({ id, sessionID, next, from: () => ({ ...from, files }) })
   }
 
   const rolled = createMemo(() => {

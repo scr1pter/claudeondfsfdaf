@@ -48,6 +48,7 @@ import {
 } from "@/features/background-tasks/workflow-model"
 import { WORKFLOW_COMMAND } from "@/components/prompt-input/slash-popover"
 import { contextPopup } from "@/components/session/session-context-popup-state"
+import { useUndoFiles } from "@/components/session/undo-files-dialog"
 import { giveToBox } from "@/signature/composer/keep-keyboard"
 
 export type SessionCommandContext = {
@@ -359,6 +360,8 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     })
   }
 
+  const askUndoFiles = useUndoFiles()
+
   /** The messages as an undo writes them into the box: one of them can stand there. */
   const takenBefore = (messages: UserMessage[]) =>
     messages.map((item) => takenBack(sync().data.part[item.id] ?? [], { directory: sdk().directory }))
@@ -376,10 +379,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (!message) return
     const parts = sync().data.part[message.id]
     const held = revert ? takenBefore(messages) : []
+    const working = sync().data.session_working(sessionID)
+    const server = ServerConnection.key(serverSDK().server)
+    const files = await askUndoFiles({ client, sessionID, messageID: message.id, pending: !!revert, undo: true })
+    if (!files) return
 
-    if (sync().data.session_working(sessionID)) {
+    if (working) {
       // As Stop does: a queued message sent now would make the undo final.
-      void followups.pause(ServerConnection.key(serverSDK().server), sessionID, "aborted")
+      void followups.pause(server, sessionID, "aborted")
       stopComputer(platform, sessionID)
       await client.session.abort({ sessionID }).catch(() => {})
     }
@@ -387,7 +394,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     await runCommand({
       owner,
       prompt: promptSession,
-      request: () => client.session.revert({ sessionID, messageID: message.id }),
+      request: () => client.session.revert({ sessionID, messageID: message.id, ...files }),
       updatePrompt: (promptSession) => {
         if (!parts) return
         putBack(promptSession, takenBack(parts, { directory }), held, parts)
@@ -408,12 +415,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     if (!revertMessageID) return
 
     const next = messages.find((x) => x.id > revertMessageID)
+    const held = next ? [] : takenBefore(messages)
+    const files = await askUndoFiles({ client, sessionID, messageID: next?.id, pending: true, undo: false })
+    if (!files) return
     if (!next) {
-      const held = takenBefore(messages)
       await runCommand({
         owner,
         prompt: promptSession,
-        request: () => client.session.unrevert({ sessionID }),
+        request: () => client.session.unrevert({ sessionID, ...files }),
         updatePrompt: (promptSession) => putBack(promptSession, undefined, held),
         updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id >= revertMessageID)),
       })
@@ -423,7 +432,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     await runCommand({
       owner,
       prompt: promptSession,
-      request: () => client.session.revert({ sessionID, messageID: next.id }),
+      request: () => client.session.revert({ sessionID, messageID: next.id, ...files }),
       updatePrompt: () => undefined,
       updateViewport: () => setActiveMessage(findLast(messages, (x) => x.id < next.id)),
     })
