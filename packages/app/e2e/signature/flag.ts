@@ -1,9 +1,10 @@
 // Turns the Signature shell on (or leaves it off) for a Playwright page, before the app loads.
 //
 // Specs and the tools in e2e/tools use this one helper, so the flag is set the same way everywhere
-// (build plan 1.1): `settings.v3` holds `{"shell":{"signature":true}}`, and the app mirrors the value to
-// localStorage["vector.signature.v1"] so the first paint already knows. Writing both keeps the first paint right
-// before the mirror has been written once. A partial settings object is fine: the app merges it with its defaults.
+// (build plan 1.1): `settings.v3` holds `{"shell":{"signatureChoice":true}}`, what a person's own choice is stored as,
+// so a page is on or off whatever the default is. The app mirrors the value to localStorage["vector.signature.v1"] so
+// the first paint already knows. Writing both keeps the first paint right before the mirror has been written once. A
+// partial settings object is fine: the app merges it with its defaults.
 
 import type { Page } from "@playwright/test"
 
@@ -27,7 +28,7 @@ export function signatureStorage(seed: SignatureSeed = {}): Record<string, strin
   const on = seed.on ?? true
   const settings = {
     ...(seed.settings ?? {}),
-    shell: { ...((seed.settings?.shell as object | undefined) ?? {}), signature: on },
+    shell: { ...((seed.settings?.shell as object | undefined) ?? {}), signatureChoice: on },
   }
   return {
     [SETTINGS_KEY]: JSON.stringify(settings),

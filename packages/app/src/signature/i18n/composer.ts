@@ -45,6 +45,8 @@ export const composer = {
   "vxs.composer.speed.heading": "Mode",
   "vxs.composer.ring.title": "Codium · {{share}} of this month left · renews {{date}}",
   "vxs.composer.ring.aria": "Codium: {{share}} of this month left, renews {{date}}",
+  "vxs.composer.ring.used.title": "Codium · this month’s Codium is used · renews {{date}}",
+  "vxs.composer.ring.used.aria": "Codium: this month’s Codium is used, renews {{date}}",
   "vxs.composer.send.run": "Run command",
   "vxs.composer.send.runTip": "Run",
   "vxs.composer.key.esc": "esc",

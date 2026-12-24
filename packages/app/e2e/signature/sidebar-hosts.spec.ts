@@ -10,14 +10,15 @@ import scenario, { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
 const directory = "/srv/packaging"
+const WORKTREE = "/srv/worktrees/quiet-river"
 const MINUTE = 60_000
 const DAY = 1440 * MINUTE
 
-const session = (id: string, title: string, ago = 9 * MINUTE) => ({
+const session = (id: string, title: string, ago = 9 * MINUTE, folder = directory) => ({
   id,
   slug: id,
   projectID: "proj_box",
-  directory,
+  directory: folder,
   title,
   version: "dev",
   time: { created: Date.now() - ago, updated: Date.now() - ago },
@@ -48,8 +49,10 @@ async function fakeServer() {
     sessions: [nightly()] as ReturnType<typeof session>[],
     status: {} as Record<string, unknown>,
     permissions: [] as unknown[],
-    /** The session list answers with an error. */
-    broken: false,
+    /** The repository's worktrees. */
+    sandboxes: [] as string[],
+    /** The session list answers with an error: always, or for this folder. */
+    broken: false as boolean | string,
     /** Holds back the answers to the lists, statuses, requests and changes until it resolves. */
     held: undefined as Promise<void> | undefined,
     read: [] as string[],
@@ -69,8 +72,11 @@ async function fakeServer() {
     }
     if (url.pathname === "/global/health") return json({ healthy: true, version: "2.0.0" })
     if (url.pathname === "/session") {
-      if (state.broken) return json({ name: "UnknownError" }, 500)
-      const list = state.sessions.slice(0, Number(url.searchParams.get("limit") ?? 100))
+      const folder = url.searchParams.get("directory") ?? directory
+      if (state.broken === true || state.broken === folder) return json({ name: "UnknownError" }, 500)
+      const list = state.sessions
+        .filter((item) => item.directory === folder)
+        .slice(0, Number(url.searchParams.get("limit") ?? 100))
       await state.held
       return json(list)
     }
@@ -79,6 +85,16 @@ async function fakeServer() {
       await state.held
       return json(answer)
     }
+    if (url.pathname === "/project" && state.sandboxes.length)
+      return json([
+        {
+          id: "proj_box",
+          worktree: directory,
+          vcs: "git",
+          time: { created: 0, updated: 0 },
+          sandboxes: state.sandboxes,
+        },
+      ])
     const found = state.sessions.find((item) => url.pathname === `/session/${item.id}`)
     if (found && request.method === "PATCH") await state.held
     if (found) return json(found)
@@ -229,6 +245,23 @@ test("a helper is no row there when its archived session is too old to be in the
   await expect(row(page, box.name, /^Check the icons/)).toHaveCount(0)
   box.emit("session.status", { sessionID: helper.id, status: { type: "busy" } })
   await expect(row(page, box.name, "Check the icons, Running")).toBeVisible()
+})
+
+test("the header's Live list on another server's session has that server's sessions only", async ({ page, box }) => {
+  box.sessions = [nightly(), session("ses_run", "Build the installer"), session("ses_ask", "Sign the disk image")]
+  box.status = { ses_run: { type: "busy" }, ses_ask: { type: "busy" } }
+  box.permissions = [ask]
+  await open(page, [box])
+  await row(page, box.name, "Build the installer, Running").click()
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box.url)}/session/ses_run$`))
+  await page.locator('[data-vxs-part="sidebar-chrome"] button').first().click()
+  await page.locator('[data-vxs-part="live-pill"]').click()
+  await expect(page.locator('[data-vxs-part="live-row-title"]')).toHaveText([
+    "Sign the disk image",
+    "Build the installer",
+  ])
+  const asked = box.read.map((url) => new URL(url, box.url).searchParams.get("directory"))
+  expect(asked.filter((folder) => folder && folder !== directory)).toEqual([])
 })
 
 test("what happens while a server is read is not undone by its older answers", async ({ page, box }) => {
@@ -396,7 +429,8 @@ test("older sessions are read when Show more is pressed, not before, and a faile
 }) => {
   box.sessions = [nightly(), ...old()]
   await open(page, [box])
-  const more = host(page, box.name).getByRole("button", { name: /^Show \d+ more$/ })
+  // That server says that there are older ones, not how many.
+  const more = host(page, box.name).getByRole("button", { name: "Show more", exact: true })
   await expect(more).toBeVisible()
   expect(box.lists(true)).toBe(0)
   box.broken = true
@@ -407,6 +441,28 @@ test("older sessions are read when Show more is pressed, not before, and a faile
   await more.click()
   await expect(host(page, box.name).getByText("Old build 119")).toBeVisible()
   expect(box.lists(true)).toBe(2)
+  await expect(more).toHaveCount(0)
+})
+
+test("a worktree that cannot be read there folds no other rows, and its line stays", async ({ page, box }) => {
+  const tree = Array.from({ length: 60 }, (_, index) =>
+    session(`ses_tree_${index}`, `Tree build ${index}`, (40 + index) * DAY, WORKTREE),
+  )
+  box.sandboxes = [WORKTREE]
+  box.sessions = [nightly(), ...old(), session("ses_tree", "Trim the installer", MINUTE, WORKTREE), ...tree]
+  await open(page, [box])
+  const more = host(page, box.name).getByRole("button", { name: "Show more", exact: true })
+  await expect(row(page, box.name, "Sign the nightly build, Done")).toBeVisible()
+  await expect(row(page, box.name, "Trim the installer, Done")).toBeVisible()
+  await expect(more).toBeVisible()
+  box.broken = WORKTREE
+  await more.click()
+  await expect(host(page, box.name).getByText("Old build 119", { exact: true })).toBeVisible()
+  await expect(more).toBeVisible()
+  box.broken = false
+  await more.click()
+  await expect(host(page, box.name).getByText("Tree build 59", { exact: true })).toBeVisible()
+  await expect(host(page, box.name).getByText("Old build 119", { exact: true })).toBeVisible()
   await expect(more).toHaveCount(0)
 })
 

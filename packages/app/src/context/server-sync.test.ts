@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { canDisposeDirectory, pickDirectoriesToEvict } from "./global-sync/eviction"
-import { estimateRootSessionTotal, loadRootSessionsWithFallback } from "./global-sync/session-load"
+import {
+  estimateRootSessionCount,
+  estimateRootSessionTotal,
+  loadRootSessionsWithFallback,
+} from "./global-sync/session-load"
 
 describe("pickDirectoriesToEvict", () => {
   test("keeps pinned stores and evicts idle stores", () => {
@@ -61,6 +65,32 @@ describe("loadRootSessionsWithFallback", () => {
       { directory: "dir", roots: true },
     ])
   })
+
+  test("names archived sessions only for the new sidebar: today's request stays as it was", async () => {
+    const asked = async (active: boolean) => {
+      const calls: string[][] = []
+      await loadRootSessionsWithFallback({
+        directory: "dir",
+        limit: 25,
+        active,
+        list: async (query) => {
+          calls.push(Object.entries(query).map(([key, value]) => `${key}=${value}`))
+          if (query.limit) throw new Error("unsupported")
+          return { data: [] }
+        },
+      })
+      return calls
+    }
+
+    expect(await asked(false)).toEqual([
+      ["directory=dir", "roots=true", "limit=25"],
+      ["directory=dir", "roots=true"],
+    ])
+    expect(await asked(true)).toEqual([
+      ["directory=dir", "roots=true", "archived=false", "limit=25"],
+      ["directory=dir", "roots=true", "archived=false"],
+    ])
+  })
 })
 
 describe("estimateRootSessionTotal", () => {
@@ -74,6 +104,29 @@ describe("estimateRootSessionTotal", () => {
 
   test("keeps exact total when limited fetch is under limit", () => {
     expect(estimateRootSessionTotal({ count: 9, limit: 10, limited: true })).toBe(9)
+  })
+
+  test("stays today's number: archived rows and the engine's own limit do not change it", () => {
+    expect(estimateRootSessionTotal({ count: 3, rows: 10, limit: 10, limited: true })).toBe(3)
+    expect(estimateRootSessionTotal({ count: 100, limit: 255, limited: false })).toBe(100)
+  })
+})
+
+describe("estimateRootSessionCount", () => {
+  test("marks has-more for a full limited fetch only", () => {
+    expect(estimateRootSessionCount({ count: 10, limit: 10, limited: true })).toBe(11)
+    expect(estimateRootSessionCount({ count: 9, limit: 10, limited: true })).toBe(9)
+    expect(estimateRootSessionCount({ count: 42, limit: 10, limited: false })).toBe(42)
+  })
+
+  test("marks has-more when archived rows filled the limit, which an older engine sends too", () => {
+    expect(estimateRootSessionCount({ count: 3, rows: 10, limit: 10, limited: true })).toBe(4)
+    expect(estimateRootSessionCount({ count: 3, rows: 9, limit: 10, limited: true })).toBe(3)
+  })
+
+  test("marks has-more when a fetch without a limit came back at the engine's own", () => {
+    expect(estimateRootSessionCount({ count: 100, limit: 255, limited: false })).toBe(101)
+    expect(estimateRootSessionCount({ count: 99, limit: 255, limited: false })).toBe(99)
   })
 })
 

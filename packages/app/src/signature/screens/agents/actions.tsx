@@ -80,7 +80,18 @@ export function RemoveDialog(props: { id: string; name: string; onClose: () => v
   const item = () => bridge.workspaceItems().find((item) => item.id === props.id)
   const removable = () => canRemove(bridge, props.id)
   const record = () => bridge.parallelRecords().find((item) => item.id === props.id)
-  const shared = () => Boolean(record()?.teamId) || record()?.isolatedPath === record()?.sourcePath
+  // Its folder stays when it is the person's own, or while someone else still has work in it or files kept there.
+  const shared = () => {
+    const current = record()
+    if (!current) return false
+    if ([current.sourcePath, current.openedPath].includes(current.isolatedPath)) return true
+    return bridge
+      .parallelRecords()
+      .some(
+        (item) =>
+          item.id !== current.id && item.isolatedPath === current.isolatedPath && item.mergeState !== "discarded",
+      )
+  }
   const count = () => record()?.changedFilesCount ?? 0
   const finding = () => {
     if (question()) return question()

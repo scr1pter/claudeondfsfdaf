@@ -414,13 +414,13 @@ const main = Effect.gen(function* () {
       if (!status.keepAlive) app.quit()
     })
   // Work ended or began: the tray says so, and with no window open background mode decides again.
-  const watchWork = createWorkWatch({
+  const workWatch = createWorkWatch({
     windows: () => (trayReady ? getMainWindows().length : 1),
     settle: settleWithoutWindows,
   })
   const workChanged = () => {
     void updateTray()
-    watchWork()
+    workWatch.changed()
   }
   const wslWork = followEngines({ changed: workChanged })
   wslServers.subscribe((event) => {
@@ -446,7 +446,7 @@ const main = Effect.gen(function* () {
     }
     const work = workInProgress(workState())
     if (work && !isAppQuitting() && process.platform !== "darwin") notifyStillWorking(work)
-    settleWithoutWindows()
+    workWatch.closed()
   })
 
   app.on("activate", () => {
@@ -484,7 +484,13 @@ const main = Effect.gen(function* () {
 
   yield* Effect.promise(() => app.whenReady())
   // Never hold up a computer that is shutting down with the question before quitting.
-  powerMonitor.on("shutdown", () => setAppQuitting())
+  powerMonitor.on("shutdown", () => {
+    setAppQuitting()
+    // Another app can stop a shutdown or a log-out; Quit then asks about running agents again.
+    setTimeout(() => {
+      if (!quitting) setAppQuitting(false)
+    }, 60_000).unref()
+  })
   void clearOldAppCache(session.defaultSession, getStore(), (message, error) => logger.error(message, error))
   // Before any window or partition loads anything: one Vector Local dispatcher on every Chromium session.
   const chromium = installChromiumLocal({

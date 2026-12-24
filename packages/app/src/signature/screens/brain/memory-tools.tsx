@@ -88,8 +88,12 @@ export function MemoryFile(props: { path?: string }) {
   const t = brain.t
   const editor = createLocalMemoryEditor(localMemoryApi)
   const [showing, setShowing] = createSignal(false)
-  onMount(() => void editor.refresh())
-  onCleanup(editor.cancelEdit)
+  onMount(() => {
+    void editor.refresh()
+    // Text typed before the page was left waits here, unsaved.
+    editor.resume()
+  })
+  onCleanup(editor.leave)
   // The bridge edits this computer's file, which only the built-in server reads.
   const mine = () =>
     !brain.server.current ||
@@ -146,7 +150,7 @@ export function MemoryFile(props: { path?: string }) {
             label={t("vxs.brain.file.erase")}
             confirm={t("vxs.brain.file.erase")}
             busy={editor.busy()}
-            onConfirm={() => editor.clear()}
+            onConfirm={() => editor.clear().then(brain.refresh)}
             onCancel={() => editor.setConfirming(false)}
           >
             {t("vxs.brain.file.erase.question")}
@@ -169,6 +173,10 @@ export function MemoryFile(props: { path?: string }) {
         </Show>
         <Show when={editor.error()}>
           <p role="alert">{editor.error()}</p>
+        </Show>
+        {/* The file changed on disk under the open editor: the notice above says that what it holds now is below. */}
+        <Show when={editor.conflict() ? editor.state()?.content : undefined}>
+          {(content) => <pre data-brain="pre">{content()}</pre>}
         </Show>
       </Show>
     </section>
@@ -195,7 +203,7 @@ function FileEditor(props: { editor: ReturnType<typeof createLocalMemoryEditor> 
         <Action
           kind="primary"
           disabled={props.editor.busy() || !props.editor.draft().trim()}
-          onClick={() => void props.editor.save()}
+          onClick={() => void props.editor.save().then(brain.refresh)}
         >
           {t("vxs.brain.save")}
         </Action>

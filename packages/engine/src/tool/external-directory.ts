@@ -2,7 +2,9 @@ import path from "path"
 import { Effect } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import type * as Tool from "./tool"
-import { containsPath } from "../project/instance-context"
+import { Permission } from "@/permission"
+import type { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { containsPath, type InstanceContext } from "../project/instance-context"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 
@@ -12,6 +14,18 @@ type Options = {
   bypass?: boolean
   kind?: Kind
 }
+
+const contained = (real: string, ins: InstanceContext) =>
+  containsPath(real, {
+    ...ins,
+    directory: FSUtil.realpath(ins.directory),
+    worktree: FSUtil.realpath(ins.worktree),
+  })
+
+const asGlob = (folder: string) =>
+  process.platform === "win32"
+    ? FSUtil.normalizePathPattern(path.join(folder, "*"))
+    : path.join(folder, "*").replaceAll("\\", "/")
 
 export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirectory")(function* (
   ctx: Tool.Context,
@@ -33,14 +47,7 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   // reached through a link (/tmp -> /private/tmp on macOS), and comparing a real
   // path against a symlinked root would prompt for every file in the project.
   const full = FSUtil.realpath(target)
-  if (
-    containsPath(full, {
-      ...ins,
-      directory: FSUtil.realpath(ins.directory),
-      worktree: FSUtil.realpath(ins.worktree),
-    })
-  )
-    return false
+  if (contained(full, ins)) return false
 
   const kind = options?.kind ?? "file"
   const dir = kind === "directory" ? full : path.dirname(full)
@@ -48,10 +55,6 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
   // link whose name the rule is meant to keep.
   const requested = path.resolve(FSUtil.windowsPath(target))
   const requestedDir = kind === "directory" ? requested : path.dirname(requested)
-  const asGlob = (value: string) =>
-    process.platform === "win32"
-      ? FSUtil.normalizePathPattern(path.join(value, "*"))
-      : path.join(value, "*").replaceAll("\\", "/")
   // The rule is written against the path the caller actually asked for, so an
   // allow the user already granted on a link keeps matching and approving once
   // does not silently depend on where the link happens to point today.
@@ -90,6 +93,16 @@ export function readPatterns(worktree: string, target: string) {
   const requested = path.relative(worktree, target)
   const real = path.relative(FSUtil.realpath(worktree), FSUtil.realpath(target))
   return requested === real ? [requested] : [requested, real]
+}
+
+/** Whether `rules` let the read tool read the file without a question: neither its name nor its folder asks. */
+export function readsUnasked(rules: PermissionV1.Ruleset, ins: InstanceContext, target: string) {
+  const allowed = (permission: string, pattern: string) =>
+    Permission.evaluate(permission, pattern, rules).action === "allow"
+  return (
+    readPatterns(ins.worktree, target).every((pattern) => allowed("read", pattern)) &&
+    (contained(FSUtil.realpath(target), ins) || allowed("external_directory", asGlob(path.dirname(target))))
+  )
 }
 
 /** Restricted review listings expose only resources without an explicit read denial. */

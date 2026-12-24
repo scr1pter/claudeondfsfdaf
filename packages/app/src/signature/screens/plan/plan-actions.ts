@@ -93,8 +93,13 @@ export function usePlanActions(plan: UsePlan) {
         const draft = prompt.capture()
         planMode.setEnabled(false)
         // The run and its helpers go by the conversation's mode, so nothing is sent until the engine has it.
+        const taken = await access(session, value)
+        // The composer sends with the model and the agent on screen, which are another session's by now if one was
+        // opened meanwhile.
+        if (taken && !onScreen(session)) failed()
         const sent =
-          (await access(session, value)) &&
+          taken &&
+          onScreen(session) &&
           (await target.send({
             text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
             op: { op: "approve", version: held.version, mode: value },
