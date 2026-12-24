@@ -315,6 +315,7 @@ export const SOURCES: readonly Source[] = [
       "packages/engine/src/cli/vector-account.ts",
       "packages/engine/src/cli/cmd/github.app.ts",
       "packages/desktop/src/main/vector-account.ts",
+      "packages/desktop/src/main/vector-account-runtime.ts",
     ],
   },
   {
