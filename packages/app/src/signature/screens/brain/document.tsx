@@ -45,7 +45,7 @@ import {
 import { useBrain } from "./brain"
 import { tabStep, typographic } from "./format"
 import { Action, Diamond, Gate, Glyph, Tag, useReturn } from "./parts"
-import { createOnce, keepFocus } from "./read"
+import { createOnce, keepFocus, restoreFocus } from "./read"
 import { RecordCard } from "./record"
 
 const VIEWS = [
@@ -264,6 +264,9 @@ function Learned(props: { detail: MemoryDocumentDetail; documentID: string; revi
     const found = result.data
     if (kind() !== chosen || brain.version() !== asked) return
     setExtra((current) => ({ records: [...current.records, ...found.records], cursor: found.cursor }))
+    // With nothing more to show the button goes: the first of the new records takes the focus.
+    const next = `[data-record="${found.records[0]?.id}"] button`
+    restoreFocus(Promise.resolve(), () => document.querySelector<HTMLElement>(next))
   }
   return (
     <>
@@ -628,7 +631,15 @@ function LinkGroup(props: {
                     (client) => client.memory.records.update({ recordID: props.owner, unlink: anchor.id }),
                     t("vxs.brain.document.unlinked"),
                   ),
-                )
+                ).then((done) => {
+                  if (!done) return
+                  restoreFocus(
+                    brain.settled(),
+                    () =>
+                      document.querySelector<HTMLElement>('#vxs-brain-view [data-part="link"] button') ??
+                      document.querySelector<HTMLElement>("#vxs-brain-view-links"),
+                  )
+                })
               }
             >
               {t("vxs.brain.document.unlink")}

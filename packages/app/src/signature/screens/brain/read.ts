@@ -154,6 +154,24 @@ export function keepFocus(part: HTMLElement, place: () => HTMLElement | null | u
   })
 }
 
+/** Before a change that turns its own control off for a while: what it returns gives that control its focus back. */
+export function holdFocus() {
+  const from = document.activeElement
+  return () =>
+    setTimeout(() => {
+      if (lost() && from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true })
+    })
+}
+
+/** After a change that took its own button away, though the row it was in stays: `place` takes the focus. */
+export function restoreFocus(settled: Promise<unknown>, place: () => HTMLElement | null | undefined) {
+  void settled.then(() =>
+    setTimeout(() => {
+      if (lost()) place()?.focus({ preventScroll: true })
+    }),
+  )
+}
+
 /** Whether nothing the user went to has the focus: nothing at all, a tab's own panel, or what just left. */
 export function lost(part?: HTMLElement) {
   const active = document.activeElement

@@ -21,6 +21,7 @@ import { SettingsRow, SettingsSegmented, SettingsSwitch } from "../../settings/p
 import { useBrain } from "./brain"
 import { days, shortDate, typographic } from "./format"
 import { Action, Confirm, Head, Meter, Unseen } from "./parts"
+import { holdFocus } from "./read"
 
 type Listing = Extract<VaultVersions, { ok: true }>
 
@@ -104,10 +105,12 @@ function Backup(props: { vault: VaultPlatform }) {
 
   const act = async <T extends VaultResult>(work: () => Promise<T>, after?: (result: T) => void) => {
     if (busy()) return undefined
+    const back = holdFocus()
     setBusy(true)
     // A call that throws carries the bridge's own error, which was never written for the person.
     const result = await work().catch(() => undefined)
     setBusy(false)
+    back()
     if (!result) {
       brain.fail(t("vxs.brain.backup.failed"))
       return undefined
@@ -118,6 +121,10 @@ function Backup(props: { vault: VaultPlatform }) {
     after?.(result)
     return result.ok
   }
+  // The same two objects every time: a new one would draw its button again under the focus.
+  const vector = { value: "vector" as const, label: t("vxs.brain.backup.vector") }
+  const github = { value: "github" as const, label: t("vxs.brain.backup.github") }
+  const places = () => (offer() || status()?.backend === "vector" ? [vector, github] : [github])
   const configure = (input: Parameters<VaultPlatform["configure"]>[0]) => {
     if (busy()) return
     const dropped = input.enabled === undefined ? drop() : undefined
@@ -189,12 +196,7 @@ function Backup(props: { vault: VaultPlatform }) {
                 label={t("vxs.brain.backup.where")}
                 value={current().backend}
                 disabled={busy()}
-                options={[
-                  ...(offer() || current().backend === "vector"
-                    ? [{ value: "vector" as const, label: t("vxs.brain.backup.vector") }]
-                    : []),
-                  { value: "github" as const, label: t("vxs.brain.backup.github") },
-                ]}
+                options={places()}
                 onChange={(backend) => void configure({ backend })}
               />
             </SettingsRow>

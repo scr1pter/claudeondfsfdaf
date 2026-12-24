@@ -185,6 +185,11 @@ test("an answer is given once, however often it is pressed", async ({ page }) =>
   await learned(page).getByRole("button", { name: "Reject" }).dblclick()
   await expect(learned(page).getByRole("status")).toHaveText("Rejected and forgotten.")
   expect(engine.asked("/memory/m9s4te")).toHaveLength(1)
+  // The list was read again without it meanwhile: the chip leaves with its popover, and the message box has the focus.
+  await page.waitForTimeout(1_000)
+  await page.keyboard.press("Escape")
+  await expect(learnedChip(page)).toHaveCount(0)
+  await expect(editor(page)).toBeFocused()
 })
 
 test("an open popover keeps its rows and the focus while the session goes on", async ({ page }) => {

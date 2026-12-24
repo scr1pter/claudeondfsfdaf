@@ -23,7 +23,7 @@ import { modelID } from "@/components/settings-v2/memory-search-model"
 import { useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, Gate, Meter, Panel, Tag } from "./parts"
-import { createOnce, usePolling } from "./read"
+import { createOnce, restoreFocus, usePolling } from "./read"
 
 export function SearchModel() {
   const brain = useBrain()
@@ -38,7 +38,16 @@ export function SearchModel() {
     () => setTick((value) => value + 1),
   )
   const act = (memoryModelPayload: MemoryModelPayload, done: string) =>
-    void once(() => brain.act((client) => client.memory.model.update({ memoryModelPayload }), typographic(done)))
+    void once(() => brain.act((client) => client.memory.model.update({ memoryModelPayload }), typographic(done))).then(
+      (changed) => {
+        if (!changed) return
+        // Pause becomes Resume, and a download has no button until it is done: what is there now takes the focus.
+        restoreFocus(brain.settled(), () => {
+          const panel = document.querySelector('[data-brain="model"]')?.parentElement
+          return panel?.querySelector<HTMLElement>('[data-brain="buttons"] button, [data-brain="link"]')
+        })
+      },
+    )
   const ready = () => status.value?.state === "ready"
   const embedded = () => {
     const count = status.value?.embedded

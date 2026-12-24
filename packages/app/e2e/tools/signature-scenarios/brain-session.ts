@@ -5,7 +5,7 @@
 
 import type { Page, Route } from "@playwright/test"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
-import type { MemoryEntry } from "@vectordevai/sdk/v2/client"
+import type { MemoryEntry, MemorySettings } from "@vectordevai/sdk/v2/client"
 import { NOW, projects, WARN_ID, type Scenario } from "./base"
 import docks from "./session-docks"
 
@@ -142,11 +142,18 @@ export default function scenario(options: Options = {}): Scenario & { requests: 
   })
   const requests: Request[] = []
   let memory = entries()
-  const settings: Record<string, unknown> = {
-    enabled: true,
-    learning: "suggest",
-    workflow: "auto",
+  const settings: MemorySettings = {
+    learning: true,
+    repositoryDocs: true,
+    keepOriginals: true,
+    facets: { format: true, workflow: true, vocabulary: true, tooling: true, sources: true, style: true },
+    modelLearner: "local-only",
+    skills: "review",
+    skillDrafter: "local-only",
     codiumHelpers: "ask",
+    distillation: true,
+    workflow: "apply",
+    workflowExplore: false,
   }
   const messages = inner.mock.pageMessages
   const learned = options.learned === undefined ? LEARNED.both : options.learned ? LEARNED[options.learned] : []

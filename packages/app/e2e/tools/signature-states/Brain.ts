@@ -88,6 +88,34 @@ const states: BoardStates = {
 /** What the button check finds in the app and not on the board, on purpose (signature-controls.ts). */
 export const controls = [
   {
+    problem: "different",
+    role: "button",
+    name: "Dismiss",
+    state: "tab=chat",
+    reason: "the cross keeps the text in the message, as today; the board's words say that it goes",
+  },
+  {
+    problem: "different",
+    role: "button",
+    name: "Remember this text",
+    state: "tab=chat",
+    reason: "pressed once, the offer is gone: it is no switch, though the board draws it as one",
+  },
+  {
+    problem: "different",
+    role: "button",
+    name: "Send",
+    state: "tab=chat",
+    reason: "the board's session still runs; this one waits for an answer and its button sends",
+  },
+  {
+    problem: "missing",
+    role: "button",
+    name: "Copy message",
+    state: "tab=chat",
+    reason: "under the board's next message, behind the ask, and part of the transcript",
+  },
+  {
     problem: "extra",
     role: "button",
     name: "More actions for this entry",

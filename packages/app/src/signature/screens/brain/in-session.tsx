@@ -109,9 +109,9 @@ function LearnedChip(props: { message: AssistantMessage }) {
       if (open()) return
       showToast({ title: learned.notice(), variant: learned.failed() ? "error" : undefined })
     })
-  // With everything erased the chip leaves with its popover, and takes the place the focus would go back to.
+  // With everything erased or rejected the chip leaves with its popover, and takes the place the focus would go back to.
   const change = (next: boolean) => {
-    if (next || rows().length > 0) return setOpen(next)
+    if (next || learned.items().length > 0) return setOpen(next)
     handFocus(() => setOpen(false), EDITOR)
   }
   const ask = (state: "confirm" | undefined) => {
@@ -120,7 +120,7 @@ function LearnedChip(props: { message: AssistantMessage }) {
   }
 
   return (
-    <Show when={rows().length > 0 || (open() && learned.notice())}>
+    <Show when={rows().length > 0 || (open() && (learned.notice() || learned.erasing()))}>
       <VxsPopover open={open()} onOpenChange={change} placement="top-start">
         <VxsPopoverTrigger
           type="button"

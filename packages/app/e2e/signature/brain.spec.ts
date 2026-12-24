@@ -1,7 +1,7 @@
 // The Memory page (U29A) over a small engine that keeps what the page changes (signature-scenarios/brain.ts).
 // Backups go through a fake bridge in the page; nothing leaves this machine.
 // Run: bunx playwright test e2e/signature/brain.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { VaultPlatform } from "../../src/context/platform"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/brain"
@@ -31,6 +31,16 @@ const brain = (page: Page) => page.locator("[data-vxs-brain]")
 const says = (page: Page, text: string | RegExp) =>
   expect(brain(page).locator('[data-brain="status"]')).toContainText(text)
 const entry = (page: Page, text: string) => brain(page).getByRole("article", { name: text })
+
+/** The tag of what has the focus: BODY when nothing has it. */
+const focused = (page: Page) => page.evaluate(() => document.activeElement?.tagName)
+
+/** Presses a switch where it is drawn: the drawing lies over the box that is the switch. */
+async function flip(page: Page, control: Locator) {
+  await control.scrollIntoViewIfNeeded()
+  const box = (await page.locator(`#${await control.getAttribute("name")}-control`).boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
 
 /** The bodies of what the page sends to one engine route, as it sends them. */
 function sends(page: Page, path: RegExp) {
@@ -244,6 +254,44 @@ test("skills: what one holds and how it went can be read without changing it", a
   await expect(page.locator('[data-vxs-settings="root"]')).toBeVisible()
 })
 
+test("skills: the menus in the rows open, choose and give the focus back", async ({ page }) => {
+  const sent = sends(page, /\/memory\/settings$/)
+  await open(page, { tab: "Skills" })
+  const learning = brain(page).getByRole("button", { name: /^How Vector learns skills/ })
+  await learning.click()
+  await page.getByRole("menuitemradio", { name: "Off" }).click()
+  await expect(learning).toHaveAccessibleName("How Vector learns skills, Off")
+  await expect(learning).toBeFocused()
+  await learning.press("Enter")
+  await expect(page.getByRole("menu")).toBeVisible()
+  await page.keyboard.press("Home")
+  await page.keyboard.press("Enter")
+  await expect(learning).toHaveAccessibleName("How Vector learns skills, Review first")
+  await expect(learning).toBeFocused()
+  expect(sent.map((item) => item.body)).toEqual([{ skills: "off" }, { skills: "review" }])
+})
+
+test("memory: what Vector may learn is saved, with the mouse and with the keyboard", async ({ page }) => {
+  const sent = sends(page, /\/memory\/settings$/)
+  await open(page)
+  const learn = brain(page).getByRole("switch", { name: "Let Vector learn as it works" })
+  await flip(page, learn)
+  await expect(learn).not.toBeChecked()
+  await learn.press("Space")
+  await expect(learn).toBeChecked()
+  await brain(page).getByRole("button", { name: "Your memory", exact: true }).click()
+  const formats = brain(page).getByRole("switch", { name: "Formats" })
+  await flip(page, formats)
+  await expect(formats).not.toBeChecked()
+  const helper = brain(page).getByRole("button", { name: /^When a model may help Vector learn/ })
+  await helper.press("Enter")
+  await page.getByRole("menuitemradio").last().press("Enter")
+  await expect(helper).toBeFocused()
+  await expect
+    .poll(() => sent.map((item) => Object.keys(item.body)[0]))
+    .toEqual(["learning", "learning", "facets", "modelLearner"])
+})
+
 test("workflow insights: the mode and the reset are saved", async ({ page }) => {
   await open(page, { tab: "Workflow insights" })
   await expect(brain(page).getByRole("table")).toContainText("Balanced · solo · Codium Auto")
@@ -285,6 +333,68 @@ test("documents: open one, edit a record, keep the suggestions, go back", async 
   await expect(brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true })).toBeFocused()
   // What was kept is not a suggestion any more.
   await expect(brain(page).getByRole("button", { name: /^Review \d/ })).toHaveCount(0)
+})
+
+test("documents: the focus stays with a record that is forgotten, and with the links when one goes", async ({
+  page,
+}) => {
+  await open(page, { tab: "Documents" })
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  const record = brain(page)
+    .locator("[data-record]")
+    .filter({ has: page.getByRole("button", { name: "Forget" }) })
+    .last()
+  const id = await record.getAttribute("data-record")
+  await record.getByRole("button", { name: "Forget" }).press("Enter")
+  await expect(brain(page).locator(`[data-record="${id}"]`).getByRole("button", { name: "Forget" })).toHaveCount(0)
+  await expect(page.locator(":focus")).toBeVisible()
+  await expect(page.locator("body")).not.toBeFocused()
+
+  await page.getByRole("tab", { name: "Code links" }).click()
+  const links = brain(page).getByRole("button", { name: "Unlink" })
+  const count = await links.count()
+  expect(count).toBeGreaterThan(0)
+  await links.first().press("Enter")
+  await expect(links).toHaveCount(count - 1)
+  await expect(count > 1 ? links.first() : page.getByRole("tab", { name: "Code links" })).toBeFocused()
+})
+
+test("documents: by keyboard, Replace asks for a file, and a control that is used up hands the focus on", async ({
+  page,
+}) => {
+  await open(page, { tab: "Documents" })
+  const actions = brain(page).getByRole("button", { name: "More actions for Codium tiers v3.pdf" })
+  await actions.press("Enter")
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("menuitem", { name: "Replace…" }).press("Enter")
+  await chooser
+  await expect(actions).toBeFocused()
+
+  const helpers = brain(page).getByRole("switch", { name: "Use Codium for Brain helpers" })
+  await helpers.press("Space")
+  await expect(helpers).toBeChecked()
+  await expect(helpers).toBeFocused()
+
+  await brain(page).getByRole("button", { name: "Download (24 MB)" }).press("Enter")
+  await expect(brain(page).getByRole("button", { name: "Download (24 MB)" })).toHaveCount(0)
+  await expect.poll(() => focused(page)).toBe("BUTTON")
+
+  await brain(page).getByRole("button", { name: "Codium tiers v3.pdf", exact: true }).click()
+  const more = brain(page).getByRole("button", { name: "Show more", exact: true })
+  while (await more.count()) {
+    const before = await brain(page).locator("[data-record]").count()
+    await more.press("Enter")
+    await expect.poll(() => brain(page).locator("[data-record]").count()).toBeGreaterThan(before)
+    await expect.poll(() => focused(page)).toBe("BUTTON")
+  }
+})
+
+test("backup: choosing the place keeps the focus", async ({ page }) => {
+  await open(page, { tab: "Backup" })
+  const place = brain(page).getByRole("button", { name: "Private GitHub repository" })
+  await place.press("Enter")
+  await page.waitForTimeout(600)
+  await expect.poll(() => focused(page)).toBe("BUTTON")
 })
 
 test("documents: a row counts what a model suggested, not what is held in the document", async ({ page }) => {

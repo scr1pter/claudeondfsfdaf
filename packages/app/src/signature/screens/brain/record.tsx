@@ -14,7 +14,7 @@ import {
 import { useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, escape, Glyph, More, Tag } from "./parts"
-import { createOnce, useHandOver } from "./read"
+import { createOnce, restoreFocus, useHandOver } from "./read"
 
 export function RecordCard(props: { record: MemoryRecord; anchors: readonly MemoryAnchor[] }) {
   const brain = useBrain()
@@ -24,9 +24,17 @@ export function RecordCard(props: { record: MemoryRecord; anchors: readonly Memo
   const [busy, setBusy] = createSignal(false)
   let root: HTMLElement | undefined
   useHandOver(() => root)
+  const id = props.record.id
   const once = createOnce(brain.settled)
   const update = (patch: Omit<Parameters<VectorClient["memory"]["records"]["update"]>[0], "recordID">, done: string) =>
-    once(() => brain.act((client) => client.memory.records.update({ ...patch, recordID: props.record.id }), done))
+    once(() => brain.act((client) => client.memory.records.update({ ...patch, recordID: props.record.id }), done)).then(
+      (changed) => {
+        // Read again, the record is drawn anew: it is found by its id.
+        const place = `[data-record="${id}"] button`
+        if (changed) restoreFocus(brain.settled(), () => document.querySelector<HTMLElement>(place))
+        return changed
+      },
+    )
   const resolve = (action: "approve" | "reject", done: string) =>
     void once(() => brain.act((client) => client.memory.review.resolve({ itemID: props.record.id, action }), done))
   const suggested = () => suggestion(props.record)

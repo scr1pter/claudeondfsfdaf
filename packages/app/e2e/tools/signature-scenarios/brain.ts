@@ -900,6 +900,7 @@ function engine(options: Options) {
     return { body: found }
   }
 
+  const unlinked = new Set<number>()
   const detail = (document: MemoryDocument): MemoryDocumentDetail => {
     const own = state.records.filter((item) => item.document === document.id)
     const active = own.filter((item) => item.status === "active")
@@ -931,8 +932,8 @@ function engine(options: Options) {
               status: "fresh",
               origin: "extracted",
               checkedAt: ago(1),
-            },
-          ]
+            } as const,
+          ].filter((anchor) => !unlinked.has(anchor.id))
         : [],
       held: [],
       warnings: [],
@@ -982,6 +983,7 @@ function engine(options: Options) {
         },
       }
     const action = request.body.action
+    if (typeof request.body.unlink === "number") unlinked.add(request.body.unlink)
     if (action === "forget") state.records = state.records.filter((item) => item !== found)
     Object.assign(found, {
       ...(typeof request.body.text === "string"

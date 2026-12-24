@@ -21,7 +21,7 @@ import { SettingsRow, SettingsSwitch } from "../../settings/parts"
 import { useBrain } from "./brain"
 import { typographic } from "./format"
 import { Action, Choice, escape, Head, useReturn } from "./parts"
-import { keepFocus } from "./read"
+import { holdFocus, keepFocus } from "./read"
 
 type Kind = "documents" | "bootstrap"
 /** What one preview may hold, the same as the engine's own (runBrainBootstrap refuses anything larger). */
@@ -124,6 +124,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     const client = brain.client()
     if (!client || state.saving) return
     const asked = revision()
+    const back = holdFocus()
     setState("saving", true)
     const saved = await saveBrainConsent(on ? "on" : "off", {
       current: () => life.alive && brain.client() === client && revision() === asked,
@@ -133,6 +134,7 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
     })
     if (!life.alive) return
     setState("saving", false)
+    back()
     if (saved.state !== "saved") return brain.fail(t("vxs.brain.helpers.unsaved"))
     // The engine's own answer counts at once, so nothing goes on with the choice before it.
     brain.settle(saved.settings)

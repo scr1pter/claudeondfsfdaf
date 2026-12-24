@@ -147,7 +147,9 @@ function useRow(props: RowContent) {
   }
   const control = createMemo(() => {
     const content = props.children
-    return typeof content === "function" ? content(label) : content
+    // Read in a part of its own, not here: a menu's own markup is a function too, and it changes as the menu opens. Read
+    // here, that change would build the control again, and the open menu would go with the old one.
+    return typeof content === "function" ? <>{content(label)}</> : content
   })
   const text = () => (
     <div data-part="text">

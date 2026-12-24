@@ -27,6 +27,9 @@ declare global {
   }
 }
 
+/** How long a row that was changed waits for the page to be read again before it takes the next press. */
+const SETTLE_MS = 3_000
+
 export function createBrain() {
   const ctx = useFrameContext()
   const global = useGlobal()
@@ -52,16 +55,24 @@ export function createBrain() {
   // What every read is about: another server or repository never shows the last one's answer.
   const place = createMemo(() => JSON.stringify([server.key, directory() ?? ""]))
   const reads = new Set<() => boolean>()
-  /** Resolves when no read of this page is on its way, so what is shown is what the engine last said. */
+  /**
+   * Resolves when no read of this page is on its way, so what is shown is what the engine last said. One slow answer
+   * holds nothing up for longer than SETTLE_MS.
+   */
   const settled = () =>
     new Promise<void>((resolve) =>
-      createRoot((dispose) =>
-        createEffect(() => {
-          if ([...reads].some((pending) => pending())) return
+      createRoot((dispose) => {
+        const done = () => {
+          clearTimeout(timer)
           resolve()
           dispose()
-        }),
-      ),
+        }
+        const timer = setTimeout(done, SETTLE_MS)
+        createEffect(() => {
+          if ([...reads].some((pending) => pending())) return
+          done()
+        })
+      }),
     )
   /** One read of this page. `question` names what else its answer depends on, `tick` asks again without a change. */
   const readFrom = <T,>(
