@@ -5,7 +5,7 @@
 // signature/screens/cloud-computer/cloud.css.
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { showToastV2 } from "@vectordevai/ui/v2/toast-v2"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -80,7 +80,7 @@ export function useHostedToasts(actions: HostedActions, refusals: boolean) {
     on(actions.notice, (notice) => {
       if (!notice || (notice.error && !refusals)) return
       if (!notice.error && (notice.about === "takeover" || notice.about === "release")) return
-      showToastV2({
+      showVxsToast({
         title: typeset(notice.text),
         ...(notice.detail ? { description: notice.detail } : {}),
         icon: <CloudGlyph />,

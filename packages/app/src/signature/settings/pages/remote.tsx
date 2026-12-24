@@ -387,7 +387,7 @@ function usePairing(props: Shared) {
       setAsked(now === "failed")
       const current = props.status.pairing
       if (current.state === "paired")
-        showVxsToast({ title: ctx.t("vxs.settings.remote.pair.done", { phone: current.phone }) })
+        showVxsToast({ variant: "line", title: ctx.t("vxs.settings.remote.pair.done", { phone: current.phone }) })
     }),
   )
   // The desktop notices that a code ran out when it is asked.

@@ -57,7 +57,7 @@ const chip = (page: Page, name: "project" | "branch" | "model" | "effort" | "hos
 const pills = (page: Page) => page.locator('[data-vxs-part="new-recents"] [data-component="vxs-new-pill"]')
 const picker = (page: Page) => page.getByRole("dialog", { name: "Choose a repository" })
 // Which of the two toasts shows depends on the route the app was opened at.
-const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"]')
+const toast = (page: Page) => page.locator('[data-component="toast"], [data-component="toast-v2"], [data-vxs="toast"]')
 const drafts = (page: Page) =>
   page.evaluate(
     () =>
