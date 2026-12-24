@@ -375,11 +375,11 @@ test("Changes names the file a chip asked for only while it stays open", async (
   await open(page)
   const says = page.locator('[data-vxs-plan="changes"]')
   await pane(page).getByRole("button", { name: "pull-requests.tsx", exact: true }).click()
-  await expect(says).toHaveText("pull-requests.tsx hasn’t changed yet. Vector edits it after you approve the plan.")
+  await expect(says).toHaveText("No changes yetpull-requests.tsx hasn’t changed yet. Vector edits it after you approve the plan.")
   await stripTab(page, "Plan").click()
   await expect(pane(page)).toBeVisible()
   await stripTab(page, "Changes").click()
-  await expect(says).toHaveText("Vector edits files after you approve the plan.")
+  await expect(says).toHaveText("No changes yetVector edits files after you approve the plan.")
 })
 
 test("a file chip leaves the keyboard on the Changes tab it opens", async ({ page }) => {
