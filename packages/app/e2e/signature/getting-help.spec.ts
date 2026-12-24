@@ -435,10 +435,20 @@ test.describe("Getting started", () => {
     await expect(page.getByText("Providers", { exact: true }).first()).toBeVisible()
   })
 
-  test("on a page without a message box, the focus is back on More after Set up", async ({ page }) => {
+  test("on a page without a message box, the focus is back on More after the tour and after Set up", async ({
+    page,
+  }) => {
     await open(page, { flags: { tour: true }, before: withoutModels })
     await page.goto("/place/connections")
     await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    // For its first 600 ms Connections takes the focus a menu gives back.
+    await wait(page)
+    await openStarting(page)
+    await starting(page).getByRole("button", { name: "Take the tour" }).click()
+    await expect(tour(page)).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(tour(page)).toHaveCount(0)
+    await expect(moreButton(page)).toBeFocused()
     await openStarting(page)
     await starting(page).getByRole("button", { name: "Set up" }).click()
     await expect(starting(page)).toHaveCount(0)
