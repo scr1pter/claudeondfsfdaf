@@ -421,7 +421,7 @@ function createServerNotificationState(input: {
         session: sessionID ?? "global",
         error,
       })
-      const href = sessionID ? `/${base64Encode(directory)}/session/${sessionID}` : `/${base64Encode(directory)}`
+      const href = `/${base64Encode(directory)}/session${sessionID ? `/${sessionID}` : ""}`
       if (
         viewedInCurrentSession(directory, sessionID) &&
         !freeModelsLimitNotice(error) &&
