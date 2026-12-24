@@ -185,6 +185,12 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       setStore("promoting", undefined)
     })
 
+    /** The open conversation's own choices are still to come, with its messages (`restore`). */
+    const coming = () => {
+      const session = id()
+      return !!session && !sync().data.message[session]
+    }
+
     const configuredModel = () => {
       const configured = sync().data.config.model
       if (!configured) return
@@ -236,8 +242,9 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           return
         }
 
-        const retained = retainFreeModelSelection(currentSelection())
         const prev = scope()
+        // Before the conversation is read, a model that only stands in for its own is not kept in its place.
+        const retained = coming() && !prev?.model ? undefined : retainFreeModelSelection(currentSelection())
         const next = {
           agent: item.name,
           model: retained ?? item.model ?? prev?.model,
