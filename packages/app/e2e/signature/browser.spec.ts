@@ -1304,36 +1304,45 @@ test("a step is not read out; who has the page is", async ({ page }) => {
   await expect(browser(page).locator('[data-vxs-part="step-pill"] [role="status"]')).toHaveAttribute("aria-live", "off")
 })
 
-test("Review and Sources asked for in the chat card open in the window it floats in", async ({ page }) => {
-  await open(page, { browser: "driving" })
-  const contextId = (await sent(page, "attach"))[0]!.contextId!
-  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
-  // The card's own copy says which session it means by the key both share; any other key is not this window's.
-  const ask = (pane: string) =>
-    page.evaluate((pane) => {
-      const channel = new BroadcastChannel("vector.browser")
-      return new Promise<void>((resolve) => {
-        channel.onmessage = (event: MessageEvent<{ type: string; snapshot?: { shared: Record<string, unknown> } }>) => {
-          if (event.data.type !== "snapshot") return
-          Object.keys(event.data.snapshot!.shared).forEach((key) =>
-            channel.postMessage({ type: "act", key, act: { do: "pane", pane } }),
-          )
-          channel.close()
-          resolve()
-        }
-        channel.postMessage({ type: "hello" })
-      })
-    }, pane)
-  expect(contextId).toBeTruthy()
-  // Beside the chat there is no card, so nobody asked this window.
-  await ask("review")
-  await page.waitForTimeout(300)
-  await expect(browser(page)).toBeVisible()
-  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
-  await ask("review")
-  await expect(browser(page)).toHaveCount(0)
-  await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
-})
+for (const file of [undefined, "src/plans.ts"])
+  test(`${file ? "Open diff" : "Review"} asked for in the chat card opens in the window it floats in`, async ({
+    page,
+  }) => {
+    await open(page, { browser: "driving", edited: true })
+    const contextId = (await sent(page, "attach"))[0]!.contextId!
+    const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+    // The card's own copy says which session it means by the key both share; any other key is not this window's.
+    const ask = (pane: string, file?: string) =>
+      page.evaluate(
+        ([pane, file]) => {
+          const channel = new BroadcastChannel("vector.browser")
+          return new Promise<void>((resolve) => {
+            channel.onmessage = (
+              event: MessageEvent<{ type: string; snapshot?: { shared: Record<string, unknown> } }>,
+            ) => {
+              if (event.data.type !== "snapshot") return
+              Object.keys(event.data.snapshot!.shared).forEach((key) =>
+                channel.postMessage({ type: "act", key, act: { do: "pane", pane, file } }),
+              )
+              channel.close()
+              resolve()
+            }
+            channel.postMessage({ type: "hello" })
+          })
+        },
+        [pane, file] as const,
+      )
+    expect(contextId).toBeTruthy()
+    // Beside the chat there is no card, so nobody asked this window.
+    await ask("review")
+    await page.waitForTimeout(300)
+    await expect(browser(page)).toBeVisible()
+    await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+    await ask("review", file)
+    await expect(browser(page)).toHaveCount(0)
+    await expect(strip.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true")
+    await expect(strip.getByRole("tab", { name: "plans.ts" })).toHaveCount(file ? 1 : 0)
+  })
 
 test("the chat card's copy hands Review and Sources on, and its toasts stand in its own page", async ({ page }) => {
   const setup = scenario({ browser: "idle", edited: true })
@@ -1357,6 +1366,10 @@ test("the chat card's copy hands Review and Sources on, and its toasts stand in 
     .first()
     .click()
   await expect.poll(heard).toContainEqual({ do: "pane", pane: "review" })
+  const diff = page.getByRole("button", { name: /^Open diff for / }).first()
+  const file = (await diff.getAttribute("aria-label"))!.replace("Open diff for ", "")
+  await diff.click()
+  await expect.poll(heard).toContainEqual({ do: "pane", pane: "review", file })
   const sources = { sessionID: setup.sessionID, runID: "run_1", view: "report" }
   await page.evaluate(
     (detail) => window.dispatchEvent(new CustomEvent("vector:open-research-sources", { detail })),
