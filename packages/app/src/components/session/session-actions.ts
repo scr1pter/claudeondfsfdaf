@@ -272,11 +272,13 @@ export function useSessionActions(
 
   // Pinned under any name of the session's server is pinned, and Unpin takes away each of them, so the header, the row
   // and the sidebar's Pinned group always agree.
+  // `server.key` can name one that is no longer in the list; the app uses the first of the list then.
+  const inUse = () => (server.current ? ServerConnection.key(server.current) : server.key)
   const pinServer = () => {
     const key = serverKey()
-    return key ? requireServerKey(key) : server.key
+    return key ? requireServerKey(key) : inUse()
   }
-  const pinServers = () => pinNames(pinServer(), pinServer() === server.key)
+  const pinServers = () => pinNames(pinServer(), pinServer() === inUse())
   const isPinned = (sessionID: string) => pinServers().some((name) => pinned.isPinned(name, sessionID))
 
   const canPush = () => ServerConnection.here(platform.platform, serverSDK().server)
