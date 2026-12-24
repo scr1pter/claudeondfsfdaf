@@ -18,6 +18,7 @@ import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
 import { testProviderConfig } from "../lib/test-provider"
 import { Server } from "../../src/server/server"
 import { Flag } from "@vectordevai/core/flag/flag"
+import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
 import { SessionV2 } from "@vectordevai/core/session"
 import { ProjectV2 } from "@vectordevai/core/project"
@@ -94,6 +95,53 @@ describe("ServerAuth guest credentials", () => {
     expect(ServerAuth.required(config)).toBe(true)
     expect(ServerAuth.required({ ...config, password: Option.none(), guestPassword: Option.none() })).toBe(false)
     expect(ServerAuth.required({ ...config, password: Option.none(), guestPassword: Option.some("") })).toBe(false)
+  })
+
+  test("a guest's directory is spelled as its sessions' is, however the claim spells it", async () => {
+    await using tmp = await tmpdir()
+    const directory = path.join(tmp.path, "A long folder name")
+    await fs.mkdir(directory)
+    await fs.mkdir(path.join(tmp.path, "Another"))
+    const link = path.join(tmp.path, "link")
+    await fs.symlink(directory, link, "junction")
+    const claim = (given: string) => {
+      const principal = ServerAuth.principal("guest", {
+        ...config,
+        guestWorkspaceIDs: ["wrk_allowed"],
+        guestWorkspaceDirectories: { wrk_allowed: given },
+      })
+      return principal.kind === "guest" ? principal.workspaceDirectories.get("wrk_allowed") : undefined
+    }
+    const windows = process.platform === "win32"
+    const short = windows
+      ? Bun.spawnSync(["cmd", "/d", "/c", `for %I in ("${directory}") do @echo %~sI`], {
+          windowsVerbatimArguments: true,
+        })
+          .stdout.toString()
+          .trim()
+      : directory
+    const spellings = windows
+      ? [
+          short,
+          short.toLowerCase(),
+          directory.toUpperCase(),
+          directory.replaceAll("\\", "/"),
+          directory[0]!.toLowerCase() + directory.slice(1),
+          directory[0]!.toUpperCase() + directory.slice(1),
+        ]
+      : []
+    for (const given of [
+      directory,
+      directory + path.sep,
+      path.join(directory, "..", "A long folder name"),
+      link,
+      ...spellings,
+    ])
+      expect(claim(given)).toBe(FSUtil.resolve(directory))
+    // Still one folder and no other.
+    expect(claim(path.join(tmp.path, "Another"))).not.toBe(FSUtil.resolve(directory))
+    expect(claim(tmp.path)).not.toBe(FSUtil.resolve(directory))
+    expect(claim(path.join(tmp.path, "gone"))).toBeUndefined()
   })
 
   test("guest principals carry only configured workspace and session claims", () => {
