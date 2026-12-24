@@ -81,8 +81,9 @@ describe("the message box around a send", () => {
       session.set(typed("second task"))
       box.set(typed(written))
       state.clear()
+      state.carry()
       expect(text(box.current())).toBe("")
-      expect(text(session.current())).toBe(written === "first task" ? "second task" : ", quickly\nsecond task")
+      expect(text(session.current())).toBe(written === "first task" ? "second task" : "second task\n, quickly")
     }
   })
 
@@ -92,7 +93,7 @@ describe("the message box around a send", () => {
     state.retarget(session.capture())
     session.set(typed("second task"))
     box.set(typed("rm -r build"))
-    const cleared = state.clear({ carry: false })
+    const cleared = state.clear({ keep: false })
     expect(text(cleared.left!)).toBe("rm -r build")
     expect(cleared.used).toBe(true)
     expect(text(box.current())).toBe("")
@@ -106,6 +107,10 @@ describe("the message box around a send", () => {
     box.context.add({ type: "file", path: "later.ts" })
     state.retarget(next.capture())
     state.clear()
+    // They stand where the person writes until the session's page is drawn.
+    expect(text(box.current())).toBe("and tell me when")
+    expect(state.carry()).toBe(true)
+    expect(state.carry()).toBe(false)
     expect(text(next.current())).toBe("and tell me when")
     expect(next.context.items().map((item) => item.path)).toEqual(["later.ts"])
     expect(text(box.current())).toBe("")

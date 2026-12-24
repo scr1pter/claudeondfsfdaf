@@ -18,34 +18,41 @@ export function createPromptSubmissionState(input: {
     context: input.context,
     target: () => target,
     /**
-     * Takes what was sent out of the box. `left`: what was written there since Enter; it stays, or moves to a new
-     * session unless `carry` is false. `used`: the new session's page was open already, with words in its box; they stay.
+     * Takes what was sent out of the box it was written in. `left`: what was written there since Enter; it stays, or is
+     * dropped with `keep: false`. `used`: the new session's page was open already, with words in its box; they stay.
      */
-    clear(options?: { carry?: boolean }): { left?: Prompt; used: boolean } {
+    clear(options?: { keep?: boolean }): { left?: Prompt; used: boolean } {
       const now = initial.current()
       const behind = same(now, input.prompt) ? undefined : without(now, input.prompt)
-      const left = same(now, input.prompt) ? undefined : (behind ?? now)
+      const words = same(now, input.prompt) ? undefined : (behind ?? now)
+      const left = words && !blank(words) ? words : undefined
       const there = target.current()
       const used = initial !== target && !blank(there) && !same(there, input.prompt)
-      const stays = options?.carry === false ? undefined : left
+      const stays = options?.keep === false ? undefined : left
       continued = stays && behind ? promptWords(behind) : undefined
-      cleared = undefined
       const cursor = initial.cursor() ?? promptWords(now).length
-      if (initial !== target) {
-        const sent = new Set(input.context.map((item) => item.key))
-        initial.context
-          .items()
-          .filter((item) => !sent.has(item.key))
-          .forEach(target.context.add)
-        initial.reset()
-      }
-      if (stays && used) target.set(inFront(stays, there))
-      if (stays && !used) target.set(stays, behind ? Math.max(0, cursor - promptWords(input.prompt).length) : cursor)
-      if (!stays && !used) {
-        target.reset()
-        cleared = target.current()
-      }
+      if (stays) initial.set(stays, behind ? Math.max(0, cursor - promptWords(input.prompt).length) : cursor)
+      if (!stays) initial.reset()
+      if (initial !== target && !used) target.reset()
+      cleared = used || (stays && initial === target) ? undefined : target.current()
       return { left, used }
+    },
+    /**
+     * The box a new session was started from stays on screen until the session's page is drawn. What it holds by then
+     * goes into the session's box, behind anything that is in it. False: it held no words.
+     */
+    carry() {
+      if (initial === target) return false
+      const sent = new Set(input.context.map((item) => item.key))
+      initial.context
+        .items()
+        .filter((item) => !sent.has(item.key))
+        .forEach(target.context.add)
+      if (!initial.dirty()) return false
+      const next = target.dirty() ? inFront(target.current(), initial.current()) : initial.current()
+      target.set(next, promptWords(next).length)
+      initial.reset()
+      return true
     },
     retarget(next: PromptTarget) {
       input.context.forEach(next.context.add)

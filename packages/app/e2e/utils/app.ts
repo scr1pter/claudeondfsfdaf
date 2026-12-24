@@ -2,20 +2,9 @@
 // the page is in, so one spec runs in both. Prefer a plain role and name in the spec: most of the app needs no helper.
 
 import { expect, type Locator, type Page } from "@playwright/test"
-import { Hands } from "@vectordevai/schema/hands"
 
 /** The pages of the new design's Settings whose row may still open today's dialog. Built? Take the name out. */
-const TODAYS = [
-  "Remote",
-  "Production",
-  "Memory",
-  "Vector Local",
-  "Spend limits",
-  Hands.NAME,
-  "Default models",
-  "Environment & servers",
-  "Repository trust",
-]
+const TODAYS = ["Memory", "Spend limits", "Environment & servers", "Repository trust"]
 
 /** Whether the page is in the new design. Ask once it shows something: the design is set while the app starts. */
 export async function signature(page: Page) {
@@ -112,23 +101,24 @@ export async function openSpeeds(page: Page) {
 }
 
 /**
- * Opens the agent launcher with nothing asked of the agent yet, from a session. The old design has a button for it. In
- * the new one the message box offers to delegate what is written there, and the launcher opens on that text.
+ * Opens the agent launcher from a session. The old design has a button for it; in the new one it is in the "+" menu of
+ * the computer the session is on.
  */
 export async function openLauncher(page: Page) {
   const button = page.getByRole("button", { name: "New workspace", exact: true })
-  await expect(button.or(page.locator("[data-vxs-sidebar]")).first()).toBeVisible()
+  const add = page.locator('[data-vxs-part="tree-host"]').getByRole("button", { name: /^New session on/ })
+  await expect(button.or(add).first()).toBeVisible()
+  const direct = await button.isVisible()
+  await (direct ? button : add.first()).click()
+  if (!direct) await page.getByRole("menuitem", { name: /^New workspace…/ }).click()
   const launcher = page.getByRole("dialog", { name: "New isolated agent" })
-  if (await button.isVisible()) {
-    await button.click()
-    await expect(launcher).toBeVisible()
-    return launcher
-  }
-  await page.locator('[data-component="prompt-input"]').filter({ visible: true }).first().click()
-  // Text left from an earlier opening stays: the same words are not offered twice.
-  await page.keyboard.type("Delegate this to an agent. ")
-  await page.getByRole("button", { name: "Delegate", exact: true }).click()
   await expect(launcher).toBeVisible()
-  await launcher.getByLabel("Agent instructions").fill("")
   return launcher
+}
+
+/** Writes the agent's instructions. The new launcher keeps them on its first page, before its list of installed agents. */
+export async function instructAgent(launcher: Locator, text: string) {
+  const back = launcher.getByRole("button", { name: "Back to the agent launcher" })
+  if (await back.isVisible()) await back.click()
+  await launcher.getByLabel("Agent instructions").fill(text)
 }

@@ -1052,11 +1052,15 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const handleFocus = () => {
     if (!restoreEndOnFocus) return
     restoreEndOnFocus = false
-    requestAnimationFrame(() => {
+    const restore = () => {
       if (document.activeElement !== editorRef) return
       setCursorPosition(editorRef, prompt.cursor() ?? promptLength(prompt.current()))
       queueScroll()
-    })
+    }
+    // Now, for a key pressed on the page: it moves the focus here and is written before the next frame. And in that
+    // frame, for a press with the pointer, which puts the caret where it landed after this.
+    restore()
+    requestAnimationFrame(restore)
   }
 
   const renderEditorWithCursor = (parts: Prompt) => {
@@ -2066,6 +2070,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         resetHistoryNavigation(true)
       },
       setMode: (mode) => setStore("mode", mode),
+      beforeClear: () => {
+        // A word being composed (IME) keeps the editor from being drawn again, and the sent message would stay in it.
+        if (!composing()) return
+        mirror.input = false
+        setComposing(false)
+      },
       setPopover: (popover) => setStore("popover", popover),
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,

@@ -56,6 +56,7 @@ let search: { draftId?: string } = {}
 let selected = "/repo/worktree-a"
 let variant: string | undefined
 let workspaceError: Error | undefined
+let workspaceGate: Promise<void> | undefined
 let promptResetCount = 0
 let currentModel: { id: string; provider: { id: string } } | undefined
 let availableModels: Array<{ id: string; provider: { id: string } }> = []
@@ -86,6 +87,7 @@ let sessionError: Error | undefined
 // The server of the draft's tab; undefined once the tab is gone.
 let draftServer: string | undefined = "project-server"
 let draftDirectory = "/repo/main"
+let draftClosed = false
 let serverScope = "local"
 const granted: Computer.PermissionsView = {
   rows: [
@@ -131,6 +133,7 @@ const clientFor = (directory: string) => {
       list: async () => {
         await listing
         if (workspaceError) throw workspaceError
+        await workspaceGate
         return { data: [] }
       },
     },
@@ -261,6 +264,7 @@ beforeAll(async () => {
   mock.module("@/context/tabs", () => ({
     useTabs: () => ({
       get store() {
+        if (draftClosed) return []
         return [{ type: "draft", draftID: search.draftId, server: draftServer, directory: draftDirectory }]
       },
       draft: () => {
@@ -412,6 +416,7 @@ beforeEach(() => {
   selected = "/repo/worktree-a"
   variant = undefined
   workspaceError = undefined
+  workspaceGate = undefined
   promptResetCount = 0
   currentModel = { id: "model", provider: { id: "provider" } }
   availableModels = [currentModel]
@@ -433,6 +438,7 @@ beforeEach(() => {
   sessionError = undefined
   draftServer = "project-server"
   draftDirectory = "/repo/main"
+  draftClosed = false
   serverScope = "local"
   promptValue = defaultPrompt
   statusSets.length = 0
@@ -1601,13 +1607,10 @@ describe("queued follow-up submission", () => {
 })
 
 describe("workspace validation", () => {
-  test("does not submit into a missing project folder", async () => {
-    params = { id: "session-1" }
-    workspaceError = new Error("Project directory no longer exists")
-
-    const submit = createPromptSubmit({
+  const send = () =>
+    createPromptSubmit({
       prompt,
-      info: () => ({ id: "session-1" }),
+      info: () => ({ id: params.id! }),
       imageAttachments: () => [],
       commentCount: () => 0,
       autoAccept: () => false,
@@ -1621,11 +1624,33 @@ describe("workspace validation", () => {
       setMode: () => undefined,
       setPopover: () => undefined,
       onSubmit: () => undefined,
-    })
+    }).handleSubmit({
+      preventDefault: () => undefined,
+    } as unknown as Event)
 
-    await submit.handleSubmit({ preventDefault: () => undefined } as unknown as Event)
+  test("does not submit into a missing project folder", async () => {
+    params = { id: "session-1" }
+    workspaceError = new Error("Project directory no longer exists")
+
+    await send()
 
     expect(optimistic).toHaveLength(0)
+  })
+
+  test("a message is not sent into the session opened while its folder is checked, and says so", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<void>()
+    workspaceGate = gate.promise
+    const sent = send()
+    await Bun.sleep(0)
+    params.id = "session-2"
+    gate.resolve()
+    await sent
+
+    expect(sentPrompts).toEqual([])
+    expect(optimistic).toHaveLength(0)
+    expect(toasts.map((item) => item.title)).toEqual(["prompt.toast.promptSendFailed.title"])
+    expect(toasts[0]?.description).toContain("still in its message box")
   })
 })
 
@@ -2383,6 +2408,75 @@ describe("the first send of a draft", () => {
         delete window.api
       }
     })
+
+  for (const signature of [true, false])
+    test(`leaving while the engine is asked keeps the message in its box${signature ? " and says so" : ", as today without a word"}`, async () => {
+      params = { id: "session-1" }
+      const box = written("fix this")
+      const sending = composer({
+        prompt: box,
+        info: () => ({ id: "session-1" }),
+        signature: () => signature,
+      }).handleSubmit(enter)
+      params.id = "session-2"
+      await sending
+      expect(sentPrompts).toEqual([])
+      expect(box.text()).toBe("fix this")
+      expect(toasts.map((item) => item.description)).toEqual(
+        signature ? ["You went to another page before it was sent. It is still in its message box."] : [],
+      )
+    })
+
+  test("a draft closed while the engine is asked sends nothing and points to no box", async () => {
+    search = { draftId: "draft-closed" }
+    const sending = composer({ signature: () => true }).handleSubmit(enter)
+    draftClosed = true
+    await sending
+    expect(createdSessions).toEqual([])
+    expect(toasts).toEqual([])
+  })
+
+  test("two Enters while a free model's question is open send once", async () => {
+    params = { id: "session-1" }
+    const answer = Promise.withResolvers<boolean>()
+    const asked: string[] = []
+    currentModel = {
+      id: "poolside/laguna-s-2.1:free",
+      provider: { id: "vector" },
+      freeModel: { source: "shared", dataPolicy: "may-train" },
+    } as typeof currentModel
+    availableModels = [currentModel!]
+    const submit = composer({
+      prompt: written("fix this"),
+      info: () => ({ id: "session-1" }),
+      confirmFreeModelTraining: (model) => (asked.push(model.id), answer.promise),
+    })
+    const first = submit.handleSubmit(enter)
+    await until(() => asked.length === 1)
+    await submit.handleSubmit(enter)
+    answer.resolve(true)
+    await first
+    await until(() => sentPrompts.length === 1)
+    expect(asked).toEqual(["poolside/laguna-s-2.1:free"])
+  })
+
+  test("a second Enter with more words, while the folder is checked, does not send the first words again", async () => {
+    params = { id: "session-1" }
+    const gate = Promise.withResolvers<void>()
+    listing = gate.promise
+    const box = written("first")
+    const submit = composer({ prompt: box, info: () => ({ id: "session-1" }) })
+    const first = submit.handleSubmit(enter)
+    await until(() => submit.sending())
+    box.set(typed("first second"))
+    const second = submit.handleSubmit(enter)
+    gate.resolve()
+    await Promise.all([first, second])
+    await until(() => sentPrompts.length === 1)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sentPrompts).toHaveLength(1)
+    expect(box.text()).toBe(" second")
+  })
 
   test("text pasted while a message is on its way is still marked in the next one", async () => {
     const { rememberPaste } = await import("./submit")
