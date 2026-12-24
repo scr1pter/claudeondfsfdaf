@@ -214,6 +214,50 @@ describe("a conversation in Manual", () => {
     60_000,
   )
 
+  // The same steps with `.env` and with a key: "Always allow" for reading one file covers neither another file of the
+  // kind nor another command on it.
+  for (const [file, other] of [
+    [".env", ".env.local"],
+    ["server.key", "other.key"],
+    ["id_rsa", ".netrc"],
+  ])
+    it.instance(
+      `Always allow for a command that names ${file} covers no other file and no other command`,
+      () =>
+        Effect.gen(function* () {
+          const { directory, llm } = yield* project()
+          yield* Effect.promise(() =>
+            Promise.all([file, other].map((name) => Bun.write(path.join(directory, name), "text\n"))),
+          )
+          const chat = yield* conversation("manual")
+          const seen = yield* Effect.forEach(
+            [`cat ${file}`, `cat ${file}`, `cat ${other}`, `cat ${file} ${other}`, `rm ${file}`],
+            (command, index) =>
+              Effect.gen(function* () {
+                yield* llm.tool("bash", bash(command))
+                if (index < 2) yield* llm.text("done")
+                const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), () =>
+                  index === 0 ? Effect.succeed("always" as const) : reject(),
+                )
+                return asks(questions)
+              }),
+          )
+          expect(seen).toEqual([
+            [
+              ["bash", `cat ${file}`],
+              ["read", file],
+            ],
+            [],
+            [["read", other]],
+            [["read", file, other]],
+            [["bash", `rm ${file}`]],
+          ])
+          expect(yield* exists(directory, file)).toBe(true)
+        }),
+      { git: true },
+      60_000,
+    )
+
   it.instance(
     "asks before a line submitted to a terminal, and not before opening a shell",
     () =>

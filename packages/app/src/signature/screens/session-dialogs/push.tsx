@@ -341,32 +341,33 @@ export function PushForm(props: { source: PushSource }) {
                       </div>
                     )}
                   </Show>
+                  {/* By id: a choice can make the list anew, and a row that keeps its id keeps the focus. */}
                   <For
-                    each={repos()}
+                    each={repos().map((repo) => repo.id)}
                     fallback={
                       <Show when={!source.repoError()}>
                         <div data-part="repos-note">{word(source.search().trim() ? "noMatch" : "empty")}</div>
                       </Show>
                     }
                   >
-                    {(repo, index) => (
+                    {(id, index) => (
                       <button
                         type="button"
                         role="radio"
                         data-component="vxs-dialog-repo"
-                        aria-checked={repo.id === source.selected()}
-                        tabIndex={radioStop(repo.id === source.selected(), none(), index())}
+                        aria-checked={id === source.selected()}
+                        tabIndex={radioStop(id === source.selected(), none(), index())}
                         disabled={busy()}
-                        onClick={repo.pick}
+                        onClick={() => repos()[index()]?.pick()}
                       >
                         <RadioMark />
-                        <span data-part="repo-name">{repo.name}</span>
-                        <Show when={repo.private}>
+                        <span data-part="repo-name">{repos()[index()]?.name}</span>
+                        <Show when={repos()[index()]?.private}>
                           <span data-part="repo-private">{language.t("vxs.dialogs.push.private")}</span>
                         </Show>
                         <span data-part="spring" />
-                        <Show when={repo.when}>
-                          <span data-part="time">{repo.when}</span>
+                        <Show when={repos()[index()]?.when}>
+                          <span data-part="time">{repos()[index()]?.when}</span>
                         </Show>
                       </button>
                     )}
