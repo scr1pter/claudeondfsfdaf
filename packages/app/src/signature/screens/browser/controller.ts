@@ -133,6 +133,8 @@ export function createBrowserController(input: {
   const front = createMemo(() => (blank() ? undefined : (open().find((tab) => tab.active) ?? open()[0])))
   /** The tab Vector acts on is always the desktop's front one. */
   const agentTab = createMemo(() => open().find((tab) => tab.active) ?? open()[0])
+  /** The page on screen, which has no address yet while a new tab loads: what the Private switch is for. */
+  const shown = createMemo(() => state.tabs.find((tab) => tab.active) ?? agentTab())
 
   const phase = createMemo(() => {
     const last = turn().tools.at(-1)
@@ -147,12 +149,12 @@ export function createBrowserController(input: {
   })
   /** Vector's page is private, so the desktop refuses its commands there and the run stands still. */
   const held = () =>
-    phase() === "driving" && !!(input.watching ? browserControl(input.sessionKey).held : agentTab()?.private)
+    phase() === "driving" && !!(input.watching ? browserControl(input.sessionKey).held : shown()?.private)
   const drivingFront = () => phase() === "driving" && !blank() && !held()
   if (!input.watching)
     createEffect(
       on(
-        () => !!agentTab()?.private,
+        () => !!shown()?.private,
         (now) => setHeld(input.sessionKey, now),
       ),
     )
@@ -227,7 +229,9 @@ export function createBrowserController(input: {
     const known = state.tabs.find((tab) => tab.active)
     setTabs(
       report.tabs.map((tab) =>
-        tab.active && known && addressParts(known.url).host === addressParts(tab.url).host
+        tab.active &&
+        known &&
+        (tab.url ? addressParts(known.url).host === addressParts(tab.url).host : !known.id || known.id === tab.id)
           ? { ...tab, url: known.url }
           : tab,
       ),
@@ -242,10 +246,32 @@ export function createBrowserController(input: {
       : Promise.resolve(undefined)
   const quiet = (command: Omit<BrowserAgentInput, "contextId">) => send(command).catch(() => undefined)
 
+  // One reading of the tabs at a time; what changes meanwhile is read once more after it.
+  const listing = { now: false, again: false }
+  const list = async (): Promise<void> => {
+    if (listing.now) {
+      listing.again = true
+      return
+    }
+    listing.now = true
+    listing.again = false
+    await quiet({ command: "listTabs" })
+    listing.now = false
+    if (listing.again && !disposed) return list()
+  }
+
   const syncBounds = () => {
     const rect = viewport()?.getBoundingClientRect()
     if (!rect || blank() || !state.attached) return
-    void quiet({ command: "setBounds", bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } })
+    // Its answer is not read: before the first page has loaded it lists that tab with no address, and the panel would go
+    // back to blank over the address the user just entered.
+    void api
+      ?.runBrowserAgent({
+        contextId: input.contextId,
+        command: "setBounds",
+        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      })
+      .catch(() => undefined)
   }
 
   const failed = (key: VxsKey, error?: unknown) =>
@@ -268,6 +294,8 @@ export function createBrowserController(input: {
       setState({ blank: false, loading: true })
     })
     save(storageKey, url)
+    // Before the page opens, so the first one has its place when it is given the keyboard; and again once drawn.
+    syncBounds()
     requestAnimationFrame(syncBounds)
     return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external, focus: told })
       .then((report) => {
@@ -383,6 +411,18 @@ export function createBrowserController(input: {
     void abort()
   }
 
+  // The desktop lets no other task's Vector take the keyboard while the user has the page. It forgets this with the
+  // panel, so it is told anew each time the page is attached.
+  const told = { held: false }
+  createEffect(
+    on([() => state.attached, () => phase() === "control"] as const, ([attached, held]) => {
+      if (!attached) told.held = false
+      if (!attached || held === told.held) return
+      told.held = held
+      void quiet({ command: "setHeld", held })
+    }),
+  )
+
   // ---- The chat ----
   const attach = (dataUrl: string) => {
     const image: ImageAttachmentPart = {
@@ -495,7 +535,10 @@ export function createBrowserController(input: {
       if (event.contextId !== input.contextId) return
       batch(() => {
         setState({ back: event.canGoBack, forward: event.canGoForward, loading: event.loading })
-        if (event.url) setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.loading }))
+        if (event.url || event.tabId)
+          setTabs(
+            applyPage(state.tabs, { id: event.tabId, url: event.url, title: event.title, loading: event.loading }),
+          )
       })
       if (event.url) save(storageKey, event.url)
       requestAnimationFrame(syncBounds)
@@ -509,7 +552,7 @@ export function createBrowserController(input: {
         // The desktop forgot this panel with the browser. Without a new attach the next page would open out of sight.
         return void attachPage()
       }
-      if (event.tabs !== state.tabs.length) return void quiet({ command: "listTabs" })
+      if (event.tabs !== state.tabs.length) return void list()
       if (event.url && !state.attached)
         setTabs(applyPage(state.tabs, { url: event.url, title: event.title, loading: event.busy }))
     })
@@ -616,11 +659,12 @@ export function createBrowserController(input: {
     goBack: () => void history("goBack"),
     goForward: () => void history("goForward"),
     reload: () => void history("reload"),
-    private: () => !!front()?.private,
+    private: () => !blank() && !!shown()?.private,
     /** Only the user's own switch: the desktop takes it from this panel and from nobody else. */
     share: (on: boolean) => {
-      const tab = front()
-      if (!tab) return
+      if (blank()) return
+      // Without a name the desktop takes the page in front.
+      const tab = shown() ?? { id: "" }
       void send({ command: "setShared", shared: on, ...(tab.id ? { tabId: tab.id } : {}) }).then(
         (report) => (report?.ok === false ? failed("vxs.browser.shared.failed", report.error) : undefined),
         (error: unknown) => failed("vxs.browser.shared.failed", error),

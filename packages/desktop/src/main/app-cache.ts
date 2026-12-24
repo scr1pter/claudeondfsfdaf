@@ -1,8 +1,19 @@
 import type { Session } from "electron"
 
+const CLEARED_KEY = "webCacheClearedV1"
+
 /**
- * Empties the web cache of the app's own pages. They are read from the app itself, so the cache saves no time, and an
- * engine from before every answer said "no-store" left chats in it. Vector's browser has partitions of its own.
+ * Empties the web cache of the app's own pages once: an engine from before every answer said "no-store" left chats in
+ * it. Only the cache: cookies, storage and sign-ins stay. Vector's browser has partitions of its own.
  */
-export const clearAppCache = (target: Pick<Session, "clearCache">, log: (message: string, error: unknown) => void) =>
-  target.clearCache().catch((error) => log("could not clear the app's web cache", error))
+export const clearOldAppCache = async (
+  target: Pick<Session, "clearCache">,
+  store: { get: (key: string) => unknown; set: (key: string, value: boolean) => void },
+  log: (message: string, error: unknown) => void,
+) => {
+  if (store.get(CLEARED_KEY) === true) return
+  await target.clearCache().then(
+    () => store.set(CLEARED_KEY, true),
+    (error) => log("could not clear the app's old web cache", error),
+  )
+}

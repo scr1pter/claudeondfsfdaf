@@ -16,6 +16,7 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import { Session } from "./session"
+import { PlanSummary } from "./plan-summary"
 import { LLM } from "./llm"
 import { MessageV2 } from "./message-v2"
 import { isOverflow, refusal } from "./overflow"
@@ -162,6 +163,8 @@ type Input = {
   assistantMessage: SessionV1.Assistant
   sessionID: SessionID
   model: Provider.Model
+  /** A planning step: it changes no file, and git starts the programs a submodule's own settings name for a snapshot. */
+  planning?: boolean
 }
 
 export interface Interface {
@@ -263,9 +266,10 @@ const layer = Layer.effect(
       Fiber.await(fiber).pipe(Effect.map((exit) => (Exit.isSuccess(exit) ? exit.value : undefined)))
 
     const create = Effect.fn("SessionProcessor.create")(function* (input: Input) {
+      const track = input.planning ? Effect.succeed(undefined) : snapshot.track()
       // The opening snapshot is taken while the request is built and sent rather than before it. The AI SDK may run
       // tools before it emits start-step, so tools are held until it lands instead (see `gate` in process).
-      const opening = yield* enqueue(input.sessionID, snapshot.track())
+      const opening = yield* enqueue(input.sessionID, track)
       // The line this model's requests wait in at its server, read the way the provider holds them, so every request
       // that waits in it is named: the user's turn, or a subagent's in a child session. On a server someone hosts the
       // agent also needs its fixed prompt to fit, and its errors come with their fix. A cloud API with no configured
@@ -339,7 +343,7 @@ const layer = Layer.effect(
       // The hash of the step's opening snapshot, taking one if this step has none yet.
       const opened = Effect.fnUntraced(function* () {
         if (ctx.snapshot) return ctx.snapshot
-        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, snapshot.track()))
+        const fiber = ctx.opening ?? (yield* enqueue(ctx.sessionID, track))
         ctx.opening = undefined
         ctx.snapshot = yield* result(fiber)
         return ctx.snapshot
@@ -459,6 +463,8 @@ const layer = Layer.effect(
             attachments: output.attachments,
           },
         })
+        if (match.part.tool === "plan_write" || match.part.tool === "plan_step")
+          yield* PlanSummary.sync(session, ctx.sessionID)
         if (match.part.tool === "computer")
           yield* computerSessions.markCompleted(ctx.sessionID, ctx.assistantMessage.parentID)
         yield* settleToolCall(toolCallID)
@@ -939,7 +945,7 @@ const layer = Layer.effect(
                 const work = yield* enqueue(
                   ctx.sessionID,
                   Effect.gen(function* () {
-                    const closing = yield* snapshot.track()
+                    const closing = yield* track
                     if (closing) yield* session.updatePart({ ...stepFinish, snapshot: closing })
                     const from = start ?? (opening ? yield* result(opening) : undefined)
                     const changed = from ? yield* recordPatch(from) : false
