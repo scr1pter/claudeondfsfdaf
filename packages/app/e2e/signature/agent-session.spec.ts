@@ -1143,6 +1143,53 @@ test.describe("the main working tree in Changes", () => {
     await expect(pane(page).getByText("Vector could not read the main working tree.")).toBeVisible()
     await expect(pane(page).getByText("Main working tree is clean.")).toHaveCount(0)
   })
+
+  // In today's design, whose review of a Vector agent has this view: its record stays at rest while its own chat works.
+  test("git is asked again after a turn that was sent in a Vector agent's own chat", async ({ page }) => {
+    const chat = "ses_packaging"
+    const events: unknown[] = []
+    const turn = (type: "busy" | "idle") =>
+      events.push({
+        directory: boardRecord.sourcePath,
+        payload: { type: "session.status", properties: { sessionID: chat, status: { type } } },
+      })
+    await open(
+      page,
+      { record: { name: "Packaging limit", runtime: "vector", agentSessionId: chat }, events: () => events.splice(0) },
+      { on: false, path: `/${base64Encode(boardRecord.sourcePath)}/session/${PARENT_ID}` },
+    )
+    await page.evaluate(() => {
+      const view = window as unknown as { tree: string; api: { parallelWorkspaces: Record<string, unknown> } }
+      view.tree = ""
+      view.api.parallelWorkspaces.mainDiff = async () => view.tree
+    })
+    const agent = page.locator("[data-vector-workspace-row]").filter({ hasText: "Packaging limit" })
+    await expect(agent).toHaveAttribute("data-status", "needs review")
+    await agent.hover()
+    await agent.getByRole("button", { name: "Review changes from Packaging limit" }).click()
+    const review = page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Review Packaging limit" }) })
+      .last()
+    await review.getByRole("button", { name: "Main", exact: true }).click()
+    const clean = review.getByText("Main working tree is clean.")
+    await expect(clean).toBeVisible()
+
+    turn("busy")
+    await expect(agent).toHaveAttribute("data-status", "running")
+    await page.evaluate(() => {
+      const diff = ["--- a/limit.ts", "+++ b/limit.ts", "@@ -1 +1 @@", "-const limit = 1", "+const limit = 2"]
+      Object.assign(window, { tree: ["diff --git a/limit.ts b/limit.ts", ...diff].join("\n") })
+    })
+    // What the turn writes is not there until git is asked again, and nothing in the record says that it ended.
+    await expect(clean).toBeVisible()
+    turn("idle")
+    await expect(review.getByText("const limit = 2")).toBeVisible()
+    await expect(agent).toHaveAttribute("data-status", "needs review")
+    expect(await page.evaluate(() => (window as unknown as { agentSession: Fake }).agentSession.record.status)).toBe(
+      "needs review",
+    )
+  })
 })
 
 type Desktop = "lacks the calls" | "never answers" | "fails" | "counts no revisions"
