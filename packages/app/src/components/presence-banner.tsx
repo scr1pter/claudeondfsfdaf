@@ -1,9 +1,12 @@
 import type { Event as SchemaEvent } from "@vectordevai/schema/event"
 import type { ServerEvent } from "@vectordevai/schema/server-event"
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { createStore, produce, reconcile } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { ServerConnection } from "@/context/server"
+import { useServerSDK } from "@/context/server-sdk"
+import { useSettings } from "@/context/settings"
 import { useSignature } from "@/signature/flag"
 import { uuid } from "@/utils/uuid"
 
@@ -14,17 +17,19 @@ const NOTICE_MS = 4000
 const RECONNECT_MS = 1000
 /** The user name everyone gets who has not chosen one: it names nobody. */
 const NO_NAME = "vector"
-const PROFILE_KEY = "vector.presence.profile"
+const PROFILE_KEY = "vector.presence.profile:"
 
 /**
  * A random mark that all windows of this app profile send with their subscription, so the server does not announce one
- * person's windows to each other. The server keeps it to itself. Undefined without storage: then a window counts alone.
+ * person's windows to each other. The server keeps it to itself, and each server gets another one, so none of them can
+ * use it elsewhere. Undefined without storage: then a window counts alone.
  */
-function profile() {
+function profile(server: string) {
+  const key = PROFILE_KEY + server
   try {
-    if (!localStorage.getItem(PROFILE_KEY)) localStorage.setItem(PROFILE_KEY, uuid())
+    if (!localStorage.getItem(key)) localStorage.setItem(key, uuid())
     // Read back, as another window may have written its own meanwhile.
-    return localStorage.getItem(PROFILE_KEY) ?? undefined
+    return localStorage.getItem(key) ?? undefined
   } catch {
     return undefined
   }
@@ -49,6 +54,10 @@ export function PresenceBanner() {
   const sdk = useSDK()
   const language = useLanguage()
   const signature = useSignature()
+  const settings = useSettings()
+  const serverSDK = useServerSDK()
+  // Not known before the settings are read. A subscription without the mark would announce this window as somebody.
+  const marked = createMemo(() => (settings.ready() ? settings.shell.signature() : undefined))
   const [peers, setPeers] = createStore<Record<string, Presence>>({})
   const [notice, setNotice] = createSignal<Notice>()
 
@@ -65,7 +74,9 @@ export function PresenceBanner() {
 
   createEffect(() => {
     const dir = sdk()
-    const mark = signature() ? profile() : undefined
+    const on = marked()
+    if (on === undefined) return
+    const server = untrack(() => ServerConnection.key(serverSDK().server))
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
@@ -104,6 +115,8 @@ export function PresenceBanner() {
     const run = async () => {
       while (!stopped) {
         try {
+          // Read at each connection: two windows that started together agree from the next one on.
+          const mark = on ? profile(server) : undefined
           const events = await dir.client.event.subscribe(undefined, {
             signal: abort.signal,
             ...(mark ? { headers: { "x-vector-profile": mark } } : {}),
