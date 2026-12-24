@@ -780,7 +780,7 @@ html[data-shell="signature"] [data-vxs-models-menu] * {
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-models-menu][data-vxs-models-menu] {
   display: flex;
   flex-direction: column;
-  max-width: calc(100vw - 16px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 16px);
   max-height: 360px;
   padding: 6px 6px 0;
   color: var(--vxs-text-row);

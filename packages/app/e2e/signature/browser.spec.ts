@@ -30,7 +30,10 @@ type FakeDesktop = {
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?: number; pane?: string } = {}) {
+async function open(
+  page: Page,
+  input: BrowserOptions & { on?: boolean; sidebar?: number; scale?: number; pane?: string } = {},
+) {
   const setup = scenario(input)
   const requests: Request[] = []
   page.on("request", (request) => requests.push(request))
@@ -38,6 +41,7 @@ async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
     on: input.on ?? true,
+    settings: { accessibility: { uiScale: input.scale ?? 1 } },
     storage: {
       ...setup.storage,
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
@@ -868,6 +872,19 @@ test("the chat card moves by drag and by the arrow keys, shows the steps and shr
   expect((await card(page).boundingBox())!.height).toBe(32)
   await card(page).getByRole("button", { name: "Open chat" }).click()
   await expect(card(page).locator('[data-component="prompt-input"]')).toBeVisible()
+})
+
+test("with the UI at 125 % the chat card stays under the pointer that drags it", async ({ page }) => {
+  await open(page, { browser: "driving", tabs: false, stage: true, scale: 1.25 })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await expect(header(page)).toBeVisible()
+  const from = (await header(page).boundingBox())!
+  const grip = { x: from.x + 220, y: from.y + 20 }
+  await page.mouse.move(grip.x, grip.y)
+  await page.mouse.down()
+  await page.mouse.move(grip.x - 200, grip.y - 60, { steps: 4 })
+  await expect.poll(async () => Math.abs((await header(page).boundingBox())!.x - (from.x - 200))).toBeLessThanOrEqual(2)
+  await page.mouse.up()
 })
 
 test("Tasks opens beside the page of the full view, not over it, and floats again after", async ({ page }) => {

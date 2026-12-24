@@ -131,7 +131,7 @@ html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="action
 /* ---- The follow-up queue ---- */
 
 html[data-shell="signature"] [data-vxs-composer="queue"] {
-  max-height: min(48vh, 1080px);
+  max-height: min(calc(48vh / var(--vxs-zoom, 1)), 1080px);
   margin-bottom: 8px;
   border: 1px solid var(--vxs-hairline-strong);
   border-radius: 12px;

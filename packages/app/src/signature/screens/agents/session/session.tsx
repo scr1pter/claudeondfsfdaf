@@ -440,7 +440,7 @@ function Header(props: {
       data-kind="session"
       data-sidebar={ctx.sidebar.mode()}
       data-scrolled=""
-      style={{ "padding-left": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
+      style={{ "padding-left": headerPaddingLeft(ctx.sidebar.mode()) }}
     >
       <Show when={ctx.sidebar.mode() === "hidden"}>
         <span data-vxs-part="header-sidebar-room" />
