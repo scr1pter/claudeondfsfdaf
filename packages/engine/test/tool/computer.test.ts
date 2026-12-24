@@ -1552,6 +1552,7 @@ toolTests.instance("localized Coller uses its observed shortcut for Paste consen
       expect(asks).toHaveLength(1)
       expect(asks[0].metadata).toMatchObject({
         why: "paste",
+        text: "Original copied text beyond a preview Original copied text…",
         targetName: "Coller",
         clipboardHash: createHash("sha256").update(text).digest("hex"),
         target: { scope: "app-menu", menuPath: ["Édition", "Coller"], menuShortcut: ["Command", "v"] },
