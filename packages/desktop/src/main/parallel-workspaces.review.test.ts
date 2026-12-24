@@ -64,6 +64,7 @@ const {
   refreshParallelWorkspace,
   removeParallelWorkspaceRecord,
   runGit,
+  settlingWork,
   stopParallelWorkspace,
   useWorkspaceEngine,
 } = await import("./parallel-workspaces")
@@ -350,23 +351,43 @@ describe("the review of a managed copy (189)", () => {
   })
 })
 
-// Answers the two calls that say whether an agent's session works, and records what was interrupted.
-async function withEngine<T>(sessions: Record<string, string>, use: (seen: string[]) => Promise<T>) {
+// Answers as the engine does about who works, and records what was interrupted. `sessions` are agents' runs, `chats`
+// ordinary chats and commands typed in an agent's chat, each with its folder. Neither list names the other's, and
+// neither interrupt ends the other's.
+async function withEngine<T>(
+  sessions: Record<string, string>,
+  use: (seen: string[]) => Promise<T>,
+  chats: Record<string, string> = {},
+) {
   const seen: string[] = []
   await using server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request) => {
-      const path = new URL(request.url).pathname
-      if (path === "/api/session/active")
+      const url = new URL(request.url)
+      const id = url.pathname.split("/").at(-2)!
+      if (url.pathname === "/api/session/active")
         return Response.json({ data: Object.fromEntries(Object.keys(sessions).map((id) => [id, { type: "running" }])) })
-      const id = path.split("/")[3]!
-      if (path.endsWith("/interrupt")) {
-        seen.push(id)
+      if (url.pathname === "/session/status")
+        return Response.json(
+          Object.fromEntries(
+            Object.entries(chats)
+              .filter(([, folder]) => folder === url.searchParams.get("directory"))
+              .map(([id]) => [id, { type: "busy" }]),
+          ),
+        )
+      if (url.pathname.endsWith("/interrupt")) {
+        if (sessions[id]) seen.push(id)
         delete sessions[id]
         return new Response(null, { status: 204 })
       }
-      return Response.json({ data: { id, location: { directory: sessions[id] } } })
+      if (url.pathname.endsWith("/abort")) {
+        if (chats[id]) seen.push(id)
+        delete chats[id]
+        return Response.json(true)
+      }
+      const named = url.pathname.split("/").at(-1)!
+      return Response.json({ data: { id: named, location: { directory: sessions[named] } } })
     },
   })
   useWorkspaceEngine(async () => ({ url: server.url.href, username: null, password: null }))
@@ -429,6 +450,35 @@ describe("an agent that works again in its own chat (191)", () => {
       sessions.ses_agent = folder
       expect((await merging).mergeState).toBe("none")
       expect(await exists(folder)).toBe(true)
+    })
+  })
+
+  test.each([
+    ["another chat in its folder", "ses_other"],
+    ["a command in its own chat", "ses_agent"],
+  ])("%s counts too, one elsewhere does not", async (_name, id) => {
+    const record = await finished()
+    const chats = { [id]: record.isolatedPath }
+    await withEngine(
+      {},
+      async (seen) => {
+        await expect(mergeParallelWorkspace(record.id)).rejects.toThrow("still working")
+        await expect(mergeParallelWorkspaceSelection(record.id, { files: ["ok.ts"] })).rejects.toThrow("still working")
+        await expect(openParallelWorkspacePullRequest(record.id)).rejects.toThrow("still working")
+        await expect(removeParallelWorkspaceRecord(record.id)).rejects.toThrow("still working")
+        expect(await exists(record.isolatedPath)).toBe(true)
+        await stopParallelWorkspace(record.id)
+        expect(seen).toEqual([id])
+        chats[id] = record.isolatedPath
+        expect((await discardParallelWorkspace(record.id)).mergeState).toBe("discarded")
+        expect(seen).toEqual([id, id])
+      },
+      chats,
+    )
+    const other = await agent()
+    await writeFile(join(other.isolatedPath, "ok.ts"), "export const half = 1\n")
+    await withEngine({}, async () => expect((await mergeParallelWorkspace(other.id)).status).toBe("merged"), {
+      ses_other: sourcePath,
     })
   })
 
@@ -1527,6 +1577,42 @@ describe("a merge that stops half-way", () => {
     await discardParallelWorkspace(record.id)
     expect(await text(join(sourcePath, "a.txt"))).toBe("before\n")
     expect((await runGit(["status", "--porcelain"], sourcePath)).stdout).toBe("")
+  })
+
+  test.each(["merging again", "Discard"])("its card says so until %s settles it", async (how) => {
+    await repository({ "a.txt": "before\n", "b.txt": "before\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
+    await writeFile(join(record.isolatedPath, "b.txt"), "agent\n")
+    await refreshParallelWorkspace(record.id)
+    await writeFile(join(sourcePath, "a.txt"), "agent\n")
+    await interrupted(record.id, ["a.txt", "b.txt"], { "a.txt": "before\n", "b.txt": "before\n" })
+    const listed = () => listParallelWorkspaces().find((item) => item.id === record.id)!
+    const revision = listed().revision
+    expect(listed().error).toContain("your repository may hold only part of it")
+    // Said once, and looking at the work again does not take it away.
+    expect([listed().revision, listed().status, listed().mergeState]).toEqual([revision, "needs review", "none"])
+    await refreshParallelWorkspace(record.id)
+    expect(listed().error).toContain("your repository may hold only part of it")
+    if (how === "Discard") await discardParallelWorkspace(record.id)
+    if (how === "merging again") await mergeParallelWorkspace(record.id)
+    expect(listed().error).toBeUndefined()
+    const now = how === "Discard" ? "before\n" : "agent\n"
+    expect([await text(join(sourcePath, "a.txt")), await text(join(sourcePath, "b.txt"))]).toEqual([now, now])
+  })
+
+  test("while one is written its card says nothing of the kind, and quitting asks about it", async () => {
+    await repository({ "a.txt": "before\n" })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "a.txt"), "agent\n")
+    for (let index = 0; index < 400; index++) await writeFile(join(record.isolatedPath, `${index}.txt`), "agent\n")
+    expect(settlingWork()).toBeUndefined()
+    const merging = mergeParallelWorkspace(record.id)
+    while (!getParallelWorkspace(record.id)?.mergeStartedAt) await Bun.sleep(1)
+    expect(settlingWork()).toBe("An agent's work is being merged")
+    expect(listParallelWorkspaces().find((item) => item.id === record.id)?.error).toBeUndefined()
+    expect((await merging).status).toBe("merged")
+    expect(settlingWork()).toBeUndefined()
   })
 
   test("Discard writes nothing through a link the person made since", async () => {

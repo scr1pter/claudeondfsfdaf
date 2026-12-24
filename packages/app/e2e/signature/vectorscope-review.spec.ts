@@ -228,6 +228,92 @@ test("without the finding in its context the message goes alone", async ({ page 
   expect((await sent).postData()).not.toContain("<finding>")
 })
 
+test("the page says where a finding went only when the task shows the message", async ({ page }) => {
+  await openReview(page)
+  // The engine turns the message down: it goes back into the task's message box.
+  await page.route(/\/session\/[^/]+\/prompt_async(?:\?|$)/, (route) => route.fulfill({ status: 500, json: {} }))
+  await crash(page).getByRole("button", { name: "Ask the agent" }).click()
+  const message = page.getByRole("region", { name: "Ask the agent" }).getByRole("textbox")
+  const refused = page.waitForResponse((response) => response.url().includes("/prompt_async"))
+  await message.fill("Is this one real?")
+  await page.keyboard.press("Enter")
+  await refused
+  await expect(screen(page)).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toContainText("Is this one real?")
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^Vectorscope/ })
+    .click()
+  await expect(crash(page)).toBeVisible()
+  await expect(crash(page).getByText("Sent to the agent in")).toHaveCount(0)
+})
+
+test("another task that is opened meanwhile does not get the finding: a new one starts, and it is said", async ({
+  page,
+}) => {
+  const { from } = await openReview(page)
+  const posts: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && (request.postData() ?? "").includes("Is this one real?"))
+      posts.push(new URL(request.url()).pathname)
+  })
+  await crash(page).getByRole("button", { name: "Ask the agent" }).click()
+  const message = page.getByRole("region", { name: "Ask the agent" }).getByRole("textbox")
+  await message.fill("Is this one real?")
+  const other = page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first()
+  // The click comes before the task that the box named is on screen.
+  await message.evaluate(
+    (field, row) => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+      ;(row as HTMLElement).click()
+    },
+    await other.elementHandle(),
+  )
+  await expect(page.getByText("A new task has the finding")).toBeVisible({ timeout: 10_000 })
+  await expect.poll(() => posts.length).toBeGreaterThan(0)
+  for (const task of ["ses_installer", new URL(from).pathname.split("/").at(-1)!])
+    expect(posts.filter((path) => path.includes(task))).toEqual([])
+})
+
+test("a held Enter on Ask the agent opens the box and does not send it unread", async ({ page }) => {
+  await openReview(page)
+  const ask = crash(page).getByRole("button", { name: "Ask the agent" })
+  await ask.focus()
+  await page.keyboard.down("Enter")
+  const message = page.getByRole("region", { name: "Ask the agent" }).getByRole("textbox")
+  await expect(message).toBeFocused()
+  for (const _ of [1, 2]) await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await page.waitForTimeout(300)
+  await expect(message).toBeFocused()
+  await expect(message).toHaveValue(/^Check this Vectorscope finding on #2184/)
+})
+
+test("what was written to the agent stays with the finding when the review is run again", async ({ page }) => {
+  await openReview(page, {
+    reports: [
+      {
+        summary: "One new thing.",
+        findings: [{ title: "The kept count is read twice", severity: "concern", line: 2, path: RENDER }],
+      },
+    ],
+  })
+  const again = review(page).getByRole("button", { name: "Review again" })
+  await again.click()
+  const twice = finding(page, /The kept count is read twice/)
+  await expect(twice).toBeVisible({ timeout: 20_000 })
+  await twice.getByRole("button", { name: "Ask the agent" }).click()
+  const message = page.getByRole("region", { name: "Ask the agent" }).getByRole("textbox")
+  await message.fill("Is this one real?")
+  await again.click()
+  await expect(review(page).getByText(/^Nothing changed since the last review/)).toBeVisible({ timeout: 20_000 })
+  // It does not come back by itself: the keyboard may be in something else by now.
+  await page.waitForTimeout(300)
+  await expect(message).toHaveCount(0)
+  await twice.getByRole("button", { name: "Ask the agent" }).click()
+  await expect(message).toHaveValue("Is this one real?")
+})
+
 test("a new pull request is written over the one that is open", async ({ page }) => {
   await openReview(page)
   const button = page.getByRole("button", { name: "New pull request", exact: true })

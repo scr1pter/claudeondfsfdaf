@@ -378,6 +378,7 @@ beforeAll(async () => {
       providersSettled: () => providersSettled?.(),
       session: {
         remember: () => undefined,
+        begin: () => undefined,
         set: (key: string, sessionID: string, value: { type: string }) => {
           if (key === "session_status") statusSets.push({ sessionID, type: value.type })
         },

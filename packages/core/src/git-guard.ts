@@ -3,6 +3,7 @@ export * as GitGuard from "./git-guard"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { GitConfig } from "./git-config"
+import { GitPrograms } from "./git-programs"
 import { GitState } from "./git-state"
 import { Egress } from "./local-mode/egress"
 import { OpenFolders } from "./open-folders"
@@ -18,7 +19,10 @@ import { WorkTree } from "./util/work-tree"
  * stricter rules of its own: settings read from another folder, a repository inside the repository, whose settings are
  * its own and may be a command's, a repository made where Vector works after a command first ran there (`remember`), a
  * link on the way to the settings or hooks (`moved`), a hooks folder that holds the whole checkout (`exposed`), and a
- * program git looks up by name in a PATH folder a command may write (`searching`). Nothing changes with Vector Local off.
+ * program git looks up by name in a PATH folder a command may write (`searching`).
+ *
+ * With Vector Local on or off, a git that only reads a repository the person has not trusted starts no program that the
+ * repository alone names (`reading`, git-programs.ts).
  *
  * A command may still be running, so nothing here may rest on a look at the files alone: git gets what decides which
  * settings it reads as an argument or in its environment.
@@ -70,11 +74,159 @@ export function subcommandAt(args: readonly string[]) {
   return at < 0 ? args.length : at
 }
 
+type Started =
+  | { readonly refused: string; readonly args?: undefined; readonly env?: undefined }
+  | { readonly refused: undefined; readonly args: string[]; readonly env: NodeJS.ProcessEnv }
+
 /**
  * How the engine starts a git command in `cwd` with the environment `env`: the arguments git gets, and its environment.
- * Or why it does not start it (`refused`). All of it comes from one look at the files.
+ * Or why it does not start it (`refused`).
  */
-export function start(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
+export function start(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Started {
+  const local = guarded(command, cwd, env)
+  if (local.refused !== undefined) return local
+  const found = untrusted(command, cwd, env)
+  return found ? reading(local.args, cwd, local.env, found) : local
+}
+
+// Vector starts these for what the person or an agent does: to commit, send, take over or lay out files. They run the
+// repository's hooks and filters as git does, or what they store would not be what the person's own git stores.
+const ACTS = new Set([
+  ...[
+    "add",
+    "am",
+    "apply",
+    "checkout",
+    "checkout-index",
+    "cherry-pick",
+    "clean",
+    "commit",
+    "commit-tree",
+    "gc",
+    "merge",
+    "mv",
+  ],
+  ...["pull", "push", "rebase", "reset", "restore", "revert", "rm", "stash", "submodule", "switch", "update-index"],
+  "worktree",
+])
+// These make a repository, or start no program whatever the settings say.
+const PLAIN = new Set(["init", "clone", "config", "rev-parse", "check-ref-format", "check-attr", "check-ignore"])
+
+// The repository that `command` reads, where the person has not trusted it.
+function untrusted(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
+  const subcommand = command[subcommandAt(command)]
+  // A caller that names the settings to read has decided.
+  if (!subcommand || ACTS.has(subcommand) || PLAIN.has(subcommand) || env.GIT_COMMON_DIR) return undefined
+  const place = repository(command, cwd, env)
+  if (!place) return undefined
+  const found = { folder: place.folder, settings: settingsOf(place.folder), top: place.top ?? place.at, cwd: place.cwd }
+  return GitPrograms.trusted(found) ? undefined : found
+}
+
+const CONNECTS = new Set(["fetch", "ls-remote"])
+// The commands that can render a diff, in which git would start a diff driver.
+const DIFFS = new Set(["diff", "show", "log", "whatchanged", "diff-files", "diff-index", "diff-tree"])
+const TRUST = "Trust this repository in Settings, under Repository trust, then try again."
+
+// `command` as a git gets it that starts none of the programs that only the repository at `place` names, or why it would
+// answer wrongly without them.
+function reading(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv, place: GitPrograms.Place): Started {
+  const { kept, failed } = GitPrograms.kept(place, env)
+  if (failed !== undefined)
+    return {
+      refused: `Vector did not run git here, because it could not read this repository's Git settings. ${failed}`,
+    }
+  // A setting given to git ends its name at the first "=".
+  const odd = kept.settings.find(([name]) => name.includes("="))
+  if (odd)
+    return {
+      refused: `Vector did not run git here. This repository's own Git settings name a program in ${odd[0]}, which Vector cannot leave out. ${TRUST}`,
+    }
+  const at = subcommandAt(command)
+  const subcommand = command[at]!
+  const rest = command.slice(at + 1)
+  const looks = compares(subcommand, rest)
+  if (looks && GitPrograms.filtered(kept.filters, command.slice(0, at), cwd, env))
+    return {
+      refused: `Vector does not show changes here yet. This repository's own Git settings name a program that converts its files (${kept.filters.join(", ")}), and without it unchanged files would count as changed. ${TRUST}`,
+    }
+  // git runs itself in each repository inside, with that one's settings and none of these.
+  const enters =
+    (looks && !rest.some((word) => /^--ignore-submodules(?:=(?:dirty|all))?$/.test(word))) || subcommand === "fetch"
+  const inner = enters ? naming(place, env, looks ? LOOKING : /./) : undefined
+  if (inner !== undefined && looks && subcommand !== "diff-files")
+    return {
+      refused: `Vector does not show changes here yet. The Git settings of ${inner}, a repository inside this one, name a program that git would run to look for changes there. ${TRUST}`,
+    }
+  const options = [
+    ...(DIFFS.has(subcommand) ? kept.diff : []),
+    ...(subcommand === "blame" ? kept.diff.filter((option) => option === "--no-textconv") : []),
+    ...(CONNECTS.has(subcommand) && kept.far ? ["--upload-pack=git-upload-pack"] : []),
+    ...(inner !== undefined ? [subcommand === "fetch" ? "--no-recurse-submodules" : "--ignore-submodules=all"] : []),
+  ]
+  return {
+    refused: undefined,
+    args: [
+      ...kept.settings.flatMap(([name, value]) => ["-c", `${name}=${value}`]),
+      ...command.slice(0, at),
+      subcommand,
+      ...options,
+      ...rest,
+    ],
+    env: {
+      ...env,
+      // A partial clone fetches what it lacks as it is read, and then no option says which program answers.
+      ...(kept.far && !CONNECTS.has(subcommand) ? { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" } : {}),
+      // Its hooks run where git writes the index of a repository inside.
+      ...(enters && GitPrograms.inside(place, env).length > 0 ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
+    },
+  }
+}
+
+// Whether git compares the files on the disk with what it stores to show what changed. `ls-files --modified` does too, but
+// lists what is to be staged (git-stage.ts), where one too many does no harm.
+function compares(subcommand: string, rest: readonly string[]) {
+  if (subcommand === "status" || subcommand === "diff-files") return true
+  if (subcommand === "diff-index") return !rest.includes("--cached")
+  if (subcommand !== "diff" || rest.some((word) => ["--cached", "--staged", "--no-index"].includes(word))) return false
+  const end = rest.indexOf("--")
+  const named = rest.slice(0, end < 0 ? rest.length : end).filter((word) => !word.startsWith("-"))
+  return named.length < 2 && !named.some((word) => word.includes(".."))
+}
+
+// The settings whose program runs as git looks for changes in a repository inside.
+const LOOKING = /^(?:core\.fsmonitor$|filter\.|lfs\.)/
+
+// A repository inside the one at `place`, or inside one of those, whose settings name a program as one of `kinds`.
+function naming(place: GitPrograms.Place, env: NodeJS.ProcessEnv, kinds: RegExp): string | undefined {
+  // git starts there without what names the outer one.
+  const own = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_INDEX_FILE: undefined }
+  return GitPrograms.inside(place, env).find((top) => {
+    const folder = gitFolderAt(WorkTree.real(top))
+    if (!folder) return false
+    const found = { folder, settings: settingsOf(folder), top: WorkTree.real(top), cwd: WorkTree.real(top) }
+    if (GitPrograms.trusted(found)) return false
+    const { kept, failed } = GitPrograms.kept(found, own)
+    return failed !== undefined || kept.held.some((name) => kinds.test(name)) || naming(found, own, kinds) !== undefined
+  })
+}
+
+/**
+ * What to add to a connection's error where the repository's own settings say how to connect and Vector left them out
+ * (`start`), or undefined.
+ */
+export function unused(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
+  if (!CONNECTS.has(command[subcommandAt(command)] ?? "")) return undefined
+  const place = untrusted(command, cwd, env)
+  const held = place ? GitPrograms.kept(place, env).kept.held.filter((name) => CONNECTING.test(name)) : []
+  if (held.length === 0) return undefined
+  return `Vector did not use ${held.join(", ")} from this repository's own Git settings. ${TRUST}`
+}
+
+const CONNECTING = /^(?:core\.(?:sshcommand|askpass|gitproxy)|credential|protocol|remote)\b/
+
+// What Vector Local asks for besides.
+function guarded(command: readonly string[], cwd: string, env: NodeJS.ProcessEnv) {
   const policy = Egress.policy()
   const subcommand = command[subcommandAt(command)]
   // `init` and `clone` make a repository of their own, and a caller that names the settings to read has decided.

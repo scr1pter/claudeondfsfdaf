@@ -134,6 +134,11 @@ test("search looks through every provider and server, and Escape clears it befor
     await flip(page, `Your API key model ${at}`)
     await expect(show(page, `Your API key model ${at}`)).toBeChecked({ checked: !before })
   }
+  // A provider that was closed opens for a match, and stays closed without one.
+  await expect(card(page, "Custom provider")).toHaveAttribute("aria-expanded", "false")
+  await search.fill("custom provider model 3")
+  await expect(show(page, "Custom provider model 3")).toBeVisible()
+  await search.fill("model 12")
   await expect(view(page).getByText("No Vector Codium models match “model 12”.")).toBeVisible()
   await expect(view(page).getByText("No models on gpu-box match “model 12”.")).toBeVisible()
   await expect(view(page).getByText("No models on this computer match “model 12”.")).toBeVisible()

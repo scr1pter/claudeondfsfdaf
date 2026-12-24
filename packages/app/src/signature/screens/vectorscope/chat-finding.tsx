@@ -4,7 +4,8 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/ai-review"
-import { REMEMBER, REMEMBERED, rulesApi, type FindingActions } from "@/features/pull-requests/finding-actions"
+import { REMEMBER, REMEMBERED, type FindingActions } from "@/features/pull-requests/finding-actions"
+import { oneKey } from "@/utils/one-press"
 import { Check, Lens } from "./icons"
 import { FindingActionRow, followFinding, Suggestion, Ticked } from "./review/finding-parts"
 
@@ -14,6 +15,8 @@ export function ChatFinding(props: {
   onOpen?: (file: string) => void
   onAsk: () => void
   onWorkspace: (() => void) | undefined
+  /** "Don't flag this again" can save its rule. */
+  remember: boolean
 }) {
   const language = useLanguage()
   const finding = () => props.finding
@@ -70,7 +73,7 @@ export function ChatFinding(props: {
         fallback={
           <div data-vxs-part="vr-reason">
             <span>{why()}</span>
-            {/* The rule was saved in another window of Vector, or in this one before it was closed. */}
+            {/* A rule from before its number was kept with the finding. */}
             <Show
               when={props.actions.canRestore(finding().id)}
               fallback={<span data-vxs-part="vs-note">{language.t("vxs.vectorscope.finding.rule")}</span>}
@@ -79,6 +82,7 @@ export function ChatFinding(props: {
                 kind="ghost"
                 size={24}
                 data-vxs-part="vr-undo"
+                onKeyDown={oneKey}
                 onClick={() => {
                   props.actions.restore(finding())
                   follow("vr-dismiss")
@@ -123,7 +127,7 @@ export function ChatFinding(props: {
           ask="on"
           onAsk={props.onAsk}
           onWorkspace={props.onWorkspace}
-          remember={rulesApi() !== undefined}
+          remember={props.remember}
           onDismiss={(value) => {
             void props.actions.dismiss(finding(), value)
             follow("vr-undo")
