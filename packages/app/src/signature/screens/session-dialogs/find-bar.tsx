@@ -109,7 +109,9 @@ export function FindBar(props: { onClose: () => void }) {
       ),
     )
     measure()
+    document.documentElement.dataset.vxsFinding = ""
     onCleanup(() => {
+      delete document.documentElement.dataset.vxsFinding
       window.removeEventListener("keydown", again)
       window.removeEventListener("resize", measure)
       resized.disconnect()
