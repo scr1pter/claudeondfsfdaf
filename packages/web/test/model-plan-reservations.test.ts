@@ -130,7 +130,10 @@ const prices = (model: ModelPlanModel): CapturedReservation =>
 const reserve = (model: ModelPlanModel, request?: { prompt: number; output: number }) =>
   capturedReservationMicro({ ...model, providerOnly: undefined }, request, prices(model))!
 
-/** The most a provider could charge for `body`: one token for each byte of its text and of its JSON, and the reply. */
+/**
+ * The most a provider could charge for `body`: one token for each byte of its text and of its JSON, and the reply. Tool
+ * calls count as sent, or as a provider writes their arguments out again after reading them, whichever is longer.
+ */
 function worstBill(model: ModelPlanModel, body: ReturnType<typeof modelPlanRequest>) {
   const row = prices(model)
   const strings: string[] = []
@@ -142,6 +145,7 @@ function worstBill(model: ModelPlanModel, body: ReturnType<typeof modelPlanReque
   const visible = { messages: body.messages, tools: "tools" in body ? body.tools : [] }
   walk(visible)
   const read = strings.join("")
+  const written = JSON.stringify(visible, (key, value) => (key === "arguments" ? JSON.parse(value) : value))
   const framing = 1_000 + body.messages.length * 12
   const tokens = Math.min(
     row.contextLength,
@@ -149,6 +153,8 @@ function worstBill(model: ModelPlanModel, body: ReturnType<typeof modelPlanReque
       Buffer.byteLength(JSON.stringify(visible)) + 1_000,
       Buffer.byteLength(read) + framing,
       Buffer.byteLength(read.normalize("NFKC")) + framing,
+      Buffer.byteLength(written) + 1_000,
+      Buffer.byteLength(written.normalize("NFKC")) + 1_000,
     ),
   )
   const long = row.below === undefined || tokens >= row.below.promptTokens
@@ -161,6 +167,11 @@ function worstBill(model: ModelPlanModel, body: ReturnType<typeof modelPlanReque
 
 // Prompts whose tokens, bytes and JSON differ as much as they can, in units of 4 to 24 KB.
 const prompt = (text: string) => (count: number) => ({ messages: [{ role: "user", content: text.repeat(count) }] })
+const toolCall = (args: string) => ({
+  role: "assistant",
+  content: null,
+  tool_calls: [{ id: "call", type: "function", function: { name: "write", arguments: args } }],
+})
 const SHAPES: Record<string, (count: number) => Record<string, unknown>> = {
   "plain text": prompt("x".repeat(4_000)),
   "one-byte symbols": prompt("{}[]();:".repeat(500)),
@@ -173,6 +184,19 @@ const SHAPES: Record<string, (count: number) => Record<string, unknown>> = {
       role: index % 2 ? "assistant" : "user",
       content: "ok",
     })),
+  }),
+  "arguments with short numbers": (count) => ({
+    messages: [
+      { role: "user", content: "x" },
+      toolCall(
+        `[${Array(count * 800)
+          .fill("1e20")
+          .join(",")}]`,
+      ),
+    ],
+  }),
+  "arguments with escaped characters": (count) => ({
+    messages: [{ role: "user", content: "x" }, toolCall(`["${"\\ufdfa".repeat(count * 600)}"]`)],
   }),
   tools: (count) => ({
     messages: [{ role: "user", content: "x" }],
@@ -260,6 +284,32 @@ function reserveExactly(model: ModelPlanModel, tokens: number, output: number) {
     counted * Math.max(rates.inputPrice, model.inputPrice) + output * Math.max(rates.outputPrice, model.outputPrice)
   )
 }
+
+test("tool-call arguments count as sent or as written out again, whichever is longer, and only JSON is read", () => {
+  const bill = (...args: string[]) => billablePrompt({ messages: args.map(toolCall) })
+  const asSent = (...args: string[]) => 2_000 + JSON.stringify({ messages: args.map(toolCall) }).length
+  const numbers = `{"a":[${Array(20_000).fill("1e20").join(",")}]}`
+  expect(bill(numbers)).toBeGreaterThanOrEqual(2_000 + JSON.stringify(JSON.parse(numbers)).length)
+  const escaped = `{"a":"${"\\ufdfa".repeat(20_000)}"}`
+  expect(bill(escaped)).toBeGreaterThanOrEqual(
+    2_000 + Buffer.byteLength(JSON.stringify(JSON.parse(escaped)).normalize("NFKC")),
+  )
+  // Written out again these are shorter, or they are not JSON: they count as sent.
+  for (const args of ["", "{ }", '{ "a" : [ 1e0,  1e0 ] }', '{"a":"\\u0041"}', "1e20,1e20", '{"a":1e20'])
+    expect(bill(args)).toBe(asSent(args))
+  // One call's padding does not pay for what another one grows by.
+  const padded = " ".repeat(500_000) + "[1e0]"
+  expect(bill(numbers, padded) - asSent(numbers, padded)).toBe(bill(numbers) - asSent(numbers))
+  // Too deep to be written out again, and messages that hold no such text: never an error, never less than what is sent.
+  const deep = "[".repeat(200_000) + "1e20" + "]".repeat(200_000)
+  expect(bill(deep)).toBeGreaterThanOrEqual(asSent(deep))
+  for (const body of [
+    {},
+    { messages: "1e20" },
+    { messages: [null, { tool_calls: [null, { function: { arguments: 1 } }] }] },
+  ])
+    expect(billablePrompt(body)).toBe(2_000 + JSON.stringify(body).length)
+})
 
 test("a longer reply than the limit is lowered to it, and a prompt past the limit is refused in plain words", () => {
   const opus = effectiveModel(tiered().find((model) => model.id === "anthropic/claude-opus-5.5")!, "vector-100")

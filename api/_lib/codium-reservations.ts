@@ -1,4 +1,6 @@
+import { Option } from "effect"
 import type { ModelPlanModel } from "./model-plan-config.js"
+import { stripeRecord } from "./model-plan-stripe.js"
 
 export type CapturedReservation = {
   tag: string
@@ -98,11 +100,44 @@ export type RequestSize = { prompt: number; output: number }
  * The most tokens a provider can bill for the prompt of `body`, the JSON the gateway sends, without knowing its
  * tokenizer: one for each byte. A token stands for at least one byte, and what a provider builds from the messages,
  * tools and signed reasoning is no longer than their JSON. Some tokenizers first replace compatibility characters
- * (NFKC), which can make text longer, so the longer of the two forms counts. Real text is about a quarter of this.
+ * (NFKC), which can make text longer, so the longer of the two forms counts. A provider can also read a tool call's
+ * arguments and write them out again, so each call counts in the longer of its versions. Real text is about a quarter
+ * of this.
  */
 export function billablePrompt(body: unknown) {
   const text = JSON.stringify(body)
-  return Math.max(Buffer.byteLength(text), Buffer.byteLength(text.normalize("NFKC"))) + FRAMING_TOKENS
+  const calls = rewrittenArguments(body)
+  const bytes = (form: (text: string) => string) =>
+    calls.reduce(
+      (total, call) =>
+        total + Math.max(0, Buffer.byteLength(form(call.rewritten)) - Buffer.byteLength(form(call.sent))),
+      Buffer.byteLength(form(text)),
+    )
+  return (
+    Math.max(
+      bytes((text) => text),
+      bytes((text) => text.normalize("NFKC")),
+    ) + FRAMING_TOKENS
+  )
+}
+
+/**
+ * Only an exponent (1e20 is written 100000000000000000000) or an escape can be longer once JSON is written out again.
+ * This runs on every request, so arguments without either are not parsed.
+ */
+const LENGTHENS = /\d[eE]|\\u/
+const rewriteJson = Option.liftThrowable((text: string) => JSON.stringify(JSON.parse(text)))
+
+/** The tool-call arguments of `body` that can grow, as sent and as written out again. Text that is not JSON stays. */
+function rewrittenArguments(body: unknown) {
+  const messages = stripeRecord(body) && Array.isArray(body.messages) ? body.messages : []
+  return messages
+    .flatMap((message) => (stripeRecord(message) && Array.isArray(message.tool_calls) ? message.tool_calls : []))
+    .flatMap((call) => {
+      const sent = stripeRecord(call) && stripeRecord(call.function) ? call.function.arguments : undefined
+      if (typeof sent !== "string" || !LENGTHENS.test(sent)) return []
+      return Option.toArray(rewriteJson(sent)).map((rewritten) => ({ sent, rewritten }))
+    })
 }
 
 /**
