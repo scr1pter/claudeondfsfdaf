@@ -11,6 +11,7 @@ import fsp from "fs/promises"
 import path from "path"
 import { Cause, Effect, Option, Schema } from "effect"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { ReviewCheckpointLock } from "@vectordevai/core/review/checkpoint-lock"
 import { Flock } from "@vectordevai/core/util/flock"
 import {
@@ -343,8 +344,10 @@ function localReview<RunR, ModelR>(
     const branchRefused = options.apply ? deps.fix?.branchRefusal(branch) : undefined
     if (branchRefused) return yield* new LocalReviewError({ message: branchRefused })
     const trust = options.pr === undefined ? ("trusted" as const) : ("untrusted" as const)
+    // The GitHub CLI connects to GitHub and starts git by itself, past what decides both for Vector, so with Vector Local
+    // on it is not asked, as for `vector pr`: the review goes on as where it is not installed.
     const pull =
-      options.pr !== undefined && deps.pullInfo
+      options.pr !== undefined && deps.pullInfo && !Egress.policy().enabled
         ? yield* Effect.promise(() => deps.pullInfo!(options.pr!, root))
         : undefined
     const worktree = options.uncommitted ? "uncommitted" : options.staged ? "staged" : undefined
