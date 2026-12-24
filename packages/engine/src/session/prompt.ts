@@ -2824,11 +2824,8 @@ const layer = Layer.effect(
     })
 
     /** The message as it is stored: checked against the plan, with what Vector adds to it, and the plan's summary after it. */
-    const storeMessage = Effect.fnUntraced(function* (
-      session: Session.Info,
-      sent: PromptInput,
-      options: PromptOptions | undefined,
-    ) {
+    const storeMessage = Effect.fnUntraced(function* (sent: PromptInput, options: PromptOptions | undefined) {
+      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
       const planned = yield* planMessage(session, sent, options)
       const input = planned.input
       // Read before the message exists: a prompt sent while a run is going joins that run.
@@ -2898,17 +2895,16 @@ const layer = Layer.effect(
       if (planned.copy) yield* PlanFile.write(planned.copy)
       if (planned.op || session.metadata?.[PlanSummary.METADATA_KEY] !== undefined)
         yield* PlanSummary.sync(sessions, input.sessionID)
-      return { input, joined, arm, human, message }
+      return { session, input, joined, arm, human, message }
     })
 
     const promptHere = Effect.fn("SessionPrompt.prompt")(function* (sent: PromptInput, options?: PromptOptions) {
       yield* awaitMessageClock(sent.messageID)
-      const session = yield* sessions.get(sent.sessionID).pipe(Effect.orDie)
-      const store = storeMessage(session, sent, options)
-      // One that does something to the plan is stored before the next is checked: of two windows that approve one plan,
-      // one is refused.
-      const { input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
-        ? deciding.withLock(session.id)(store)
+      const store = storeMessage(sent, options)
+      // One that does something to the plan is stored before the next reads the conversation: of two windows that
+      // approve one plan, one is refused.
+      const { session, input, joined, arm, human, message } = yield* PlanMessage.carries(sent.parts)
+        ? deciding.withLock(sent.sessionID)(store)
         : store
 
       const permissions: PermissionV1.Rule[] = []
