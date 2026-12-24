@@ -1,4 +1,5 @@
 import { expect, test } from "../utils/test"
+import { signatureAttached } from "../signature/flag"
 import {
   assistantMessage,
   setupTimeline,
@@ -182,7 +183,9 @@ test.describe("session timeline projection", () => {
     })
     await setupTimeline(page, { messages: [user, before, after] })
 
-    await expect(page.getByText("Interrupted", { exact: true })).toBeVisible()
+    await expect(
+      page.getByText((await signatureAttached(page)) ? "This turn was stopped" : "Interrupted", { exact: true }),
+    ).toBeVisible()
     const rows = await page
       .locator('[data-timeline-row="AssistantPart"], [data-timeline-row="TurnDivider"]')
       .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-timeline-row")))

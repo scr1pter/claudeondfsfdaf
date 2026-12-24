@@ -643,7 +643,10 @@ export default function Page() {
   )
   const paneWidth = useOpeningWidth({
     open: desktopReviewOpen,
-    pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
+    pane: () => {
+      const pane = panels.forTab(tabs().active() ?? "review")
+      return { width: pane?.width ?? PANEL_WIDTH, chat: pane?.chat }
+    },
   })
   const openingWidth = () => (signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined)
   let conversationColumn: HTMLDivElement | undefined
@@ -660,8 +663,13 @@ export default function Page() {
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
     // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
-    if (desktopReviewOpen() && openingWidth() !== undefined)
-      return `max(280px, min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less})), calc(100% - ${openingWidth()}px${less}))`
+    const opening = desktopReviewOpen() ? openingWidth() : undefined
+    if (opening) {
+      const kept = opening.chat
+        ? `min(${opening.chat}px, calc(100% - ${MIN_REVIEW_PANEL_WIDTH}px${less}))`
+        : `min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less}))`
+      return `max(280px, ${kept}, calc(100% - ${opening.width}px${less}))`
+    }
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.

@@ -11,6 +11,7 @@ export default definePanel({
   shortcut: "mod+shift+r",
   order: 10,
   width: 537,
+  chat: 600,
   // The header's own count, there before the panel was ever open.
   hold: (ctx) => {
     const files = useChangedFiles(() => ctx.session?.id)

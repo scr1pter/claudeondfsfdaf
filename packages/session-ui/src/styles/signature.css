@@ -690,11 +690,17 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] {
   margin: 0;
   padding: 8px 40px 8px 12px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-pre"] code {
   font: 400 12px/18px var(--vxs-font-mono);
   color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-command"] {
+  color: var(--vxs-text);
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="bash-output"] [data-slot="bash-copy"] {
