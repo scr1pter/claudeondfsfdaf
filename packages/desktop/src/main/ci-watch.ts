@@ -86,7 +86,7 @@ export async function ciStatus(projectPath: string): Promise<{ ok: true; repo: C
 async function ciContext(
   projectPath: string,
 ): Promise<{ ok: true; repo: CiRepo; access: GithubAccess } | CiUnavailable> {
-  const access = await resolveGithubAccess()
+  const access = await resolveGithubAccess(projectPath)
   if (!access) {
     return {
       ok: false,

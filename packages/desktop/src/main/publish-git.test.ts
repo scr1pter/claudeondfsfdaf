@@ -1,10 +1,20 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
-import { git, plantCommondir, plantGit, plantInside, repository, temporary } from "./git.fixture"
+import { OpenFolders } from "@vectordevai/core/open-folders"
+import {
+  git,
+  installFailingCheck,
+  plantCommondir,
+  plantGit,
+  plantInside,
+  plantLinkedBin,
+  repository,
+  temporary,
+} from "./git.fixture"
 
 // The GitHub and GitLab buttons and an agent's pull request, on real repositories an agent has written in. Pushes go to
 // a bare repository beside them, and the sign-ins and the GitHub CLI are stand-ins, so nothing leaves this computer.
@@ -14,11 +24,16 @@ const electronMock = {
   shell: { openExternal: async () => undefined },
 }
 mock.module("electron", () => ({ default: electronMock, ...electronMock }))
-mock.module("./github-auth", () => ({ createRepo: () => undefined, getGithubToken: async () => "stand-in" }))
+const signedIn = { vector: true }
+mock.module("./github-auth", () => ({
+  createRepo: () => undefined,
+  getGithubToken: async () => (signedIn.vector ? "stand-in" : undefined),
+}))
 mock.module("./gitlab-auth", () => ({ createRepo: () => undefined, getGitlabToken: () => "stand-in" }))
 
 const github = await import("./github")
 const gitlab = await import("./gitlab")
+const { resolveGithubAccess } = await import("./github-access")
 const { refreshAgentEnvironment } = await import("./external-agents")
 const { usePostingEngine } = await import("./posting-check")
 
@@ -30,6 +45,7 @@ const local = (enabled: boolean) =>
 
 beforeEach(() => {
   local(false)
+  signedIn.vector = true
   // A shell Vector does not ask for its PATH, so the tests' own decides which GitHub CLI runs.
   process.env.SHELL = "/usr/bin/nu"
   usePostingEngine(
@@ -54,8 +70,8 @@ async function project(folder: string) {
 }
 
 /**
- * A GitHub CLI that starts git in the project as the real one does (2.89): `pr create` asks for the status unless it is
- * told the branch, and `repo create --push` pushes. It writes down its arguments.
+ * A GitHub CLI that starts git in the project as the real one does: `pr create` asks for the status whatever it is told
+ * (2.45, 2.60), and `repo create --push` pushes. It writes down its arguments, one to a line, after its own folder.
  */
 async function standInGithubCli(folder: string) {
   const bin = join(folder, "bin")
@@ -64,14 +80,17 @@ async function standInGithubCli(folder: string) {
   await writeFile(
     join(bin, "gh"),
     `#!/bin/sh
-echo "$*" >> '${log}'
+printf '%s\\n' "$PWD" "$@" -- >> '${log}'
 case "$1 $2" in
   "--version ") echo "gh version 2.89.0";;
   "auth status") echo "Logged in to github.com account owner";;
+  "auth token") echo "gho_owner";;
   "pr view") git remote -v > /dev/null; exit 1;;
   "pr create")
-    case " $* " in *" --head "*) ;; *) git status --porcelain > /dev/null;; esac
+    git status --porcelain > /dev/null
     echo "https://github.com/acme/app/pull/7";;
+  "api --hostname")
+    case "$4" in */pulls) echo "https://github.com/acme/app/pull/7";; *) echo "trunk";; esac;;
   "repo create")
     git remote add origin https://github.com/acme/app.git && git push -q --set-upstream origin HEAD
     echo "https://github.com/acme/app";;
@@ -81,7 +100,16 @@ esac
   )
   process.env.PATH = [bin, process.env.PATH].join(delimiter)
   refreshAgentEnvironment()
-  return { calls: () => readFile(log, "utf8") }
+  /** Each call since the last look, as [its folder, ...its arguments]. */
+  const calls = async () => {
+    const text = await readFile(log, "utf8")
+    await rm(log)
+    return text
+      .split("\n--\n")
+      .filter(Boolean)
+      .map((call) => call.split("\n"))
+  }
+  return { bin, calls }
 }
 
 const buttons = [
@@ -133,11 +161,30 @@ describe.skipIf(process.platform === "win32").each(buttons)("%s", (_name, press)
     )
   })
 
+  test("makes no commit when git cannot say whether anything is staged", async () => {
+    await using tmp = await temporary()
+    const { root, remote } = await project(tmp.path)
+    await standInGithubCli(tmp.path)
+    process.env.PATH = await installFailingCheck(join(tmp.path, "git"))
+    refreshAgentEnvironment()
+    local(true)
+    const result = await press(root)
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("nothing was committed. fatal: the disk is slow")
+    expect(git(root, "rev-list", "--count", "main")).toBe("1\n")
+    expect(git(remote, "branch")).toBe("")
+    // With Vector Local off git finds out for itself when it commits, and never makes an empty commit.
+    local(false)
+    await writeFile(join(root, "new"), "new\n")
+    expect(await press(root)).toMatchObject({ ok: true })
+    expect(git(remote, "rev-list", "--count", "main")).toBe("2\n")
+  })
+
   test("says why when Vector Local does not let git start", async () => {
     await using tmp = await temporary()
     const { root, remote } = await project(tmp.path)
     await standInGithubCli(tmp.path)
-    await plantCommondir(root, tmp.path)
+    await plantCommondir(root, join(tmp.path, "elsewhere"))
     local(true)
     const result = await press(root)
     expect(result.ok).toBe(false)
@@ -165,18 +212,70 @@ describe.skipIf(process.platform === "win32")("the GitHub CLI in a project", () 
       expect(git(remote, "rev-list", "--count", "main")).toBe("2\n")
       git(root, "remote", "remove", "origin")
     }
-    expect(await cli.calls()).toContain("repo create app --source . --push --private")
+    expect(await cli.calls()).toContainEqual([root, ..."repo create app --source . --push --private".split(" ")])
   })
 
-  test("is told the branch of a pull request only with Vector Local on", async () => {
+  // `gh pr create` looks inside the repositories in the one it runs in, and git has no setting that says not to.
+  test("opens a pull request in no repository with Vector Local on", async () => {
     await using tmp = await temporary()
-    const { root } = await project(tmp.path)
+    const { root, marker } = await project(tmp.path)
     const cli = await standInGithubCli(tmp.path)
-    const create = () => github.createPullRequest({ projectPath: root, title: "A title", body: "A body" })
+    const create = () => github.createPullRequest({ projectPath: root, title: "@A title", body: "A body" })
     expect(await create()).toMatchObject({ ok: true, url: "https://github.com/acme/app/pull/7" })
-    expect(await cli.calls()).toContain("pr create --title A title --body A body")
+    expect(await cli.calls()).toContainEqual([root, "pr", "create", "--title", "@A title", "--body", "A body"])
+    await plantInside(root, marker)
+    // A fork's clone: the pull request belongs to the original.
+    git(root, "remote", "add", "upstream", "git@github.com:original/app.git")
     local(true)
     expect(await create()).toMatchObject({ ok: true, url: "https://github.com/acme/app/pull/7" })
-    expect(await cli.calls()).toContain("pr create --head acme:main --title A title --body A body")
+    expect(existsSync(marker)).toBe(false)
+    const calls = await cli.calls()
+    expect(calls.filter((call) => call[1] === "pr" && call[2] === "create")).toEqual([])
+    const api = calls.filter((call) => call[1] === "api")
+    expect(api.map((call) => call[0])).not.toContain(root)
+    expect(api.map((call) => call.slice(1))).toEqual([
+      ["api", "--hostname", "github.com", "repos/original/app", "--jq", ".default_branch"],
+      [
+        ...["api", "--hostname", "github.com", "repos/original/app/pulls", "--method", "POST", "--jq", ".html_url"],
+        ...["--raw-field", "title=@A title", "--raw-field", "body=A body"],
+        ...["--raw-field", "head=acme:main", "--raw-field", "base=trunk"],
+      ],
+    ])
+  })
+
+  test("says that a branch was pushed when there is no repository to open its pull request in", async () => {
+    await using tmp = await temporary()
+    const { root, remote } = await project(tmp.path)
+    await standInGithubCli(tmp.path)
+    git(root, "remote", "set-url", "origin", remote)
+    local(true)
+    expect(await github.createPullRequest({ projectPath: root, title: "A title" })).toMatchObject({
+      ok: false,
+      error: "The branch was pushed, but Vector found no github.com repository to open its pull request in.",
+    })
+  })
+
+  // It acts with the person's sign-in, and `gh auth token` hands it over.
+  test("is never one from the project, nor from one Vector has open where no project is known", async () => {
+    await using tmp = await temporary()
+    const { root, marker } = await project(tmp.path)
+    const cli = await standInGithubCli(tmp.path)
+    process.env.PATH = await plantLinkedBin(root, join(tmp.path, "elsewhere"), marker, ["gh", "git"])
+    refreshAgentEnvironment()
+    OpenFolders.add(root)
+    signedIn.vector = false
+    for (const enabled of [false, true]) {
+      local(enabled)
+      expect(await github.detectGithub()).toMatchObject({ ghInstalled: true, login: "owner" })
+      expect(await github.detectGithub(undefined, root)).toMatchObject({ ghInstalled: true, login: "owner" })
+      expect(await github.createPullRequest({ projectPath: root, title: "A title" })).toMatchObject({ ok: true })
+      expect(await resolveGithubAccess()).toEqual({ token: "gho_owner", source: "gh" })
+      expect(await resolveGithubAccess(root)).toEqual({ token: "gho_owner", source: "gh" })
+    }
+    expect(existsSync(marker)).toBe(false)
+    // With none installed on PATH it is another installed one or none, but not the planted one.
+    await rm(join(cli.bin, "gh"))
+    await github.detectGithub(undefined, root)
+    expect(existsSync(marker)).toBe(false)
   })
 })

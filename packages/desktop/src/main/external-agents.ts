@@ -23,6 +23,7 @@ import {
   type AgentTurnFinish,
 } from "./external-agent-events"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { outside } from "@vectordevai/core/util/outside-repository"
 
 import { execGit } from "./git"
 import {
@@ -150,6 +151,20 @@ export async function resolveAgentPath(
   // enough to show up in the picker — but order still decides the winner.
   const found = await Promise.all(candidates.map(async (path) => ((await isExecutableFile(path)) ? path : undefined)))
   return found.find((path): path is string => Boolean(path))
+}
+
+/**
+ * The first `cli` that no agent could have put where it lies (core outside-repository.ts), in the project at `project`
+ * or, where none is known, in any Vector has open. For a program that acts with the person's sign-in or starts others
+ * itself. `installed` also takes one from a PATH folder inside a package cache (npx, as fnm and pnpm install Node.js).
+ */
+export async function outsideAgentPath(
+  cli: string,
+  project: string | undefined,
+  env: AgentEnvironment = agentEnvironment(),
+  options: { installed?: boolean } = {},
+) {
+  return (await agentCandidatePaths(cli, env)).filter((file) => isAbsolute(file)).find(outside(project, options))
 }
 
 // Editors ship their shell command inside the bundle, and the ChatGPT app

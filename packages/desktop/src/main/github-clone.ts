@@ -8,13 +8,12 @@ import electron from "electron"
 import type { BrowserWindow, OpenDialogOptions } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { GitGuard } from "@vectordevai/core/git-guard"
-import { stillOutside } from "@vectordevai/core/util/outside-repository"
 
 import { buildOauthPushHeader, parseGithubRemote } from "./github"
 import { apiHeaders, getGithubToken, logoutGithub } from "./github-auth"
 import { execGit, gitCommand } from "./git"
 import {
-  agentCandidatePaths,
+  outsideAgentPath,
   signalAgentProcess,
   stopAgentProcess,
   windowsTaskkillArguments,
@@ -436,12 +435,10 @@ function fsFailure(error: NodeJS.ErrnoException, context: CloneContext): never {
 // ---- Finding git -----------------------------------------------------------------------------------------------
 
 async function requireGit(explicit: string | undefined, environment: AgentEnvironment, target: string) {
-  // process.env already carries the login shell's PATH (preferAppEnv), and agentCandidatePaths also names where Git for
+  // process.env already carries the login shell's PATH (preferAppEnv), and outsideAgentPath also looks where Git for
   // Windows, Homebrew and the system install it, which finds a git installed after launch without re-probing the shell.
   // A git in a repository, the one around the target included, is an agent's to write and never runs.
-  const git =
-    explicit ??
-    (await agentCandidatePaths("git", environment)).find((file) => isAbsolute(file) && stillOutside(file, target))
+  const git = explicit ?? (await outsideAgentPath("git", target, environment))
   // Git for Windows ships git.exe; a .cmd or .bat named git would have to run through cmd.exe, which Vector never does.
   if (!git || (process.platform === "win32" && !git.toLowerCase().endsWith(".exe"))) {
     fail("git-missing", gitInstallHint(process.platform))

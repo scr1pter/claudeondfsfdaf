@@ -20,7 +20,7 @@ import { join } from "node:path"
 import { GitState } from "@vectordevai/core/git-state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
-import { git, plantCommondir, plantGit, repository } from "./git.fixture"
+import { git, plantCommondir, plantGit, repository, temporary } from "./git.fixture"
 
 let home = tmpdir()
 const electronMock = {
@@ -810,6 +810,8 @@ describe.skipIf(!runnable)("cloneGithubRepository", () => {
   })
 
   test("the git on PATH that clones is never one from the repository around the folder", async () => {
+    // Vector takes no program from the temporary folder, so that is another one here than the one `root` is in.
+    await using _ = await temporary()
     const marker = join(root, "ran")
     const outer = await repository(join(root, "outer"))
     const installed = join(root, "bin")

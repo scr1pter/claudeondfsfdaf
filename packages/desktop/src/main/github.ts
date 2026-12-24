@@ -6,8 +6,17 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { createRepo, getGithubToken } from "./github-auth"
 import { checkPost } from "./posting-check"
-import { agentEnvironment, resolveAgentPath, shimmedCommand, type AgentEnvironment } from "./external-agents"
-import { commitStaged, gitEnvironment, execGit, stageAll, type GitResult } from "./git"
+import { agentEnvironment, outsideAgentPath, shimmedCommand, type AgentEnvironment } from "./external-agents"
+import { gitRemotes, pickBaseRemote } from "./github-api"
+import {
+  commitStaged,
+  execGit,
+  findStaged,
+  gitEnvironment,
+  outsideEnvironment,
+  stageAll,
+  type GitResult,
+} from "./git"
 
 // Push a Vector project straight to GitHub. Two paths share the git plumbing:
 // - publishToGithub: BYOK via the USER's own `gh` CLI login (kept as fallback),
@@ -42,12 +51,17 @@ export type GithubPullRequestInput = {
 
 export type GithubPullRequestResult = { ok: boolean; url?: string; error?: string; log: string }
 
-// Runs the GitHub CLI. In a project it starts git by name there itself, so it gets git's own environment (gitEnvironment),
-// and neither it nor its git is ever one from the repository. Rejects only with GitGuard.Refused.
-async function runGh(args: string[], opts: { cwd?: string; timeoutMs?: number; environment?: AgentEnvironment } = {}) {
+// Runs the GitHub CLI, for the project at `project` where one is known. In a repository (`cwd`) it starts git by name
+// there itself, so it gets git's own environment (gitEnvironment). Neither it, which holds the person's sign-in, nor its
+// git is ever one an agent could have written. Rejects only with GitGuard.Refused.
+async function runGh(
+  args: string[],
+  opts: { cwd?: string; project?: string; timeoutMs?: number; environment?: AgentEnvironment } = {},
+) {
   const own = opts.environment ?? agentEnvironment()
-  const environment = opts.cwd === undefined ? own : gitEnvironment(opts.cwd, own)
-  const executable = await resolveAgentPath("gh", environment)
+  const project = opts.cwd ?? opts.project
+  const environment = opts.cwd === undefined ? outsideEnvironment(project, own) : gitEnvironment(opts.cwd, own)
+  const executable = await outsideAgentPath("gh", project, own)
   if (!executable) return { stdout: "", stderr: "GitHub CLI was not found.", failed: true, code: null }
   const launch = shimmedCommand(executable, args)
   return new Promise<GitResult>((resolve) => {
@@ -78,8 +92,8 @@ async function runGh(args: string[], opts: { cwd?: string; timeoutMs?: number; e
 // create` runs at once.
 const activeGithubPublishes = new Set<string>()
 
-export async function detectGithub(environment?: AgentEnvironment): Promise<GithubStatus> {
-  const version = await runGh(["--version"], { timeoutMs: 10_000, environment })
+export async function detectGithub(environment?: AgentEnvironment, project?: string): Promise<GithubStatus> {
+  const version = await runGh(["--version"], { timeoutMs: 10_000, environment, project })
   if (version.failed) {
     return {
       ghInstalled: false,
@@ -90,7 +104,7 @@ export async function detectGithub(environment?: AgentEnvironment): Promise<Gith
   // gh writes `auth status` to stderr on older releases, stdout on newer ones —
   // read both. It prints "Logged in to github.com account <login>" (newer) or
   // "Logged in to github.com as <login>" (older).
-  const status = await runGh(["auth", "status"], { timeoutMs: 10_000, environment })
+  const status = await runGh(["auth", "status"], { timeoutMs: 10_000, environment, project })
   const output = `${status.stdout}\n${status.stderr}`
   const authenticated = /logged in to/i.test(output)
   const login = output.match(/logged in to \S+ account (\S+)/i)?.[1] ?? output.match(/logged in to \S+ as (\S+)/i)?.[1]
@@ -183,7 +197,7 @@ async function openPullRequest(input: GithubPullRequestInput, logs: string[]): P
   const [title, summary] = checked as [string, string]
   const body = [summary, ...(task ? [`Vector task: ${task}`] : [])].filter(Boolean).join("\n\n")
 
-  const github = await detectGithub()
+  const github = await detectGithub(undefined, input.projectPath)
   if (!github.ghInstalled || !github.authenticated) {
     return {
       ok: false,
@@ -221,8 +235,9 @@ async function openPullRequest(input: GithubPullRequestInput, logs: string[]): P
       error: lastLines(add.stderr, 4) || "Git could not stage the workspace changes.",
     }
 
-  const staged = await execGit(["diff", "--cached", "--quiet"], { cwd: input.projectPath, timeoutMs: 10_000 })
-  if (staged.failed) {
+  const staged = await findStaged({ cwd: input.projectPath, timeoutMs: 10_000 })
+  if (staged.failed) return { ok: false, log: logs.join("\n"), error: staged.failed }
+  if (staged.any) {
     const commit = await execGit(
       await buildCommitArgs(input.projectPath, commitStaged(title || "Update from Vector")),
       {
@@ -255,12 +270,13 @@ async function openPullRequest(input: GithubPullRequestInput, logs: string[]): P
 
   const existing = await viewPullRequestUrl(input.projectPath)
   if (existing) return { ok: true, url: existing, log: logs.join("\n") }
-  // Told which branch, just pushed, the pull request is from, gh does not run `git status` here, which would look inside
-  // the repositories in this one (core git-guard.ts).
-  const owner = parseGithubRemote(origin.stdout)?.owner
-  const head = Egress.policy().enabled ? ["--head", owner ? `${owner}:${branch}` : branch] : []
-  const args = ["pr", "create", ...head, "--title", title || "Vector agent workspace", "--body", body]
-  const created = await runGh(args, { cwd: input.projectPath, timeoutMs: 120_000 })
+  const request = { branch, title: title || "Vector agent workspace", body }
+  const created = Egress.policy().enabled
+    ? await requestPullRequest(input.projectPath, request)
+    : await runGh(["pr", "create", "--title", request.title, "--body", body], {
+        cwd: input.projectPath,
+        timeoutMs: 120_000,
+      })
   record(`gh pr create --title "${title}"`, created)
   const url = `${created.stdout}\n${created.stderr}`.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/)?.[0]
   if (!created.failed && url) return { ok: true, url, log: logs.join("\n") }
@@ -270,6 +286,34 @@ async function openPullRequest(input: GithubPullRequestInput, logs: string[]): P
     log: logs.join("\n"),
     error: lastLines(`${created.stdout}\n${created.stderr}`, 4) || "GitHub could not create the pull request.",
   }
+}
+
+/**
+ * Opens a pull request for a branch just pushed to origin, with no repository around. `gh pr create` asks for the status
+ * of the one it runs in, which looks inside the repositories in it (core git-guard.ts): older releases (2.45, 2.60)
+ * whatever branch they are told, and the oldest (2.14) refuse to run in none. So gh only asks GitHub, for the same pull
+ * request.
+ */
+async function requestPullRequest(project: string, input: { branch: string; title: string; body: string }) {
+  const remotes = await gitRemotes(project)
+  const base = pickBaseRemote(remotes)?.repo
+  if (!base) {
+    const stderr = "The branch was pushed, but Vector found no github.com repository to open its pull request in."
+    return { stdout: "", stderr, failed: true, code: null }
+  }
+  const repository = `repos/${base.owner}/${base.name}`
+  const api = (args: string[]) =>
+    runGh(["api", "--hostname", "github.com", ...args], { project, timeoutMs: 60_000 })
+  const target = await api([repository, "--jq", ".default_branch"])
+  if (target.failed) return target
+  const owner = pickBaseRemote(remotes.filter((remote) => remote.name === "origin"))?.repo.owner ?? base.owner
+  const fields = { title: input.title, body: input.body, head: `${owner}:${input.branch}`, base: target.stdout.trim() }
+  return api([
+    `${repository}/pulls`,
+    ...["--method", "POST", "--jq", ".html_url"],
+    // Never --field, which reads a file where a value starts with "@".
+    ...Object.entries(fields).flatMap(([name, value]) => ["--raw-field", `${name}=${value}`]),
+  ])
 }
 
 function remoteUrl(value: string): string | undefined {
@@ -306,9 +350,9 @@ async function prepareCommit(
   if (add.failed && Egress.policy().enabled) return lastLines(add.stderr, 4) || "Git could not stage your changes."
 
   const hasCommits = !(await execGit(["rev-parse", "--verify", "HEAD"], { cwd: projectPath, timeoutMs: 10_000 })).failed
-  const staged = await execGit(["diff", "--cached", "--quiet"], { cwd: projectPath, timeoutMs: 15_000 })
-  const dirty = staged.failed // `--quiet` exits non-zero when there are staged changes
-  if (!hasCommits || dirty) {
+  const staged = await findStaged({ cwd: projectPath, timeoutMs: 15_000 })
+  if (staged.failed) return staged.failed
+  if (!hasCommits || staged.any) {
     // A commit message is checked when the commit is made, since nothing posts it later. The user typed it, so the
     // check only asks; Vector's own default needs no check.
     const typed = commitMessage?.trim()
@@ -316,7 +360,7 @@ async function prepareCommit(
     if (typed && !checked) return "Nothing was committed."
     const message = checked?.[0] || (hasCommits ? "Update from Vector" : "Initial commit from Vector")
     const commit = await execGit(
-      await buildCommitArgs(projectPath, dirty ? commitStaged(message) : ["commit", "-m", message]),
+      await buildCommitArgs(projectPath, staged.any ? commitStaged(message) : ["commit", "-m", message]),
       {
         cwd: projectPath,
         timeoutMs: 30_000,
@@ -393,7 +437,7 @@ export async function publishToGithub(input: GithubPublishInput): Promise<Github
 
     // 4. Creating a new remote is the only operation that requires GitHub CLI.
     // Existing remotes use the user's normal Git credential helper or SSH agent.
-    const github = await detectGithub()
+    const github = await detectGithub(undefined, projectPath)
     if (!github.ghInstalled) {
       return {
         ok: false,

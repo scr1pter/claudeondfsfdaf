@@ -3,7 +3,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 
 import { createRepo, getGitlabToken } from "./gitlab-auth"
 import { checkPost } from "./posting-check"
-import { commitStaged, execGit, stageAll, type GitResult } from "./git"
+import { commitStaged, execGit, findStaged, stageAll, type GitResult } from "./git"
 
 // Push a Vector project straight to GitLab using Vector's built-in device-flow
 // sign-in (gitlab-auth.ts) — pushes over HTTPS with the stored OAuth token, no
@@ -59,9 +59,9 @@ async function prepareCommit(
   if (add.failed && Egress.policy().enabled) return lastLines(add.stderr, 4) || "Git could not stage your changes."
 
   const hasCommits = !(await execGit(["rev-parse", "--verify", "HEAD"], { cwd: projectPath, timeoutMs: 10_000 })).failed
-  const staged = await execGit(["diff", "--cached", "--quiet"], { cwd: projectPath, timeoutMs: 15_000 })
-  const dirty = staged.failed // `--quiet` exits non-zero when there are staged changes
-  if (!hasCommits || dirty) {
+  const staged = await findStaged({ cwd: projectPath, timeoutMs: 15_000 })
+  if (staged.failed) return staged.failed
+  if (!hasCommits || staged.any) {
     // A commit message is checked when the commit is made, since nothing posts it later. The user typed it, so the
     // check only asks; Vector's own default needs no check.
     const typed = commitMessage?.trim()
@@ -69,7 +69,7 @@ async function prepareCommit(
     if (typed && !checked) return "Nothing was committed."
     const message = checked?.[0] || (hasCommits ? "Update from Vector" : "Initial commit from Vector")
     const commit = await execGit(
-      await buildCommitArgs(projectPath, dirty ? commitStaged(message) : ["commit", "-m", message]),
+      await buildCommitArgs(projectPath, staged.any ? commitStaged(message) : ["commit", "-m", message]),
       {
         cwd: projectPath,
         timeoutMs: 30_000,
