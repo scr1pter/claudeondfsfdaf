@@ -128,6 +128,34 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
     expect((await Bun.file(started).text()).trim()).toBe("yes")
   }, 20_000)
 
+  test("an outside agent does not start when it was turned on while Vector looked for its program", async () => {
+    const directory = join(root, "zdr-late")
+    const looked = join(directory, "looked")
+    const started = join(directory, "started")
+    await mkdir(directory, { recursive: true })
+    // Cursor's plain `agent` is asked its version first, which can take seconds.
+    await writeFile(
+      join(directory, "agent"),
+      `#!/bin/sh
+[ "$1" = "--version" ] && echo yes > "${looked}" && echo "2026.09.02-c22c1a3" && exit 0
+echo yes > "${started}"
+`,
+    )
+    await chmod(join(directory, "agent"), 0o755)
+    await expect(
+      runExternalCodingAgent({
+        runtime: "cursor",
+        cwd: directory,
+        prompt: "fixture only",
+        zeroDataRetention: () => Bun.file(looked).exists(),
+        env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },
+        timeoutMs: 15_000,
+      }),
+    ).rejects.toThrow(externalAgentOffInZdr.on("Cursor CLI"))
+    expect(await Bun.file(looked).exists()).toBe(true)
+    expect(await Bun.file(started).exists()).toBe(false)
+  }, 20_000)
+
   test("Host locally prepares nothing for a terminal agent while it is on or cannot be read, nor under Vector Local", async () => {
     const directory = join(root, "zdr-terminal")
     await installFakeCli(directory, "gemini")

@@ -1155,6 +1155,8 @@ export async function runExternalCodingAgent(input: RunExternalAgentInput): Prom
       `${agent.name} is not installed, or Vector can't find it. ${install ? `Install it with \`${install}\`, then sign` : "Install it, then sign"} in with \`${ExternalAgent.signInCommand(agent)}\`.`,
     )
   }
+  // Looking for the program can take seconds, so it is asked once more with nothing left to wait for.
+  await requireAgentAllowed(setup.label, input.zeroDataRetention)
   const path = found.path
 
   // cmd.exe ends a command line at the first line feed, even inside quotes, and npm's shim re-reads %* the same way.
