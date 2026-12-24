@@ -1,6 +1,6 @@
 // What a person does with a finding of a review: dismiss it, apply its suggested change, or hand it to an agent. One set
 // of these per review on screen: the Pull Requests panel, Vectorscope, and a review in the conversation.
-import { createSignal } from "solid-js"
+import { createSignal, type Accessor } from "solid-js"
 import {
   afterFixes,
   dismissalRule,
@@ -31,6 +31,12 @@ export const canFixInWorkspace = () =>
 
 export type FindingActions = ReturnType<typeof createFindingActions>
 
+/** Something kept for each finding, by its id. */
+export type Held<T> = readonly [
+  Accessor<Record<string, T>>,
+  (change: Record<string, T> | ((current: Record<string, T>) => Record<string, T>)) => unknown,
+]
+
 export function createFindingActions(input: {
   /** The checkout the review read, as it is when an action is pressed. */
   directory: () => string | undefined
@@ -38,30 +44,38 @@ export function createFindingActions(input: {
   findings: () => readonly ReviewFindingView[]
   applyFix: () => ((fix: ReviewFix, directory: string | undefined) => Promise<"applied" | "changed">) | undefined
   fail: (message: string) => void
+  /** Where what was done is kept. Without it, these actions know it for as long as they live. */
+  held?: { dismissed: Held<string>; applied: Held<FixStatus>; rules: Held<string> }
 }) {
   // Finding id → why it was dismissed. Dismissed findings stay visible, struck through, and are never posted.
-  const [dismissed, setDismissed] = createSignal<Record<string, string>>({})
+  const [dismissed, setDismissed]: Held<string> = input.held?.dismissed ?? createSignal<Record<string, string>>({})
   // Finding id → where applying its fix stands.
-  const [applied, setApplied] = createSignal<Record<string, FixStatus>>({})
-  // The repository rules "Don't flag this again" saved, so Undo can delete them.
+  const [applied, setApplied]: Held<FixStatus> = input.held?.applied ?? createSignal<Record<string, FixStatus>>({})
+  // The repository rules "Don't flag this again" saved, so Undo can delete them: also one that is still being saved.
   const remembered = rememberedRules()
+  // Finding id → the rule that was saved for it, where that is kept for longer than these actions live.
+  const rules = input.held?.rules
 
   /** Returns the reason it ends with: a rule that could not be saved leaves the finding dismissed. */
   const dismiss = async (finding: ReviewFindingView, reason: string) => {
     const directory = input.directory()
     setDismissed((current) => ({ ...current, [finding.id]: reason }))
     if (reason !== REMEMBER) return reason
-    const rules = rulesApi()
-    if (!rules || !directory) return reason
+    const api = rulesApi()
+    if (!api || !directory) return reason
+    rules?.[1]((current) => without(current, finding.id))
     // The rule lands in .vector/RULES.md, which every later review reads as the repository's instructions.
     return remembered
-      .save(finding.id, rules, {
+      .save(finding.id, api, {
         description: dismissalRule(finding),
         repositoryPath: directory,
         filePatterns: [finding.path],
       })
       .then(
-        () => {
+        (rule) => {
+          // Undo was pressed meanwhile: it takes the rule back, and the finding is not dismissed any more.
+          if (rule && dismissed()[finding.id] === REMEMBER)
+            rules?.[1]((current) => ({ ...current, [finding.id]: rule }))
           setDismissed((current) =>
             current[finding.id] === REMEMBER ? { ...current, [finding.id]: REMEMBERED } : current,
           )
@@ -79,11 +93,13 @@ export function createFindingActions(input: {
 
   const restore = (finding: ReviewFindingView) => {
     const reason = dismissed()[finding.id]
-    setDismissed((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== finding.id)))
+    const rule = rules?.[0]()[finding.id]
+    setDismissed((current) => without(current, finding.id))
+    rules?.[1]((current) => without(current, finding.id))
     if (reason !== REMEMBER && reason !== REMEMBERED) return
-    void remembered
-      .undo(finding.id)
-      .catch((cause: unknown) => input.fail(`${REMEMBER_COPY.undoFailed}: ${pullRequestErrorMessage(cause)}`))
+    void Promise.resolve(rule ? rulesApi()?.remove(rule) : remembered.undo(finding.id)).catch((cause: unknown) =>
+      input.fail(`${REMEMBER_COPY.undoFailed}: ${pullRequestErrorMessage(cause)}`),
+    )
   }
 
   // Writes the finding's suggested change into the user's checkout, once the lines still read as they were reviewed.
@@ -123,10 +139,13 @@ export function createFindingActions(input: {
     dismiss,
     restore,
     applyFix,
-    /** Whether Undo can take back what "Don't flag this again" saved: only where it was saved. */
-    canRestore: (id: string) => dismissed()[id] !== REMEMBERED || remembered.has(id),
+    /** Whether Undo can take back what "Don't flag this again" saved: only where the rule is known. */
+    canRestore: (id: string) => dismissed()[id] !== REMEMBERED || remembered.has(id) || Boolean(rules?.[0]()[id]),
   }
 }
+
+const without = <T>(all: Record<string, T>, id: string) =>
+  Object.fromEntries(Object.entries(all).filter(([key]) => key !== id))
 
 type Reviewed = Parameters<typeof fixMission>[0]
 

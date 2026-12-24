@@ -756,6 +756,8 @@ export default function Page() {
     onComposerPrompt((request) => {
       const open = !isChildSession() && !composer.blocked()
       if (!composerTakes({ dirty: prompt.dirty(), context: prompt.context.items(), open })) return false
+      // The box is empty, but may wait for a terminal command: these are words for the agent.
+      if (signature()) prompt.capture().setShell(false)
       prompt.set(handoffPrompt(request), request.text.length)
       if (request.send) setHandoff({ session: params.id, text: request.text })
       return true

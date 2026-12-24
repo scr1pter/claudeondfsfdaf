@@ -24,6 +24,7 @@ import {
   type ParentProps,
 } from "solid-js"
 import type { VxsKey } from "../../i18n"
+import { holdsText } from "../../places/escape"
 import { useBrain, type ReadState } from "./brain"
 import { codeParts } from "./format"
 import { createOnce, holdFocus } from "./read"
@@ -322,9 +323,12 @@ export function Editor(props: {
   )
 }
 
-/** Escape closes the row's own box and not Settings around it. */
+/**
+ * Escape closes the row's own box and not Settings around it. Words the person changed are not thrown away by the key,
+ * only by Cancel: Settings leaves them alone too (places/escape.ts).
+ */
 export function escape(event: KeyboardEvent, close: () => void) {
-  if (event.key !== "Escape") return
+  if (event.key !== "Escape" || event.isComposing || holdsText(event.target)) return
   event.preventDefault()
   event.stopPropagation()
   close()

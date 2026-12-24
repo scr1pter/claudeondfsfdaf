@@ -409,6 +409,9 @@ export const vectorscope = {
   "vxs.vectorscope.ask.task.tip": "The task you have open",
   "vxs.vectorscope.ask.newTask": "New task",
   "vxs.vectorscope.ask.newTask.tip": "No task of this repository is open, so a new one starts",
+  "vxs.vectorscope.ask.other": "A new task has the finding",
+  "vxs.vectorscope.ask.other.why":
+    "“{{title}}” could not take it: its message box holds unsent words, or it waits for an answer.",
   "vxs.vectorscope.ask.close": "Close",
   "vxs.vectorscope.ask.close.tip": "Close  Esc",
   "vxs.vectorscope.ask.context.remove": "Remove finding from context",

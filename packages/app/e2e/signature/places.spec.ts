@@ -222,7 +222,10 @@ for (const [id, name] of [
     const door = page.locator("[data-vxs-sidebar]").getByRole("button", { name: new RegExp(`^${name}`) })
     await door.click()
     await expect(place(page, id)).toBeVisible()
-    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
+    // Settings covers the sidebar and its Back button. The window's own Back is the same step.
+    if (id === "settings") await page.evaluate(() => history.back())
+    if (id !== "settings")
+      await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
     await expect(place(page, id)).toBeVisible()
     await page.keyboard.press("Escape")
     await page.waitForTimeout(700)
@@ -245,6 +248,37 @@ test("another session that was clicked opens, also when Escape is pressed before
   await expect(page).toHaveURL(/ses_installer$/)
 })
 
+for (const [id, name] of [
+  ["automations", "Automations"],
+  ["artifacts", "Artifacts"],
+  ["connections", "Connected tools"],
+] as const)
+  test(`${name}: another session that was clicked opens, also when Escape is pressed before it is there`, async ({
+    page,
+  }) => {
+    await open(page, { review: true })
+    await page.keyboard.press("Escape")
+    await expect(place(page, "vectorscope")).toHaveCount(0)
+    const arrive = await hold(page, "ses_installer")
+    if (id !== "connections") await verb(page, name).click()
+    if (id === "connections") {
+      await verb(page, "More").click()
+      await page.getByRole("menuitem", { name: /^MCP/ }).click()
+      // It opens over the place, and has the key first.
+      await expect(page.getByRole("dialog", { name: "MCPs" })).toBeVisible()
+      await page.keyboard.press("Escape")
+    }
+    await expect(close(page, name)).toBeVisible()
+    await page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first().click()
+    await page.keyboard.press("Escape")
+    await page.waitForTimeout(700)
+    // Still on its way, or nothing was tested here.
+    await expect(place(page, id)).toHaveCount(1)
+    arrive()
+    await expect(place(page, id)).toHaveCount(0)
+    await expect(page).toHaveURL(/ses_installer$/)
+  })
+
 test("Settings opened again while the way back is slow: it stays, and closes to the session after that", async ({
   page,
 }) => {
@@ -254,15 +288,16 @@ test("Settings opened again while the way back is slow: it stays, and closes to 
   await door.click()
   await settings.getByRole("button", { name: "Notifications", exact: true }).click()
   await expect(page).toHaveURL(/notifications$/)
-  await settings.getByRole("button", { name: "Close settings" }).click()
-  await door.click()
+  await settings.getByRole("button", { name: "Back to Vector" }).click()
+  // It covers the sidebar until it is gone, so what asks for it again is the shortcut of Forward.
+  await page.keyboard.press("Meta+BracketRight")
   await page.waitForTimeout(1_000)
   // The router lands on the last address asked for once the session it left has answered.
   arrive()
-  await expect(settings.getByRole("button", { name: "Close settings" })).toBeVisible()
+  await expect(settings.getByRole("button", { name: "Back to Vector" })).toBeVisible()
   await page.waitForTimeout(700)
   await expect(page).toHaveURL(/\/place\/settings$/)
-  await settings.getByRole("button", { name: "Close settings" }).click()
+  await settings.getByRole("button", { name: "Back to Vector" }).click()
   await expect(settings).toHaveCount(0)
   expect(page.url()).toBe(from)
 })

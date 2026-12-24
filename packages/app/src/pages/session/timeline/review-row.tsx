@@ -97,6 +97,7 @@ export function TimelineReviewRow(props: {
                       onOpen={props.onOpenFile}
                       onAsk={() => findings().ask(finding)}
                       onWorkspace={findings().canFix() ? () => findings().fix(finding) : undefined}
+                      remember={findings().canRemember()}
                     />
                   )}
                 </For>
