@@ -1076,14 +1076,28 @@ function tail(text: string, maxLines: number, maxBytes: number) {
   }
 }
 
-const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean) {
+const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boolean, cmd = false) {
+  // The tree reads its text again for each node's `text`, which is the command as written.
+  const read = { text: cmd ? cmdLine(command) : command }
   // A poisoned runtime (TreeSitter.poison) may misread the command without failing, so it is not parsed at all.
   const tree = TreeSitter.poisoned()
     ? null
-    : yield* Effect.promise(() => (ps ? psParser() : bashParser()).then((parser) => parser.parse(command)))
+    : yield* Effect.promise(() =>
+        (ps ? psParser() : bashParser()).then((parser) => parser.parse((index) => read.text.slice(index))),
+      )
   if (!tree) throw new Error("Failed to parse command")
+  read.text = command
   return tree
 })
+
+// cmd is read with the bash grammar, so what only bash gives a meaning becomes a plain character, one for one: cmd has
+// no `#` comment, single quote, backtick, `$` expansion, backslash escape, `[[ ]]` test or heredoc, `^"` opens no quote,
+// and an open quote ends with its line. Otherwise the scan would miss a command cmd runs (`echo a # b & del c`).
+function cmdLine(command: string) {
+  return command
+    .replace(/"[^"\r\n]*"|\^?"/g, (text) => (/^".*"$/.test(text) ? text : "_".repeat(text.length)))
+    .replace(/[#'`$\\[]|<(?=<)/g, "_")
+}
 
 // The Vercel and Supabase CLI calls a command makes, including those in a
 // command line it runs from a string (`sh -c "vercel --prod"`, `eval ...`),
@@ -1964,7 +1978,8 @@ export const ShellPermission = Effect.gen(function* () {
       const ps = Shell.ps(input.shell)
       return yield* Effect.scoped(
         Effect.gen(function* () {
-          const tree = yield* Effect.acquireRelease(parse(input.command, ps), (tree) =>
+          const cmdShell = ShellID.toKind(Shell.name(input.shell)) === "cmd"
+          const tree = yield* Effect.acquireRelease(parse(input.command, ps, cmdShell), (tree) =>
             Effect.sync(() => tree.delete()),
           )
           const rootID = (input.lineage ?? (yield* lineage(ctx))).rootID
@@ -1990,8 +2005,7 @@ export const ShellPermission = Effect.gen(function* () {
           if (!containsPath(input.cwd, instance)) scan.dirs.add(input.cwd)
           // Manual promises a question before every command, so there a line that may run one the scan does not see is
           // approved only as a whole.
-          const posix = !ps && ShellID.toKind(Shell.name(input.shell)) !== "cmd"
-          const guessed = posix && uncertain(tree.rootNode) && ctx.manual ? yield* ctx.manual() : false
+          const guessed = !ps && !cmdShell && uncertain(tree.rootNode) && ctx.manual ? yield* ctx.manual() : false
           if (input.unread || guessed) unread(scan, input.command)
           // A guest family may not start a command in, or name, a private task folder, nor run git against a
           // repository whose history a private task shares. The outside folders the scan resolved count too: a

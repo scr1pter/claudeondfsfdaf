@@ -2521,6 +2521,58 @@ describe("tool.shell read-only allowlist", () => {
     }),
   )
 
+  // cmd has no `#` comment, no single quotes, no backtick or `$(` and no backslash escape, so none of them ends or hides
+  // the command after it.
+  it.live("asks for every command cmd would run on a line, whatever bash would make of it", () =>
+    Effect.gen(function* () {
+      for (const item of yield* scanShells("cmd")) {
+        yield* withShell(
+          item,
+          Effect.gen(function* () {
+            const tmp = yield* tmpdirScoped({ git: true })
+            const outside = yield* tmpdirScoped()
+            yield* runIn(
+              tmp,
+              Effect.gen(function* () {
+                const asked = Effect.fnUntraced(function* (command: string) {
+                  const requests: Array<Omit<PermissionV1.Request, "id" | "sessionID" | "tool">> = []
+                  yield* run({ command }, capture(requests)).pipe(Effect.exit)
+                  return (permission: string) => requests.find((r) => r.permission === permission)?.patterns ?? []
+                })
+                for (const [line, first] of [
+                  ["echo step # 1 & del /q notes.txt", "echo step # 1"],
+                  ["echo it's done & del /q notes.txt & echo that's all", "echo it's done"],
+                  ["echo it`s done & del /q notes.txt & echo that`s all", "echo it`s done"],
+                  ["echo step \\& del /q notes.txt", "echo step \\"],
+                  ['echo "C:\\" & del /q notes.txt & echo "done"', 'echo "C:\\"'],
+                  ['echo ^" & del /q notes.txt & echo ^"', 'echo ^"'],
+                  ['echo "step\ndel /q notes.txt\necho "done', 'echo "step'],
+                  ["echo <<step\ndel /q notes.txt\nstep", "echo <<step"],
+                  ["echo $'step & del /q notes.txt & echo '", "echo $'step"],
+                  ["[[ step || del /q notes.txt ]]", undefined],
+                ] as const) {
+                  const patterns = (yield* asked(line))("bash")
+                  expect({ line, deletes: patterns.some((pattern) => /^del \/q notes\.txt/.test(pattern)) }).toEqual({
+                    line,
+                    deletes: true,
+                  })
+                  // Each command is asked for as it is written.
+                  if (first) expect(patterns).toContain(first)
+                }
+                expect((yield* asked("echo step # 1 & type .env"))("read")).toEqual([".env"])
+                expect((yield* asked("type # .env"))("read")).toEqual([".env"])
+                expect((yield* asked("echo step # 1 & vercel --prod"))("vector_cloud_publish")).toHaveLength(1)
+                expect(
+                  (yield* asked(`echo step # 1 & type ../${path.basename(outside)}/notes.txt`))("external_directory"),
+                ).toEqual([glob(path.join(outside, "*"))])
+              }),
+            )
+          }),
+        )
+      }
+    }),
+  )
+
   // PowerShell parses these as different statements.
   for (const item of shells.filter((item) => !PS.has(item.label))) {
     for (const [command, pattern] of denied) {
