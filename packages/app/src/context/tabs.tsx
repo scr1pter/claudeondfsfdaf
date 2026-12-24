@@ -9,7 +9,7 @@ import { usePlatform } from "./platform"
 import { uuid } from "@/utils/uuid"
 import { SessionTabsRemovedDetail } from "@/components/titlebar-session-events"
 import { sessionHref } from "@/utils/session-route"
-import { updatedDraft } from "./draft-tab"
+import { sameRepository, updatedDraft } from "./draft-tab"
 import { createTabMemory } from "./tab-memory"
 
 export type SessionTab = {
@@ -176,7 +176,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
       newDraft(
         draft: Omit<DraftTab, "type" | "draftID">,
         prompt?: string,
-        options?: { send?: boolean; replace?: boolean },
+        options?: { send?: boolean; replace?: boolean; mention?: "computer" },
       ) {
         const draftID = uuid()
         void startTransition(() => {
@@ -187,18 +187,26 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
           )
           navigate(
             prompt
-              ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}`
+              ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}${options?.mention ? `&mention=${options.mention}` : ""}`
               : draftHref(draftID),
             { replace: options?.replace },
           )
         })
         return draftID
       },
-      updateDraft(draftID: string, draft: Partial<Omit<DraftTab, "type" | "draftID">>) {
+      /** `at`: only while the draft is still in that repository, asked when the change is made. */
+      updateDraft(
+        draftID: string,
+        draft: Partial<Omit<DraftTab, "type" | "draftID">>,
+        at?: Pick<DraftTab, "server" | "directory">,
+      ) {
         void startTransition(() => {
           setStore(
             (tab) => tab.type === "draft" && tab.draftID === draftID,
-            produce((tab) => tab.type === "draft" && Object.assign(tab, updatedDraft({ ...tab }, draft))),
+            produce((tab) => {
+              if (tab.type !== "draft" || (at && !sameRepository(tab, at))) return
+              Object.assign(tab, updatedDraft({ ...tab }, draft))
+            }),
           )
         })
       },

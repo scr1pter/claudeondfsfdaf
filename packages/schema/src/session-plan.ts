@@ -86,7 +86,8 @@ export interface Progress extends Schema.Schema.Type<typeof Progress> {}
 
 /**
  * `session.metadata.plan`, for screens that have not loaded the messages. Only the engine writes it. It cannot say
- * whether the session is working: `drafting` or `running` on an idle session means the work ended early.
+ * whether the session is working: `drafting` or `running` on an idle session means the work ended early. `drafting`
+ * with a `version` then means that plan waits as before.
  */
 export const Summary = Schema.Struct({
   state: Schema.Literals(["drafting", "ready", "running", "done"]),

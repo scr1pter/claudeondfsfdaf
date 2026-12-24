@@ -7,6 +7,7 @@ import { createSignal, Match, Show, Switch } from "solid-js"
 import { createUpdateRestart } from "@/components/updater-action"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
+import { AccountSignIn, useAsksToSignIn, useFirstRun } from "../../screens/onboarding/first-run"
 import { parsePlacePath } from "../../registry/places"
 import { RestartDialog } from "../../screens/dialogs/restart-dialog"
 import { SettingsGlyph, SpinnerGlyph, UpdateGlyph } from "../glyphs"
@@ -19,6 +20,8 @@ export function SidebarFooter() {
   const ctx = useFrameContext()
   const reading = useAccountRow()
   const account = reading.row
+  const first = useFirstRun()
+  const asks = useAsksToSignIn(account)
   const [footer, setFooter] = createSignal<HTMLElement>()
   const pending = () => ctx.bridge.update.pending() ?? signatureSample().update
   const restart = createUpdateRestart({
@@ -46,6 +49,9 @@ export function SidebarFooter() {
   return (
     <div data-vxs-part="sidebar-footer" data-vector-nav-footer data-update={pending() ? "" : undefined} ref={setFooter}>
       <Switch>
+        <Match when={first() && asks()}>
+          <AccountSignIn pending={signedOut()?.pending === true} />
+        </Match>
         <Match when={account().kind === "workspace"}>
           <span data-vxs-part="account-plain">{ctx.t("vxs.sidebar.account.workspace")}</span>
         </Match>

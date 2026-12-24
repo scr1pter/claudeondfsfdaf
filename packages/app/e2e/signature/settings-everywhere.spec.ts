@@ -120,3 +120,12 @@ test("a web build says where these settings are", async ({ page }) => {
   await expect(page.getByText("Vector everywhere is part of the Vector desktop app.")).toBeVisible()
   await expect(page.getByRole("switch")).toHaveCount(0)
 })
+
+// Audit 4: 142. A save reads the preferences again; the page stays, and so does the focus.
+test("saving keeps the page and the focus", async ({ page }) => {
+  await open(page, "?offered")
+  const take = page.getByRole("switch", { name: "Allow this computer to take jobs" })
+  await take.press("Space")
+  await expect(take).toBeChecked()
+  await expect(take).toBeFocused()
+})

@@ -2,6 +2,7 @@
 // Search looks inside them, Problems lists what Vector's own check found in the open file.
 import { createEffect, createMemo, createResource, createSignal, For, Match, on, onMount, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { held } from "@/utils/resource"
 import {
   CODESPACE_EXCLUDED_DIRECTORIES,
   fileTreeNodeExcluded,
@@ -252,16 +253,17 @@ function Search(props: {
   )
   const groups = createMemo(() => {
     const files = new Map<string, SearchHit[]>()
-    for (const hit of (hits.latest?.found ?? []).slice(0, SEARCH_LIMIT)) {
+    for (const hit of (held(hits)?.found ?? []).slice(0, SEARCH_LIMIT)) {
       files.set(hit.path, [...(files.get(hit.path) ?? []), hit])
     }
     return [...files].map(([path, lines]) => ({ path, lines }))
   })
   const note = () => {
     if (!searched() || hits.loading) return
-    if (!hits.latest?.found) return language.t("vxs.editor.searchFailed")
-    if (hits.latest.found.length === 0) return language.t("vxs.editor.searchNone")
-    if (hits.latest.found.length > SEARCH_LIMIT) return language.t("vxs.editor.searchMore", { count: SEARCH_LIMIT })
+    const found = held(hits)?.found
+    if (!found) return language.t("vxs.editor.searchFailed")
+    if (found.length === 0) return language.t("vxs.editor.searchNone")
+    if (found.length > SEARCH_LIMIT) return language.t("vxs.editor.searchMore", { count: SEARCH_LIMIT })
   }
 
   return (

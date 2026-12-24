@@ -4,6 +4,7 @@ import type { LocalStatus, VectorClient } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
+import { held } from "@/utils/resource"
 import { READ_TIMEOUT, createReadRetry, readFailure, type RetryState } from "./read-retry"
 
 // Vector Local as the app reads it: GET /local, read again whenever the engine says the policy changed or a change waits
@@ -47,12 +48,13 @@ export function useLocalStatus(options: { retry?: boolean } = {}) {
     onCleanup(stop)
   })
 
-  const guest = () => read.latest?.status === 401 || read.latest?.status === 403
-  const unsupported = () => read.latest?.status === 404 || (read.latest?.status === 200 && !read.latest.data)
+  const latest = () => held(read)
+  const guest = () => latest()?.status === 401 || latest()?.status === 403
+  const unsupported = () => latest()?.status === 404 || (latest()?.status === 200 && !latest()?.data)
   const failure = createMemo(() => {
-    const latest = read.latest
-    if (!latest || latest.data || guest() || unsupported()) return undefined
-    return readFailure("status", latest)
+    const answer = latest()
+    if (!answer || answer.data || guest() || unsupported()) return undefined
+    return readFailure("status", answer)
   })
 
   const [retry, setRetry] = createSignal<RetryState>({ attempt: 0, wait: undefined })
@@ -66,7 +68,7 @@ export function useLocalStatus(options: { retry?: boolean } = {}) {
   onCleanup(retrier.dispose)
 
   return {
-    status: () => read.latest?.data,
+    status: () => latest()?.data,
     loading: () => read.loading,
     guest,
     unsupported,

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
+import { openSettings } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -53,7 +54,7 @@ function document(status: "reading" | "searchable") {
 
 // The app against a mocked engine: one session in a repository, its memory empty until a document is added. The
 // mock answers every engine path it does not know with {}, so the memory routes are added after it, to win.
-async function setup(page: Page, items: () => { items: unknown[] }, routes: () => Promise<void>) {
+async function setup(page: Page, items: () => { items: unknown[] }, routes: () => Promise<unknown>) {
   await mockVectorServer(page, {
     directory,
     project: {
@@ -122,9 +123,7 @@ test("adds a Markdown document in Settings and shows it searchable once Vector h
     })
   await setup(page, () => ({ items: [] }), documents)
 
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Memory", exact: true }).click()
+  const settings = await openSettings(page, "Memory")
   await settings.getByRole("tab", { name: "Documents", exact: true }).click()
   await expect(settings.locator('[data-component="settings-memory-drop"]')).toContainText("Drop documents here")
   await expect(settings).toContainText("No documents for this repository yet")
@@ -206,9 +205,7 @@ for (const tab of ["Documents", "Search model"] as const) {
           })
         },
       )
-      await page.getByRole("button", { name: "Settings", exact: true }).click()
-      const settings = page.locator(".settings-v2-workspace")
-      await settings.getByRole("tab", { name: "Memory", exact: true }).click()
+      const settings = await openSettings(page, "Memory")
       await settings.getByRole("tab", { name: tab, exact: true }).click()
       await settings
         .getByRole("button", { name: tab === "Documents" ? "Download" : "Download (24 MB)", exact: true })
@@ -245,9 +242,7 @@ test("says documents are not available when the engine cannot list them, without
       return answer ? route.fulfill(answer) : route.abort("connectionreset")
     })
   await setup(page, () => ({ items: [] }), documents)
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await settings.getByRole("tab", { name: "Memory", exact: true }).click()
+  const settings = await openSettings(page, "Memory")
   await settings.getByRole("tab", { name: "Documents", exact: true }).click()
   await expect(settings.locator('[data-component="settings-memory-documents"]')).toContainText(
     "Documents are not available.",
