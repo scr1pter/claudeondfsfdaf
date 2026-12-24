@@ -1667,7 +1667,10 @@ export default function Page() {
     return true
   }
 
+  // Counts the files and lists asked for in Changes, so that a read which ends late does not undo a newer choice.
+  let reviewPick = 0
   const focusReviewDiff = (path: string) => {
+    reviewPick += 1
     openReviewPanel()
     view().review.openPath(path)
     setTree({ activeDiff: path, pendingDiff: path })
@@ -1686,13 +1689,17 @@ export default function Page() {
       reviewV2State.setExpanded(path, true)
       focusReviewDiff(path)
     }
-    if (!path) setTree({ activeDiff: undefined, pendingDiff: undefined })
+    if (!path) {
+      reviewPick += 1
+      setTree({ activeDiff: undefined, pendingDiff: undefined })
+    }
     if (!path && !shown) return
     if (!path || !vcsMode() || reviewDiffs().some((diff) => diff.file === path)) return setTree("asked", { file: path })
     // Edited a moment ago: the list is read again before it is asked for the file.
     const key = sessionKey()
+    const pick = reviewPick
     void queryClient.invalidateQueries({ queryKey: vcsKey() }).then(() => {
-      if (sessionKey() === key && tabs().active() === "review") setTree("asked", { file: path })
+      if (sessionKey() === key && reviewPick === pick && tabs().active() === "review") setTree("asked", { file: path })
     })
   }
 
