@@ -1,7 +1,7 @@
 // One rule for every place (places/escape.ts): Escape closes it as its Close button does, when nothing in it took the
 // key first, and the focus goes back to where it was.
 // Run: bunx playwright test e2e/signature/places.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import artifacts from "../tools/signature-scenarios/artifacts"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
@@ -195,74 +195,87 @@ test("in Settings a search is emptied first, and a longer text is kept wherever 
   await expect(door).toBeFocused()
 })
 
-/** A session's chat that does not come before the test says so, so the way to that session is slow. */
-async function hold(page: Page, session: string) {
-  const chat = Promise.withResolvers<void>()
-  await page.route(new RegExp(`:4096/session/${session}/message`), async (route) => {
-    await chat.promise
-    await route.fallback()
-  })
-  return () => chat.resolve()
+/**
+ * Clicks, and presses the key while the page that was clicked is still on its way. A session waits a moment for its
+ * chat before it shows, so both come in one go. The place is still there after both, or nothing was tested.
+ */
+async function during(page: Page, id: string, target: Locator, press: { key: string; meta?: boolean }) {
+  // The chat does not come, so the session takes all of that moment.
+  await page.route(/:4096\/session\/[^/]+\/message/, () => {})
+  const there = await target.evaluate(
+    (element, { id, press }) => {
+      ;(element as HTMLElement).click()
+      const key = { key: press.key, metaKey: press.meta, bubbles: true, cancelable: true }
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", key))
+      return document.querySelectorAll(`[data-vxs-place="${id}"]`).length
+    },
+    { id, press },
+  )
+  expect(there).toBe(1)
 }
-/** The app loaded anew in such a session. */
-async function slow(page: Page) {
+/** The app loaded anew in the session, whose chat has not been read yet. */
+async function anew(page: Page) {
   const { from } = await open(page, { review: true })
-  const arrive = await hold(page, new URL(from).pathname.split("/").at(-1)!)
+  await page.route(/:4096\/session\/[^/]+\/message/, () => {})
   await page.goto(from)
   await expect(verb(page, "Vectorscope")).toBeVisible({ timeout: 30_000 })
-  return { from, arrive }
+  return from
 }
+
+test("Back, and then Escape before the session is there, goes no page further", async ({ page }) => {
+  const from = await anew(page)
+  await verb(page, "Vectorscope").click()
+  await expect(place(page, "vectorscope")).toBeVisible()
+  const back = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true })
+  await during(page, "vectorscope", back, { key: "Escape" })
+  await expect(place(page, "vectorscope")).toHaveCount(0)
+  await page.waitForTimeout(700)
+  expect(page.url()).toBe(from)
+})
 
 for (const [id, name] of [
   ["vectorscope", "Vectorscope"],
-  ["settings", "Settings"],
+  ["automations", "Automations"],
+  ["artifacts", "Artifacts"],
+  ["connections", "Connected tools"],
 ] as const)
-  test(`${name}: Back, and then Escape before the session is there, goes no page further`, async ({ page }) => {
-    const { from, arrive } = await slow(page)
-    const door = page.locator("[data-vxs-sidebar]").getByRole("button", { name: new RegExp(`^${name}`) })
-    await door.click()
-    await expect(place(page, id)).toBeVisible()
-    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Back", exact: true }).click()
-    await expect(place(page, id)).toBeVisible()
-    await page.keyboard.press("Escape")
-    await page.waitForTimeout(700)
-    // Still on its way, or nothing was tested here.
-    await expect(place(page, id)).toHaveCount(1)
-    arrive()
+  test(`${name}: another session that was clicked opens, also when Escape is pressed before it is there`, async ({
+    page,
+  }) => {
+    await open(page, { review: true })
+    if (id !== "vectorscope") {
+      await page.keyboard.press("Escape")
+      await expect(place(page, "vectorscope")).toHaveCount(0)
+    }
+    if (id === "automations" || id === "artifacts") await verb(page, name).click()
+    if (id === "connections") {
+      await verb(page, "More").click()
+      await page.getByRole("menuitem", { name: /^MCP/ }).click()
+      // It opens over the place, and has the key first.
+      await expect(page.getByRole("dialog", { name: "MCPs" })).toBeVisible()
+      await page.keyboard.press("Escape")
+    }
+    await expect(close(page, name)).toBeVisible()
+    const other = page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first()
+    await during(page, id, other, { key: "Escape" })
     await expect(place(page, id)).toHaveCount(0)
-    expect(page.url()).toBe(from)
+    await page.waitForTimeout(700)
+    await expect(page).toHaveURL(/ses_installer$/)
   })
 
-test("another session that was clicked opens, also when Escape is pressed before it is there", async ({ page }) => {
-  await open(page, { review: true })
-  const arrive = await hold(page, "ses_installer")
-  await page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first().click()
-  await page.keyboard.press("Escape")
-  await page.waitForTimeout(700)
-  await expect(place(page, "vectorscope")).toHaveCount(1)
-  arrive()
-  await expect(place(page, "vectorscope")).toHaveCount(0)
-  await expect(page).toHaveURL(/ses_installer$/)
-})
-
-test("Settings opened again while the way back is slow: it stays, and closes to the session after that", async ({
-  page,
-}) => {
-  const { from, arrive } = await slow(page)
-  const door = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true })
+test("Settings asked for again on the way out stays, and closes to the session after that", async ({ page }) => {
+  const from = await anew(page)
   const settings = place(page, "settings")
-  await door.click()
+  await page.locator("[data-vxs-sidebar]").getByRole("button", { name: "Settings", exact: true }).click()
   await settings.getByRole("button", { name: "Notifications", exact: true }).click()
   await expect(page).toHaveURL(/notifications$/)
-  await settings.getByRole("button", { name: "Close settings" }).click()
-  await door.click()
+  // It covers the sidebar until it is gone, so what asks for it again is the shortcut of Forward.
+  const back = settings.getByRole("button", { name: "Back to Vector" })
+  await during(page, "settings", back, { key: "]", meta: true })
   await page.waitForTimeout(1_000)
-  // The router lands on the last address asked for once the session it left has answered.
-  arrive()
-  await expect(settings.getByRole("button", { name: "Close settings" })).toBeVisible()
-  await page.waitForTimeout(700)
+  await expect(back).toBeVisible()
   await expect(page).toHaveURL(/\/place\/settings$/)
-  await settings.getByRole("button", { name: "Close settings" }).click()
+  await back.click()
   await expect(settings).toHaveCount(0)
   expect(page.url()).toBe(from)
 })
