@@ -197,7 +197,7 @@ describe("the network log while zero data retention is on", () => {
         expect(status.log).toEqual({ directory: path.join(Global.Path.data, "local"), retain_days: 30 })
 
         // A line from before this Vector started is on disk alone, and is listed with this run's when asked for.
-        const older = { ...(yield* log("?blocked=false"))[0]!, id: "older", time: Date.now() - 1_000 }
+        const older = { ...mine(yield* log("?blocked=false"))[0]!, id: "older", time: Date.now() - 1_000 }
         yield* Effect.promise(async () => {
           await Egress.exported()
           const day = new Date().toISOString().slice(0, 10)

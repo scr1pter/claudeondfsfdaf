@@ -118,11 +118,8 @@ function Actions(props: Props) {
             {ctx.t("vxs.tree.row.window")}
           </VxsMenuItem>
           <VxsMenuItem onSelect={() => actions.rename(props.id)}>{ctx.t("vxs.tree.row.rename")}</VxsMenuItem>
-          {/* Pinned is what the tree lists: a session pinned on another route of this server reads Unpin here too. */}
-          <VxsMenuItem
-            onSelect={() => (props.tree.isPinned(props.id) ? props.tree.unpin(props.id) : actions.togglePin(props.id))}
-          >
-            {ctx.t(props.tree.isPinned(props.id) ? "vxs.tree.row.unpin" : "vxs.tree.row.pin")}
+          <VxsMenuItem onSelect={() => actions.togglePin(props.id)}>
+            {ctx.t(actions.pinned(props.id) ? "vxs.tree.row.unpin" : "vxs.tree.row.pin")}
           </VxsMenuItem>
           <Show when={!offered()}>
             <VxsMenuItem

@@ -176,9 +176,10 @@ test.describe("the new design", () => {
     // Appearance is a page again in the new design; the other removed pages stay gone.
     for (const removed of ["Project rules", "Editor", "Chat", "Voice", "Personalization"])
       await expect(settingsRows(settings, removed)).toHaveCount(0)
-    // The new search also reads the sections of each page: Vector Local has the memory search, GitHub the memory import.
+    // The new search also reads the sections of each page: Vector Local has the memory search. What GitHub returns is
+    // found as "brain", as its section is named.
     await search.fill("memory")
-    await expect(settingsRows(settings)).toHaveText(["Memory", "Vector Local", "GitHub"])
+    await expect(settingsRows(settings)).toHaveText(["Memory", "Vector Local"])
     await search.fill("appearance")
     await expect(settingsRows(settings)).toHaveText(["Appearance"])
     await settingsRows(settings, "Appearance").click()
@@ -200,8 +201,7 @@ test.describe("the new design", () => {
     await closeSettings(page)
     await openSettings(page)
     await search.fill("update")
-    // Vector Local has the updates it holds back.
-    await expect(settingsRows(settings)).toHaveText(["Vector Local", "Updates & about"])
+    await expect(settingsRows(settings)).toHaveText(["Updates & about"])
     const about = await settingsAt(page, "Updates & about")
     await expect(about.getByRole("heading", { name: "Updates & about", exact: true, level: 1 })).toBeVisible()
 

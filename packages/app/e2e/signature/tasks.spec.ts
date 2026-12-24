@@ -469,7 +469,20 @@ test("flag on: Details shows what a subagent did, in a phase and on an interrupt
 test("flag on: the Morning line opens its jobs", async ({ page }) => {
   const pane = await open(page, { cloud: "working" })
   await pane.getByRole("button", { name: /^Done by Morning/ }).click()
-  await expect(page.getByRole("dialog")).toContainText("Upgrade the site’s framework on vectordev.ai")
+  const jobs = page.getByRole("dialog")
+  await expect(jobs).toContainText("Upgrade the site’s framework on vectordev.ai")
+  // The list stays open over the message box, so the button keeps the keyboard, and a second Enter sends nothing.
+  const sent: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/hosted-jobs")) sent.push(request.url())
+  })
+  await jobs.getByRole("button", { name: "Return report here" }).first().focus()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.length).toBe(1)
+  await expect(jobs.locator(":focus")).toHaveText(/^(Return report|Report connected) here$/)
+  await page.keyboard.press("Enter")
+  await expect(jobs.locator(":focus")).toHaveCount(1)
+  expect(sent).toHaveLength(1)
   await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
