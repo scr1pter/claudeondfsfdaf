@@ -148,6 +148,7 @@ const it = testEffect(
 type Call = {
   action: string
   code?: string
+  ended?: boolean
   hash?: string | null
   x?: number
   point?: boolean
@@ -173,6 +174,7 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
   yield* guard.begin(chat.id)
   let parent: SessionV1.User | undefined
   let sequence = 0
+  const results: SessionProcessor.Result[] = []
   for (const calls of steps) {
     if (!parent) {
       parent = {
@@ -237,6 +239,7 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
                 metadata: {
                   action: call.action,
                   code: call.code,
+                  ended: call.ended,
                   reading: call.reading,
                   refs: call.refs,
                   app: { key: "app:macos:com.apple.Safari", name: "Safari" },
@@ -270,15 +273,17 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
       LLMEvent.finish({ reason: "stop" }),
     ]
     const handle = yield* processor.create({ assistantMessage: message, sessionID: chat.id, model })
-    yield* handle.process({
-      sessionID: chat.id,
-      user: parent,
-      agent,
-      model,
-      system: [],
-      messages: [{ role: "user", content: "Use the app" }],
-      tools: {},
-    })
+    results.push(
+      yield* handle.process({
+        sessionID: chat.id,
+        user: parent,
+        agent,
+        model,
+        system: [],
+        messages: [{ role: "user", content: "Use the app" }],
+        tools: {},
+      }),
+    )
     yield* processor.settle(chat.id)
   }
   if (!parent) throw new Error("Expected at least one assistant step")
@@ -288,6 +293,7 @@ const run = Effect.fn("test.computerSteps")(function* (steps: Call[][]) {
     sessionID: chat.id,
     userMessageID: parent.id,
     budget: yield* guard.snapshot(chat.id),
+    results,
     tools: messages.flatMap((message) => message.parts.filter((part) => part.type === "tool")),
   }
 })
@@ -555,6 +561,18 @@ it.instance("empty assistant steps do not hide repeated interactions", () =>
     const result = yield* run([[{ action: "click" }], [], [{ action: "click" }], [], [{ action: "click" }]])
     expect(result.state.asks).toEqual(["doom_loop"])
     expect(result.budget?.stopped?.reason).toBe("loop")
+  }),
+)
+
+it.instance("the person's Stop at a question ends the turn, and keeps the result as it was", () =>
+  Effect.gen(function* () {
+    const result = yield* run([[{ action: "click", code: "stopped", ended: true, hash: null }]])
+    expect(result.results).toEqual(["stop"])
+    expect(result.tools.map((part) => part.state.status)).toEqual(["completed"])
+    // Another conversation's Stop fails a waiting call with the same code, and that turn goes on (INV-R1).
+    expect((yield* run([[{ action: "click", code: "stopped", hash: null }]])).results).toEqual(["continue"])
+    // Only Hands' own tool may say so.
+    expect((yield* run([[{ name: "lookup", action: "read", ended: true }]])).results).toEqual(["continue"])
   }),
 )
 

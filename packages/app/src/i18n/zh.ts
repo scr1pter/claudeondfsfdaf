@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -444,7 +445,7 @@ export const dict = {
   "toast.workspace.disabled.description": "侧边栏只显示主工作树",
   "toast.permissions.autoaccept.on.title": "正在自动接受权限",
   "toast.permissions.autoaccept.on.description":
-    "权限请求将被自动批准。Vector Cloud 账户更改、敏感的浏览器操作、电脑操作和重复的工具调用仍会请求确认。",
+    `权限请求将被自动批准。Vector Cloud 账户更改、敏感的浏览器操作、${Hands.NAME}和重复的工具调用仍会请求确认。`,
   "toast.permissions.autoaccept.off.title": "已停止自动接受权限",
   "toast.permissions.autoaccept.off.description": "权限请求将需要批准",
   "toast.permissions.mode.failed.title": "Vector 无法更改模式",

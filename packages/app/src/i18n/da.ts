@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "Foreslået",
   "command.category.view": "Vis",
@@ -429,7 +430,7 @@ export const dict = {
 
   "toast.permissions.autoaccept.on.title": "Accepterer tilladelser automatisk",
   "toast.permissions.autoaccept.on.description":
-    "Anmodninger om tilladelse godkendes automatisk. Ændringer af Vector Cloud-konti, følsomme browserhandlinger, computerbrug og gentagne værktøjskald spørger stadig.",
+    `Anmodninger om tilladelse godkendes automatisk. Ændringer af Vector Cloud-konti, følsomme browserhandlinger, ${Hands.NAME} og gentagne værktøjskald spørger stadig.`,
   "toast.permissions.autoaccept.off.title": "Stoppet med at acceptere tilladelser automatisk",
   "toast.permissions.autoaccept.off.description": "Anmodninger om tilladelse vil kræve godkendelse",
   "toast.permissions.mode.failed.title": "Vector kunne ikke ændre tilstanden",

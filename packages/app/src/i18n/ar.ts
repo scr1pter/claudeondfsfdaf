@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 export const dict = {
   "command.category.suggested": "مقترح",
   "command.category.view": "عرض",
@@ -396,7 +397,7 @@ export const dict = {
   "toast.workspace.disabled.description": "يتم عرض worktree الرئيسي فقط في الشريط الجانبي",
   "toast.permissions.autoaccept.on.title": "يتم قبول الأذونات تلقائيًا",
   "toast.permissions.autoaccept.on.description":
-    "تتم الموافقة على طلبات الأذونات تلقائيًا. تغييرات حسابات Vector Cloud وإجراءات المتصفح الحساسة واستخدام الكمبيوتر واستدعاءات الأدوات المتكررة تظل تطلب الإذن.",
+    `تتم الموافقة على طلبات الأذونات تلقائيًا. تغييرات حسابات Vector Cloud وإجراءات المتصفح الحساسة و${Hands.NAME} واستدعاءات الأدوات المتكررة تظل تطلب الإذن.`,
   "toast.permissions.autoaccept.off.title": "تم إيقاف قبول الأذونات تلقائيًا",
   "toast.permissions.autoaccept.off.description": "ستتطلب طلبات الأذونات موافقة",
   "toast.permissions.mode.failed.title": "تعذر على Vector تغيير الوضع",

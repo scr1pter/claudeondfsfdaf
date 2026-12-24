@@ -380,8 +380,14 @@ describe("the Signature skin", () => {
     // The one addition since: the action that opens the mouse and keyboard check (U60A). It draws nothing by itself.
     const added = '"check-input",'
     for (const [name, html] of PAGES) expect(html.split(added), name).toHaveLength(2)
+    // And the rule that keeps the glow in a Windows contrast theme, which no other look applies.
+    const contrast = "\n@media (forced-colors: active) { .layer { forced-color-adjust: none; } }"
+    for (const [name, html] of PAGES) expect(html.split(contrast), name).toHaveLength(name.startsWith("glow") ? 2 : 1)
     const hash = (html: string) =>
-      new Bun.CryptoHasher("sha256").update(html.replace(added, "")).digest("hex").slice(0, 16)
+      new Bun.CryptoHasher("sha256")
+        .update(html.replace(added, "").replace(contrast, ""))
+        .digest("hex")
+        .slice(0, 16)
     expect(PAGES.map(([name, html]) => [name, hash(html)])).toEqual([
       ["glow top", "1f79bf470a6be2da"],
       ["glow right", "a995313116c29d98"],

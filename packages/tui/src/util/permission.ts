@@ -133,6 +133,7 @@ function computerSensitiveReason(metadata: Computer.SensitiveAskMetadata, app: s
     settings: "This changes a setting.",
     ide_run: `This runs code in ${app}.`,
     disruptive: "This quits an app or logs you out.",
+    unclear: "Vector can't tell what this does. It may send or submit something.",
     flagged: PermissionPolicy.FLAGGED_SCREEN_REASON,
   }[metadata.why]
 }

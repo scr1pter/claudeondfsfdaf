@@ -517,6 +517,20 @@ describe("computer overlay windows", () => {
     f.overlay.close()
   })
 
+  test("the buttons take the pointer again after Hands' own click, though a timer may fire a moment early", async () => {
+    const f = fixture()
+    await f.open()
+    const exact = f.clock.clock.setTimeout
+    f.clock.clock.setTimeout = (callback, ms) => exact(callback, ms - 0.5)
+    f.overlay.realPointer(true)
+    f.overlay.realPointer(false)
+    await f.finish(f.overlay.update(state({ phase: "paused", pause: "input" })))
+    expect(f.banner().ignored).toBe(true)
+    f.clock.advance(300)
+    expect(f.banner().ignored).toBe(false)
+    f.overlay.close()
+  })
+
   test("add, remove and metrics events pause and relayout without scaling DIP", async () => {
     const f = fixture()
     await f.open()
@@ -655,6 +669,35 @@ describe("computer overlay windows", () => {
     expect(f.banner().bounds.y).toBe(752)
     f.clock.advance(1)
     expect(f.banner().bounds.y).toBe(32)
+    f.overlay.close()
+  })
+
+  for (const waiting of [
+    { phase: "asking", ask: ask() },
+    { phase: "handoff" },
+    { phase: "paused", pause: "input" },
+  ] satisfies Partial<Computer.ComputerState>[])
+    test(`the banner stays where it is while the person may press its buttons (${waiting.phase})`, async () => {
+      const f = fixture()
+      await f.open()
+      f.overlay.step({ x: 500, y: 40 })
+      await f.finish(f.overlay.update(state(waiting)))
+      f.clock.advance(60_000)
+      expect(f.banner().bounds.y).toBe(752)
+      await f.finish(f.overlay.update(state()))
+      expect(f.banner().bounds.y).toBe(32)
+      f.overlay.close()
+    })
+
+  test("a question that moves is armed anew", async () => {
+    const f = fixture()
+    await f.open(state({ phase: "asking", ask: ask() }))
+    f.clock.advance(700)
+    expect(f.overlay.armed("perm_app")).toBe(true)
+    f.overlay.step({ x: 500, y: 40 })
+    expect(f.overlay.armed("perm_app")).toBe(false)
+    f.clock.advance(700)
+    expect(f.overlay.armed("perm_app")).toBe(true)
     f.overlay.close()
   })
 
@@ -828,10 +871,15 @@ test("the buttons keep their place while a question opens, grows, closes and ste
   }
   expect(heights.size).toBe(3)
 
-  // An open question that steps aside takes its buttons along without waiting for the next update, and back.
+  // An open question never comes back by itself: it would leave from under the pointer. Work goes on, and it does.
   await f.finish(f.overlay.update(asking(long)))
   f.clock.advance(5000)
+  expect(place().row).toBe(800 - 8 - 40)
+  await f.finish(f.overlay.update(state()))
   expect(place().row).toBe(32)
+
+  // One that steps aside takes its buttons along without waiting for the next update.
+  await f.finish(f.overlay.update(asking(long)))
   f.overlay.step({ x: 500, y: 40 })
   expect(place().row).toBe(800 - 8 - 40)
 

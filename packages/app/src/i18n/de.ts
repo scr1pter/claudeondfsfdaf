@@ -1,3 +1,4 @@
+import { Hands } from "@vectordevai/schema/hands"
 import { dict as en } from "./en"
 
 type Keys = keyof typeof en
@@ -413,7 +414,7 @@ export const dict = {
   "toast.workspace.disabled.description": "Nur der Haupt-Worktree wird in der Seitenleiste angezeigt",
   "toast.permissions.autoaccept.on.title": "Berechtigungen werden automatisch akzeptiert",
   "toast.permissions.autoaccept.on.description":
-    "Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, Computersteuerung und wiederholte Tool-Aufrufe fragen weiterhin nach.",
+    `Berechtigungsanfragen werden automatisch genehmigt. Änderungen an Vector-Cloud-Konten, sensible Browseraktionen, ${Hands.NAME} und wiederholte Tool-Aufrufe fragen weiterhin nach.`,
   "toast.permissions.autoaccept.off.title": "Automatische Akzeptanz von Berechtigungen gestoppt",
   "toast.permissions.autoaccept.off.description": "Berechtigungsanfragen erfordern eine Genehmigung",
   "toast.permissions.mode.failed.title": "Vector konnte den Modus nicht ändern",
