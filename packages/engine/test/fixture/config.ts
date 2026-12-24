@@ -19,6 +19,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     waitForDependencies: () => Effect.void,
     permissionCeiling: () => Effect.succeed(undefined),
     researchDomains: () => Effect.succeed({ prefer: [], avoid: [] }),
+    repositoryCommands: () => Effect.succeed(new Set<string>()),
     localPolicy: () => Effect.succeed(Config.local()),
     trust: () => Effect.succeed({ workspace: "", fingerprint: "", trusted: false, ignored: false, settings: false }),
     approve: () => Effect.succeed(true),

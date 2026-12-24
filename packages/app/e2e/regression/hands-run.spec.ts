@@ -1,4 +1,3 @@
-import { signatureAttached } from "../signature/flag"
 import { workLine, signature } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
@@ -160,8 +159,8 @@ test("an app ask is answered on the card once, after Allow arms", async ({ page 
   await page.clock.runFor(699)
   await allow.click({ force: true })
   expect(fixture.replies).toEqual([])
-  // The new design counts from the first frame that shows the ask, which is one frame later on this held clock.
-  await page.clock.runFor((await signatureAttached(page)) ? 17 : 1)
+  // Counted from the first frame that shows the ask, which is one frame later on this held clock.
+  await page.clock.runFor(17)
   await expect(allow).toBeEnabled()
   await allow.click()
   await expect.poll(() => fixture.replies.length).toBe(1)

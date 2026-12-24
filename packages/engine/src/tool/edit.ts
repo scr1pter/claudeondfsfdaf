@@ -15,7 +15,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { Format } from "../format"
 import { InstanceState } from "@/effect/instance-state"
 import { Snapshot } from "@/snapshot"
-import { assertExternalDirectoryEffect } from "./external-directory"
+import { assertExternalDirectoryEffect, editPatterns } from "./external-directory"
 import { assertOwnedPath } from "./owned-path"
 import { FileLock } from "./file-lock"
 import { FileState } from "./file-state"
@@ -123,7 +123,7 @@ export const EditTool = Tool.define(
           let diff = patch(change.contentOld, change.contentNew)
           yield* ctx.ask({
             permission: "edit",
-            patterns: [path.relative(instance.worktree, filePath)],
+            patterns: yield* editPatterns(ctx, instance.worktree, filePath),
             always: ["*"],
             metadata: {
               filepath: filePath,

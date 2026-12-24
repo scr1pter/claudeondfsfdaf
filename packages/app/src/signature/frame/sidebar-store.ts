@@ -62,7 +62,10 @@ export function sidebarColumnWidth(state: Pick<SidebarState, "mode" | "width">) 
 
 /** Header row 1 left padding: 20 beside the expanded sidebar, 26 beside the rail, 78 (traffic lights) when hidden. */
 export function headerPaddingLeft(mode: SidebarMode) {
-  return mode === "expanded" ? 20 : mode === "rail" ? 26 : 78
+  if (mode === "expanded") return "20px"
+  // The traffic lights keep their size when the window is zoomed (signature/ui-scale.tsx).
+  const lights = "78px / var(--vxs-lights-zoom, 1)"
+  return mode === "rail" ? `max(20px, calc(${lights} - ${SIDEBAR_RAIL}px))` : `calc(${lights})`
 }
 
 /** ⌘B: expanded goes to the last collapsed mode, rail and hidden go back to expanded. */

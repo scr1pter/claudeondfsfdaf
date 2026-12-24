@@ -15,10 +15,12 @@ import {
   rolesPatch,
   type Role,
 } from "@/features/local/local-model"
+import { createEgressSummary } from "@/features/local/egress-summary"
 import { createReadRetry, readFailure, type ReadFailure, type RetryState } from "@/features/local/read-retry"
 import { useLocalStatus, type LocalStatusReader } from "@/features/local/use-local"
 import { installLocalTranscription, localTranscriptionInstalled } from "@/services/local-transcription"
 import { desktopLocalAfter } from "@/utils/desktop-local"
+import { held } from "@/utils/resource"
 import { surfaceNote } from "./local-model"
 
 // What Settings > Vector Local reads and does, one hook per part of the page, for both looks of it. Every change goes
@@ -294,15 +296,8 @@ export function useLocalConfig(reader: LocalStatusReader) {
 
 /** The network log's counters for this Vector. */
 export function useLocalSummary(reader: LocalStatusReader) {
-  const [summary] = createResource(
-    () => reader.client() ?? false,
-    (client) =>
-      client.local.egress
-        .summary({}, { throwOnError: false })
-        .then((result) => result.data)
-        .catch(() => undefined),
-  )
-  return () => summary.latest
+  const summary = createEgressSummary({ reader })
+  return () => held(summary)
 }
 
 /** Run a check: every layer of Vector Local, only when the person asks. */

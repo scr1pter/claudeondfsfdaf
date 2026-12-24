@@ -1782,7 +1782,7 @@ test("a background pointer refusal explains the foreground request using the che
     settleMs: 0,
   })
   expect(result.waiting?.reason).toBe("pointer")
-  expect(fake.controller.state().step).toBe("Notes needs the screen; Vector Hands will ask before using your mouse.")
+  expect(fake.controller.state().step).toBe("“Notes” needs the screen; Vector Hands will ask before using your mouse.")
 })
 
 test("a background wait does not inspect or require approval for the app the user has in front", async () => {

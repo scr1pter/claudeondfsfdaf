@@ -452,23 +452,38 @@ test("the Live list keeps the row with the focus while another session starts", 
   await expect(rows.first()).toBeFocused()
 })
 
-test("the Panels menu keeps the row with the focus while a pane's count arrives", async ({ page }) => {
-  await open(page, { setup: panels() })
-  const held = Promise.withResolvers<void>()
-  await page.route(/\/diff(\?|$)/, async (route) => {
-    await held.promise
-    await route.fallback()
+test("the Panels menu keeps the row with the focus while a pane's count changes", async ({ page }) => {
+  const setup = panels()
+  const sent: unknown[] = []
+  await open(page, {
+    setup: { ...setup, mock: { ...setup.mock, events: () => (sent.length ? sent : (setup.mock.events?.() ?? [])) } },
   })
-  await page.locator('[data-vxs-header] [data-vxs-tool="changes"]').click()
   await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
   const menu = page.locator("[data-vxs-panels-menu]")
   const changes = menu.getByRole("menuitemradio", { name: "Changes" })
-  await expect(changes).toHaveText(/^ChangesCtrl/)
+  await expect(changes).toHaveText(/^Changes6/)
   await changes.focus()
   await page.keyboard.press("ArrowDown")
   const browser = menu.getByRole("menuitemradio", { name: "Browser" })
   await expect(browser).toBeFocused()
-  held.resolve()
-  await expect(changes).toHaveText(/^Changes6/)
+  const [first] = setup.mock.events!() as {
+    directory: string
+    payload: { type: string; properties: { diff: object[] } }
+  }[]
+  const properties = { ...first!.payload.properties, diff: first!.payload.properties.diff.slice(0, 1) }
+  sent.push({ ...first, payload: { ...first!.payload, properties } })
+  await expect(changes).toHaveText(/^Changes1/)
   await expect(browser).toBeFocused()
+})
+
+test("the Panels menu counts the changed files as the header does, with the side panel never opened", async ({
+  page,
+}) => {
+  await open(page, { setup: panels() })
+  await expect(page.locator('[data-vxs-header] [data-vxs-tool="changes"] [data-vector-session-count]')).toHaveText("6")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await page.locator('[data-vxs-header] [data-vxs-tool="panels"]').press("Enter")
+  await expect(page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Changes" })).toHaveText(
+    /^Changes6/,
+  )
 })

@@ -8,6 +8,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
+import { usePermission } from "@/context/permission"
 import { useSDK } from "@/context/sdk"
 import { useSettings } from "@/context/settings"
 import { useSync } from "@/context/sync"
@@ -62,10 +63,14 @@ function CloudReader(props: { sessionID: () => string | undefined; onReady: (com
 const FLOAT_TOP = 8
 const FLOAT_GAP = 12
 
+/** The pane had the focus when the page went over to another session, which draws the pane anew. */
+let carried = false
+
 function Pane(props: { tasks: BackgroundTasks }) {
   const tasks = props.tasks
   const pane = backgroundTasksPane
   const sdk = useSDK()
+  const permission = usePermission()
   const sync = useSync()
   const settings = useSettings()
   const dialog = useDialog()
@@ -85,8 +90,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const sessionID = tasks.rootID()
     if (!sessionID || !tasks.capabilities().workflows) return
     const client = sdk().client
+    const directory = sdk().directory
+    const settle = () => permission.settle(sessionID, directory)
     void import("@/features/race/dialog").then((module) =>
-      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} />),
+      dialog.show(() => <module.DialogRace client={client} sessionID={sessionID} settle={settle} />),
     )
   }
 
@@ -212,6 +219,20 @@ function Pane(props: { tasks: BackgroundTasks }) {
     const rows = [...(aside?.querySelectorAll<HTMLElement>('[tabindex="-1"]') ?? [])]
     held = { element, around: rows.filter((row) => row !== element && row.contains(element)).toReversed() }
   }
+  // A subagent's session has no message box that could take the focus of the row that opened it, so the pane keeps it.
+  const carry = carried
+  carried = false
+  const [due, setDue] = createSignal(carry)
+  createEffect(() => {
+    if (!due() || !params.id || params.id === tasks.rootID()) return
+    setDue(false)
+    requestAnimationFrame(() => {
+      const current = document.activeElement
+      if (!current || current === document.body)
+        document.getElementById("vector-bg-tasks-title")?.focus({ preventScroll: true })
+    })
+  })
+  onCleanup(() => (carried = !!held && pane.opened()))
   // Left by the person: nothing to bring back. A control that goes away also says it lost the focus, just before it goes.
   const onFocusOut = () => {
     const left = held

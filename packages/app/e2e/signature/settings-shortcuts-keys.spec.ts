@@ -32,8 +32,8 @@ const record = async (page: Page, id: string, press: string) => {
 
 test("a key freed from Toggle sidebar can be given to another command, and its row says so", async ({ page }) => {
   await open(page)
-  await record(page, "sidebar.toggle", "Meta+Shift+J")
-  await expect(key(page, "sidebar.toggle")).toHaveText("⇧⌘J")
+  await record(page, "sidebar.toggle", "Meta+Shift+U")
+  await expect(key(page, "sidebar.toggle")).toHaveText("⇧⌘U")
   await record(page, "settings.open", "Meta+b")
   await expect(key(page, "settings.open")).toHaveText("⌘B")
   // It is taken now, by the command that got it.
@@ -77,7 +77,7 @@ test("New task and Close tab have rows, so their keys can be freed", async ({ pa
 
 test("Appearance names the key the person gave the sidebar, not a fixed one", async ({ page }) => {
   await open(page)
-  await record(page, "sidebar.toggle", "Meta+Shift+J")
+  await record(page, "sidebar.toggle", "Meta+Shift+U")
   await page.locator('[data-vxs-settings="root"]').getByRole("button", { name: "Appearance", exact: true }).click()
-  await expect(content(page)).toContainText("⇧⌘J hides and shows it.")
+  await expect(content(page)).toContainText("⇧⌘U hides and shows it.")
 })

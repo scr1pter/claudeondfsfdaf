@@ -788,6 +788,7 @@ export const dict = {
     "تشغيل أمر shell خارج بيئة shell المعزولة. يتيح «السماح دائمًا» لكل أمر لاحق يتعذّر عزله أن يعمل خارجها دون سؤال",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "فتح محطة طرفية خارج بيئة shell المعزولة. يُطلب الإذن في كل مرة",
+  "session.permission.read.link": "{{name}} رابط إلى {{target}}",
   "session.permission.unsandboxed.command": "الأمر",
   "session.delete.failed.title": "فشل حذف الجلسة",
   "session.delete.title": "حذف الجلسة",

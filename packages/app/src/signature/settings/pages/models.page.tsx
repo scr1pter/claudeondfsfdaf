@@ -695,7 +695,7 @@ function JobMenu(props: {
     onBlur: () => setAhead(undefined),
   })
   const move = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+    if (event.isComposing || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return
     const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("input, button")]
     const at = stops.findIndex((node) => node === document.activeElement)
     event.preventDefault()
@@ -713,6 +713,8 @@ function JobMenu(props: {
       data-vxs-models-menu=""
       aria-label={ctx.t("vxs.settings.models.jobs.choose", { job: props.role.label })}
       onKeyDown={move}
+      // Escape drops the word an input method is still writing; the menu stays.
+      onEscapeKeyDown={(event: KeyboardEvent) => event.isComposing && event.preventDefault()}
     >
       <input
         type="text"
@@ -1186,7 +1188,7 @@ function ModelsPage() {
           onInput={(event) => setTyped(event.currentTarget.value)}
           onKeyDown={(event) => {
             // Escape clears a search first; the next one closes Settings.
-            if (event.key !== "Escape" || !typed()) return
+            if (event.isComposing || event.key !== "Escape" || !typed()) return
             event.preventDefault()
             clear()
           }}

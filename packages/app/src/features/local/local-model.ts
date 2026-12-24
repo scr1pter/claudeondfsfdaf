@@ -522,6 +522,11 @@ export function offInLocalProviders(unavailable: readonly Unavailable[] | undefi
     .toSorted((a, b) => a.id.localeCompare(b.id))
 }
 
+/** A connected provider has no model left because Vector Local or zero data retention keeps them off; the picker says why. */
+export function modelsKeptOff(unavailable: readonly Unavailable[] | undefined) {
+  return !!unavailable?.some((item) => item.reason === "off-in-local" || item.reason === "not-zdr")
+}
+
 // ---- The network log ---------------------------------------------------------------------------------------------
 
 export type LogFilter = {
@@ -602,7 +607,8 @@ export function logRows(
     .filter((event) => {
       if (input.filter.result === "allowed" && event.decision !== "allow") return false
       if (input.filter.result === "blocked" && event.decision === "allow") return false
-      if (input.filter.session && (event.root_session_id ?? event.session_id) !== input.filter.session) return false
+      if (input.filter.session && ![event.root_session_id, event.session_id].includes(input.filter.session))
+        return false
       if (input.filter.setting && !EgressLine.decidedBy(event).includes(input.filter.setting)) return false
       if (!text) return true
       return [

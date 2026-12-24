@@ -8,6 +8,7 @@ import {
   composerModeTarget,
   createComposerMode,
   createEffort,
+  createSpeed,
   draftBlank,
   effortFill,
   effortIndex,
@@ -87,6 +88,20 @@ describe("access mode", () => {
     // The person's own settings allow everything: that is Full access, whatever is chosen.
     expect([chip("nothing").value(), manual("nothing").disabled]).toEqual(["full", true])
     expect(chip("nothing", true).value()).toBe("plan")
+  })
+
+  test("a choice still on its way can be taken back, though the box shows the mode the engine has", () => {
+    const set: boolean[] = []
+    const mode = createComposerMode({
+      plan: () => false,
+      setPlan: () => undefined,
+      accepting: () => true,
+      wanted: () => false,
+      toggleAccepting: (enabled) => void set.push(enabled),
+    })
+    expect(mode.value()).toBe("full")
+    mode.set("full")
+    expect(set).toEqual([true])
   })
 
   test("Manual turns both off and never toggles what is already off", () => {
@@ -173,6 +188,28 @@ describe("speed", () => {
     const base = { sessionID: undefined, messages: [], remembered: undefined }
     expect(chosenSpeed({ ...base, picked: "fast", hosted: true })).toBe("normal")
     expect(chosenSpeed({ ...base, picked: "fast", hosted: false })).toBe("fast")
+  })
+
+  test("the pick for a new session holds in the session its first message makes, until another pick", () => {
+    const open = (sessionID?: string) =>
+      createSpeed({
+        sessionID: () => sessionID,
+        directory: () => "/repo",
+        hosted: () => false,
+        research: () => true,
+        messages: () => [],
+        shell: () => false,
+        storage: () => undefined,
+      })
+    const draft = open()
+    draft.set("quick")
+    draft.begin("ses_first")
+    // The session's page has a composer of its own.
+    expect(open("ses_first").value()).toBe("quick")
+    expect(open("ses_other").value()).toBe("normal")
+    expect(open().value()).toBe("normal")
+    open("ses_first").set("normal")
+    expect(open("ses_first").value()).toBe("normal")
   })
 })
 

@@ -36,7 +36,7 @@ describe("handsLive", () => {
       })
     expect(
       handsLive(state({ phase: "paused", pause: "secure_input", secureInputHolder: "Mail" }), "ses_1", t)?.text,
-    ).toBe("Paused — secure typing is on in Mail")
+    ).toBe("Paused — secure typing is on in “Mail”")
   })
 
   test("a question or a handoff needs the person", () => {

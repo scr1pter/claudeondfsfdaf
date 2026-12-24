@@ -38,7 +38,7 @@ html[data-shell="signature"] [data-vxs-tour] {
   position: fixed;
   z-index: 222;
   box-sizing: border-box;
-  max-width: calc(100vw - 12px);
+  max-width: calc(calc(100vw / var(--vxs-zoom, 1)) - 12px);
   margin: 0;
   border: 1px solid var(--vxs-raised-border);
   border-radius: 12px;

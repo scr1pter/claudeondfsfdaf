@@ -693,6 +693,22 @@ test("a helper's open question is found when the helper cannot be read at first"
   await expect(dock(page, "question")).toContainText("Which menu first?")
 })
 
+test("a question asked while the connection was down is found, however soon after a load that was", async ({
+  page,
+}) => {
+  const server = archiveServer()
+  await open(page, server, {}, true, recheck)
+  await expect(row(page, WARN_ID)).toHaveCount(1)
+  // The clock stands still, so for the app its last load ended just now.
+  server.reconnected()
+  await expect.poll(() => new Set(server.reads).size).toBe(projects.length)
+  server.state.quiet = true
+  server.tell("question.asked", ASKS)
+  await expect(dock(page, "question")).toHaveCount(0)
+  server.reconnected()
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+})
+
 test("a helper's question that came before its repository was open is there once it is", async ({ page }) => {
   const server = archiveServer()
   const kept = Object.entries(server.setup.storage).map(([key, value]) => {

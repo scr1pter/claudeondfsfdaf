@@ -12,6 +12,7 @@ import type {
   EgressEvent,
   EgressSummary,
   LocalCheckResult,
+  LocalRequirement,
   LocalServer,
   LocalSource,
   LocalStatus,
@@ -35,6 +36,8 @@ type LocalOptions = {
   unread?: boolean
   /** The log also holds a request that zero data retention stopped while Vector Local was off. */
   shared?: boolean
+  /** The engine started again since: it holds no request in memory, and what it kept is on disk. */
+  restarted?: boolean
 }
 type Options = Parameters<typeof settingsScenario>[0] & { local?: LocalOptions; asked?: LocalRequest[] }
 
@@ -87,6 +90,17 @@ const summary: EgressSummary = {
   searches: 6,
   carried: { personal: 0, documents: 0, repository: 18 },
   blocked: { updates: 2, "help-assistant": 1 },
+}
+
+const none: EgressSummary = {
+  requests: 0,
+  helper_requests: 0,
+  model_calls: {},
+  pages: 0,
+  hosts: 0,
+  searches: 0,
+  carried: { personal: 0, documents: 0, repository: 0 },
+  blocked: {},
 }
 
 const checkRows: LocalCheckResult["rows"] = [
@@ -336,6 +350,15 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
       status: status(),
     }
   })
+  // What a first message needs, which the setup asks for each role before it lets Vector Local be turned on.
+  await answer("/local/requirement", (route) => ({
+    model: new URL(route.request().url()).searchParams.get("model") ?? "gpu-box/coder-large",
+    tokens: 18_400,
+    context: 131_072,
+    output: 0,
+    hosted: true,
+    tools: true,
+  }))
   await answer("/local/check", (route) => {
     const sent = record(route, "check")
     return {
@@ -345,21 +368,25 @@ export async function installLocal(page: Page, options: LocalOptions, known: unk
       ...(sent.model ? { model: { model: sent.model, result: "works", requests: 3, checked_at: 1 } } : {}),
     }
   })
-  // What a first message needs, which every model of these two servers has room for.
-  await answer("/local/requirement", (route) => ({
-    model: new URL(route.request().url()).searchParams.get("model") ?? "gpu-box/coder-large",
-    tokens: 18_400,
-    context: 131_072,
-    output: 0,
-    hosted: true,
-    tools: true,
-  }))
-  await answer("/local/egress/summary", () => summary)
+  await answer("/local/requirement", (route) => {
+    const key = new URL(route.request().url()).searchParams.get("model") ?? "gpu-box/coder-large"
+    const model = servers.flatMap((item) => item.models).find((item) => key.endsWith(`/${item.id}`))
+    return {
+      model: key,
+      tokens: 18_400,
+      context: Number(model?.context ?? 0),
+      output: 8_192,
+      hosted: true,
+      tools: model?.tools === true,
+    } satisfies LocalRequirement
+  })
+  await answer("/local/egress/summary", () => (state.events.length ? summary : none))
   await answer("/local/egress/export", () => "time,what\n")
   await answer("/local/egress", (route) => {
     if (route.request().method() !== "DELETE") {
       asked.push({ route: "log", body: {} })
-      if (!options.unread) return state.events
+      const kept = new URL(route.request().url()).searchParams.get("kept") === "true"
+      if (!options.unread) return options.restarted && !kept ? [] : state.events
       return Response.json({ name: "UnknownError", data: { message: "The log file is damaged." } }, { status: 500 })
     }
     asked.push({ route: "clear", body: {} })
