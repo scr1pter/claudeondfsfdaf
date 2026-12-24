@@ -8,7 +8,12 @@ import { browserWindowApi } from "./desktop-window"
 import { addLink, LINK_WAITS } from "./link-queue"
 
 /** `elsewhere` opens the link when the browser has no place to show it, below 768 px say. */
-export function openInBrowser(ctx: Pick<FrameContext, "openPanel" | "pathname">, contextId: string, url: string, elsewhere: () => void) {
+export function openInBrowser(
+  ctx: Pick<FrameContext, "openPanel" | "pathname">,
+  contextId: string,
+  url: string,
+  elsewhere: () => void,
+) {
   if (surface() === "chat") return hand(contextId, url, elsewhere)
   if (inOwnWindow(contextId)) {
     void browserWindowApi()
