@@ -129,6 +129,21 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Snapshot") {}
 
+const fold = (file: string) => file.normalize("NFC").toLowerCase()
+
+/**
+ * Whether two paths are one file under two spellings: a disk that takes upper and lower case for one name, as macOS and
+ * Windows do by default, has one file for "readme.md" and "README.md", and deleting the one deletes the other.
+ */
+export function sameFile(a: string, b: string) {
+  if (fold(a) !== fold(b)) return false
+  const look = (file: string) => lstatSync(file, { bigint: true, throwIfNoEntry: false })
+  const found = Result.try(() => [look(a), look(b)] as const)
+  if (Result.isFailure(found)) return false
+  const [one, other] = found.success
+  return !!one && !!other && one.ino === other.ino && one.dev === other.dev
+}
+
 const layer: Layer.Layer<
   Service,
   never,
@@ -713,6 +728,14 @@ const layer: Layer.Layer<
             Effect.gen(function* () {
               const ops: { hash: string; file: string; rel: string }[] = []
               const seen = new Set<string>()
+              // What was written so far. A file of these is not deleted under its other spelling, and the shadow
+              // repo's index forgets that one.
+              const written = new Map<string, string>()
+              const unlink = Effect.fnUntraced(function* (op: { file: string; rel: string }) {
+                const other = written.get(fold(op.file))
+                if (!other || !sameFile(op.file, other)) return yield* remove(op.file)
+                yield* drop([op.rel])
+              })
               for (const item of patches) {
                 for (const file of item.files) {
                   if (seen.has(file)) continue
@@ -733,7 +756,10 @@ const layer: Layer.Layer<
                     cwd: state.worktree,
                   },
                 )
-                if (result.code === 0) return
+                if (result.code === 0) {
+                  written.set(fold(op.file), op.file)
+                  return
+                }
                 const tree = yield* git([...core, "--literal-pathspecs", ...args(["ls-tree", op.hash, "--", op.rel])], {
                   cwd: state.worktree,
                 })
@@ -764,7 +790,7 @@ const layer: Layer.Layer<
                   return
                 }
                 yield* Effect.logInfo("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
-                yield* remove(op.file)
+                yield* unlink(op)
               })
 
               const clash = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
@@ -841,6 +867,7 @@ const layer: Layer.Layer<
                     i = j
                     continue
                   }
+                  for (const op of list) written.set(fold(op.file), op.file)
                 }
 
                 // The same fail-closed rule single() applies: deleting because a
@@ -866,7 +893,7 @@ const layer: Layer.Layer<
                     continue
                   }
                   yield* Effect.logInfo("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
-                  yield* remove(op.file)
+                  yield* unlink(op)
                 }
 
                 i = j
@@ -1023,7 +1050,18 @@ const layer: Layer.Layer<
           const listed = new Set(overwrite)
           const rest = [...own].filter((item) => !back.has(item[0]))
           const go = rest.filter((item) => still.has(item[0]) || listed.has(item[0]))
-          const removed = new Set(go.filter((item) => !item[1].before).map((item) => item[0]))
+          // The other spellings of a file this undo has a version of. They are that file, so none of them is deleted.
+          const named = new Map([...own].flatMap((item) => (item[1].before ? [[fold(item[0]), item[0]] as const] : [])))
+          const respelled = new Set(
+            [...targets(undo.patches).keys(), ...own.keys()].filter((file) => {
+              const other = named.get(fold(file))
+              if (other === undefined || own.get(file)?.before) return false
+              return sameFile(path.join(state.worktree, file), path.join(state.worktree, other))
+            }),
+          )
+          const removed = new Set(
+            go.filter((item) => !item[1].before && !respelled.has(item[0])).map((item) => item[0]),
+          )
           // A checkout takes away a file where a folder must be, and a folder where a file must be. It may only when
           // everything that goes is the undo's own.
           const emptied = (folder: string): boolean => {
@@ -1044,7 +1082,12 @@ const layer: Layer.Layer<
             .flatMap((item) => (item[1].before ? [{ file: item[0], ...item[1].before }] : []))
             .filter((item) => free(item.file))
           const done = new Set([...removed, ...written.map((item) => item.file)])
-          return { written, removed: [...removed], kept: rest.map((item) => item[0]).filter((file) => !done.has(file)) }
+          return {
+            written,
+            removed: [...removed],
+            kept: rest.map((item) => item[0]).filter((file) => !done.has(file) && !respelled.has(file)),
+            respelled,
+          }
         })
 
         const restore = Effect.fnUntraced(function* (undo: Pending, overwrite?: readonly string[]) {
@@ -1068,7 +1111,9 @@ const layer: Layer.Layer<
               const index = yield* git([...quote, ...args(["update-index", "-z", "--index-info"])], {
                 cwd: state.worktree,
                 stdin: encodeNulTerminatedPaths([
-                  ...plan.removed.map((file) => `0 ${"0".repeat(undo.snapshot.length)}\t${file}`),
+                  ...[...plan.removed, ...plan.respelled].map(
+                    (file) => `0 ${"0".repeat(undo.snapshot.length)}\t${file}`,
+                  ),
                   ...plan.written.map((item) => `${item.mode} ${item.hash}\t${item.file}`),
                 ]),
               })
@@ -1139,7 +1184,11 @@ const layer: Layer.Layer<
             if (found.kind !== "file" || found.at !== file) return found.kind
             return `${found.info.ino} ${found.info.size} ${found.info.mtimeMs}`
           }
-          const loose = files.filter((file) => !held.has(file)).map((file) => ({ file, stamp: stamp(file) }))
+          const spelled = new Map([...held].map((file) => [fold(file), path.join(state.worktree, file)]))
+          const loose = files
+            .filter((file) => !held.has(file))
+            .filter((file) => !sameFile(path.join(state.worktree, file), spelled.get(fold(file)) ?? ""))
+            .map((file) => ({ file, stamp: stamp(file) }))
           yield* revert(rest)
           const own = files.filter((file) => held.has(file))
           const standing = own.filter(present)

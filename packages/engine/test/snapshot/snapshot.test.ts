@@ -1863,6 +1863,64 @@ nonWindowsIt(
   }),
 )
 
+// A hard link stands in for the disk that takes both spellings: one file under two names.
+it.live(
+  "two paths are one file when they differ in case alone and lead to the same one",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const at = (name: string) => path.join(dir, name)
+    yield* write(at("readme.md"), "one")
+    // Such a disk has this name already.
+    yield* real(() => fs.link(at("readme.md"), at("README.md")).catch(() => undefined))
+    yield* real(() => fs.link(at("readme.md"), at("copy.md")))
+    expect(Snapshot.sameFile(at("README.md"), at("readme.md"))).toBe(true)
+    expect(Snapshot.sameFile(at("copy.md"), at("readme.md"))).toBe(false)
+    expect(Snapshot.sameFile(at("missing.md"), at("Missing.md"))).toBe(false)
+
+    yield* write(at("plan.md"), "one")
+    yield* write(at("PLAN.md"), "one")
+    const plans = (yield* real(() => fs.readdir(dir))).filter((name) => name.toLowerCase() === "plan.md")
+    expect(Snapshot.sameFile(at("plan.md"), at("PLAN.md"))).toBe(plans.length === 1)
+  }),
+)
+
+// Where a disk takes upper and lower case for one name (macOS and Windows by default), both names are one file there.
+for (const after of [true, false])
+  it.live(
+    `undo and restore keep a file deleted and made again in another case${after ? "" : ", also when the undo is an older one"}`,
+    Effect.gen(function* () {
+      const dir = yield* scopedGitTmpdir()
+      const names = real(() => fs.readdir(dir)).pipe(Effect.map((all) => all.filter((name) => name !== ".git")))
+      yield* write(`${dir}/readme.md`, "one")
+      yield* Effect.gen(function* () {
+        const snapshot = yield* Snapshot.Service
+        const step = Effect.fnUntraced(function* (turn: Effect.Effect<unknown, unknown, FSUtil.Service>) {
+          const before = yield* snapshot.track()
+          yield* turn
+          return yield* snapshot.patch(before!)
+        })
+        const patches = [yield* step(rm(`${dir}/readme.md`)), yield* step(write(`${dir}/README.md`, "two"))]
+        expect(yield* names).toEqual(["README.md"])
+
+        const undone = yield* snapshot.undo(patches)
+        expect(yield* names).toEqual(["readme.md"])
+        expect(yield* readText(`${dir}/readme.md`)).toBe("one")
+        expect(undone.uncovered).toBeUndefined()
+
+        const pending = { ...undone, snapshot: undone.snapshot!, patches, after: after ? undone.after : undefined }
+        const changed = (yield* snapshot.changed(pending)).map((item) => item.file)
+        if (after) expect(changed).toEqual([])
+        yield* snapshot.restore(pending, changed)
+        expect(yield* names).toEqual(["README.md"])
+        expect(yield* readText(`${dir}/README.md`)).toBe("two")
+
+        // One file from here on, not the same one twice.
+        const next = yield* step(write(`${dir}/README.md`, "three"))
+        expect(next.files.map((file) => path.basename(file))).toEqual(["README.md"])
+      }).pipe(provideInstance(dir))
+    }),
+  )
+
 // Undoes what `turn` changes in the folder, lets `since` change it further and takes the undo back.
 const undoing = (turn: (dir: string) => Effect.Effect<unknown, unknown, FSUtil.Service>) =>
   Effect.gen(function* () {
