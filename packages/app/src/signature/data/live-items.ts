@@ -1,17 +1,19 @@
 // The Live strip's items (FRAME 3.4): what is running or needs you right now. One hook, useLiveItems(), shared by the
-// sidebar strip, the rail's Live button and the header's Live pill. Sessions come from the selected server's stores; a
-// unit with another kind of live work (a Vectorscope review, a cloud session) adds it with provideLiveSource(); an item
-// that stands for a session of the tree names it (`session`), so the sidebar draws that session once.
+// sidebar strip, the rail's Live button and the header's Live pill. Sessions come from the stores of the server the
+// caller is on: the selected one, or in the header the one whose session is open. A unit with another kind of live work
+// (a Vectorscope review, a cloud session) adds it with provideLiveSource(); an item that stands for a session of the
+// tree names it (`session`), so the sidebar draws that session once.
 import type { Session } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import { useLayout } from "@/context/layout"
+import { useGlobal } from "@/context/global"
 import { usePermission } from "@/context/permission"
-import { ServerConnection } from "@/context/server"
+import { ServerConnection, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { roots } from "@/pages/layout/helpers"
 import { sessionPermissionRequest, sessionQuestionRequest } from "@/pages/session/composer/session-request-tree"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { pathKey } from "@/utils/path-key"
 import { sessionHref } from "@/utils/session-route"
 import { orderLive, summarizeLive, type LiveSource, type LiveState } from "./live-order"
 import { signatureSample } from "./sample"
@@ -28,10 +30,17 @@ export function provideLiveSource(read: () => LiveSource[]) {
 }
 
 export function useLiveItems() {
-  const layout = useLayout()
+  const global = useGlobal()
+  const server = useServer()
   const serverSync = useServerSync()
   const permission = usePermission()
   const serverSDK = useServerSDK()
+  const projects = () => global.ensureServerCtx(serverSDK().server).projects.list()
+  // The other feeds read the selected server.
+  const feeds = () => {
+    const selected = server.current && ServerConnection.key(server.current)
+    return selected === ServerConnection.key(serverSDK().server) ? extra().flatMap((read) => read()) : []
+  }
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
   onCleanup(() => clearInterval(timer))
@@ -43,8 +52,7 @@ export function useLiveItems() {
     const sync = serverSync()
     const done = asked.get(sync) ?? new Set<string>()
     asked.set(sync, done)
-    layout.projects
-      .list()
+    projects()
       .filter((project) => !done.has(project.worktree))
       .forEach((project) => {
         done.add(project.worktree)
@@ -59,13 +67,12 @@ export function useLiveItems() {
     state: input.state,
     created: input.session.time.created,
     updated: input.session.time.updated ?? input.session.time.created,
-    // The header of another server's session lists that server's.
     href: sessionHref(ServerConnection.key(serverSDK().server), input.session.id),
     session: input.session.id,
   })
   const sessions = createMemo(() => {
     const sync = serverSync()
-    return layout.projects.list().flatMap((project) =>
+    return projects().flatMap((project) =>
       [project.worktree, ...(project.sandboxes ?? [])].flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
         // The directory asked for, not the one the store reports: the list is right before the store has its path.
@@ -86,7 +93,7 @@ export function useLiveItems() {
   const unlisted = createMemo(() => {
     const sync = serverSync()
     const data = sync.session.data
-    const directories = layout.projects.list().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
+    const directories = projects().flatMap((project) => [project.worktree, ...(project.sandboxes ?? [])])
     const listed = new Set(
       directories.flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
@@ -110,8 +117,9 @@ export function useLiveItems() {
       return session && !session.parentID && !isInternalSession(session) ? [session] : []
     })
     const needs = new Set(asks.map((session) => session.id))
+    const folders = new Set(directories.map(pathKey))
     return [...new Map([...asks, ...works].map((session) => [session.id, session])).values()]
-      .filter((session) => directories.includes(session.directory) && !listed.has(session.id))
+      .filter((session) => folders.has(pathKey(session.directory)) && !listed.has(session.id))
       .map((session) => ({ session, state: needs.has(session.id) ? ("needs" as const) : ("running" as const) }))
   })
   // A window that opened after it was archived knows that it works, not what it is.
@@ -131,12 +139,10 @@ export function useLiveItems() {
       updated: Date.now() - item.ago * 60_000,
     }),
   )
-  const items = createMemo(() =>
-    orderLive([...sessions(), ...unlisted().map(source), ...extra().flatMap((read) => read()), ...sample], now()),
-  )
+  const items = createMemo(() => orderLive([...sessions(), ...unlisted().map(source), ...feeds(), ...sample], now()))
   const summary = createMemo(() => summarizeLive(items()))
   /** False while no repository is open: the strip is not drawn at all. */
-  const show = createMemo(() => layout.projects.list().length > 0)
+  const show = createMemo(() => projects().length > 0)
   return {
     items,
     summary,
