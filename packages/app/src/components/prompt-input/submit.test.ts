@@ -465,12 +465,15 @@ beforeEach(() => {
 describe("prompt submit worktree selection", () => {
   test("a draft for the cloud computer makes its session in the chosen worktree and sends nothing", async () => {
     const made: string[] = []
+    const access = { full: false }
+    // Changed while the session is being made: it gets the access Send was pressed with.
+    beforeCreate = () => (access.full = true)
     const submit = createPromptSubmit({
       prompt,
       info: () => undefined,
       imageAttachments: () => [],
       commentCount: () => 0,
-      autoAccept: () => false,
+      autoAccept: () => access.full,
       mode: () => "normal",
       working: () => false,
       editor: () => undefined,
@@ -488,6 +491,7 @@ describe("prompt submit worktree selection", () => {
     expect(createdSessions).toEqual(["/repo/worktree-a"])
     expect(made).toHaveLength(1)
     expect([...sentShell, ...sentPrompts]).toEqual([])
+    expect(enabledAutoAccept).toEqual([])
   })
 
   test("reads the latest worktree accessor value per submit", async () => {

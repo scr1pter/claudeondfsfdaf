@@ -1186,6 +1186,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const draft = draftID ? { id: draftID, server: tabs.draft(draftID).server } : undefined
     const from = { ...(draft ? { draft } : {}), directory: destination.directory }
     const selection = input.newSessionWorktree?.() || "main"
+    // As the box shows it now: it can change, and leaving the page ends Plan mode, while the session is being made.
+    const autoAccept = !planMode.enabled() && input.autoAccept()
     const directory = await startFolder(destination, selection)
     if (!directory) return first.release()
     const client =
@@ -1223,7 +1225,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
     const open = !!shown.get(box)?.length
     if (open) started.set(box, pass)
-    openSession(session, directory, draft, !planMode.enabled() && input.autoAccept())
+    openSession(session, directory, draft, autoAccept)
     if (!open) pass(false)
   }
 
