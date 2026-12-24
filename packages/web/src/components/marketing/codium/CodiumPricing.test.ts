@@ -301,10 +301,10 @@ describe("Codium pricing", () => {
     }
   })
 
-  test("all twelve FAQ questions start collapsed and are independently labelled", () => {
+  test("all eight FAQ questions start collapsed and are independently labelled", () => {
     const html = render(full)
     const buttons = [...html.matchAll(/id="(cx-faq-q-[^"]+)" aria-expanded="(true|false)" aria-controls="([^"]+)"/g)]
-    expect(buttons).toHaveLength(12)
+    expect(buttons).toHaveLength(8)
     for (const item of buttons) {
       expect(item[2]).toBe("false")
       expect(html).toContain(`id="${item[3]}"`)
@@ -356,7 +356,7 @@ describe("Codium pricing", () => {
     expect(source).not.toContain("data-codium-mode")
     const css = await Bun.file(new URL("./codium-pricing.css", import.meta.url)).text()
     expect(css).toContain("color-scheme: dark")
-    expect(css).toContain(".cx-card--premium")
+    expect(css).toContain(".cx-card {")
     expect(css).toContain(".cx-coming-pill")
     expect(css).not.toContain("data-codium-mode")
   })

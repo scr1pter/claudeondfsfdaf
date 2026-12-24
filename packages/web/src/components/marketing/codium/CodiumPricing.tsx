@@ -249,7 +249,10 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
     <React.Fragment>
       <section className="cx-section cx-pricing">
         <div className="cx-container">
-          <h1 className="cx-type-xl">Pricing</h1>
+          <h1>Codium is one monthly plan for coding models.</h1>
+          <p className="cx-intro">
+            Vector is free with your own keys or the free models. Codium is for when you would rather not set those up.
+          </p>
           {accountFailed && (
             <p className="cx-error cx-type-sm" role="alert">
               Vector could not read your plan.{" "}
@@ -286,88 +289,91 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
                   key={offer.id}
                   data-plan={offer.id}
                 >
-                  <div className="cx-card-inner">
+                  <div className="cx-card-name">
                     <div className="cx-card-head">
                       <h3 className="cx-type-md">{offer.name}</h3>
                       {offer.id === "vector-50" && <span className="cx-badge cx-type-xs">Recommended</span>}
                     </div>
-                    <p className="cx-price">
-                      <span className="cx-amount cx-type-lg">{usd.format(offer.price)}</span>
-                      <span className="cx-per">/month</span>
-                    </p>
-                    <div className="cx-card-buy">
-                      {button(offer)}
-                      {failure?.id === offer.id && (
-                        <p className="cx-error cx-type-xs" role="alert">
-                          {failure.message} <a href="/account">Open your account</a>
-                        </p>
-                      )}
-                    </div>
-                    <p className="cx-lead cx-type-sm">{offer.tagline}</p>
-                    <div className="cx-usage">
-                      <p className="cx-type-md">{offer.usage}</p>
-                    </div>
-                    {offer.headlines.length > 0 && (
-                      <FeatureGroup label="Headlines" items={offer.headlines.map((perk) => perk.text)} />
+                    <p className="cx-lead">{offer.tagline}</p>
+                    <p className="cx-usage">{offer.usage}</p>
+                  </div>
+                  <p className="cx-price">
+                    <span className="cx-amount cx-type-lg">{usd.format(offer.price)}</span>
+                    <span className="cx-per">/month</span>
+                  </p>
+                  <div className="cx-card-buy">
+                    {button(offer)}
+                    {failure?.id === offer.id && (
+                      <p className="cx-error cx-type-xs" role="alert">
+                        {failure.message} <a href="/account">Open your account</a>
+                      </p>
                     )}
-                    <div className="cx-group">
-                      <p className="cx-group-label cx-type-sm">Models{!pricing.models.length && <ComingPill />}</p>
-                      {pricing.models.length ? (
-                        <ModelNames lead={offer.modelLead} names={offer.additions.map((model) => model.name)} />
-                      ) : (
-                        <ModelNames lead={offer.planned.lead} names={offer.planned.additions} />
+                  </div>
+                  <details className="cx-more">
+                    <summary>What’s included</summary>
+                    <div className="cx-more-inner">
+                      {offer.headlines.length > 0 && (
+                        <FeatureGroup label="Headlines" items={offer.headlines.map((perk) => perk.text)} />
                       )}
-                    </div>
-                    {!offer.cloudComputer.listed && (
                       <div className="cx-group">
-                        <p className="cx-group-label cx-type-sm">
-                          Cloud computer{offer.cloudComputer.hours > 0 && <ComingPill />}
-                        </p>
-                        {offer.cloudComputer.hours > 0 ? (
-                          <ul className="cx-list cx-type-sm">
-                            <li>
-                              <Tick />
-                              {offer.cloudComputer.hours} hours a month
-                            </li>
-                            <li>
-                              <Tick />
-                              {offer.cloudComputer.atOnce === 1
-                                ? "1 computer at a time"
-                                : `${offer.cloudComputer.atOnce} computers at once`}
-                            </li>
-                          </ul>
+                        <p className="cx-group-label cx-type-sm">Models{!pricing.models.length && <ComingPill />}</p>
+                        {pricing.models.length ? (
+                          <ModelNames lead={offer.modelLead} names={offer.additions.map((model) => model.name)} />
                         ) : (
-                          <p className="cx-group-text cx-type-sm cx-muted">No cloud computer hours</p>
+                          <ModelNames lead={offer.planned.lead} names={offer.planned.additions} />
                         )}
                       </div>
-                    )}
-                    {offer.coming.length > 0 && (
-                      <div className="cx-group">
-                        <p className="cx-group-label cx-type-sm">Coming</p>
-                        {offer.coming.map((item) => (
-                          <div className="cx-coming" key={item.name}>
-                            <p className="cx-type-sm">
-                              {item.name} <span className="cx-coming-pill">{item.label}</span>
-                            </p>
-                            <p className="cx-type-xs">{item.text}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <FeatureGroup label="Limits" items={offer.limits} />
-                    {offer.perks.some((perk) => perk.id === "github-agents") && (
-                      <p className="cx-type-xs cx-muted">
-                        Codium agents run in your own repo, on your own Actions minutes. GitHub bills Actions minutes on
-                        private repos beyond your GitHub plan's included minutes.
-                      </p>
-                    )}
-                    {offer.caps.rank! >= 3 && (
-                      <p className="cx-type-xs cx-muted">
-                        New Max and Ultra accounts start with lower limits while trust builds.
-                      </p>
-                    )}
-                    <p className="cx-footnote cx-type-xs">{FOOTNOTE}</p>
-                  </div>
+                      {!offer.cloudComputer.listed && (
+                        <div className="cx-group">
+                          <p className="cx-group-label cx-type-sm">
+                            Cloud computer{offer.cloudComputer.hours > 0 && <ComingPill />}
+                          </p>
+                          {offer.cloudComputer.hours > 0 ? (
+                            <ul className="cx-list cx-type-sm">
+                              <li>
+                                <Tick />
+                                {offer.cloudComputer.hours} hours a month
+                              </li>
+                              <li>
+                                <Tick />
+                                {offer.cloudComputer.atOnce === 1
+                                  ? "1 computer at a time"
+                                  : `${offer.cloudComputer.atOnce} computers at once`}
+                              </li>
+                            </ul>
+                          ) : (
+                            <p className="cx-group-text cx-type-sm cx-muted">No cloud computer hours</p>
+                          )}
+                        </div>
+                      )}
+                      {offer.coming.length > 0 && (
+                        <div className="cx-group">
+                          <p className="cx-group-label cx-type-sm">Coming</p>
+                          {offer.coming.map((item) => (
+                            <div className="cx-coming" key={item.name}>
+                              <p className="cx-type-sm">
+                                {item.name} <span className="cx-coming-pill">{item.label}</span>
+                              </p>
+                              <p className="cx-type-xs">{item.text}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <FeatureGroup label="Limits" items={offer.limits} />
+                      {offer.perks.some((perk) => perk.id === "github-agents") && (
+                        <p className="cx-type-xs cx-muted">
+                          Codium agents run in your own repo, on your own Actions minutes. GitHub bills Actions minutes on
+                          private repos beyond your GitHub plan's included minutes.
+                        </p>
+                      )}
+                      {offer.caps.rank! >= 3 && (
+                        <p className="cx-type-xs cx-muted">
+                          New Max and Ultra accounts start with lower limits while trust builds.
+                        </p>
+                      )}
+                      <p className="cx-footnote cx-type-xs">{FOOTNOTE}</p>
+                    </div>
+                  </details>
                 </article>
               ))}
             </div>
@@ -378,10 +384,10 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
               <a href="/legal/terms#codium">Codium terms</a>.
             </p>
           </div>
-          <section className="cx-compare" aria-labelledby="cx-compare-heading">
-            <h2 className="cx-type-lg" id="cx-compare-heading">
-              Compare features across plans
-            </h2>
+          <details className="cx-compare">
+            <summary>
+              <h2 id="cx-compare-heading">Compare every feature</h2>
+            </summary>
             <div className="cx-compare-scroll" role="region" aria-labelledby="cx-compare-heading" tabIndex={0}>
               <table>
                 <thead>
@@ -442,7 +448,7 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
                   ))}
               </table>
             </div>
-          </section>
+          </details>
         </div>
       </section>
       <CodiumQuestions models={pricing.models} computer={computer} />
@@ -512,32 +518,21 @@ export function CodiumQuestions(props: { models: CodiumPricingView["models"]; co
   }, [])
   const faq = [
     {
-      id: "plan",
-      question: "What is the right plan for me?",
-      answer: (
-        <p>
-          Start with Plus for occasional coding, Pro for regular work, Max for demanding tasks, or Ultra for the most
-          monthly usage and no daily limit. Compare the models and currently listed features above.
-        </p>
-      ),
-    },
-    {
       id: "need",
       question: "Do I need Codium to use Vector?",
       answer: (
         <p>
-          No. Vector's desktop app and CLI are free with your own provider keys or free models. Codium is an optional
-          monthly plan for model access without setting up provider accounts.
+          No. The desktop app and the CLI are free with your own keys or the free models.
         </p>
       ),
     },
     {
       id: "usage",
-      question: "How is Codium usage measured?",
+      question: "How is usage measured?",
       answer: (
         <p>
-          Each request uses part of your monthly allowance. Larger models, longer conversations and more parallel work
-          use more. Vector shows usage as a percentage. All work on Codium counts toward your month.
+          Each request uses part of your month. Larger models, longer conversations and more agents at once use more.
+          You see what is left as a percentage in Settings and on your <a href="/account">account page</a>.
         </p>
       ),
     },
@@ -546,8 +541,8 @@ export function CodiumQuestions(props: { models: CodiumPricingView["models"]; co
       question: "What happens when my month runs out?",
       answer: (
         <p>
-          Codium pauses until renewal. There are no top-ups or overage charges. You can upgrade and keep what's left, or
-          continue using your own provider keys, Vector Local and free models.
+          Codium pauses until renewal, with no extra charges. You can upgrade and keep what's left, or carry on with your
+          own keys, a local model or the free models.
         </p>
       ),
     },
@@ -614,31 +609,6 @@ export function CodiumQuestions(props: { models: CodiumPricingView["models"]; co
       ),
     },
     {
-      id: "taxes",
-      question: "Are prices inclusive of taxes?",
-      answer: <p>Prices are in US dollars. Any applicable taxes and the total you pay are shown before payment.</p>,
-    },
-    {
-      id: "balance",
-      question: "Where can I see my usage?",
-      answer: (
-        <p>
-          As a percentage in Settings → Usage, Settings → Account, <code>vector codium</code>, and your{" "}
-          <a href="/account">account page</a>. The figure can lag behind requests that are still finishing.
-        </p>
-      ),
-    },
-    {
-      id: "last-longer",
-      question: "How can I make my month last longer?",
-      answer: (
-        <p>
-          Use a smaller available model for routine work. Start a new session for each task, point agents at the files
-          that matter and run fewer agents in parallel. Your own keys and free models do not use your Codium month.
-        </p>
-      ),
-    },
-    {
       id: "change",
       question: "How do I change or cancel my plan?",
       answer: (
@@ -653,13 +623,7 @@ export function CodiumQuestions(props: { models: CodiumPricingView["models"]; co
   return (
     <section className="cx-section cx-faq" aria-labelledby="cx-faq-heading" data-ready={ready ? "" : undefined}>
       <div className="cx-container cx-faq-grid">
-        <div className="cx-faq-title">
-          <div>
-            <h2 className="cx-type-lg" id="cx-faq-heading">
-              Questions &amp; Answers
-            </h2>
-          </div>
-        </div>
+        <h2 id="cx-faq-heading">Questions</h2>
         <div className="cx-faq-list">
           {faq.map((item) => {
             const expanded = open.includes(item.id)
