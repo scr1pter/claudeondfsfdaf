@@ -1,8 +1,8 @@
 import { createSimpleContext } from "@vectordevai/ui/context"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { useParams, useSearchParams } from "@solidjs/router"
-import { createMemo, createRoot, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
-import { createStore, type SetStoreFunction } from "solid-js/store"
+import { batch, createMemo, createRoot, getOwner, onCleanup, untrack, type Accessor } from "solid-js"
+import { createStore, type SetStoreFunction, type StoreSetter } from "solid-js/store"
 import type { FileSelection } from "@/context/file"
 import { Persist, persisted } from "@/utils/persist"
 import { useServerSDK } from "./server-sdk"
@@ -224,10 +224,18 @@ function promptTarget(serverScope: ServerScope, scope: Scope) {
 }
 
 export function createPromptSession(serverScope: ServerScope, scope: Scope) {
-  const [store, setStore, _, ready] = persisted(
-    promptTarget(serverScope, scope),
-    createStore<PromptStore>(promptStore()),
-  )
+  const [saved, setSaved] = createStore<PromptStore>(promptStore())
+  // What another copy of the app wrote comes as one function, which changes the parts in place. The editor is drawn
+  // when the prompt is a new one, and a message on its way keeps the one it was sent with: so it goes into a new one.
+  const write = (...args: [StoreSetter<PromptStore>]) =>
+    batch(() => {
+      if (typeof args[0] === "function") setSaved("prompt", clonePrompt)
+      setSaved(...args)
+    })
+  const [store, setStore, _, ready] = persisted(promptTarget(serverScope, scope), [
+    saved,
+    write as SetStoreFunction<PromptStore>,
+  ])
 
   return { ready, ...createPromptStateValue(store, setStore) }
 }

@@ -1147,7 +1147,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const renderEditorWithCursor = (parts: Prompt) => {
     const cursor = currentCursor()
     renderEditor(parts)
-    if (cursor !== null) setCursorPosition(editorRef, cursor)
+    // Written in the other copy of the app, in front of this one: the caret is where it was left there.
+    const there = document.hasFocus() ? undefined : prompt.cursor()
+    if (cursor !== null) setCursorPosition(editorRef, there ?? cursor)
   }
 
   createEffect(() => {
