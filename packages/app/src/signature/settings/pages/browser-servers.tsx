@@ -12,6 +12,7 @@ import { setBeginningServer, setStartedServer, startedServer } from "../../scree
 import { devServers, packageManager, type DevServer } from "../../screens/browser/dev-servers"
 import { useSettingsRepository } from "../page-data"
 import { SettingsCard, SettingsCardRow, SettingsSection } from "../parts"
+import { startedUnder } from "./browser-model"
 
 const POLL_MS = 2_000
 
@@ -50,10 +51,13 @@ export function LocalServers() {
     { initialValue: undefined },
   )
   const list = createMemo(() => found.latest?.servers ?? [])
+  // The task's own folder first: its Browser pane started the server there.
+  const startedHere = (server: DevServer) =>
+    startedUnder([ctx.bridge.sessionDirectory(), found.latest?.directory], server.script, startedServer)
   const key = (server: DevServer) => `${found.latest?.directory}\n${server.script}`
   // The sample draws the board's server as one Vector started, for the board comparison of the web build.
   const ours = (server: DevServer) =>
-    !state.stopped[key(server)] && !!(startedServer(key(server)) || signatureSample()?.settings?.desktopBrowser)
+    !state.stopped[key(server)] && !!(startedHere(server) || signatureSample()?.settings?.desktopBrowser)
 
   const check = () =>
     list().forEach((server) => {
@@ -68,31 +72,31 @@ export function LocalServers() {
 
   const stop = (server: DevServer) => {
     const id = key(server)
-    const terminal = startedServer(id)
+    const started = startedHere(server)
     const gone = () => {
       setState("stopped", id, true)
-      setStartedServer(id, undefined)
-      setBeginningServer(id, undefined)
+      if (!started) return
+      setStartedServer(started.key, undefined)
+      setBeginningServer(started.key, undefined)
     }
-    const directory = found.latest?.directory
-    if (!terminal || !directory) return gone()
+    if (!started) return gone()
+    const failed = () =>
+      showVxsToast({
+        title: ctx.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
+        variant: "pill",
+        duration: 4000,
+      })
     // Forgotten only once it is closed: a Stop that failed (another engine server is selected) keeps its button.
     void sdk()
-      .ensureDirSdkContext(directory)
-      .client.pty.remove({ ptyID: terminal }, { throwOnError: true })
-      .then(() => {
+      .ensureDirSdkContext(started.directory)
+      .client.pty.remove({ ptyID: started.terminal }, { throwOnError: false })
+      .then((result) => {
+        // Gone already (the engine restarted, say) is as good as closed.
+        if (!result.response?.ok && result.response?.status !== 404) return failed()
         gone()
         check()
       })
-      .catch(() => {
-        // Nothing answers any more, so there is nothing left to stop (the engine restarted, say).
-        if (!state.up[id]) return gone()
-        showVxsToast({
-          title: ctx.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
-          variant: "pill",
-          duration: 4000,
-        })
-      })
+      .catch(() => failed())
   }
 
   return (

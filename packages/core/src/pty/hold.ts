@@ -12,6 +12,29 @@ export type Watch = {
   readonly onEnd?: (event: { exitCode?: number }) => void
 }
 
+// The held terminals. `carried` marks those of a folder that was reloaded: the folder's new services do not know them,
+// so whoever lists or stops terminals asks here too.
+const held = new Map<
+  PtyID,
+  { ref: Location.Ref; locations: LocationServiceMap.Service["Service"]; pty: Pty.Interface; carried: boolean }
+>()
+const same = (a: Location.Ref, b: Location.Ref) => a.directory === b.directory && a.workspaceID === b.workspaceID
+
+/** Call before a reload ends a folder's services (every folder's when none is named): its terminals stay reachable. */
+export function carry(ref?: Location.Ref) {
+  for (const entry of held.values()) if (!ref || same(entry.ref, ref)) entry.carried = true
+}
+
+/**
+ * The folder's terminals that outlived a reload, each with the service that runs it. Only those made through this
+ * service map: another surface's terminals are not this one's to list or stop.
+ */
+export function carried(locations: LocationServiceMap.Service["Service"], ref: Location.Ref) {
+  return [...held].flatMap(([id, entry]) =>
+    entry.carried && entry.locations.rcMap === locations.rcMap && same(entry.ref, ref) ? [{ id, pty: entry.pty }] : [],
+  )
+}
+
 /**
  * Keeps a terminal's location services alive while the terminal runs. Terminals live in their location's services,
  * which core ends an hour after their last use (location-services.ts): a dev server the user is testing in the
@@ -40,6 +63,7 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
   const release = () => {
     if (released) return
     released = true
+    held.delete(id)
     run(Scope.close(scope, Exit.void))
   }
   const attached = yield* pty
@@ -55,6 +79,7 @@ export const whileRunning = Effect.fn("PtyHold.whileRunning")(function* (
     release()
     return false
   }
+  if (!released) held.set(id, { ref, locations, pty, carried: false })
   attached.value.activate()
   return true
 })

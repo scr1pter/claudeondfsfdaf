@@ -558,6 +558,27 @@ test("the project's dev server starts from the empty page and opens once it answ
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
+test("a dev server that could not be stopped keeps its Stop button", async ({ page }) => {
+  await open(page, { browser: "empty" })
+  const removals: string[] = []
+  // Registered after the stand-in engine's own routes, so it answers first.
+  await page.route(/\/pty\/[^/?]+(?:\?|$)/, (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback()
+    removals.push(route.request().url())
+    return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, body: "" })
+  })
+  const card = browser(page).locator('[data-slot="card"]')
+  await card.getByRole("button", { name: "Start vector-web", exact: true }).click()
+  // It answers: Stop is in the Dev servers list of the pane's bar.
+  await expect(card).toHaveCount(0)
+  await browser(page).getByRole("button", { name: /^Dev servers/ }).click()
+  const stop = page.getByRole("button", { name: "Stop vector-web" })
+  await stop.click()
+  await expect.poll(() => removals.length).toBeGreaterThan(0)
+  await page.waitForTimeout(500)
+  await expect(stop).toBeVisible()
+})
+
 test("Browser picked from the strip's + by keyboard leaves the focus on a control in view", async ({ page }) => {
   await open(page, { browser: "idle", pane: "Context" })
   await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)

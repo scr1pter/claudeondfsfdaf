@@ -39,11 +39,23 @@ export function dayLevel(chats: number) {
   return 4
 }
 
+const firstMonday = (now: Date) => {
+  const today = new Date(now)
+  today.setHours(12, 0, 0, 0)
+  return addDays(today, -((today.getDay() + 6) % 7) - (ACTIVITY_WEEKS - 1) * 7)
+}
+
+/** Days with a chat among the weeks the map draws: the summary's activeDays counts every recorded day. */
+export function activeInMap(summary: DisplayUsageSummary, now = new Date()) {
+  const from = localDateKey(firstMonday(now))
+  return summary.days.filter((day) => day.tasks > 0 && day.date >= from).length
+}
+
 /** The last 40 weeks, each from Monday to Sunday, ending with this week. */
 export function activityWeeks(summary: DisplayUsageSummary, view: ActivityView, now = new Date()): ActivityWeek[] {
   const today = new Date(now)
   today.setHours(12, 0, 0, 0)
-  const monday = addDays(today, -((today.getDay() + 6) % 7) - (ACTIVITY_WEEKS - 1) * 7)
+  const monday = firstMonday(now)
   const counts = new Map(
     summary.days.map((day): [string, Count] => [
       day.date,
