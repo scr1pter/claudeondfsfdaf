@@ -108,6 +108,10 @@ test("the drawer lists workspaces and runs, and a run's tasks follow the one cho
 
 test("a press on the scrim and the close button both close the drawer", async ({ page }) => {
   const drawer = await openRuns(page)
+  // The menu it was picked from takes every press until it has faded, and the drawer listens for a press beside it one
+  // timer after it is drawn. No person is that fast.
+  await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
+  await page.evaluate(() => new Promise((done) => setTimeout(done)))
   await page.mouse.click(300, 500)
   await expect(drawer).toHaveCount(0)
   await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
