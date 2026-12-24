@@ -231,6 +231,23 @@ test("a helper is no row there when its archived session is too old to be in the
   await expect(row(page, box.name, "Check the icons, Running")).toBeVisible()
 })
 
+test("the header's Live list on another server's session has that server's sessions only", async ({ page, box }) => {
+  box.sessions = [nightly(), session("ses_run", "Build the installer"), session("ses_ask", "Sign the disk image")]
+  box.status = { ses_run: { type: "busy" }, ses_ask: { type: "busy" } }
+  box.permissions = [ask]
+  await open(page, [box])
+  await row(page, box.name, "Build the installer, Running").click()
+  await expect(page).toHaveURL(new RegExp(`/server/${base64Encode(box.url)}/session/ses_run$`))
+  await page.locator('[data-vxs-part="sidebar-chrome"] button').first().click()
+  await page.locator('[data-vxs-part="live-pill"]').click()
+  await expect(page.locator('[data-vxs-part="live-row-title"]')).toHaveText([
+    "Sign the disk image",
+    "Build the installer",
+  ])
+  const asked = box.read.map((url) => new URL(url, box.url).searchParams.get("directory"))
+  expect(asked.filter((folder) => folder && folder !== directory)).toEqual([])
+})
+
 test("what happens while a server is read is not undone by its older answers", async ({ page, box }) => {
   box.sessions = [nightly(), session("ses_ask", "Sign the disk image")]
   box.status = { ses_box: { type: "busy" }, ses_ask: { type: "busy" } }

@@ -12,6 +12,7 @@ import { ProjectTable } from "@vectordevai/core/project/sql"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionV2 } from "@vectordevai/core/session"
+import { SessionAccountingOutput } from "@vectordevai/core/session/accounting-output"
 import { SessionEvent } from "@vectordevai/core/session/event"
 import { SessionMessage } from "@vectordevai/core/session/message"
 import { Prompt } from "@vectordevai/core/session/prompt"
@@ -859,6 +860,109 @@ describe("SessionProjector", () => {
           time: { created },
         }),
       ])
+    }),
+  )
+})
+
+describe("a session's archive time", () => {
+  const info = SessionV1.SessionInfo.make({
+    id: sessionID,
+    projectID: Project.ID.global,
+    slug: "archive",
+    title: "created",
+    directory: "/project",
+    version: "test",
+    time: { created: 0, updated: 0 },
+  })
+  const update = (title: string, input: { archived?: number; unarchived?: true } = {}) =>
+    Effect.gen(function* () {
+      const events = yield* EventV2.Service
+      return yield* events.publish(SessionV1.Event.Updated, {
+        sessionID,
+        info: { ...info, title, time: { ...info.time, archived: input.archived } },
+        ...(input.unarchived ? { unarchived: input.unarchived } : {}),
+      })
+    })
+  const stored = Effect.gen(function* () {
+    const { db } = yield* Database.Service
+    return yield* db.select().from(SessionTable).where(eq(SessionTable.id, sessionID)).get().pipe(Effect.orDie)
+  })
+  const create = Effect.gen(function* () {
+    const { db } = yield* Database.Service
+    const events = yield* EventV2.Service
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+      .run()
+      .pipe(Effect.orDie)
+    yield* events.publish(SessionV1.Event.Created, { sessionID, info })
+  })
+
+  it.effect("comes from the stored session in what the apps hear of an update that does not name one", () =>
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      yield* create
+      const heard = (event: EventV2.Payload) =>
+        SessionAccountingOutput.project(db, event).pipe(
+          Effect.map((output) => (output.data as typeof SessionV1.Event.Updated.data.Type).info.time.archived),
+        )
+
+      expect(yield* heard(yield* update("not archived"))).toBeUndefined()
+      const archive = yield* update("archived", { archived: 5 })
+      expect(yield* heard(archive)).toBe(5)
+      expect(yield* heard(yield* update("an agent's step"))).toBe(5)
+
+      // An update that archives or unarchives tells what it did, also when the other one was stored before it is heard.
+      const unarchive = yield* update("unarchived", { unarchived: true })
+      expect(yield* heard(archive)).toBe(5)
+      yield* update("archived again", { archived: 6 })
+      expect(yield* heard(unarchive)).toBeUndefined()
+
+      yield* update("archived at 0", { archived: 0 })
+      expect(yield* heard(yield* update("an agent's step"))).toBe(0)
+    }),
+  )
+
+  it.effect("is the same after a replay, with the histories of earlier builds and of this one", () =>
+    Effect.gen(function* () {
+      const { db } = yield* Database.Service
+      const events = yield* EventV2.Service
+      yield* create
+      const replayed = Effect.gen(function* () {
+        const before = yield* stored
+        const history = yield* db
+          .select()
+          .from(EventTable)
+          .where(eq(EventTable.aggregate_id, sessionID))
+          .orderBy(asc(EventTable.seq))
+          .all()
+          .pipe(Effect.orDie)
+        yield* db.delete(SessionTable).where(eq(SessionTable.id, sessionID)).run().pipe(Effect.orDie)
+        yield* events.remove(sessionID)
+        yield* events.replayAll(
+          history.map((event) => ({
+            id: event.id,
+            aggregateID: event.aggregate_id,
+            seq: event.seq,
+            type: event.type,
+            data: event.data,
+          })),
+        )
+        const after = yield* stored
+        expect(after?.title).toBe(before?.title)
+        expect(after?.time_archived).toBe(before?.time_archived)
+        return after?.time_archived
+      })
+
+      yield* update("archived", { archived: 5 })
+      // Earlier builds repeated the archive time in every update of an archived session.
+      yield* update("a step in an earlier build", { archived: 5 })
+      expect(yield* replayed).toBe(5)
+      yield* update("a step in this build")
+      expect(yield* replayed).toBe(5)
+      yield* update("unarchived", { unarchived: true })
+      yield* update("a step after it")
+      expect(yield* replayed).toBeNull()
     }),
   )
 })

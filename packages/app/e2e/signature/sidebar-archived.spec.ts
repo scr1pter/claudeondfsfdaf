@@ -844,6 +844,24 @@ test("Show N more counts right for sessions this window never read, and for one 
   await expect(more).toHaveText("Show 6 more")
 })
 
+test("Show N more counts a new session whose folder is written another way", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server, {})
+  const more = page.getByRole("button", { name: /^Show \d+ more$/ })
+  await expect(more).toHaveText("Show 7 more")
+  server.create("ses_new", "Started elsewhere", `${projects[0]!.directory}/`)
+  await expect(row(page, "ses_new")).toHaveCount(1)
+  await expect(more).toHaveText("Show 7 more")
+  server.state.holdList = true
+  server.reconnected()
+  await expect.poll(() => server.waiting()).toBeGreaterThan(0)
+  server.create("ses_newer", "Started during the read", `${projects[0]!.directory}/`)
+  await expect(row(page, "ses_newer")).toHaveCount(1)
+  server.release()
+  await page.waitForTimeout(600)
+  await expect(more).toHaveText("Show 7 more")
+})
+
 test("Show N more is the same whichever list comes last", async ({ page }) => {
   const server = archiveServer()
   server.fill(100)

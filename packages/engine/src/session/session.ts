@@ -1124,13 +1124,9 @@ const layer: Layer.Layer<
         const next = {
           ...current,
           ...info,
-          time: info.time
-            ? {
-                ...current.time,
-                ...info.time,
-                archived: info.time.archived === null ? undefined : (info.time.archived ?? current.time.archived),
-              }
-            : current.time,
+          // The session can be archived or unarchived between the read above and the write below. Only an update that
+          // archives it names an archive time; without one the stored time stays as it is.
+          time: { ...current.time, ...info.time, archived: info.time?.archived ?? undefined },
           share: info.share === null ? undefined : info.share ? { ...current.share, ...info.share } : current.share,
           summary: info.summary === null ? undefined : (info.summary ?? current.summary),
           revert: info.revert === null ? undefined : (info.revert ?? current.revert),

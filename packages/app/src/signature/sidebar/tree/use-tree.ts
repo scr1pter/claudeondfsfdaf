@@ -500,6 +500,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
     return layout.projects.list().map((project): TreeGroup => {
       const [root] = sync.child(project.worktree, { bootstrap: false })
       const directories = projectFolders(project)
+      // The engine may write a folder's path another way than the repository list does: a last slash, Windows' "\\".
       const keys = new Set(directories.map(pathKey))
       const sessions = directories.flatMap((directory) => {
         const [store] = sync.child(directory, { bootstrap: false })
@@ -508,9 +509,7 @@ export function useTree(options: { archived?: () => boolean; cloud?: CloudHost }
           .map((session) => entry(session, directory))
       })
       const held = new Set(sessions.map((item) => item.id))
-      const atWork = live
-        .unlisted()
-        .filter((session) => keys.has(pathKey(session.directory)) && !held.has(session.id))
+      const atWork = live.unlisted().filter((session) => keys.has(pathKey(session.directory)) && !held.has(session.id))
       atWork.forEach((session) => held.add(session.id))
       // What the app holds wins: it follows every event.
       const own = [

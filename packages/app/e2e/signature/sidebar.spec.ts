@@ -179,6 +179,13 @@ function live() {
       gone.add(id)
       send("session.deleted", { info: { id, directory: projects[0]!.directory, title: id, parentID: "ses_recheck" } })
     },
+    /** Another window archives this session, which is at rest and no helper, or deletes it. */
+    left: (id: string, how: "archived" | "deleted") => {
+      const info = treeScenario().mock.sessions.find((item) => item.id === id)!
+      send("session.status", { sessionID: id, status: { type: "idle" } })
+      if (how === "deleted") return send("session.deleted", { info })
+      send("session.updated", { info: { ...info, time: { ...(info.time as object), archived: minutes(0) } } })
+    },
   }
 }
 
@@ -732,34 +739,37 @@ test("a row's menu stays open while its session stops, and focus follows a row t
   await expect(row.locator('[data-component="vxs-tree-row"]')).toBeFocused()
 })
 
-test("Live draws four items and three helpers; the rest is +N more", async ({ page }) => {
-  await openTree(page, "expanded", (setup) => {
-    const busy = ["ses_sim", WARN_ID, "ses_installer", "ses_h1", "ses_h2"]
-    const swarm = setup.mock.sessions.find((item) => item.id === "ses_swarm2")!
-    const extra = ["ses_h1", "ses_h2"].map((id, index) => ({
-      ...swarm,
-      id,
-      title: `Swarm worker ${index + 3}`,
-      summary: undefined,
-      time: { created: minutes(150 - index), updated: minutes(2) },
-    }))
-    const started = extra.map((info) => ({
-      directory: projects[0]!.directory,
-      payload: { type: "session.created", properties: { info } },
-    }))
-    return {
-      ...setup,
-      mock: {
-        ...setup.mock,
-        sessions: [...setup.mock.sessions, ...extra],
-        sessionStatus: {
-          ...(setup.mock.sessionStatus as object),
-          ...Object.fromEntries(busy.map((id) => [id, { type: "busy" }])),
-        },
-        events: () => [...(setup.mock.events?.() ?? []), ...started],
+/** Five sessions are live, one of them with four helpers. */
+const fiveLive = (setup: Scenario): Scenario => {
+  const busy = ["ses_sim", WARN_ID, "ses_installer", "ses_h1", "ses_h2"]
+  const swarm = setup.mock.sessions.find((item) => item.id === "ses_swarm2")!
+  const extra = ["ses_h1", "ses_h2"].map((id, index) => ({
+    ...swarm,
+    id,
+    title: `Swarm worker ${index + 3}`,
+    summary: undefined,
+    time: { created: minutes(150 - index), updated: minutes(2) },
+  }))
+  const started = extra.map((info) => ({
+    directory: projects[0]!.directory,
+    payload: { type: "session.created", properties: { info } },
+  }))
+  return {
+    ...setup,
+    mock: {
+      ...setup.mock,
+      sessions: [...setup.mock.sessions, ...extra],
+      sessionStatus: {
+        ...(setup.mock.sessionStatus as object),
+        ...Object.fromEntries(busy.map((id) => [id, { type: "busy" }])),
       },
-    }
-  })
+      events: () => [...(setup.mock.events?.() ?? []), ...started],
+    },
+  }
+}
+
+test("Live draws four items and three helpers; the rest is +N more", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
   const strip = page.locator('[data-vxs-part="live"]')
   await expect(strip.locator('[data-slot="count"]')).toHaveText("5")
   // Needs you, then the oldest first; of the helpers those that work before the one that is ready.
@@ -781,6 +791,110 @@ test("Live draws four items and three helpers; the rest is +N more", async ({ pa
     .toEqual(["Check Remote’s Sessions screen on iPhone, Running", REST[1]])
   await strip.getByRole("button", { name: "+1 more" }).first().click()
   await expect(page).toHaveURL(/ses_recheck/)
+})
+
+test("+N more under Live opens Search with every live item", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
+  const more = page.getByTitle("Show every live item in Search")
+  await expect(more).toHaveText("+1 more")
+  await more.click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await expect(search.getByRole("group")).toHaveCount(1)
+  await expect(items).toContainText([
+    "Fix Codium P8 CI, Needs you",
+    "Shorten Windows installer progress copy, Running",
+    "Warn on review model evidence, Running",
+    "Recheck keyboard focus across menu reads, Running",
+    "Check Remote’s Sessions screen on iPhone, Running",
+  ])
+  // What is typed keeps to them, and the chip's button leads to everything else.
+  await page.keyboard.type("remote")
+  await expect(items).toHaveCount(1)
+  await expect(search.getByRole("option")).toHaveCount(1)
+  await search.getByRole("button", { name: "Search everything" }).click()
+  await expect(search.getByRole("group", { name: "Sessions" })).toBeVisible()
+  await expect(search.getByRole("group", { name: "Live", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(more).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("remote")
+  await expect(items).toHaveCount(1)
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_sim/)
+})
+
+test("the rows of Search's live items stay in place while it is open", async ({ page }) => {
+  const server = live()
+  await openTree(page, "expanded", (setup) => server.change(fiveLive(setup)))
+  await page.getByTitle("Show every live item in Search").click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(items).toHaveCount(5)
+  await page.keyboard.press("ArrowDown")
+  const picked = search.getByRole("option", { name: "Shorten Windows installer progress copy" })
+  await expect(picked).toHaveAttribute("aria-selected", "true")
+  await expect(picked).toContainText("Running")
+
+  // The selected one finishes, and the last one asks: neither takes another row under the selection.
+  server.status("ses_installer", "idle")
+  server.asks("ses_sim", "bun test")
+  await expect(items).toContainText([
+    "Fix Codium P8 CI, Needs you",
+    "Shorten Windows installer progress copy",
+    "Warn on review model evidence, Running",
+    "Recheck keyboard focus across menu reads, Running",
+    "Check Remote’s Sessions screen on iPhone, Needs you",
+  ])
+  await expect(picked).not.toContainText("Running")
+  await expect(picked).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/ses_installer/)
+})
+
+test("a live item of Search that another window archives or deletes says so", async ({ page }) => {
+  const server = live()
+  await openTree(page, "expanded", (setup) => server.change(fiveLive(setup)))
+  await page.getByTitle("Show every live item in Search").click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  const items = search.getByRole("group", { name: "Live", exact: true }).getByRole("option")
+  await expect(items).toHaveCount(5)
+  await page.keyboard.press("ArrowDown")
+
+  server.left("ses_installer", "deleted")
+  server.left("ses_sim", "archived")
+  await expect(items.nth(4)).toContainText("Archived")
+  await expect(items.nth(1)).toHaveText(/^Shorten Windows installer progress copy/)
+  await expect(items.nth(1)).not.toContainText("Running")
+  await expect(items.nth(1)).toHaveAttribute("aria-selected", "true")
+  // There is no session behind it any more.
+  await expect(items.nth(1)).toHaveAttribute("aria-disabled", "true")
+  await page.keyboard.press("Enter")
+  await expect(items).toHaveCount(5)
+
+  await items.nth(4).click()
+  await expect(page).toHaveURL(/ses_sim/)
+})
+
+test("Backspace in the empty field and ⌘P leave Search's live items", async ({ page }) => {
+  await openTree(page, "expanded", fiveLive)
+  const more = page.getByTitle("Show every live item in Search")
+  await more.click()
+  const search = page.getByRole("dialog", { name: "Search" })
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await page.keyboard.type("r")
+  await page.keyboard.press("Backspace")
+  await expect(search.getByRole("combobox", { name: "Search live items" })).toBeFocused()
+  await page.keyboard.press("Backspace")
+  await expect(search.getByRole("group", { name: "Commands" })).toBeVisible()
+  await expect(search.getByRole("button", { name: "Search everything" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+
+  await more.click()
+  await page.keyboard.press("Control+p")
+  await expect(search.getByRole("combobox", { name: "Search files" })).toBeFocused()
+  await expect(search.getByRole("group", { name: "Live", exact: true })).toHaveCount(0)
 })
 
 test("a host's row folds its repositories away and shows what is still going on", async ({ page }) => {
