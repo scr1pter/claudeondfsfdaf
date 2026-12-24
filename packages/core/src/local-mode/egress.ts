@@ -637,11 +637,12 @@ export async function erase() {
 }
 
 /**
- * Vector Local's counters for one root session (helpers roll into the session that launched them), or for the process:
- * what it decided while it was on. A request only zero data retention decided is in the log and not here.
+ * Vector Local's counters for one session (helpers roll into the session that launched them, and have their own), or
+ * for the process: what it decided while it was on. A request only zero data retention decided is in the log and not
+ * here.
  */
-export function summary(rootID?: string): LocalMode.Summary {
-  const totals = state.totals.get(rootID ?? "*")
+export function summary(sessionID?: string): LocalMode.Summary {
+  const totals = state.totals.get(sessionID ?? "*")
   if (!totals)
     return {
       requests: 0,
@@ -817,7 +818,7 @@ function remember(event: LocalMode.Event, notify: boolean, agent?: string) {
   if (!state.store && !state.known && event.zdr) state.early = [...state.early, event].slice(-EgressLogStore.RING_SIZE)
   // The counters are Vector Local's, so what only zero data retention decided is not in them.
   if (EgressLine.decidedBy(event).includes("local"))
-    new Set(["*", event.root_session_id ?? "*"]).forEach((key) => count(key, event, agent))
+    new Set(["*", event.root_session_id ?? "*", event.session_id ?? "*"]).forEach((key) => count(key, event, agent))
   state.listeners.forEach((listener) => listener(event))
   if (!notify || event.decision === "allow") return
   const last = state.noticed.get(event.source)
