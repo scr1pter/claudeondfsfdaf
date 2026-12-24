@@ -307,13 +307,17 @@ export async function installCloud(page: Page, options: CloudOptions = {}) {
     account: options.account,
     kept: options.kept,
   } satisfies Install)
-  await page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
+  await servePlatform(page)
+}
+
+/** Gives the web build's platform object what the page has in `window.__hostedPlatform`. */
+export const servePlatform = (page: Page) =>
+  page.route(/\/src\/entry\.tsx(?:\?|$)/, async (route) => {
     const response = await route.fetch()
     const body = (await response.text()).replace(/const platform(?:: Platform)? = \{/, "$& ...window.__hostedPlatform,")
     if (!body.includes("__hostedPlatform")) throw new Error("entry.tsx no longer declares its platform object")
     return route.fulfill({ response, body })
   })
-}
 
 /** The chat's saved links, newest first. */
 export const links = (runs: string[], now: number, input: { server?: string; session?: string } = {}) =>

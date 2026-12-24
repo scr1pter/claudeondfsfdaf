@@ -127,7 +127,6 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   const sdk = useSDK()
   const serverSDK = useServerSDK()
   const signature = useSignature()
-  if (platform.hosted) loadHostedLinks()
   if (platform.hosted?.pane) setPanes(true)
   const [plan, { refetch: refetchPlan }] = createResource(
     () => Boolean(platform.hosted && platform.vectorAccount?.codium),
@@ -143,6 +142,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   const request = reading.request
   const status = reading.status
   const server = () => ServerConnection.key(serverSDK().server)
+  const chat = useHostedChat(sessionID)
   const kept = createMemo(() => keptView(status()))
   const [linked, { refetch: reconnect }] = createResource(
     () => shown() && sessionID() ? { client: sdk().client, sessionID: sessionID()! } : undefined,
@@ -191,9 +191,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     refresh: reading.refresh,
     request,
     sessionID,
-    /** The chat that started a run, or `here`: without a run, and when this computer does not know. */
-    chat: (run?: string, here: Chat = { server: server(), session: sessionID() }): Chat =>
-      (run === undefined ? undefined : chatOf(run)) ?? here,
+    chat,
     linked,
     prepareReturn,
     returnHere,
@@ -204,6 +202,16 @@ export type HostedComputer = ReturnType<typeof useHostedComputer>
 
 /** A chat, and its server's key. */
 type Chat = { server: string; session: string | undefined }
+
+/** The chat that started a run, or `here`: without a run, and when this computer does not know. */
+export function useHostedChat(sessionID: () => string | undefined) {
+  const serverSDK = useServerSDK()
+  if (usePlatform().hosted) loadHostedLinks()
+  return (
+    run?: string,
+    here: Chat = { server: ServerConnection.key(serverSDK().server), session: sessionID() },
+  ): Chat => (run === undefined ? undefined : chatOf(run)) ?? here
+}
 
 /** How long a person waits for zero data retention to be read, and how long the last answer stands without a new one. */
 const RETENTION_WAIT_MS = 5_000
@@ -314,10 +322,7 @@ const drivers = new Map<string, () => void>()
  * Who may drive which run, for every place that offers it. Each run is judged by the chat that started it, or by the one
  * on screen when this computer does not know.
  */
-export function useHostedControls(
-  computer: HostedComputer,
-  runs: () => string[] = () => computer.live().map((session) => session.id),
-) {
+export function useHostedControls(computer: Pick<HostedComputer, "platform" | "chat">, runs: () => string[]) {
   const language = useLanguage()
   // The bar's contexts without the bar: what still hangs from a component misses the updates of the page change that
   // takes that component away.
@@ -441,7 +446,7 @@ export function useHostedActions(
     const session = computer.live().find((item) => item.id === id)
     return running.stopping(id) || !session || !sessionControls(session).stop
   }
-  const controls = useHostedControls(computer, runs)
+  const controls = useHostedControls(computer, runs ?? (() => computer.live().map((session) => session.id)))
   const hosted = () => computer.platform.hosted
   const open = async (session: HostedSession, mode: "view" | "control"): Promise<Result> =>
     show?.(session) ? { ok: true } : controls.open(session, mode)
