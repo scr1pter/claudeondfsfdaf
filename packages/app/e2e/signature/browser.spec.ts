@@ -315,6 +315,21 @@ test("the page makes room for the search palette and for the sidebar's own dialo
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 })
 
+test("the page stays away under the tour opened from the palette", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await page.keyboard.press("Control+k")
+  await page.locator("[data-vxs-palette]").getByRole("combobox").fill("tour")
+  await page.locator("[data-vxs-palette]").getByRole("option", { name: /tour/i }).first().click()
+  await expect(page.locator("[data-vxs-tour]").first()).toBeVisible()
+  // The palette's own cover is taken off a moment after it closes.
+  await page.waitForTimeout(500)
+  expect((await view(page)).shown).toBe(false)
+  await page.keyboard.press("Escape")
+  await expect(page.locator("[data-vxs-tour]")).toHaveCount(0)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
 test("the floating chat card's own window opens no search palette", async ({ page }) => {
   await open(page, { browser: "idle" })
   await page.locator('[data-component="prompt-input"]').first().click()
