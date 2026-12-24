@@ -266,3 +266,30 @@ test("a download of the search model that failed says why, until the next one st
   await settle()
   expect(alert()).toBe("")
 })
+
+test("an import in another encoding is refused with the reason, and one the engine refuses says its reason", async () => {
+  const sent: string[] = []
+  engine.memory = {
+    settings,
+    import: async (input: { text: string }) => {
+      sent.push(input.text)
+      return { error: { data: { message: "Vector could not read this file. It may be cut off." } } }
+    },
+  }
+  open(() => solid.createComponent(loaded.tools!.Transfer, { scope: "personal", onImported: () => {} }))
+  const pick = async (bytes: Uint8Array<ArrayBuffer>) => {
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
+    Object.defineProperty(input, "files", { value: [new File([bytes], "memory.md")], configurable: true })
+    input.dispatchEvent(new Event("change", { bubbles: true }))
+    await settle()
+    return document.querySelector('[role="status"]')?.textContent
+  }
+  // "café" as Latin-1.
+  expect(await pick(new Uint8Array([0x2d, 0x20, 0x63, 0x61, 0x66, 0xe9]))).toBe(
+    "This file is not UTF-8 text. Save it as UTF-8, then import it.",
+  )
+  expect(sent).toEqual([])
+  expect(await pick(new TextEncoder().encode("- café"))).toBe("Vector could not read this file. It may be cut off.")
+  expect(sent).toEqual(["- café"])
+  expect(await pick(new Uint8Array())).toBe("Vector could not read that file, or it is empty.")
+})
