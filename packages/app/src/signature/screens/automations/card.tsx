@@ -1,6 +1,6 @@
 // One automation: what it does, when it runs next, what its last run came to in each repository, and Pause and Delete.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createEffect, createMemo, Index, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, on, Show, type ParentProps } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import {
   automationTargetResults,
@@ -12,7 +12,7 @@ import {
 import type { FrameContext } from "../../registry/context"
 import { DiamondGlyph, OrbitGlyph } from "../../sidebar/glyphs"
 import { DoneGlyph, FailedGlyph, NothingGlyph, PauseGlyph, PlayGlyph, WaitingGlyph } from "./glyphs"
-import { momentWords, nextWords, runTimeWords, standing } from "./model"
+import { momentWords, nextWords, overdue, runTimeWords, standing } from "./model"
 
 const GLYPH = {
   none: WaitingGlyph,
@@ -29,6 +29,8 @@ export function AutomationCard(props: {
   /** Just created: the card lights up once. */
   isNew: boolean
   confirming: boolean
+  /** The engine refuses every run: zero data retention is on, or could not be read. */
+  refused?: "on" | "unread"
   repositoryName: (directory: string) => string
   sessionTitle: (id: string) => string | undefined
   onPause: (paused: boolean) => void
@@ -40,6 +42,18 @@ export function AutomationCard(props: {
   const title = () => props.record.title ?? props.ctx.t("vxs.automations.untitled")
   const state = createMemo(() => standing(props.record, props.now))
   const paused = () => state().kind === "paused"
+  // The list's clock moves every half minute, and Resume must not start a run whose moment passed since it did.
+  const [pressed, setPressed] = createSignal<Date>()
+  const late = () => overdue(props.record, props.now) || overdue(props.record, pressed() ?? props.now)
+  const press = (event: MouseEvent) => {
+    // A paused card goes to the end of the list and the next one takes its place, under the second click of a double
+    // click.
+    if (event.detail > 1) return
+    const now = new Date()
+    if (!late() && overdue(props.record, now)) return setPressed(now)
+    props.onPause(!paused())
+  }
+  const pauseWords = () => (paused() ? (late() ? "runNow" : "resume") : "pause")
   const targets = createMemo(() => automationTargetResults(props.record))
   const meta = () =>
     [
@@ -95,15 +109,14 @@ export function AutomationCard(props: {
                 kind="ghost"
                 size={24}
                 data-vxs-auto="pause"
-                aria-label={props.ctx.t(paused() ? "vxs.automations.resumeLabel" : "vxs.automations.pauseLabel", {
-                  title: title(),
-                })}
-                onClick={() => props.onPause(!paused())}
+                aria-label={props.ctx.t(`vxs.automations.${pauseWords()}Label`, { title: title() })}
+                title={late() ? props.ctx.t("vxs.automations.runNowTip") : undefined}
+                onClick={press}
               >
                 <Show when={paused()} fallback={<PauseGlyph />}>
                   <PlayGlyph />
                 </Show>
-                {props.ctx.t(paused() ? "vxs.automations.resume" : "vxs.automations.pause")}
+                {props.ctx.t(`vxs.automations.${pauseWords()}`)}
               </VxsButton>
             </Show>
             <VxsButton
@@ -166,15 +179,9 @@ export function AutomationCard(props: {
         </Index>
       </ul>
 
-      <Show when={describeMissedRuns(props.record.missedRuns)}>
-        {(caught) => (
-          <div data-slot="caught">
-            <span data-slot="mark" aria-hidden="true">
-              <DiamondGlyph />
-            </span>
-            <span>{caught()}</span>
-          </div>
-        )}
+      <Show when={describeMissedRuns(props.record.missedRuns)}>{(caught) => <Caution>{caught()}</Caution>}</Show>
+      <Show when={(state().kind === "waiting" || late()) && props.refused}>
+        {(refused) => <Caution>{props.ctx.t(`vxs.automations.zdr.next.${refused()}`)}</Caution>}
       </Show>
 
       <Show when={props.confirming}>
@@ -195,3 +202,12 @@ export function AutomationCard(props: {
     </article>
   )
 }
+
+const Caution = (props: ParentProps) => (
+  <div data-slot="caution">
+    <span data-slot="mark" aria-hidden="true">
+      <DiamondGlyph />
+    </span>
+    <span>{props.children}</span>
+  </div>
+)

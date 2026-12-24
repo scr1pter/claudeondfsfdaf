@@ -363,8 +363,9 @@ test("the model chip opens the model list inside the launcher", async ({ page })
   const launcher = await openLauncher(page)
   await launcher.getByRole("button", { name: "Model: Codium Auto" }).click()
   // Any other model of the scenario: its name is read from the list, then typed into the search.
-  await page.locator('.vector-model-popover [aria-expanded="false"]').first().click()
-  const names = page.locator('.vector-model-popover [role="menuitemradio"] [data-slot="model-row-name"]')
+  const names = page
+    .getByRole("dialog", { name: "Choose model", exact: true })
+    .locator('[data-slot="row"] [data-slot="name"]')
   await expect(names.first()).toBeVisible()
   const other = (await names.allTextContents()).map((name) => name.trim()).find((name) => name !== "Codium Auto")!
   await page.keyboard.type(other)

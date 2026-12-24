@@ -14,6 +14,7 @@ import { sessionDialogs } from "./session-dialogs"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { connections } from "./connections"
 import { plan } from "./plan"
 import { agents } from "./agents"
 import { commands } from "./commands"
@@ -58,6 +59,7 @@ export const signature = {
   ...panels,
   ...tree,
   ...sessionDialogs,
+  ...connections,
   ...plan,
   ...research,
   ...agentSession,
