@@ -15,14 +15,16 @@ import {
 } from "@/features/pull-requests/pull-requests"
 import { CheckRing, External, FileIcon, Merge, Pull, Refresh } from "../icons"
 import { ChangesSummary } from "../list"
-import { at, authorOf, Diff, refocus } from "../parts"
+import { NewPullRequest } from "../create"
+import { at, authorOf, Diff } from "../parts"
 import type { VectorscopeState } from "../state"
 import { ReviewCard } from "./review"
 
-export function PullRequestPage(props: { state: VectorscopeState; pr: PullRequestDetail }) {
+export function PullRequestPage(props: { state: VectorscopeState; pr: PullRequestDetail; defaultBranch?: string }) {
   const language = useLanguage()
   return (
     <div data-vxs-part="vr-page">
+      <NewPullRequest state={props.state} defaultBranch={props.defaultBranch} over />
       <Head state={props.state} pr={props.pr} />
       <ReviewCard state={props.state} pr={props.pr} />
       <Show when={props.pr.body.trim()}>
@@ -312,8 +314,19 @@ export function MergeCard(props: { state: VectorscopeState }) {
     )
   }
   const merge = async () => {
+    // The question is answered: the header says that it merges, and one that fails is asked for again.
+    model().setConfirmingMerge(false)
     await props.state.merge()
-    refocus('[data-vxs-part="vr-merge"]')
+    // The page comes back as merged: it goes on from here, where the person was, and not from its top.
+    requestAnimationFrame(() => {
+      const at = document.activeElement
+      if (at !== document.body && !at?.matches('[data-vxs-part="vs-pane"]')) return
+      const next = document.querySelector<HTMLElement>(
+        '[data-vxs-vectorscope] :is([data-vxs-part="vr-see"], [data-vxs-part="vr-merge"])',
+      )
+      next?.scrollIntoView({ block: "center" })
+      next?.focus({ preventScroll: true })
+    })
   }
   return (
     <section data-vxs-part="vr-merge-card" aria-label={language.t("vxs.vectorscope.merge")}>
@@ -332,10 +345,8 @@ export function MergeCard(props: { state: VectorscopeState }) {
           aria-label={language.t("vxs.vectorscope.merge")}
           value={model().mergeStrategy()}
           disabled={Boolean(model().busy())}
-          onChange={(value) => {
-            model().setMergeStrategy(value as "merge" | "squash" | "rebase")
-            model().setConfirmingMerge(false)
-          }}
+          // The question stays: its button names the way it merges.
+          onChange={(value) => model().setMergeStrategy(value as "merge" | "squash" | "rebase")}
         >
           <For each={MERGE_STRATEGIES}>
             {(strategy) => <VxsSegmentedItem value={strategy.value}>{strategy.label}</VxsSegmentedItem>}
