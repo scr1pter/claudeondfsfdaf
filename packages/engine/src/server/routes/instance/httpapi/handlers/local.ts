@@ -199,6 +199,15 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
       return StartupHold.release()
     })
 
+    const contextNeeded = Effect.fn("LocalHttpApi.requirement")(function* (ctx: {
+      query: { model?: string; role?: LocalSettings.Role }
+    }) {
+      const outcome = yield* LocalSettings.contextNeeded(ctx.query)
+      if (outcome.type === "refused") return yield* failure(outcome.reason, outcome.message)
+      const { type: _, ...measured } = outcome
+      return measured
+    })
+
     const recommend = Effect.fn("LocalHttpApi.recommend")(function* () {
       const hardware = yield* Effect.promise(() => LocalHardware.read())
       const suggested = LocalSettings.recommendation(hardware.usable)
@@ -233,6 +242,7 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
       .handle("check", check)
       .handle("grant", grant)
       .handle("releaseStartup", releaseStartup)
+      .handle("requirement", contextNeeded)
       .handle("recommend", recommend)
   }),
 )

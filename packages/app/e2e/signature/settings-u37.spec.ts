@@ -47,7 +47,9 @@ async function open(page: Page, settings: string) {
     patches: [] as Json[],
     removed: [] as string[],
   }
-  const setup = scenario({ settings, board: "general" })
+  const sample = scenario({ settings, board: "general" })
+  // Nothing at work, or a save that reloads the engine asks first (settings-browser-stop.spec.ts).
+  const setup = { ...sample, mock: { ...sample.mock, sessionStatus: {} } }
   await page.setViewportSize({ width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const headers = {
