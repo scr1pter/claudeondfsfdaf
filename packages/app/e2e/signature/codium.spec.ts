@@ -98,7 +98,9 @@ async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
-const form = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="morning"])')
+const form = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="morning"][data-mode="morning"])')
+/** The same form for a job that starts at once. */
+const start = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="morning"][data-mode="now"])')
 const jobs = (page: Page) => page.locator('[role="dialog"]:has([data-vxs-codium="jobs"])')
 const card = (page: Page, title: string) => jobs(page).locator('[data-slot="job"]').filter({ hasText: title })
 const limit = (page: Page) => page.getByRole("region", { name: "Codium used up" })
@@ -120,7 +122,7 @@ const inside = (dialog: Locator) => dialog.evaluate((el) => el.contains(document
 async function openForm(page: Page) {
   await page.locator('[data-action="prompt-host"]').click()
   await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
-  await page.getByRole("tab", { name: "Done by Morning" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Done by Morning", exact: true }).click()
   await expect(form(page)).toBeVisible()
 }
 
@@ -177,12 +179,35 @@ test("the form opens in place of today's tab, with the message so far, and queue
   )
 })
 
+test("/cloud opens the job's form in the new look, with the words typed after it, and Start starts it", async ({
+  page,
+}) => {
+  await open(page)
+  await composer(page).click()
+  await page.keyboard.type("/cloud Upgrade the site’s framework")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toHaveCount(1)
+  await expect(start(page).getByRole("heading", { name: "Run on my cloud computer" })).toBeVisible()
+  await expect(page.locator('[data-component="hosted-start"]')).toHaveCount(0)
+  const what = start(page).getByLabel("What should Vector do?")
+  await expect(what).toBeFocused()
+  await expect(what).toHaveValue("Upgrade the site’s framework")
+  await expect(start(page).getByRole("button", { name: "Start now" })).toHaveAttribute("aria-pressed", "true")
+  // What only the morning needs.
+  await expect(start(page).getByLabel(/Success criteria|Aims to deliver/)).toHaveCount(0)
+  await start(page).getByRole("button", { name: "Large (counts double)" }).click()
+  await start(page).getByRole("button", { name: "Start", exact: true }).click()
+  await expect(start(page)).toHaveCount(0)
+  await expect(composer(page)).toHaveText("")
+  expect(await calls(page, "start")).toMatchObject([{ prompt: "Upgrade the site’s framework", size: "large" }])
+})
+
 test("a job from /cloud empties the message box once it is queued, not when the form is closed", async ({ page }) => {
   await open(page)
   const typed = "/cloud Upgrade the site’s framework"
   const fromTheBox = async () => {
     await page.keyboard.press("Enter")
-    await page.getByRole("tab", { name: "Done by Morning" }).click()
+    await page.getByRole("dialog").getByRole("button", { name: "Done by Morning", exact: true }).click()
     await expect(form(page).getByLabel("What should Vector do?")).toHaveValue("Upgrade the site’s framework")
   }
   await composer(page).click()
@@ -338,7 +363,7 @@ test("a key held down opens the jobs or the form once, and types nothing", async
   await composer(page).fill("Upgrade the site")
   await page.locator('[data-action="prompt-host"]').click()
   await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
-  await page.getByRole("tab", { name: "Done by Morning" }).focus()
+  await page.getByRole("dialog").getByRole("button", { name: "Done by Morning", exact: true }).focus()
   await hold()
   const what = form(page).getByLabel("What should Vector do?")
   await expect(what).toHaveValue("Upgrade the site")
@@ -841,6 +866,15 @@ test("a waiting job that is not connected can still be, and a report past its re
   await card(page, "Upgrade the site’s framework").getByRole("button", { name: "Return report here" }).click()
   await expect(card(page, "Upgrade the site’s framework").getByRole("button", { name: /report/i })).toHaveCount(0)
   await expect(card(page, "Update the docs").getByRole("button", { name: "Recording" })).toHaveCount(0)
+})
+
+test("Done by Morning in Connections opens the jobs in the new look", async ({ page }) => {
+  await open(page)
+  await page.goto(new URL("/place/connections", page.url()).href)
+  await page.locator('[data-tool="cloud"] button[data-cell="tool"]').click()
+  await page.getByRole("button", { name: "Done by Morning", exact: true }).click()
+  await expect(jobs(page).locator('[data-slot="job"]')).toHaveCount(2)
+  await expect(page.locator('[data-component="hosted-jobs"]')).toHaveCount(0)
 })
 
 test("the 80% alert says it once in the app beside the computer's notification", async ({ page }) => {

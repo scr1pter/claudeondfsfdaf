@@ -2,6 +2,9 @@
 // view=jobs, view=alert and view=limit). What a job is doing, why it ended, the ceiling and every refusal come from
 // features/cloud/hosted/hosted-model.ts.
 export const codium = {
+  "vxs.codium.start.when": "When",
+  "vxs.codium.start.now": "Start now",
+  "vxs.codium.start.start": "Start",
   "vxs.codium.morning.title": "Done by Morning",
   "vxs.codium.morning.about":
     "A computer Vector runs for you: close the laptop and Vector finishes the job. Watch it live and take over whenever you like.",

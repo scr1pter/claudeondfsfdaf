@@ -428,7 +428,9 @@ for (const on of [true, false]) {
     const said: { here: Local; box: Local; overnight: boolean } = { here: "off", box: "off", overnight: true }
     await open(page, said, on)
     await ask(page)
-    await page.getByRole("dialog").getByRole("tab", { name: "Done by Morning" }).click()
+    const box = page.getByRole("dialog")
+    if (on) await box.getByRole("button", { name: "Done by Morning", exact: true }).click()
+    if (!on) await box.getByRole("tab", { name: "Done by Morning" }).click()
     const dialog = page.getByRole("dialog")
     await dialog.getByLabel(/Success criteria/).fill("It builds")
     said.box = "on"

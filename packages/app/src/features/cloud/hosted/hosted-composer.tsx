@@ -26,7 +26,6 @@ import { useServerSDK } from "@/context/server-sdk"
 import { useCloudInLocal } from "@/features/local/use-cloud-in-local"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useSignature } from "@/signature/flag"
-import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { onCodiumChange } from "@/vector-account"
 import { held } from "@/utils/resource"
 import { isPassingError } from "@/utils/server-errors"
@@ -829,8 +828,6 @@ export function useHostedStart(
   input: {
     prompt: string
     mode: Mode
-    size?: HostedSize
-    minutes?: number
     /** Says how it went. Default: a toast. */
     toast?: typeof showToast
     /** How a delivery time reads in that toast. */
@@ -860,8 +857,8 @@ export function useHostedStart(
   const plan = () => status()?.plan
   const [mode, setMode] = createSignal<Mode>(input.mode)
   const [prompt, setPrompt] = createSignal(input.prompt.slice(0, LIMITS.prompt))
-  const [size, setSize] = createSignal<HostedSize>(input.size ?? "standard")
-  const [minutes, setMinutes] = createSignal(input.minutes ?? 60)
+  const [size, setSize] = createSignal<HostedSize>("standard")
+  const [minutes, setMinutes] = createSignal(60)
   const [criteria, setCriteria] = createSignal("")
   const [deliverAt, setDeliverAt] = createSignal(timeInputValue(defaultDeliverBy(Date.now())))
   const [problem, setProblem] = createSignal<string>()
@@ -1069,22 +1066,6 @@ export function DialogRunOnCloudComputer(props: {
   })
   const unsure = () =>
     language.t(job.mode() === "morning" ? "vxs.codium.morning.unsure" : "vxs.commands.cloud.unsure")
-  // Done by Morning has a form of its own in the Signature shell, which takes over what was typed here.
-  const morning = () => {
-    if (hasDoor("morning")) dialog.close()
-    openDoor(
-      "morning",
-      {
-        computer: props.computer,
-        prompt: job.prompt(),
-        size: job.size(),
-        minutes: job.minutes(),
-        shut: props.shut,
-        onStarted: props.onStarted,
-      },
-      () => job.setMode("morning"),
-    )
-  }
 
   return (
     <Dialog title={COMPOSER_ACTION} description={HOSTED_LINE} class="hosted-dialog">
@@ -1099,7 +1080,7 @@ export function DialogRunOnCloudComputer(props: {
               role="tab"
               class="hosted-tab"
               aria-selected={job.mode() === "morning"}
-              onClick={morning}
+              onClick={() => job.setMode("morning")}
             >
               Done by Morning
             </button>
