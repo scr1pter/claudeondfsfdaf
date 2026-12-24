@@ -13,7 +13,7 @@ import { displayName } from "@/pages/layout/helpers"
 import { focusTerminalById } from "@/pages/session/helpers"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
-import { homePath } from "../composer/where-chips"
+import { homePath } from "../composer/home-path"
 import { SignatureHeader } from "../header"
 import { recentProjects } from "./new-session-model"
 

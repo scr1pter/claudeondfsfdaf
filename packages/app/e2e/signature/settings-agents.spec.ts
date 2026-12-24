@@ -320,7 +320,7 @@ test("Vectorscope's model comes from the same picker as the composer's", async (
     .getByRole("button", { name: /^Model, / })
     .click()
   await page.getByPlaceholder("Search models").fill("Haiku")
-  await page.getByRole("menuitemradio", { name: /Haiku/ }).click()
+  await page.locator('[data-option-key="vector-plan:claude-haiku-5-5"]').click()
   await expect(root(page).getByText("Your changes are not saved yet.")).toBeVisible()
   await expect(root(page).getByRole("button", { name: /^Model, .*Haiku/ })).toBeVisible()
   await root(page).getByRole("button", { name: "Variant Default", exact: true }).click()

@@ -121,6 +121,8 @@ export const browser = {
   "vxs.browser.card.noSteps.detail": "Each time Vector uses the page, the step shows up here.",
   "vxs.browser.menu.copyFailed": "Couldn’t copy the URL",
   "vxs.browser.openFailed": "Couldn’t open the page",
+  "vxs.browser.crashed": "This page stopped working",
+  "vxs.browser.crashed.detail": "Reload it to go on.",
   "vxs.browser.popupBlocked": "Couldn’t open your browser",
   "vxs.browser.popupBlocked.detail": "Allow pop-ups and try again.",
   "vxs.browser.shot.failed": "Couldn’t take a screenshot",

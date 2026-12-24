@@ -2,6 +2,7 @@ import { createMemo, createResource, createSignal, onCleanup } from "solid-js"
 import type { VectorClient } from "@vectordevai/sdk/v2/client"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
+import { held } from "@/utils/resource"
 import { ownerOnly, reading, sessionRuns } from "./research-model"
 
 const get = (client: VectorClient, runID: string) => client.memory.research.get({ runID }, { throwOnError: false })
@@ -33,11 +34,11 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
     () => ({ version: version(), client: sdk().client }),
     (source) => source.client.memory.research.list({}, { throwOnError: false }),
   )
-  const guest = createMemo(() => ownerOnly(listed.latest?.response?.status))
+  const guest = createMemo(() => ownerOnly(held(listed)?.response?.status))
   // The runs of this session, newest last: those its parts name, and those the store keeps for it.
   const runs = createMemo(() => {
     const known = new Set(lineage())
-    const stored = (listed.latest?.data?.runs ?? [])
+    const stored = (held(listed)?.data?.runs ?? [])
       .filter((item) => known.has(item.run.session_id))
       .toSorted((a, b) => a.run.created_at - b.run.created_at)
       .map((item) => item.run.id)
@@ -58,7 +59,12 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
         forgotten: gone(result.error),
       })),
   )
-  const detail = () => read.latest?.data
+  const detail = () => held(read)?.data
+  // An answer without the run.
+  const missing = () => {
+    const answer = read.loading ? undefined : held(read)
+    return answer && !answer.data ? answer : undefined
+  }
 
   // A run changed: read it again, at most every half second however many sources it reads at once.
   const timer: { id?: ReturnType<typeof setTimeout> } = {}
@@ -94,8 +100,12 @@ export function useResearchRun(input: { sessionID: () => string; runID: () => st
     /** The first read of the run is still on its way. */
     loading: () => read.loading && !detail(),
     /** The run could not be read, for a reason other than whose it is or that it was forgotten. */
-    failed: () => !read.loading && !!read.latest && !detail() && !read.latest.forgotten && !ownerOnly(read.latest.status),
-    forgotten: () => !read.loading && !!read.latest && !detail() && read.latest.forgotten,
+    failed: () => {
+      if (read.state === "errored") return true
+      const answer = missing()
+      return !!answer && !answer.forgotten && !ownerOnly(answer.status)
+    },
+    forgotten: () => !!missing()?.forgotten,
     reload: () => setVersion((value) => value + 1),
   }
 }

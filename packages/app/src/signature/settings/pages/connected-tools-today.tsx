@@ -11,7 +11,7 @@ import { useStopWorkQuestion } from "./stop-work"
 export default function ConnectedToolsToday(props: { directory?: string }) {
   const ctx = useFrameContext()
   const serverSync = useServerSync()
-  const running = useRunningWork()
+  const running = useRunningWork({ settled: true })
   const question = useStopWorkQuestion()
   return (
     <div data-vxs-connected-tools="">

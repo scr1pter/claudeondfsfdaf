@@ -34,6 +34,8 @@ export function SignatureChipRow(props: {
     /** There is no model to choose from: the chip opens this instead of its picker. */
     onConnect?: () => void
     title: string
+    /** A second hover line: zero data retention, while it holds here. */
+    note?: string
     keys: string
     providerID: string | undefined
     selection: ModelSelectorModelState
@@ -95,6 +97,7 @@ export function SignatureChipRow(props: {
                 missing={props.model.missing}
                 onConnect={props.model.onConnect}
                 title={props.model.title}
+                note={props.model.note}
                 keys={props.model.keys}
                 selection={props.model.selection}
                 truncate={fit().model}

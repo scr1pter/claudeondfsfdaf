@@ -13,6 +13,7 @@ import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
 import { AFTER_CLOSE, handFocus } from "../../frame/hand-focus"
+import { openSignatureOverlays } from "../../frame/overlays"
 import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
@@ -53,7 +54,7 @@ import {
   StatusBar,
   type Inspect,
 } from "./inspect-view"
-import { BrowserRunView } from "./run-view"
+import { BrowserRunView, cardKeys } from "./run-view"
 import { SiteData } from "./site-data"
 import { StepsDrawer } from "./steps-drawer"
 
@@ -176,19 +177,36 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       { defer: true },
     ),
   )
+  // The app's own overlays (the tour, Coordinated runs, a review sheet, the palette) stand over the whole stage.
+  createEffect(() => browser.cover("overlay", openSignatureOverlays().length > 0))
   onMount(() => {
     if (!browser.desktop) return
     // Menus and popovers of the rest of the app (the header's Panels menu lies over this panel) would open under the
-    // page. Each is a child of the body for as long as it is open.
+    // page, and so would a dialog of its own ("Restart to update?"). Each is a child of the body
+    // for as long as it is open.
     const look = () => {
       const page = browser.viewport()?.getBoundingClientRect()
       if (!page) return
-      const over = [...document.querySelectorAll("body > * [data-popper-positioner], body > [data-popper-positioner]")]
+      const over = [
+        ...document.querySelectorAll(
+          'body > * [data-popper-positioner], body > [data-popper-positioner], [data-vxs="dialog-frame"]',
+        ),
+      ]
         .filter((node) => !node.querySelector('[role="tooltip"]'))
         .map((node) => node.getBoundingClientRect())
         .some((box) => lies(box, page))
       browser.cover("other", over)
-      browser.cover("toast", [...document.querySelectorAll(TOASTS)].some((node) => lies(node.getBoundingClientRect(), page)))
+      // The page ends above a toast. Hiding it would take the keyboard from it, and the chat card with it; only a page
+      // with no room left above the toast is hidden.
+      const top = Math.min(
+        ...[...document.querySelectorAll(TOASTS)]
+          .map((node) => node.getBoundingClientRect())
+          .filter((box) => lies(box, page))
+          .map((box) => box.top - TOAST_GAP),
+      )
+      const room = top - page.top >= PAGE_LEAST
+      browser.cut(Number.isFinite(top) && room ? page.bottom - top : 0)
+      browser.cover("toast", Number.isFinite(top) && !room)
     }
     // Toasts come and go inside a region that stays. It may be drawn after this panel, so it is looked for each time.
     const regions = () =>
@@ -695,6 +713,16 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
   const short = () => props.inspect.framed() && !focused() && !!parts().host
   const value = () => draft() ?? (short() ? `${parts().host}${parts().path}` : url())
 
+  // An address kept for the user after Vector could not be stopped goes when another page comes, unless they are at it.
+  createEffect(
+    on(
+      url,
+      () => {
+        if (document.activeElement !== field) setDraft(undefined)
+      },
+      { defer: true },
+    ),
+  )
   // A blank tab opens ready to type into, unless the user is typing somewhere else.
   const ready = () => {
     const active = document.activeElement
@@ -719,7 +747,11 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
         const typed = value().trim()
         if (!typed) return
         field?.blur()
-        void props.browser.navigate(typed)
+        void props.browser.navigate(typed).then((taken) => {
+          if (taken || draft() !== undefined) return
+          setDraft(typed)
+          ready()
+        })
       }}
     >
       <Show when={props.inspect.framed() && !props.browser.loading()}>
@@ -789,6 +821,9 @@ function Address(props: { browser: BrowserController; inspect: Inspect }) {
 
 const TOAST_REGIONS = '[data-vxs="toast-region"], [data-component="toast-v2-region"], [data-component="toast-region"]'
 const TOASTS = '[data-vxs="toast"], [data-component="toast-v2"], [data-component="toast"]'
+/** Between the page's end and a toast, and the least height of a page worth showing above one. */
+const TOAST_GAP = 8
+const PAGE_LEAST = 160
 const lies = (box: DOMRect, page: DOMRect) =>
   box.width > 0 && box.right > page.left && box.left < page.right && box.bottom > page.top && box.top < page.bottom
 
@@ -802,6 +837,8 @@ function review(browser: BrowserController) {
   if (!browserRuns(browser.sessionKey)) return focusAsk()
   setRunCard(browser.sessionKey, { minimized: false, tab: "chat" })
   if (!api?.chatCard) return void requestAnimationFrame(focusAsk)
+  // The button is pressed in this page; the question is in the card's, which needs the keyboard to be answered.
+  cardKeys.take?.()
   askCopies(browser.sessionKey, { do: "review" })
 }
 
@@ -898,7 +935,7 @@ function RunControls(props: { browser: BrowserController }) {
             {t("vxs.browser.giveBack")}
           </button>
         </Match>
-        <Match when={props.browser.blank()}>
+        <Match when={props.browser.blank() && props.browser.vectorsPage()}>
           <button
             type="button"
             data-slot="plain"

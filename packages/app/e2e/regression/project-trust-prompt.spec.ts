@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page } from "../utils/test"
 import { fixture } from "../performance/timeline/session-timeline-stress.fixture"
 import {
   installStressTasks,
