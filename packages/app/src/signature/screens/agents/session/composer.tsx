@@ -26,6 +26,7 @@ import type { ExternalRuntime } from "@/features/agents/external-runtimes"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { showToast } from "@/utils/toast"
 import { homePath } from "../../../composer/home-path"
+import { RevealRow } from "../../../composer/where-chips"
 import { HostChip } from "../../../composer/where-chips"
 import { CustomModelDialog } from "./custom-model"
 import type { AgentRecord, InstalledAgentHost } from "./host"
@@ -266,7 +267,6 @@ function Mic(props: { onText: (text: string) => void }) {
 /** The repository this agent's workspace was made from. The composer's own chip reads the folder of a chat instead. */
 function RepositoryChip(props: { path: string }) {
   const language = useLanguage()
-  const platform = usePlatform()
   const serverSync = useServerSync()
   const name = () => getFilename(props.path) || props.path
   const path = () => homePath(props.path, serverSync().data.path.home)
@@ -292,13 +292,7 @@ function RepositoryChip(props: { path: string }) {
           <span data-slot="path">{path()}</span>
         </div>
         <VxsMenuSeparator />
-        <Show when={platform.openPath}>
-          {(open) => (
-            <VxsMenuItem onSelect={() => void open()(props.path)}>
-              {language.t(`vxs.composer.project.reveal.${platform.os ?? "macos"}`)}
-            </VxsMenuItem>
-          )}
-        </Show>
+        <RevealRow path={props.path} />
         <VxsMenuItem onSelect={() => void navigator.clipboard.writeText(props.path)}>
           {language.t("vxs.composer.project.copy")}
         </VxsMenuItem>

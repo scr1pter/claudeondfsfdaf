@@ -21,7 +21,7 @@ import { useSync } from "@/context/sync"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
 import type { NewSessionWorktreeMade } from "@/components/prompt-input/submit"
-import { sameRepository } from "@/context/draft-tab"
+import { localCheckout, sameRepository } from "@/context/draft-tab"
 import { useTabs, type DraftTab } from "@/context/tabs"
 import { createPromptInputController, createPromptProjectControls } from "@/pages/session/composer"
 import { localDirectory } from "@/pages/session/helpers"
@@ -94,6 +94,8 @@ export default function NewSessionPage() {
   const projectControls = createPromptProjectControls()
   const projectController = createPromptProjectController({
     controls: projectControls,
+    // The Signature picker takes the keyboard into its search field itself, once.
+    focusesItself: signature,
     onDone: () => inputRef?.focus(),
   })
 
@@ -110,11 +112,21 @@ export default function NewSessionPage() {
     if (draftID) tabs.updateDraft(draftID, { worktree: value })
   }
 
+  // A folder that is no repository belongs to the engine's "global" project, whose folder is "/": asking about that one
+  // would open the whole disk as a repository.
+  const repository = () => {
+    const project = sync().project
+    return project?.id === "global" ? undefined : project
+  }
   const projectRoot = createMemo(() => localDirectory(sync().project, sdk().directory))
   const newSessionWorktree = createMemo(() => {
     const chosen = chosenWorktree()
-    if (chosen) return chosen
-    if (sdk().directory !== projectRoot()) return sdk().directory
+    // "create" follows a draft into another folder, and only a git repository can have a worktree.
+    const known = sync().project
+    const plain = !!known && (known.id === "global" || known.vcs !== "git")
+    if (chosen && !(chosen === "create" && plain)) return chosen
+    const project = repository()
+    if (project && sdk().directory !== project.worktree) return sdk().directory
     return "main"
   })
   const localBranch = createMemo(() => serverSync().child(projectRoot())[0].vcs?.branch)
@@ -193,7 +205,15 @@ export default function NewSessionPage() {
   )
 
   const changeWorktree = (value: string) =>
-    chooseWorktree(value === "main" && projectRoot() !== sdk().directory ? projectRoot() : value)
+    chooseWorktree(
+      value === "main"
+        ? localCheckout({
+            opened: sdk().directory,
+            root: repository()?.worktree,
+            worktrees: repository()?.sandboxes ?? [],
+          })
+        : value,
+    )
 
   // Not for a draft that was moved meanwhile: its next message belongs in the repository it is in now.
   const worktreeMade: NewSessionWorktreeMade = (directory, from) => {
@@ -264,10 +284,7 @@ export default function NewSessionPage() {
                 }
                 onDelete={(workspace) =>
                   dialog.show(() => (
-                    <DialogDeleteWorkspace
-                      directory={workspace}
-                      onDelete={() => void deleteWorkspace(workspace)}
-                    />
+                    <DialogDeleteWorkspace directory={workspace} onDelete={() => void deleteWorkspace(workspace)} />
                   ))
                 }
                 onDone={() => inputRef?.focus()}
