@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { GitConfig } from "./git-config"
 import { GitState } from "./git-state"
+import { ProcessIsolation } from "./process-isolation"
 import { outsideRepository } from "./util/outside-repository"
 import { WorkTree } from "./util/work-tree"
 
@@ -152,7 +153,10 @@ export function keep(all: readonly Entry[], env: NodeJS.ProcessEnv): Kept {
 const git = (place: { readonly cwd: string }, env: NodeJS.ProcessEnv, args: readonly string[]) => {
   const file = outsideRepository(process.platform === "win32" ? ["git.com", "git.exe"] : ["git"], place.cwd, env)
   if (!file) return undefined
-  return spawnSync(file, args, {
+  // Such a build starts nothing this way, and a git it does start is inside its isolation (cross-spawn-spawner.ts).
+  if (ProcessIsolation.required() && ProcessIsolation.nativeBuild().enabled) return undefined
+  const isolated = ProcessIsolation.launch(file, args, { cwd: place.cwd, env })
+  return spawnSync(isolated.file, isolated.args, {
     cwd: place.cwd,
     env,
     encoding: "utf8",

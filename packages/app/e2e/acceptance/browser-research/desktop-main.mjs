@@ -9,9 +9,9 @@
 // /activity?since=N), and quits (POST /quit). For Preview's own tools it takes their commands (POST /inspect) and
 // returns what the window was told (GET /inspected?since=N), and it reads the logs Inspect shows (POST /logs). POST
 // /input gives the page in the Preview pointer and key input as the user's own, POST /page runs a script in it and
-// returns the value, POST /devtools opens or closes developer tools on it, POST /crash ends its process, and GET /view says
+// returns the value, POST /devtools opens or closes developer tools on it, POST /crash ends its process, POST /dark gives the app a dark or a light look, and GET /view says
 // where its view is and gives a picture of it as it is drawn.
-import { app, BrowserWindow } from "electron"
+import { app, BrowserWindow, nativeTheme } from "electron"
 import { createServer } from "node:http"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -90,6 +90,11 @@ app
       }
       if (request.method === "POST" && url.pathname === "/crash") {
         shown().forcefullyCrashRenderer()
+        response.end("{}")
+        return
+      }
+      if (request.method === "POST" && url.pathname === "/dark") {
+        nativeTheme.themeSource = JSON.parse(Buffer.concat(chunks).toString()).on ? "dark" : "light"
         response.end("{}")
         return
       }

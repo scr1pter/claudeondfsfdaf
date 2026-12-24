@@ -2230,12 +2230,13 @@ describe("vector github review: the workflow's command end to end", () => {
 
   // INV-S5 on the path a runner takes: the step's CLI holds the job's credentials, and no credential-named variable
   // reaches the children it starts. Its git here starts through core's spawner, as the shell tool's commands and
-  // formatters do; MCP and language servers meet the same filter on their own paths. The checkout runs a recorder in
-  // place of upload-pack. git starts it, with git's own environment, for every fetch from origin, and it writes down
-  // which of the probed names it was given: names only, never values. One exception is pinned here rather than left
-  // out: Vector hands its own fetches the step's token as git's auth header in GIT_CONFIG_VALUE_0, by design, and git
-  // clears only GIT_CONFIG_COUNT for a local transport, so the header still reaches what git starts. Keeping it from
-  // what a model can start is V16's sandbox's job.
+  // formatters do; MCP and language servers meet the same filter on their own paths. The person's own git settings run a
+  // recorder in place of upload-pack (one that only the checkout names is started by no git of Vector's). git starts it,
+  // with git's own environment, for every fetch from origin, and it writes down which of the probed names it was given:
+  // names only, never values. One exception is pinned here rather than left out: Vector hands its own fetches the step's
+  // token as git's auth header in GIT_CONFIG_VALUE_0, by design, and git clears only GIT_CONFIG_COUNT for a local
+  // transport, so the header still reaches what git starts. Keeping it from what a model can start is V16's sandbox's
+  // job.
   cliIt.live(
     "no credential-named variable reaches the step's children: the review's git fetches see no GITHUB_TOKEN, ACTIONS_* or listed secret",
     ({ llm, vector, home }) =>
@@ -2264,7 +2265,16 @@ describe("vector github review: the workflow's command end to end", () => {
             ].join("\n"),
           ),
         )
-        yield* Effect.promise(() => git(runner, "config", "remote.origin.uploadpack", `sh '${recorder}'`))
+        yield* Effect.promise(() =>
+          git(
+            runner,
+            "config",
+            "--file",
+            path.join(home, ".gitconfig"),
+            "remote.origin.uploadpack",
+            `sh '${recorder}'`,
+          ),
+        )
         const result = yield* vector.actionsStep(["github", "review"], {
           cwd: runner,
           timeoutMs: 100_000,
@@ -2304,7 +2314,9 @@ describe("vector github review: the workflow's command end to end", () => {
             ["i=0", `while [ $i -lt 300 ]; do echo $i >> '${beat}'; i=$((i + 1)); sleep 0.2; done`, ""].join("\n"),
           ),
         )
-        yield* Effect.promise(() => git(runner, "config", "remote.origin.uploadpack", `sh '${hang}'`))
+        yield* Effect.promise(() =>
+          git(runner, "config", "--file", path.join(home, ".gitconfig"), "remote.origin.uploadpack", `sh '${hang}'`),
+        )
         const step = yield* Effect.forkChild(
           vector.actionsStep(["github", "review"], {
             cwd: runner,

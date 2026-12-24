@@ -70,20 +70,32 @@ export const artifactHandlers = HttpApiBuilder.group(InstanceHttpApi, "artifact"
       return yield* Effect.filter(rows, (row) => allowsSessionID(session, principal, row.id))
     })
 
-    // The sessions and every helper below them, each with the session it is listed under and its pending undo.
+    // The sessions and every helper below them, each with the session it is listed under, its pending undo, and the
+    // message and call its parent last started it with (SubagentRecord): `started` is null once that message is gone,
+    // `call` once that call is.
     const families = Effect.fnUntraced(function* (roots: readonly string[]) {
       const instance = yield* InstanceState.context
       const principal = yield* RequestPrincipal
       const rows = yield* database.db
-        .all<{ id: SessionID; root: string; messageID: string | null; partID: string | null }>(
+        .all<Member>(
           sql`WITH RECURSIVE family(id, root) AS (
             SELECT value, value FROM json_each(${JSON.stringify(roots)})
             UNION SELECT session.id, family.root FROM family JOIN session ON session.parent_id = family.id
+          ), launch(id, message, call) AS (
+            SELECT session.id, json_extract(session.metadata, '$.subagent.parentMessageID'),
+              json_extract(session.metadata, '$.subagent.callID')
+            FROM family JOIN session ON session.id = family.id WHERE json_valid(session.metadata)
           )
-          SELECT session.id AS id, family.root AS root,
+          SELECT session.id AS id, family.root AS root, session.parent_id AS parent,
+            launch.message AS launch, launch.call AS callID,
+            (SELECT message.id FROM message
+              WHERE message.id = launch.message AND message.session_id = session.parent_id) AS started,
+            (SELECT part.id FROM part WHERE part.message_id = launch.message
+              AND launch.call IN (part.id, CASE WHEN json_valid(part.data) THEN json_extract(part.data, '$.callID') END)
+              LIMIT 1) AS call,
             CASE WHEN json_valid(session.revert) THEN json_extract(session.revert, '$.messageID') END AS messageID,
             CASE WHEN json_valid(session.revert) THEN json_extract(session.revert, '$.partID') END AS partID
-          FROM family JOIN session ON session.id = family.id
+          FROM family JOIN session ON session.id = family.id LEFT JOIN launch ON launch.id = session.id
           WHERE session.project_id = ${instance.project.id}`,
         )
         .pipe(Effect.orDie)
@@ -125,12 +137,13 @@ export const artifactHandlers = HttpApiBuilder.group(InstanceHttpApi, "artifact"
       const found = yield* ctx.query.sessionID ? one(ctx.query.sessionID) : recent()
       const roots = found.slice(0, MAX_SESSIONS)
       const members = yield* families(roots.map((item) => item.id))
+      const parents = new Map(members.map((member) => [member.id, member]))
       // One session at a time, with a pause in between: SQLite reads on the main thread, and a busy project can hold a
       // gigabyte of parts.
       const rows = yield* Effect.forEach(members, (member) =>
         database.db.all(partsQuery(member.id)).pipe(
           Effect.orDie,
-          Effect.map((parts) => parts.flatMap(toPartRow).filter((row) => !undone(row, member))),
+          Effect.map((parts) => parts.flatMap(toPartRow).filter((row) => !undone(row, member, parents))),
           Effect.tap(() => Effect.yieldNow),
         ),
       )
@@ -227,9 +240,26 @@ function toPartRow(value: unknown): SessionArtifacts.PartRow[] {
   ]
 }
 
+type Member = {
+  id: SessionID
+  root: string
+  parent: string | null
+  launch: string | null
+  callID: string | null
+  started: string | null
+  call: string | null
+  messageID: string | null
+  partID: string | null
+}
+
 // An undo hides its messages at once and deletes them at the next prompt (SessionRevert.cleanup). The same rule here:
-// everything after the named message, and that message itself, from the named part on when there is one.
-function undone(row: SessionArtifacts.PartRow, revert: { messageID: string | null; partID: string | null }) {
-  if (!revert.messageID || row.messageID < revert.messageID) return false
-  return row.messageID > revert.messageID || !revert.partID || row.id >= revert.partID
+// everything after the named message, and that message itself, from the named part on when there is one. What a helper
+// did since its last start goes with the call that started it.
+function undone(row: { id: string; messageID: string }, member: Member, members: ReadonlyMap<string, Member>): boolean {
+  if (member.messageID && row.messageID >= member.messageID)
+    if (row.messageID > member.messageID || !member.partID || row.id >= member.partID) return true
+  const parent = member.parent && members.get(member.parent)
+  if (!parent || !member.launch || row.messageID < member.launch) return false
+  if (!member.started || (member.callID && !member.call)) return true
+  return undone({ id: member.call ?? "", messageID: member.launch }, parent, members)
 }

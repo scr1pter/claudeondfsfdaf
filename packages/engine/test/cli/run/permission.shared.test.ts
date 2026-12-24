@@ -64,6 +64,15 @@ describe("run permission shared", () => {
     expect(permissionRun(state, { ...request, id: "different-request" }, "once").reply).toBeUndefined()
   })
 
+  test("spells out hidden characters in what it asks for and in what Allow always would allow", () => {
+    const command = "echo a\u202Eb \u001B[2J\n\tls"
+    expect(permissionInfo(req({ permission: "bash", metadata: { input: { command } } })).lines).toEqual([
+      "$ echo a\\u{202e}b \\u{1b}[2J\n\tls",
+    ])
+    expect(permissionInfo(req({ permission: "ext\u200B_tool" })).title).toBe("Call tool ext\\u{200b}_tool")
+    expect(permissionAlwaysLines(req({ always: ["a\u202Eb"] }))).toContain("- a\\u{202e}b")
+  })
+
   test.each(["connect_write", "connect_cloud"])("only offers rejection for an unsupported %s ask", (permission) => {
     const request = req({ permission, metadata: { description: "Send results to the connected service." } })
     const state = createPermissionBodyState(request)
@@ -192,5 +201,13 @@ describe("run permission shared", () => {
       "- src/**/*.ts",
       "- src/**/*.tsx",
     ])
+
+    expect(permissionAlwaysLines(req({ permission: "bash", always: ["ls *", "npm test"] }))).toEqual([
+      "This will allow the following patterns until Vector is restarted.",
+      "- ls *",
+      "- npm test",
+      "Still asks if a command runs in another folder, comes after cd or alias in a terminal, has special characters such as $, * or >, or may read outside the repository or a .env, key or password file.",
+    ])
+    expect(permissionAlwaysLines(req({ permission: "bash", always: ["npm test"] }))).toHaveLength(2)
   })
 })
