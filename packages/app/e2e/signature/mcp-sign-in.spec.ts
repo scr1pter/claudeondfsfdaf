@@ -313,6 +313,32 @@ test("a second sign-in waits for the first, and each gets its own address", asyn
   ])
 })
 
+// The browser has just opened the sign-in's page, so this one does not wait: its address is to be pasted now.
+test("asked while a bug report is being written, it takes the report's place, and the report is back after it", async ({
+  page,
+}) => {
+  const app = await open(page)
+  const engine = Promise.withResolvers<void>()
+  app.held.until = engine.promise
+  await authorize(page).click()
+  await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Send feedback", exact: true }).click()
+  const report = page.locator('[data-vxs-dialog="feedback"]')
+  await page.keyboard.type("The panel jumps")
+  await expect(report.getByRole("textbox")).toHaveValue("The panel jumps")
+  engine.resolve()
+  await expect(ask(page)).toBeVisible()
+  await expect(report).toHaveCount(0)
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.type(ENDED)
+  await expect(field(page)).toHaveValue(ENDED)
+  await finish(page).click()
+  await expect(ask(page)).toHaveCount(0)
+  await expect.poll(app.callbacks).toHaveLength(1)
+  await expect(report.getByRole("textbox")).toHaveValue("The panel jumps")
+  await expect(report.getByRole("textbox")).toBeFocused()
+})
+
 test("asked late over another page, it gives the focus back to what was written there", async ({ page }) => {
   const app = await open(page)
   const engine = Promise.withResolvers<void>()
