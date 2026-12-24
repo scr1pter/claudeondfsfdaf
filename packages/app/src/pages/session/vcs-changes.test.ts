@@ -10,7 +10,7 @@ const answering = (status: number, body: unknown) =>
   })
 
 test("changes the engine lists are shown as they are", async () => {
-  const file = { file: "a.ts", patch: "", additions: 1, deletions: 0, status: "modified" }
+  const file = { file: "a.ts", patch: "", additions: 1, deletions: 0, status: "modified" as const }
   expect(await readVcsChanges(() => answering(200, [file]).vcs.diff({ mode: "git" }))).toEqual({
     files: [file],
     problem: undefined,
