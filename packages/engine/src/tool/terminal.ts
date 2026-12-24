@@ -233,9 +233,15 @@ const RECALLS: ReadonlySet<Key> = new Set([
 const CLOUD_CLIS = ["vercel", "supabase"]
 
 // The line the agent has typed into a terminal since it last submitted one, whether Vector knows it exactly (a key that
-// edits or recalls text, such as tab completion, arrows or history search, leaves it unknown), and whether the shell may
-// have filled it from somewhere else (history, the kill ring), so that it may run any command at all.
-type Line = { readonly text: string; readonly exact: boolean; readonly recalled?: boolean }
+// edits or recalls text, such as tab completion, arrows or history search, leaves it unknown), whether the shell may
+// have filled it from somewhere else (history, the kill ring), so that it may run any command at all, and whether a line
+// before it may have left a quote open, so that the shell reads it otherwise than it stands.
+type Line = {
+  readonly text: string
+  readonly exact: boolean
+  readonly recalled?: boolean
+  readonly quoted?: boolean
+}
 type Stroke = { readonly text: string } | { readonly key: Key }
 
 const EMPTY: Line = { text: "", exact: true }
@@ -550,7 +556,7 @@ export const TerminalTool = Tool.define<
                 command: line.text,
                 cwd: info.cwd,
                 shell,
-                unread: !line.exact || recalled || reader === "foreign",
+                unread: !line.exact || recalled || reader === "foreign" || (manual && line.quoted === true),
                 // A word of an unknown line that tab completion may have finished as a cloud CLI's name (`verc` and
                 // tab).
                 recalled:
@@ -867,6 +873,13 @@ function inManual(line: Line, strokes: readonly Stroke[], continuation?: string)
   ]
 }
 
+// Whether a line submitted at a shell's prompt may leave a quote open. It stays so until ctrl-c: which later quote closes
+// it depends on the shell. Only plain pairs count as closed. An escaped quote, a backtick or a here-document may be read
+// either way.
+function quoteOpen(text: string) {
+  return /\\['"]/.test(text) || /['"`]|<</.test(text.replace(/'[^'\\`]*'|"[^"\\`]*"/g, ""))
+}
+
 // What one stroke does to the pending line, and whether it hands the line over to run. Printable text appends,
 // backspace drops a character, ctrl-c and ctrl-u clear the line, a key that may recall text marks it recalled, and any
 // other key leaves it unknown. Enter after an unescaped continuation character (bash's `\`, PowerShell's backtick, cmd's
@@ -881,7 +894,11 @@ function press(line: Line, stroke: Stroke, continuation?: string): { line: Line;
     if ((continuation === "^" ? /\brem\b|:/i : /#/).test(line.text)) return { line: UNKNOWN, runs: true }
     return { line: { ...line, text: line.text.slice(0, -1) } }
   }
-  if (stroke.key === "enter") return { line: EMPTY, runs: true }
+  if (stroke.key === "enter")
+    return {
+      line: continuation && (line.quoted || quoteOpen(line.text)) ? { ...EMPTY, quoted: true } : EMPTY,
+      runs: true,
+    }
   // bash's operate-and-get-next and zsh's accept-line-and-down-history run the line as Enter does, then recall the
   // history line after it: none after a line typed new.
   if (stroke.key === "ctrl-o")
@@ -893,7 +910,8 @@ function press(line: Line, stroke: Stroke, continuation?: string): { line: Line;
   if (stroke.key === "ctrl-c") return { line: EMPTY }
   // In vi's command mode ctrl-u clears the line and keeps the mode, where the next letters are commands (`k` recalls a
   // line), so a line that may be there stays recalled. ctrl-c starts a new line in insert mode.
-  if (stroke.key === "ctrl-u") return { line: line.recalled ? { text: "", exact: false, recalled: true } : EMPTY }
+  if (stroke.key === "ctrl-u")
+    return { line: { ...(line.recalled ? { text: "", exact: false, recalled: true } : EMPTY), quoted: line.quoted } }
   if (RECALLS.has(stroke.key)) return { line: { ...line, exact: false, recalled: true } }
   return { line: { ...line, exact: false } }
 }

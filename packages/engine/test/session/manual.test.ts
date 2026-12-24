@@ -356,9 +356,31 @@ console.log("ready")`
         ["bash", "Z", "#unread Z"],
       ],
     ],
-    // PowerShell has no `exec`.
+    // What bash reads. PowerShell has no `exec`, and its grammar takes the open quote otherwise.
     ...(POSIX
       ? [
+          [
+            "a line inside a quote that the line before left open",
+            [
+              { text: 'true "', enter: true },
+              { text: 'true "; touch f; true "', enter: true },
+            ],
+            [
+              ["bash", "true", '#unread true "'],
+              ["bash", 'true "; touch f; true "', '#unread true "; touch f; true "'],
+            ],
+          ] as const,
+          [
+            "a line after one whose quotes only look like a pair",
+            [
+              { text: 'true \\" "x', enter: true },
+              { text: 'true "; touch f; true "', enter: true },
+            ],
+            [
+              ["bash", 'true \\"', '#unread true \\" "x'],
+              ["bash", 'true "; touch f; true "', '#unread true "; touch f; true "'],
+            ],
+          ] as const,
           [
             "keys for a program that took the shell's place",
             [{ text: `exec ${RUN}`, enter: true }, { text: "Z" }],
@@ -956,7 +978,10 @@ describe("the mode of a conversation", () => {
         yield* say(chat.id, "A note", { noReply: true })
         expect((yield* start(chat.id)).metadata).toEqual({ mine: 1, [PermissionMode.KEY]: started })
         expect((yield* start(chat.id, "full").pipe(Effect.flip))._tag).toBe("Manual.RefusedError")
-        yield* sessions.setMetadata({ sessionID: chat.id, metadata: { [PermissionMode.KEY]: { mode: "full", by: "x" } } })
+        yield* sessions.setMetadata({
+          sessionID: chat.id,
+          metadata: { [PermissionMode.KEY]: { mode: "full", by: "x" } },
+        })
         expect(yield* markOf(chat.id)).toEqual(started)
         yield* llm.tool("bash", bash("touch f"))
         const { questions } = yield* asked(say(chat.id, "Do it", { size: "standard" }), reject)
