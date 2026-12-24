@@ -31,3 +31,4 @@ One section for each version of the joined redesign that all of GitHub's tests r
 - merge: U24A Vector Local's lock on the computer icon, one set of access settings for all pages of the window
 - merge: U31B Review keeps its room beside the row's menu, two-server tests follow the push rule
 - merge: U43A the desktop names its WSL servers from the start, a made worktree is used by the next message
+- merge: U43A the everywhere tests take their launch screen away, Settings' column holds at every scale
