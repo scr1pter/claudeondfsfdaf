@@ -41,6 +41,7 @@ import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useSignature } from "@/signature/flag"
 import { handFocus } from "@/signature/frame/hand-focus"
 import { setPanelFacts } from "@/signature/session/panel-slots"
@@ -464,6 +465,8 @@ function CommitDialog(props: {
       // Closed while the check ran: that is a no.
       if (closed.signal.aborted || !dialogContext.isOpen()) return
       setChecking(false)
+      // The message was edited while the check ran: what was checked is not what would go out.
+      if (value !== message().trim()) return
       if (result.status !== "clean") {
         setWarned({ message: value, warning: commitWarning(result) })
         return
@@ -1561,6 +1564,12 @@ export default function Page() {
     )
   }
 
+  // Changes that are read now take the button's place, and the keyboard goes on in them.
+  const retryChanges = () =>
+    void vcsQuery.refetch().then((read) => {
+      if (read.data && !read.data.problem) setTree("asked", {})
+    })
+
   const reviewEmptyV2 = () => {
     // The list styles its empty slot; the loading text needs no classes of its own.
     if ((store.changes === "git" || store.changes === "branch") && !reviewReady()) {
@@ -1572,7 +1581,19 @@ export default function Page() {
     }
     // A folder that Vector did not read says so before anything about a plan.
     const problem = reviewProblem()
-    if (problem) return <SessionReviewEmptyChangesV2 problem={problem} />
+    if (problem)
+      return (
+        <SessionReviewEmptyChangesV2
+          problem={problem}
+          action={
+            <Show when={signature()}>
+              <VxsButton kind="secondary" size={24} aria-busy={vcsQuery.isFetching} onClick={retryChanges}>
+                {language.t("vxs.review.tryAgain")}
+              </VxsButton>
+            </Show>
+          }
+        />
+      )
     return (
       <PlanChanges sessionID={params.id}>
         <SessionReviewEmptyChangesV2 />
@@ -1645,6 +1666,9 @@ export default function Page() {
     onModeChange: (mode: ChangeMode) => setStore("changes", mode),
     get empty() {
       return reviewEmptyV2()
+    },
+    get unread() {
+      return !!reviewProblem()
     },
     get footer() {
       return reviewFooterV2()
@@ -2321,9 +2345,9 @@ export default function Page() {
   type Origin = ReturnType<typeof origin> & { files: { overwrite?: string[] } }
 
   const halt = (sessionID: string, from: Origin) => {
-    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
-    // As Stop does: a queued message sent now would make the undo final.
+    // As Stop does, also between two runs: a queued message sent now would make the undo final.
     void followups.pause(from.server, sessionID, "aborted")
+    if (!from.target.data.session_working(sessionID)) return Promise.resolve()
     stopComputer(platform, sessionID)
     return from.client.session.abort({ sessionID }).catch(() => {})
   }

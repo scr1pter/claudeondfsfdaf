@@ -2436,13 +2436,19 @@ export default function NewLayout(props: ParentProps) {
   // toggle plus the agent-tree (selective merge), read-only main, or side-by-side
   // rendering. Takes the record accessor so live diffs stay reactive.
   const renderDiffReview = (recordAccessor: () => ParallelWorkspaceRecord) => {
+    const mainReason = () => {
+      const error = mainTree()?.error
+      return error === "Vector could not read the main working tree." ? "" : error
+    }
     const mainEmptyFallback = (
       <div class="rounded-2xl border border-[color:var(--vx-line)] bg-[#1d1d1f] px-5 py-8 text-center text-sm text-white/45">
         <Show
           when={mainWorkingTreeDiffResource.loading || mainTree()?.error === ""}
           fallback={
             <div role="status">
-              {mainTree()?.error || "Vector could not read the main working tree."}{" "}
+              {/* What could not be read, and then why, in the words that came with it. */}
+              Vector could not read the main working tree.{" "}
+              <Show when={mainReason()}>{(reason) => <span>{reason()} </span>}</Show>
               <button
                 type="button"
                 class="font-medium text-white/80 underline underline-offset-2 hover:text-white"
@@ -2453,7 +2459,11 @@ export default function NewLayout(props: ParentProps) {
             </div>
           }
         >
-          {mainWorkingTreeDiffResource.loading ? "Loading main working tree…" : "Main working tree is clean."}
+          {mainWorkingTreeDiffResource.loading
+            ? "Loading main working tree…"
+            : signature() && recordAccessor().isolation !== "git-worktree"
+              ? language.t("vxs.review.mainNoneCopy")
+              : "Main working tree is clean."}
         </Show>
       </div>
     )

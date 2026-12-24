@@ -11,6 +11,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { handleNotificationClick } from "@/utils/notification-click"
 import { useSignature } from "../../flag"
 import { useFrameContext } from "../../frame/frame-context"
+import { AFTER_CLOSE, handFocus } from "../../frame/hand-focus"
 import type { PanelContext } from "../../registry/context"
 import { askCopies, browserRuns, onCopyAsks, setBrowserView, surface } from "./control-store"
 import { createBrowserController } from "./controller"
@@ -95,7 +96,8 @@ function Main(props: { contextId: string }) {
           setBrowserView(key, "beside")
           if (layout.tabs().active() !== "preview") return
           layout.tabs().close("preview")
-          layout.view().reviewPanel.close()
+          // "Open in a window" goes with the panel, which drops the focus.
+          handFocus(layout.view().reviewPanel.close, AFTER_CLOSE, true)
         }
         if (now !== "back") return
         setWindows(props.contextId, undefined)

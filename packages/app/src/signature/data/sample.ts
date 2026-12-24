@@ -92,8 +92,6 @@ export type SignatureSample = {
   roadmap?: unknown
   /** Settings › Updates & about: the running version and the updater's state. */
   updater?: { version: string; state: UpdaterState }
-  /** The cheapest Codium plan that includes a model, by model id: the engine names one only for a model left out. */
-  codiumPlans?: Record<string, string>
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)

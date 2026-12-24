@@ -122,8 +122,15 @@ const base = {
   height: 800,
   show: false,
   autoHideMenuBar: true,
-  title: "Vector",
+  title: "Vector Dev",
 }
+
+test("a window keeps the name of its build, whatever its page is called", () => {
+  const win = open()
+  const event = { prevented: false, preventDefault: () => void (event.prevented = true) }
+  win.listeners.get("page-title-updated")!.forEach((fn) => fn(event, "Vector"))
+  expect([win.options.title, event.prevented]).toEqual(["Vector Dev", true])
+})
 
 describe("without the new design", () => {
   test.each([

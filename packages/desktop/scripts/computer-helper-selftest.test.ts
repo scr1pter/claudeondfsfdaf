@@ -10,7 +10,7 @@ import { Computer } from "@vectordevai/schema/computer"
 import { createFakeHelper, manualClock } from "../test/computer/fake-helper"
 import { encodeFrame, frameReader, type Line, type Received } from "../test/computer/transcript"
 import { WINDOWS_TEST_ARTIFACTS, type HelperManifest } from "./build-computer-helper"
-import { EXECUTABLE_NAMES } from "./channel-ids"
+import { WINDOWS_EXECUTABLE_NAMES } from "./channel-ids"
 import { readIdentity } from "./computer-helper-identity"
 import { WindowsCheckFailure } from "./computer-helper-windows-diagnostics"
 import {
@@ -649,7 +649,7 @@ test("Windows fixtures bind copied Caller/helper bytes and use only manifested n
     const running = await native.open()
     await running.dispose()
     const caller = channels[0]!.executable
-    expect(path.basename(caller)).toBe(`${EXECUTABLE_NAMES.beta}.exe`)
+    expect(path.basename(caller)).toBe(`${WINDOWS_EXECUTABLE_NAMES.beta}.exe`)
     expect(channels[0]!.args).toEqual(["--stdio"])
     expect(await readFile(caller)).toEqual(await readFile(prepared.files.caller))
     expect(await readFile(path.join(path.dirname(caller), "resources/computer/vector-computer.exe"))).toEqual(
@@ -753,12 +753,12 @@ test("Windows fixture launches only from its canonical owned directory through a
     })
     const channel = await native.open()
     expect(launches).toBe(1)
-    expect(await readFile(path.join(canonical, `${EXECUTABLE_NAMES.beta}.exe`))).toEqual(
+    expect(await readFile(path.join(canonical, `${WINDOWS_EXECUTABLE_NAMES.beta}.exe`))).toEqual(
       await readFile(prepared.files.caller),
     )
     await channel.dispose()
     await native.close()
-    await expect(readFile(path.join(canonical, `${EXECUTABLE_NAMES.beta}.exe`))).rejects.toThrow()
+    await expect(readFile(path.join(canonical, `${WINDOWS_EXECUTABLE_NAMES.beta}.exe`))).rejects.toThrow()
   } finally {
     await rm(prepared.root, { recursive: true, force: true })
   }
