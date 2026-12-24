@@ -222,7 +222,6 @@ export const WINDOWS_UNIT_FAILURE_LABELS = [
   "vector-computer.exe",
   "vector-desktop-beta.exe",
   "vector-desktop-dev.exe",
-  "vector-desktop.exe",
   "version-resource.file-description",
   "version-resource.fixed-bound",
   "version-resource.fixed-info",
