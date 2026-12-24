@@ -52,6 +52,8 @@ import {
   forgettable,
   holdLabel,
   importNotice,
+  importText,
+  NOT_UTF8,
   kindLabel,
   learnedWhen,
   originLabel,
@@ -1639,8 +1641,10 @@ function TransferCard(props: {
     if (!file || !current) return
     // A character takes at most 4 bytes, so a file larger than that is too long before a byte of it is read.
     if (file.size > IMPORT_CHARS * 4) return setNotice(TOO_LONG)
-    const text = await file.text().catch(() => undefined)
-    if (text === undefined) return setNotice("Vector could not read that file.")
+    const bytes = await file.arrayBuffer().catch(() => undefined)
+    if (!bytes) return setNotice("Vector could not read that file.")
+    const text = importText(bytes)
+    if (text === undefined) return setNotice(NOT_UTF8)
     if (text.length > IMPORT_CHARS) return setNotice(TOO_LONG)
     setBusy(true)
     const result = await current.memory.import({ text }).catch((cause: unknown) => ({ error: cause, data: undefined }))
