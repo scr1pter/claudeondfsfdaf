@@ -141,8 +141,18 @@ function evict(storage: Storage, keep: string, value: string) {
   }
 
   // It fits nowhere, so nothing is lost for it: the drafts and settings that made room come back.
-  for (const item of items) storage.setItem(item.key, item.value)
+  putBack(storage, items)
   return false
+}
+
+/** Each on its own: one the storage refuses does not cost the rest. */
+function putBack(storage: Storage, items: Evict[]) {
+  for (const item of items) {
+    try {
+      storage.setItem(item.key, item.value)
+      cacheSet(item.key, item.value)
+    } catch {}
+  }
 }
 
 function write(storage: Storage, key: string, value: string) {
@@ -154,6 +164,7 @@ function write(storage: Storage, key: string, value: string) {
     if (!quota(error)) throw error
   }
 
+  const former = storage.getItem(key)
   try {
     storage.removeItem(key)
     cacheDelete(key)
@@ -165,6 +176,7 @@ function write(storage: Storage, key: string, value: string) {
   }
 
   const ok = evict(storage, key, value)
+  if (!ok && former !== null) putBack(storage, [{ key, value: former }])
   return ok
 }
 

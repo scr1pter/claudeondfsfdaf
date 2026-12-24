@@ -8,6 +8,8 @@ type RemovePersistedType = typeof import("./persist").removePersisted
 class MemoryStorage implements Storage {
   /** How many characters of values fit. */
   room = Infinity
+  /** A key that can no longer be written. */
+  stuck: string | undefined
   private values = new Map<string, string>()
   readonly events: string[] = []
   readonly calls = { get: 0, set: 0, remove: 0 }
@@ -35,7 +37,7 @@ class MemoryStorage implements Storage {
     this.calls.set += 1
     this.events.push(`set:${key}`)
     if (key.startsWith("vector.quota")) throw new DOMException("quota", "QuotaExceededError")
-    if (key.startsWith("vector.throw")) throw new Error("storage set failed")
+    if (key.startsWith("vector.throw") || key === this.stuck) throw new Error("storage set failed")
     const others = [...this.values].reduce((sum, [name, held]) => (name === key ? sum : sum + held.length), 0)
     if (others + value.length > this.room) throw new DOMException("quota", "QuotaExceededError")
     this.values.set(key, value)
@@ -69,6 +71,7 @@ beforeAll(async () => {
 beforeEach(() => {
   storage.clear()
   storage.room = Infinity
+  storage.stuck = undefined
   storage.events.length = 0
   storage.calls.get = 0
   storage.calls.set = 0
@@ -106,6 +109,22 @@ describe("persist localStorage resilience", () => {
     expect(storage.getItem("vector.draft.other.dat:draft:prompt")).toBe("words nobody sent yet")
     expect(storage.getItem("vector.global.dat:settings")).toBe("{}")
     expect(storage.getItem("vector.quota.picture:draft:prompt")).toBeNull()
+  })
+
+  test("the words saved before a value that never fits stay, also when something else cannot be put back", () => {
+    const workspace = persistTesting.localStorageWithPrefix("vector.workspace.picture.dat")
+    workspace.setItem("session:1:prompt", "look at this")
+    workspace.setItem("session:2:prompt", "other words")
+    storage.setItem("vector.stuck", "x".repeat(50))
+    storage.stuck = "vector.stuck"
+    storage.room = 100
+    workspace.setItem("session:1:prompt", `look at this${"p".repeat(200)}`)
+
+    expect(storage.getItem("vector.workspace.picture.dat:session:1:prompt")).toBe("look at this")
+    expect(storage.getItem("vector.workspace.picture.dat:session:2:prompt")).toBe("other words")
+    // This window saves nothing more there, and still reads them.
+    expect(workspace.getItem("session:1:prompt")).toBe("look at this")
+    expect(workspace.getItem("session:2:prompt")).toBe("other words")
   })
 
   test("a value that fits once there is room takes it from the largest others only", () => {
