@@ -637,7 +637,11 @@ console.log("ready")`
           yield* llm.tool("read", { filePath: link })
           yield* llm.tool(tool, input)
           const { questions } = yield* asked(say(chat.id, "Do it", { model: using, size: "standard" }), reject)
-          expect(asks(questions)).toEqual([["edit", path.join("docs", "link.txt"), "kept.txt"]])
+          // Windows can name a file by where it lies, and then the question shows that name alone.
+          const names = asks(questions).map((ask) => (process.platform === "win32" ? [ask[0], ask.at(-1)] : ask))
+          expect(names).toEqual([
+            ["edit", ...(process.platform === "win32" ? [] : [path.join("docs", "link.txt")]), "kept.txt"],
+          ])
           expect(yield* tree(directory)).toBe(before)
         }
 

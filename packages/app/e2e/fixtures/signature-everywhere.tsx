@@ -67,6 +67,8 @@ const desktop = {
     },
     async update(request: EverywherePreferenceWire.Update) {
       writes.push(request)
+      // A real save takes long enough for the browser to drop the focus of a control that is off meanwhile.
+      await new Promise((done) => setTimeout(done, 120))
       if (request.revision !== read().revision) return { version: 1, kind: "stale" }
       const snapshot = { revision: request.revision + 1, everywhere: request.settings, locked: [] }
       sessionStorage.setItem(saved, JSON.stringify(snapshot))

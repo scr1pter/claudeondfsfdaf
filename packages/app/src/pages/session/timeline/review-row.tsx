@@ -101,6 +101,7 @@ export function TimelineReviewRow(props: {
                         passToBox(document.activeElement ?? undefined)
                       }}
                       onWorkspace={findings().canFix() ? () => findings().fix(finding) : undefined}
+                      remember={findings().canRemember()}
                     />
                   )}
                 </For>

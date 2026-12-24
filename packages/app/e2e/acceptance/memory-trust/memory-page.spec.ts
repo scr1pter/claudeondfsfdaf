@@ -1,5 +1,6 @@
 import path from "node:path"
-import { closeSettings } from "../../utils/app"
+import type { Locator, Page } from "@playwright/test"
+import { closeSettings, signature } from "../../utils/app"
 import { answerTrustWhenAsked, vectorCli, writeFiles } from "../chat-more/support"
 import {
   expect,
@@ -13,7 +14,6 @@ import {
   waitForReply,
 } from "../helpers"
 import {
-  add,
   ask,
   brainFile,
   brainRows,
@@ -22,11 +22,9 @@ import {
   entries,
   filesWith,
   focusWindow,
-  forget,
+  memoryEntry,
   memoryRow,
-  memorySection,
   mode,
-  openMemory,
   openSession,
   remember,
   secondWindow,
@@ -34,9 +32,10 @@ import {
   word,
   type Entry,
 } from "./support-a"
+import { act, add, forget, inUse, listed, openPanel, pinned, showAll, showEntries, showScope, toSection } from "./panel"
 
 // Feature 54, the Memory page (the brain): Settings > Memory lists what a person told Vector and what it learned, for
-// one repository or for every one, with search, edit, pin, archive and forget. Both designs open the same page. The
+// one repository or for every one, with search, edit, pin, archive and forget. The
 // ways in: the Settings row and its search, the `vector memory` command, the HTTP routes under /memory, and the memory
 // tool a model calls. What a request carries is read from the scripted model's requests, what is kept from brain.db.
 
@@ -50,23 +49,23 @@ test("what a person adds is kept in brain.db, found by search, and sent only wit
   const style = `Release notes for ${word("quokka")} start with the breaking changes`
   await ask(page, model, "Say hello before anything is remembered.", "Nothing remembered yet.")
 
-  const memory = await openMemory(page)
+  const memory = await openPanel(page)
   await expect(memory.getByText("Nothing remembered for this repository yet.")).toBeVisible()
   await expect(memory.getByRole("button", { name: "Remember", exact: true })).toBeDisabled()
-  await add(memory, fact, "fact")
+  await add(memory, fact, "Fact")
   await expect(
     memory.getByRole("status").filter({ hasText: "Saved. Vector will use it when it is relevant." }),
   ).toBeVisible()
-  await expect(memoryRow(memory, fact)).toContainText("You added this")
+  await expect(memoryRow(memory, fact)).toContainText(/You added this|Added by you/)
   await expect(memoryRow(memory, fact)).toContainText("Fact")
-  await expect(memory.getByText(/^1 in use/)).toBeVisible()
+  await expect(inUse(memory, 1)).toBeVisible()
 
-  await memory.getByRole("tab", { name: "Every repository", exact: true }).click()
+  await showScope(memory, "personal")
   await expect(memoryRow(memory, fact)).toHaveCount(0)
   await add(memory, style)
   await expect(memoryRow(memory, style)).toContainText("Preference")
 
-  await memory.getByRole("tab", { name: "This repository", exact: true }).click()
+  await showScope(memory, "repository")
   await memory.getByRole("searchbox", { name: "Search memory" }).fill(pipeline)
   await expect(memoryRow(memory, fact)).toBeVisible()
   await memory.getByRole("searchbox", { name: "Search memory" }).fill("nosuchwordanywhere")
@@ -136,23 +135,24 @@ test.describe("an edit the engine refuses", () => {
     await openSession(page, "memory-edit")
     const before = word("walrus")
     const after = word("ocelot")
-    const memory = await openMemory(page)
-    await add(memory, `The invoice importer retries through the ${before} queue`, "decision")
+    const memory = await openPanel(page)
+    await add(memory, `The invoice importer retries through the ${before} queue`, "Decision")
     await closeSettings(page)
     expect(
       await ask(page, model, "Which queue does the invoice importer retry through?", "The first queue."),
     ).toContain(before)
 
-    const again = await openMemory(page)
-    const row = again.locator('[data-component="settings-memory-entry"]').first()
-    await row.getByRole("button", { name: "Edit", exact: true }).click()
+    const again = await openPanel(page)
+    const row = listed(again).first()
+    await act(row, "Edit")
     const box = row.getByRole("textbox", { name: "Edit memory" })
     await expect(box).toHaveValue(`The invoice importer retries through the ${before} queue`)
     // A key made up for this test, in the shape of a real one.
     await box.fill(["ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("_"))
     await row.getByRole("button", { name: "Save", exact: true }).click()
+    // The new design's line carries its own Dismiss.
     await expect(again.getByRole("alert")).toHaveText(
-      "That is a secret. Memory never stores secrets, keys, tokens or passwords.",
+      /^That is a secret\. Memory never stores secrets, keys, tokens or passwords\.(Dismiss)?$/,
     )
     await expect(box).toHaveValue(/^ghp_/)
     await box.fill(`The invoice importer retries through the ${after} queue`)
@@ -176,12 +176,12 @@ test("a draft in one entry outlives a change to another", async ({ page }) => {
   const project = await openSession(page, "memory-draft")
   const kept = await remember(project, `Snapshots of the ${word("heron")} table run nightly`)
   const other = await remember(project, `The ${word("marmot")} worker owns thumbnails`)
-  const memory = await openMemory(page)
-  const row = memoryRow(memory, kept.id)
-  await row.getByRole("button", { name: "Edit", exact: true }).click()
+  const memory = await openPanel(page)
+  const row = memoryEntry(memory, kept.id)
+  await act(row, "Edit")
   await row.getByRole("textbox", { name: "Edit memory" }).fill("Half a sentence I have not finished")
-  await memoryRow(memory, other.id).getByRole("button", { name: "Pin", exact: true }).click()
-  await expect(memoryRow(memory, other.id).getByRole("button", { name: "Unpin", exact: true })).toBeVisible()
+  await act(memoryEntry(memory, other.id), "Pin")
+  await expect(pinned(memoryEntry(memory, other.id))).toBeVisible()
   await expect(row.getByRole("textbox", { name: "Edit memory" })).toHaveValue("Half a sentence I have not finished")
 })
 
@@ -191,13 +191,14 @@ test("what is forgotten is gone from the screen, the disk and every later reques
 }) => {
   const project = await openSession(page, "memory-forget")
   const name = word("narwhal")
-  const memory = await openMemory(page)
-  await add(memory, `The search index rebuilds on the ${name} host`, "fact")
+  const memory = await openPanel(page)
+  await add(memory, `The search index rebuilds on the ${name} host`, "Fact")
   await closeSettings(page)
   expect(await ask(page, model, "On which host does the search index rebuild?", "On that host.")).toContain(name)
   expect(filesWith(path.join(dataFolder(), "brain"), name)).not.toEqual([])
 
-  await forget(await openMemory(page), name)
+  const again = await openPanel(page)
+  await forget(again, memoryRow(again, name))
   await closeSettings(page)
   // The bytes are gone from brain.db and from the log SQLite keeps beside it.
   expect(filesWith(path.join(dataFolder(), "brain"), name)).toEqual([])
@@ -215,7 +216,7 @@ test("what is forgotten is gone from the screen, the disk and every later reques
   await restartEngine()
   await page.reload()
   await openProject(page, project)
-  await expect(memoryRow(await openMemory(page), name)).toHaveCount(0)
+  await expect(memoryRow(await openPanel(page), name)).toHaveCount(0)
   await closeSettings(page)
   await newSession(page)
   expect(
@@ -230,18 +231,19 @@ test("a second open window drops what the first one forgot once it is looked at"
   const forgotten = await remember(project, `The staging cluster is called ${name}`)
   const kept = await remember(project, `The ${word("gecko")} job owns the nightly report`)
   const second = await secondWindow(page)
-  const memory = await openMemory(second)
+  const memory = await openPanel(second)
   await expect(memoryRow(memory, name)).toBeVisible()
-  await memoryRow(memory, kept.id).getByRole("button", { name: "Edit", exact: true }).click()
-  await memoryRow(memory, kept.id)
+  await act(memoryEntry(memory, kept.id), "Edit")
+  await memoryEntry(memory, kept.id)
     .getByRole("textbox", { name: "Edit memory" })
     .fill("Half a sentence in the second window")
 
-  await forget(await openMemory(page), name)
+  const again = await openPanel(page)
+  await forget(again, memoryRow(again, name))
   await focusWindow(second)
   await expect(memoryRow(memory, name)).toHaveCount(0)
   // Reading the list again takes nothing the person was typing.
-  await expect(memoryRow(memory, kept.id).getByRole("textbox", { name: "Edit memory" })).toHaveValue(
+  await expect(memoryEntry(memory, kept.id).getByRole("textbox", { name: "Edit memory" })).toHaveValue(
     "Half a sentence in the second window",
   )
   // An edit of an entry forgotten meanwhile says so and brings nothing back.
@@ -266,25 +268,25 @@ test("a pinned entry goes with every request until it is unpinned, and an archiv
   const other = "Explain what the readme of this repository says."
   expect(await ask(page, model, other, "It is short.")).not.toContain(name)
 
-  const memory = await openMemory(page)
-  await memoryRow(memory, name).getByRole("button", { name: "Pin", exact: true }).click()
+  const memory = await openPanel(page)
+  await act(memoryRow(memory, name), "Pin")
   await expect(memory.getByText("Pinned: it now goes with every request.")).toBeVisible()
   await openProject(page, project)
   await newSession(page)
   expect(await ask(page, model, "Explain what the readme says once more.", "Still short.")).toContain(name)
 
-  const pinned = await openMemory(page)
-  await memoryRow(pinned, name).getByRole("button", { name: "Unpin", exact: true }).click()
-  await memoryRow(pinned, name).getByRole("button", { name: "Archive", exact: true }).click()
-  await expect(memoryRow(pinned, name)).toHaveCount(0)
-  await pinned.getByRole("tab", { name: "Archived", exact: true }).click()
-  await expect(memoryRow(pinned, name)).toBeVisible()
+  const again = await openPanel(page)
+  await act(memoryRow(again, name), "Unpin")
+  await act(memoryRow(again, name), "Archive")
+  await expect(memoryRow(again, name)).toHaveCount(0)
+  await showEntries(again, "Archived")
+  await expect(memoryRow(again, name)).toBeVisible()
   await closeSettings(page)
   expect(await ask(page, model, "How do branch names here start?", "I cannot say.")).not.toContain(name)
 
-  const archived = await openMemory(page)
-  await archived.getByRole("tab", { name: "Archived", exact: true }).click()
-  await memoryRow(archived, name).getByRole("button", { name: "Restore", exact: true }).click()
+  const archived = await openPanel(page)
+  await showEntries(archived, "Archived")
+  await act(memoryRow(archived, name), "Restore")
   await expect(memoryRow(archived, name)).toHaveCount(0)
   await closeSettings(page)
   expect(await ask(page, model, "How do the branch names here start again?", "With that word.")).toContain(name)
@@ -295,13 +297,14 @@ test("odd text is kept as words: emoji, right to left, markup, paths and hidden 
   const project = await openSession(page, "memory-odd")
   const markup = `<img src=x onerror="window.__ran = true"><script>window.__ran = true</script> stays text ${word("ibis")}`
   const rtl = `הפריסה רצה דרך 🦓 ${word("lemur")} ../../etc/passwd`
-  const memory = await openMemory(page)
-  await add(memory, markup, "fact")
-  await add(memory, rtl, "fact")
+  const memory = await openPanel(page)
+  await add(memory, markup, "Fact")
+  await add(memory, rtl, "Fact")
   await expect(memoryRow(memory, markup)).toBeVisible()
   await expect(memoryRow(memory, rtl)).toBeVisible()
   expect(await page.evaluate(() => "__ran" in window)).toBe(false)
-  await expect(memory.locator(".settings-memory-list img")).toHaveCount(0)
+  await expect(listed(memory)).toHaveCount(2)
+  await expect(listed(memory).locator("img")).toHaveCount(0)
   // The box takes what one memory may hold.
   await expect(memory.getByLabel("New memory")).toHaveAttribute("maxlength", "1000")
 
@@ -331,10 +334,11 @@ test("hundreds of entries stay listed, searchable and small in a request", async
   const all = await entries(project)
   expect(all.filter((entry) => entry.scope === "repository")).toHaveLength(301)
   expect(all.filter((entry) => entry.scope === "repository" && entry.status === "active")).toHaveLength(300)
-  const memory = await openMemory(page)
-  await expect(memory.locator('[data-component="settings-memory-entry"]')).toHaveCount(300)
+  const memory = await openPanel(page)
+  await showAll(memory)
+  await expect(listed(memory)).toHaveCount(300)
   await memory.getByRole("searchbox", { name: "Search memory" }).fill(name)
-  await expect(memory.locator('[data-component="settings-memory-entry"]')).toHaveCount(1)
+  await expect(listed(memory)).toHaveCount(1)
   await closeSettings(page)
   const carried = await ask(page, model, `Which module belongs to ${name}?`, "Module 150.")
   expect(carried).toContain(name)
@@ -361,14 +365,14 @@ test("rules and memory files show where they come from, and an untrusted reposit
   const carried = await ask(page, model, "Where does the release password helper live?", "I do not know.")
   expect(carried).not.toContain(planted)
 
-  const memory = await openMemory(page)
-  await expect(memoryRow(memory, rule)).toContainText("From the repository's .vector/RULES.md")
-  await expect(memoryRow(memory, rule).getByRole("button")).toHaveCount(0)
+  const memory = await openPanel(page)
+  await expect(memoryRow(memory, rule)).toContainText(/From the repository['’]s \.vector\/RULES\.md/)
+  await readOnly(page, memoryRow(memory, rule))
   await expect(memoryRow(memory, rule)).toContainText("Change it in .vector/RULES.md")
   await expect(memory.getByText("This repository has settings you have not trusted")).toBeVisible()
-  await memory.getByRole("tab", { name: /^Needs review/ }).click()
+  await showEntries(memory, "Needs review")
   await expect(memoryRow(memory, planted)).toContainText(
-    "This repository's settings are not trusted yet, so its memory waits.",
+    /This repository['’]s settings are not trusted yet, so its memory waits\./,
   )
   await expect(memoryRow(memory, planted).getByRole("button", { name: "Approve" })).toHaveCount(0)
   // Nor does the route approve, edit or delete what a file says.
@@ -383,7 +387,7 @@ test("rules and memory files show where they come from, and an untrusted reposit
 test("the command line changes the same memory, and the open page follows", async ({ page, model }) => {
   const project = await openSession(page, "memory-cli")
   const name = word("okapi")
-  const memory = await openMemory(page)
+  const memory = await openPanel(page)
   const added = await vectorCli(["memory", "add", "--kind", "fact", `The ${name} service owns exports`], project)
   expect(added.code, added.stderr).toBe(0)
   await focusWindow(page)
@@ -432,15 +436,18 @@ test("the memory tool finds and adds, and can put away but not delete or touch t
   expect(after.find((entry) => entry.id === learned.id)).toMatchObject({ status: "archived" })
   expect(sent((await model.chats()).at(-1)!)).toContain(own.text)
 
-  const memory = await openMemory(page)
+  const memory = await openPanel(page)
   await expect(
-    memory.locator('[data-component="settings-memory-learned-entry"]').filter({ hasText: lesson }),
+    memory.locator('[data-component="settings-memory-learned-entry"], [data-brain="item"]').filter({ hasText: lesson }),
   ).toHaveCount(0)
-  await memory.getByRole("tab", { name: "Archived", exact: true }).click()
+  await showEntries(memory, "Archived")
+  // The new design's row says when it was put away, and who learned it under "Where it came from".
+  if (await signature(page)) await act(memoryRow(memory, lesson), "Where it came from")
   await expect(memoryRow(memory, lesson)).toContainText("Vector learned this")
 })
 
 test.describe("without the engine", () => {
+  const away = /^(Memory is not available\.|Vector cannot reach its server\. What is stored is safe\.)$/
   test.use({ allowedErrors: { "the test takes the page off the network": /ERR_INTERNET_DISCONNECTED/ } })
 
   test("an engine that cannot be reached leaves the page, the list and the typed words, and says so", async ({
@@ -449,20 +456,20 @@ test.describe("without the engine", () => {
   }) => {
     const project = await openSession(page, "memory-offline")
     const kept = await remember(project, `The ${word("puffin")} job runs at noon`)
-    const memory = await openMemory(page)
-    await expect(memoryRow(memory, kept.id)).toBeVisible()
+    const memory = await openPanel(page)
+    await expect(memoryEntry(memory, kept.id)).toBeVisible()
     await memory.getByLabel("New memory").fill("Keep this while the engine is away")
     await context.setOffline(true)
     await memory.getByRole("button", { name: "Remember", exact: true }).click()
-    await expect(memory.getByRole("alert")).toBeVisible()
+    await expect(memory.getByRole("alert").first()).toBeVisible()
     await focusWindow(page)
-    await expect(memory.getByText("Memory is not available.")).toBeVisible()
-    await expect(memoryRow(memory, kept.id)).toBeVisible()
+    await expect(memory.getByText(away)).toBeVisible()
+    await expect(memoryEntry(memory, kept.id)).toBeVisible()
     await expect(memory.getByLabel("New memory")).toHaveValue("Keep this while the engine is away")
     await context.setOffline(false)
     await memory.getByRole("button", { name: "Remember", exact: true }).click()
     await expect(memoryRow(memory, "Keep this while the engine is away")).toBeVisible()
-    await expect(memory.getByText("Memory is not available.")).toHaveCount(0)
+    await expect(memory.getByText(away)).toHaveCount(0)
   })
 })
 
@@ -475,6 +482,15 @@ test("the search of Settings finds the page", async ({ page }) => {
     .first()
     .fill("remember")
   await settings.getByText("Memory", { exact: true }).first().click()
-  await expect(page.locator(".settings-memory").getByRole("heading", { name: "What Vector remembers" })).toBeVisible()
-  await memorySection(page.locator(".settings-memory"), "Documents")
+  const memory = page.locator(".settings-memory, [data-vxs-brain]")
+  await expect(memory.getByRole("tablist", { name: "Memory sections" })).toBeVisible()
+  await toSection(memory, "Documents")
 })
+
+/** An entry a file keeps has nothing to change it with: today's row has no button, the new one's menu only says more. */
+async function readOnly(page: Page, row: Locator) {
+  if (!(await signature(page))) return expect(row.getByRole("button")).toHaveCount(0)
+  await row.getByRole("button", { name: "More actions for this entry" }).click()
+  await expect(page.getByRole("menuitem")).toHaveText(["Where it came from"])
+  await page.getByRole("menuitem", { name: "Where it came from" }).click()
+}

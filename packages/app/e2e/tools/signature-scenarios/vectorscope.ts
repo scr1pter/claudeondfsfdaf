@@ -395,7 +395,18 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
       await page.route(
         (url) => url.pathname === "/zdr",
         (route) =>
-          json(route, { enabled: false, attested: [], review: { privacy: "standard", attested: [] }, models: [] }),
+          json(route, {
+            enabled: false,
+            forced: false,
+            locked: false,
+            attested: [],
+            held: [],
+            problems: [],
+            unreadable: [],
+            legacy: [],
+            review: { privacy: "standard", attested: [] },
+            models: [],
+          }),
       )
       // The session page fetches a voice model from the internet; nothing here may leave this computer.
       await page.route(/^https:\/\/([\w.-]+\.)?(huggingface\.co|hf\.co)\//, (route) => route.abort())

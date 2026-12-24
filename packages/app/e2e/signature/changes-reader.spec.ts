@@ -257,13 +257,16 @@ test("flag on: the mode control has the board's tooltip and menu width", async (
   await expect(check("Git changes")).toBeVisible()
   await expect(check("Last turn changes")).toBeHidden()
 
-  // The chip counts the files listed, the header those of the working tree.
+  // The chip counts the files listed, the header and the Panels menu those of the working tree.
   const badge = page.locator('[data-vxs-part="pane-badge"]')
   await expect(badge.first()).toHaveText("6")
   await page.getByRole("option", { name: "Last turn changes" }).click()
   await expect(slot(page, "summary-label")).toContainText("1 file changed last turn")
   await expect(badge.first()).toHaveText("1")
   await expect(page.locator('[data-vxs-tool="changes"]')).toContainText("6")
+  await page.locator('[data-vxs-tool="panels"]').click()
+  const row = page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Changes" })
+  await expect(row.locator('[data-slot="count"]')).toHaveText("6")
 })
 
 test("flag on: an edited comment is saved with Comment, as on the board", async ({ page }) => {

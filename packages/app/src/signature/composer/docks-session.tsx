@@ -295,7 +295,8 @@ function seen(button: Element) {
 export function focusFree(button: Element | null | undefined) {
   if (!button || !seen(button)) return false
   const active = document.activeElement
-  if (!active || active === document.body) return true
+  // A button that its own press turned off has dropped the focus: the person is still there, not gone.
+  if (!active || active === document.body) return !(lastFocused?.isConnected && lastFocused.matches(":disabled"))
   if (button.matches(ANSWERS.permission)) return false
   if (active.matches("[data-vector-session-conversation] .scroll-view__viewport")) return true
   // Attached files are a draft too.
@@ -305,6 +306,12 @@ export function focusFree(button: Element | null | undefined) {
     !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]')
   )
 }
+
+/** What had the focus last, also before this session's page was opened. */
+let lastFocused: Element | undefined
+document.addEventListener("focusin", (event) => {
+  lastFocused = event.target instanceof Element ? event.target : undefined
+})
 
 /** The button an ask put the focus on by itself, until the person has gone to the ask with Tab. */
 let given: Element | undefined
