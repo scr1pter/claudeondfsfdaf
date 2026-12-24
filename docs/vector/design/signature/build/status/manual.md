@@ -95,6 +95,20 @@ already run in the background, agents of other makers started from Host locally,
 settings name, which starts when one of its files is read. A program that holds the server's
 password cannot loosen Manual, but it can still answer a single question, as it could before.
 
+Known, and left as it is:
+
+- A permission setting that goes from allow to ask while a turn runs counts from the next question in a conversation in
+  Manual, and elsewhere from the next message. Where the person's own settings allow everything, the box says Full access
+  and the conversation has no mark, so there it is the next message too.
+- An answered "Always allow" for `git status` also covers a bare repository inside the folder whose own settings name a
+  program (`core.fsmonitor`). For the later list: limit it to the conversation's own repository.
+- A conversation deleted while a step still streams: the step ends on its own.
+- A saved copy of a conversation (export and import) has no mode.
+- Whoever holds the server's password can write the person's global settings, and so allow everything.
+- In today's design nothing in the window shows that a conversation of another repository waits for an answer.
+- A rule for one agent in the person's own settings counts in the engine, but the box does not name it.
+- A step of a race asks for each of its copies; one "Allow once" answers one of them.
+
 ## A person must try
 
 - A new conversation in Manual with a real model: an edit shows its diff, a command shows itself, and Always allow makes
