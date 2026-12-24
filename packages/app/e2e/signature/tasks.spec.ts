@@ -243,8 +243,14 @@ test("flag on: Ask the agent on a finding stays in this conversation while a que
     .getByRole("article", { name: /^Vectorscope finding/ })
     .getByRole("button", { name: "Ask the agent" })
     .click()
-  // It waits behind the question, as a typed message does.
+  // In the box, to be read and sent; then it waits behind the question, as every message does.
+  const dock = page.locator('[data-component="session-prompt-dock"]')
+  const box = dock.locator('[contenteditable="true"]').last()
+  await expect(box).toContainText("Vectorscope found a problem")
+  await expect(page.getByRole("button", { name: "Steer" })).toHaveCount(0)
+  await dock.locator('[data-action="prompt-submit"]').last().click()
   await expect(page.getByRole("button", { name: "Steer" })).toBeVisible()
+  await expect(box).toHaveText("")
   await expect(page.locator("#main-content, main").first()).toContainText("Vectorscope found a problem")
   await expect(page).toHaveURL(/ses_warn/)
   expect(made).toEqual([])
