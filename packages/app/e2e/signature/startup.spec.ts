@@ -429,6 +429,36 @@ test("in a small window the error page scrolls and nothing sticks out", async ({
   expect(await screen(page, "crash").evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
 })
 
+test("the desktop's menu waits while a dialog is open, as the app's own shortcuts do", async ({ page }) => {
+  const setup = scenario()
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, { storage: setup.storage })
+  await page.goto(`/e2e/fixtures/signature-startup.html?alone=1&session=${encodeURIComponent(setup.paths.session)}`)
+  // On a Mac the keys of the menu go to the menu, never to the page.
+  const menu = (id: string) =>
+    page.evaluate((id) => (window as { __startup?: { menu?: (id: string) => void } }).__startup!.menu!(id), id)
+  const project = page.locator('[data-vxs-part="tree-project"]').first()
+  await project.locator('[data-component="vxs-tree-project"]').hover()
+  await project.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Edit repository…" }).click()
+  const dialog = page.getByRole("dialog", { name: "Edit repository" })
+  await expect(dialog).toBeVisible()
+  await menu("vector.navigation.toggle")
+  await menu("session.new")
+  // Saving the logs changes nothing on the page.
+  await menu("logs.export")
+  await expect.poll(() => calls(page)).toContain("logs")
+  await expect(dialog).toBeVisible()
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
+
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await menu("vector.navigation.toggle")
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
+})
+
 /** The app itself, at a session whose own record the engine cannot read. Its messages and the list are fine. */
 async function openDamaged(page: Page, id?: string) {
   const setup = scenario()
