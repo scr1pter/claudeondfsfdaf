@@ -2188,14 +2188,14 @@ export default function Page() {
     return true
   }
 
-  const followupDock = createMemo(() => {
+  // A row that says the same as before is the same row: drawn anew, it would drop the keyboard from its buttons.
+  const followupDock = createMemo<{ id: string; text: string; failed: boolean }[]>((before) => {
     const queue = followupQueue()
-    return (queue?.items ?? []).map((item) => ({
-      id: item.id,
-      text: followupText(item),
-      failed: queue?.failed === item.id,
-    }))
-  })
+    return (queue?.items ?? []).map((item) => {
+      const row = { id: item.id, text: followupText(item), failed: queue?.failed === item.id }
+      return before.find((old) => old.id === row.id && old.text === row.text && old.failed === row.failed) ?? row
+    })
+  }, [])
 
   // Send now and Retry: the item goes out at once (steering a running turn), and the queue resumes. An item can have
   // been queued before the engine knew modes, so it is told here too.

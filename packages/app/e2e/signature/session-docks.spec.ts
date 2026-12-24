@@ -278,6 +278,19 @@ test("a question minimizes to its text, and Escape dismisses it", async ({ page 
   await expect(app.editor).toBeFocused()
 })
 
+for (const on of [true, false])
+  test(`Minimize question by keyboard keeps the keyboard on Restore question${on ? "" : ", with the switch off"}`, async ({
+    page,
+  }) => {
+    await open(page, { ...busy, question: true }, { on })
+    await page.getByRole("button", { name: "Minimize question" }).focus()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("button", { name: "Restore question" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("button", { name: "Minimize question" })).toBeVisible()
+    await expect(page.getByRole("radio").first()).toBeFocused()
+  })
+
 test("Dismiss by keyboard leaves the message box the focus, and a second Enter sends nothing", async ({ page }) => {
   const app = await open(page, { ...busy, question: true })
   const dock = page.getByRole("region", { name: "Question from Vector" })
