@@ -25,11 +25,14 @@ export function keepFocus(root: HTMLElement) {
     // A button that saves is off until the answer is there: the focus it drops comes back to it then.
     if (last.element.isConnected) return last.element.matches(":disabled") ? giveFocusBack(last.element) : undefined
     last.element = undefined
-    if (document.activeElement && document.activeElement !== document.body) return
-    const home = last.keepers
-      .filter((keeper) => keeper.isConnected)
-      .flatMap((keeper) => keeper.querySelector<HTMLElement>(HOME) ?? [])[0]
-    ;(home ?? root.closest<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true })
+    // A page that gives the focus to a button of its own does so first.
+    requestAnimationFrame(() => {
+      if (document.activeElement && document.activeElement !== document.body) return
+      const home = last.keepers
+        .filter((keeper) => keeper.isConnected)
+        .flatMap((keeper) => keeper.querySelector<HTMLElement>(HOME) ?? [])[0]
+      ;(home ?? root.closest<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true })
+    })
   })
   observer.observe(root, { childList: true, subtree: true, attributeFilter: ["disabled"] })
   onCleanup(() => observer.disconnect())
