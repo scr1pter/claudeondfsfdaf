@@ -303,7 +303,8 @@ for (const on of [true, false]) {
     page,
   }) => {
     await open(page, { here: "off", box: "on" }, on)
-    await expect(pill(page)).toHaveText("Local on build-box.test")
+    if (on) await expect(pill(page)).toHaveAccessibleName(/^build-box\.test, Vector Local\b/)
+    if (!on) await expect(pill(page)).toHaveText("Local on build-box.test")
     await ask(page)
     await expect(page.getByText(/^(Off in Vector Local|Vector Local is on for build-box.test)/).first()).toBeVisible()
     await expect(page.getByRole("dialog")).toHaveCount(0)

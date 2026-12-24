@@ -1512,8 +1512,9 @@ test("a draft moved to another repository during a failed start does not take th
   await page.keyboard.press("Enter")
   const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
   await expect(button).toHaveAttribute("aria-busy", "true")
-  await pills(page).filter({ hasText: "vector-codium" }).click()
-  await expect(chip(page, "project")).toHaveText("vector-codium")
+  // A short name, so that the branch chip fits the row in every machine's font (else the picker has the choice).
+  await pills(page).filter({ hasText: "vectordev.ai" }).click()
+  await expect(chip(page, "project")).toHaveText("vectordev.ai")
   await expect(chip(page, "branch")).toHaveText("New worktree")
   // It is the same message, so it is still on its way.
   await expect(button).toBeDisabled()
@@ -1526,7 +1527,7 @@ test("a draft moved to another repository during a failed start does not take th
   failing.on = false
   await editor(page).click()
   await page.keyboard.press("Enter")
-  await expect.poll(() => sent.created).toEqual([`${HOME}/vector-codium`])
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vectordev.ai`])
 })
 
 test("a draft whose worktree is gone says which one, and Local checkout can be picked", async ({ page }) => {
