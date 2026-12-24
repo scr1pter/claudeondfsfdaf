@@ -1137,8 +1137,8 @@ describe("tabs", () => {
     const calls = { count: 0 }
     form.executeJavaScriptInIsolatedWorld = (async () => {
       calls.count++
-      // The selector is found, its field is looked at and takes the focus, and the focus stays.
-      return calls.count === 1 ? true : calls.count <= 3 ? { ok: true } : false
+      // The page is drawn and the selector found, its field is looked at and takes the focus, and the focus stays.
+      return calls.count <= 2 ? true : calls.count <= 4 ? { ok: true } : false
     }) as never
     const send = form.sendInputEvent.bind(form)
     form.sendInputEvent = (input) => {
