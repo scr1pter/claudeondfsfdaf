@@ -16,7 +16,7 @@ import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
-import { keyStays, overrideKeymap, recordedKeys } from "./override-keys"
+import { keyStays, overrideKeymap, recordedKeys, recordsKeys } from "./override-keys"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
 
@@ -44,7 +44,7 @@ export function useSignatureCommands() {
   // Capture phase on window runs before CommandProvider's document listener, so a legacy command bound to the same keys
   // (⌘⇧E prompt mode, ⌘⇧L add selection, ⌘B home) does not also fire while the shell is on.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (command.suspended() || dialog.active) return
+    if (command.suspended() || dialog.active || recordsKeys(event)) return
     const target = keydownCommand(event, { palette: new Set(), keymap: overrides() })
     if (!target || target === "palette") return
     if (keyStays(event) && recordedKeys(target, settings.current.keybinds) === undefined) return
@@ -101,7 +101,12 @@ export function SignatureFrame() {
   const language = useLanguage()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
-  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`))
+  createEffect(() =>
+    document.documentElement.style.setProperty(
+      "--vxs-toast-left",
+      `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`,
+    ),
+  )
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
   return (

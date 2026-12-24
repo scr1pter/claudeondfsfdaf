@@ -92,20 +92,19 @@ export function SignatureChipRow(props: {
         </Show>
         <div data-part="how">
           <div data-part="how-inner">
-            <Show when={!props.model.loading}>
-              <ModelChip
-                name={props.model.name}
-                missing={props.model.missing}
-                onConnect={props.model.onConnect}
-                title={props.model.title}
-                note={props.model.note}
-                keys={props.model.keys}
-                selection={props.model.selection}
-                truncate={fit().model}
-                glyph={fit().step >= 5}
-                onClose={props.model.onClose}
-              />
-            </Show>
+            <ModelChip
+              loading={props.model.loading}
+              name={props.model.name}
+              missing={props.model.missing}
+              onConnect={props.model.onConnect}
+              title={props.model.title}
+              note={props.model.note}
+              keys={props.model.keys}
+              selection={props.model.selection}
+              truncate={fit().model}
+              glyph={fit().step >= 5}
+              onClose={props.model.onClose}
+            />
             <ModeChip mode={props.mode} quiet={fit().step >= 3} />
             <Show when={effort()}>
               <EffortChip effort={props.effort} quiet={fit().step >= 3} />

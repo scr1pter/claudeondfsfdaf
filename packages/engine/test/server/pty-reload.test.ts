@@ -17,6 +17,11 @@ afterEach(async () => {
 // A settings save reloads every folder, or one folder. A terminal that was running (a dev server) keeps running, so it
 // must still be listed and stoppable afterwards.
 const reloads = {
+  "its folder is disposed": async (app: ReturnType<typeof Server.Default>["app"], headers: HeadersInit) => {
+    const disposed = await app.request("/instance/dispose", { method: "POST", headers })
+    expect(disposed.status).toBe(200)
+    await disposed.text()
+  },
   "every folder reloads": () => AppRuntime.runPromise(disposeAllInstancesAndEmitGlobalDisposed().pipe(Effect.orDie)),
   "its folder's own config is saved": async (app: ReturnType<typeof Server.Default>["app"], headers: HeadersInit) => {
     const saved = await app.request("/config", {
