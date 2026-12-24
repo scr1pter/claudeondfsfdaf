@@ -167,7 +167,7 @@ export function createPlayer(element: HTMLElement, config: DemoConfig, board: Bo
    */
   const offer = () => {
     if (!replay) return
-    replay.hidden = !beats.length || (telling ? document.activeElement !== replay : !seen && !calm.matches)
+    replay.hidden = !beats.length || (telling ? !replay.matches(":focus-visible") : !seen && !calm.matches)
     part("replay-word")!.textContent = seen ? "Replay" : "Play"
   }
   /** A person is here: the story stops where it is, and the board is theirs. */

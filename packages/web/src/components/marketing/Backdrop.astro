@@ -3,7 +3,8 @@
 //
 // Every place on the screen holds a character, drawn by the graphics card in one pass, so a full screen of them costs no
 // more than a few. They stay put while the page scrolls, thin out behind words, which carry data-quiet, and rest while the
-// tab is hidden. For people who asked for less motion they stand still. Without WebGL there is only the page's colour.
+// tab is hidden. For people who asked for less motion they stand still. Without WebGL, or where the processor would have to
+// do the graphics card's work, there is only the page's colour.
 //
 // An element with data-mark is where they spell VECTOR: the ones inside the letters are lit.
 //
@@ -109,7 +110,11 @@
     }`
 
   function backdrop(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext("webgl", { antialias: false, powerPreference: "low-power" })
+    const gl = canvas.getContext("webgl", {
+      antialias: false,
+      powerPreference: "low-power",
+      failIfMajorPerformanceCaveat: true,
+    })
     if (!gl) return
     const less = matchMedia("(prefers-reduced-motion: reduce)")
     const program = gl.createProgram()
@@ -201,28 +206,49 @@
     // It starts well into the fall, so the first picture is already full.
     const seconds = () => (less.matches ? 60 : 60 + performance.now() / 1000)
     let timer = 0
+    let next = 0
     const frame = () => {
       draw(seconds())
       if (document.hidden || less.matches) return
-      timer = window.setTimeout(() => requestAnimationFrame(frame), 24)
+      timer = window.setTimeout(() => (next = requestAnimationFrame(frame)), 24)
+    }
+    // A hidden tab keeps the drawing it asked for until it is shown again, so both have to go or two would run.
+    const rest = () => {
+      clearTimeout(timer)
+      cancelAnimationFrame(next)
     }
     const run = () => {
-      clearTimeout(timer)
-      if (!document.hidden) requestAnimationFrame(frame)
+      rest()
+      if (!document.hidden) next = requestAnimationFrame(frame)
     }
 
-    new ResizeObserver(() => {
+    const ending = new AbortController()
+    const { signal } = ending
+    const resized = new ResizeObserver(() => {
       build()
       draw(seconds())
-    }).observe(canvas)
-    new ResizeObserver(survey).observe(document.body)
+    })
+    resized.observe(canvas)
+    const grown = new ResizeObserver(survey)
+    grown.observe(document.body)
     // Standing still, the characters are drawn again as the words move over them.
-    addEventListener("scroll", () => less.matches && requestAnimationFrame(() => draw(seconds())), { passive: true })
-    document.addEventListener("visibilitychange", run)
-    less.addEventListener("change", run)
+    addEventListener("scroll", () => less.matches && run(), { passive: true, signal })
+    document.addEventListener("visibilitychange", run, { signal })
+    less.addEventListener("change", run, { signal })
+    // The graphics card can drop a page's drawings, after sleep for one. A new canvas starts over once the page is seen.
     canvas.addEventListener("webglcontextlost", () => {
-      clearTimeout(timer)
+      rest()
+      ending.abort()
+      resized.disconnect()
+      grown.disconnect()
       delete document.documentElement.dataset.raining
+      const fresh = canvas.cloneNode() as HTMLCanvasElement
+      canvas.replaceWith(fresh)
+      const again = () => {
+        if (document.hidden) return document.addEventListener("visibilitychange", again, { once: true })
+        backdrop(fresh)
+      }
+      setTimeout(again, 1000)
     })
     build()
     run()
