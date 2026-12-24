@@ -3,10 +3,14 @@
 // and not a dialog: anything marked as a dialog takes Escape from the panels and pages beside it. Questions, answers
 // and their limits are today's (features/help).
 import { Tabs } from "@kobalte/core/tabs"
+import { useParams, useSearchParams } from "@solidjs/router"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from "solid-js"
+import { useGlobal } from "@/context/global"
 import { usePlatform } from "@/context/platform"
-import { useServerSDK } from "@/context/server-sdk"
+import { resolveRouteServer, useServer } from "@/context/server"
+import { useTabs } from "@/context/tabs"
+import { decode64 } from "@/utils/base64"
 import { useFrameContext } from "../frame/frame-context"
 import { closeSignatureOverlay } from "../frame/overlays"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
@@ -23,10 +27,12 @@ const SUGGESTIONS = ["vxs.help.suggest.parallel", "vxs.help.suggest.editor", "vx
 globalThis.window?.addEventListener(
   "keydown",
   (event) => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
+    if (event.key !== "Escape" || event.defaultPrevented) return
     if (!(event.target instanceof Element) || !event.target.closest("[data-vxs-help]")) return
-    event.preventDefault()
     event.stopImmediatePropagation()
+    // It takes back an input method's word: nobody else's, and not yet the drawer's.
+    if (event.isComposing) return
+    event.preventDefault()
     closeSignatureOverlay("help-drawer")
   },
   { capture: true },
@@ -35,7 +41,11 @@ globalThis.window?.addEventListener(
 function HelpDrawer(props: OverlayProps) {
   const ctx = useFrameContext()
   const platform = usePlatform()
-  const serverSDK = useServerSDK()
+  const global = useGlobal()
+  const server = useServer()
+  const tabs = useTabs()
+  const params = useParams<{ serverKey?: string }>()
+  const [search] = useSearchParams<{ draftId?: string }>()
   const id = createUniqueId()
   const docs = createMemo(() => drawerDocs(ctx))
   const [opened, setOpened] = createSignal<string>()
@@ -46,12 +56,23 @@ function HelpDrawer(props: OverlayProps) {
   takeFocus(() => field)
   hideBrowserPages()
 
+  // The server of the session or the draft on screen: the sidebar opens another server's without connecting to it.
+  const shown = () => {
+    if (params.serverKey) return [resolveRouteServer(global.servers.list(), decode64(params.serverKey))]
+    return tabs.store
+      .filter((tab) => tab.type === "draft" && tab.draftID === search.draftId)
+      .map((tab) => resolveRouteServer(global.servers.list(), tab.server))
+  }
+  const engines = () => [
+    ...new Set([server.current, ...shown()].map((item) => item && global.ensureServerCtx(item).sdk.client)),
+  ]
+
   const ask = (question: string) => {
     if (!question.trim() || conversation.busy) return
     void askHelp({
       question,
       context: contextFor(question, docs()),
-      hold: retentionHold(serverSDK().client, ctx.t("vxs.help.unread")),
+      hold: retentionHold(engines, ctx.t("vxs.help.unread")),
       noAnswer: ctx.t("vxs.help.noAnswer"),
     })
     // The suggestion that was pressed is gone, and the send button is off until the answer is there.

@@ -30,6 +30,18 @@ type Input = {
   /** The engine has zero data retention, and answers GET /zdr this way. */
   zdr?: (route: Route) => Promise<unknown>
   before?: (page: Page) => Promise<unknown>
+  /** A second server in the app's list, with the same repository. */
+  other?: { url: string; name: string }
+}
+
+const SERVER_KEY = "vector.global.dat:server"
+function withServer(saved: string, other: { url: string; name: string }) {
+  const value = JSON.parse(saved) as { projects: Record<string, unknown[]> }
+  return JSON.stringify({
+    ...value,
+    list: [{ type: "http", http: { url: other.url }, displayName: other.name }],
+    projects: { ...value.projects, [other.url]: value.projects.local!.slice(0, 1) },
+  })
 }
 
 async function open(page: Page, input: Input = {}) {
@@ -61,6 +73,7 @@ async function open(page: Page, input: Input = {}) {
     tour: true,
     storage: {
       ...setup.storage,
+      ...(input.other ? { [SERVER_KEY]: withServer(setup.storage[SERVER_KEY]!, input.other) } : {}),
       ...(input.notes ? { [NOTES_KEY]: JSON.stringify({ version: "0.0.1" }) } : {}),
       ...(input.agents === undefined ? {} : { [SAMPLE_KEY]: JSON.stringify({ update: { version: "2.0.1" } }) }),
       [FLAGS_KEY]: JSON.stringify(input.flags ?? { tour: true, providerVerified: true }),
@@ -647,6 +660,7 @@ test.describe("the Help drawer", () => {
       { json: ["zeroDataRetention"] },
       { json: "ok" },
       { json: { zeroDataRetention: "no" } },
+      { json: { workflows: true, zeroDataRetention: "true" } },
       { status: 200, contentType: "text/html", body: "<!doctype html><title>Vector</title>" },
       { status: 404, json: { error: "Not found" } },
       { status: 500, json: { zeroDataRetention: false } },
@@ -663,6 +677,94 @@ test.describe("the Help drawer", () => {
     await enter(page)
     await expect(help(page).getByRole("log")).toContainText("Answer 1")
     expect(asked).toHaveLength(1)
+  })
+
+  test("another server's session on screen has its say too, also when it comes up during the question", async ({
+    page,
+  }) => {
+    const other = { url: "http://127.0.0.1:4096", name: "Build server" }
+    const engine = { gate: Promise.resolve() }
+    const asked = await noteQuestions(page)
+    await open(page, {
+      other,
+      zdr: async (route) => {
+        const on = new URL(route.request().url()).hostname === "127.0.0.1"
+        if (!on) await engine.gate
+        await route.fulfill({ json: status(on), headers: CORS })
+      },
+    })
+    const own = page.url()
+    const row = page
+      .locator('[data-vxs-part="tree-host"]')
+      .filter({ hasText: other.name })
+      .locator('[data-component="vxs-tree-row"]')
+      .filter({ hasText: "Recheck keyboard" })
+      .first()
+    await row.click()
+    await expect(page).not.toHaveURL(own)
+    await openHelp(page)
+    await page.keyboard.type("Where is Settings?")
+    await page.keyboard.press("Enter")
+    const alert = help(page).getByRole("alert")
+    await expect(alert).toContainText("off while zero data retention is on")
+
+    // The app's own server says off, but the other one's session is there before it has said so.
+    await page.goBack()
+    await expect(page).toHaveURL(own)
+    const gate = Promise.withResolvers<void>()
+    engine.gate = gate.promise
+    const read = page.waitForRequest((request) => request.url().startsWith("http://localhost:4096/zdr"))
+    await field(page).press("Enter")
+    await read
+    await expect(alert).toHaveCount(0)
+    await row.click()
+    await expect(page).not.toHaveURL(own)
+    gate.resolve()
+    await expect(alert).toContainText("off while zero data retention is on")
+    await expect(field(page)).toHaveValue("Where is Settings?")
+    expect(asked).toHaveLength(0)
+
+    await page.goBack()
+    await expect(page).toHaveURL(own)
+    await field(page).press("Enter")
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    expect(asked).toHaveLength(1)
+  })
+
+  test("a suggestion leaves a held question in the box", async ({ page }) => {
+    const engine = { enabled: true }
+    const asked = await noteQuestions(page)
+    await open(page, { zdr: (route) => route.fulfill({ json: status(engine.enabled), headers: CORS }) })
+    await openHelp(page)
+    await page.keyboard.type("My own question")
+    await page.keyboard.press("Enter")
+    await expect(help(page).getByRole("alert")).toContainText("off while zero data retention is on")
+    const suggestion = help(page).getByRole("button", { name: "Where is the code editor?" })
+    await suggestion.click()
+    await expect(help(page).getByRole("alert")).toContainText("off while zero data retention is on")
+    await expect(field(page)).toHaveValue("My own question")
+    engine.enabled = false
+    await suggestion.click()
+    await expect(help(page).getByRole("log")).toContainText("Answer 1")
+    await expect(field(page)).toHaveValue("My own question")
+    expect(asked.map((item) => item.messages.map((message) => message.content))).toEqual([
+      ["Where is the code editor?"],
+    ])
+  })
+
+  test("Escape on a half-written word of an input method closes nothing", async ({ page }) => {
+    await open(page)
+    const changes = page.locator('[data-vxs-tool="changes"]')
+    await changes.click()
+    await expect(changes).toHaveAttribute("aria-pressed", "true")
+    await openHelp(page)
+    const session = await page.context().newCDPSession(page)
+    await session.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 })
+    await expect(field(page)).toHaveValue("にほ")
+    await page.keyboard.press("Escape")
+    await wait(page)
+    await expect(help(page)).toBeVisible()
+    await expect(changes).toHaveAttribute("aria-pressed", "true")
   })
 
   test("Escape still works beside it: in the Changes panel and in Settings", async ({ page }) => {
