@@ -248,12 +248,15 @@ export function DialogProvider(props: ParentProps) {
 /**
  * For a modal that is not a layer of this stack (a VxsDialog, a drawer of the new design). While a layer opened after
  * it lies above, the modal is inert, as a covered layer is: its focus trap would keep the keyboard from the layer.
- * When that layer is gone and nothing took the focus, it goes back to where it was.
+ * When that layer is gone and nothing took the focus, it goes back to where it was. While it is open the app's shortcuts
+ * wait, as they do for a layer (`hold`). Does nothing where there is no DialogProvider.
  */
 export function useLayersAbove(input: { panel: Accessor<HTMLElement | undefined>; open?: Accessor<boolean> }) {
   const ctx = useContext(Context)
   if (!ctx) return
   const open = createMemo(() => input.open?.() ?? true)
+  // It counts as an open dialog, so the app's shortcuts wait. A layer that opens over it leaves it as it is.
+  createEffect(() => open() && ctx.hold(() => undefined))
   const before = createMemo(on(open, (value) => new Set(value ? ctx.stack().map((item) => item.id) : undefined)))
   const covered = createMemo(() => open() && ctx.stack().some((item) => !before().has(item.id)))
   let last: Element | null = null

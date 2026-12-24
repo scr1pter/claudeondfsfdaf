@@ -16,7 +16,8 @@ export function SessionNotFound(props: {
   const hostName = useHostName()
   return (
     <div data-vxs-session-missing>
-      <div data-slot="words">
+      {/* It can take the place of a session that was open, so a screen reader is told. */}
+      <div data-slot="words" role="alert">
         <h1>{language.t("session.error.notFound")}</h1>
         <p>{language.t("session.error.notFound.description")}</p>
       </div>

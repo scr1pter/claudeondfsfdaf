@@ -10,11 +10,12 @@ import { usePlanMode } from "@/context/plan-mode"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
 import { showToast } from "@/utils/toast"
-import type { UsePlan } from "./use-plan"
+import type { PlanSession, UsePlan } from "./use-plan"
 
 // The mode chosen for a version, shared by the pane and the dock. Every new version starts at Manual again.
 const [chosen, setChosen] = createSignal<{ version: string; mode: SessionPlan.Mode }>()
-const [pending, setPending] = createSignal(false)
+// The sessions whose plan an action is on its way for.
+const [pending, setPending] = createSignal<readonly string[]>([])
 
 export function usePlanActions(plan: UsePlan) {
   const sdk = useSDK()
@@ -34,19 +35,23 @@ export function usePlanActions(plan: UsePlan) {
   const comments = () => prompt.context.items().filter((item) => !!item.plan)
   const failed = () => showToast({ title: language.t("vxs.plan.sendFailed"), variant: "error" })
 
-  // One at a time: a second press while the first is on its way would send twice.
+  // One at a time in a session: a second press while the first is on its way would send twice.
   const once = async (run: () => Promise<boolean>) => {
-    if (pending()) return false
-    setPending(true)
-    return run().finally(() => setPending(false))
+    const id = plan.session()?.id
+    if (!id || pending().includes(id)) return false
+    setPending((list) => [...list, id])
+    return run().finally(() => setPending((list) => list.filter((item) => item !== id)))
   }
   // A note in the conversation: no model reads it now, and it uses nothing.
-  const note = async (text: string, op: SessionPlan.Op, hidden: boolean) => {
-    const session = plan.session()
-    if (!session) return false
-    return sdk()
-      .client.session.prompt({
-        sessionID: session.id,
+  const note = async (
+    to: { session: PlanSession; client: ReturnType<typeof sdk>["client"] },
+    text: string,
+    op: SessionPlan.Op,
+    hidden: boolean,
+  ) =>
+    to.client.session
+      .prompt({
+        sessionID: to.session.id,
         agent: "plan",
         noReply: true,
         parts: [{ type: "text", text, metadata: { [SessionPlan.KEY]: op }, ...(hidden ? { synthetic: true } : {}) }],
@@ -58,18 +63,17 @@ export function usePlanActions(plan: UsePlan) {
           return false
         },
       )
-  }
-  const access = (value: SessionPlan.Mode) => {
-    const session = plan.session()
-    if (!session) return Promise.resolve(false)
-    planMode.setEnabled(false)
+  // Plan mode belongs to the session on screen, and another can be by the time a message is sent or refused.
+  const onScreen = (session: PlanSession) => planComposer(session.id) !== undefined
+  // Resolves to whether the engine has the mode; when not, the person was told why.
+  const access = (session: PlanSession, value: SessionPlan.Mode) => {
     if (value === "full") return permission.enableAutoAccept(session.id, session.directory)
     return permission.disableAutoAccept(session.id, session.directory)
   }
 
   return {
     /** An action is on its way; the buttons wait. */
-    pending,
+    pending: () => pending().includes(plan.session()?.id ?? ""),
     manualAsks: permission.manualAsks,
     /** "Run in", for this version of the plan. */
     mode,
@@ -80,26 +84,29 @@ export function usePlanActions(plan: UsePlan) {
     /** Approves the version on screen, with the comments that wait, and starts it. */
     approve: () =>
       once(async () => {
+        const session = plan.session()
         const held = plan.view().plan
         const target = composer()
-        if (!held || !target || plan.view().state !== "ready") return false
+        if (!session || !held || !target || plan.view().state !== "ready") return false
         const value = mode()
         const notes = comments()
+        const draft = prompt.capture()
+        planMode.setEnabled(false)
         // The run and its helpers go by the conversation's mode, so nothing is sent until the engine has it.
         const sent =
-          (await access(value)) &&
+          (await access(session, value)) &&
           (await target.send({
             text: language.t(value === "full" ? "vxs.plan.approve.full" : "vxs.plan.approve.manual"),
             op: { op: "approve", version: held.version, mode: value },
             context: notes,
           }))
         if (sent) {
-          for (const item of notes) prompt.context.remove(item.key)
+          for (const item of notes) draft.context.remove(item.key)
           return true
         }
         // Not sent: back to Plan mode, with nothing accepted on its own.
-        await access("manual")
-        planMode.setEnabled(true)
+        await access(session, "manual")
+        if (onScreen(session)) planMode.setEnabled(true)
         return false
       }),
     /** Sends the comments and the draft for a new version, or takes the person to the composer. */
@@ -129,32 +136,51 @@ export function usePlanActions(plan: UsePlan) {
     /** Saves the person's own changes as a new version. `base` is the version they started from. */
     async save(base: SessionPlan.Plan, next: Omit<SessionPlan.Plan, "version">) {
       const edited = { ...next, version: `edit_${crypto.randomUUID()}` }
-      return once(() => note(Plan.describeEdit(base, edited), { op: "edit", base: base.version, plan: edited }, false))
+      const session = plan.session()
+      if (!session) return false
+      const to = { session, client: sdk().client }
+      return once(() =>
+        note(to, Plan.describeEdit(base, edited), { op: "edit", base: base.version, plan: edited }, false),
+      )
     },
     /** Picks an approved plan up at the step it stopped at, in the composer's mode. */
     resume: () =>
       once(async () => {
+        const session = plan.session()
         const view = plan.view()
         const target = composer()
-        if (!view.plan || !view.current || !target) return false
+        if (!session || !view.plan || !view.current || !target) return false
+        const planning = planMode.enabled()
         const number = view.plan.steps.findIndex((step) => step.id === view.current) + 1
         planMode.setEnabled(false)
-        return target.send({
+        const sent = await target.send({
           text: language.t("vxs.plan.continue.message", { step: number }),
           op: { op: "continue", step: view.current },
           context: [],
         })
+        if (!sent && planning && onScreen(session)) planMode.setEnabled(true)
+        return sent
       }),
     /** Empties the pane, and stops the run that carries the plan out. Finished work stays. */
     discard: () =>
       once(async () => {
         // A run that goes on needs its plan, and one that writes would write another: without the stop there is no
-        // discard either.
-        if (["running", "drafting"].includes(plan.view().state) && (await composer()?.stop()) === false) {
+        // discard either. A question of Vector's stands in the composer's place, so there may be none to stop it with.
+        const session = plan.session()
+        if (!session) return false
+        const busy = ["running", "drafting"].includes(plan.view().state)
+        const client = sdk().client
+        const stop = () =>
+          composer()?.stop() ??
+          client.session.abort({ sessionID: session.id }).then(
+            () => true,
+            () => false,
+          )
+        if (busy && !(await stop())) {
           failed()
           return false
         }
-        return note(language.t("vxs.plan.discard.message"), { op: "discard" }, true)
+        return note({ session, client }, language.t("vxs.plan.discard.message"), { op: "discard" }, true)
       }),
     /** The next message is a plan request. */
     planNext() {

@@ -25,7 +25,9 @@ const row = (page: Page, name: string) => page.locator('[data-slot="session-revi
 const slash = (page: Page, name: string) => row(page, name).locator('[data-slot="session-review-v2-directory-slash"]')
 const removed = (page: Page, name: string) => row(page, name).locator('[data-slot="session-review-v2-del"]')
 
-test("flag on: folders lose their last slash, a new file counts nothing removed, a comment is counted", async ({ page }) => {
+test("flag on: folders lose their last slash, a new file counts nothing removed, a comment is counted", async ({
+  page,
+}) => {
   await open(page, { on: true })
   await page.locator('[data-vxs-tool="changes"]').click()
   await expect(row(page, "ai-review.ts")).toBeVisible()
@@ -70,12 +72,15 @@ test("flag on: a long summary is cut short of the counts in a narrow panel", asy
   const label = page.locator(".session-review-v2-mode")
   await expect(label).toContainText("on this branch")
   const counts = page.locator('[data-slot="session-review-v2-summary"] [data-slot="session-review-v2-add"]')
-  const gap = async () => (await counts.boundingBox())!.x - (await label.boundingBox())!.x - (await label.boundingBox())!.width
+  const gap = async () =>
+    (await counts.boundingBox())!.x - (await label.boundingBox())!.x - (await label.boundingBox())!.width
   await expect.poll(gap).toBeGreaterThanOrEqual(0)
 })
 
 for (const on of [true, false]) {
-  test(`${on ? "flag on" : "flag off"}: a folder with no repository is offered one, and nothing starts without a click`, async ({ page }) => {
+  test(`${on ? "flag on" : "flag off"}: a folder with no repository is offered one, and nothing starts without a click`, async ({
+    page,
+  }) => {
     const setup = scenario({ empty: true })
     await page.setViewportSize({ width: 1520, height: 900 })
     await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")

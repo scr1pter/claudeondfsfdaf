@@ -161,7 +161,11 @@ export function make(database: Database.Interface, platform: NodeJS.Platform = p
       set: new Set(rows.map((row) => fold(path.resolve(row.directory)))),
       contains: matcher(
         folded.flatMap((root) =>
-          [root, root.replaceAll("\\", "/")].flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
+          [root, root.replaceAll("\\", "/")].flatMap((value) => {
+            const escaped = JSON.stringify(value).slice(1, -1)
+            // Escaped twice where an event carries a line of JSON as its text, as a plan does while it is written.
+            return [value, escaped, JSON.stringify(escaped).slice(1, -1)]
+          }),
         ),
       ),
     })

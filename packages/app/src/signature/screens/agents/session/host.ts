@@ -53,6 +53,8 @@ export type InstalledAgentHost = {
     busy(id: string): boolean
     /** Something is being done with this agent's own work. */
     stepping(id: string): boolean
+    /** Rewinding is a step too: until `run` is done nothing else starts, and it does not start during another. */
+    rewind(id: string, run: () => Promise<void>): Promise<void>
     merging(id: string): boolean
   }
   /** Two clicks for what can't be undone: the first arms `key` for a few seconds, the second runs. */

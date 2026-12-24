@@ -13,6 +13,7 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { SessionV1 } from "@vectordevai/core/v1/session"
+import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 import { MessageID } from "@/session/schema"
 import { Session } from "@/session/session"
@@ -663,6 +664,28 @@ it.instance(
           ),
         ).toBe(false)
       }
+      // A plan while it is written goes where the words of its conversation go, and no further.
+      const draft = (sessionID: string, title: string) =>
+        SessionAudienceHttp.envelope(
+          {
+            type: SessionV1.Event.PartDelta.type,
+            properties: {
+              sessionID,
+              messageID: "msg_draft",
+              partID: "prt_draft",
+              field: SessionPlan.DRAFT_FIELD,
+              delta: JSON.stringify({ title, steps: [] }) + "\n",
+            },
+          },
+          false,
+        )
+      expect(yield* draft(visible.id, "Warn early")).toBe(true)
+      expect(yield* draft(root.id, "Warn early")).toBe(false)
+      // A name that JSON escapes, as it does every separator of a Windows path.
+      const quoted = path.resolve('/private/a"b')
+      yield* audience.fenceIsolation({ sessionID: root.id, actor: "owner", directory: quoted })
+      for (const directory of [placeholder, quoted])
+        expect(yield* draft(visible.id, `Read ${path.join(directory, "notes.txt")}`)).toBe(false)
       // Workspace-level events still reach a guest's app live; a private path or private session in one does not.
       const workspace = [
         { id: "evt_watch", type: "file.watcher.updated", data: { file: "/public/src/a.ts", event: "change" } },

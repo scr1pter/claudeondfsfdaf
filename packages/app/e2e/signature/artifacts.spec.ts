@@ -1048,3 +1048,86 @@ test("in a narrow window Escape leaves the open preview before the full screen",
   await page.keyboard.press("Escape")
   await expect(pane(page)).toHaveCount(0)
 })
+
+test("forgetting a report that takes a while leaves alone what the person looks at by then", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  await open(page, {}, () =>
+    page.route(/\/memory\/research\/run_[^/]+(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback()
+      await held.promise
+      return route.fulfill({ json: true })
+    }),
+  )
+  await toPlace(page)
+  const title = pane(page).locator('[data-part="preview-head"] [data-part="title"]')
+  await row(page, /^Report: What people ask/).click()
+  await expect(title).toHaveText(/What people ask/)
+  await pane(page)
+    .getByRole("button", { name: /Report actions|More actions/ })
+    .click()
+  await page.getByRole("menuitem", { name: /^Forget this research/ }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Forget", exact: true }).click()
+  await row(page, /^Diagram: Card breakpoints/).click()
+  await expect(title).toHaveText(/Card breakpoints/)
+  held.resolve()
+  await expect(row(page, /^Report: What people ask/)).toHaveCount(0)
+  await expect(title).toHaveText(/Card breakpoints/)
+})
+
+test("Show in session does not pull back a person who went elsewhere", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  const asked: string[] = []
+  await open(page, {}, () =>
+    page.route(/\/session\/[^/]+\/message\/[^/]+(?:\?|$)/, async (route) => {
+      asked.push(route.request().url())
+      await held.promise
+      return route.fulfill({ status: 404, json: {} })
+    }),
+  )
+  await toPlace(page)
+  await row(page, /^Report: What people ask/).click()
+  await pane(page)
+    .getByRole("button", { name: /Report actions|More actions/ })
+    .click()
+  await page.waitForTimeout(500)
+  // The report itself asks for its message too.
+  const before = asked.length
+  await page.getByRole("menuitem", { name: "Show in session" }).click()
+  await expect.poll(() => asked.length).toBe(before + 1)
+  await page
+    .getByRole("button", { name: /^Check the Codium page at tablet width, / })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/ses_codium_tablet/)
+  held.resolve()
+  await page.waitForTimeout(700)
+  await expect(page).toHaveURL(/ses_codium_tablet/)
+})
+
+test("a report forgotten after going back to the list hands the focus to the next row", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  await open(page, {}, () =>
+    page.route(/\/memory\/research\/run_[^/]+(?:\?|$)/, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback()
+      await held.promise
+      return route.fulfill({ json: true })
+    }),
+  )
+  await openPane(page)
+  const report = row(page, /^Report: What people ask/)
+  await report.click()
+  await pane(page)
+    .getByRole("button", { name: /Report actions|More actions/ })
+    .click()
+  await page.getByRole("menuitem", { name: /^Forget this research/ }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Forget", exact: true }).click()
+  await pane(page).getByRole("button", { name: "Back to Artifacts" }).click()
+  await expect(report).toBeFocused()
+  held.resolve()
+  await expect(report).toHaveCount(0)
+  await expect(
+    rows(page)
+      .filter({ has: page.locator(":focus") })
+      .or(pane(page).locator("[data-artifact]:focus")),
+  ).toHaveCount(1)
+})

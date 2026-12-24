@@ -331,7 +331,7 @@ function Limits(props: {
             value={String(value())}
             options={options()}
             menuWidth={160}
-            disabled={limits.saving()}
+            busy={limits.saving()}
             onChange={(next) => {
               if (next !== "other") return void limits.pick(key, next)
               limits.setError(undefined)
@@ -478,7 +478,8 @@ function Workflows(props: {
               { value: "allow" as const, label: ctx.t("vxs.settings.agents.workflows.allow") },
             ]}
             menuWidth={220}
-            disabled={form.saving() || !form.settings().enabled}
+            disabled={!form.settings().enabled}
+            busy={form.saving()}
             onChange={form.pickMode}
           />
         )}

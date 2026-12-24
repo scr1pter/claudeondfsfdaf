@@ -4,7 +4,8 @@
 import { expect, test, type Page } from "@playwright/test"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
-import scenario, { type GithubStep } from "../tools/signature-scenarios/settings-github"
+import { NO_MEMORY } from "../tools/signature-scenarios/connections"
+import scenario, { type GithubOptions, type GithubStep } from "../tools/signature-scenarios/settings-github"
 import { permissionAgents, permissionsServer, routes } from "../tools/signature-scenarios/settings-permissions"
 import { seedSignature } from "./flag"
 
@@ -19,6 +20,8 @@ async function open(
     step?: GithubStep
     working?: boolean
     old?: boolean
+    /** What the desktop answers a binding. */
+    bind?: GithubOptions["bind"]
     width?: number
     sidebar?: number
     /** The folder of the repository picked last, when it is not the open session's. */
@@ -36,6 +39,7 @@ async function open(
     github: input.step,
     working: input.working,
     old: input.old,
+    bind: input.bind,
   })
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   if (input.route === "agent" || input.route === "agent-link") {
@@ -155,6 +159,14 @@ async function open(
 const permissions = permissionsServer()
 const root = (page: Page) => page.locator('[data-vxs-settings="root"]')
 const button = (page: Page, name: string) => root(page).getByRole("button", { name, exact: true })
+/** Today's settings at GitHub, with the switch off. */
+const today = async (page: Page) => {
+  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await page.keyboard.press(`${mac ? "Meta" : "Control"}+Comma`)
+  await page.getByRole("dialog").getByRole("tab", { name: "GitHub" }).click()
+  return page.getByRole("dialog")
+}
 const calls = (page: Page, name: string) =>
   page.evaluate(
     (name) =>
@@ -230,6 +242,55 @@ test("an unbound repository binds", async ({ page }) => {
   expect((await calls(page, "bind"))[0]).toMatchObject({ expectedRepositoryId: "1", authorityId: "authority" })
 })
 
+for (const [state, answer, says, link] of [
+  [
+    "pending",
+    { state: "pending", runUrl: "https://github.com/example/vector/actions/runs/7" },
+    "Binding is still pending. Check the Actions run, then check again.",
+    "https://github.com/example/vector/actions/runs/7",
+  ],
+  [
+    "failed",
+    { state: "failed", workflowUpdate: "https://github.com/example/vector/blob/main/vector.yml" },
+    "Binding did not complete. Check the workflow and try again.",
+    "https://github.com/example/vector/blob/main/vector.yml",
+  ],
+] as const) {
+  test(`a ${state} binding says so and keeps its link until it is checked again`, async ({ page }) => {
+    await open(page, { step: "bind", bind: answer })
+    const asked = (await calls(page, "status")).length
+    await button(page, "Bind repository").click()
+    await expect(root(page).getByRole("alert")).toHaveText(says)
+    await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", link)
+    await expect(button(page, "Bind repository")).toBeEnabled()
+    expect(await calls(page, "status")).toHaveLength(asked)
+    // The same operation again: the desktop answers it from memory and starts no second run.
+    await button(page, "Bind repository").click()
+    await expect.poll(async () => (await calls(page, "bind")).length).toBe(2)
+    const [first, second] = (await calls(page, "bind")) as { operationId: string }[]
+    expect(second!.operationId).toBe(first!.operationId)
+    await expect(root(page).getByRole("alert")).toHaveText(says)
+
+    await button(page, "Check again").click()
+    await expect(root(page).getByRole("alert")).toHaveCount(0)
+    await expect(root(page).getByRole("link", { name: "Open on GitHub" })).toHaveCount(0)
+    await button(page, "Bind repository").click()
+    await expect.poll(async () => (await calls(page, "bind")).length).toBe(3)
+    expect(((await calls(page, "bind"))[2] as { operationId: string }).operationId).not.toBe(first!.operationId)
+  })
+}
+
+test("flag off: a pending binding says so and keeps its link too", async ({ page }) => {
+  const runUrl = "https://github.com/example/vector/actions/runs/7"
+  await open(page, { step: "bind", bind: { state: "pending", runUrl }, on: false })
+  const dialog = await today(page)
+  await dialog.getByRole("button", { name: "Bind repository" }).click()
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Binding is still pending. Check the Actions run, then check again.",
+  )
+  await expect(dialog.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", runUrl)
+})
+
 /** Every folder the desktop was asked about or changed. */
 const folders = async (page: Page) => [
   ...(await calls(page, "status")),
@@ -239,6 +300,12 @@ const bind = async (page: Page) => {
   await button(page, "Bind repository").click()
   await expect.poll(async () => (await calls(page, "bind")).length).toBe(1)
 }
+
+/** The folders the Repository trust page has a card for: the session's own first, if it has one, then the repository. */
+const trusted = (page: Page) =>
+  root(page)
+    .locator("[data-vxs-trust] [data-workspace]")
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-workspace")))
 
 test("it acts on the open session's repository, not on the one picked last, and names it", async ({ page }) => {
   // Neither the first repository in the list nor the last one.
@@ -264,17 +331,13 @@ for (const [route, over] of [
     expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
   })
 
-  test(`over ${over} today's Repository trust is about its repository and its own folder`, async ({ page }) => {
+  test(`over ${over} Repository trust is about its repository and its own folder`, async ({ page }) => {
     await open(page, { route, last: projects[1]!.directory })
     await page
       .getByRole("navigation", { name: "Settings pages" })
       .getByRole("button", { name: "Repository trust", exact: true })
       .click()
-    const dialog = page.getByRole("dialog")
-    await expect(dialog).toContainText(projects[2]!.directory)
-    await expect(dialog).toContainText(AGENT_FOLDER)
-    await expect(dialog.getByText(projects[0]!.directory, { exact: true })).toHaveCount(0)
-    await expect(dialog.getByText(projects[1]!.directory, { exact: true })).toHaveCount(0)
+    await expect.poll(() => trusted(page)).toEqual([AGENT_FOLDER, projects[2]!.directory])
   })
 
   test(`over ${over} the launcher starts agents for the session it works for`, async ({ page }) => {
@@ -311,13 +374,7 @@ test("an agent's session clicked in the sidebar: Repository trust and Permission
   await open(page, { route: "agent-link", last: projects[1]!.directory, clicked: true })
   const nav = page.getByRole("navigation", { name: "Settings pages" })
   await nav.getByRole("button", { name: "Repository trust", exact: true }).click()
-  const dialog = page.getByRole("dialog")
-  await expect(dialog).toContainText(projects[2]!.directory)
-  await expect(dialog).toContainText(AGENT_FOLDER)
-  for (const other of [projects[0]!, projects[1]!])
-    await expect(dialog.getByText(other.directory, { exact: true })).toHaveCount(0)
-  await page.keyboard.press("Escape")
-  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => trusted(page)).toEqual([AGENT_FOLDER, projects[2]!.directory])
   await nav.getByRole("button", { name: "Permissions", exact: true }).click()
   await expect(root(page).locator('[data-vxs-permissions="folder"]')).toHaveText(AGENT_FOLDER)
   expect([...new Set(permissions.listed)]).toEqual([AGENT_FOLDER])
@@ -327,12 +384,17 @@ test("a page that is not built opens today's dialog at its tab, and one within a
   page,
 }) => {
   await open(page)
+  await page.route(/\/memory(?:\?|$)/, (route) =>
+    route.request().resourceType() === "document"
+      ? route.fallback()
+      : route.fulfill({ json: NO_MEMORY, headers: { "access-control-allow-origin": "*" } }),
+  )
   const row = (name: string) =>
     page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name, exact: true })
-  await row("Repository trust").click()
+  // Memory is the one page the new design does not have yet.
+  await row("Memory").click()
   const dialog = page.getByRole("dialog")
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText(projects[0]!.directory)
+  await expect(dialog.getByLabel("Memory sections")).toBeVisible()
   await expect(page).toHaveURL(/\/place\/settings\/github$/)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
@@ -348,10 +410,7 @@ test("a page that is not built opens today's dialog at its tab, and one within a
 
 test("flag off: today's dialog over such a draft acts on the draft's repository", async ({ page }) => {
   await open(page, { step: "bind", route: "draft", last: projects[1]!.directory, on: false })
-  await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
-  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
-  await page.keyboard.press(`${mac ? "Meta" : "Control"}+Comma`)
-  await page.getByRole("dialog").getByRole("tab", { name: "GitHub" }).click()
+  await today(page)
   await expect.poll(async () => (await folders(page)).length).toBeGreaterThan(0)
   expect(new Set(await folders(page))).toEqual(new Set([projects[2]!.directory]))
 })
