@@ -460,6 +460,19 @@ test("a picture has nothing of what a component keeps in a closed shadow root", 
   expect(await page.locator("#box").evaluate((element) => element.outerHTML)).toBe(before)
 })
 
+test("no picture is taken of a page that has not drawn its fields empty", async ({ page }) => {
+  const picker = await open(page, `<section id="box"><input value="typed"><b id="seen">Seen</b></section>`)
+  await picker.at(...(await centre(page, "#seen")))
+  expect(await picker.run<Clip>(coverFields)).toBeDefined()
+  await picker.run(uncoverFields)
+  await picker.run((win: Window) => {
+    win.requestAnimationFrame = () => 0
+  })
+  expect(await picker.run<Clip>(coverFields)).toBeUndefined()
+  await picker.run(stopPicker)
+  expect(await page.locator("input").getAttribute("style")).toBeNull()
+})
+
 test("a selector finds its element alone, by names people gave it before its place in the page", async ({ page }) => {
   const picker = await open(
     page,

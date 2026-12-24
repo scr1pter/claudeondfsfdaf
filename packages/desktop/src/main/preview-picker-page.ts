@@ -910,12 +910,13 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
         }
       }
       walk(top)
-      // Drawn before the desktop takes the picture. A page that draws nothing right now is not waited on for long.
-      await new Promise<void>((resolve) => {
-        win.setTimeout(resolve, 400)
-        win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve()))
+      // Drawn before the desktop takes the picture. A page that draws nothing for a second still shows what is typed into
+      // it, so there is no picture of it then.
+      const drawn = await new Promise<boolean>((resolve) => {
+        win.setTimeout(() => resolve(false), 1_000)
+        win.requestAnimationFrame(() => win.requestAnimationFrame(() => resolve(true)))
       })
-      return clip
+      return drawn ? clip : undefined
     },
     uncover() {
       state.undo.toReversed().forEach((undo) => undo())
