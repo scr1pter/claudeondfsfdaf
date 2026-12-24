@@ -413,7 +413,7 @@ it.live(
 // EV-18: the desktop's ruleset with the user's own rules as GET /global/config really answers them, and the shell it
 // allows on `offline-v1`, run end to end in a session the desktop client creates.
 
-it.live("a user deny written after `*: allow` still holds, though GET /global/config moves the `*` key last", () => Effect.gen(function* () {
+it.live("a user deny written after `*: allow` still holds, also where an older engine's GET /global/config puts the `*` key last", () => Effect.gen(function* () {
   const llm = yield* TestLLMServer
   const h = yield* harness(llm)
   const files = ["config.json", "vector.json", "vector.jsonc"].map((name) => path.join(Global.Path.config, name))
@@ -433,9 +433,14 @@ it.live("a user deny written after `*: allow` still holds, though GET /global/co
   }))
   expect(patched.status).toBe(200)
   const global = (yield* Effect.promise(async () => await (await h.send("/global/config", "GET")).json())) as { permission: Record<string, unknown> }
-  // The answer's keys are not in the order they were written: a `*` read first-to-last would outrank the edit deny.
-  expect(Object.keys(global.permission).indexOf("*")).toBeGreaterThan(Object.keys(global.permission).indexOf("edit"))
+  // The answer keeps the order the rules were written in. An older engine puts `*` last, where a list read first to last
+  // would let it outrank the edit deny.
+  expect(Object.keys(global.permission)).toEqual(["*", "edit", "bash"])
   const settings = yield* Effect.promise(() => everywhereSettings(global, async () => undefined))
+  const older = { ...global, permission: Object.fromEntries(Object.entries(global.permission).reverse()) }
+  expect(Object.keys(older.permission).at(-1)).toBe("*")
+  const reversed = yield* Effect.promise(() => everywhereSettings(older, async () => undefined))
+  expect(unattendedRules(reversed.rules, "offline-v1")).toEqual(unattendedRules(settings.rules, "offline-v1"))
   expect(settings.enabled).toBe(true)
   const session = yield* Effect.promise(() => h.client.create(h.job(), unattendedRules(settings.rules, "offline-v1")))
   const info = (yield* Effect.promise(async () => await (await h.send(`/session/${session}`, "GET")).json())) as { metadata: Record<string, unknown>; permission: PermissionV1.Ruleset }
