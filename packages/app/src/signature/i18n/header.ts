@@ -60,6 +60,7 @@ export const header = {
   "vxs.header.subagentOf": "Subagent of",
   "vxs.header.rename": "Rename",
   "vxs.header.menu.label": "Session options",
+  "vxs.header.menu.review": "Review & merge…",
   "vxs.header.menu.share": "Share publicly…",
   "vxs.header.menu.pin": "Pin",
   "vxs.header.menu.unpin": "Unpin",
