@@ -96,7 +96,7 @@ export function createPromptAttachmentsCore(input: PromptAttachmentsCoreInput) {
         ? { remember: "instead" as const }
         : {}),
     }
-    target.prompt.set([...target.prompt.current(), attachment], target.cursor)
+    target.prompt.set([...target.prompt.current(), attachment], target.prompt.cursor() ?? target.cursor)
     return true
   }
 

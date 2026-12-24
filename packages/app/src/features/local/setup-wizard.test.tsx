@@ -26,7 +26,7 @@ let Setup: typeof DialogLocalSetup
 const cleanups: (() => void)[] = []
 // The stand-in button's handlers by data-action, so a test can call one past a disabled button, as a click that lands
 // before the button re-renders would.
-const handlers = new Map<string, () => void>()
+const handlers = new Map<string, (event?: MouseEvent) => void>()
 
 beforeAll(async () => {
   Bun.plugin({
@@ -62,11 +62,16 @@ beforeAll(async () => {
   }))
   // Kobalte's button is not part of the add flow under test: a plain button with the same props stands in.
   mock.module("@vectordevai/ui/v2/button-v2", () => ({
-    ButtonV2: (props: { children?: JSX.Element; disabled?: boolean; onClick?: () => void; "data-action"?: string }) => {
+    ButtonV2: (props: {
+      children?: JSX.Element
+      disabled?: boolean
+      onClick?: (event?: MouseEvent) => void
+      "data-action"?: string
+    }) => {
       const button = document.createElement("button")
       if (props["data-action"]) button.dataset.action = props["data-action"]
-      if (props["data-action"]) handlers.set(props["data-action"], () => props.onClick?.())
-      button.addEventListener("click", () => props.onClick?.())
+      if (props["data-action"]) handlers.set(props["data-action"], (event) => props.onClick?.(event))
+      button.addEventListener("click", (event) => props.onClick?.(event))
       solid.createRenderEffect(() => (button.disabled = props.disabled === true))
       web.insert(button, () => props.children)
       return button
@@ -176,9 +181,12 @@ type Asked = { model?: string; role: string; directory?: string }
 // on. Vector's agent needs 18,400 tokens there, unless `need` answers a requirement otherwise.
 function open(
   models: LocalServer["models"],
-  check?: string,
-  need?: (input: Asked) => { error?: unknown; data?: Record<string, unknown> } | undefined,
+  check?: string | ((model: string) => Promise<string>),
+  need?: (
+    input: Asked,
+  ) => { error?: unknown; data?: Record<string, unknown>; response?: { status: number } } | undefined,
   checked?: number,
+  save?: () => Promise<void>,
 ) {
   const asked: Asked[] = []
   const saved: unknown[] = []
@@ -207,14 +215,20 @@ function open(
           tools: model?.tools !== false,
         }
         const answer = need?.(input)
-        if (answer?.error) return { error: answer.error }
+        if (answer?.error) return { error: answer.error, response: answer.response }
         if (!input.model && !answer?.data?.model)
           return { error: { data: { code: "not-found", message: "Choose a model for Main agent." } } }
         return { data: { ...data, ...answer?.data } }
       },
       check: async (input: { model: string }) => ({
         data: {
-          model: { model: input.model.split("/")[1], result: check, requests: 1, checked_at: 0, context: checked },
+          model: {
+            model: input.model.split("/")[1],
+            result: typeof check === "function" ? await check(input.model) : check,
+            requests: 1,
+            checked_at: 0,
+            context: checked,
+          },
         },
       }),
       update: async (input: unknown) => {
@@ -228,6 +242,7 @@ function open(
       config: {
         update: async (input: { config: unknown }) => {
           saved.push(input.config)
+          await save?.()
           return { data: {} }
         },
       },
@@ -432,6 +447,86 @@ test("saving a size keeps the reply limit the model already has", async () => {
     provider: { "local-server": { models: { "test-model": { limit: { context: 32_768, output: 2_048 } } } } },
   })
 })
+
+test("a check that ends after its model was changed says nothing about the new model", async () => {
+  const works = Promise.withResolvers<string>()
+  const setup = open(
+    [
+      { id: "slow", context: 32_768, tools: true },
+      { id: "other", context: 32_768, tools: true },
+    ],
+    (model) => (model === "local-server/slow" ? works.promise : Promise.resolve("works")),
+  )
+  const rows = () =>
+    [...setup.root.querySelectorAll<HTMLElement>('[data-slot="local-check-row"]')].map((row) => [
+      row.dataset.model,
+      row.querySelector("[data-slot=local-check-result]")!.textContent,
+    ])
+  await setup.add()
+  await setup.next("Roles")
+  for (const role of setup.root.querySelectorAll("select")) setup.choose(role.getAttribute("aria-label")!, "")
+  setup.choose("Main agent", "local-server/slow")
+  setup.choose("Deep research", "local-server/slow")
+  await setup.next("Check")
+  setup.button("local-check-models")!.click()
+  await settle(() => setup.root.textContent!.includes("Checking…"))
+  setup.button("local-setup-back")!.click()
+  await settle(() => setup.root.querySelector('[aria-label="Roles"]') !== null)
+  setup.choose("Main agent", "local-server/other")
+  setup.choose("Deep research", "")
+  await setup.next("Check")
+  works.resolve("works")
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(rows()).toEqual([["local-server/other", "Not checked"]])
+  setup.button("local-check-models")!.click()
+  await settle(() => setup.root.textContent!.includes("Works with"))
+  expect(rows()).toHaveLength(1)
+})
+
+test("a second press on Next while the context size is saved neither saves it again nor passes the check", async () => {
+  const saving = Promise.withResolvers<void>()
+  const setup = open([{ id: "test-model", tools: true }], undefined, undefined, undefined, () => saving.promise)
+  await setup.add()
+  await setup.next("Roles")
+  type(setup.root.querySelector<HTMLInputElement>('input[aria-label="Context size of test-model (tokens)"]')!, "32768")
+  const button = setup.button("local-setup-next")!
+  button.click()
+  // Past a disabled button too, as a click that lands before the button is drawn again would.
+  handlers.get("local-setup-next")!()
+  await settle(() => setup.saved.length > 0)
+  expect(button.disabled).toBe(true)
+  saving.resolve()
+  await settle(() => setup.root.querySelector('[aria-label="Roles"]') === null)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(setup.saved).toHaveLength(1)
+  expect(setup.root.querySelector('[aria-label="Check"]')).not.toBeNull()
+})
+
+test("a double click on Next moves one step", async () => {
+  const setup = open([{ id: "test-model", context: 32_768, tools: true }])
+  await setup.add()
+  const button = setup.button("local-setup-next")!
+  for (const detail of [1, 2]) button.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail }))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(setup.root.querySelector('[aria-label="Roles"]')).not.toBeNull()
+})
+
+for (const [engine, answer] of [
+  ["answers 404", { error: {}, response: { status: 404 } }],
+  ["answers with its web page", { error: new Error("Server responded with text/html") }],
+] as const)
+  test(`an engine from before the measure, which ${engine}, can still be turned on`, async () => {
+    const setup = open([{ id: "test-model", context: 32_768, tools: true }], undefined, () => answer)
+    await setup.add()
+    await setup.next("Roles")
+    setup.choose("Main agent", "local-server/test-model")
+    await setup.last()
+    await settle(() => enable(setup).disabled === false)
+    expect(setup.root.textContent).not.toContain("could not work out")
+    enable(setup).click()
+    await settle(() => setup.root.querySelector('[data-component="local-setup-done"]') !== null)
+    expect(setup.changes).toHaveLength(1)
+  })
 
 test("the examples' label shows only when there is an example under it", async () => {
   const label = "Examples, October 2026. Check each model's licence."

@@ -4,10 +4,11 @@ import { TimelineRow } from "./timeline-row"
 type ContextRow = Extract<TimelineRow.TimelineRow, { _tag: "AssistantPart" }>
 type PriorContext = { index: number; row: ContextRow }
 
-type Growing = Extract<PartGroup, { type: "context" | "edits" }>
+type Growing = Extract<PartGroup, { type: "context" | "edits" | "browser" }>
 
 /** Groups that take in new members while the turn runs, also before their first: parallel calls end in any order. */
-const grows = (group: PartGroup): group is Growing => group.type === "context" || group.type === "edits"
+const grows = (group: PartGroup): group is Growing =>
+  group.type === "context" || group.type === "edits" || group.type === "browser"
 
 export function reuseTimelineRows(previous: TimelineRow.TimelineRow[] | undefined, rows: TimelineRow.TimelineRow[]) {
   if (!previous?.length) return rows
