@@ -140,6 +140,10 @@ type ChangeMode = "git" | "branch" | "turn"
 type VcsMode = "git" | "branch"
 
 const MIN_REVIEW_PANEL_WIDTH = 240
+// What a panel that opens at its board's width leaves the chat, while a panel this wide still fits beside it. A person
+// can drag the chat narrower.
+const MIN_OPENING_CHAT_WIDTH = 360
+const MIN_OPENING_PANEL_WIDTH = 440
 
 const sessionViewState = () => ({
   messageId: undefined as string | undefined,
@@ -632,7 +636,7 @@ export default function Page() {
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
     // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
     if (desktopReviewOpen() && openingWidth() !== undefined)
-      return `max(280px, calc(100% - ${openingWidth()}px${less}))`
+      return `max(280px, min(${MIN_OPENING_CHAT_WIDTH}px, calc(100% - ${MIN_OPENING_PANEL_WIDTH}px${less})), calc(100% - ${openingWidth()}px${less}))`
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.
