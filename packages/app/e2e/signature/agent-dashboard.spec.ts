@@ -639,6 +639,9 @@ test.describe("the review of a workspace", () => {
       await group.getByRole("button", { name: button, exact: true }).click()
       await expect(group).toHaveCount(0)
       await expect(review(page).getByRole("status")).toHaveText("Queued for Vectorscope")
+      // The question leaves the screen at once, its answer a moment later. A second answer would follow within that time.
+      await expect.poll(() => sent.length).toBeGreaterThan(0)
+      await page.waitForTimeout(500)
       expect(sent).toEqual([[`/permission/${ASK.id}/reply`, answer]])
     })
 
