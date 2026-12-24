@@ -45,7 +45,7 @@ export function folder(path: string, env: Env) {
 // into a file's name, and what joins the names of a language's path ("TestPassword::test_reset"). They are looked at
 // after the names ("API_KEY=<id>"), and only what is no secret of the environment is left.
 const HARMLESS =
-  /(?<=\w)::(?=[a-z_])|\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:h1:[A-Za-z0-9+/]{43}=|sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
+  /(?<=\w)::(?=(?:[a-z_]+(?!\w)|[a-z][a-z0-9]{0,40}_\w*)(?:::(?:[a-z_]+(?!\w)|[a-z][a-z0-9]{0,40}_\w*)){0,6}(?!::\w|[-.+/@!#$%&*~^]\w| {0,2}=(?![=>])))|\bsha256:[0-9a-f]{64}(?![\w+/=-])|\b(?:h1:[A-Za-z0-9+/]{43}=|sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}|sha512-[A-Za-z0-9+/]{64,86}==)(?![\w+/=-])|(?<=\/)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])|(?<=\/(?:commit|tree|blob)\/)[0-9a-f]{40}(?![\w-])|(?<=\w[.-])[0-9a-f]{8,64}(?=\.(?:chunk\.|min\.|module\.)?(?:[cm]?js|css|map|svg|png|jpe?g|gif|webp|woff2?|wasm|html)\b)/gi
 
 // Characters no text means anything by, which stand for what is put aside while the rest is read.
 const PRIVATE_USE = /[\ue000-\uf8ff]/g

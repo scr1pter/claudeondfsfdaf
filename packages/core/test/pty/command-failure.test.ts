@@ -480,6 +480,9 @@ describe("the output of a failed command", () => {
       "password: :swordfish",
       "PASSWORD=swordfish::harbour",
       "https://me:swordfish::harbour@example.com",
+      "password::swordfish-7",
+      "API_KEY::swordfish7",
+      "Secret::DEFAULT=swordfish",
     ]
     const shown = [hex, id, integrity.slice(20, 60), "swordfish"]
     expect(given.filter((text) => shown.some((value) => output(text).output.includes(value)))).toEqual([])
