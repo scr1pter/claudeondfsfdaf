@@ -29,13 +29,17 @@ export function changeEnds(ends: LineEnds, changes: LineChange[]): LineEnds {
   if (!ends.each || !real.length) return ends
   const each = ends.each
   const sorted = real.toSorted((a, b) => a.at - b.at)
+  // As many lines taken out at one place as put in at another: they were moved, and take their ends along.
+  const out = sorted.length === 2 ? sorted.find((change) => change.added === 0) : undefined
+  const into = sorted.length === 2 ? sorted.find((change) => change.removed === 0) : undefined
+  const moved = out && into && out.removed === into.added ? each.slice(out.at, out.at + out.removed) : undefined
   return {
     each: sorted
       .flatMap((change, index) => {
         const last = sorted[index - 1]
         return [
           each.slice(last ? last.at + last.removed : 0, change.at),
-          Array.from({ length: change.added }, () => ends.most),
+          Array.from({ length: change.added }, (_, line) => moved?.[line] ?? ends.most),
         ]
       })
       .concat([each.slice(sorted.at(-1)!.at + sorted.at(-1)!.removed)])

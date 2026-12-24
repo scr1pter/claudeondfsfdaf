@@ -39,6 +39,18 @@ describe("line ends", () => {
     )
   })
 
+  test("a moved line takes its end along", () => {
+    expect(
+      withLineEnds(
+        "a\nc\nb\nd\ne\n",
+        changeEnds(lineEnds("a\nb\r\nc\r\nd\ne\n"), [
+          { at: 1, removed: 0, added: 1 },
+          { at: 2, removed: 1, added: 0 },
+        ]),
+      ),
+    ).toBe("a\nc\r\nb\r\nd\ne\n")
+  })
+
   test("a rewritten file keeps the ends of the lines that are still there", () => {
     expect(keepLineEnds(mixed, "new\na\nb\nc\nd\nnew\ne\n")).toBe("new\na\nb\r\nc\r\nd\nnew\ne\n")
     expect(keepLineEnds(mixed, "a\nB changed\nc\nd\ne\n")).toBe("a\nB changed\r\nc\r\nd\ne\n")

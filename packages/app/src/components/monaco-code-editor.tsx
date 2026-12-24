@@ -163,7 +163,7 @@ type Written = {
   /** The last version the ends were brought up to. */
   version: number
 }
-/** `past` of a file with mixed line ends starts again after this many. */
+/** `past` of a file with mixed line ends forgets its oldest versions beyond this many. */
 const PAST_ENDS = 4_000_000
 
 /** The line ends each model's file has: Monaco knows one kind for the whole of it. */
@@ -173,8 +173,13 @@ const plain = (model: monaco.editor.ITextModel) => model.getValue(monaco.editor.
 function keepEnds(model: monaco.editor.ITextModel, state: Written, ends: LineEnds) {
   if (ends.each && ends.each !== state.ends.each) state.size += ends.each.length
   if (state.size > PAST_ENDS) {
-    state.past.clear()
-    state.size = ends.each?.length ?? 0
+    const versions = [...state.past]
+    versions.forEach(([version, old], index) => {
+      if (state.size <= PAST_ENDS) return
+      state.past.delete(version)
+      // Versions that differ within their lines only share one list.
+      if (old.each && old.each !== versions[index + 1]?.[1].each) state.size -= old.each.length
+    })
   }
   state.ends = ends
   state.past.set(model.getAlternativeVersionId(), ends)
@@ -200,7 +205,11 @@ function follow(model: monaco.editor.ITextModel, event: monaco.editor.IModelCont
   const state = written.get(model)
   if (!state || state.version >= event.versionId) return
   state.version = event.versionId
-  if (event.isFlush) return state.past.clear()
+  if (event.isFlush) {
+    state.past.clear()
+    state.size = 0
+    return keepEnds(model, state, state.ends)
+  }
   const before = event.isUndoing || event.isRedoing ? state.past.get(model.getAlternativeVersionId()) : undefined
   keepEnds(model, state, before ?? changeEnds(state.ends, lineChanges(model, event.changes)))
 }
@@ -215,11 +224,17 @@ function lineChanges(model: monaco.editor.ITextModel, changes: monaco.editor.IMo
         const line = change.range.startLineNumber
         const removed = change.range.endLineNumber - line
         const added = lines.length - 1
-        // Put in at the end of a line, the new lines come after that line's end, not before it.
+        // Lines written over are the same lines changed: Monaco makes one change of very many small ones.
+        const kept = Math.min(removed, added)
+        // Put in at the end of a line, the new lines come after that line's end, not before it. Whole lines put in at
+        // the start of an empty one come before it.
         const after =
-          added > 0 && removed === 0 && model.getLineLength(line + all.moved + added) === lines.at(-1)!.length
+          added > 0 &&
+          removed === 0 &&
+          (change.range.startColumn > 1 || lines[0] === "") &&
+          model.getLineLength(line + all.moved + added) === lines.at(-1)!.length
         return {
-          list: [...all.list, { at: after ? line : line - 1, removed, added }],
+          list: [...all.list, { at: after ? line : line - 1 + kept, removed: removed - kept, added: added - kept }],
           moved: all.moved + added - removed,
         }
       },

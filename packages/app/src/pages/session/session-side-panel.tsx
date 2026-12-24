@@ -157,7 +157,7 @@ import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
 import { boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
-import { keepLineEnds, lineEnds, lineFeeds, withLineEnds } from "@/components/line-ends"
+import { keepLineEnds } from "@/components/line-ends"
 import { createInlineCompletionQueue, requestInlineCompletion } from "@/utils/inline-completion-request"
 import { notifyWorkspaceFileSaved } from "@/utils/workspace-file-saved"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
@@ -2701,9 +2701,12 @@ export function CodespaceWorkbench(props: {
       )
       const replacement = stripFences(text)
       // The model answers with "\n"; the file keeps its own line ends.
-      const next = selection?.text
-        ? `${current.slice(0, selection.startOffset)}${withLineEnds(lineFeeds(replacement), { each: undefined, most: lineEnds(current).most })}${current.slice(selection.endOffset)}`
-        : keepLineEnds(current, replacement)
+      const next = keepLineEnds(
+        current,
+        selection?.text
+          ? `${current.slice(0, selection.startOffset)}${replacement}${current.slice(selection.endOffset)}`
+          : replacement,
+      )
       if (next === current) {
         showToast({ title: "No changes", description: "Vector did not change the file." })
         return
