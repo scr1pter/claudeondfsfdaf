@@ -281,6 +281,8 @@ export type ParallelWorkspaceRecord = {
   targetBranch?: string
   /** The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it. */
   skipsCommitCheck?: boolean
+  /** A merge left the agent's own folder on the disk. Only Remove deletes it. */
+  folderKept?: boolean
   parentSessionId?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"

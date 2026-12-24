@@ -1291,6 +1291,13 @@ describe("nothing is lost or merged unseen", () => {
     expect(merged.mergeState).toBe("merged")
     expect(merged.finalSummary).toMatch(/were not in the review: data\/deep\/small\.db\. /)
     expect(merged.finalSummary).toMatch(/too large to copy: (my\.db, cache-notes\/|cache-notes\/, my\.db)\. /)
+    // The list says so while the folder is there, and nothing of it is stored.
+    const listed = () => listParallelWorkspaces().find((item) => item.id === record.id)
+    expect(listed()?.folderKept).toBe(true)
+    await rename(folder, `${folder}-away`)
+    expect(listed()?.folderKept).toBeUndefined()
+    await rename(`${folder}-away`, folder)
+    expect(getParallelWorkspace(record.id)?.folderKept).toBeUndefined()
     const question = await removalQuestion(record.id)
     expect(question).toMatch(/^3 files.*my\.db/)
     expect((await stat(join(folder, "my.db"))).size).toBe(21 * 1024 * 1024)
@@ -1593,7 +1600,9 @@ describe("work nobody has looked at yet", () => {
     // As a merge leaves them that could not copy big.db out.
     patchRecord(a.id, { status: "discarded", mergeState: "discarded" })
     patchRecord(b.id, { status: "merged", mergeState: "merged" })
-    expect((await discardParallelWorkspace(c.id)).lastAction).toContain("Its edits stay in the folder it shared with Ben")
+    expect((await discardParallelWorkspace(c.id)).lastAction).toContain(
+      "Its edits stay in the folder it shared with Ben",
+    )
     expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
     await removeParallelWorkspaceRecord(a.id)
     expect(await text(join(a.isolatedPath, "big.db"))).toBe("by hand\n")
@@ -1806,8 +1815,7 @@ describe("a managed copy of a repository the person goes on working in", () => {
         expect((await mergeParallelWorkspaceSelection(record.id, { files: [part] }, true)).error).toContain(
           "docs is a link to another folder now",
         )
-      for (const name of [...odd, 'o"ld.txt'])
-        expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
+      for (const name of [...odd, 'o"ld.txt']) expect(await text(join(sourcePath, "moved", name))).toBe(`${name}\n`)
       await rm(join(sourcePath, "docs"))
       await rename(join(sourcePath, "moved"), join(sourcePath, "docs"))
       const quoted = parts.find((part) => part.includes("uote"))!

@@ -1,7 +1,7 @@
 import { Billing } from "@vectordevai/schema/billing"
 import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { constants } from "node:fs"
+import { constants, existsSync } from "node:fs"
 import {
   access,
   appendFile,
@@ -135,6 +135,9 @@ export type ParallelWorkspaceRecord = {
   targetBranch?: string
   // The repository has a check of its own before a commit (a pre-commit hook). A pull request's commit does not run it.
   skipsCommitCheck?: boolean
+  // A merge left the agent's own folder on the disk, as it holds files too large to copy: only Remove deletes it.
+  // Looked up when the list is read, never stored.
+  folderKept?: boolean
   parentSessionId?: string
   engineParentSessionId?: string
   isolatedPath: string
@@ -421,6 +424,13 @@ function backgroundStatus(status: ParallelWorkspaceStatus): BackgroundTaskStatus
 function workspaceBilling(record: ParallelWorkspaceRecord): ParallelWorkspaceRecord {
   if (record.billing || record.runtime !== "vector" || !Billing.isCodium(record.provider)) return record
   return { ...record, billing: "codium" }
+}
+
+// A run's own members are left out: their folders go with the run.
+function withKeptFolder(record: ParallelWorkspaceRecord): ParallelWorkspaceRecord {
+  if (record.mergeState !== "merged" || record.cleanupPending || record.swarmRunId || inRepositoryItself(record))
+    return record
+  return existsSync(record.isolatedPath) ? { ...record, folderKept: true } : record
 }
 
 function syncBackgroundTask(record: ParallelWorkspaceRecord, log?: string) {
@@ -1726,7 +1736,7 @@ export async function refreshParallelWorkspace(id: string) {
   if (!record) throw new Error("Parallel workspace was not found.")
   // Merged/discarded workspaces had their isolated checkout cleaned up; a
   // refresh would re-diff a missing directory and wipe the recorded history.
-  if (record.mergeState !== "none") return record
+  if (record.mergeState !== "none") return withKeptFolder(record)
   if (!(await stat(record.isolatedPath).catch(() => undefined))) return record
   const { changedFiles, diff } =
     record.isolation === "git-worktree" ? await gitDiff(record) : await fallbackDiff(record)
@@ -1809,7 +1819,7 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
           .catch(() => undefined)
           .then(() => releaseSharedTeamMarker(record)),
     )
-  if (!scope) return next.map(workspaceBilling)
+  if (!scope) return next.map(workspaceBilling).map(withKeptFolder)
   return next
     .filter((record) => {
       if (scope.sourcePath && !inProject(record, scope.sourcePath)) return false
@@ -1817,6 +1827,7 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
       return true
     })
     .map(workspaceBilling)
+    .map(withKeptFolder)
 }
 
 // Cloud actions an agent takes from its isolated workspace belong to the

@@ -35,7 +35,7 @@ import { DashboardGlyph } from "../../sidebar/glyphs"
 import { historyBack, lastPathWhere } from "../../sidebar/top/history"
 import { PlusGlyph } from "../../sidebar/tree/glyphs"
 import { openAgentSession } from "./agent-session-mount"
-import { AgentMenu, RemoveDialog } from "./actions"
+import { AgentMenu, canRemove, RemoveDialog } from "./actions"
 import { AgentCard, AgentRow } from "./card"
 import { CloudDialog, needsControl } from "./cloud"
 import { cloudIDOf, cloudSessionOf, createAgentsFeed } from "./feed"
@@ -230,12 +230,16 @@ export function AgentsScreen(props: { held: Held }) {
               group={groupOf(value())}
               onOpen={() => void open(props.id)}
             />
-            <Show when={reviewable() || item()?.removable}>
+            <Show when={reviewable() || canRemove(ctx.bridge, props.id)}>
               <AgentMenu
                 id={props.id}
                 name={titleOf(value())}
                 onReview={reviewable() ? () => review(props.id) : undefined}
-                onRemove={item()?.removable ? () => setRemoving({ id: props.id, name: titleOf(value()) }) : undefined}
+                onRemove={
+                  canRemove(ctx.bridge, props.id)
+                    ? () => setRemoving({ id: props.id, name: titleOf(value()) })
+                    : undefined
+                }
               />
             </Show>
             <Show when={target()}>{(review) => <AgentReview {...review()} />}</Show>
