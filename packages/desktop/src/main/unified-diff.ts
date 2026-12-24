@@ -38,6 +38,8 @@ function filePathFromBlock(lines: string[]) {
     ?.slice(4)
     .trim()
   if (target && target !== "/dev/null") return target.replace(/^b\//, "")
+  const renamed = lines.find((line) => line.startsWith("rename to "))
+  if (renamed) return renamed.slice("rename to ".length).replace(/\r$/, "")
 
   const declaration = lines[0] ?? ""
   // Both halves name the same file, unless it was renamed. Only so can a name with spaces be told apart.

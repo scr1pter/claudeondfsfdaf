@@ -910,6 +910,20 @@ describe("swarm lifecycle", () => {
     expect(resumed.tasks[0]?.summary).toBe("Mapped the API")
   })
 
+  test("a finished worker whose run is still letting go is merged, not refused as still working", async () => {
+    const run = await seed("interrupted", [inspectTask])
+    workers()
+    const answer = route
+    // A slow engine keeps the run busy with its last requests after it has written its result.
+    route = async (url) => {
+      await Bun.sleep(400)
+      return answer(url)
+    }
+    await resumeSwarmRun(run.id, { url: server.url.toString(), directory })
+    const done = await settled(run.id)
+    expect(done.tasks.map((task) => [task.status, task.error])).toEqual([["complete", undefined]])
+  }, 30_000)
+
   test("stopping an executing worker interrupts its session before the scheduler finishes", async () => {
     const run = await seed("interrupted", [inspectTask])
     await resumeSwarmRun(run.id, { url: server.url.toString(), directory })

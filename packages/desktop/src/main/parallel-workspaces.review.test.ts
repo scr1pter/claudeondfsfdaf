@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import type { ParallelWorkspaceRecord } from "./parallel-workspaces"
@@ -50,6 +50,7 @@ const {
   mergeParallelWorkspaceSelection,
   openParallelWorkspacePullRequest,
   refreshParallelWorkspace,
+  removeParallelWorkspaceRecord,
   runGit,
   stopParallelWorkspace,
   useWorkspaceEngine,
@@ -481,6 +482,178 @@ esac
     await expect(openParallelWorkspacePullRequest(record.id)).rejects.toThrow("AWS access key")
     expect(await branches()).toEqual(["feature", "main"])
   })
+
+  const refusal = (id: string) =>
+    openParallelWorkspacePullRequest(id).then(
+      () => "opened",
+      (error: Error) => error.message,
+    )
+  const onRemote = async (branch: string) =>
+    (await runGit(["log", "--format=%s", branch], remote, { allowFailure: true })).stdout
+
+  test("pushes only the agent's own branch, whatever the folder or the person's settings say", async () => {
+    const record = await onFeature(true)
+    await runGit(["config", "push.default", "upstream"], sourcePath)
+    await runGit(["branch", "--set-upstream-to=origin/feature", record.gitBranch!], record.isolatedPath)
+    await runGit(["config", "remote.origin.push", "refs/heads/*:refs/for/*"], sourcePath)
+    const before = await onRemote("feature")
+    expect(await refusal(record.id)).toBe("opened")
+    expect(await onRemote("feature")).toBe(before)
+    expect(await branches()).toEqual(["feature", "main", record.gitBranch!].toSorted())
+
+    const other = await agent()
+    await writeFile(join(other.isolatedPath, "y.ts"), "export const y = 1\n")
+    await runGit(["checkout", "-q", "main"], other.isolatedPath)
+    const main = await onRemote("main")
+    expect(await refusal(other.id)).toContain("is on the branch main instead of its own")
+    expect(await onRemote("main")).toBe(main)
+  })
+
+  test("a repository that pushes somewhere else is refused", async () => {
+    const record = await onFeature(true)
+    const elsewhere = join(userDataPath, "elsewhere.git")
+    await runGit(["init", "-q", "--bare", elsewhere], userDataPath)
+    await runGit(["remote", "set-url", "--push", "origin", elsewhere], sourcePath)
+    expect(await refusal(record.id)).toContain("pushes to another address")
+    expect((await runGit(["for-each-ref"], elsewhere)).stdout).toBe("")
+  })
+
+  test("the person's commits are found however new they are, and as copies", async () => {
+    for (const bring of ["merge", "cherry-pick"]) {
+      const created = await onFeature(true)
+      // Commit dates have whole seconds.
+      await Bun.sleep(1_100)
+      await runGit(["checkout", "-q", "-B", `draft-${bring}`], sourcePath)
+      await writeFile(join(sourcePath, `${bring}.ts`), "export const draft = 1\n")
+      await commit(sourcePath, `Private by ${bring}`)
+      const identity = ["-c", "user.name=Agent", "-c", "user.email=agent@example.com"]
+      // The agent's own commit first, so that the copy is another commit than the person's.
+      await runGit([...identity, "commit", "-q", "--allow-empty", "-m", "Agent"], created.isolatedPath)
+      await runGit(
+        [...identity, bring, ...(bring === "merge" ? ["-q", "--no-edit"] : []), `draft-${bring}`],
+        created.isolatedPath,
+      )
+      await runGit([...identity, "rm", "-q", `${bring}.ts`], created.isolatedPath)
+      await commit(created.isolatedPath, "Undo it")
+      await writeFile(join(created.isolatedPath, "x.ts"), "export const x = 1\n")
+      expect(await refusal(created.id)).toContain(`Private by ${bring}`)
+      expect(await branches()).toEqual(["feature", "main"])
+      await runGit(["checkout", "-q", "feature"], sourcePath)
+      await discardParallelWorkspace(created.id)
+      await rm(sourcePath, { recursive: true, force: true })
+      await rm(remote, { recursive: true, force: true })
+      await mkdir(sourcePath)
+      await mkdir(remote)
+      await runGit(["init", "-q", "--bare", "-b", "main"], remote)
+    }
+  })
+
+  test("a branch that is gone from GitHub no longer counts as published", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    await runGit(["remote", "add", "origin", remote], sourcePath)
+    await runGit(["push", "-q", "origin", "main"], sourcePath)
+    await runGit(["checkout", "-q", "-b", "draft"], sourcePath)
+    await writeFile(join(sourcePath, "draft.ts"), "export const draft = 1\n")
+    await commit(sourcePath, "Withdrawn draft")
+    await runGit(["push", "-q", "origin", "draft"], sourcePath)
+    await runGit(["update-ref", "-d", "refs/heads/draft"], remote)
+    await runGit(["checkout", "-q", "main"], sourcePath)
+    const record = await agent()
+    await runGit(["merge", "-q", "--ff-only", "draft"], record.isolatedPath)
+    expect(await refusal(record.id)).toContain("Withdrawn draft")
+    expect(await branches()).toEqual(["main"])
+  })
+
+  test("keys in the task, in a commit message and in a file an ignored one was copied from are not published", async () => {
+    const key = ["AKIA", "ABCDEFGHIJKLMNOP"].join("")
+    const task = await onFeature(true)
+    patchRecord(task.id, { taskPrompt: `Use ${key}` })
+    expect(await refusal(task.id)).toContain("task or the agent's summary holds")
+
+    const message = await agent()
+    await writeFile(join(message.isolatedPath, "x.ts"), "export const x = 2\n")
+    await commit(message.isolatedPath, `Use ${key}`)
+    const said = await refusal(message.id)
+    expect(said).toContain("AWS access key")
+    expect(said).not.toContain(key)
+
+    const copied = await agent()
+    await writeFile(join(sourcePath, ".git", "info", "exclude"), "prod.env\n")
+    await writeFile(join(sourcePath, "prod.env"), `KEY=${key}\n`)
+    await writeFile(join(copied.isolatedPath, "prod.env"), `KEY=${key}\n`)
+    await writeFile(join(copied.isolatedPath, ".gitattributes"), "*.env -diff\n")
+    await runGit(["add", "-f", "prod.env"], copied.isolatedPath)
+    expect(await refusal(copied.id)).toContain("AWS access key")
+    expect(await branches()).toEqual(["feature", "main"])
+    expect(await created().catch(() => [])).toEqual([])
+  })
+
+  test("a file that a later commit took out again is named", async () => {
+    const record = await onFeature(true)
+    await writeFile(join(record.isolatedPath, "local.env"), "DB_PASSWORD=hunter2\n")
+    await commit(record.isolatedPath, "Everything")
+    await rm(join(record.isolatedPath, "local.env"))
+    expect(await refusal(record.id)).toContain("not in its final work: local.env")
+    expect(await branches()).toEqual(["feature", "main"])
+  })
+
+  test("a commit hook that adds files stops the push once, and they are in the next review", async () => {
+    const record = await onFeature(true)
+    const hooks = join(sourcePath, ".git", "hooks")
+    await mkdir(hooks, { recursive: true })
+    await writeFile(join(hooks, "pre-commit"), "#!/bin/sh\necho hooked > hooked.txt\ngit add -A\n", { mode: 0o755 })
+    expect(await refusal(record.id)).toContain("does not hold exactly what you reviewed")
+    expect(await branches()).toEqual(["feature", "main"])
+    expect((await refreshParallelWorkspace(record.id)).changedFiles).toContain("hooked.txt")
+    expect(await refusal(record.id)).toBe("opened")
+  })
+
+  test("work that arrives while a question is open is not published", async () => {
+    const record = await onFeature(true)
+    // Vector asks when it cannot check the text; the answer comes only after the agent went on.
+    usePostingEngine(
+      () => Promise.reject(new Error("no engine")),
+      async () => {
+        await writeFile(join(record.isolatedPath, "late.ts"), "export const late = 1\n")
+        await runGit(["add", "late.ts"], record.isolatedPath)
+        return 0
+      },
+    )
+    expect(await refusal(record.id)).toContain("changed in the meantime")
+    expect(await branches()).toEqual(["feature", "main"])
+  })
+
+  test("published work of others and an example key already in the branch are no obstacle", async () => {
+    const key = ["AKIA", "ABCDEFGHIJKLMNOP"].join("")
+    await repository({ "ok.ts": "export {}\n", "sample.ts": `export const sample = "${key}"\n` })
+    await runGit(["remote", "add", "origin", remote], sourcePath)
+    await runGit(["push", "-q", "origin", "main", "main:refs/heads/person/feat"], sourcePath)
+    await runGit(["fetch", "-q", "origin"], sourcePath)
+    await runGit(["tag", "feat"], sourcePath)
+    await runGit(["checkout", "-q", "-b", "feat", "--track", "origin/person/feat"], sourcePath)
+    const record = await agent()
+    expect(record.sourceBranch).toBe("feat")
+    await writeFile(join(sourcePath, "main.ts"), "export const main = 1\n")
+    await commit(sourcePath, "Work of others")
+    await runGit(["push", "-q", "origin", "HEAD:refs/heads/main"], sourcePath)
+    await runGit(["reset", "-q", "--hard", "origin/person/feat"], sourcePath)
+    await runGit(["merge", "-q", "--no-edit", "origin/main"], record.isolatedPath)
+    await writeFile(join(record.isolatedPath, "sample.ts"), `export const sample = "${key}" // an example\n`)
+    await commit(record.isolatedPath, "Say so")
+    expect(await refusal(record.id)).toBe("opened")
+    expect(await created()).toEqual([expect.stringContaining("--base person/feat")])
+  })
+
+  test("names the repository, so that gh cannot choose another remote", async () => {
+    const record = await onFeature(true)
+    const address = "https://github.com/acme/app"
+    await runGit(["remote", "set-url", "origin", `${address}.git`], sourcePath)
+    await runGit(["config", `url.${remote}.insteadOf`, `${address}.git`], sourcePath)
+    expect(await refusal(record.id)).toBe("opened")
+    expect(await created()).toEqual([
+      expect.stringContaining(`--base feature --head ${record.gitBranch} --repo ${address}`),
+    ])
+  })
 })
 
 describe("a repository opened as a subfolder (194)", () => {
@@ -509,5 +682,324 @@ describe("a repository opened as a subfolder (194)", () => {
     expect(sameProject("/work/App", "/work/app")).toBe(false)
     expect(sameProject("/work/a\\b", "/work/a/b")).toBe(false)
     expect(sameProject(undefined, undefined)).toBe(false)
+  })
+})
+
+function member(name: string, extra: { sharedPath?: string } = {}) {
+  return createParallelWorkspace({
+    ...{ name, taskPrompt: name, parentSessionId: "ses-1", sourcePath, teamId: "team-1" },
+    ...extra,
+  })
+}
+const done = (id: string) => patchRecord(id, { status: "needs review", runOwnerID: undefined })
+
+describe("a group's own files (195)", () => {
+  test("stay out of the repository, and the next agent gets a git worktree again", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const created = await member("A")
+    done(created.id)
+    await writeFile(join(created.isolatedPath, "fromA.ts"), "export const a = 1\n")
+    // An agent that commits everything takes along only its work.
+    await commit(created.isolatedPath, "Everything")
+    expect((await runGit(["show", "--name-only", "--format=", "HEAD"], created.isolatedPath)).stdout.trim()).toBe(
+      "fromA.ts",
+    )
+    expect((await mergeParallelWorkspace(created.id)).status).toBe("merged")
+    expect(await exists(join(sourcePath, ".vector"))).toBe(false)
+    await commit(sourcePath, "fromA")
+    expect((await agent()).isolation).toBe("git-worktree")
+  })
+
+  test("are not merged when an agent committed them all the same", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const created = await member("A")
+    done(created.id)
+    await writeFile(join(created.isolatedPath, "fromA.ts"), "export const a = 1\n")
+    await runGit(["add", "-f", ".vector/team.json", "fromA.ts"], created.isolatedPath)
+    await commit(created.isolatedPath, "Forced")
+    const record = await refreshParallelWorkspace(created.id)
+    expect(record.changedFiles).toEqual(["fromA.ts"])
+    expect(record.diff).not.toContain("team.json")
+    expect((await mergeParallelWorkspace(created.id)).status).toBe("merged")
+    expect(await exists(join(sourcePath, ".vector"))).toBe(false)
+  })
+})
+
+describe("a group that shares one folder", () => {
+  test("is merged once, when everyone is done (196)", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const a = await member("Ada")
+    const b = await member("Ben", { sharedPath: a.isolatedPath })
+    done(a.id)
+    patchRecord(b.id, { status: "editing" })
+    await writeFile(join(a.isolatedPath, "fromA.ts"), "a\n")
+    await writeFile(join(a.isolatedPath, "fromB.ts"), "half\n")
+    await expect(mergeParallelWorkspace(a.id)).rejects.toThrow("Ben still works in the folder")
+    await expect(mergeParallelWorkspaceSelection(a.id, { files: ["fromA.ts"] })).rejects.toThrow("Ben still works")
+    await expect(openParallelWorkspacePullRequest(a.id)).rejects.toThrow("Ben still works")
+    expect(await exists(join(sourcePath, "fromA.ts"))).toBe(false)
+
+    done(b.id)
+    await writeFile(join(a.isolatedPath, "fromB.ts"), "whole\n")
+    expect((await mergeParallelWorkspace(a.id)).status).toBe("merged")
+    expect(await text(join(sourcePath, "fromB.ts"))).toBe("whole\n")
+    const closed = getParallelWorkspace(b.id)!
+    expect([closed.mergeState, closed.lastAction]).toEqual(["merged", "Merged with Ada"])
+    expect(await exists(a.isolatedPath)).toBe(false)
+    await writeFile(join(sourcePath, "fromB.ts"), "edited since\n")
+    expect((await mergeParallelWorkspace(b.id)).status).toBe("merged")
+    expect(await text(join(sourcePath, "fromB.ts"))).toBe("edited since\n")
+  })
+
+  test("a member that is discarded leaves the others' work, and says that its own stays too", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const a = await member("Ada")
+    const b = await member("Ben", { sharedPath: a.isolatedPath })
+    done(a.id)
+    done(b.id)
+    await writeFile(join(a.isolatedPath, "fromB.ts"), "b\n")
+    expect((await discardParallelWorkspace(a.id)).lastAction).toContain(
+      "Its edits stay in the folder it shared with Ben",
+    )
+    expect(await text(join(b.isolatedPath, "fromB.ts"))).toBe("b\n")
+    expect((await discardParallelWorkspace(b.id)).lastAction).toBe("Discarded isolated workspace")
+    expect(await exists(b.isolatedPath)).toBe(false)
+  })
+
+  test("a member that joins a managed copy sees and merges its work (197)", async () => {
+    await repository({ "b.ts": "before\n" })
+    await writeFile(join(sourcePath, "mine.txt"), "not committed\n")
+    const a = await member("Ada")
+    const b = await member("Ben", { sharedPath: a.isolatedPath })
+    done(a.id)
+    done(b.id)
+    expect([a.isolation, b.isolation]).toEqual(["copy", "copy"])
+    await writeFile(join(b.isolatedPath, "b.ts"), "after\n")
+    expect((await refreshParallelWorkspace(b.id)).changedFiles).toEqual(["b.ts"])
+    await discardParallelWorkspace(a.id)
+    expect((await mergeParallelWorkspace(b.id)).status).toBe("merged")
+    expect(await text(join(sourcePath, "b.ts"))).toBe("after\n")
+  })
+
+  test("a part merged by one member is not offered to the other again", async () => {
+    await repository({ "b.ts": "before\n", "c.ts": "before\n" })
+    await writeFile(join(sourcePath, "mine.txt"), "not committed\n")
+    const a = await member("Ada")
+    const b = await member("Ben", { sharedPath: a.isolatedPath })
+    done(a.id)
+    done(b.id)
+    await writeFile(join(a.isolatedPath, "b.ts"), "after\n")
+    await writeFile(join(a.isolatedPath, "c.ts"), "after\n")
+    await mergeParallelWorkspaceSelection(a.id, { files: ["b.ts"] })
+    expect((await refreshParallelWorkspace(b.id)).changedFiles).toEqual(["c.ts"])
+  })
+
+  test("in the repository's own files has nothing to merge or discard, and leaves the list on request (198)", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const web = join(sourcePath, "web")
+    await mkdir(web)
+    for (const folder of [sourcePath, web]) {
+      const record = await member("Direct", { sharedPath: folder })
+      done(record.id)
+      await writeFile(join(sourcePath, "ok.ts"), `edited in ${folder}\n`)
+      await refreshParallelWorkspace(record.id)
+      const sentence = "worked directly in your repository's files"
+      await expect(discardParallelWorkspace(record.id)).rejects.toThrow(sentence)
+      if (getParallelWorkspace(record.id)!.changedFiles.length) {
+        await expect(mergeParallelWorkspace(record.id)).rejects.toThrow(sentence)
+        await expect(mergeParallelWorkspaceSelection(record.id, { files: ["ok.ts"] })).rejects.toThrow(sentence)
+      }
+      expect((await removeParallelWorkspaceRecord(record.id)).some((item) => item.id === record.id)).toBe(false)
+      expect(await text(join(sourcePath, "ok.ts"))).toBe(`edited in ${folder}\n`)
+    }
+  })
+})
+
+describe("merging only what was approved (199)", () => {
+  test("changes nothing when one approved file cannot go in", async () => {
+    await repository({ "b.ts": "before\n" })
+    const created = await agent()
+    await writeFile(join(created.isolatedPath, "b.ts"), "after\n")
+    await writeFile(join(created.isolatedPath, "new.ts"), "the agent's\n")
+    await writeFile(join(sourcePath, "new.ts"), "the person's\n")
+    const blocked = await mergeParallelWorkspaceSelection(created.id, { files: ["b.ts", "new.ts"] })
+    expect(blocked.error).toContain("new.ts exists in your repository")
+    expect(await text(join(sourcePath, "b.ts"))).toBe("before\n")
+    expect(await text(join(sourcePath, "new.ts"))).toBe("the person's\n")
+    expect((await runGit(["diff", "HEAD", "--name-only"], sourcePath)).stdout).toBe("")
+    expect(getParallelWorkspace(created.id)!.changedFiles.toSorted()).toEqual(["b.ts", "new.ts"])
+  })
+
+  test("undoes what it wrote when a write fails in the middle", async () => {
+    await repository({ "b.ts": "before\n" })
+    const created = await agent()
+    await writeFile(join(created.isolatedPath, "b.ts"), "after\n")
+    await mkdir(join(created.isolatedPath, "deep"))
+    await writeFile(join(created.isolatedPath, "deep", "new.ts"), "new\n")
+    // A file of the person's stands where the folder has to go, which only the write itself finds out.
+    await writeFile(join(sourcePath, "deep"), "the person's\n")
+    const blocked = await mergeParallelWorkspaceSelection(created.id, { files: ["b.ts", "deep/new.ts"] }, true)
+    expect(blocked.error).toBeTruthy()
+    expect(blocked.mergeStartedAt).toBeUndefined()
+    expect(await text(join(sourcePath, "b.ts"))).toBe("before\n")
+    expect(await text(join(sourcePath, "deep"))).toBe("the person's\n")
+    expect((await runGit(["diff", "HEAD", "--name-only"], sourcePath)).stdout).toBe("")
+    expect((await refreshParallelWorkspace(created.id)).changedFiles.toSorted()).toEqual(["b.ts", "deep/new.ts"])
+  })
+
+  test("takes what landed out of the review and leaves the rest", async () => {
+    await repository({ "b.ts": "before\n", "old name.ts": "one\ntwo\nthree\n" })
+    const created = await agent()
+    await writeFile(join(created.isolatedPath, "b.ts"), "after\n")
+    await writeFile(join(created.isolatedPath, "new.ts"), "new\n")
+    await runGit(["mv", "old name.ts", "new name.ts"], created.isolatedPath)
+    const merged = await mergeParallelWorkspaceSelection(created.id, { files: ["new.ts", "new name.ts"] })
+    expect([merged.error, merged.mergeStartedAt]).toEqual([undefined, undefined])
+    expect(merged.changedFiles).toEqual(["b.ts"])
+    expect(await exists(join(sourcePath, "old name.ts"))).toBe(false)
+    expect(await text(join(sourcePath, "new name.ts"))).toBe("one\ntwo\nthree\n")
+    expect(await text(join(sourcePath, "b.ts"))).toBe("before\n")
+  })
+})
+
+describe("the branch a merge goes into (200)", () => {
+  test("is asked about when it is another one than at the start", async () => {
+    await repository({ "ok.ts": "export {}\n" }, "feature")
+    const created = await agent()
+    await writeFile(join(created.isolatedPath, "ok.ts"), "export const a = 1\n")
+    expect((await refreshParallelWorkspace(created.id)).targetBranch).toBe("feature")
+    await runGit(["checkout", "-q", "-b", "main"], sourcePath)
+    expect((await refreshParallelWorkspace(created.id)).targetBranch).toBe("main")
+    await expect(mergeParallelWorkspace(created.id)).rejects.toThrow("go into feature, but your repository is on main")
+    await expect(mergeParallelWorkspace(created.id, true)).rejects.toThrow("go into feature")
+    await expect(mergeParallelWorkspaceSelection(created.id, { files: ["ok.ts"] })).rejects.toThrow("go into feature")
+    expect(await text(join(sourcePath, "ok.ts"))).toBe("export {}\n")
+    // The person agreed to main; a switch after that is a question again.
+    await expect(mergeParallelWorkspace(created.id, false, undefined, { branch: "feature" })).rejects.toThrow(
+      "is on main",
+    )
+    expect((await mergeParallelWorkspace(created.id, false, undefined, { branch: "main" })).status).toBe("merged")
+  })
+
+  test("nothing goes on when the work is not what was on screen", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const created = await agent()
+    await writeFile(join(created.isolatedPath, "ok.ts"), "export const a = 1\n")
+    const seen = { diff: (await refreshParallelWorkspace(created.id)).diff }
+    await writeFile(join(created.isolatedPath, "ok.ts"), "export const a = 2\n")
+    await expect(mergeParallelWorkspace(created.id, false, undefined, seen)).rejects.toThrow("changed since you looked")
+    await expect(mergeParallelWorkspaceSelection(created.id, { files: ["ok.ts"] }, false, seen)).rejects.toThrow(
+      "changed since",
+    )
+    await expect(openParallelWorkspacePullRequest(created.id, seen)).rejects.toThrow("changed since you looked")
+  })
+})
+
+describe("nothing is lost or merged unseen", () => {
+  async function checked(script: string, files: Record<string, string> = {}) {
+    await repository({
+      "package.json": JSON.stringify({ scripts: { typecheck: script } }),
+      "bun.lock": "",
+      "ok.ts": "export {}\n",
+      ...files,
+    })
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "ok.ts"), "export const a = 1\n")
+    return record
+  }
+
+  test("a new file that appears during the checks is kept, and said", async () => {
+    const record = await checked("echo late > late.ts")
+    const merged = await mergeParallelWorkspace(record.id)
+    expect(merged.status).toBe("merged")
+    expect(await exists(join(sourcePath, "late.ts"))).toBe(false)
+    expect(merged.finalSummary).toContain("late.ts")
+    expect(await text(join(merged.checkpointPath!, "..", "left-behind", "late.ts"))).toBe("late\n")
+  })
+
+  test("a refresh during the checks does not bring what they leave behind into the merge", async () => {
+    const record = await checked("echo made > made.txt; sleep 1")
+    const merging = mergeParallelWorkspace(record.id)
+    while (!(await exists(join(record.isolatedPath, "made.txt")))) await Bun.sleep(20)
+    await refreshParallelWorkspace(record.id)
+    expect((await merging).status).toBe("merged")
+    expect(await exists(join(sourcePath, "made.txt"))).toBe(false)
+  })
+
+  test("a part merge that takes everything reviewed closes, whatever the checks left", async () => {
+    const record = await checked("echo made > made.txt")
+    const merged = await mergeParallelWorkspaceSelection(record.id, { files: ["ok.ts"] })
+    expect(merged.status).toBe("merged")
+    expect(merged.finalSummary).toContain("made.txt")
+  })
+
+  test("a check that rewrites a file every time stops the merge once", async () => {
+    const record = await checked("date +%s%N > stamp.json", { "stamp.json": "0\n" })
+    await expect(mergeParallelWorkspace(record.id)).rejects.toThrow("while Vector checked it: stamp.json")
+    expect((await mergeParallelWorkspace(record.id)).status).toBe("merged")
+    expect(await text(join(sourcePath, "stamp.json"))).not.toBe("0\n")
+  })
+
+  test("files git ignores are kept beside the checkpoint, except ones the repository has too", async () => {
+    await repository({ "ok.ts": "export {}\n", ".gitignore": "*.local\n" })
+    await writeFile(join(sourcePath, "same.local"), "same\n")
+    const record = await agent()
+    await writeFile(join(record.isolatedPath, "ok.ts"), "export const a = 1\n")
+    await writeFile(join(record.isolatedPath, "conf.local"), "by hand\n")
+    await writeFile(join(record.isolatedPath, "same.local"), "same\n")
+    const merged = await mergeParallelWorkspace(record.id)
+    expect(merged.finalSummary).toContain("conf.local")
+    expect(merged.finalSummary).not.toContain("same.local")
+    expect(await text(join(merged.checkpointPath!, "..", "left-behind", "conf.local"))).toBe("by hand\n")
+  })
+
+  test("text in another encoding arrives byte for byte, and trailing spaces stay", async () => {
+    await repository({ "ok.txt": "one\n" })
+    await runGit(["config", "apply.whitespace", "fix"], sourcePath)
+    await runGit(["config", "diff.context", "0"], sourcePath)
+    const record = await agent()
+    const latin = new Uint8Array([111, 110, 101, 10, 99, 97, 102, 0xe9, 32, 32, 10])
+    await writeFile(join(record.isolatedPath, "ok.txt"), latin)
+    await writeFile(join(record.isolatedPath, "new.txt"), latin)
+    await runGit(["add", "new.txt"], record.isolatedPath)
+    expect((await mergeParallelWorkspace(record.id)).status).toBe("merged")
+    for (const file of ["ok.txt", "new.txt"])
+      expect(new Uint8Array(await readFile(join(sourcePath, file)))).toEqual(latin)
+  })
+
+  test("a staged folder that is its own repository, and a submodule, stop the merge", async () => {
+    await repository({ "ok.ts": "export {}\n" })
+    const record = await agent()
+    const vendor = join(record.isolatedPath, "vendor")
+    await mkdir(vendor)
+    await runGit(["init", "-q"], vendor)
+    await writeFile(join(vendor, "lib.c"), "int x;\n")
+    await commit(vendor, "lib")
+    await runGit(["-c", "advice.addEmbeddedRepo=false", "add", "-A"], record.isolatedPath)
+    await expect(mergeParallelWorkspace(record.id)).rejects.toThrow("vendor is its own Git repository or a submodule")
+    await commit(record.isolatedPath, "vendor")
+    await expect(mergeParallelWorkspace(record.id)).rejects.toThrow("vendor is its own Git repository or a submodule")
+    expect(await text(join(vendor, "lib.c"))).toBe("int x;\n")
+  })
+
+  test("a managed copy brings links and large files, and keeps what an agent put in a build folder", async () => {
+    await repository({ "a.c": "int a;\n", "same.bin": "s".repeat(6 * 1024 * 1024) })
+    await symlink("a.c", join(sourcePath, "kept.c"))
+    const record = await agent()
+    expect(record.isolation).toBe("copy")
+    expect((await refreshParallelWorkspace(record.id)).changedFiles).toEqual([])
+    await writeFile(join(record.isolatedPath, "a.c"), "int b;\n")
+    await symlink("a.c", join(record.isolatedPath, "alias.c"))
+    await writeFile(join(record.isolatedPath, "large.bin"), "x".repeat(6 * 1024 * 1024))
+    await mkdir(join(record.isolatedPath, "build"))
+    await writeFile(join(record.isolatedPath, "build", "webpack.config.js"), "module.exports = {}\n")
+    expect((await refreshParallelWorkspace(record.id)).changedFiles).toEqual(["a.c", "alias.c", "large.bin"])
+    const merged = await mergeParallelWorkspace(record.id, true)
+    expect([merged.status, merged.error]).toEqual(["merged", undefined])
+    expect(await readlink(join(sourcePath, "alias.c"))).toBe("a.c")
+    expect((await stat(join(sourcePath, "large.bin"))).size).toBe(6 * 1024 * 1024)
+    expect(merged.finalSummary).toContain("build/webpack.config.js")
+    const kept = join(merged.checkpointPath!, "..", "left-behind", "build", "webpack.config.js")
+    expect(await text(kept)).toBe("module.exports = {}\n")
   })
 })

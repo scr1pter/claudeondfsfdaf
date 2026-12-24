@@ -38,6 +38,8 @@ function filePathFromBlock(lines: string[]) {
     ?.slice(4)
     .trim()
   if (target && target !== "/dev/null") return target.replace(/^b\//, "")
+  const renamed = lines.find((line) => line.startsWith("rename to "))
+  if (renamed) return renamed.slice("rename to ".length).replace(/\r$/, "")
   const declaration = lines[0] ?? ""
   // Both halves name the same file, unless it was renamed. Only so can a name with spaces be told apart.
   const pair = declaration.replace(/^diff --(?:git|vector) /, "")
@@ -48,7 +50,9 @@ function filePathFromBlock(lines: string[]) {
 }
 
 export function parseReviewDiff(diff: string): ReviewDiffFile[] {
-  const lines = diff.replace(/\r\n/g, "\n").split("\n")
+  // The desktop finds an approved part by its id, which it makes from the lines as git wrote them.
+  const exact = diff.split("\n")
+  const lines = exact.map((line) => line.replace(/\r$/, ""))
   const starts = lines.flatMap((line, index) => (/^diff --(?:git|vector) /.test(line) ? [index] : []))
 
   return starts.map((start, blockIndex) => {
@@ -58,7 +62,9 @@ export function parseReviewDiff(diff: string): ReviewDiffFile[] {
     const hunkStarts = block.flatMap((line, index) => (line.startsWith("@@") ? [index] : []))
     let invalid = false
     const hunks = hunkStarts.flatMap((hunkStart, hunkIndex) => {
-      const hunkLines = block.slice(hunkStart, hunkStarts[hunkIndex + 1] ?? block.length)
+      const hunkEnd = hunkStarts[hunkIndex + 1] ?? block.length
+      const hunkLines = block.slice(hunkStart, hunkEnd)
+      const exactLines = exact.slice(start + hunkStart, start + hunkEnd)
       const header = hunkLines[0] ?? ""
       const match = header.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
       if (!match) {
@@ -67,7 +73,7 @@ export function parseReviewDiff(diff: string): ReviewDiffFile[] {
       }
       return [
         {
-          id: stableId(`${path}\n${header}\n${hunkLines.join("\n")}`),
+          id: stableId(`${path}\n${exactLines[0]}\n${exactLines.join("\n")}`),
           filePath: path,
           header,
           lines: hunkLines,

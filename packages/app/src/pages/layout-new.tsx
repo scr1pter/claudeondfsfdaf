@@ -267,6 +267,8 @@ export type ParallelWorkspaceRecord = {
   openedPath?: string
   /** The branch checked out when the workspace was made. Its pull request goes into it. */
   sourceBranch?: string
+  /** The branch checked out in the repository when the changes were last read: a merge goes into it. */
+  targetBranch?: string
   parentSessionId?: string
   isolatedPath: string
   isolation: "git-worktree" | "copy"
@@ -339,13 +341,19 @@ type ParallelWorkspaceApi = {
   // Optional: a desktop build from before the model picker has no such channel.
   setRuntimeModel?: (id: string, model?: string) => Promise<ParallelWorkspaceRecord>
   stop: (id: string) => Promise<ParallelWorkspaceRecord>
-  merge: (id: string, force?: boolean, commit?: { message: string }) => Promise<ParallelWorkspaceRecord>
+  merge: (
+    id: string,
+    force?: boolean,
+    commit?: { message: string },
+    expected?: { diff?: string; branch?: string },
+  ) => Promise<ParallelWorkspaceRecord>
   mainDiff: (sourcePath: string) => Promise<string>
-  pullRequest: (id: string) => Promise<ParallelWorkspaceRecord>
+  pullRequest: (id: string, expected?: { diff?: string }) => Promise<ParallelWorkspaceRecord>
   mergeSelection: (
     id: string,
     selection: { hunkIds?: string[]; files?: string[] },
     force?: boolean,
+    expected?: { diff?: string; branch?: string },
   ) => Promise<ParallelWorkspaceRecord>
   discard: (id: string) => Promise<ParallelWorkspaceRecord>
   remove: (id: string) => Promise<ParallelWorkspaceRecord[]>

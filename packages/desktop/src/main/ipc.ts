@@ -18,7 +18,14 @@ import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
-import type { BrowserAgentBounds, BrowserAgentInput, BrowserStepPill, FatalRendererError, ServerReadyData, TitlebarTheme } from "../preload/types"
+import type {
+  BrowserAgentBounds,
+  BrowserAgentInput,
+  BrowserStepPill,
+  FatalRendererError,
+  ServerReadyData,
+  TitlebarTheme,
+} from "../preload/types"
 import { runDesktopMenuAction } from "./desktop-menu-actions"
 import { assertAttachmentBudget, createPickedFileAuthorizations } from "./attachment-picker"
 import { getStore, removeStoreFileIfEmpty } from "./store"
@@ -212,6 +219,7 @@ import {
   stopParallelWorkspace,
   useWorkspaceEngine,
   type CreateParallelWorkspaceInput,
+  type ExpectedMerge,
 } from "./parallel-workspaces"
 import {
   createSwarmRun,
@@ -684,19 +692,24 @@ export function registerIpcHandlers(deps: Deps) {
   handle("parallel-workspaces-stop", (_event: IpcMainInvokeEvent, id: string) => stopParallelWorkspace(id))
   handle(
     "parallel-workspaces-merge",
-    (_event: IpcMainInvokeEvent, id: string, force?: boolean, commit?: { message: string }) =>
-      mergeParallelWorkspace(id, Boolean(force), commit),
+    (_event: IpcMainInvokeEvent, id: string, force?: boolean, commit?: { message: string }, expected?: ExpectedMerge) =>
+      mergeParallelWorkspace(id, Boolean(force), commit, expected),
   )
   handle("parallel-workspaces-main-diff", (_event: IpcMainInvokeEvent, sourcePath: string) =>
     mainWorkingTreeDiff(sourcePath),
   )
-  handle("parallel-workspaces-pull-request", (_event: IpcMainInvokeEvent, id: string) =>
-    openParallelWorkspacePullRequest(id),
+  handle("parallel-workspaces-pull-request", (_event: IpcMainInvokeEvent, id: string, expected?: ExpectedMerge) =>
+    openParallelWorkspacePullRequest(id, expected),
   )
   handle(
     "parallel-workspaces-merge-selection",
-    (_event: IpcMainInvokeEvent, id: string, selection: { hunkIds?: string[]; files?: string[] }, force?: boolean) =>
-      mergeParallelWorkspaceSelection(id, selection, Boolean(force)),
+    (
+      _event: IpcMainInvokeEvent,
+      id: string,
+      selection: { hunkIds?: string[]; files?: string[] },
+      force?: boolean,
+      expected?: ExpectedMerge,
+    ) => mergeParallelWorkspaceSelection(id, selection, Boolean(force), expected),
   )
   handle("parallel-workspaces-discard", (_event: IpcMainInvokeEvent, id: string) => discardParallelWorkspace(id))
   handle("parallel-workspaces-remove", (_event: IpcMainInvokeEvent, id: string) => removeParallelWorkspaceRecord(id))

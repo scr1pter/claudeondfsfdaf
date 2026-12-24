@@ -5,6 +5,7 @@ import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
 import { createRepo, getGithubToken } from "./github-auth"
 import { checkPost } from "./posting-check"
+import { scanSecretContent, secretsIn } from "./secret-scanner"
 import { agentEnvironment, resolveAgentPath, shimmedCommand, type AgentEnvironment } from "./external-agents"
 
 // Push a Vector project straight to GitHub. Two paths share the git plumbing:
@@ -36,8 +37,23 @@ export type GithubPullRequestInput = {
   body?: string
   // The task the user typed, added to the body after Vector's own text: it is asked about, never changed.
   task?: string
-  // An agent's own checkout: the branch and commit its work began from, when that was, and its changes already staged.
-  into?: { branch: string; commit: string; since: string }
+  into?: AgentWork
+}
+
+/** The start of the name of every branch Vector makes for an agent. */
+export const AGENT_BRANCHES = "vector-parallel/"
+
+// An agent's own checkout. The pull request may publish the files the person reviewed and nothing else.
+export type AgentWork = {
+  // Where the work began, and when.
+  branch: string
+  commit: string
+  since: string
+  // The branch Vector made for this agent, and the files the review named.
+  from: string
+  files: string[]
+  // Checks that the work is still what was reviewed, and stages it. Runs once every question has been answered.
+  stage: () => Promise<void>
 }
 
 export type GithubPullRequestResult = { ok: boolean; url?: string; error?: string; log: string }
@@ -47,7 +63,7 @@ type RunResult = { stdout: string; stderr: string; failed: boolean; code: number
 async function run(
   command: string,
   args: string[],
-  opts: { cwd?: string; timeoutMs?: number; environment?: AgentEnvironment } = {},
+  opts: { cwd?: string; timeoutMs?: number; environment?: AgentEnvironment; input?: string } = {},
 ) {
   const environment = command === "gh" ? (opts.environment ?? agentEnvironment()) : untrustedChildEnvironment()
   const executable = command === "gh" ? await resolveAgentPath(command, environment) : command
@@ -55,14 +71,14 @@ async function run(
   const launch =
     command === "gh" ? shimmedCommand(executable, args) : { command: executable, args, windowsVerbatimArguments: false }
   return new Promise<RunResult>((resolve) => {
-    execFile(
+    const child = execFile(
       launch.command,
       launch.args,
       {
         cwd: opts.cwd,
         env: environment,
         timeout: opts.timeoutMs ?? 10_000,
-        maxBuffer: 8 * 1024 * 1024,
+        maxBuffer: 96 * 1024 * 1024,
         windowsVerbatimArguments: launch.windowsVerbatimArguments,
       },
       (error, stdout, stderr) => {
@@ -75,6 +91,7 @@ async function run(
         })
       },
     )
+    if (opts.input !== undefined) child.stdin?.end(opts.input)
   })
 }
 
@@ -150,8 +167,8 @@ async function viewRepoUrl(projectPath: string): Promise<string | undefined> {
   return !view.failed && url.startsWith("http") ? url : undefined
 }
 
-async function viewPullRequestUrl(projectPath: string): Promise<string | undefined> {
-  const view = await run("gh", ["pr", "view", "--json", "url", "-q", ".url"], {
+async function viewPullRequestUrl(projectPath: string, target: string[] = []): Promise<string | undefined> {
+  const view = await run("gh", ["pr", "view", ...target, "--json", "url", "-q", ".url"], {
     cwd: projectPath,
     timeoutMs: 20_000,
   })
@@ -177,6 +194,13 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
   if (!checked) return { ok: false, log: "", error: "Nothing was posted." }
   const [title, summary] = checked as [string, string]
   const body = [summary, ...(task ? [`Vector task: ${task}`] : [])].filter(Boolean).join("\n\n")
+  const keys = [...new Set(scanSecretContent(`${title}\n${body}`, "").map((finding) => finding.kind))]
+  if (keys.length)
+    return {
+      ok: false,
+      log: "",
+      error: `The task or the agent's summary holds what looks like a credential (${keys.join(", ")}), and both would be in the pull request. Nothing was posted.`,
+    }
 
   const github = await detectGithub()
   if (!github.ghInstalled || !github.authenticated) {
@@ -208,8 +232,22 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     return { ok: false, log: logs.join("\n"), error: "Vector could not determine the isolated workspace branch." }
   }
 
-  const refused = input.into ? await wouldPublishMore(input.projectPath, input.into, record) : undefined
-  if (refused) return { ok: false, log: logs.join("\n"), error: refused }
+  const stop = (error: string) => ({ ok: false, log: logs.join("\n"), error })
+  if (input.into) {
+    if (branch !== input.into.from)
+      return stop(
+        `This agent's folder is on the branch ${branch} instead of its own, ${input.into.from}. Nothing was pushed. Merge the work instead, or have the agent bring it to ${input.into.from}.`,
+      )
+    const pushed = await run("git", ["remote", "get-url", "--push", "--all", "origin"], { cwd: input.projectPath })
+    record("git remote get-url --push --all origin", pushed)
+    if (pushed.failed || repositoryOf(pushed.stdout) !== repositoryOf(origin.stdout))
+      return stop(
+        "This repository pushes to another address than it reads from, so Vector cannot tell what a pull request would publish there. Nothing was pushed.",
+      )
+    await input.into.stage()
+  }
+  const work = input.into ? await wouldPublishMore(input.projectPath, input.into, record) : undefined
+  if (work?.refused) return stop(work.refused)
 
   if (!input.into) {
     const add = await run("git", ["add", "-A"], { cwd: input.projectPath, timeoutMs: 60_000 })
@@ -238,11 +276,18 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     }
   }
 
-  // Only this branch: a person's own push.followTags would send their tags along.
-  const push = await run("git", ["push", "--no-follow-tags", "-u", "origin", branch], {
-    cwd: input.projectPath,
-    timeoutMs: 120_000,
-  })
+  const checkedCommit =
+    input.into && work ? await requireReviewedCommit(input.projectPath, input.into, work, record) : undefined
+  if (checkedCommit?.refused) return stop(checkedCommit.refused)
+
+  // Only this branch, and for an agent only the commit that was checked. Named in full, so that no push setting of the
+  // person's sends it elsewhere or takes tags along.
+  const reference = `refs/heads/${branch}`
+  const push = await run(
+    "git",
+    ["push", "--no-follow-tags", "-u", "origin", `${checkedCommit?.commit ?? reference}:${reference}`],
+    { cwd: input.projectPath, timeoutMs: 120_000 },
+  )
   record(`git push -u origin ${branch}`, push)
   if (push.failed) {
     return {
@@ -252,17 +297,29 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
     }
   }
 
-  const existing = await viewPullRequestUrl(input.projectPath)
+  if (checkedCommit)
+    await run("git", ["branch", `--set-upstream-to=origin/${branch}`, branch], { cwd: input.projectPath })
+
+  // With several remotes gh would choose one itself.
+  const configured = await run("git", ["config", "--get", "remote.origin.url"], { cwd: input.projectPath })
+  const repository = remoteUrl(origin.stdout) ?? remoteUrl(configured.stdout)
+  const target = repository?.startsWith("https://github.com/") ? ["--repo", repository] : []
+  const existing = await viewPullRequestUrl(input.projectPath, input.into ? [branch, ...target] : [])
   if (existing) return { ok: true, url: existing, log: logs.join("\n") }
   const args = [
     ...["pr", "create", "--title", title || "Vector agent workspace", "--body", body],
-    ...(input.into ? ["--base", input.into.branch] : []),
+    ...(work ? ["--base", work.base, "--head", branch, ...target] : []),
   ]
   const created = await run("gh", args, { cwd: input.projectPath, timeoutMs: 120_000 })
   record(`gh pr create --title "${title}"`, created)
   const url = `${created.stdout}\n${created.stderr}`.match(/https:\/\/github\.com\/[^\s]+\/pull\/\d+/)?.[0]
   if (!created.failed && url) return { ok: true, url, log: logs.join("\n") }
-  if (!created.failed) return { ok: true, url: await viewPullRequestUrl(input.projectPath), log: logs.join("\n") }
+  if (!created.failed)
+    return {
+      ok: true,
+      url: await viewPullRequestUrl(input.projectPath, input.into ? [branch, ...target] : []),
+      log: logs.join("\n"),
+    }
   return {
     ok: false,
     log: logs.join("\n"),
@@ -270,37 +327,157 @@ export async function createPullRequest(input: GithubPullRequestInput): Promise<
   }
 }
 
+// The same repository written in two ways, such as over https and over ssh, is the same.
+function repositoryOf(value: string) {
+  return value
+    .trim()
+    .replace(/^(?:https?|ssh|git):\/\/(?:[^/@]+@)?/, "")
+    .replace(/^[^/@:]+@([^/:]+):/, "$1/")
+    .replace(/\/$/, "")
+    .replace(/\.git$/, "")
+}
+
+type Work = { base: string; head: string; tree: string; published: string[]; refused?: string }
+
 // Pushing a branch publishes every commit on it that GitHub does not have, and a pull request without a base goes into
 // the repository's default branch. So before anything is committed or pushed: the branch the work goes into must be on
-// GitHub, and neither the commit the agent started from nor a branch it brought in may carry commits of the person's
-// that are not there yet. Returns why not.
+// GitHub, and neither the commit the agent started from nor anything it brought in may carry commits of the person's
+// that are not there yet.
 async function wouldPublishMore(
   cwd: string,
-  into: NonNullable<GithubPullRequestInput["into"]>,
+  into: AgentWork,
   record: (label: string, result: RunResult) => void,
-) {
-  const git = async (args: string[]) => {
-    const result = await run("git", args, { cwd, timeoutMs: 60_000 })
+): Promise<Work> {
+  const git = async (args: string[], input?: string) => {
+    const result = await run("git", args, { cwd, timeoutMs: 60_000, input })
     record(`git ${args.join(" ")}`, result)
     return result
   }
-  const unread =
-    "Vector could not compare this work with GitHub, so nothing was pushed. Check your connection, then try again."
-  const reference = `refs/heads/${into.branch}`
-  const found = await git(["ls-remote", "--exit-code", "--heads", "origin", reference])
-  if (found.code === 2)
-    return `The branch ${into.branch} is not on GitHub, so this pull request has nothing to go into. Push ${into.branch} first, then open the pull request again.`
-  if (found.failed || (await git(["fetch", "--no-tags", "origin", reference])).failed) return unread
-  const base = await git(["log", "--format=%h %s", into.commit, "--not", "FETCH_HEAD"])
-  const brought = await git([
-    ...["log", "--format=%h %s", `--until=${into.since}`, "HEAD"],
-    ...["--not", into.commit, "FETCH_HEAD", "--remotes=origin"],
+  const refuse = (refused: string): Work => ({ base: into.branch, head: "", tree: "", published: [], refused })
+  const unread = refuse(
+    "Vector could not compare this work with GitHub, so nothing was pushed. Check your connection, then try again.",
+  )
+  const [head, tree, remote] = await Promise.all([
+    git(["rev-parse", "HEAD"]),
+    git(["write-tree"]),
+    git(["ls-remote", "--heads", "origin"]),
   ])
-  if (base.failed || brought.failed) return unread
-  const commits = [...new Set(`${base.stdout}\n${brought.stdout}`.split("\n").filter(Boolean))]
-  if (!commits.length) return undefined
+  if (head.failed || tree.failed || remote.failed) return unread
+  const names = new Set(remote.stdout.split("\n").flatMap((line) => line.trim().split("\trefs/heads/")[1] ?? []))
+  const base = names.has(into.branch) ? into.branch : await publishedAs(cwd, into.branch)
+  if (!base || !names.has(base))
+    return refuse(
+      `The branch ${into.branch} is not on GitHub, so this pull request has nothing to go into. Push ${into.branch} first, then open the pull request again.`,
+    )
+  if ((await git(["fetch", "--no-tags", "origin", `refs/heads/${base}`])).failed) return unread
+  const target = (await git(["rev-parse", "FETCH_HEAD"])).stdout.trim()
+  const [tracked, others] = await Promise.all([
+    git(["for-each-ref", "--format=%(refname)", "refs/remotes/origin"]),
+    git(["for-each-ref", "--format=%(refname)", "refs/heads"]),
+  ])
+  if (!target || tracked.failed || others.failed) return unread
+  // What this copy of the repository remembers of a branch that is gone from GitHub proves nothing.
+  const published = [
+    target,
+    ...tracked.stdout.split("\n").filter((ref) => names.has(ref.slice("refs/remotes/origin/".length))),
+  ]
+  const branches = others.stdout
+    .split("\n")
+    .filter((ref) => ref && ref !== `refs/heads/${into.from}` && !ref.startsWith(`refs/heads/${AGENT_BRANCHES}`))
+  const log = (options: string[], revisions: string[]) =>
+    git(["log", ...options, "--stdin"], [...revisions, ...published.map((ref) => `^${ref}`), ""].join("\n"))
+  // Commit dates have whole seconds, and the agent's first commit can be in the second its workspace was made.
+  const before = `--until=${new Date(Date.parse(into.since) - 1000).toISOString()}`
+  const line = "--format=%H %h %s"
+  const agent = ["HEAD", `^${into.commit}`]
+  const [started, all, old, own, copied] = await Promise.all([
+    git(["log", line, into.commit, "--not", target]),
+    log([line], agent),
+    log([line, before], agent),
+    log(["--format=%H"], [...agent, ...branches.map((ref) => `^${ref}`)]),
+    branches.length
+      ? log(["--format=%m%H", "--cherry-mark"], [`^${into.commit}`, ...branches.map((ref) => `HEAD...${ref}`)])
+      : undefined,
+  ])
+  if ([started, all, old, own, copied].some((result) => result?.failed)) return unread
+  const lines = (result?: RunResult) => (result?.stdout ?? "").split("\n").filter(Boolean)
+  const only = new Set(lines(own))
+  const copies = new Set(lines(copied).flatMap((entry) => (entry.startsWith("=") ? [entry.slice(1)] : [])))
+  const held = lines(all).filter((entry) => {
+    const commit = entry.slice(0, entry.indexOf(" "))
+    return !only.has(commit) || copies.has(commit)
+  })
+  const commits = [...new Set([...lines(started), ...lines(old), ...held])].map((entry) => {
+    const named = entry.slice(entry.indexOf(" ") + 1)
+    return scanSecretContent(named, "").length ? named.slice(0, named.indexOf(" ")) : named
+  })
+  if (!commits.length) return { base, head: head.stdout.trim(), tree: tree.stdout.trim(), published }
   const more = commits.length > 8 ? `, and ${commits.length - 8} more` : ""
-  return `This pull request would also publish ${commits.length === 1 ? "a commit" : `${commits.length} commits`} of yours that ${commits.length === 1 ? "is" : "are"} not in ${into.branch} on GitHub: ${commits.slice(0, 8).join("; ")}${more}. Nothing was pushed. Push ${into.branch} yourself if everyone may see that, then open the pull request again.`
+  return refuse(
+    `This pull request would also publish ${commits.length === 1 ? "a commit that is" : `${commits.length} commits that are`} not in ${base} on GitHub, and from before this agent began or from another branch: ${commits.slice(0, 8).join("; ")}${more}. Nothing was pushed. Push ${into.branch} yourself if everyone may see that, then open the pull request again.`,
+  )
+}
+
+// A branch can have a longer name on GitHub, such as "person/feature" for "feature".
+async function publishedAs(cwd: string, branch: string) {
+  const setting = (name: string) =>
+    run("git", ["config", "--get", `branch.${branch}.${name}`], { cwd }).then((result) => result.stdout.trim())
+  const name = (await setting("merge")).replace(/^refs\/heads\//, "")
+  return name.endsWith(`/${branch}`) && (await setting("remote")) === "origin" ? name : undefined
+}
+
+// The last look at what a push sends: every commit, with its message, not only the final files the review shows.
+async function requireReviewedCommit(
+  cwd: string,
+  into: AgentWork,
+  work: Work,
+  record: (label: string, result: RunResult) => void,
+): Promise<{ commit: string; refused?: string }> {
+  const git = async (args: string[], input?: string) => {
+    const result = await run("git", args, { cwd, timeoutMs: 60_000, input })
+    // The history is not for the log: it can hold the very key this looks for.
+    if (result.failed) record(`git ${args[0]}`, { ...result, stdout: "" })
+    return result
+  }
+  const [commit, tree, parent] = (await git(["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^"])).stdout.split("\n")
+  const refuse = (refused: string) => ({ commit: "", refused })
+  if (!commit || (commit !== work.head && parent !== work.head) || tree !== work.tree)
+    return refuse(
+      "The commit does not hold exactly what you reviewed. A commit hook of this repository may have changed files, or the agent went on working. Nothing was pushed. Look at the changes again, then try again.",
+    )
+  const revisions = [commit, `^${into.commit}`, ...work.published.map((ref) => `^${ref}`), ""].join("\n")
+  const [touched, history, messages] = await Promise.all([
+    git(["log", "-c", "--name-only", "--no-renames", "--format=", "-z", "--stdin"], revisions),
+    git(
+      [
+        ...["log", "-p", "-m", "--text", "--unified=0", "--no-ext-diff", "--no-textconv", "--no-color", "--format="],
+        "--stdin",
+      ],
+      revisions,
+    ),
+    git(["log", "--format=%B", "--stdin"], revisions),
+  ])
+  if (touched.failed || history.failed || messages.failed)
+    return refuse("Vector could not read all of this agent's commits, so nothing was pushed. Merge the work instead.")
+  const added = history.stdout.split("\n").filter((entry) => entry.startsWith("+"))
+  const found = secretsIn(`${added.join("\n")}\n${messages.stdout}`)
+  const target = work.published[0]
+  // A key that is in the branch on GitHub already, such as an example, is not published by this.
+  const known = await Promise.all(
+    found.map((secret) => git(["grep", "-q", "--text", "-F", "-f", "-", target!], `${secret.text}\n`)),
+  )
+  const kinds = [...new Set(found.filter((_, index) => known[index]?.failed).map((secret) => secret.kind))]
+  if (kinds.length)
+    return refuse(
+      `A commit of this agent holds what looks like a credential (${kinds.join(", ")}), and a pull request publishes every commit. Nothing was pushed. Merge the work instead, or have the agent rewrite its commits.`,
+    )
+  const reviewed = new Set(into.files)
+  const unseen = [...new Set(touched.stdout.split(/[\0\n]/))].filter((file) => file && !reviewed.has(file))
+  if (unseen.length)
+    return refuse(
+      `Earlier commits of this agent hold files that are not in its final work: ${unseen.slice(0, 8).join(", ")}${unseen.length > 8 ? `, and ${unseen.length - 8} more` : ""}. A pull request publishes every commit, so nothing was pushed. Merge the work instead, or have the agent make one commit of it.`,
+    )
+  return { commit }
 }
 
 function remoteUrl(value: string): string | undefined {

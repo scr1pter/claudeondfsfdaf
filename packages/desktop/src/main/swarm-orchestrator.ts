@@ -15,6 +15,7 @@ import {
   interruptEngineSession,
   mergeParallelWorkspace,
   mergeParallelWorkspaceSelection,
+  parallelWorkspaceRuns,
   refreshParallelWorkspace,
   rollBackUnfinishedMerge,
   runParallelWorkspace,
@@ -958,7 +959,12 @@ async function waitForWorkspace(workspaceID: string, runID: string, taskID: stri
         riskLevel: workspace.riskLevel,
       }))
     }
-    if (["complete", "failed", "needs review", "stopped", "merged", "discarded"].includes(workspace.status))
+    // Its changes are merged next, which a run that is still letting go would refuse.
+    const settling = ["complete", "needs review"].includes(workspace.status) && parallelWorkspaceRuns(workspaceID)
+    if (
+      ["complete", "failed", "needs review", "stopped", "merged", "discarded"].includes(workspace.status) &&
+      !settling
+    )
       return workspace
     await sleep(700, signal)
   }
